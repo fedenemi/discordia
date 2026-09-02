@@ -1,32 +1,47 @@
-from pydantic import Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
 
+class DatabaseSettings(BaseModel):
+    """PostgreSQL connection settings."""
+
+    host: str
+    port: int = Field(ge=1, le=65535)
+    name: str
+    user: str
+    password: SecretStr
+
+    @property
+    def url(self) -> URL:
+        """Build a safely encoded async SQLAlchemy URL."""
+        return URL.create(
+            drivername="postgresql+asyncpg",
+            username=self.user,
+            password=self.password.get_secret_value(),
+            host=self.host,
+            port=self.port,
+            database=self.name,
+        )
+
+
+class HealthSettings(BaseModel):
+    """Health-check settings."""
+
+    readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+
+
 class Settings(BaseSettings):
-    """Technical settings loaded from process environment or a local .env file."""
+    """Application settings loaded from the environment."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
+        env_nested_delimiter="_",
+        env_nested_max_split=1,
         case_sensitive=False,
         extra="ignore",
     )
 
-    database_host: str
-    database_port: int = Field(ge=1, le=65535)
-    database_name: str
-    database_user: str
-    database_password: SecretStr
-
-    @property
-    def database_url(self) -> URL:
-        """Build a safely encoded async SQLAlchemy URL."""
-        return URL.create(
-            drivername="postgresql+asyncpg",
-            username=self.database_user,
-            password=self.database_password.get_secret_value(),
-            host=self.database_host,
-            port=self.database_port,
-            database=self.database_name,
-        )
+    database: DatabaseSettings
+    health: HealthSettings = Field(default_factory=HealthSettings)
