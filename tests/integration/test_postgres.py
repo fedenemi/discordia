@@ -19,7 +19,7 @@ async def test_real_postgresql_connection() -> None:
     else:
         settings = Settings(_env_file=None)
 
-    if not settings.database_name.endswith("_test"):
+    if not settings.database.name.endswith("_test"):
         pytest.fail("integration tests require a database whose name ends in _test")
 
     engine = create_database_engine(settings)
@@ -32,4 +32,4 @@ async def test_real_postgresql_connection() -> None:
         await engine.dispose()
 
     assert value == 1
-    assert database_name == settings.database_name
+    assert database_name == settings.database.name

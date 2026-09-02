@@ -1,9 +1,8 @@
 import asyncio
 
-import pytest
 from fastapi.testclient import TestClient
 
-from app import main
+from app.core import factory
 from app.core.config import Settings
 
 
@@ -35,7 +34,7 @@ class StubSessionFactory:
 
 
 def test_livez_returns_ok_without_touching_database(settings: Settings) -> None:
-    application = main.create_app(settings)
+    application = factory.create_app(settings)
 
     with TestClient(application) as client:
         session_factory = StubSessionFactory(StubSession(error=AssertionError("must not run")))
@@ -48,7 +47,7 @@ def test_livez_returns_ok_without_touching_database(settings: Settings) -> None:
 
 
 def test_readyz_returns_ok_when_database_responds(settings: Settings) -> None:
-    application = main.create_app(settings)
+    application = factory.create_app(settings)
 
     with TestClient(application) as client:
         application.state.session_factory = StubSessionFactory(StubSession())
@@ -59,7 +58,7 @@ def test_readyz_returns_ok_when_database_responds(settings: Settings) -> None:
 
 
 def test_readyz_returns_503_when_database_fails(settings: Settings) -> None:
-    application = main.create_app(settings)
+    application = factory.create_app(settings)
 
     with TestClient(application) as client:
         application.state.session_factory = StubSessionFactory(StubSession(error=OSError()))
@@ -69,12 +68,8 @@ def test_readyz_returns_503_when_database_fails(settings: Settings) -> None:
     assert response.json() == {"status": "unavailable"}
 
 
-def test_readyz_times_out(
-    settings: Settings,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(main, "READINESS_TIMEOUT_SECONDS", 0.05)
-    application = main.create_app(settings)
+def test_readyz_times_out(settings: Settings) -> None:
+    application = factory.create_app(settings)
 
     with TestClient(application) as client:
         application.state.session_factory = StubSessionFactory(StubSession(delay=0.2))

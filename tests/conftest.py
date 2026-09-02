@@ -2,16 +2,19 @@ from collections.abc import Iterator
 
 import pytest
 
-from app.core.config import Settings
+from app.core.config import DatabaseSettings, HealthSettings, Settings
 
 
 @pytest.fixture
 def settings() -> Iterator[Settings]:
     yield Settings(
         _env_file=None,
-        database_host="127.0.0.1",
-        database_port=5432,
-        database_name="discordia_users_test",
-        database_user="discordia_users_test",
-        database_password="test-only-password",
+        database=DatabaseSettings(
+            host="127.0.0.1",
+            port=5432,
+            name="discordia_users_test",
+            user="discordia_users_test",
+            password="test-only-password",
+        ),
+        health=HealthSettings(readiness_timeout_seconds=0.05),
     )
