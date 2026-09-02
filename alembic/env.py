@@ -28,7 +28,7 @@ def load_module_models() -> None:
 
 load_module_models()
 target_metadata = Base.metadata
-database_url = Settings().database_url
+database_url = Settings().database.url
 
 
 def run_migrations_offline() -> None:

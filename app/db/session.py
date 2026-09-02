@@ -16,7 +16,7 @@ SessionFactory = async_sessionmaker[AsyncSession]
 def create_database_engine(settings: Settings) -> AsyncEngine:
     """Create the reusable engine without opening a database connection."""
     return create_async_engine(
-        settings.database_url,
+        settings.database.url,
         pool_pre_ping=True,
     )
 
