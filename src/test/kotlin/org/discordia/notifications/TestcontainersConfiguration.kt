@@ -21,5 +21,4 @@ class TestcontainersConfiguration {
     fun rabbitContainer(): RabbitMQContainer {
         return RabbitMQContainer(DockerImageName.parse("rabbitmq:latest"))
     }
-
 }
