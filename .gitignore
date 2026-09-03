@@ -1,0 +1,10 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+!.env.test.example
+
+# IDEs and operating systems
+.idea/
+.vscode/
+.DS_Store
