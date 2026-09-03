@@ -1,0 +1,353 @@
+name: discordia-local
+
+x-users-environment: &users-environment
+  DATABASE_HOST: users-db
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${USERS_DATABASE_NAME:?copy .env.example to .env}
+  DATABASE_USER: ${USERS_DATABASE_USER:?copy .env.example to .env}
+  DATABASE_PASSWORD: ${USERS_DATABASE_PASSWORD:?copy .env.example to .env}
+  HEALTH_READINESS_TIMEOUT_SECONDS: ${USERS_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
+
+x-users-migration-environment: &users-migration-environment
+  DATABASE_HOST: users-db
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${USERS_DATABASE_NAME:?copy .env.example to .env}
+  DATABASE_USER: ${USERS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+  DATABASE_PASSWORD: ${USERS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+  DATABASE_MIGRATION_USER: ${USERS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+  DATABASE_MIGRATION_PASSWORD: ${USERS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+
+x-profiles-environment: &profiles-environment
+  DATABASE_HOST: profiles-db
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${PROFILES_DATABASE_NAME:?copy .env.example to .env}
+  DATABASE_USER: ${PROFILES_DATABASE_USER:?copy .env.example to .env}
+  DATABASE_PASSWORD: ${PROFILES_DATABASE_PASSWORD:?copy .env.example to .env}
+  HEALTH_READINESS_TIMEOUT_SECONDS: ${PROFILES_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
+
+x-profiles-migration-environment: &profiles-migration-environment
+  DATABASE_HOST: profiles-db
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${PROFILES_DATABASE_NAME:?copy .env.example to .env}
+  DATABASE_USER: ${PROFILES_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+  DATABASE_PASSWORD: ${PROFILES_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+  DATABASE_MIGRATION_USER: ${PROFILES_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+  DATABASE_MIGRATION_PASSWORD: ${PROFILES_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+
+x-servers-environment: &servers-environment
+  DATABASE_HOST: servers-db
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${SERVERS_DATABASE_NAME:?copy .env.example to .env}
+  DATABASE_USER: ${SERVERS_DATABASE_USER:?copy .env.example to .env}
+  DATABASE_PASSWORD: ${SERVERS_DATABASE_PASSWORD:?copy .env.example to .env}
+  HEALTH_READINESS_TIMEOUT_SECONDS: ${SERVERS_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
+
+x-servers-migration-environment: &servers-migration-environment
+  DATABASE_HOST: servers-db
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${SERVERS_DATABASE_NAME:?copy .env.example to .env}
+  DATABASE_USER: ${SERVERS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+  DATABASE_PASSWORD: ${SERVERS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+  DATABASE_MIGRATION_USER: ${SERVERS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+  DATABASE_MIGRATION_PASSWORD: ${SERVERS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+
+x-messaging-environment: &messaging-environment
+  MONGODB_HOST: messaging-db
+  MONGODB_PORT: 27017
+  MONGODB_NAME: ${MESSAGING_MONGODB_NAME:?copy .env.example to .env}
+  MONGODB_USER: ${MESSAGING_MONGODB_USER:?copy .env.example to .env}
+  MONGODB_PASSWORD: ${MESSAGING_MONGODB_PASSWORD:?copy .env.example to .env}
+  MONGODB_AUTH_SOURCE: ${MESSAGING_MONGODB_NAME:?copy .env.example to .env}
+  HEALTH_READINESS_TIMEOUT_SECONDS: ${MESSAGING_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
+
+x-messaging-migration-environment: &messaging-migration-environment
+  MONGODB_HOST: messaging-db
+  MONGODB_PORT: 27017
+  MONGODB_NAME: ${MESSAGING_MONGODB_NAME:?copy .env.example to .env}
+  MONGODB_USER: ${MESSAGING_MONGODB_MIGRATION_USER:?copy .env.example to .env}
+  MONGODB_PASSWORD: ${MESSAGING_MONGODB_MIGRATION_PASSWORD:?copy .env.example to .env}
+  MONGODB_AUTH_SOURCE: ${MESSAGING_MONGODB_NAME:?copy .env.example to .env}
+  MONGODB_MIGRATION_USER: ${MESSAGING_MONGODB_MIGRATION_USER:?copy .env.example to .env}
+  MONGODB_MIGRATION_PASSWORD: ${MESSAGING_MONGODB_MIGRATION_PASSWORD:?copy .env.example to .env}
+
+x-voice-environment: &voice-environment
+  LIVEKIT_API_URL: http://livekit:7880
+  LIVEKIT_WEBSOCKET_URL: ${VOICE_LIVEKIT_WEBSOCKET_URL:-ws://127.0.0.1:17880}
+  LIVEKIT_API_KEY: ${VOICE_LIVEKIT_API_KEY:?copy .env.example to .env}
+  LIVEKIT_API_SECRET: ${VOICE_LIVEKIT_API_SECRET:?copy .env.example to .env}
+  LIVEKIT_TOKEN_TTL_SECONDS: ${VOICE_LIVEKIT_TOKEN_TTL_SECONDS:-300}
+  HEALTH_READINESS_TIMEOUT_SECONDS: ${VOICE_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
+
+services:
+  users-db:
+    image: postgres:17.9-bookworm
+    environment:
+      POSTGRES_DB: ${USERS_DATABASE_NAME:?copy .env.example to .env}
+      POSTGRES_USER: ${USERS_DATABASE_ADMIN_USER:?copy .env.example to .env}
+      POSTGRES_PASSWORD: ${USERS_DATABASE_ADMIN_PASSWORD:?copy .env.example to .env}
+      APP_DATABASE_USER: ${USERS_DATABASE_USER:?copy .env.example to .env}
+      APP_DATABASE_PASSWORD: ${USERS_DATABASE_PASSWORD:?copy .env.example to .env}
+      MIGRATION_DATABASE_USER: ${USERS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+      MIGRATION_DATABASE_PASSWORD: ${USERS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+    ports:
+      - "${DATA_BIND_ADDRESS:-127.0.0.1}:${USERS_POSTGRES_HOST_PORT:-55432}:5432"
+    volumes:
+      - users_postgres_data:/var/lib/postgresql/data
+      - ./database-init/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  users:
+    image: discordia-users:local
+    build:
+      context: ../discordia-users
+      dockerfile: Dockerfile
+    environment: *users-environment
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${USERS_HOST_PORT:-18000}:8000"
+    depends_on:
+      users-db:
+        condition: service_healthy
+    healthcheck:
+      test: &api-healthcheck
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen("http://127.0.0.1:8000/livez", timeout=2).close()
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  users-migrations:
+    profiles: ["tools"]
+    image: discordia-users:local
+    environment: *users-migration-environment
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      users-db:
+        condition: service_healthy
+
+  profiles-db:
+    image: postgres:17.9-bookworm
+    environment:
+      POSTGRES_DB: ${PROFILES_DATABASE_NAME:?copy .env.example to .env}
+      POSTGRES_USER: ${PROFILES_DATABASE_ADMIN_USER:?copy .env.example to .env}
+      POSTGRES_PASSWORD: ${PROFILES_DATABASE_ADMIN_PASSWORD:?copy .env.example to .env}
+      APP_DATABASE_USER: ${PROFILES_DATABASE_USER:?copy .env.example to .env}
+      APP_DATABASE_PASSWORD: ${PROFILES_DATABASE_PASSWORD:?copy .env.example to .env}
+      MIGRATION_DATABASE_USER: ${PROFILES_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+      MIGRATION_DATABASE_PASSWORD: ${PROFILES_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+    ports:
+      - "${DATA_BIND_ADDRESS:-127.0.0.1}:${PROFILES_POSTGRES_HOST_PORT:-55434}:5432"
+    volumes:
+      - profiles_postgres_data:/var/lib/postgresql/data
+      - ./database-init/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  profiles:
+    image: discordia-profiles:local
+    build:
+      context: ../discordia-profiles
+      dockerfile: Dockerfile
+    environment: *profiles-environment
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${PROFILES_HOST_PORT:-18001}:8000"
+    depends_on:
+      profiles-db:
+        condition: service_healthy
+    healthcheck:
+      test: *api-healthcheck
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  profiles-migrations:
+    profiles: ["tools"]
+    image: discordia-profiles:local
+    environment: *profiles-migration-environment
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      profiles-db:
+        condition: service_healthy
+
+  servers-db:
+    image: postgres:17.9-bookworm
+    environment:
+      POSTGRES_DB: ${SERVERS_DATABASE_NAME:?copy .env.example to .env}
+      POSTGRES_USER: ${SERVERS_DATABASE_ADMIN_USER:?copy .env.example to .env}
+      POSTGRES_PASSWORD: ${SERVERS_DATABASE_ADMIN_PASSWORD:?copy .env.example to .env}
+      APP_DATABASE_USER: ${SERVERS_DATABASE_USER:?copy .env.example to .env}
+      APP_DATABASE_PASSWORD: ${SERVERS_DATABASE_PASSWORD:?copy .env.example to .env}
+      MIGRATION_DATABASE_USER: ${SERVERS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+      MIGRATION_DATABASE_PASSWORD: ${SERVERS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+    ports:
+      - "${DATA_BIND_ADDRESS:-127.0.0.1}:${SERVERS_POSTGRES_HOST_PORT:-55436}:5432"
+    volumes:
+      - servers_postgres_data:/var/lib/postgresql/data
+      - ./database-init/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  servers:
+    image: discordia-servers:local
+    build:
+      context: ../discordia-servers
+      dockerfile: Dockerfile
+    environment: *servers-environment
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${SERVERS_HOST_PORT:-18002}:8000"
+    depends_on:
+      servers-db:
+        condition: service_healthy
+    healthcheck:
+      test: *api-healthcheck
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  servers-migrations:
+    profiles: ["tools"]
+    image: discordia-servers:local
+    environment: *servers-migration-environment
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      servers-db:
+        condition: service_healthy
+
+  messaging-db:
+    image: mongo:8.0.29-noble
+    environment:
+      MONGO_INITDB_DATABASE: ${MESSAGING_MONGODB_NAME:?copy .env.example to .env}
+      MONGO_INITDB_ROOT_USERNAME: ${MESSAGING_MONGODB_ADMIN_USER:?copy .env.example to .env}
+      MONGO_INITDB_ROOT_PASSWORD: ${MESSAGING_MONGODB_ADMIN_PASSWORD:?copy .env.example to .env}
+      APP_MONGODB_USER: ${MESSAGING_MONGODB_USER:?copy .env.example to .env}
+      APP_MONGODB_PASSWORD: ${MESSAGING_MONGODB_PASSWORD:?copy .env.example to .env}
+      MIGRATION_MONGODB_USER: ${MESSAGING_MONGODB_MIGRATION_USER:?copy .env.example to .env}
+      MIGRATION_MONGODB_PASSWORD: ${MESSAGING_MONGODB_MIGRATION_PASSWORD:?copy .env.example to .env}
+    ports:
+      - "${DATA_BIND_ADDRESS:-127.0.0.1}:${MESSAGING_MONGODB_HOST_PORT:-57017}:27017"
+    volumes:
+      - messaging_mongodb_data:/data/db
+      - ./database-init/mongodb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --username "$${MONGO_INITDB_ROOT_USERNAME}"
+          --password "$${MONGO_INITDB_ROOT_PASSWORD}" --authenticationDatabase admin
+          --eval 'db.adminCommand({ ping: 1 })'
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  messaging:
+    image: discordia-messaging:local
+    build:
+      context: ../discordia-messaging
+      dockerfile: Dockerfile
+    environment: *messaging-environment
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${MESSAGING_HOST_PORT:-18003}:8000"
+    depends_on:
+      messaging-db:
+        condition: service_healthy
+    healthcheck:
+      test: *api-healthcheck
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  messaging-migrations:
+    profiles: ["tools"]
+    image: discordia-messaging:local
+    environment: *messaging-migration-environment
+    command: ["python", "-m", "app.db.migrations"]
+    depends_on:
+      messaging-db:
+        condition: service_healthy
+
+  livekit:
+    image: livekit/livekit-server:v1.12.0
+    command:
+      - --bind
+      - 0.0.0.0
+      - --node-ip
+      - ${VOICE_LIVEKIT_NODE_IP:-127.0.0.1}
+      - --rtc.tcp_port
+      - "17881"
+      - --udp-port
+      - "17882"
+    environment:
+      LIVEKIT_KEYS: "${VOICE_LIVEKIT_API_KEY:?copy .env.example to .env}: ${VOICE_LIVEKIT_API_SECRET:?copy .env.example to .env}"
+    ports:
+      - "${VOICE_LIVEKIT_BIND_ADDRESS:-127.0.0.1}:${VOICE_LIVEKIT_HOST_PORT:-17880}:7880"
+      - "${VOICE_LIVEKIT_BIND_ADDRESS:-127.0.0.1}:${VOICE_LIVEKIT_RTC_TCP_HOST_PORT:-17881}:17881"
+      - "${VOICE_LIVEKIT_BIND_ADDRESS:-127.0.0.1}:${VOICE_LIVEKIT_RTC_UDP_HOST_PORT:-17882}:17882/udp"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:7880/"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  voice:
+    image: discordia-voice:local
+    build:
+      context: ../discordia-voice
+      dockerfile: Dockerfile
+    environment: *voice-environment
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${VOICE_HOST_PORT:-18004}:8000"
+    depends_on:
+      livekit:
+        condition: service_healthy
+    healthcheck:
+      test: *api-healthcheck
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  users_postgres_data:
+    external: true
+    name: discordia-local_users_postgres_data
+  profiles_postgres_data:
+    external: true
+    name: discordia-local_profiles_postgres_data
+  servers_postgres_data:
+    external: true
+    name: discordia-local_servers_postgres_data
+  messaging_mongodb_data:
+    external: true
+    name: discordia-local_messaging_mongodb_data

@@ -1,0 +1,105 @@
+name: discordia-test
+
+x-test-healthcheck: &test-healthcheck
+  test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+  interval: 2s
+  timeout: 3s
+  retries: 15
+  start_period: 3s
+
+services:
+  users-db-test:
+    image: postgres:17.9-bookworm
+    environment:
+      POSTGRES_DB: ${USERS_DATABASE_NAME:?copy .env.test.example to .env.test}
+      POSTGRES_USER: ${USERS_DATABASE_ADMIN_USER:?copy .env.test.example to .env.test}
+      POSTGRES_PASSWORD: ${USERS_DATABASE_ADMIN_PASSWORD:?copy .env.test.example to .env.test}
+      APP_DATABASE_USER: ${USERS_DATABASE_USER:?copy .env.test.example to .env.test}
+      APP_DATABASE_PASSWORD: ${USERS_DATABASE_PASSWORD:?copy .env.test.example to .env.test}
+      MIGRATION_DATABASE_USER: ${USERS_DATABASE_MIGRATION_USER:?copy .env.test.example to .env.test}
+      MIGRATION_DATABASE_PASSWORD: ${USERS_DATABASE_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+    ports:
+      - "${TEST_DATA_BIND_ADDRESS:-127.0.0.1}:${USERS_DATABASE_PORT:-55433}:5432"
+    volumes:
+      - ./database-init/postgres:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck: *test-healthcheck
+
+  profiles-db-test:
+    image: postgres:17.9-bookworm
+    environment:
+      POSTGRES_DB: ${PROFILES_DATABASE_NAME:?copy .env.test.example to .env.test}
+      POSTGRES_USER: ${PROFILES_DATABASE_ADMIN_USER:?copy .env.test.example to .env.test}
+      POSTGRES_PASSWORD: ${PROFILES_DATABASE_ADMIN_PASSWORD:?copy .env.test.example to .env.test}
+      APP_DATABASE_USER: ${PROFILES_DATABASE_USER:?copy .env.test.example to .env.test}
+      APP_DATABASE_PASSWORD: ${PROFILES_DATABASE_PASSWORD:?copy .env.test.example to .env.test}
+      MIGRATION_DATABASE_USER: ${PROFILES_DATABASE_MIGRATION_USER:?copy .env.test.example to .env.test}
+      MIGRATION_DATABASE_PASSWORD: ${PROFILES_DATABASE_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+    ports:
+      - "${TEST_DATA_BIND_ADDRESS:-127.0.0.1}:${PROFILES_DATABASE_PORT:-55435}:5432"
+    volumes:
+      - ./database-init/postgres:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck: *test-healthcheck
+
+  servers-db-test:
+    image: postgres:17.9-bookworm
+    environment:
+      POSTGRES_DB: ${SERVERS_DATABASE_NAME:?copy .env.test.example to .env.test}
+      POSTGRES_USER: ${SERVERS_DATABASE_ADMIN_USER:?copy .env.test.example to .env.test}
+      POSTGRES_PASSWORD: ${SERVERS_DATABASE_ADMIN_PASSWORD:?copy .env.test.example to .env.test}
+      APP_DATABASE_USER: ${SERVERS_DATABASE_USER:?copy .env.test.example to .env.test}
+      APP_DATABASE_PASSWORD: ${SERVERS_DATABASE_PASSWORD:?copy .env.test.example to .env.test}
+      MIGRATION_DATABASE_USER: ${SERVERS_DATABASE_MIGRATION_USER:?copy .env.test.example to .env.test}
+      MIGRATION_DATABASE_PASSWORD: ${SERVERS_DATABASE_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+    ports:
+      - "${TEST_DATA_BIND_ADDRESS:-127.0.0.1}:${SERVERS_DATABASE_PORT:-55437}:5432"
+    volumes:
+      - ./database-init/postgres:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck: *test-healthcheck
+
+  messaging-db-test:
+    image: mongo:8.0.29-noble
+    environment:
+      MONGO_INITDB_DATABASE: ${MESSAGING_MONGODB_NAME:?copy .env.test.example to .env.test}
+      MONGO_INITDB_ROOT_USERNAME: ${MESSAGING_MONGODB_ADMIN_USER:?copy .env.test.example to .env.test}
+      MONGO_INITDB_ROOT_PASSWORD: ${MESSAGING_MONGODB_ADMIN_PASSWORD:?copy .env.test.example to .env.test}
+      APP_MONGODB_USER: ${MESSAGING_MONGODB_USER:?copy .env.test.example to .env.test}
+      APP_MONGODB_PASSWORD: ${MESSAGING_MONGODB_PASSWORD:?copy .env.test.example to .env.test}
+      MIGRATION_MONGODB_USER: ${MESSAGING_MONGODB_MIGRATION_USER:?copy .env.test.example to .env.test}
+      MIGRATION_MONGODB_PASSWORD: ${MESSAGING_MONGODB_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+    ports:
+      - "${TEST_DATA_BIND_ADDRESS:-127.0.0.1}:${MESSAGING_MONGODB_PORT:-57018}:27017"
+    volumes:
+      - ./database-init/mongodb:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /data/db
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --username "$${MONGO_INITDB_ROOT_USERNAME}"
+          --password "$${MONGO_INITDB_ROOT_PASSWORD}" --authenticationDatabase admin
+          --eval 'db.adminCommand({ ping: 1 })'
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
+
+  livekit-test:
+    image: livekit/livekit-server:v1.12.0
+    command: ["--bind", "0.0.0.0"]
+    environment:
+      LIVEKIT_KEYS: "${VOICE_LIVEKIT_API_KEY:?copy .env.test.example to .env.test}: ${VOICE_LIVEKIT_API_SECRET:?copy .env.test.example to .env.test}"
+    ports:
+      - "${TEST_DATA_BIND_ADDRESS:-127.0.0.1}:${VOICE_LIVEKIT_PORT:-17890}:7880"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:7880/"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
