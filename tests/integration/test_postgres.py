@@ -28,8 +28,12 @@ async def test_real_postgresql_connection() -> None:
         async with engine.connect() as connection:
             value = await connection.scalar(text("SELECT 1"))
             database_name = await connection.scalar(text("SELECT current_database()"))
+            is_superuser = await connection.scalar(
+                text("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
+            )
     finally:
         await engine.dispose()
 
     assert value == 1
     assert database_name == settings.database.name
+    assert is_superuser is False

@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import DatabaseSettings, Settings
+from app.core.config import DatabaseMigrationCredentials, DatabaseSettings, Settings
 
 
 def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -44,3 +44,24 @@ def test_database_password_is_required() -> None:
             name="discordia_servers",
             user="servers_service",
         )
+
+
+def test_migration_credentials_replace_only_runtime_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_MIGRATION_USER", "migration_user")
+    monkeypatch.setenv("DATABASE_MIGRATION_PASSWORD", "migration-password")
+    runtime = DatabaseSettings(
+        host="database",
+        port=5432,
+        name="service_database",
+        user="runtime_user",
+        password="runtime-password",
+    )
+
+    migration = DatabaseMigrationCredentials(_env_file=None).apply_to(runtime)
+
+    assert migration.host == runtime.host
+    assert migration.name == runtime.name
+    assert migration.user == "migration_user"
+    assert migration.password.get_secret_value() == "migration-password"
