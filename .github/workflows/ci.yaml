@@ -25,8 +25,10 @@ jobs:
       DATABASE_HOST: 127.0.0.1
       DATABASE_PORT: 5432
       DATABASE_NAME: discordia_users_test
-      DATABASE_USER: discordia_users_ci
-      DATABASE_PASSWORD: ci-only-password
+      DATABASE_USER: discordia_users_ci_app
+      DATABASE_PASSWORD: runtime-ci-only-password
+      DATABASE_MIGRATION_USER: discordia_users_ci_migration
+      DATABASE_MIGRATION_PASSWORD: migration-ci-only-password
       RUN_POSTGRES_INTEGRATION_TESTS: "1"
 
     services:
@@ -34,12 +36,12 @@ jobs:
         image: postgres:17.9-bookworm
         env:
           POSTGRES_DB: discordia_users_test
-          POSTGRES_USER: discordia_users_ci
-          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_USER: discordia_users_ci_admin
+          POSTGRES_PASSWORD: admin-ci-only-password
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U discordia_users_ci -d discordia_users_test"
+          --health-cmd "pg_isready -U discordia_users_ci_admin -d discordia_users_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -63,6 +65,20 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --locked --all-groups
+
+      - name: Provision least-privilege database roles
+        run: |
+          database_container="$(docker ps --quiet --filter ancestor=postgres:17.9-bookworm)"
+          docker exec "$database_container" psql \
+            --username discordia_users_ci_admin --dbname discordia_users_test --set ON_ERROR_STOP=1 \
+            --command "CREATE ROLE discordia_users_ci_migration LOGIN PASSWORD 'migration-ci-only-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION" \
+            --command "CREATE ROLE discordia_users_ci_app LOGIN PASSWORD 'runtime-ci-only-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION" \
+            --command "REVOKE CREATE ON SCHEMA public FROM PUBLIC" \
+            --command "GRANT CONNECT ON DATABASE discordia_users_test TO discordia_users_ci_migration, discordia_users_ci_app" \
+            --command "GRANT ALL ON SCHEMA public TO discordia_users_ci_migration" \
+            --command "GRANT USAGE ON SCHEMA public TO discordia_users_ci_app" \
+            --command "ALTER DEFAULT PRIVILEGES FOR ROLE discordia_users_ci_migration IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO discordia_users_ci_app" \
+            --command "ALTER DEFAULT PRIVILEGES FOR ROLE discordia_users_ci_migration IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO discordia_users_ci_app"
 
       - name: Check lint
         run: uv run ruff check .
