@@ -1,10 +1,12 @@
+"""Load typed application, database, migration, and health configuration."""
+
 from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
 
 class DatabaseSettings(BaseModel):
-    """PostgreSQL connection settings."""
+    """Describe the runtime PostgreSQL connection owned by this service."""
 
     host: str
     port: int = Field(ge=1, le=65535)
@@ -14,7 +16,7 @@ class DatabaseSettings(BaseModel):
 
     @property
     def url(self) -> URL:
-        """Build a safely encoded async SQLAlchemy URL."""
+        """Build an encoded async SQLAlchemy URL from structured credentials."""
         return URL.create(
             drivername="postgresql+asyncpg",
             username=self.user,
@@ -26,13 +28,13 @@ class DatabaseSettings(BaseModel):
 
 
 class HealthSettings(BaseModel):
-    """Health-check settings."""
+    """Configure bounded checks of external readiness dependencies."""
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
 
 
 class DatabaseMigrationCredentials(BaseSettings):
-    """Database credentials used only by migration processes."""
+    """Load the elevated database identity reserved for migration processes."""
 
     model_config = SettingsConfigDict(
         env_prefix="DATABASE_MIGRATION_",
@@ -56,7 +58,7 @@ class DatabaseMigrationCredentials(BaseSettings):
 
 
 class Settings(BaseSettings):
-    """Application settings loaded from the environment."""
+    """Compose application settings from nested environment variables."""
 
     model_config = SettingsConfigDict(
         env_file=".env",

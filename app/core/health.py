@@ -1,3 +1,5 @@
+"""Expose process liveness and bounded PostgreSQL readiness checks."""
+
 import asyncio
 
 from fastapi import APIRouter, Request, status
@@ -10,6 +12,7 @@ router = APIRouter(tags=["health"])
 
 
 async def _database_is_ready(request: Request) -> bool:
+    """Return whether PostgreSQL responds before the configured deadline."""
     settings: Settings = request.app.state.settings
     session_factory = request.app.state.session_factory
 
@@ -26,11 +29,13 @@ async def _database_is_ready(request: Request) -> bool:
 
 @router.get("/livez")
 async def livez() -> dict[str, str]:
+    """Report process liveness without consulting external dependencies."""
     return {"status": "ok"}
 
 
 @router.get("/readyz")
 async def readyz(request: Request) -> JSONResponse:
+    """Report whether the service can reach PostgreSQL within its timeout."""
     if await _database_is_ready(request):
         return JSONResponse(content={"status": "ok"})
 

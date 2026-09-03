@@ -1,3 +1,9 @@
+"""Run asynchronous Alembic migrations with the dedicated migration identity.
+
+All module-level ``models`` packages are imported before exposing the shared
+metadata so autogeneration can detect models added by future feature modules.
+"""
+
 import asyncio
 import pkgutil
 from importlib import import_module
@@ -19,7 +25,7 @@ if config.config_file_name is not None:
 
 
 def load_module_models() -> None:
-    """Import future app.modules.*.models modules for Alembic autogeneration."""
+    """Import every feature ``models`` module for Alembic autogeneration."""
     prefix = f"{modules.__name__}."
     for module_info in pkgutil.walk_packages(modules.__path__, prefix):
         if module_info.name.endswith(".models"):

@@ -1,3 +1,5 @@
+"""Construct the Users application and own its process-scoped resources."""
+
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -9,7 +11,12 @@ from app.db.session import create_database_engine, create_session_factory
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    """Build an application whose database resources live only during its lifespan."""
+    """Build the FastAPI application without connecting during module import.
+
+    Database resources are created when the application lifespan starts and are
+    disposed when it ends. An explicit settings object may be supplied by tests
+    or alternate process entrypoints.
+    """
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
