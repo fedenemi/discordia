@@ -15,10 +15,12 @@ cp .env.example .env
 uv sync --locked --all-groups
 ```
 
-The PostgreSQL connection uses `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`,
-`DATABASE_USER`, and `DATABASE_PASSWORD`. Readiness uses
-`HEALTH_READINESS_TIMEOUT_SECONDS`. `.env.example` targets the database port
-published by `discordia-infra`. Compose injects the values used inside its network.
+The application and readiness probe use the runtime identity configured through
+`DATABASE_USER` and `DATABASE_PASSWORD`. Alembic uses the separate
+`DATABASE_MIGRATION_USER` and `DATABASE_MIGRATION_PASSWORD` identity. Both share
+`DATABASE_HOST`, `DATABASE_PORT`, and `DATABASE_NAME`. The example targets the
+database port published by `discordia-infra`; Compose injects its internal address.
+`HEALTH_READINESS_TIMEOUT_SECONDS` only controls the dependency probe deadline.
 
 ## Migrations
 
