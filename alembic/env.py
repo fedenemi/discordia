@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 from app import modules
-from app.core.config import Settings
+from app.core.config import DatabaseMigrationCredentials, Settings
 from app.db.base import Base
 
 config = context.config
@@ -28,7 +28,8 @@ def load_module_models() -> None:
 
 load_module_models()
 target_metadata = Base.metadata
-database_url = Settings().database.url
+settings = Settings()
+database_url = DatabaseMigrationCredentials().apply_to(settings.database).url
 
 
 def run_migrations_offline() -> None:

@@ -31,6 +31,30 @@ class HealthSettings(BaseModel):
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
 
 
+class DatabaseMigrationCredentials(BaseSettings):
+    """Database credentials used only by migration processes."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="DATABASE_MIGRATION_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    user: str
+    password: SecretStr
+
+    def apply_to(self, database: DatabaseSettings) -> DatabaseSettings:
+        """Replace runtime credentials while preserving the database address."""
+        return database.model_copy(
+            update={
+                "user": self.user,
+                "password": self.password,
+            }
+        )
+
+
 class Settings(BaseSettings):
     """Application settings loaded from the environment."""
 
