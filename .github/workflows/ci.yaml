@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate Compose configuration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Validate development Compose
+        run: docker compose --env-file .env.example -f compose.yaml config --quiet
+
+      - name: Validate integration-test Compose
+        run: docker compose --env-file .env.test.example -f compose.test.yaml config --quiet
+
+      - name: Start integration dependencies
+        run: >-
+          docker compose --env-file .env.test.example -f compose.test.yaml
+          up --detach --wait
+
+      - name: Verify bootstrapped database roles
+        run: |
+          for service in users-db-test profiles-db-test servers-db-test; do
+            docker compose --env-file .env.test.example -f compose.test.yaml \
+              exec -T "$service" bash -c \
+              'PGPASSWORD="$APP_DATABASE_PASSWORD" psql --username "$APP_DATABASE_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --command "SELECT (NOT rolsuper) AND NOT has_schema_privilege(current_user, '\''public'\'', '\''CREATE'\'') FROM pg_roles WHERE rolname = current_user" | grep --quiet --fixed-strings t && PGPASSWORD="$MIGRATION_DATABASE_PASSWORD" psql --username "$MIGRATION_DATABASE_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --command "SELECT (NOT rolsuper) AND has_schema_privilege(current_user, '\''public'\'', '\''CREATE'\'') FROM pg_roles WHERE rolname = current_user" | grep --quiet --fixed-strings t'
+          done
+
+          docker compose --env-file .env.test.example -f compose.test.yaml \
+            exec -T messaging-db-test sh -c \
+            'mongosh --quiet --username "$APP_MONGODB_USER" --password "$APP_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval '\''const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== "readWrite") quit(1)'\'' >/dev/null && mongosh --quiet --username "$MIGRATION_MONGODB_USER" --password "$MIGRATION_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval '\''const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== "dbAdmin,readWrite") quit(1)'\'' >/dev/null'
+
+      - name: Verify local environment files are not tracked
+        run: test -z "$(git ls-files '.env' '.env.test')"
+
+      - name: Stop integration dependencies
+        if: always()
+        run: >-
+          docker compose --env-file .env.test.example -f compose.test.yaml
+          down
