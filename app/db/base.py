@@ -1,3 +1,5 @@
+"""Provide the SQLAlchemy metadata registry for service-owned models."""
+
 from sqlalchemy.ext.asyncio import AsyncAttrs
 from sqlalchemy.orm import DeclarativeBase
 
