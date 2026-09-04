@@ -1,0 +1,76 @@
+package org.discordia.notifications
+
+import com.icegreen.greenmail.util.GreenMail
+import com.icegreen.greenmail.util.ServerSetup
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.SpringBootTest.WebEnvironment
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.get
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.postgresql.PostgreSQLContainer
+import org.testcontainers.rabbitmq.RabbitMQContainer
+import org.testcontainers.utility.DockerImageName
+
+@SpringBootTest(webEnvironment = WebEnvironment.MOCK)
+@AutoConfigureMockMvc
+@Testcontainers(disabledWithoutDocker = true)
+class ReadinessIntegrationTests {
+
+    @Autowired lateinit var mockMvc: MockMvc
+
+    @Test
+    fun reportsReadyWhenAllDependenciesRespond() {
+        mockMvc.get("/readyz").andExpect {
+            status { isOk() }
+            content { json("""{"status":"ok"}""") }
+        }
+    }
+
+    companion object {
+        @Container
+        @ServiceConnection
+        @JvmField
+        val postgres =
+            PostgreSQLContainer(DockerImageName.parse("postgres:18.6-bookworm"))
+                .withDatabaseName("discordia_notifications_test")
+
+        @Container
+        @ServiceConnection
+        @JvmField
+        val rabbitmq = RabbitMQContainer(DockerImageName.parse("rabbitmq:4.3.5-alpine"))
+
+        @JvmField
+        val greenMail =
+            GreenMail(ServerSetup(0, "127.0.0.1", ServerSetup.PROTOCOL_SMTP)).also { it.start() }
+
+        @JvmStatic
+        @DynamicPropertySource
+        fun properties(registry: DynamicPropertyRegistry) {
+            registry.add("DATABASE_HOST", postgres::getHost)
+            registry.add("DATABASE_PORT", postgres::getFirstMappedPort)
+            registry.add("DATABASE_NAME", postgres::getDatabaseName)
+            registry.add("DATABASE_USER", postgres::getUsername)
+            registry.add("DATABASE_PASSWORD", postgres::getPassword)
+            registry.add("RABBITMQ_HOST", rabbitmq::getHost)
+            registry.add("RABBITMQ_PORT", rabbitmq::getAmqpPort)
+            registry.add("RABBITMQ_USER") { "guest" }
+            registry.add("RABBITMQ_PASSWORD") { "guest" }
+            registry.add("SMTP_HOST") { "127.0.0.1" }
+            registry.add("SMTP_PORT") { greenMail.smtp.port }
+        }
+
+        @JvmStatic
+        @AfterAll
+        fun stopGreenMail() {
+            greenMail.stop()
+        }
+    }
+}
