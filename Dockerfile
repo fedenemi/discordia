@@ -18,7 +18,8 @@ FROM eclipse-temurin:25-jre-alpine AS runtime
 
 WORKDIR /app
 
-RUN addgroup -S spring \
+RUN apk add --no-cache curl \
+    && addgroup -S spring \
     && adduser -S spring -G spring
 
 COPY --from=builder --chown=spring:spring /workspace/application.jar /app/application.jar
