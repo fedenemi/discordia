@@ -238,6 +238,59 @@ services:
       servers-db:
         condition: service_healthy
 
+  notifications-db:
+    image: postgres:18.6-bookworm
+    environment:
+      POSTGRES_DB: ${NOTIFICATIONS_DATABASE_NAME:?copy .env.example to .env}
+      POSTGRES_USER: ${NOTIFICATIONS_DATABASE_ADMIN_USER:?copy .env.example to .env}
+      POSTGRES_PASSWORD: ${NOTIFICATIONS_DATABASE_ADMIN_PASSWORD:?copy .env.example to .env}
+      APP_DATABASE_USER: ${NOTIFICATIONS_DATABASE_USER:?copy .env.example to .env}
+      APP_DATABASE_PASSWORD: ${NOTIFICATIONS_DATABASE_PASSWORD:?copy .env.example to .env}
+      MIGRATION_DATABASE_USER: ${NOTIFICATIONS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+      MIGRATION_DATABASE_PASSWORD: ${NOTIFICATIONS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+    ports:
+      - "${DATA_BIND_ADDRESS:-127.0.0.1}:${NOTIFICATIONS_POSTGRES_HOST_PORT:-55438}:5432"
+    volumes:
+      - notifications_postgres_data:/var/lib/postgresql
+      - ./database-init/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4.3.5-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?copy .env.example to .env}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?copy .env.example to .env}
+    ports:
+      - "${DATA_BIND_ADDRESS:-127.0.0.1}:${RABBITMQ_HOST_PORT:-5672}:5672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.31.0
+    ports:
+      - "${DATA_BIND_ADDRESS:-127.0.0.1}:${MAILPIT_SMTP_HOST_PORT:-1025}:1025"
+      - "${DATA_BIND_ADDRESS:-127.0.0.1}:${MAILPIT_UI_HOST_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
   messaging-db:
     image: mongo:8.0.29-noble
     environment:
@@ -348,6 +401,12 @@ volumes:
   servers_postgres_data:
     external: true
     name: discordia-local_servers_postgres_data
+  notifications_postgres_data:
+    external: true
+    name: discordia-local_notifications_postgres_data
+  rabbitmq_data:
+    external: true
+    name: discordia-local_rabbitmq_data
   messaging_mongodb_data:
     external: true
     name: discordia-local_messaging_mongodb_data
