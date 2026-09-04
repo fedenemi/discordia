@@ -51,6 +51,28 @@ x-servers-migration-environment: &servers-migration-environment
   DATABASE_MIGRATION_USER: ${SERVERS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
   DATABASE_MIGRATION_PASSWORD: ${SERVERS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
 
+x-notifications-environment: &notifications-environment
+  DATABASE_HOST: notifications-db
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${NOTIFICATIONS_DATABASE_NAME:?copy .env.example to .env}
+  DATABASE_USER: ${NOTIFICATIONS_DATABASE_USER:?copy .env.example to .env}
+  DATABASE_PASSWORD: ${NOTIFICATIONS_DATABASE_PASSWORD:?copy .env.example to .env}
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.example to .env}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?copy .env.example to .env}
+  RABBITMQ_VIRTUAL_HOST: /
+  SMTP_HOST: mailpit
+  SMTP_PORT: 1025
+  HEALTH_READINESS_TIMEOUT_SECONDS: ${NOTIFICATIONS_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
+
+x-notifications-migration-environment: &notifications-migration-environment
+  DATABASE_HOST: notifications-db
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${NOTIFICATIONS_DATABASE_NAME:?copy .env.example to .env}
+  DATABASE_MIGRATION_USER: ${NOTIFICATIONS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+  DATABASE_MIGRATION_PASSWORD: ${NOTIFICATIONS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+
 x-messaging-environment: &messaging-environment
   MONGODB_HOST: messaging-db
   MONGODB_PORT: 27017
@@ -290,6 +312,38 @@ services:
       retries: 10
       start_period: 5s
     restart: unless-stopped
+
+  notifications:
+    image: discordia-notifications:local
+    build:
+      context: ../discordia-notifications
+      dockerfile: Dockerfile
+    environment: *notifications-environment
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${NOTIFICATIONS_HOST_PORT:-18005}:8080"
+    depends_on:
+      notifications-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/livez"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  notifications-migrations:
+    profiles: ["tools"]
+    image: discordia-notifications:local
+    environment: *notifications-migration-environment
+    command: ["--spring.profiles.active=migration"]
+    depends_on:
+      notifications-db:
+        condition: service_healthy
 
   messaging-db:
     image: mongo:8.0.29-noble
