@@ -31,16 +31,16 @@ Vite will display the local address, usually `http://localhost:5173`.
 
 ## Commands
 
-| Command                | Purpose                                      |
-| ---------------------- | -------------------------------------------- |
-| `npm run dev`          | Starts the local server                      |
-| `npm run build`        | Generates the production site in `dist/`     |
-| `npm run preview`      | Serves the contents of `dist/` locally       |
-| `npm run format:check` | Checks formatting                            |
-| `npm run lint`         | Runs Oxlint                                  |
-| `npm run typecheck`    | Checks TypeScript                            |
-| `npm test`             | Runs tests once                              |
-| `npm run validate`     | Runs all of the checks above                 |
+| Command                | Purpose                                  |
+| ---------------------- | ---------------------------------------- |
+| `npm run dev`          | Starts the local server                  |
+| `npm run build`        | Generates the production site in `dist/` |
+| `npm run preview`      | Serves the contents of `dist/` locally   |
+| `npm run format:check` | Checks formatting                        |
+| `npm run lint`         | Runs Oxlint                              |
+| `npm run typecheck`    | Checks TypeScript                        |
+| `npm test`             | Runs tests once                          |
+| `npm run validate`     | Runs all of the checks above             |
 
 Before opening a pull request:
 
