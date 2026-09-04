@@ -15,8 +15,8 @@ Copy .env.example and export its values into the process environment. Spring Boo
 .env files automatically.
 
 Environment values are mapped directly into Spring Boot's DataSource, Flyway, RabbitMQ, Mail,
-MVC, and server configuration properties. The service does not maintain parallel wrappers for
-framework configuration.
+and server configuration properties. Readiness uses a service-specific property so its deadline
+does not change Spring MVC's global asynchronous request timeout.
 
 The API uses DATABASE_USER and DATABASE_PASSWORD. Flyway runs separately with
 DATABASE_MIGRATION_USER and DATABASE_MIGRATION_PASSWORD; administrator credentials are never
@@ -58,9 +58,27 @@ The Docker environment is managed by the adjacent discordia-infra repository.
 Liveness checks only the process. Readiness requires PostgreSQL, RabbitMQ, and SMTP and returns
 HTTP 503 when a dependency fails or the configured deadline expires.
 
+## API documentation
+
+The OpenAPI contract is available at http://127.0.0.1:8080/v3/api-docs. Swagger UI is available
+at http://127.0.0.1:8080/swagger-ui.html.
+
 ## Tests
 
 ~~~bash
-./gradlew ktfmtCheck test build
+./gradlew ktfmtCheck build
 docker build --tag discordia-notifications:local .
 ~~~
+
+`build` also enforces at least 70% line coverage through JaCoCo. The HTML coverage report is
+written to `build/reports/jacoco/test/html/index.html`.
+
+## Shared Git hooks
+
+Configure this clone once to use the hooks committed in `.githooks`:
+
+~~~bash
+git config core.hooksPath .githooks
+~~~
+
+The pre-commit hook runs `./gradlew ktfmtCheck` and rejects commits containing formatting errors.
