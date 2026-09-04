@@ -40,7 +40,7 @@ jobs:
 
       - name: Verify bootstrapped database roles
         run: |
-          for service in users-db-test profiles-db-test servers-db-test; do
+          for service in users-db-test profiles-db-test servers-db-test notifications-db-test; do
             docker compose --env-file .env.test.example -f compose.test.yaml \
               exec -T "$service" bash -c \
               'PGPASSWORD="$APP_DATABASE_PASSWORD" psql --username "$APP_DATABASE_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --command "SELECT (NOT rolsuper) AND NOT has_schema_privilege(current_user, '\''public'\'', '\''CREATE'\'') FROM pg_roles WHERE rolname = current_user" | grep --quiet --fixed-strings t && PGPASSWORD="$MIGRATION_DATABASE_PASSWORD" psql --username "$MIGRATION_DATABASE_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --command "SELECT (NOT rolsuper) AND has_schema_privilege(current_user, '\''public'\'', '\''CREATE'\'') FROM pg_roles WHERE rolname = current_user" | grep --quiet --fixed-strings t'
