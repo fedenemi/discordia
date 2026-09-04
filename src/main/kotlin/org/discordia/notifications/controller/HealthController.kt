@@ -34,10 +34,7 @@ class HealthController(
 
         return try {
             val status =
-                probe.get(
-                    healthReadinessProperties.timeout.toMillis(),
-                    TimeUnit.MILLISECONDS,
-                )
+                probe.get(healthReadinessProperties.timeout.toMillis(), TimeUnit.MILLISECONDS)
             responseFor(status)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()

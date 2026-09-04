@@ -7,9 +7,7 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan
 import org.springframework.boot.runApplication
 import org.springframework.core.env.Profiles
 
-@SpringBootApplication
-@ConfigurationPropertiesScan
-class NotificationsApplication
+@SpringBootApplication @ConfigurationPropertiesScan class NotificationsApplication
 
 fun main(args: Array<String>) {
     val context = runApplication<NotificationsApplication>(*args)
