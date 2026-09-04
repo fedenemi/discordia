@@ -11,16 +11,16 @@ compromised.
 | Runtime | API and readiness checks | Reads and writes application data |
 
 Credentials are owned per service and are never shared between Users, Profiles,
-Servers, and Messaging.
+Servers, Notifications, and Messaging.
 
 ## PostgreSQL
 
-Users, Profiles, and Servers each have their own PostgreSQL database.
+Users, Profiles, Servers, and Notifications each have their own PostgreSQL database.
 
-- The administrator initializes the database but is not available to Alembic or
-  the API.
-- The migration role owns the service schema and runs Alembic. It is not a
-  superuser and cannot create databases or roles.
+- The administrator initializes the database but is not available to migration
+  tools or the API.
+- The migration role owns the service schema and runs Alembic or Flyway. It is
+  not a superuser and cannot create databases or roles.
 - The runtime role can use tables and sequences but cannot create schema objects.
 
 ## MongoDB
