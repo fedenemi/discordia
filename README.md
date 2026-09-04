@@ -1,25 +1,25 @@
 # discordia-backoffice
 
-Panel web interno para la administracion de la plataforma Discordia.
+Internal web dashboard for administering the Discordia platform.
 
-La base usa **React 19**, **TypeScript 6**, **Vite 8** y **React Router**. Esta inicializacion incluye
-estructura, herramientas de calidad y una pantalla neutral; todavia no implementa autenticacion,
-gestion de usuarios o servidores, investigaciones ni metricas reales.
+The foundation uses **React 19**, **TypeScript 6**, **Vite 8**, and **React Router**. This initial
+setup includes structure, quality tools, and a neutral screen; it does not yet implement
+authentication, user or server management, investigations, or real metrics.
 
-## Requisitos
+## Requirements
 
 - Node.js 22 LTS
-- npm 10 o superior
+- npm 10 or later
 - Git
 
-Se recomienda usar `nvm`:
+Using `nvm` is recommended:
 
 ```bash
 nvm install
 nvm use
 ```
 
-## Puesta en marcha
+## Getting started
 
 ```bash
 npm install
@@ -27,70 +27,70 @@ cp .env.example .env
 npm run dev
 ```
 
-Vite mostrara la direccion local, normalmente `http://localhost:5173`.
+Vite will display the local address, usually `http://localhost:5173`.
 
-## Comandos
+## Commands
 
-| Comando                | Uso                                      |
-| ---------------------- | ---------------------------------------- |
-| `npm run dev`          | Inicia el servidor local                 |
-| `npm run build`        | Genera el sitio de produccion en `dist/` |
-| `npm run preview`      | Sirve localmente el resultado de `dist/` |
-| `npm run format:check` | Comprueba el formato                     |
-| `npm run lint`         | Ejecuta Oxlint                           |
-| `npm run typecheck`    | Comprueba TypeScript                     |
-| `npm test`             | Ejecuta las pruebas una vez              |
-| `npm run validate`     | Ejecuta todos los controles anteriores   |
+| Command                | Purpose                                      |
+| ---------------------- | -------------------------------------------- |
+| `npm run dev`          | Starts the local server                      |
+| `npm run build`        | Generates the production site in `dist/`     |
+| `npm run preview`      | Serves the contents of `dist/` locally       |
+| `npm run format:check` | Checks formatting                            |
+| `npm run lint`         | Runs Oxlint                                  |
+| `npm run typecheck`    | Checks TypeScript                            |
+| `npm test`             | Runs tests once                              |
+| `npm run validate`     | Runs all of the checks above                 |
 
-Antes de abrir un pull request:
+Before opening a pull request:
 
 ```bash
 npm run validate
 ```
 
-## Estructura
+## Structure
 
 ```text
 src/
-├── app/                  # Router, providers y composicion global
-├── components/ui/        # Componentes visuales reutilizables
-├── features/             # Modulos administrativos
+├── app/                  # Router, providers, and global composition
+├── components/ui/        # Reusable UI components
+├── features/             # Administrative modules
 │   ├── auth/
 │   ├── investigations/
 │   ├── metrics/
 │   ├── servers/
 │   └── users/
-├── lib/                  # Infraestructura transversal
+├── lib/                  # Shared infrastructure
 │   ├── api/
 │   ├── auth/
 │   └── config/
-├── pages/                # Entradas de cada ruta
-├── styles/               # Estilos y tokens globales
-└── main.tsx              # Punto de entrada del navegador
+├── pages/                # Entry points for each route
+├── styles/               # Global styles and tokens
+└── main.tsx              # Browser entry point
 ```
 
-Las responsabilidades y reglas para extender estas carpetas estan detalladas en
+The responsibilities and rules for extending these folders are detailed in
 [`docs/architecture.md`](docs/architecture.md).
 
-## Variables de entorno
+## Environment variables
 
 ```text
 VITE_API_BASE_URL=/api
 VITE_API_PROXY_TARGET=
 ```
 
-- `VITE_API_BASE_URL` es la ruta que usara el navegador.
-- `VITE_API_PROXY_TARGET` activa el proxy local de `/api` hacia `discordia-gateway` cuando se
-  complete con una URL.
+- `VITE_API_BASE_URL` is the path used by the browser.
+- `VITE_API_PROXY_TARGET` enables the local `/api` proxy to `discordia-gateway` once it is set to
+  a URL.
 
-Las variables `VITE_*` quedan incluidas en el navegador. Nunca deben contener secretos, tokens o
-contrasenas.
+`VITE_*` variables are included in the browser. They must never contain secrets, tokens, or
+passwords.
 
-## Estado de la inicializacion
+## Initial setup status
 
-- La aplicacion abre una pantalla base de Discordia Backoffice.
-- El router esta preparado, pero solo existe la ruta `/`.
-- No hay login administrativo ni rutas protegidas implementadas.
-- No hay llamadas HTTP ni datos simulados de negocio.
-- No hay configuracion de despliegue hasta que el equipo elija el destino del backoffice.
-- No se copiaron recursos ni funcionalidades especificas de Bazaar.
+- The application opens a Discordia Backoffice base screen.
+- The router is ready, but only the `/` route exists.
+- No administrative login or protected routes are implemented.
+- There are no HTTP calls or mocked business data.
+- There is no deployment configuration until the team chooses a destination for the backoffice.
+- No Bazaar-specific assets or features were copied.

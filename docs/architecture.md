@@ -1,38 +1,37 @@
-# Arquitectura inicial
+# Initial architecture
 
-## Objetivo
+## Purpose
 
-`discordia-backoffice` es una aplicacion web interna para el personal de Discordia. Su alcance es
-distinto al cliente publico `discordia-app`: concentra operaciones administrativas de plataforma y
-no las funciones cotidianas de comunidades o mensajeria.
+`discordia-backoffice` is an internal web application for Discordia staff. Its scope differs from
+the public `discordia-app` client: it focuses on administrative platform operations, not the daily
+functions of communities or messaging.
 
-El backoffice consumira los servicios exclusivamente mediante `discordia-gateway`. No debe conocer
-direcciones privadas de cada microservicio.
+The backoffice will consume services exclusively through `discordia-gateway`. It must not know the
+private addresses of individual microservices.
 
-## Limites de las carpetas
+## Folder boundaries
 
 ### `src/app`
 
-Contiene el enrutamiento, los providers globales y la composicion de la aplicacion. Las rutas deben
-delegar la interfaz y el comportamiento en paginas y funcionalidades; no deben acumular reglas de
-negocio.
+Contains routing, global providers, and application composition. Routes must delegate UI and
+behavior to pages and features; they should not accumulate business rules.
 
 ### `src/pages`
 
-Contiene los puntos de entrada de cada URL. Una pagina compone funcionalidades, pero no implementa
-por si misma el acceso HTTP ni mantiene estado transversal.
+Contains the entry points for each URL. A page composes features, but does not itself implement
+HTTP access or maintain shared state.
 
 ### `src/features`
 
-Organiza el codigo por capacidad administrativa:
+Organizes code by administrative capability:
 
-- `auth`: acceso del personal y control de sesion.
-- `users`: listado, filtros, suspension y reactivacion de usuarios.
-- `servers`: listado, suspension y eliminacion administrativa de servidores.
-- `investigations`: expedientes de usuarios o servidores.
-- `metrics`: indicadores globales y exportaciones administrativas.
+- `auth`: staff access and session control.
+- `users`: user listing, filtering, suspension, and reactivation.
+- `servers`: server listing, suspension, and administrative deletion.
+- `investigations`: user or server cases.
+- `metrics`: global indicators and administrative exports.
 
-Cuando comience una funcionalidad se crean solamente las subcarpetas necesarias, por ejemplo:
+When starting a feature, create only the necessary subfolders, for example:
 
 ```text
 features/users/
@@ -45,34 +44,34 @@ features/users/
 
 ### `src/components/ui`
 
-Componentes visuales genericos sin reglas de una funcionalidad concreta. Una pieza usada por un
-solo modulo debe comenzar dentro de ese modulo.
+Generic UI components with no rules tied to a specific feature. A piece used by only one module
+should start within that module.
 
 ### `src/lib`
 
-Infraestructura compartida:
+Shared infrastructure:
 
-- `api`: cliente HTTP, errores comunes y futuros contratos generados desde OpenAPI.
-- `auth`: persistencia y renovacion de la sesion administrativa.
-- `config`: lectura y validacion de configuracion publica.
+- `api`: HTTP client, common errors, and future contracts generated from OpenAPI.
+- `auth`: administrative session persistence and renewal.
+- `config`: public configuration reading and validation.
 
-## Autenticacion y autorizacion
+## Authentication and authorization
 
-Ocultar una ruta en React no constituye seguridad. El gateway y los servicios deben validar la
-identidad administrativa y los permisos en cada operacion. El frontend solamente refleja esos
-permisos para guiar la interfaz.
+Hiding a route in React does not provide security. The gateway and services must validate the
+administrative identity and permissions for every operation. The frontend only reflects those
+permissions to guide the interface.
 
-El mecanismo de sesion no se define en esta inicializacion porque depende del contrato de
-`discordia-users` y `discordia-gateway`.
+The session mechanism is not defined in this initial setup because it depends on the contracts of
+`discordia-users` and `discordia-gateway`.
 
-## Dependencias
+## Dependencies
 
-La base conserva un conjunto minimo: React, React Router y las herramientas de desarrollo. Nuevas
-librerias de formularios, estado, datos, graficos o animacion se agregaran cuando exista un caso de
-uso concreto y con una justificacion en el pull request.
+The foundation keeps a minimal set: React, React Router, and development tools. New libraries for
+forms, state, data, charts, or animation will be added when there is a concrete use case and a
+justification in the pull request.
 
-## Referencia anterior
+## Previous reference
 
-El backoffice de Bazaar se uso para orientar la separacion entre `app`, `features`, `pages`, `lib` y
-estilos. No se copiaron sus dominios, contratos HTTP, datos simulados, recursos visuales ni
-configuracion de despliegue.
+The Bazaar backoffice was used to guide the separation between `app`, `features`, `pages`, `lib`,
+and styles. Its domains, HTTP contracts, mocked data, visual assets, and deployment configuration
+were not copied.
