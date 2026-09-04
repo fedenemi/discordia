@@ -32,9 +32,9 @@ spring:
     port: ${SMTP_PORT}
     username: ${SMTP_USERNAME:}
     password: ${SMTP_PASSWORD:}
-  mvc:
-    async:
-      request-timeout: ${HEALTH_READINESS_TIMEOUT_SECONDS:2}s
+  app:
+    health:
+      readiness-timeout: ${HEALTH_READINESS_TIMEOUT_SECONDS:2}s
 
 management:
   endpoint:
