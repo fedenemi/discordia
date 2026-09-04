@@ -2,6 +2,8 @@ package org.discordia.notifications
 
 import java.time.Duration
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import org.discordia.notifications.config.HealthReadinessProperties
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.amqp.autoconfigure.RabbitProperties
@@ -40,6 +42,8 @@ class NotificationsApplicationTests {
 
     @Autowired private lateinit var webMvcProperties: WebMvcProperties
 
+    @Autowired private lateinit var healthReadinessProperties: HealthReadinessProperties
+
     @Test
     fun bindsEnvironmentIntoSpringBootProperties() {
         assertEquals(
@@ -52,6 +56,7 @@ class NotificationsApplicationTests {
         assertEquals("/", rabbitProperties.virtualHost)
         assertEquals("localhost", mailProperties.host)
         assertEquals(3025, mailProperties.port)
-        assertEquals(Duration.ofSeconds(2), webMvcProperties.async.requestTimeout)
+        assertEquals(Duration.ofSeconds(2), healthReadinessProperties.timeout)
+        assertNull(webMvcProperties.async.requestTimeout)
     }
 }

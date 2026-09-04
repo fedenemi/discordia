@@ -1,11 +1,10 @@
 package org.discordia.notifications.controller
 
-import java.time.Duration
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import org.discordia.notifications.config.HealthReadinessProperties
 import org.springframework.beans.factory.annotation.Qualifier
-import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.autoconfigure.task.TaskExecutionAutoConfiguration
 import org.springframework.boot.health.contributor.Status
 import org.springframework.context.annotation.Profile
@@ -21,8 +20,7 @@ class HealthController(
     private val healthGroupProbe: HealthGroupProbe,
     @Qualifier(TaskExecutionAutoConfiguration.APPLICATION_TASK_EXECUTOR_BEAN_NAME)
     private val healthProbeExecutor: AsyncTaskExecutor,
-    @Value($$"${app.health.readiness-timeout:2s}")
-    private val readinessTimeout: Duration,
+    private val healthReadinessProperties: HealthReadinessProperties,
 ) {
 
     @GetMapping("/livez")
@@ -35,12 +33,12 @@ class HealthController(
         val probe = healthProbeExecutor.submit<Status?> { healthGroupProbe.status("readiness") }
 
         return try {
-            responseFor(
+            val status =
                 probe.get(
-                    readinessTimeout.toMillis(),
+                    healthReadinessProperties.timeout.toMillis(),
                     TimeUnit.MILLISECONDS,
                 )
-            )
+            responseFor(status)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             unavailableResponse()

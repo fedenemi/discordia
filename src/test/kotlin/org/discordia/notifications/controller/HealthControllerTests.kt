@@ -5,11 +5,11 @@ import java.util.concurrent.Executors
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import org.discordia.notifications.config.HealthReadinessProperties
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.springframework.boot.health.contributor.Status
-import org.springframework.boot.webmvc.autoconfigure.WebMvcProperties
 import org.springframework.core.task.support.TaskExecutorAdapter
 import org.springframework.http.HttpStatus
 
@@ -27,7 +27,7 @@ class HealthControllerTests {
     @Test
     fun livenessUsesOnlyTheActuatorLivenessGroup() {
         `when`(healthGroupProbe.status("liveness")).thenReturn(Status.UP)
-        val controller = HealthController(healthGroupProbe, taskExecutor, webMvcProperties())
+        val controller = HealthController(healthGroupProbe, taskExecutor, readinessProperties())
 
         val response = controller.liveness()
 
@@ -39,7 +39,7 @@ class HealthControllerTests {
     @Test
     fun readinessReturnsUnavailableForDownHealth() {
         `when`(healthGroupProbe.status("readiness")).thenReturn(Status.DOWN)
-        val controller = HealthController(healthGroupProbe, taskExecutor, webMvcProperties())
+        val controller = HealthController(healthGroupProbe, taskExecutor, readinessProperties())
 
         val response = controller.readiness()
 
@@ -50,7 +50,7 @@ class HealthControllerTests {
     @Test
     fun readinessReturnsOkForUpHealth() {
         `when`(healthGroupProbe.status("readiness")).thenReturn(Status.UP)
-        val controller = HealthController(healthGroupProbe, taskExecutor, webMvcProperties())
+        val controller = HealthController(healthGroupProbe, taskExecutor, readinessProperties())
 
         val response = controller.readiness()
 
@@ -61,7 +61,7 @@ class HealthControllerTests {
     @Test
     fun readinessReturnsUnavailableWhenActuatorThrows() {
         `when`(healthGroupProbe.status("readiness")).thenThrow(IllegalStateException())
-        val controller = HealthController(healthGroupProbe, taskExecutor, webMvcProperties())
+        val controller = HealthController(healthGroupProbe, taskExecutor, readinessProperties())
 
         val response = controller.readiness()
 
@@ -79,7 +79,7 @@ class HealthControllerTests {
             HealthController(
                 healthGroupProbe,
                 taskExecutor,
-                webMvcProperties(Duration.ofMillis(10)),
+                readinessProperties(Duration.ofMillis(10)),
             )
 
         val response = controller.readiness()
@@ -88,6 +88,6 @@ class HealthControllerTests {
         assertEquals(HealthResponse("unavailable"), response.body)
     }
 
-    private fun webMvcProperties(timeout: Duration = Duration.ofSeconds(2)) =
-        WebMvcProperties().also { it.async.requestTimeout = timeout }
+    private fun readinessProperties(timeout: Duration = Duration.ofSeconds(2)) =
+        HealthReadinessProperties(timeout)
 }

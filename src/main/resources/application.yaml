@@ -32,9 +32,11 @@ spring:
     port: ${SMTP_PORT}
     username: ${SMTP_USERNAME:}
     password: ${SMTP_PASSWORD:}
-  app:
-    health:
-      readiness-timeout: ${HEALTH_READINESS_TIMEOUT_SECONDS:2}s
+
+discordia:
+  health:
+    readiness:
+      timeout: ${HEALTH_READINESS_TIMEOUT_SECONDS:2}s
 
 management:
   endpoint:
