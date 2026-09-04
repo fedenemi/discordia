@@ -445,6 +445,71 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  redis:
+    image: redis:8.8.2-alpine3.23
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  gateway:
+    image: discordia-gateway:local
+    build:
+      context: ../discordia-gateway
+      dockerfile: Dockerfile
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${GATEWAY_HOST_PORT:-18006}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget --quiet --output-document=- http://127.0.0.1:8100/status/ready >/dev/null
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  app:
+    image: discordia-app:local
+    build:
+      context: ../discordia-app
+      dockerfile: Dockerfile
+      args:
+        EXPO_PUBLIC_API_URL: ${GATEWAY_PUBLIC_URL:-http://127.0.0.1:18006}
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${APP_WEB_HOST_PORT:-18008}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  backoffice:
+    image: discordia-backoffice:local
+    build:
+      context: ../discordia-backoffice
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${GATEWAY_PUBLIC_URL:-http://127.0.0.1:18006}
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${BACKOFFICE_HOST_PORT:-18007}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
 volumes:
   users_postgres_data:
     external: true

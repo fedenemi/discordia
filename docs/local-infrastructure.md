@@ -14,9 +14,13 @@ production deployment definition.
 | Notifications | PostgreSQL, RabbitMQ, SMTP (Mailpit) |
 | Messaging | MongoDB |
 | Voice | LiveKit |
+| Gateway | Redis for distributed rate-limit counters |
+| App | Gateway public URL embedded in the web export |
+| Backoffice | Gateway public URL embedded in the web build |
 
-Compose builds each API from its sibling repository and connects the containers
-through its internal network.
+Compose builds each API, the gateway, and both web clients from their sibling
+repositories and connects the containers through its internal network. Native
+Expo development remains outside Compose.
 
 ## Configuration and networking
 
@@ -39,11 +43,16 @@ The normal order is:
 1. Build the API images and start their dependencies.
 2. Wait for the dependency healthchecks.
 3. Run the migration jobs from the `tools` profile.
-4. Start the APIs with runtime credentials.
+4. Start the APIs, gateway, and web clients.
 
 `/livez` checks only the API process. `/readyz` checks the service's required
 dependencies with a bounded timeout. Notifications requires PostgreSQL, RabbitMQ,
 and SMTP to be ready.
+
+Kong runs in DB-less mode, reads immutable routes from `discordia-gateway`, and
+uses Redis only for rate-limit counters. Redis is not a business datastore. The
+gateway does not become unavailable merely because one backend is down; clients
+can continue reaching unaffected services.
 
 ## Data and tests
 
