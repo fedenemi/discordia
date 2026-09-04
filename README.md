@@ -15,6 +15,8 @@ cp .env.example .env
 docker volume create discordia-local_users_postgres_data
 docker volume create discordia-local_profiles_postgres_data
 docker volume create discordia-local_servers_postgres_data
+docker volume create discordia-local_notifications_postgres_data
+docker volume create discordia-local_rabbitmq_data
 docker volume create discordia-local_messaging_mongodb_data
 ```
 
@@ -79,8 +81,8 @@ to be a LAN address; update `VOICE_LIVEKIT_WEBSOCKET_URL` at the same time.
 Build the APIs and start their dependencies:
 
 ```bash
-docker compose build users profiles servers messaging voice
-docker compose up -d users-db profiles-db servers-db messaging-db livekit
+docker compose build users profiles servers notifications messaging voice
+docker compose up -d users-db profiles-db servers-db notifications-db rabbitmq mailpit messaging-db livekit
 ```
 
 Apply migrations with their dedicated identities before serving traffic:
@@ -89,6 +91,7 @@ Apply migrations with their dedicated identities before serving traffic:
 docker compose --profile tools run --rm users-migrations
 docker compose --profile tools run --rm profiles-migrations
 docker compose --profile tools run --rm servers-migrations
+docker compose --profile tools run --rm notifications-migrations
 docker compose --profile tools run --rm messaging-migrations
 ```
 
@@ -98,7 +101,7 @@ not yet use a distributed lock.
 Start the APIs and inspect their status:
 
 ```bash
-docker compose up -d users profiles servers messaging voice
+docker compose up -d users profiles servers notifications messaging voice
 docker compose ps
 ```
 
@@ -107,11 +110,15 @@ docker compose ps
 | users | `http://127.0.0.1:18000` | `127.0.0.1:55432` | `users-db:5432` |
 | profiles | `http://127.0.0.1:18001` | `127.0.0.1:55434` | `profiles-db:5432` |
 | servers | `http://127.0.0.1:18002` | `127.0.0.1:55436` | `servers-db:5432` |
+| notifications | `http://127.0.0.1:18005` | `127.0.0.1:55438` | `notifications-db:5432` |
 | messaging | `http://127.0.0.1:18003` | `127.0.0.1:57017` | `messaging-db:27017` |
 
 Voice is available at `http://127.0.0.1:18004`. Its default LiveKit signaling
 URL is `ws://127.0.0.1:17880`; WebRTC also uses TCP `17881` and UDP `17882`.
-Each API exposes `/livez`, `/readyz`, and `/docs`.
+RabbitMQ is published on `127.0.0.1:5672`. Mailpit accepts SMTP on
+`127.0.0.1:1025` and exposes its captured-message UI at
+`http://127.0.0.1:8025`. Each API exposes `/livez` and `/readyz`; the
+Python APIs also expose `/docs`.
 
 ## Integration tests
 
@@ -128,6 +135,7 @@ Run each suite from this repository:
 (cd ../discordia-users && RUN_POSTGRES_INTEGRATION_TESTS=1 uv run pytest tests/integration)
 (cd ../discordia-profiles && RUN_POSTGRES_INTEGRATION_TESTS=1 uv run pytest tests/integration)
 (cd ../discordia-servers && RUN_POSTGRES_INTEGRATION_TESTS=1 uv run pytest tests/integration)
+(cd ../discordia-notifications && ./gradlew test)
 (cd ../discordia-messaging && RUN_MONGODB_INTEGRATION_TESTS=1 uv run pytest tests/integration)
 (cd ../discordia-voice && RUN_LIVEKIT_INTEGRATION_TESTS=1 uv run pytest tests/integration)
 ```

@@ -11,6 +11,7 @@ production deployment definition.
 | Users | PostgreSQL |
 | Profiles | PostgreSQL |
 | Servers | PostgreSQL |
+| Notifications | PostgreSQL, RabbitMQ, SMTP (Mailpit) |
 | Messaging | MongoDB |
 | Voice | LiveKit |
 
@@ -27,9 +28,9 @@ each application:
 USERS_DATABASE_USER → DATABASE_USER inside Users
 ```
 
-Containers use internal names such as `users-db:5432`. Host access uses the
-published `127.0.0.1` ports listed in the README. API, database, and LiveKit bind
-addresses are configured separately.
+Containers use internal names such as `users-db:5432`, `rabbitmq:5672`, and
+`mailpit:1025`. Host access uses the published `127.0.0.1` ports listed in the
+README. API and dependency bind addresses are configured separately.
 
 ## Startup
 
@@ -40,13 +41,15 @@ The normal order is:
 3. Run the migration jobs from the `tools` profile.
 4. Start the APIs with runtime credentials.
 
-`/livez` checks only the API process. `/readyz` checks the corresponding database
-or LiveKit with a bounded timeout.
+`/livez` checks only the API process. `/readyz` checks the service's required
+dependencies with a bounded timeout. Notifications requires PostgreSQL, RabbitMQ,
+and SMTP to be ready.
 
 ## Data and tests
 
-Development databases use external volumes and survive `docker compose down`.
-The test Compose file uses `tmpfs`, so its data is isolated and discarded when
+Development databases and RabbitMQ use external volumes and survive
+`docker compose down`. Mailpit is disposable. The test Compose file uses
+`tmpfs` or container-local storage, so its data is isolated and discarded when
 the test containers stop.
 
 Infra CI validates both Compose files, starts the test dependencies, verifies
