@@ -1,10 +1,17 @@
 package org.discordia.notifications
 
+import kotlin.system.exitProcess
+import org.springframework.boot.SpringApplication
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.runApplication
+import org.springframework.core.env.Profiles
 
 @SpringBootApplication class NotificationsApplication
 
 fun main(args: Array<String>) {
-    runApplication<NotificationsApplication>(*args)
+    val context = runApplication<NotificationsApplication>(*args)
+
+    if (context.environment.acceptsProfiles(Profiles.of("migration"))) {
+        exitProcess(SpringApplication.exit(context))
+    }
 }
