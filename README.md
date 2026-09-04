@@ -78,11 +78,11 @@ to be a LAN address; update `VOICE_LIVEKIT_WEBSOCKET_URL` at the same time.
 
 ## Start
 
-Build the APIs and start their dependencies:
+Build the services and web clients, then start backend dependencies:
 
 ```bash
-docker compose build users profiles servers notifications messaging voice
-docker compose up -d users-db profiles-db servers-db notifications-db rabbitmq mailpit messaging-db livekit
+docker compose build users profiles servers notifications messaging voice gateway app backoffice
+docker compose up -d users-db profiles-db servers-db notifications-db rabbitmq mailpit messaging-db livekit redis
 ```
 
 Apply migrations with their dedicated identities before serving traffic:
@@ -98,10 +98,10 @@ docker compose --profile tools run --rm messaging-migrations
 Only one `messaging-migrations` job may run at a time; its migration runner does
 not yet use a distributed lock.
 
-Start the APIs and inspect their status:
+Start the APIs, gateway, and web clients, then inspect their status:
 
 ```bash
-docker compose up -d users profiles servers notifications messaging voice
+docker compose up -d users profiles servers notifications messaging voice gateway app backoffice
 docker compose ps
 ```
 
@@ -119,6 +119,13 @@ RabbitMQ is published on `127.0.0.1:5672`. Mailpit accepts SMTP on
 `127.0.0.1:1025` and exposes its captured-message UI at
 `http://127.0.0.1:8025`. Each API exposes `/livez` and `/readyz`; the
 Python APIs also expose `/docs`.
+
+Public client traffic enters through the gateway at
+`http://127.0.0.1:18006`. Gateway liveness and readiness are available at
+`/livez` and `/readyz`. The backoffice is served at
+`http://127.0.0.1:18007`, and the Expo web client at
+`http://127.0.0.1:18008`. Redis is internal to Compose and is not published to
+the host.
 
 ## Integration tests
 
