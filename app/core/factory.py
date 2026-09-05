@@ -1,4 +1,4 @@
-"""Construct the Users application and own its process-scoped resources."""
+"""Construct the identity application and own its process-scoped resources."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager

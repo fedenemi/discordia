@@ -1,7 +1,7 @@
 [project]
 name = "discordia-users"
 version = "0.1.0"
-description = "Discordia account and authentication service."
+description = "Discordia identity, authentication, and profile service."
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [

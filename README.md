@@ -1,6 +1,11 @@
 # discordia-users
 
-Owns Discordia user accounts and authentication.
+Owns Discordia accounts, authentication, sessions, and user profiles.
+
+Account and profile data share one service and one PostgreSQL database because
+they form a single identity boundary and are read or changed together in common
+flows. Profile capabilities belong in a dedicated module inside this service;
+they are not a separate deployment or database.
 
 ## Requirements
 
