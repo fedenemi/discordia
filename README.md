@@ -2,6 +2,9 @@
 
 Owns Discordia community servers, membership, channels, roles, and permissions.
 
+See [Architecture](docs/architecture.md) before adding modules or cross-service
+contracts.
+
 ## Requirements
 
 - Python 3.13
