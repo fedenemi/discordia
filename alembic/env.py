@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 from app import modules
-from app.core.config import DatabaseMigrationCredentials, Settings
+from app.core.config import DatabaseMigrationSettings
 from app.db.base import Base
 
 config = context.config
@@ -34,8 +34,9 @@ def load_module_models() -> None:
 
 load_module_models()
 target_metadata = Base.metadata
-settings = Settings()
-database_url = DatabaseMigrationCredentials().apply_to(settings.database).url
+migration_settings = DatabaseMigrationSettings()
+database_url = migration_settings.url
+config.attributes["runtime_role"] = migration_settings.database_runtime_role
 
 
 def run_migrations_offline() -> None:
@@ -68,7 +69,22 @@ def do_run_migrations(connection: Connection) -> None:
 
 async def run_async_migrations() -> None:
     """Open and close the dedicated Alembic engine."""
-    connectable = create_async_engine(database_url, poolclass=pool.NullPool)
+    connectable = create_async_engine(
+        database_url,
+        poolclass=pool.NullPool,
+        connect_args={
+            "timeout": migration_settings.database_migration_connect_timeout_seconds,
+            "server_settings": {
+                "statement_timeout": str(
+                    int(migration_settings.database_migration_statement_timeout_seconds * 1000)
+                ),
+                "lock_timeout": str(
+                    int(migration_settings.database_migration_lock_timeout_seconds * 1000)
+                ),
+            },
+        },
+        hide_parameters=True,
+    )
 
     try:
         async with connectable.connect() as connection:
