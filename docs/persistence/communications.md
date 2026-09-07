@@ -1,0 +1,94 @@
+# Communications persistence
+
+[Persistence index](../persistence-design.md) · MongoDB / asynchronous PyMongo
+
+Durable channel text history, sequence allocation, send deduplication and deletion.
+Voice participants, mute state and WebRTC signaling are transient; media stays peer to peer.
+
+## Model
+
+| Collection | Purpose and key invariant |
+| --- | --- |
+| `channel_streams` | `_id = channel_id`; server ID, sequence counter, last-message time, terminal deletion fence and purge acknowledgement ID |
+| `messages` | Message UUID, external server/channel/author IDs, client request ID, sequence, content and time |
+| `message_outbox` | Stable event UUID, metadata payload, retry lease, publication/failure state and retention deadline |
+
+```mermaid
+flowchart LR
+    streams[channel_streams] -->|channel_id| messages[messages]
+    messages -->|Atomic send| outbox[message_outbox]
+    streams -->|Purge acknowledgement| outbox
+```
+
+Exact fields and validators: [documents](../../../discordia-communications/app/modules/messages/documents.py),
+[version 0001_message_storage](../../../discordia-communications/app/db/migrations/versions/v0001_message_storage.py).
+Server/channel IDs belong to Servers, author IDs to Users; MongoDB has no FKs.
+Transactions enforce local server/channel agreement. Streams contain no replicated
+names, permissions or membership arrays.
+
+Strict validators enforce shapes, states and counters. UUIDs use standard subtype 4;
+JSON Schema accepts binary values, so typed boundaries also reject non-UUID decoding.
+Sequences use BSON int64 and decimal strings in transport. Dates use UTC BSON precision.
+Messages contain 1–2,000 Unicode code points, cannot be all whitespace and retain submitted text.
+
+## Indexes
+
+| Index beyond built-in `_id` | Purpose |
+| --- | --- |
+| Unique `messages(channel_id, sequence)` | History ordering, replay and channel purge |
+| Unique `messages(author_id, client_message_id)` | Send deduplication across retries/channels |
+| Outbox `(available_at, _id)`, pending only | Due publication claims |
+| Outbox `(channel_id, event_type, _id)` | Purge message events while retaining acknowledgements |
+| Outbox TTL `purge_after`, zero delay | Seven-day published-event retention |
+| Streams `(deleted_at, _id)`, fenced/unpurged only | Resume interrupted purges |
+
+## Send, replay and publication
+
+- Validate current Users session and Servers text-channel admission before creating
+  a stream or accessing history. Client permission claims are never authoritative.
+- In one bounded transaction, reject fenced streams, resolve author/request retries,
+  increment the counter, and insert message plus metadata event. Matching retries
+  return the original result; changed channel/content conflicts. Message time is
+  `max(now, last_message_at)`; rolled-back sends consume no sequence.
+- Use primary reads, snapshot transactions and majority commit/write acknowledgement.
+  Driver retries may rerun callbacks: never perform external side effects inside them.
+  Confirm acceptance only after commit; uncertain results retain the client request ID.
+- History pages use channel-scoped sequence cursors, default 50, maximum 100, with
+  primary/majority reads. On reconnect, attach live delivery before capturing the
+  high-water sequence, replay to it and merge buffered events. Deduplicate IDs and
+  advance only contiguous cursors; buffer overflow triggers replay.
+- Claim publication atomically with a fresh lease ID/deadline. Only its current owner
+  may complete the attempt after broker confirmation. Crashes can duplicate or reorder
+  events; retain stable IDs and explicit failed work.
+
+| Event | Payload |
+| --- | --- |
+| `communications.message_created.v1` | Server/channel/message/author IDs, sequence and time; no body or recipient array |
+| `communications.channel_history_deleted.v1` | Server/channel IDs, source deletion event ID and completion time |
+
+## Channel deletion and retention
+
+On `servers.channel_deleted.v1`, first persist a terminal stream fence (even for an
+empty channel). Concurrent sends write the same stream and therefore commit before
+the fence or fail/retry against it. Close live access, then batch-delete messages
+and message-created outbox entries. Once empty, atomically record completion and
+its acknowledgement event. Replays reuse the stored acknowledgement ID, even after
+outbox retention. Delayed publications cannot revive deleted state.
+
+Messages live until channel deletion; minimal stream tombstones remain for replay
+safety. Published events expire after seven days; pending/failed work has no TTL.
+TTL is cleanup, never authorization or proof of purge. Do not log message bodies,
+tokens, database URIs or signaling payloads.
+
+## Runtime and remaining scope
+
+Version collections, validators and indexes outside API startup; retries reject
+incompatible definitions and unknown versions. Run one migration executor at a time.
+An authenticated local replica set enables transactions, not high availability.
+Each process owns/closes its async client; each transaction owns its session.
+
+Send/history APIs, publishers, purge workers and realtime replay remain to implement.
+Admission envelopes, multi-instance fan-out, voice coordination and connection expiry
+need explicit contracts; revocations must reach every live instance. Voice is capped
+at seven participants. DMs, attachments, reactions, individual message editing/deletion,
+search, private calls, custom status, video and screen sharing remain optional/deferred.
