@@ -4,6 +4,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from pymongo import ReadPreference
+from pymongo.read_concern import ReadConcern
+from pymongo.write_concern import WriteConcern
 
 from app.core.config import Settings
 from app.core.health import router as health_router
@@ -26,7 +29,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         application.state.settings = resolved_settings
         application.state.mongo_client = client
-        application.state.mongo_database = client[resolved_settings.mongodb.name]
+        application.state.mongo_database = client.get_database(
+            resolved_settings.mongodb.name,
+            read_preference=ReadPreference.PRIMARY,
+            read_concern=ReadConcern("majority"),
+            write_concern=WriteConcern("majority"),
+        )
 
         try:
             yield
