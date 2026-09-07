@@ -22,7 +22,15 @@ SessionFactory = async_sessionmaker[AsyncSession]
 
 def create_database_engine(settings: Settings) -> AsyncEngine:
     """Create the reusable engine without opening a database connection."""
-    return create_async_engine(settings.database.url, pool_pre_ping=True)
+    return create_async_engine(
+        settings.database.url,
+        pool_pre_ping=True,
+        pool_size=settings.database.pool_size,
+        max_overflow=settings.database.max_overflow,
+        pool_timeout=settings.database.pool_timeout_seconds,
+        connect_args={"timeout": settings.database.connect_timeout_seconds},
+        hide_parameters=True,
+    )
 
 
 def create_session_factory(engine: AsyncEngine) -> SessionFactory:
