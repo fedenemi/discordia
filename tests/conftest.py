@@ -15,6 +15,13 @@ def settings() -> Iterator[Settings]:
             name="discordia_communications_test",
             user="discordia_communications_test",
             password="test-only-password",
+            replica_set="discordia_communications_test_rs",
+            direct_connection=True,
+            server_selection_timeout_seconds=0.1,
+            connect_timeout_seconds=0.1,
+            socket_timeout_seconds=0.1,
+            max_pool_size=5,
+            wait_queue_timeout_seconds=0.1,
         ),
         health=HealthSettings(readiness_timeout_seconds=0.05),
     )
