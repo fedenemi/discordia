@@ -16,6 +16,7 @@ from typing import Any
 from pymongo import ASCENDING
 
 from app.db.migrations import versions
+from app.db.migrations.constants import SCHEMA_MIGRATIONS_COLLECTION
 
 MigrationOperation = Callable[[Any], Awaitable[None]]
 
@@ -76,16 +77,45 @@ async def run_migrations(
     Returns:
         The versions applied by this invocation, in execution order.
     """
-    migration_log = database["_schema_migrations"]
-    await migration_log.create_index(
-        [("version", ASCENDING)],
-        name="uq_schema_migrations_version",
-        unique=True,
+    selected_migrations = tuple(migrations if migrations is not None else discover_migrations())
+    known_versions = [migration.version for migration in selected_migrations]
+    if len(known_versions) != len(set(known_versions)):
+        raise ValueError("MongoDB migration versions must be unique")
+
+    migration_log = database[SCHEMA_MIGRATIONS_COLLECTION]
+    current_indexes = await migration_log.index_information()
+    history_index = current_indexes.get("uq_schema_migrations_version")
+    if history_index is None:
+        await migration_log.create_index(
+            [("version", ASCENDING)],
+            name="uq_schema_migrations_version",
+            unique=True,
+        )
+    else:
+        raw_keys = history_index["key"]
+        history_keys = list(raw_keys.items()) if hasattr(raw_keys, "items") else list(raw_keys)
+    if history_index is not None and (
+        history_keys != [("version", ASCENDING)]
+        or not history_index.get("unique", False)
+        or history_index.get("collation") is not None
+        or history_index.get("partialFilterExpression") is not None
+        or history_index.get("sparse", False)
+        or history_index.get("hidden", False)
+    ):
+        raise RuntimeError("schema migration history index has an incompatible definition")
+
+    history = (
+        await migration_log.find({}, {"_id": 0, "version": 1})
+        .sort("version", ASCENDING)
+        .to_list(length=len(known_versions) + 1)
     )
+    applied_versions = [document["version"] for document in history]
+    if applied_versions != known_versions[: len(applied_versions)]:
+        raise RuntimeError("schema migration history is unknown or out of order")
 
     applied: list[str] = []
-    for migration in migrations if migrations is not None else discover_migrations():
-        if await migration_log.find_one({"version": migration.version}) is not None:
+    for migration in selected_migrations:
+        if migration.version in applied_versions:
             continue
 
         await migration.upgrade(database)
