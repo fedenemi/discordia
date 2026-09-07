@@ -2,29 +2,65 @@
 
 import asyncio
 
+import asyncpg
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
 
 from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
+EXPECTED_DATABASE_REVISION = "0001_identity_schema"
+
+SCHEMA_READINESS_QUERY = """
+    SELECT
+        (SELECT count(*) = 1 AND min(version_num) = $1
+         FROM alembic_version) AS revision_ready,
+        to_regclass('public.users') IS NOT NULL
+        AND to_regclass('public.profiles') IS NOT NULL
+        AND to_regclass('public.sessions') IS NOT NULL
+        AND to_regclass('public.password_reset_tokens') IS NOT NULL
+        AND to_regclass('public.account_actions') IS NOT NULL
+        AND to_regclass('public.identity_outbox') IS NOT NULL AS schema_ready
+    """
+
 
 async def _database_is_ready(request: Request) -> bool:
-    """Return whether PostgreSQL responds before the configured deadline."""
+    """Check the expected schema on a disposable, deadline-bound connection."""
     settings: Settings = request.app.state.settings
-    session_factory = request.app.state.session_factory
+    timeout = settings.health.readiness_timeout_seconds
+    database = settings.database
+    connection: asyncpg.Connection | None = None
 
     try:
-        async with asyncio.timeout(settings.health.readiness_timeout_seconds):
-            async with session_factory() as session:
-                await session.execute(text("SELECT 1"))
+        async with asyncio.timeout(timeout):
+            connection = await asyncpg.connect(
+                host=database.host,
+                port=database.port,
+                database=database.name,
+                user=database.user,
+                password=database.password.get_secret_value(),
+                timeout=min(database.connect_timeout_seconds, timeout),
+                command_timeout=timeout,
+                server_settings={"statement_timeout": str(max(1, int(timeout * 1000)))},
+            )
+            result = await connection.fetchrow(
+                SCHEMA_READINESS_QUERY,
+                EXPECTED_DATABASE_REVISION,
+            )
     except Exception:
         # Readiness intentionally turns dependency failures into a bounded 503.
         return False
+    finally:
+        if connection is not None:
+            # A synchronous abort cannot wait on an unresponsive server and
+            # cancels asyncpg's pending command-cancellation task, if present.
+            connection.terminate()
 
-    return True
+    if result is None:
+        return False
+    revision_ready, schema_ready = result
+    return bool(revision_ready and schema_ready)
 
 
 @router.get("/livez")
@@ -35,7 +71,7 @@ async def livez() -> dict[str, str]:
 
 @router.get("/readyz")
 async def readyz(request: Request) -> JSONResponse:
-    """Report whether the service can reach PostgreSQL within its timeout."""
+    """Report whether PostgreSQL has the exact schema expected by this process."""
     if await _database_is_ready(request):
         return JSONResponse(content={"status": "ok"})
 
