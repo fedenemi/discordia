@@ -1,52 +1,51 @@
 # Database roles
 
-Each service database has three identities. They are separate so an API cannot
-change its schema or administer the database if its runtime credentials are
-compromised.
+Each service database has three identities so a compromised API cannot alter
+its schema or administer its database.
 
 | Identity | Used by | Access |
 | --- | --- | --- |
-| Administrator | Database bootstrap | Creates the database and scoped identities |
-| Migration | One-off migration job | Creates and changes schema objects |
+| Administrator | Database bootstrap | Creates scoped identities |
+| Migration | One-off migration job | Creates and changes schema or indexes |
 | Runtime | API and readiness checks | Reads and writes application data |
 
-Credentials are owned per service and are never shared between Users, Profiles,
-Servers, Notifications, and Messaging.
+Credentials are never shared between Users, Servers, Communications, and
+Notifications.
 
 ## PostgreSQL
 
-Users, Profiles, Servers, and Notifications each have their own PostgreSQL database.
+Users, Servers, and Notifications each own a PostgreSQL database. The
+administrator is available only during bootstrap. Alembic or Flyway uses the
+migration role, while the API receives a runtime role that cannot create schema
+objects or temporary tables. Migrations grant access explicitly: business tables
+allow scoped DML, schema history is read-only, and Users account actions allow
+only INSERT/SELECT. Bootstrap refuses unexpected ownership and does not reset
+existing passwords.
 
-- The administrator initializes the database but is not available to migration
-  tools or the API.
-- The migration role owns the service schema and runs Alembic or Flyway. It is
-  not a superuser and cannot create databases or roles.
-- The runtime role can use tables and sequences but cannot create schema objects.
+Profile data belongs to the Users database because profiles are part of the
+same identity boundary, not a separate service.
 
 ## MongoDB
 
-Messaging uses identities scoped to `discordia_messaging`.
+Communications owns `discordia_communications`. Its migration identity has
+`readWrite` and `dbAdmin` for versioned data changes and index management. The
+runtime identity has a custom role with CRUD on `channel_streams`, `messages`,
+and `message_outbox`, plus read-only `_schema_migrations`. It cannot administer
+collections/indexes or write migration history. Authenticated bootstrap can narrow
+the known former `readWrite` assignment after verifying its existing password;
+unexpected roles or privileges fail closed.
 
-- The administrator is the local bootstrap account and is not passed to the API.
-- The migration identity has `readWrite` and `dbAdmin` for data changes and
-  index management.
-- The runtime identity has only `readWrite`.
-
-Only one Messaging migration job may run at a time because its runner does not
-currently provide a distributed lock.
+Only one Communications migration job may run at a time because the current
+runner does not implement a distributed lock.
 
 ## Lifecycle
 
-The database initialization scripts create or reconcile these identities when a
-fresh database starts. Existing copied volumes require running the scripts once
-manually, as documented in the main README.
-
-The expected order is:
-
-1. Start the database.
+1. Start the database and bootstrap scoped identities.
 2. Run migrations with the migration identity.
 3. Start the API with the runtime identity.
 
-Production may provision the identities differently, but it must keep the same
+Production may provision identities differently but must preserve this
 separation. Administrator credentials must never be injected into API
 containers.
+
+See the [persistence index](persistence-design.md) for service models and migration constraints.
