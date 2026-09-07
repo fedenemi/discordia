@@ -23,6 +23,11 @@ cp .env.example .env
 uv sync --locked --all-groups
 ```
 
+Before running locally, replace both password placeholders in `.env` with the
+matching Users runtime and migration credentials provisioned through
+[Infra setup](../discordia-infra/README.md#configuration). Keep `.env` ignored;
+use separate credentials for integration tests.
+
 The application and readiness probe use the runtime identity configured through
 `DATABASE_USER` and `DATABASE_PASSWORD`. Alembic uses the separate
 `DATABASE_MIGRATION_USER` and `DATABASE_MIGRATION_PASSWORD` identity. Both share
@@ -52,6 +57,8 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 The Docker environment is managed by the `discordia-infra` repository.
+The direct URLs below are for local diagnostics and development; they bypass Kong.
+Application clients must use the gateway.
 
 | Endpoint | Local process | Docker Compose |
 | --- | --- | --- |

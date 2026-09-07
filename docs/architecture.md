@@ -1,14 +1,17 @@
 # Users architecture
 
 Users owns Discordia identity: accounts, authentication, sessions, recovery,
-global staff state, blocks, and user profiles. Profiles are a module inside this
-service because their data and lifecycle are part of the same identity boundary.
+global staff state, and user profiles. Blocks would belong to Users if included;
+they remain optional and unimplemented. Profiles share this identity boundary.
 
 Users does not own community membership, channel permissions, message history,
 realtime connections, or notification delivery. Other services consume explicit
 Users contracts and never query its database directly.
 
 ## Application boundaries
+
+The current identity module contains persistence models. The structure below guides
+future business implementation; routers, use-case services and workers are not yet implemented.
 
 - `app/main.py` is the process entrypoint and exposes the application created by
   the factory.
@@ -34,5 +37,6 @@ startup must not call `create_all()` or apply migrations.
 
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout.
+with a bounded timeout, checking the expected Alembic revision and required table
+presence. It does not audit every column, constraint, index or grant.
 

@@ -26,7 +26,7 @@ SCHEMA_READINESS_QUERY = """
 
 
 async def _database_is_ready(request: Request) -> bool:
-    """Check the expected schema on a disposable, deadline-bound connection."""
+    """Check migration revision and table presence on a deadline-bound connection."""
     settings: Settings = request.app.state.settings
     timeout = settings.health.readiness_timeout_seconds
     database = settings.database
@@ -71,7 +71,7 @@ async def livez() -> dict[str, str]:
 
 @router.get("/readyz")
 async def readyz(request: Request) -> JSONResponse:
-    """Report whether PostgreSQL has the exact schema expected by this process."""
+    """Report PostgreSQL availability, expected revision, and required table presence."""
     if await _database_is_ready(request):
         return JSONResponse(content={"status": "ok"})
 
