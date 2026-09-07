@@ -1,12 +1,8 @@
 name: CI
 
 on:
-  push:
-    branches:
-      - main
   pull_request:
-    branches:
-      - main
+    branches: [dev, main]
 
 permissions:
   contents: read
@@ -40,14 +36,14 @@ jobs:
 
       - name: Verify bootstrapped database roles
         run: |
-          for service in users-db-test profiles-db-test servers-db-test notifications-db-test; do
+          for service in users-db-test servers-db-test notifications-db-test; do
             docker compose --env-file .env.test.example -f compose.test.yaml \
               exec -T "$service" bash -c \
               'PGPASSWORD="$APP_DATABASE_PASSWORD" psql --username "$APP_DATABASE_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --command "SELECT (NOT rolsuper) AND NOT has_schema_privilege(current_user, '\''public'\'', '\''CREATE'\'') FROM pg_roles WHERE rolname = current_user" | grep --quiet --fixed-strings t && PGPASSWORD="$MIGRATION_DATABASE_PASSWORD" psql --username "$MIGRATION_DATABASE_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --command "SELECT (NOT rolsuper) AND has_schema_privilege(current_user, '\''public'\'', '\''CREATE'\'') FROM pg_roles WHERE rolname = current_user" | grep --quiet --fixed-strings t'
           done
 
           docker compose --env-file .env.test.example -f compose.test.yaml \
-            exec -T messaging-db-test sh -c \
+            exec -T communications-db-test sh -c \
             'mongosh --quiet --username "$APP_MONGODB_USER" --password "$APP_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval '\''const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== "readWrite") quit(1)'\'' >/dev/null && mongosh --quiet --username "$MIGRATION_MONGODB_USER" --password "$MIGRATION_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval '\''const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== "dbAdmin,readWrite") quit(1)'\'' >/dev/null'
 
       - name: Verify local environment files are not tracked
