@@ -82,32 +82,15 @@ services:
       - name: users-api
         paths:
           - /api/v1/users
-        strip_path: true
+          - /api/v1/profiles
+        strip_path: false
     plugins: &standard-rate-limit
       - name: rate-limiting
         config: &standard-rate-limit-config
           minute: 120
           limit_by: ip
-          policy: redis
+          policy: local
           fault_tolerant: false
-          redis:
-            host: redis
-            port: 6379
-            database: 0
-            timeout: 2000
-
-  - name: profiles
-    url: http://profiles:8000
-    connect_timeout: 5000
-    read_timeout: 5000
-    write_timeout: 5000
-    retries: 2
-    routes:
-      - name: profiles-api
-        paths:
-          - /api/v1/profiles
-        strip_path: true
-    plugins: *standard-rate-limit
 
   - name: servers
     url: http://servers:8000
@@ -119,20 +102,25 @@ services:
       - name: servers-api
         paths:
           - /api/v1/servers
-        strip_path: true
+        strip_path: false
     plugins: *standard-rate-limit
 
-  - name: messaging
-    url: http://messaging:8000
+  - name: communications
+    url: http://communications:8000
     connect_timeout: 5000
     read_timeout: 3600000
     write_timeout: 5000
     retries: 1
     routes:
-      - name: messaging-api
+      - name: communications-api
         paths:
-          - /api/v1/messaging
-        strip_path: true
+          - /api/v1/messages
+          - /api/v1/voice
+        strip_path: false
+      - name: communications-websocket
+        paths:
+          - /ws
+        strip_path: false
     plugins: *standard-rate-limit
 
   - name: notifications
@@ -145,19 +133,5 @@ services:
       - name: notifications-api
         paths:
           - /api/v1/notifications
-        strip_path: true
+        strip_path: false
     plugins: *standard-rate-limit
-
-  - name: voice
-    url: http://voice:8000
-    connect_timeout: 5000
-    read_timeout: 5000
-    write_timeout: 5000
-    retries: 2
-    routes:
-      - name: voice-api
-        paths:
-          - /api/v1/voice
-        strip_path: true
-    plugins: *standard-rate-limit
-

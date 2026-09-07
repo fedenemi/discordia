@@ -1,34 +1,28 @@
-# ADR 0001: Run Kong in DB-less mode
-
-- Status: Accepted
-- Date: 2026-09-04
+# ADR 0001: Run Kong without a database
 
 ## Context
 
-Discordia requires one public entry point for HTTP and WebSocket routing, token
-validation, and rate limiting. Gateway policy must be reproducible in local and
-deployed environments without becoming another source of business data.
+Discordia needs one entry point for routing, authentication, and rate limiting.
+Gateway configuration should be reproducible and should not add another
+PostgreSQL database to operate.
 
 ## Decision
 
-Use Kong Gateway OSS 3.9.3 in DB-less mode. Store routes and plugins in a
-declarative YAML file, disable the Admin API, and use Redis only for distributed
-rate-limit counters.
+Run Kong in DB-less mode and keep its configuration in `config/kong.yaml`.
+Disable the Admin API and use Kong's `local` rate-limit policy for the single
+gateway instance. Counters stay in memory without an external counter store.
 
 ## Alternatives
 
-- Database-backed Kong adds another PostgreSQL lifecycle and mutable control
-  plane without a current requirement for runtime administration.
-- NGINX can proxy traffic efficiently but would require more custom work for
-  authentication and distributed rate limiting.
-- Implementing a custom gateway would duplicate mature proxy behavior and
-  increase the security-sensitive code owned by the team.
+Database-backed Kong adds a mutable control plane that the project does not
+need. NGINX or a custom gateway would require more security-sensitive work from
+the team.
 
 ## Consequences
 
-- Gateway changes are reviewed and deployed as immutable configuration.
-- Each replica receives the complete configuration at startup.
-- Runtime configuration through the Admin API is unavailable by design.
-- JWT and route-specific rate-limit policies require follow-up ADRs once their
-  contracts are known.
-
+Gateway changes go through Git and deployment. Runtime administration is not
+available, and authentication policy still needs its own decision once the JWT
+contract is defined. Rate-limit counters reset on restart and are not shared
+between gateway replicas; horizontal scaling requires a new counter-coordination
+decision. Login and recovery limits per IP and account remain separate
+authentication-contract work.

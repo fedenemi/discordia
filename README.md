@@ -7,7 +7,7 @@ runs in DB-less mode and loads its complete routing policy from
 ## Responsibilities
 
 - Route versioned public paths to the owning backend service.
-- Preserve WebSocket upgrades for Messaging.
+- Preserve WebSocket upgrades for Communications.
 - Apply CORS, correlation IDs, security headers, and baseline rate limiting.
 - Validate session tokens after the authentication contract is approved.
 
@@ -31,13 +31,12 @@ docker run --rm --entrypoint kong discordia-gateway:local \
 
 ## Run
 
-Use the central Compose project so Kong can resolve the backend and Redis
-service names:
+Use the central Compose project so Kong can resolve the backend service names:
 
 ```bash
 cd ../discordia-infra
 docker compose build gateway
-docker compose up -d redis gateway
+docker compose up -d gateway
 ```
 
 The proxy is available at `http://127.0.0.1:18006`. Its health probes are:
@@ -55,4 +54,3 @@ docker compose down
 ```
 
 This command does not delete named volumes.
-
