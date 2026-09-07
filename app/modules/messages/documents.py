@@ -1,0 +1,93 @@
+"""Typed document shapes for Communications-owned MongoDB collections."""
+
+from datetime import datetime, timedelta
+from typing import Literal, TypedDict
+from uuid import UUID
+
+from bson.int64 import Int64
+
+MessageEventType = Literal["communications.message_created.v1"]
+HistoryDeletedEventType = Literal["communications.channel_history_deleted.v1"]
+OutboxEventType = MessageEventType | HistoryDeletedEventType
+OutboxStatus = Literal["pending", "published", "failed"]
+PUBLISHED_OUTBOX_RETENTION = timedelta(days=7)
+
+
+class ChannelStreamDocument(TypedDict):
+    """Represent a channel-local sequence counter and terminal deletion fence."""
+
+    _id: UUID
+    server_id: UUID
+    last_sequence: Int64
+    last_message_at: datetime | None
+    created_at: datetime
+    deleted_at: datetime | None
+    deletion_event_id: UUID | None
+    history_purged_at: datetime | None
+    purge_event_id: UUID | None
+
+
+class MessageDocument(TypedDict):
+    """Represent one immutable channel message."""
+
+    _id: UUID
+    server_id: UUID
+    channel_id: UUID
+    author_id: UUID
+    client_message_id: UUID
+    sequence: Int64
+    content: str
+    created_at: datetime
+
+
+class MessageCreatedPayload(TypedDict):
+    """Describe the metadata-only message-created event payload."""
+
+    server_id: UUID
+    channel_id: UUID
+    message_id: UUID
+    author_id: UUID
+    sequence: Int64
+    created_at: datetime
+
+
+class ChannelHistoryDeletedPayload(TypedDict):
+    """Describe the channel-history deletion acknowledgement payload."""
+
+    server_id: UUID
+    channel_id: UUID
+    deletion_event_id: UUID
+    purged_at: datetime
+
+
+class MessageOutboxDocument(TypedDict):
+    """Represent a durable publication attempt and its terminal state."""
+
+    _id: UUID
+    server_id: UUID
+    channel_id: UUID
+    event_type: OutboxEventType
+    payload: MessageCreatedPayload | ChannelHistoryDeletedPayload
+    created_at: datetime
+    status: OutboxStatus
+    available_at: datetime
+    lease_id: UUID | None
+    attempt_count: int
+    published_at: datetime | None
+    failed_at: datetime | None
+    last_error_code: str | None
+    purge_after: datetime | None
+
+
+def require_standard_uuid(value: object, *, field: str) -> UUID:
+    """Reject values that did not decode from standard BSON UUID subtype 4."""
+    if not isinstance(value, UUID):
+        raise ValueError(f"{field} must be a standard UUID")
+    return value
+
+
+def published_purge_after(published_at: datetime) -> datetime:
+    """Return the approved retention deadline for a published outbox document."""
+    if published_at.tzinfo is None or published_at.utcoffset() is None:
+        raise ValueError("published_at must be timezone-aware")
+    return published_at + PUBLISHED_OUTBOX_RETENTION
