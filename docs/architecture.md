@@ -3,7 +3,7 @@
 ## Purpose
 
 `discordia-backoffice` is an internal web application for Discordia staff. Its scope differs from
-the public `discordia-app` client: it focuses on administrative platform operations, not the daily
+the public mobile and web clients: it focuses on administrative platform operations, not the daily
 functions of communities or messaging.
 
 The backoffice will consume services exclusively through `discordia-gateway`. It must not know the
@@ -29,7 +29,8 @@ Organizes code by administrative capability:
 - `users`: user listing, filtering, suspension, and reactivation.
 - `servers`: server listing, suspension, and administrative deletion.
 - `investigations`: user or server cases.
-- `metrics`: global indicators and administrative exports.
+- `metrics`: Discordia-owned business indicators and administrative exports obtained through the
+  gateway.
 
 When starting a feature, create only the necessary subfolders, for example:
 
@@ -63,6 +64,12 @@ permissions to guide the interface.
 
 The session mechanism is not defined in this initial setup because it depends on the contracts of
 `discordia-users` and `discordia-gateway`.
+
+## Metrics and observability
+
+Discordia-owned business indicators reach the backoffice through the gateway. Operational logs,
+metrics, and traces remain in Datadog. The backoffice may link to or embed an approved read-only
+Datadog dashboard, but it must not call Datadog APIs directly or contain Datadog credentials.
 
 ## Dependencies
 

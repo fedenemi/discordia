@@ -1,12 +1,36 @@
-## Que cambia
+## Linear
 
-<!-- Resumen breve del cambio. -->
+<!-- List every related issue identifier, for example ABC-123. -->
 
-## Como se verifico
+-
 
-- [ ] `npm run validate`
-- [ ] Revision manual en el navegador
+## Summary
 
-## Notas
+<!-- State what changed and the observable outcome. -->
 
-<!-- Dependencias nuevas, decisiones de arquitectura o puntos pendientes. -->
+-
+
+## Acceptance criteria
+
+<!-- Mark each issue criterion and link or describe its evidence. -->
+
+- [ ] AC1 —
+
+## Scope and boundaries
+
+- Repositories or components changed:
+- Contracts or consumers affected:
+- Explicitly out of scope:
+
+## Verification
+
+| Command or runtime case | Result | Proves |
+| --- | --- | --- |
+| `exact command` | Passed / Not run | Acceptance criterion or invariant |
+
+## Impact
+
+- Migration-sensitive: No —
+- Configuration-sensitive: No —
+- Contract or deployment impact: None —
+- Remaining risk or skipped verification: None.
