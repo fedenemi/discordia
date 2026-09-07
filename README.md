@@ -7,6 +7,9 @@ they form a single identity boundary and are read or changed together in common
 flows. Profile capabilities belong in a dedicated module inside this service;
 they are not a separate deployment or database.
 
+See [Architecture](docs/architecture.md) before adding modules or cross-service
+contracts.
+
 ## Requirements
 
 - Python 3.13
