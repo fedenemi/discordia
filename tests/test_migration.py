@@ -1,0 +1,18 @@
+import ast
+from pathlib import Path
+
+
+def test_initial_revision_is_an_explicit_frozen_schema_snapshot() -> None:
+    revision_path = Path("alembic/versions/0001_identity_schema.py")
+    source = revision_path.read_text(encoding="utf-8")
+    module = ast.parse(source)
+    imported_roots = set()
+    for node in ast.walk(module):
+        if isinstance(node, ast.Import):
+            imported_roots.update(alias.name.split(".", maxsplit=1)[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            imported_roots.add(node.module.split(".", maxsplit=1)[0])
+
+    assert "app" not in imported_roots
+    assert source.count("op.create_table(") == 6
+    assert 'revision: str = "0001_identity_schema"' in source

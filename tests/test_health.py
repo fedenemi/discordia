@@ -1,79 +1,151 @@
 import asyncio
+from collections.abc import Sequence
 
+import pytest
 from fastapi.testclient import TestClient
 
-from app.core import factory
+from app.core import factory, health
 from app.core.config import Settings
 
 
-class StubSession:
-    def __init__(self, *, error: Exception | None = None, delay: float = 0) -> None:
+class StubConnection:
+    def __init__(
+        self,
+        *,
+        readiness: tuple[bool, bool] | None = (True, True),
+        error: Exception | None = None,
+        delay: float = 0,
+    ) -> None:
+        self.readiness = readiness
         self.error = error
         self.delay = delay
+        self.terminated = False
 
-    async def __aenter__(self) -> "StubSession":
-        return self
-
-    async def __aexit__(self, *args: object) -> None:
-        return None
-
-    async def execute(self, statement: object) -> None:
+    async def fetchrow(self, query: str, *arguments: object) -> Sequence[bool] | None:
         await asyncio.sleep(self.delay)
         if self.error is not None:
             raise self.error
+        assert arguments == (health.EXPECTED_DATABASE_REVISION,)
+        return self.readiness
+
+    def terminate(self) -> None:
+        self.terminated = True
 
 
-class StubSessionFactory:
-    def __init__(self, session: StubSession) -> None:
-        self.session = session
+class StubConnector:
+    def __init__(
+        self,
+        connection: StubConnection,
+        *,
+        error: Exception | None = None,
+    ) -> None:
+        self.connection = connection
+        self.error = error
         self.calls = 0
+        self.last_kwargs: dict[str, object] = {}
 
-    def __call__(self) -> StubSession:
+    async def __call__(self, **kwargs: object) -> StubConnection:
         self.calls += 1
-        return self.session
+        self.last_kwargs = kwargs
+        if self.error is not None:
+            raise self.error
+        return self.connection
 
 
-def test_livez_returns_ok_without_touching_database(settings: Settings) -> None:
+def _set_connector(
+    monkeypatch: pytest.MonkeyPatch,
+    connection: StubConnection,
+    *,
+    error: Exception | None = None,
+) -> StubConnector:
+    connector = StubConnector(connection, error=error)
+    monkeypatch.setattr(health.asyncpg, "connect", connector)
+    return connector
+
+
+def test_livez_returns_ok_without_touching_database(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+) -> None:
+    connector = _set_connector(
+        monkeypatch,
+        StubConnection(),
+        error=AssertionError("must not run"),
+    )
     application = factory.create_app(settings)
 
     with TestClient(application) as client:
-        session_factory = StubSessionFactory(StubSession(error=AssertionError("must not run")))
-        application.state.session_factory = session_factory
         response = client.get("/livez")
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-    assert session_factory.calls == 0
+    assert connector.calls == 0
 
 
-def test_readyz_returns_ok_when_database_responds(settings: Settings) -> None:
+def test_readyz_returns_ok_and_terminates_probe_connection(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+) -> None:
+    connection = StubConnection()
+    connector = _set_connector(monkeypatch, connection)
     application = factory.create_app(settings)
 
     with TestClient(application) as client:
-        application.state.session_factory = StubSessionFactory(StubSession())
         response = client.get("/readyz")
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+    assert connector.calls == 1
+    assert connector.last_kwargs["timeout"] == settings.health.readiness_timeout_seconds
+    assert connector.last_kwargs["command_timeout"] == settings.health.readiness_timeout_seconds
+    assert connector.last_kwargs["server_settings"] == {"statement_timeout": "50"}
+    assert connection.terminated is True
 
 
-def test_readyz_returns_503_when_database_fails(settings: Settings) -> None:
+def test_readyz_returns_503_when_database_connect_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+) -> None:
+    connector = _set_connector(monkeypatch, StubConnection(), error=OSError())
     application = factory.create_app(settings)
 
     with TestClient(application) as client:
-        application.state.session_factory = StubSessionFactory(StubSession(error=OSError()))
         response = client.get("/readyz")
 
     assert response.status_code == 503
     assert response.json() == {"status": "unavailable"}
+    assert connector.calls == 1
 
 
-def test_readyz_times_out(settings: Settings) -> None:
+@pytest.mark.parametrize("readiness", [(False, True), (True, False), None])
+def test_readyz_returns_503_when_schema_is_not_ready(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    readiness: tuple[bool, bool] | None,
+) -> None:
+    connection = StubConnection(readiness=readiness)
+    _set_connector(monkeypatch, connection)
     application = factory.create_app(settings)
 
     with TestClient(application) as client:
-        application.state.session_factory = StubSessionFactory(StubSession(delay=0.2))
         response = client.get("/readyz")
 
     assert response.status_code == 503
     assert response.json() == {"status": "unavailable"}
+    assert connection.terminated is True
+
+
+def test_readyz_timeout_terminates_the_unresponsive_connection(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+) -> None:
+    connection = StubConnection(delay=0.2)
+    _set_connector(monkeypatch, connection)
+    application = factory.create_app(settings)
+
+    with TestClient(application) as client:
+        response = client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "unavailable"}
+    assert connection.terminated is True

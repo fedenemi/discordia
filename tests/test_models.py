@@ -1,0 +1,61 @@
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint
+
+from app.db.base import Base
+from app.modules.identity.models import User
+
+EXPECTED_TABLES = {
+    "users",
+    "profiles",
+    "sessions",
+    "password_reset_tokens",
+    "account_actions",
+    "identity_outbox",
+}
+
+
+def test_identity_models_register_exactly_the_approved_tables() -> None:
+    assert set(Base.metadata.tables) == EXPECTED_TABLES
+    assert User.__table__.c.id.default is not None
+    assert User.__table__.c.id.default.is_callable
+
+
+def test_every_internal_user_reference_restricts_physical_deletion() -> None:
+    foreign_keys = [
+        constraint
+        for table in Base.metadata.tables.values()
+        for constraint in table.constraints
+        if isinstance(constraint, ForeignKeyConstraint)
+    ]
+
+    assert len(foreign_keys) == 6
+    assert {constraint.ondelete for constraint in foreign_keys} == {"RESTRICT"}
+    assert {
+        element.target_fullname for constraint in foreign_keys for element in constraint.elements
+    } == {"users.id"}
+
+
+def test_approved_conditional_and_prefix_indexes_are_mapped() -> None:
+    indexes = {
+        index.name: index for table in Base.metadata.tables.values() for index in table.indexes
+    }
+
+    assert indexes["uq_password_reset_tokens_outstanding_user"].unique is True
+    assert "consumed_at IS NULL" in str(
+        indexes["uq_password_reset_tokens_outstanding_user"].dialect_options["postgresql"]["where"]
+    )
+    assert indexes["ix_users_email_prefix"].dialect_options["postgresql"]["ops"] == {
+        "email": "text_pattern_ops"
+    }
+    assert indexes["ix_profiles_display_name_prefix"].dialect_options["postgresql"]["ops"] == {
+        "display_name_lower": "text_pattern_ops"
+    }
+
+
+def test_session_mapping_contains_the_seven_day_limit() -> None:
+    checks = {
+        constraint.name: str(constraint.sqltext)
+        for constraint in Base.metadata.tables["sessions"].constraints
+        if isinstance(constraint, CheckConstraint)
+    }
+
+    assert "interval '7 days'" in checks["ck_sessions_expiry"]
