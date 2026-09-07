@@ -31,9 +31,8 @@ must not be stored as message history. Media must never pass through FastAPI,
 MongoDB, RabbitMQ, or the API gateway.
 
 When multiple Communications instances are introduced, realtime events must be
-propagated through an approved pub/sub adapter. Redis is the preferred candidate
-because the gateway already uses it, but the dependency is not added until that
-protocol is implemented and covered by an ADR.
+propagated through an approved pub/sub adapter. Its technology and protocol
+remain undecided and must be covered by an ADR before implementation.
 
 ## Health and lifecycle
 
