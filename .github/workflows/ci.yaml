@@ -17,16 +17,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
-    env:
-      DATABASE_HOST: 127.0.0.1
-      DATABASE_PORT: 5432
-      DATABASE_NAME: discordia_servers_test
-      DATABASE_USER: discordia_servers_ci_app
-      DATABASE_PASSWORD: runtime-ci-only-password
-      DATABASE_MIGRATION_USER: discordia_servers_ci_migration
-      DATABASE_MIGRATION_PASSWORD: migration-ci-only-password
-      RUN_POSTGRES_INTEGRATION_TESTS: "1"
-
     services:
       postgres:
         image: postgres:17.9-bookworm
@@ -56,45 +46,28 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
-      - name: Verify lock file
-        run: uv lock --check
-
-      - name: Install dependencies
-        run: uv sync --locked --all-groups
-
       - name: Provision least-privilege database roles
         run: |
-          database_container="$(docker ps --quiet --filter ancestor=postgres:17.9-bookworm)"
+          database_container="${{ job.services.postgres.id }}"
           docker exec "$database_container" psql \
             --username discordia_servers_ci_admin --dbname discordia_servers_test --set ON_ERROR_STOP=1 \
             --command "CREATE ROLE discordia_servers_ci_migration LOGIN PASSWORD 'migration-ci-only-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION" \
             --command "CREATE ROLE discordia_servers_ci_app LOGIN PASSWORD 'runtime-ci-only-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION" \
             --command "REVOKE CREATE ON SCHEMA public FROM PUBLIC" \
+            --command "REVOKE TEMPORARY ON DATABASE discordia_servers_test FROM PUBLIC, discordia_servers_ci_app" \
             --command "GRANT CONNECT ON DATABASE discordia_servers_test TO discordia_servers_ci_migration, discordia_servers_ci_app" \
             --command "GRANT ALL ON SCHEMA public TO discordia_servers_ci_migration" \
-            --command "GRANT USAGE ON SCHEMA public TO discordia_servers_ci_app" \
-            --command "ALTER DEFAULT PRIVILEGES FOR ROLE discordia_servers_ci_migration IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO discordia_servers_ci_app" \
-            --command "ALTER DEFAULT PRIVILEGES FOR ROLE discordia_servers_ci_migration IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO discordia_servers_ci_app"
+            --command "GRANT USAGE ON SCHEMA public TO discordia_servers_ci_app"
 
-      - name: Check lint
-        run: uv run ruff check .
-
-      - name: Check formatting
-        run: uv run ruff format --check .
-
-      - name: Apply and verify migrations
-        run: |
-          uv run alembic upgrade head
-          uv run alembic check
-
-      - name: Run tests with coverage
-        run: uv run pytest -W default --cov=app --cov-report=term-missing
-
-      - name: Build runtime image
-        run: docker build --tag discordia-servers:ci .
-
-      - name: Verify runtime image
-        run: |
-          test "$(docker image inspect --format '{{.Config.User}}' discordia-servers:ci)" = "app"
-          docker run --rm --entrypoint sh discordia-servers:ci \
-            -c '! command -v pytest >/dev/null && ! command -v ruff >/dev/null'
+      - name: Run complete validation
+        env:
+          TEST_DATABASE_ENV_FILE: /dev/null
+          SERVERS_DATABASE_HOST: 127.0.0.1
+          SERVERS_DATABASE_PORT: 5432
+          SERVERS_DATABASE_NAME: discordia_servers_test
+          SERVERS_DATABASE_USER: discordia_servers_ci_app
+          SERVERS_DATABASE_PASSWORD: runtime-ci-only-password
+          SERVERS_DATABASE_MIGRATION_USER: discordia_servers_ci_migration
+          SERVERS_DATABASE_MIGRATION_PASSWORD: migration-ci-only-password
+          SERVERS_DATABASE_RUNTIME_ROLE: discordia_servers_ci_app
+        run: bash scripts/validate.sh
