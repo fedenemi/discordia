@@ -1,97 +1,128 @@
-# Notifications persistence
+# Notifications persistence and platform
 
-[Persistence index](../persistence-design.md) · PostgreSQL / JPA / Flyway
+[Persistence index](../persistence-design.md) · PostgreSQL / JPA / Flyway · [service README](../../../discordia-notifications/README.md)
 
-Channel/server unread indicators, read progress and recovery-email delivery state.
-Projections support these queries; they never grant access or validate recovery tokens.
+This milestone implements the Notifications V1 PostgreSQL schema, strict event
+contracts, bounded dependency probes, and operational configuration. It does not
+implement notification workflows.
 
-## Model
+## Implemented model
 
-| Table | Purpose and key invariant |
+The owning code is the source of exact column mappings:
+
+- [JPA models](../../../discordia-notifications/src/main/kotlin/org/discordia/notifications/model/)
+- [Flyway V1](../../../discordia-notifications/src/main/resources/db/migration/V1__notification_schema.sql)
+- [event contracts](../../../discordia-notifications/src/main/kotlin/org/discordia/notifications/contract/)
+
+| Table | Purpose | Important invariant |
+| --- | --- | --- |
+| `channel_activity` | Latest message high-water mark and deletion fence | Sequence is non-negative; deletion fields are paired |
+| `membership_read_scopes` | Membership incarnation and read scope | Access version is positive; lifecycle fields are paired |
+| `channel_reads` | Per-membership channel progress | Embedded `(membership_id, channel_id)` key and same-server composite FKs |
+| `recovery_email_jobs` | Deduplicated protected recovery work | Fingerprint is 32 bytes; attempts are bounded; completed payloads are erased |
+| `email_delivery_attempts` | Controlled delivery outcomes | Attempt number is 1–5; only job-attempt cleanup cascades |
+| `channel_deletion_acks` | Stable deletion acknowledgement publication | One acknowledgement per channel/server pair |
+
+Runtime grants are limited to DML on the six application tables and `SELECT` on
+`flyway_schema_history`. Parent deletes are restricted; only delivery attempts
+cascade from their recovery job. Bootstrap can be run again against retained data:
+it preserves migration ownership, removes runtime history mutation privileges, and
+re-grants read-only history access.
+Lifecycle flags, timestamps, payload pairs, and status combinations are schema
+invariants; runtime terminal transitions remain planned below.
+
+## Contracts and strict JSON
+
+The initial event types are:
+
+| Event | Payload focus |
 | --- | --- |
-| `channel_activity` | PK external channel ID; maximum message sequence and terminal deletion state |
-| `membership_read_scopes` | PK external membership incarnation; server/user IDs, event version and terminal removal |
-| `channel_reads` | PK `(membership_id, channel_id)`; monotonic read sequence; same-server composite FKs to scope/activity |
-| `recovery_email_jobs` | PK source event ID, unique reset ID, 32-byte envelope fingerprint, protected payload, expiry and lease |
-| `email_delivery_attempts` | Unique `(job_id, attempt_number)`; controlled outcome/time; FK cascades job cleanup |
-| `channel_deletion_acks` | Stable event ID; unique channel FK and publication state |
+| `communications.message_created.v1` | Server/channel/message/author IDs, sequence, created time |
+| `servers.membership_changed.v1` | Server/user/membership IDs, present state, access version, actor/time |
+| `servers.channel_deleted.v1` | Server/channel IDs, access version, request time |
+| `users.password_recovery_requested.v1` | User/reset IDs, expiry, protected recovery envelope |
+| `notifications.channel_state_deleted.v1` | Server/channel IDs, source event ID, completion time |
 
-```mermaid
-erDiagram
-    membership_read_scopes ||--o{ channel_reads : scopes
-    channel_activity ||--o{ channel_reads : tracks
-    channel_activity ||--o| channel_deletion_acks : acknowledges
-    recovery_email_jobs ||--o{ email_delivery_attempts : records
-```
+Every envelope contains `id`, `type`, `occurred_at`, and `payload`. JSON uses
+`snake_case`, canonical UUID strings, UTC ISO-8601 timestamps, and exact scalar
+types. Strings are not coerced into numbers or booleans; numbers are not coerced
+into strings, booleans, enums, or timestamps. Duplicate keys, trailing tokens,
+numeric timestamps, malformed UUIDs, malformed timestamps, and non-canonical
+unpadded Base64URL values are rejected. Unknown properties remain allowed so
+additive fields do not break an existing version.
 
-Exact schema: [JPA models](../../../discordia-notifications/src/main/kotlin/org/discordia/notifications/model/),
-[Flyway V1](../../../discordia-notifications/src/main/resources/db/migration/V1__notification_schema.sql).
-External user/reset IDs belong to Users; server/channel/membership IDs to Servers;
-message sequences to Communications. Internal FKs restrict deletion except attempt cleanup.
+Malformed JSON and validation failures return safe HTTP 400 Problem Details.
+Exception messages, payloads, binding details, and stack traces are not exposed.
 
-Indexes support active user scopes, removed-scope/channel cleanup, due jobs, abandoned
-leases, expiry and pending/published acknowledgements. Read sequences may exceed local
-activity because a confirmed read can arrive before its asynchronous activity event.
+Kong is the sole CORS authority. Notifications has no MVC CORS mapping and no
+`@CrossOrigin`; direct browser preflight is not approved by the service. Browser
+traffic uses the gateway’s explicit origin, method, header, and credential policy.
 
-## Unread and deletion rules
+## Readiness and operations
 
-- Message-created events advance activity by maximum sequence; only an advancing
-  sequence changes its timestamp. Duplicate/older events have no extra effect.
-- Membership removal is terminal for that incarnation, including out-of-order joins.
-  Rejoining creates a new scope. Trusted owner responses can fill missing projections
-  during event lag, but cannot revive removed/deleted IDs.
-- Validate the current session and authorized membership/channels before reading or
-  updating progress. Lock scope before channel activity when both are required.
-- Unread is `latest_sequence > COALESCE(read_sequence, 0)` for an authorized live
-  channel/current membership; aggregate booleans by server. Own sends do not silently
-  mark unseen messages read. Activity is eventually consistent.
-- Mark-read validates the channel-scoped committed sequence with Communications and
-  applies `GREATEST(existing, confirmed)`. Reject foreign/future sequences.
-- Mark-all captures authorized cutoffs in batches of at most 100. Each batch commits
-  independently; newer messages remain unread. Partial failure is explicit and safe
-  to retry. Use batched owner queries, not remote calls per channel.
-- Channel deletion first persists its fence, then removes reads in bounded batches.
-  Once empty, clear activity sequence/time and atomically store completion plus
-  `notifications.channel_state_deleted.v1` (server/channel IDs, source event ID, time).
-  Broker-confirmed retries reuse its stable acknowledgement ID. Membership removal
-  similarly fences before cleanup; delayed events cannot restore state.
+`/livez` is dependency-independent. `/readyz` retains the existing response body
+and returns `200` only when PostgreSQL responds, Flyway version `1` succeeded, all
+six tables exist, a fresh bounded RabbitMQ handshake succeeds, and a bounded SMTP
+greeting/quit exchange succeeds. Dependency or deadline failures return `503`.
+Probe connections, statements, sockets, and executor tasks are closed or cancelled
+on success, failure, timeout, and shutdown.
 
-## Recovery delivery rules
+Flyway runs only in the migration profile. JPA uses `ddl-auto: validate` and
+`open-in-view: false`. Compose starts database, bootstrap, migration, then API;
+a failed migration blocks the API. Notifications binds `0.0.0.0` in the container,
+while published ports remain loopback-bound by default.
 
-Deduplicate Users recovery events by event/reset ID and compare immutable envelope
-fingerprints; conflicting duplicates fail. Commit the job before acknowledging the
-broker. Users owns expiry (maximum one hour); late events create payload-free expired
-jobs. Queue delays and retries never extend token lifetime.
+## Planned and deferred
 
-The shared envelope uses maintained AES-256-GCM APIs, fresh nonce and a dedicated
-versioned key. Bind event/user/reset IDs and expiry as authenticated metadata;
-fingerprint the immutable envelope and metadata. Persist no plaintext email/token.
-Exact binary serialization and key provisioning require contract tests before adapters.
+The rules below are planned workflows. The current milestone provides the schema,
+contracts, bootstrap permissions, and probes; it does not provide their handlers,
+consumers, publishers, repositories, workers, or encryption/delivery adapters.
 
-Claim with `FOR UPDATE SKIP LOCKED`; allocate attempt and lease in one transaction.
-Perform bounded SMTP I/O outside it; only the matching lease can complete the attempt.
-Recover abandoned leases as `unknown`. Retry at most five times with exponential
-backoff from 60 seconds, capped at 15 minutes and always before expiry; permanent
-errors fail immediately. Erase ciphertext/key ID on sent/failed/expired transitions.
+### Planned unread and deletion workflows
 
-Job states are `pending`, `sending`, `sent`, `expired`, `failed`; only sending has
-lease fields. Attempts are `started`, `sent`, `transient_failure`, `permanent_failure`
-or `unknown`. `sent` means SMTP acceptance, not inbox delivery. Lost confirmation
-can duplicate email: reuse Message-ID and the same single-use link, without claiming
-exactly-once delivery. Logs/attempts retain controlled codes, never payloads/provider responses.
+- Message-created consumers will advance activity by maximum sequence. Only an
+  advancing sequence changes its timestamp; duplicate and older events are no-ops.
+- Membership removal will fence that membership incarnation before cleanup. A
+  rejoin creates a new scope, and delayed joins cannot revive a removed scope.
+- Every read or progress mutation will validate the current session, membership,
+  and channel authorization. Operations needing both projections will lock scope
+  before activity to keep lock order stable.
+- Unread will be `latest_sequence > COALESCE(read_sequence, 0)` for an authorized
+  live channel/current membership, then aggregated by server. Own sends will not
+  silently mark messages read; activity remains eventually consistent.
+- Mark-read will validate a channel-scoped committed sequence with Communications
+  and apply `GREATEST(existing, confirmed)`, rejecting foreign or future values.
+- Mark-all will capture authorized cutoffs in batches of at most 100. Each batch
+  commits independently, preserves newer unread messages, and is safe to retry.
+- Channel deletion will persist its fence, remove reads in bounded batches, clear
+  activity only after the purge, and publish `notifications.channel_state_deleted.v1`
+  with a stable acknowledgement ID. The same fence rule applies to membership removal.
 
-## Retention and remaining scope
+### Planned recovery delivery and encryption
 
-Read progress lasts for the live membership/channel; minimal terminal tombstones
-remain for replay safety. Keep published acknowledgements seven days; delete terminal
-jobs seven days after expiry, cascading attempts. Expired protected payloads must be
-cleaned even during broker outages.
+- Recovery events will deduplicate by event ID and reset ID and compare immutable
+  envelope fingerprints; conflicting duplicates will fail. The job commits before
+  broker acknowledgement, and expiry remains owned by Users (maximum one hour).
+- A future adapter will use maintained AES-256-GCM APIs, a fresh nonce, a versioned
+  dedicated key, and authenticated metadata containing user/reset/event IDs and
+  expiry. Plaintext email and tokens will never be persisted or logged.
+- Workers will claim with `FOR UPDATE SKIP LOCKED`, allocate an attempt and lease
+  in one transaction, perform bounded SMTP I/O outside it, and let only the
+  matching lease complete the attempt. Abandoned leases become `unknown`.
+- Retries will be limited to five, use exponential backoff capped at 15 minutes,
+  and never outlive expiry. Permanent failures stop immediately. Ciphertext and
+  key references will be erased on sent, failed, and expired transitions.
+- `sent` will mean SMTP acceptance, not inbox delivery. Lost confirmation may
+  duplicate an email; the same Message-ID and single-use link should be reused.
 
-Flyway runs only in the migration profile; JPA uses `ddl-auto: validate` and
-`open-in-view: false`. Framework resources close on shutdown. Runtime readiness
-checks schema, PostgreSQL, RabbitMQ and SMTP with bounded waits.
+### Planned retention and remaining scope
 
-Unread APIs, event consumers, envelope encryption and email/cleanup workers remain to
-implement. Current-access and batched high-water contracts are dependencies for them.
-Preferences, muting, push/devices, mentions, DMs and notification-center history remain
-optional/deferred. Mailpit is only the local delivery dependency.
+Read progress will last for a live membership/channel, with minimal terminal
+tombstones for replay safety. Published acknowledgements and terminal jobs are
+planned for seven-day retention; cleanup must erase expired protected payloads
+even during broker outages and must use bounded batches.
+
+Push delivery/devices, notification-center history, preferences, muting, mentions,
+DMs, and other optional notification features remain deferred. The Users recovery
+contract, Servers access versions, Communications sequences, and gateway CORS
+policy are cross-service prerequisites for the planned workflows.

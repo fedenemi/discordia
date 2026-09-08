@@ -5,6 +5,7 @@ Local Docker Compose environment for Discordia.
 ## Requirements
 
 - Docker with the Compose plugin
+- `jq` for the Compose contract assertion script
 - Users, Servers, Communications, Notifications, Gateway, and Web repositories
   checked out beside this repository
 
