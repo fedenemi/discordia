@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
@@ -36,14 +35,12 @@ class ReadinessIntegrationTests {
 
     companion object {
         @Container
-        @ServiceConnection
         @JvmField
         val postgres =
             PostgreSQLContainer(DockerImageName.parse("postgres:18.6-bookworm"))
                 .withDatabaseName("discordia_notifications_test")
 
         @Container
-        @ServiceConnection
         @JvmField
         val rabbitmq = RabbitMQContainer(DockerImageName.parse("rabbitmq:4.3.5-alpine"))
 
@@ -59,6 +56,10 @@ class ReadinessIntegrationTests {
             registry.add("DATABASE_NAME", postgres::getDatabaseName)
             registry.add("DATABASE_USER", postgres::getUsername)
             registry.add("DATABASE_PASSWORD", postgres::getPassword)
+            registry.add("spring.flyway.enabled") { true }
+            registry.add("spring.flyway.user", postgres::getUsername)
+            registry.add("spring.flyway.password", postgres::getPassword)
+            registry.add("spring.flyway.placeholders.runtime_role", postgres::getUsername)
             registry.add("RABBITMQ_HOST", rabbitmq::getHost)
             registry.add("RABBITMQ_PORT", rabbitmq::getAmqpPort)
             registry.add("RABBITMQ_USER") { "guest" }

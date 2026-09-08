@@ -1,0 +1,37 @@
+package org.discordia.notifications.health
+
+import com.rabbitmq.client.ConnectionFactory
+import org.discordia.notifications.config.RabbitProbeProperties
+import org.springframework.boot.amqp.autoconfigure.RabbitProperties
+import org.springframework.boot.health.contributor.Health
+import org.springframework.boot.health.contributor.HealthIndicator
+import org.springframework.context.annotation.Profile
+import org.springframework.stereotype.Component
+
+@Component("rabbit")
+@Profile("!migration")
+class RabbitHealthIndicator(
+    private val rabbitProperties: RabbitProperties,
+    private val probeProperties: RabbitProbeProperties,
+    private val connectionFactoryFactory: () -> ConnectionFactory = { ConnectionFactory() },
+) : HealthIndicator {
+
+    override fun health(): Health =
+        runCatching {
+                val factory =
+                    connectionFactoryFactory().apply {
+                        host = rabbitProperties.determineHost()
+                        port = rabbitProperties.determinePort()
+                        username = rabbitProperties.determineUsername()
+                        password = rabbitProperties.determinePassword()
+                        virtualHost = rabbitProperties.determineVirtualHost()
+                        setConnectionTimeout(probeProperties.connectionTimeout.toIntMillis())
+                        setHandshakeTimeout(probeProperties.handshakeTimeout.toIntMillis())
+                    }
+                factory.newConnection().use { connection -> check(connection.isOpen) }
+            }
+            .fold(onSuccess = { Health.up().build() }, onFailure = { Health.down().build() })
+}
+
+private fun java.time.Duration.toIntMillis(): Int =
+    toMillis().coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
