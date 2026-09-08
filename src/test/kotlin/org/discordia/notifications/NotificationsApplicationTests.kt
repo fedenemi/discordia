@@ -47,7 +47,7 @@ class NotificationsApplicationTests {
     @Test
     fun bindsEnvironmentIntoSpringBootProperties() {
         assertEquals(
-            "jdbc:postgresql://localhost:5432/discordia_notifications_test",
+            "jdbc:postgresql://localhost:5432/discordia_notifications_test?connectTimeout=2&socketTimeout=2",
             dataSourceProperties.url,
         )
         assertEquals("notifications_app", dataSourceProperties.username)

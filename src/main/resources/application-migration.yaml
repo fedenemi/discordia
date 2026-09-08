@@ -13,3 +13,7 @@ spring:
     enabled: true
     user: ${DATABASE_MIGRATION_USER}
     password: ${DATABASE_MIGRATION_PASSWORD}
+
+discordia:
+  migration:
+    runtime-role: ${DATABASE_RUNTIME_ROLE:}

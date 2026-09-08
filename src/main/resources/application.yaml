@@ -4,14 +4,58 @@ spring:
   threads:
     virtual:
       enabled: true
+  lifecycle:
+    timeout-per-shutdown-phase: 5s
+  task:
+    execution:
+      shutdown:
+        await-termination: true
+        await-termination-period: ${HEALTH_READINESS_TIMEOUT_SECONDS:2}s
   datasource:
-    url: jdbc:postgresql://${DATABASE_HOST}:${DATABASE_PORT}/${DATABASE_NAME}
+    url: 'jdbc:postgresql://${DATABASE_HOST}:${DATABASE_PORT}/${DATABASE_NAME}?connectTimeout=${DATABASE_CONNECT_TIMEOUT_SECONDS:2}&socketTimeout=${DATABASE_SOCKET_TIMEOUT_SECONDS:2}'
+    hikari:
+      connection-timeout: ${DATABASE_POOL_CONNECTION_TIMEOUT_MS:2000}
+      validation-timeout: ${DATABASE_POOL_VALIDATION_TIMEOUT_MS:1000}
+      maximum-pool-size: ${DATABASE_POOL_MAX_SIZE:10}
+      minimum-idle: 0
   flyway:
     enabled: false
   jpa:
     hibernate:
       ddl-auto: validate
     open-in-view: false
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  jackson:
+    time-zone: UTC
+  rabbitmq:
+    connection-timeout: ${RABBITMQ_CONNECTION_TIMEOUT_SECONDS:2}s
+  mail:
+    properties:
+      mail.smtp.connectiontimeout: ${SMTP_CONNECTION_TIMEOUT_MS:2000}
+      mail.smtp.timeout: ${SMTP_READ_TIMEOUT_MS:2000}
+      mail.smtp.writetimeout: ${SMTP_WRITE_TIMEOUT_MS:2000}
+
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+discordia:
+  database:
+    connect-timeout: ${DATABASE_CONNECT_TIMEOUT_SECONDS:2}s
+    socket-timeout: ${DATABASE_SOCKET_TIMEOUT_SECONDS:2}s
+    pool-connection-timeout: ${DATABASE_POOL_CONNECTION_TIMEOUT_MS:2000}ms
+    pool-validation-timeout: ${DATABASE_POOL_VALIDATION_TIMEOUT_MS:1000}ms
+    pool-max-size: ${DATABASE_POOL_MAX_SIZE:10}
+  probes:
+    rabbitmq:
+      connection-timeout: ${RABBITMQ_CONNECTION_TIMEOUT_SECONDS:2}s
+      handshake-timeout: ${RABBITMQ_HANDSHAKE_TIMEOUT_SECONDS:2}s
+    smtp:
+      connection-timeout: ${SMTP_CONNECTION_TIMEOUT_MS:2000}ms
+      read-timeout: ${SMTP_READ_TIMEOUT_MS:2000}ms
+      write-timeout: ${SMTP_WRITE_TIMEOUT_MS:2000}ms
 
 ---
 spring:
@@ -39,12 +83,32 @@ discordia:
       timeout: ${HEALTH_READINESS_TIMEOUT_SECONDS:2}s
 
 management:
+  endpoints:
+    web:
+      exposure:
+        include: health
   endpoint:
     health:
       probes:
         enabled: true
+      show-details: never
+      show-components: never
       group:
         liveness:
           include: livenessState
         readiness:
-          include: readinessState,db,rabbit,mail
+          include: readinessState,schema,rabbit,mail
+  health:
+    db:
+      enabled: false
+    rabbit:
+      enabled: false
+    mail:
+      enabled: false
+
+server:
+  error:
+    include-message: never
+    include-binding-errors: never
+    include-stacktrace: never
+    include-exception: false
