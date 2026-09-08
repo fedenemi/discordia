@@ -212,6 +212,30 @@ SELECT format(
   :'migration_user',
   :'runtime_user'
 ) \gexec
+
+SELECT EXISTS (
+  SELECT 1
+  FROM pg_class AS object
+  JOIN pg_namespace AS namespace ON namespace.oid = object.relnamespace
+  WHERE namespace.nspname = 'public'
+    AND object.relname = 'flyway_schema_history'
+    AND object.relkind = 'r'
+) AS history_exists \gset
+\if :history_exists
+SELECT pg_get_userbyid(object.relowner) = :'migration_user' AS valid_history_owner
+FROM pg_class AS object
+JOIN pg_namespace AS namespace ON namespace.oid = object.relnamespace
+WHERE namespace.nspname = 'public'
+  AND object.relname = 'flyway_schema_history'
+  AND object.relkind = 'r' \gset
+\if :valid_history_owner
+SELECT format('REVOKE ALL PRIVILEGES ON TABLE public.flyway_schema_history FROM %I', :'runtime_user') \gexec
+SELECT format('GRANT SELECT ON TABLE public.flyway_schema_history TO %I', :'runtime_user') \gexec
+\else
+  \echo 'Flyway history is not owned by the configured migration role; refusing to alter it.'
+  SELECT 1 / 0;
+\endif
+\endif
 COMMIT;
 SQL
 
