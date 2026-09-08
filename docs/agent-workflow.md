@@ -6,13 +6,13 @@ Repository documentation may add local constraints but cannot weaken it.
 ## Baseline
 
 - Write source code, identifiers, comments, docstrings, configuration comments,
-  commit messages, and repository documentation in English.
+  commit messages, and repository documentation in English. Don't skip useful docstrings.
 - Treat the user's current request and the approved Linear issue as the scope.
   Current source and configuration are the authority for existing behavior.
 - Preserve all pre-existing staged, unstaged, and untracked work. Never discard,
   stash, stage, move, or rewrite user-authored changes.
 - Do not add adjacent fixes, cleanup, redesign, dependencies, migrations, public
-  contract changes, or services unless they are explicitly in scope.
+  contract changes, or services unless they are explicitly in scope (or if is a P0/P1 error)
 - Do not commit, push, force-push, open or merge a pull request, deploy, publish,
   perform a destructive action, or change Linear state without explicit user
   authorization.
@@ -47,42 +47,15 @@ service ownership, architecture, or data-safety rules.
   other external actions.
 - Planning, repository setup, and documentation may proceed from an explicit
   request without a ticket.
-- Read [Work templates](templates.md) only when creating or materially rewriting
-  an issue or pull-request description.
+- Read only the relevant sections of [Work templates](templates.md) when
+  creating or refining an issue or pull-request description.
 
 ### Progressive issue refinement
 
-Planning subissues may start with the short scaffold in
-[Work templates](templates.md#planning-subissue). Keep the parent's approved
-outcome and acceptance criteria as the functional scope; optional clauses stay
-deferred unless explicitly selected. Tests belong with their implementation.
-
-An implementation request for a scaffold includes authorization to refine its
-technical description within that scope. Inspect the current code and confirm:
-
-- an observable outcome and acceptance criteria;
-- matching repository labels, owners, and expected paths;
-- constraints and explicit out-of-scope behavior;
-- exact evidence for each acceptance criterion.
-
-Resolve only contracts needed by the current work. Mark unknowns explicitly;
-do not turn assumptions into agreed decisions or require the whole backlog to
-be specified before implementation. Use related links for contract coordination
-that permits parallel work; add blocking relations only for actual prerequisites
-when the user has authorized dependency updates.
-
-After implementation and verification, inspect up to two directly dependent,
-unstarted issues in the same approved scope. This workflow also authorizes
-targeted technical-description updates with confirmed contracts, useful paths,
-verification evidence, and remaining questions. Preserve contributors' text;
-leave active work alone. Keep status, assignee, priority, cycle, and estimates
-unchanged. If there is no relevant new information, no update is needed.
-
-Link canonical shared decisions instead of copying them into each issue. Do not
-create new work, expand functionality, or start the next issue automatically.
-Report which descriptions were refined and any unresolved dependency at handoff.
-Close a parent only after its integrated acceptance criteria are verified and
-the user has authorized the state change.
+Refine planning scaffolds before implementation. After verification, check
+whether up to two directly dependent, unstarted issues need refinement. When
+needed, consult the [procedure](templates.md#progressive-issue-refinement) and
+the applicable template.
 
 Add a small Mermaid diagram when a change crosses repositories, runtimes,
 ownership, or an asynchronous boundary and one contract does not make the flow

@@ -1,8 +1,39 @@
 # Work templates
 
-Use these templates only to create or materially rewrite a Linear issue or a
-pull-request description. They do not define implementation scope and must not
-be used to guess missing information in an existing issue.
+Read only the procedure and template needed to create or refine a Linear issue
+or pull-request description. Reuse unchanged sections already read. These
+templates do not define scope or supply missing decisions.
+
+## Progressive issue refinement
+
+Planning subissues may start with the [short scaffold](#planning-subissue).
+Keep the parent's approved outcome and acceptance criteria as the functional
+scope; optional clauses stay deferred unless explicitly selected. Tests belong
+with their implementation.
+
+An implementation request for a scaffold includes authorization to refine its
+technical description within that scope. Inspect the current code and satisfy
+the [issue contract](#issue-contract) before implementation.
+
+Resolve only contracts needed by the current work. Mark unknowns explicitly;
+do not turn assumptions into agreed decisions or require the whole backlog to
+be specified before implementation. Use related links for contract coordination
+that permits parallel work; add blocking relations only for actual prerequisites
+when the user has authorized dependency updates.
+
+After implementation and verification, inspect up to two directly dependent,
+unstarted issues in the same approved scope. Progressive refinement also
+authorizes targeted technical-description updates with confirmed contracts,
+useful paths, verification evidence, and remaining questions. Preserve
+contributors' text; leave active work alone. Keep status, assignee, priority,
+cycle, and estimates unchanged. If there is no relevant new information, no
+update is needed.
+
+Link canonical shared decisions instead of copying them into each issue. Do not
+create new work, expand functionality, or start the next issue automatically.
+Report which descriptions were refined and any unresolved dependency at handoff.
+Close a parent only after its integrated acceptance criteria are verified and
+the user has authorized the state change.
 
 ## Issue contract
 
@@ -23,7 +54,7 @@ diagram into the issue.
 ## Planning subissue
 
 Use this short scaffold for upcoming work, then refine it when implementation
-starts according to [Progressive issue refinement](agent-workflow.md#progressive-issue-refinement).
+starts according to [Progressive issue refinement](#progressive-issue-refinement).
 Link the parent rather than duplicating its acceptance criteria. Implementation
 and verification belong together; refine only material risks and unresolved contracts.
 
@@ -34,7 +65,7 @@ and verification belong together; refine only material risks and unresolved cont
 **Dependencies:** Direct prerequisite issues or contracts; distinguish contract agreement from integration readiness.
 **Refine at start:** Remaining decisions, relevant parent criteria, and exact verification.
 
-Follow `discordia-infra/docs/agent-workflow.md#progressive-issue-refinement`.
+Follow `discordia-infra/docs/templates.md#progressive-issue-refinement`.
 ```
 
 ## Feature
