@@ -6,6 +6,8 @@ CREATE ROLE discordia_notifications_test_app
     NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+REVOKE TEMPORARY ON DATABASE discordia_notifications_test
+    FROM PUBLIC;
 GRANT CONNECT, TEMPORARY ON DATABASE discordia_notifications_test
     TO discordia_notifications_test_migration;
 GRANT CONNECT ON DATABASE discordia_notifications_test
