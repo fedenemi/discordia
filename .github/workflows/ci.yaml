@@ -15,12 +15,16 @@ jobs:
   validate:
     name: Validate Compose configuration
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: discordia/discordia-infra
 
     steps:
       - name: Check out repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          path: discordia/discordia-infra
           persist-credentials: false
 
       - name: Validate development Compose
@@ -28,6 +32,34 @@ jobs:
 
       - name: Validate integration-test Compose
         run: docker compose --env-file .env.test.example -f compose.test.yaml config --quiet
+
+      - name: Check shell script syntax
+        run: find . -type f -name '*.sh' -print0 | xargs --null --no-run-if-empty --max-args=1 bash -n
+
+      - name: Check Compose contract prerequisites
+        run: command -v jq
+
+      - name: Assert development Compose contract
+        run: bash scripts/assert-compose-contract.sh .env.example compose.yaml
+
+      - name: Check out gateway repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: discordia-is2/discordia-gateway
+          ref: ${{ github.base_ref }}
+          path: discordia/discordia-gateway
+          persist-credentials: false
+
+      - name: Check out notifications repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: discordia-is2/discordia-notifications
+          ref: ${{ github.base_ref }}
+          path: discordia/discordia-notifications
+          persist-credentials: false
+
+      - name: Verify gateway and direct CORS boundary
+        run: bash scripts/assert-notifications-cors.sh .env.example compose.yaml http://127.0.0.1:18006 http://127.0.0.1:18005
 
       - name: Start integration dependencies
         run: >-
@@ -37,14 +69,31 @@ jobs:
       - name: Verify bootstrapped database roles
         run: |
           for service in users-db-test servers-db-test notifications-db-test; do
-            docker compose --env-file .env.test.example -f compose.test.yaml \
-              exec -T "$service" bash -c \
-              'PGPASSWORD="$APP_DATABASE_PASSWORD" psql --username "$APP_DATABASE_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --command "SELECT (NOT rolsuper) AND NOT has_schema_privilege(current_user, '\''public'\'', '\''CREATE'\'') FROM pg_roles WHERE rolname = current_user" | grep --quiet --fixed-strings t && PGPASSWORD="$MIGRATION_DATABASE_PASSWORD" psql --username "$MIGRATION_DATABASE_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --command "SELECT (NOT rolsuper) AND has_schema_privilege(current_user, '\''public'\'', '\''CREATE'\'') FROM pg_roles WHERE rolname = current_user" | grep --quiet --fixed-strings t'
+            docker compose --env-file .env.test.example -f compose.test.yaml exec -T "$service" bash -s <<'ROLECHECK'
+          set -e
+          PGPASSWORD="$APP_DATABASE_PASSWORD" psql --username "$APP_DATABASE_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --command "SELECT (NOT rolsuper) AND NOT has_schema_privilege(current_user, 'public', 'CREATE') FROM pg_roles WHERE rolname = current_user" | grep --quiet --fixed-strings t
+          PGPASSWORD="$MIGRATION_DATABASE_PASSWORD" psql --username "$MIGRATION_DATABASE_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --command "SELECT (NOT rolsuper) AND has_schema_privilege(current_user, 'public', 'CREATE') FROM pg_roles WHERE rolname = current_user" | grep --quiet --fixed-strings t
+          ROLECHECK
           done
 
-          docker compose --env-file .env.test.example -f compose.test.yaml \
-            exec -T communications-db-test sh -c \
-            'mongosh --quiet --username "$APP_MONGODB_USER" --password "$APP_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval '\''const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== "readWrite") quit(1)'\'' >/dev/null && mongosh --quiet --username "$MIGRATION_MONGODB_USER" --password "$MIGRATION_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval '\''const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== "dbAdmin,readWrite") quit(1)'\'' >/dev/null'
+          docker compose --env-file .env.test.example -f compose.test.yaml exec -T communications-db-test bash -s <<'ROLECHECK'
+          set -e
+          mongosh --quiet --username "$APP_MONGODB_USER" --password "$APP_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval 'const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== "readWrite") quit(1)' >/dev/null
+          mongosh --quiet --username "$MIGRATION_MONGODB_USER" --password "$MIGRATION_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval 'const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== "dbAdmin,readWrite") quit(1)' >/dev/null
+          ROLECHECK
+
+      - name: Run each database bootstrap twice
+        run: |
+          for service in users-db-bootstrap-test servers-db-bootstrap-test; do
+            docker compose --env-file .env.test.example -f compose.test.yaml run --rm "$service"
+            docker compose --env-file .env.test.example -f compose.test.yaml run --rm "$service"
+          done
+
+      - name: Verify notifications bootstrap idempotence
+        run: bash scripts/assert-notifications-bootstrap.sh .env.test.example compose.test.yaml
+
+      - name: Verify notifications migration failure blocks API
+        run: bash scripts/assert-notifications-migration-failure.sh .env.example compose.yaml
 
       - name: Verify local environment files are not tracked
         run: test -z "$(git ls-files '.env' '.env.test')"
