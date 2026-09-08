@@ -13,16 +13,78 @@ service owner or top-level communication path changes.
 
 ```mermaid
 flowchart TB
-  clients["Mobile / Web / Backoffice"] --> gateway["Kong Gateway"]
-  gateway --> users["Users"]
-  gateway --> servers["Servers"]
-  gateway --> communications["Communications"]
-  gateway --> notifications["Notifications"]
-  users --> usersDb[("PostgreSQL")]
-  servers --> serversDb[("PostgreSQL")]
-  communications --> communicationsDb[("MongoDB")]
-  notifications --> notificationsDb[("PostgreSQL")]
+  subgraph clients["Clients · UI scaffolds"]
+    web["Web"]
+    mobile["Mobile"]
+    backoffice["Backoffice"]
+  end
+  gateway["Kong · routing implemented<br/>Session validation pending"]
+  web -. "HTTP / WebSocket integration" .-> gateway
+  mobile -. "HTTP / WebSocket integration" .-> gateway
+  backoffice -. "HTTP integration" .-> gateway
+
+  subgraph services["Business services · persistence and health implemented"]
+    users["Users<br/>Identity and profiles"]
+    servers["Servers<br/>Communities and access"]
+    communications["Communications<br/>Messages and signaling"]
+    notifications["Notifications<br/>Read progress and recovery email"]
+    usersDb[("Users PostgreSQL<br/>6 tables")]
+    serversDb[("Servers PostgreSQL<br/>12 tables")]
+    communicationsDb[("Communications MongoDB<br/>3 collections")]
+    notificationsDb[("Notifications PostgreSQL<br/>6 tables")]
+    users --> usersDb
+    servers --> serversDb
+    communications --> communicationsDb
+    notifications --> notificationsDb
+  end
+  gateway -->|HTTP routes| users
+  gateway -->|HTTP routes| servers
+  gateway -->|HTTP / WebSocket routes| communications
+  gateway -->|HTTP routes| notifications
+
+  broker["RabbitMQ · provisioned<br/>Business publishers/consumers pending"]
+  users -. "Security / recovery events" .-> broker
+  servers -. "Membership / access / deletion events" .-> broker
+  communications -. "Message activity / purge acknowledgement" .-> broker
+  notifications -. "Purge acknowledgement" .-> broker
+  broker -. "Recovery / activity / membership / deletion" .-> notifications
+  broker -. "Security / access / deletion" .-> communications
+  broker -. "Purge acknowledgements" .-> servers
+
+  subgraph pending["External and realtime integrations · pending"]
+    smtp["Email delivery<br/>Mailpit provisioned locally; production provider TBD"]
+    objects["Object storage<br/>Avatar / icon provider TBD"]
+    observability["Datadog<br/>Instrumentation pending"]
+    fanout["Multi-instance realtime fan-out<br/>Protocol / adapter TBD"]
+    voice["WebRTC audio between client peers<br/>Up to 7 participants; no backend media"]
+    traversal["STUN / TURN if required<br/>Provider TBD"]
+  end
+  notifications -. "Recovery email delivery" .-> smtp
+  users -. "Avatar integration" .-> objects
+  servers -. "Icon integration" .-> objects
+  services -. "Logs / metrics / traces" .-> observability
+  gateway -. "Operational telemetry" .-> observability
+  communications -. "Realtime distribution" .-> fanout
+  web -. "Peer media" .-> voice
+  mobile -. "Peer media" .-> voice
+  voice -. "Connectivity support" .-> traversal
+
+  classDef foundation fill:#e6f4ea,stroke:#287a45,color:#153b24;
+  classDef database fill:#e7f0ff,stroke:#3465a4,color:#183153;
+  classDef planned fill:#fff4d6,stroke:#b7791f,color:#553c13;
+  class gateway,users,servers,communications,notifications,broker foundation;
+  class usersDb,serversDb,communicationsDb,notificationsDb database;
+  class web,mobile,backoffice,smtp,objects,observability,fanout,voice,traversal planned;
 ```
+
+Solid edges show implemented routing/database wiring; dotted edges show planned
+business integrations. A provisioned dependency does not mean its business flow
+exists. Database counts exclude migration history. Peer media is a client activity,
+not a server; object-storage links indicate ownership, not a selected upload protocol.
+
+Immediate session/access/high-water checks between services still need explicit
+HTTP contracts; those undecided call paths are omitted. See the
+[global data model](persistence/data-model.md) for tables, collections and references.
 
 ## Boundaries
 

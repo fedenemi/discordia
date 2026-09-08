@@ -8,6 +8,7 @@ prove those future flows.
 
 | Contract | Contents |
 | --- | --- |
+| [Global data model](persistence/data-model.md) | All business tables/collections and ownership references |
 | [Global](persistence/global-contract.md) | IDs, time, ownership, transactions, security, migrations |
 | [Users](persistence/users.md) | Identity, sessions, recovery, profiles |
 | [Servers](persistence/servers.md) | Membership, channels, permissions, moderation |

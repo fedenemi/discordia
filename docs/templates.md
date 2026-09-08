@@ -6,7 +6,7 @@ be used to guess missing information in an existing issue.
 
 ## Issue contract
 
-Every implementation issue needs:
+Before implementation, refine each active issue to include:
 
 - an observable outcome;
 - exact `Repo:<repository>` labels, owners, and expected paths;
@@ -19,6 +19,23 @@ Add a focused Mermaid diagram when the issue crosses repositories, runtime
 components, ownership, or an asynchronous boundary and one contract is not
 enough to make the interaction obvious. Do not copy a canonical architecture
 diagram into the issue.
+
+## Planning subissue
+
+Use this short scaffold for upcoming work, then refine it when implementation
+starts according to [Progressive issue refinement](agent-workflow.md#progressive-issue-refinement).
+Link the parent rather than duplicating its acceptance criteria. Implementation
+and verification belong together; refine only material risks and unresolved contracts.
+
+```markdown
+**Outcome:** One observable part of the parent's approved scope.
+**Repository:** `discordia-...`
+**Starting points:** Existing paths to inspect; confirm exact edits at the start.
+**Dependencies:** Direct prerequisite issues or contracts; distinguish contract agreement from integration readiness.
+**Refine at start:** Remaining decisions, relevant parent criteria, and exact verification.
+
+Follow `discordia-infra/docs/agent-workflow.md#progressive-issue-refinement`.
+```
 
 ## Feature
 
