@@ -176,4 +176,3 @@ class MessageService:
             await self._database.message_outbox.insert_one(outbox_doc, session=session)
 
         return MessageResult.model_validate(message_doc)
-
