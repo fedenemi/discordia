@@ -21,6 +21,7 @@ from app.modules.messages.documents import (
 )
 from app.modules.messages.exceptions import (
     ChannelStreamFencedError,
+    MessageValidationError,
     SequenceAllocationError,
 )
 from app.modules.messages.schemas import MessageResult, SendMessageCommand
@@ -50,7 +51,7 @@ class MessageService:
         for attempt in range(1, MAX_TRANSACTION_ATTEMPTS + 1):
             try:
                 return await self._execute_send_transaction(command)
-            except DuplicateKeyError:
+            except DuplicateKeyError as exc:
                 # Idempotent response: return existing message if client_message_id collided.
                 existing = await self._database.messages.find_one(
                     {
@@ -59,6 +60,15 @@ class MessageService:
                     }
                 )
                 if existing is not None:
+                    if (
+                        existing["server_id"] != command.server_id
+                        or existing["channel_id"] != command.channel_id
+                        or existing["content"] != command.content
+                    ):
+                        raise MessageValidationError(
+                            f"Client message {command.client_message_id} "
+                            "already exists with differing payload"
+                        ) from exc
                     return MessageResult.model_validate(existing)
                 raise
             except (SequenceAllocationError, OperationFailure) as exc:
@@ -93,12 +103,12 @@ class MessageService:
                 max_commit_time_ms=3000,
             ),
         ):
-            sequence = await self._allocate_channel_sequence(session, command, now)
+            sequence, message_time = await self._allocate_channel_sequence(session, command, now)
 
-            message_doc = self._build_message_document(message_id, command, sequence, now)
+            message_doc = self._build_message_document(message_id, command, sequence, message_time)
             await self._database.messages.insert_one(message_doc, session=session)
 
-            outbox_doc = self._build_outbox_document(message_id, command, sequence, now)
+            outbox_doc = self._build_outbox_document(message_id, command, sequence, message_time)
             await self._database.message_outbox.insert_one(outbox_doc, session=session)
 
         return MessageResult.model_validate(message_doc)
@@ -108,19 +118,27 @@ class MessageService:
         session: AsyncClientSession,
         command: SendMessageCommand,
         now: datetime,
-    ) -> Int64:
+    ) -> tuple[Int64, datetime]:
         stream = await self._database.channel_streams.find_one(
             {"_id": command.channel_id}, session=session
         )
 
         if stream is None:
-            return await self._bootstrap_channel_stream(session, command, now)
+            seq = await self._bootstrap_channel_stream(session, command, now)
+            return seq, now
 
         if stream.get("deleted_at") is not None:
             raise ChannelStreamFencedError(
                 f"Channel stream {command.channel_id} is deleted or fenced"
             )
 
+        if stream.get("server_id") != command.server_id:
+            raise MessageValidationError(
+                f"Channel {command.channel_id} does not belong to server {command.server_id}"
+            )
+
+        last_message_at = stream.get("last_message_at")
+        message_time = max(now, last_message_at) if last_message_at is not None else now
         next_sequence = Int64(stream["last_sequence"] + 1)
         updated = await self._database.channel_streams.update_one(
             {
@@ -132,7 +150,7 @@ class MessageService:
             {
                 "$set": {
                     "last_sequence": next_sequence,
-                    "last_message_at": now,
+                    "last_message_at": message_time,
                 }
             },
             session=session,
@@ -142,7 +160,7 @@ class MessageService:
                 f"Sequence allocation conflict on channel {command.channel_id}"
             )
 
-        return next_sequence
+        return next_sequence, message_time
 
     async def _bootstrap_channel_stream(
         self,

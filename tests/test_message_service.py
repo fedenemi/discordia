@@ -88,9 +88,10 @@ async def test_persist_creates_new_stream_when_none_exists() -> None:
 async def test_persist_increments_existing_stream_sequence() -> None:
     client, session = _mock_session_context()
     database = AsyncMock()
+    command = _sample_command()
     existing_stream = {
-        "_id": uuid4(),
-        "server_id": uuid4(),
+        "_id": command.channel_id,
+        "server_id": command.server_id,
         "last_sequence": Int64(42),
         "deleted_at": None,
     }
@@ -101,7 +102,6 @@ async def test_persist_increments_existing_stream_sequence() -> None:
     database.message_outbox.insert_one = AsyncMock()
 
     service = MessageService(database=database, client=client)
-    command = _sample_command()
 
     result = await service.persist_channel_message(command)
 
@@ -180,15 +180,16 @@ async def test_persist_handles_duplicate_key_error_idempotently() -> None:
 async def test_persist_retries_on_sequence_allocation_conflict() -> None:
     client, session = _mock_session_context()
     database = AsyncMock()
+    command = _sample_command()
     stream_first = {
-        "_id": uuid4(),
-        "server_id": uuid4(),
+        "_id": command.channel_id,
+        "server_id": command.server_id,
         "last_sequence": Int64(10),
         "deleted_at": None,
     }
     stream_second = {
-        "_id": uuid4(),
-        "server_id": uuid4(),
+        "_id": command.channel_id,
+        "server_id": command.server_id,
         "last_sequence": Int64(11),
         "deleted_at": None,
     }
@@ -202,7 +203,6 @@ async def test_persist_retries_on_sequence_allocation_conflict() -> None:
     database.message_outbox.insert_one = AsyncMock()
 
     service = MessageService(database=database, client=client)
-    command = _sample_command()
 
     result = await service.persist_channel_message(command)
 
@@ -214,13 +214,18 @@ async def test_persist_retries_on_sequence_allocation_conflict() -> None:
 async def test_persist_raises_when_retries_exhausted() -> None:
     client, session = _mock_session_context()
     database = AsyncMock()
-    stream = {"_id": uuid4(), "server_id": uuid4(), "last_sequence": Int64(1), "deleted_at": None}
+    command = _sample_command()
+    stream = {
+        "_id": command.channel_id,
+        "server_id": command.server_id,
+        "last_sequence": Int64(1),
+        "deleted_at": None,
+    }
     database.channel_streams.find_one = AsyncMock(return_value=stream)
     # Always conflict
     database.channel_streams.update_one = AsyncMock(return_value=MagicMock(modified_count=0))
 
     service = MessageService(database=database, client=client)
-    command = _sample_command()
 
     with pytest.raises(SequenceAllocationError, match="Failed to allocate sequence"):
         await service.persist_channel_message(command)
@@ -230,13 +235,14 @@ async def test_persist_raises_when_retries_exhausted() -> None:
 async def test_persist_retries_on_concurrent_stream_bootstrap_duplicate_key_error() -> None:
     client, session = _mock_session_context()
     database = AsyncMock()
+    command = _sample_command()
 
     # Attempt 1: stream is None, but insert_one collides with DuplicateKeyError
     # (another concurrent request won the race to bootstrap the stream).
     # Attempt 2: stream is found with last_sequence 1, and update_one succeeds
     existing_stream = {
-        "_id": uuid4(),
-        "server_id": uuid4(),
+        "_id": command.channel_id,
+        "server_id": command.server_id,
         "last_sequence": Int64(1),
         "deleted_at": None,
     }
@@ -249,7 +255,6 @@ async def test_persist_retries_on_concurrent_stream_bootstrap_duplicate_key_erro
     database.message_outbox.insert_one = AsyncMock()
 
     service = MessageService(database=database, client=client)
-    command = _sample_command()
 
     result = await service.persist_channel_message(command)
 
