@@ -8,25 +8,57 @@ checks.
 
 | Work | Name | Cut from | Merge into |
 | --- | --- | --- | --- |
-| Product change | `feature/<ISSUE-ID>` | `dev` | `dev` |
-| Bug fix | `fix/<ISSUE-ID>` | `dev` | `dev` |
-| Maintenance, documentation, or configuration | `chore/<ISSUE-ID>` | `dev` | `dev` |
+| Product change | `feature/<ISSUE-ID>` | `main` or its required work branch | `dev` |
+| Bug fix | `fix/<ISSUE-ID>` | `main` or its required work branch | `dev` |
+| Maintenance, documentation, or configuration | `chore/<ISSUE-ID>` | `main` or its required work branch | `dev` |
 | Urgent correction | `hotfix/<ISSUE-ID>` | `main` | `dev` |
+| Conflict resolution for a work branch | `integrate/<ISSUE-ID>` | Current `dev` | `dev` |
 
-`<ISSUE-ID>` is the exact Linear identifier, such as `ABC-123`. Do not append a
+`<ISSUE-ID>` is the exact Linear identifier, such as `DIS-98`. Do not append a
 slug. Create the Linear issue before starting the branch.
+
+Start independent work from up-to-date `main`. If implementation requires an
+unmerged change, branch from that dependency's work branch and record the base
+branch and prerequisite issue in the pull request. Integrate the prerequisite
+before the dependent work; do not merge unfinished prerequisite code just to
+unblock a dependent pull request. Preserve prerequisite commit ancestry during
+integration so dependent branches do not reintroduce the same changes.
 
 `dev` is the only branch promoted to `main` and must always be releasable. Do not
 merge unfinished work into it. After merging a hotfix into `dev`, immediately
 promote `dev` through a normal pull request; hotfixes never bypass CI.
 
 Direct pushes and force pushes to `dev` and `main` are not allowed. Discordia
-does not use `release/` or `integrate/` branches.
+does not use `release/` branches. Never merge or rebase `dev` into a feature,
+fix, chore, hotfix, or dependent work branch.
+
+## Integration and promotion
+
+1. Finish the scoped work and its local validation. Open a pull request to
+   `dev`; wait for every required check on the latest revision to pass.
+2. If it conflicts with `dev`, create `integrate/<ISSUE-ID>` from current `dev`,
+   merge the work branch into it, and resolve conflicts there. Open its pull
+   request to `dev`, linking the original work pull request. Keep feature
+   implementation fixes on the work branch and merge those updates into the
+   integration branch. Never merge the integration branch back into the feature.
+3. Validate the combined result and wait for all required integration pull
+   request checks before merging to `dev`. Supersede the original pull request
+   if its work was delivered through the integration pull request; do not merge
+   it again. Any new commit or conflict resolution invalidates earlier results.
+4. Wait for checks on the resulting `dev` commit and verify the affected runtime
+   flows. Only then open the promotion pull request `dev` → `main`. Its required
+   checks must also pass before merging. New `dev` commits require fresh evidence.
+
+Example: `feature/DIS-98` starts at `main`; dependent `feature/DIS-102` starts at
+`feature/DIS-98`. Deliver DIS-98 first. If DIS-102 conflicts with current `dev`,
+create `integrate/DIS-102` from `dev` and merge `feature/DIS-102` into it. Resolve
+and verify there, merge its green pull request into `dev`, then promote the
+verified green `dev` through a green pull request to `main`.
 
 ## Pull requests
 
 - Every change to `dev` or `main` requires a pull request.
-- A pull request into `dev` must come from an allowed work branch.
+- A pull request into `dev` must come from an allowed work or integration branch.
 - A pull request into `main` must come from `dev`.
 - Every pull request must reference at least one Linear issue identifier in its
   title or description, for example `ABC-123`. Promotion pull requests may
@@ -56,9 +88,13 @@ Passing locally does not replace required CI.
 
 ## CI and enforcement
 
-- CI runs only for pull requests targeting `dev` or `main`, not for work-branch
-  pushes or the resulting merge push.
+- CI must run for pull requests targeting `dev` or `main` and for resulting
+  pushes to `dev`, so the actual integrated commit is checked before promotion.
+  Separate work-branch push runs are not required.
 - Each repository owns its stack-specific checks and the shared source-size
   checks. CI credentials are disposable test values.
-- GitHub rulesets enforce required checks, allowed branch flows, and protection
-  from direct or force pushes. This policy is not proof that they are enabled.
+- Repository workflows and GitHub rulesets must enforce required checks, allowed
+  branch flows (including `integrate/`), and protection from direct or force
+  pushes. This document specifies the policy; it is not proof that CI triggers
+  or rulesets already implement it. Missing enforcement must be resolved before
+  relying on this promotion flow.
