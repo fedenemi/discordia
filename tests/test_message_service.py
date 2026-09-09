@@ -224,3 +224,36 @@ async def test_persist_raises_when_retries_exhausted() -> None:
 
     with pytest.raises(SequenceAllocationError, match="Failed to allocate sequence"):
         await service.persist_channel_message(command)
+
+
+@pytest.mark.asyncio
+async def test_persist_retries_on_concurrent_stream_bootstrap_duplicate_key_error() -> None:
+    client, session = _mock_session_context()
+    database = AsyncMock()
+
+    # Attempt 1: stream is None, but insert_one collides with DuplicateKeyError
+    # (another concurrent request won the race to bootstrap the stream).
+    # Attempt 2: stream is found with last_sequence 1, and update_one succeeds
+    existing_stream = {
+        "_id": uuid4(),
+        "server_id": uuid4(),
+        "last_sequence": Int64(1),
+        "deleted_at": None,
+    }
+    database.channel_streams.find_one = AsyncMock(side_effect=[None, existing_stream])
+    database.channel_streams.insert_one = AsyncMock(
+        side_effect=DuplicateKeyError("E11000 duplicate key error on channel_streams._id")
+    )
+    database.channel_streams.update_one = AsyncMock(return_value=MagicMock(modified_count=1))
+    database.messages.insert_one = AsyncMock()
+    database.message_outbox.insert_one = AsyncMock()
+
+    service = MessageService(database=database, client=client)
+    command = _sample_command()
+
+    result = await service.persist_channel_message(command)
+
+    assert result.sequence == 2
+    assert database.channel_streams.find_one.await_count == 2
+    assert database.channel_streams.insert_one.await_count == 1
+    assert database.channel_streams.update_one.await_count == 1

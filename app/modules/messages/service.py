@@ -109,7 +109,12 @@ class MessageService:
                     "history_purged_at": None,
                     "purge_event_id": None,
                 }
-                await self._database.channel_streams.insert_one(new_stream, session=session)
+                try:
+                    await self._database.channel_streams.insert_one(new_stream, session=session)
+                except DuplicateKeyError as exc:
+                    raise SequenceAllocationError(
+                        f"Concurrent stream bootstrap on channel {command.channel_id}"
+                    ) from exc
             else:
                 if stream.get("deleted_at") is not None:
                     raise ChannelStreamFencedError(
