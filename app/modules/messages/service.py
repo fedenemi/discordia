@@ -3,10 +3,11 @@
 import asyncio
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from bson.int64 import Int64
 from pymongo import AsyncMongoClient, ReadPreference
+from pymongo.asynchronous.client_session import AsyncClientSession
 from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import DuplicateKeyError, OperationFailure
 from pymongo.read_concern import ReadConcern
@@ -92,92 +93,130 @@ class MessageService:
                 max_commit_time_ms=3000,
             ),
         ):
-            stream = await self._database.channel_streams.find_one(
-                {"_id": command.channel_id}, session=session
-            )
+            sequence = await self._allocate_channel_sequence(session, command, now)
 
-            if stream is None:
-                next_sequence = Int64(1)
-                new_stream: ChannelStreamDocument = {
-                    "_id": command.channel_id,
-                    "server_id": command.server_id,
-                    "last_sequence": next_sequence,
-                    "last_message_at": now,
-                    "created_at": now,
-                    "deleted_at": None,
-                    "deletion_event_id": None,
-                    "history_purged_at": None,
-                    "purge_event_id": None,
-                }
-                try:
-                    await self._database.channel_streams.insert_one(new_stream, session=session)
-                except DuplicateKeyError as exc:
-                    raise SequenceAllocationError(
-                        f"Concurrent stream bootstrap on channel {command.channel_id}"
-                    ) from exc
-            else:
-                if stream.get("deleted_at") is not None:
-                    raise ChannelStreamFencedError(
-                        f"Channel stream {command.channel_id} is deleted or fenced"
-                    )
-
-                next_sequence = Int64(stream["last_sequence"] + 1)
-                updated = await self._database.channel_streams.update_one(
-                    {
-                        "_id": command.channel_id,
-                        "server_id": command.server_id,
-                        "deleted_at": None,
-                        "last_sequence": stream["last_sequence"],
-                    },
-                    {
-                        "$set": {
-                            "last_sequence": next_sequence,
-                            "last_message_at": now,
-                        }
-                    },
-                    session=session,
-                )
-                if updated.modified_count != 1:
-                    raise SequenceAllocationError(
-                        f"Sequence allocation conflict on channel {command.channel_id}"
-                    )
-
-            message_doc: MessageDocument = {
-                "_id": message_id,
-                "server_id": command.server_id,
-                "channel_id": command.channel_id,
-                "author_id": command.author_id,
-                "client_message_id": command.client_message_id,
-                "sequence": next_sequence,
-                "content": command.content,
-                "created_at": now,
-            }
+            message_doc = self._build_message_document(message_id, command, sequence, now)
             await self._database.messages.insert_one(message_doc, session=session)
 
-            outbox_payload: MessageCreatedPayload = {
-                "server_id": command.server_id,
-                "channel_id": command.channel_id,
-                "message_id": message_id,
-                "author_id": command.author_id,
-                "sequence": next_sequence,
-                "created_at": now,
-            }
-            outbox_doc: MessageOutboxDocument = {
-                "_id": uuid4(),
-                "server_id": command.server_id,
-                "channel_id": command.channel_id,
-                "event_type": "communications.message_created.v1",
-                "payload": outbox_payload,
-                "created_at": now,
-                "status": "pending",
-                "available_at": now,
-                "lease_id": None,
-                "attempt_count": 0,
-                "published_at": None,
-                "failed_at": None,
-                "last_error_code": None,
-                "purge_after": None,
-            }
+            outbox_doc = self._build_outbox_document(message_id, command, sequence, now)
             await self._database.message_outbox.insert_one(outbox_doc, session=session)
 
         return MessageResult.model_validate(message_doc)
+
+    async def _allocate_channel_sequence(
+        self,
+        session: AsyncClientSession,
+        command: SendMessageCommand,
+        now: datetime,
+    ) -> Int64:
+        stream = await self._database.channel_streams.find_one(
+            {"_id": command.channel_id}, session=session
+        )
+
+        if stream is None:
+            return await self._bootstrap_channel_stream(session, command, now)
+
+        if stream.get("deleted_at") is not None:
+            raise ChannelStreamFencedError(
+                f"Channel stream {command.channel_id} is deleted or fenced"
+            )
+
+        next_sequence = Int64(stream["last_sequence"] + 1)
+        updated = await self._database.channel_streams.update_one(
+            {
+                "_id": command.channel_id,
+                "server_id": command.server_id,
+                "deleted_at": None,
+                "last_sequence": stream["last_sequence"],
+            },
+            {
+                "$set": {
+                    "last_sequence": next_sequence,
+                    "last_message_at": now,
+                }
+            },
+            session=session,
+        )
+        if updated.modified_count != 1:
+            raise SequenceAllocationError(
+                f"Sequence allocation conflict on channel {command.channel_id}"
+            )
+
+        return next_sequence
+
+    async def _bootstrap_channel_stream(
+        self,
+        session: AsyncClientSession,
+        command: SendMessageCommand,
+        now: datetime,
+    ) -> Int64:
+        initial_sequence = Int64(1)
+        new_stream: ChannelStreamDocument = {
+            "_id": command.channel_id,
+            "server_id": command.server_id,
+            "last_sequence": initial_sequence,
+            "last_message_at": now,
+            "created_at": now,
+            "deleted_at": None,
+            "deletion_event_id": None,
+            "history_purged_at": None,
+            "purge_event_id": None,
+        }
+        try:
+            await self._database.channel_streams.insert_one(new_stream, session=session)
+        except DuplicateKeyError as exc:
+            raise SequenceAllocationError(
+                f"Concurrent stream bootstrap on channel {command.channel_id}"
+            ) from exc
+
+        return initial_sequence
+
+    @staticmethod
+    def _build_message_document(
+        message_id: UUID,
+        command: SendMessageCommand,
+        sequence: Int64,
+        now: datetime,
+    ) -> MessageDocument:
+        return {
+            "_id": message_id,
+            "server_id": command.server_id,
+            "channel_id": command.channel_id,
+            "author_id": command.author_id,
+            "client_message_id": command.client_message_id,
+            "sequence": sequence,
+            "content": command.content,
+            "created_at": now,
+        }
+
+    @staticmethod
+    def _build_outbox_document(
+        message_id: UUID,
+        command: SendMessageCommand,
+        sequence: Int64,
+        now: datetime,
+    ) -> MessageOutboxDocument:
+        payload: MessageCreatedPayload = {
+            "server_id": command.server_id,
+            "channel_id": command.channel_id,
+            "message_id": message_id,
+            "author_id": command.author_id,
+            "sequence": sequence,
+            "created_at": now,
+        }
+        return {
+            "_id": uuid4(),
+            "server_id": command.server_id,
+            "channel_id": command.channel_id,
+            "event_type": "communications.message_created.v1",
+            "payload": payload,
+            "created_at": now,
+            "status": "pending",
+            "available_at": now,
+            "lease_id": None,
+            "attempt_count": 0,
+            "published_at": None,
+            "failed_at": None,
+            "last_error_code": None,
+            "purge_after": None,
+        }
