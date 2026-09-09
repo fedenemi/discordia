@@ -1,4 +1,4 @@
-"""Durable message document contracts, schemas, and domain exceptions."""
+"""Durable message document contracts, schemas, domain exceptions, and service."""
 
 from app.modules.messages.documents import (
     ChannelHistoryDeletedPayload,
@@ -19,6 +19,7 @@ from app.modules.messages.exceptions import (
     SequenceAllocationError,
 )
 from app.modules.messages.schemas import MessageResult, SendMessageCommand
+from app.modules.messages.service import MessageService
 
 __all__ = [
     "ChannelHistoryDeletedPayload",
@@ -30,6 +31,7 @@ __all__ = [
     "MessageEventType",
     "MessageOutboxDocument",
     "MessageResult",
+    "MessageService",
     "MessageValidationError",
     "OutboxEventType",
     "OutboxStatus",

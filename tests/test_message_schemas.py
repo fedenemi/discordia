@@ -226,3 +226,8 @@ def test_message_result_maps_from_id_attribute() -> None:
     assert result.id == doc_id
     assert result.sequence == 1
 
+
+def test_domain_exceptions_hierarchy() -> None:
+    assert issubclass(MessageValidationError, MessageError)
+    assert issubclass(ChannelStreamFencedError, MessageError)
+    assert issubclass(SequenceAllocationError, MessageError)
