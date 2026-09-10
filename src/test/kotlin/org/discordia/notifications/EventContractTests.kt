@@ -56,7 +56,7 @@ class EventContractTests {
             )
 
         assertEquals(
-            """{"id":"00000000-0000-0000-0000-000000000005","type":"communications.message_created.v1","occurred_at":"2025-01-02T03:04:06Z","payload":{"server_id":"00000000-0000-0000-0000-000000000001","channel_id":"00000000-0000-0000-0000-000000000002","message_id":"00000000-0000-0000-0000-000000000003","author_id":"00000000-0000-0000-0000-000000000004","sequence":7,"created_at":"2025-01-02T03:04:05Z"}}""",
+            """{"id":"00000000-0000-0000-0000-000000000005","type":"communications.message_created.v1","occurred_at":"2025-01-02T03:04:06Z","payload":{"server_id":"00000000-0000-0000-0000-000000000001","channel_id":"00000000-0000-0000-0000-000000000002","message_id":"00000000-0000-0000-0000-000000000003","author_id":"00000000-0000-0000-0000-000000000004","sequence":"7","created_at":"2025-01-02T03:04:05Z"}}""",
             objectMapper.writeValueAsString(event),
         )
     }
@@ -70,7 +70,7 @@ class EventContractTests {
               "channel_id": "00000000-0000-0000-0000-000000000002",
               "message_id": "00000000-0000-0000-0000-000000000003",
               "author_id": "00000000-0000-0000-0000-000000000004",
-              "sequence": 7,
+              "sequence": "7",
               "created_at": "2025-01-02T03:04:05Z",
               "future_field": "ignored"
             }
@@ -78,7 +78,7 @@ class EventContractTests {
                 .trimIndent()
         assertEquals(7, objectMapper.readValue(valid, MessageCreatedPayload::class.java).sequence)
 
-        val coerced = valid.replace("\"sequence\": 7", "\"sequence\": \"7\"")
+        val coerced = valid.replace("\"sequence\": \"7\"", "\"sequence\": 7")
         assertFails { objectMapper.readValue(coerced, MessageCreatedPayload::class.java) }
     }
 
@@ -86,7 +86,7 @@ class EventContractTests {
     fun rejectsNonUtcInstantsAndNonCanonicalUuids() {
         val invalidInstant =
             """
-            {"server_id":"00000000-0000-0000-0000-000000000001","channel_id":"00000000-0000-0000-0000-000000000002","message_id":"00000000-0000-0000-0000-000000000003","author_id":"00000000-0000-0000-0000-000000000004","sequence":7,"created_at":"2025-01-02T00:00:00+00:00"}
+            {"server_id":"00000000-0000-0000-0000-000000000001","channel_id":"00000000-0000-0000-0000-000000000002","message_id":"00000000-0000-0000-0000-000000000003","author_id":"00000000-0000-0000-0000-000000000004","sequence":"7","created_at":"2025-01-02T00:00:00+00:00"}
             """
         assertFails { objectMapper.readValue(invalidInstant, MessageCreatedPayload::class.java) }
 
