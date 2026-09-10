@@ -103,7 +103,8 @@ flowchart LR
 
 IDs are immutable UUIDs. Tombstones and historical references survive removal of
 the source record; an arrow does not imply that record still exists. Outbox storage
-is implemented; publishers, consumers and cross-service effects remain pending.
+and the Notifications channel-activity consumer are implemented; other
+publishers, consumers and cross-service effects remain pending.
 
 Exact fields, uniqueness, defaults and retention are linked from the owning pages:
 [Users](users.md), [Servers](servers.md), [Communications](communications.md),
