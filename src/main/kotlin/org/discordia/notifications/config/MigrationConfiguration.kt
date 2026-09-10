@@ -7,11 +7,13 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Profile
 
+/** Flyway-only configuration activated by the `migration` profile. */
 @Configuration(proxyBeanMethods = false)
 @Profile("migration")
 @EnableConfigurationProperties(MigrationProperties::class)
 class MigrationConfiguration {
 
+    /** Supplies the validated runtime database role to Flyway migration placeholders. */
     @Bean
     fun runtimeRoleFlywayCustomizer(
         properties: MigrationProperties

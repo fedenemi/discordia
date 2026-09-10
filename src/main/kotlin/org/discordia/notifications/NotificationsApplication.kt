@@ -11,6 +11,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.runApplication
 import org.springframework.core.env.Profiles
 
+/** Spring Boot entry configuration for the Discordia notifications service. */
 @SpringBootApplication
 @EnableConfigurationProperties(
     DatabaseProperties::class,
@@ -20,6 +21,12 @@ import org.springframework.core.env.Profiles
 )
 class NotificationsApplication
 
+/**
+ * Starts the notifications service and exits after Flyway completes when the `migration` profile is
+ * active.
+ *
+ * @param args command-line arguments passed to Spring Boot.
+ */
 fun main(args: Array<String>) {
     val context = runApplication<NotificationsApplication>(*args)
 
