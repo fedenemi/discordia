@@ -27,7 +27,7 @@ flowchart TB
     users["Users<br/>Identity and profiles"]
     servers["Servers<br/>Communities and access"]
     communications["Communications<br/>Messages and signaling"]
-    notifications["Notifications<br/>Read progress and recovery email"]
+    notifications["Notifications<br/>Channel activity consumer implemented; other flows pending"]
     usersDb[("Users PostgreSQL<br/>6 tables")]
     serversDb[("Servers PostgreSQL<br/>12 tables")]
     communicationsDb[("Communications MongoDB<br/>3 collections")]
@@ -42,12 +42,13 @@ flowchart TB
   gateway -->|HTTP / WebSocket routes| communications
   gateway -->|HTTP routes| notifications
 
-  broker["RabbitMQ · provisioned<br/>Business publishers/consumers pending"]
+  broker["RabbitMQ · provisioned"]
   users -. "Security / recovery events" .-> broker
   servers -. "Membership / access / deletion events" .-> broker
   communications -. "Message activity / purge acknowledgement" .-> broker
   notifications -. "Purge acknowledgement" .-> broker
-  broker -. "Recovery / activity / membership / deletion" .-> notifications
+  broker -->|Message-created channel activity| notifications
+  broker -. "Recovery / membership / deletion event consumption pending" .-> notifications
   broker -. "Security / access / deletion" .-> communications
   broker -. "Purge acknowledgements" .-> servers
 
@@ -110,6 +111,9 @@ HTTP contracts; those undecided call paths are omitted. See the
   required. Avoid chains of synchronous service calls.
 - RabbitMQ carries asynchronous business events. Consumers must tolerate
   duplicates, retries, and out-of-order delivery.
+- Notifications consumes the Communications-owned
+  `communications.message_created.v1` event with a monotonic channel-activity
+  high-water mark; the remaining Notifications event flows are still deferred.
 - Communications owns the authenticated WebSocket connection used for messaging
   and WebRTC signaling.
 - Audio, video, and screen media travel directly between clients through
