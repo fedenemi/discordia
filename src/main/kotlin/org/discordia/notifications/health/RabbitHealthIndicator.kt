@@ -8,6 +8,13 @@ import org.springframework.boot.health.contributor.HealthIndicator
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Component
 
+/**
+ * Probes RabbitMQ by opening a bounded, authenticated connection with runtime broker settings.
+ *
+ * @property rabbitProperties broker address and credentials.
+ * @property probeProperties connection and AMQP handshake timeouts.
+ * @property connectionFactoryFactory factory seam used to create isolated probe clients.
+ */
 @Component("rabbit")
 @Profile("!migration")
 class RabbitHealthIndicator(
@@ -16,6 +23,7 @@ class RabbitHealthIndicator(
     private val connectionFactoryFactory: () -> ConnectionFactory = { ConnectionFactory() },
 ) : HealthIndicator {
 
+    /** Returns `UP` when a new broker connection opens successfully, otherwise `DOWN`. */
     override fun health(): Health =
         runCatching {
                 val factory =
@@ -33,5 +41,6 @@ class RabbitHealthIndicator(
             .fold(onSuccess = { Health.up().build() }, onFailure = { Health.down().build() })
 }
 
+/** Converts a duration to the RabbitMQ client's positive, bounded millisecond representation. */
 private fun java.time.Duration.toIntMillis(): Int =
     toMillis().coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
