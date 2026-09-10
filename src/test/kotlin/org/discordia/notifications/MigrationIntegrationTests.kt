@@ -80,6 +80,7 @@ class MigrationIntegrationTests {
                     JOIN pg_namespace n ON n.oid = r.relnamespace
                     WHERE n.nspname = 'public'
                       AND r.relname IN ($TABLE_NAMES)
+                      AND c.contype IN ('c', 'f', 'p', 'u')
                     """
                         .trimIndent()
                 )
