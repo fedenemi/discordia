@@ -5,6 +5,19 @@ import java.util.UUID
 import tools.jackson.databind.PropertyNamingStrategies
 import tools.jackson.databind.annotation.JsonNaming
 
+/**
+ * Transport envelope shared by notification-domain events.
+ *
+ * Known payload types are validated against their canonical [type] so an event cannot be
+ * deserialized with a mismatched routing contract.
+ *
+ * @param T payload type carried by the event.
+ * @property id globally unique event identifier used for idempotency and tracing.
+ * @property type versioned event type from [EventTypes].
+ * @property occurredAt instant at which the source service emitted the event.
+ * @property payload event-specific data.
+ * @throws IllegalArgumentException if a known payload does not match [type].
+ */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
 data class EventEnvelope<T>(
     val id: UUID,
@@ -29,20 +42,35 @@ data class EventEnvelope<T>(
     }
 }
 
+/** Canonical, versioned type names used by notification event envelopes and routing keys. */
 object EventTypes {
+    /** A message was created by the communications service. */
     const val MESSAGE_CREATED = "communications.message_created.v1"
+
+    /** A server membership was added, updated, or removed. */
     const val MEMBERSHIP_CHANGED = "servers.membership_changed.v1"
+
+    /** A server channel was marked for deletion. */
     const val CHANNEL_DELETED = "servers.channel_deleted.v1"
+
+    /** A user requested a password-recovery email. */
     const val PASSWORD_RECOVERY_REQUESTED = "users.password_recovery_requested.v1"
+
+    /** Notification-owned state for a deleted channel was removed. */
     const val CHANNEL_STATE_DELETED = "notifications.channel_state_deleted.v1"
 }
 
+/** Event envelope for [MessageCreatedPayload]. */
 typealias MessageCreatedEvent = EventEnvelope<MessageCreatedPayload>
 
+/** Event envelope for [MembershipChangedPayload]. */
 typealias MembershipChangedEvent = EventEnvelope<MembershipChangedPayload>
 
+/** Event envelope for [ChannelDeletedPayload]. */
 typealias ChannelDeletedEvent = EventEnvelope<ChannelDeletedPayload>
 
+/** Event envelope for [PasswordRecoveryRequestedPayload]. */
 typealias PasswordRecoveryRequestedEvent = EventEnvelope<PasswordRecoveryRequestedPayload>
 
+/** Event envelope for [ChannelStateDeletedPayload]. */
 typealias ChannelStateDeletedEvent = EventEnvelope<ChannelStateDeletedPayload>
