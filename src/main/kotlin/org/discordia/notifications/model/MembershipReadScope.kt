@@ -7,6 +7,17 @@ import jakarta.persistence.Table
 import java.time.Instant
 import java.util.UUID
 
+/**
+ * Materialized membership scope used to determine which channel reads remain valid.
+ *
+ * @property membershipId membership represented by this scope.
+ * @property serverId server to which the membership belongs.
+ * @property userId user represented by the membership.
+ * @property accessVersion latest server access-state version applied to this scope.
+ * @property active whether the membership currently grants access.
+ * @property changedAt instant of the latest membership-state change.
+ * @property removedAt instant at which access was removed, when inactive.
+ */
 @Entity
 @Table(name = "membership_read_scopes")
 class MembershipReadScope(
@@ -23,6 +34,7 @@ class MembershipReadScope(
     @field:Column(name = "removed_at") var removedAt: Instant? = null,
 ) {
     companion object {
+        /** Placeholder required by JPA's no-argument construction path. */
         private val ZERO_UUID: UUID = UUID(0, 0)
     }
 }
