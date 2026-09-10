@@ -10,6 +10,17 @@ import jakarta.persistence.UniqueConstraint
 import java.time.Instant
 import java.util.UUID
 
+/**
+ * Durable outbox-style acknowledgement for completed channel-state deletion.
+ *
+ * @property eventId identifier of the acknowledgement event to publish.
+ * @property channelId deleted channel being acknowledged.
+ * @property serverId server that owned the channel.
+ * @property publicationStatus current publication lifecycle state.
+ * @property receivedAt instant at which the deletion request was received.
+ * @property publishedAt instant at which the acknowledgement was published, if successful.
+ * @property updatedAt instant of the most recent row update.
+ */
 @Entity
 @Table(
     name = "channel_deletion_acks",
@@ -37,6 +48,7 @@ class ChannelDeletionAck(
     @field:Column(name = "updated_at", nullable = false) var updatedAt: Instant = Instant.EPOCH,
 ) {
     companion object {
+        /** Placeholder required by JPA's no-argument construction path. */
         private val ZERO_UUID: UUID = UUID(0, 0)
     }
 }

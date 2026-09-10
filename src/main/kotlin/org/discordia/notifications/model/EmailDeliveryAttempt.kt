@@ -14,6 +14,17 @@ import jakarta.persistence.UniqueConstraint
 import java.time.Instant
 import java.util.UUID
 
+/**
+ * Auditable record of one attempt to deliver a recovery email.
+ *
+ * @property attemptId globally unique attempt identifier.
+ * @property job recovery-email job to which the attempt belongs.
+ * @property attemptNumber one-based attempt number within the job.
+ * @property status current delivery-attempt result.
+ * @property startedAt instant at which delivery began.
+ * @property completedAt instant at which delivery finished, when terminal.
+ * @property outcomeCode bounded provider or application outcome code, when available.
+ */
 @Entity
 @Table(
     name = "email_delivery_attempts",
@@ -46,6 +57,7 @@ class EmailDeliveryAttempt(
     @field:Column(name = "outcome_code", length = 64) var outcomeCode: String? = null,
 ) {
     companion object {
+        /** Placeholder required by JPA's no-argument construction path. */
         private val ZERO_UUID: UUID = UUID(0, 0)
     }
 }

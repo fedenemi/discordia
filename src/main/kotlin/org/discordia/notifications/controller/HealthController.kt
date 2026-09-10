@@ -14,6 +14,7 @@ import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RestController
 
+/** Exposes minimal Kubernetes-style liveness and readiness probes. */
 @RestController
 @Profile("!migration")
 class HealthController(
@@ -23,11 +24,21 @@ class HealthController(
     private val healthReadinessProperties: HealthReadinessProperties,
 ) {
 
+    /**
+     * Returns `200 {"status":"ok"}` when the Actuator liveness group is `UP`; otherwise returns
+     * `503 {"status":"unavailable"}`.
+     */
     @GetMapping("/livez")
     fun liveness(): ResponseEntity<HealthResponse> =
         runCatching { healthGroupProbe.status("liveness") }
             .fold(onSuccess = ::responseFor, onFailure = { unavailableResponse() })
 
+    /**
+     * Resolves readiness within the configured deadline.
+     *
+     * @return an OK response only when the readiness group is `UP`; failures and timeouts are
+     *   reported as service unavailable.
+     */
     @GetMapping("/readyz")
     fun readiness(): ResponseEntity<HealthResponse> {
         val probe = healthProbeExecutor.submit<Status?> { healthGroupProbe.status("readiness") }
@@ -50,6 +61,7 @@ class HealthController(
         }
     }
 
+    /** Maps an aggregate health [status] to the public probe response contract. */
     private fun responseFor(status: Status?): ResponseEntity<HealthResponse> =
         if (status == Status.UP) {
             ResponseEntity.ok(HealthResponse("ok"))
@@ -57,8 +69,14 @@ class HealthController(
             unavailableResponse()
         }
 
+    /** Creates the sanitized service-unavailable probe response. */
     private fun unavailableResponse(): ResponseEntity<HealthResponse> =
         ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(HealthResponse("unavailable"))
 }
 
+/**
+ * Minimal response body returned by liveness and readiness endpoints.
+ *
+ * @property status public status token: `ok` or `unavailable`.
+ */
 data class HealthResponse(val status: String)

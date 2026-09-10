@@ -23,6 +23,15 @@ import org.springframework.boot.mail.autoconfigure.MailProperties
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Component
 
+/**
+ * Probes SMTP availability with a bounded greeting-and-quit exchange.
+ *
+ * Each potentially blocking socket operation runs on a virtual thread and forcibly closes the
+ * socket on timeout, interruption, or failure.
+ *
+ * @property mailProperties configured SMTP host and port.
+ * @property probeProperties connection, read, and write timeouts.
+ */
 @Component("mail")
 @Profile("!migration")
 class SmtpHealthIndicator(
@@ -30,19 +39,28 @@ class SmtpHealthIndicator(
     private val probeProperties: SmtpProbeProperties,
 ) : HealthIndicator {
 
+    /** Executor used to impose deadlines on otherwise blocking socket operations. */
     private val probeExecutor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
+
+    /** Sockets that must be closed if the application shuts down during a probe. */
     private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
 
+    /** Closes in-flight probe sockets and stops the probe executor during application shutdown. */
     @PreDestroy
     fun shutdownProbeExecutor() {
         activeSockets.forEach(::closeSocket)
         probeExecutor.shutdownNow()
     }
 
+    /** Returns `UP` after a valid SMTP greeting and quit response, otherwise `DOWN`. */
     override fun health(): Health =
         runCatching { probe() }
             .fold(onSuccess = { Health.up().build() }, onFailure = { Health.down().build() })
 
+    /**
+     * Opens the configured SMTP endpoint, verifies its `220` greeting, and completes a `QUIT`
+     * exchange with a `221` response.
+     */
     private fun probe() {
         val socket = Socket()
         activeSockets += socket
@@ -70,11 +88,13 @@ class SmtpHealthIndicator(
         }
     }
 
+    /** Reads one SMTP response line within the configured read deadline. */
     private fun readBounded(reader: BufferedReader, socket: Socket): String =
         bounded(probeProperties.readTimeout, socket) {
             reader.readLine() ?: error("SMTP closed connection")
         }
 
+    /** Writes and flushes one SMTP command within the configured write deadline. */
     private fun writeBounded(writer: OutputStreamWriter, socket: Socket, value: String) {
         bounded(probeProperties.writeTimeout, socket) {
             writer.write(value)
@@ -82,6 +102,13 @@ class SmtpHealthIndicator(
         }
     }
 
+    /**
+     * Runs a blocking socket [operation] with a hard [timeout].
+     *
+     * @return the operation result.
+     * @throws TimeoutException when the deadline elapses.
+     * @throws InterruptedException when the waiting thread is interrupted.
+     */
     private fun <T> bounded(timeout: Duration, socket: Socket, operation: () -> T): T {
         val future = probeExecutor.submit(Callable(operation))
         return try {
@@ -106,14 +133,17 @@ class SmtpHealthIndicator(
         }
     }
 
+    /** Closes [socket] before interrupting its in-flight [future]. */
     private fun cancel(future: Future<*>, socket: Socket) {
         closeSocket(socket)
         future.cancel(true)
     }
 
+    /** Best-effort socket close used from health and shutdown paths. */
     private fun closeSocket(socket: Socket) {
         runCatching { socket.close() }
     }
 }
 
+/** Converts a duration to a positive, bounded socket timeout in milliseconds. */
 private fun Duration.toIntMillis(): Int = toMillis().coerceIn(1, Int.MAX_VALUE.toLong()).toInt()

@@ -4,6 +4,18 @@ import java.util.Base64
 import tools.jackson.databind.PropertyNamingStrategies
 import tools.jackson.databind.annotation.JsonNaming
 
+/**
+ * Encrypted password-recovery content safe for transport through the event bus.
+ *
+ * The constructor validates canonical, unpadded Base64URL encoding, a 96-bit nonce, and enough
+ * ciphertext bytes to contain an authentication tag.
+ *
+ * @property version positive envelope-format version.
+ * @property keyId identifier of the encryption key required to open the envelope.
+ * @property nonce unpadded Base64URL-encoded 96-bit nonce.
+ * @property ciphertext unpadded Base64URL-encoded ciphertext including its GCM tag.
+ * @throws IllegalArgumentException if any field violates the envelope contract.
+ */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
 data class ProtectedRecoveryEnvelope(
     val version: Int,
@@ -21,13 +33,24 @@ data class ProtectedRecoveryEnvelope(
     }
 
     companion object {
+        /** AES-GCM authentication-tag length in bytes. */
         private const val GCM_TAG_LENGTH = 16
     }
 }
 
+/** Canonical, unpadded Base64URL codec used by protected event fields. */
 object Base64Url {
+    /** Characters permitted by unpadded Base64URL encoding. */
     private val allowed = Regex("^[A-Za-z0-9_-]*$")
 
+    /**
+     * Decodes a canonical, unpadded Base64URL [value].
+     *
+     * @param expectedLength optional required decoded length in bytes.
+     * @return decoded bytes.
+     * @throws IllegalArgumentException if [value] is empty, padded, malformed, noncanonical, or has
+     *   a length different from [expectedLength].
+     */
     fun decode(value: String, expectedLength: Int? = null): ByteArray {
         require(value.isNotEmpty()) { "Base64URL value must not be empty" }
         require(!value.contains('=')) { "Base64URL padding is not allowed" }
@@ -43,6 +66,7 @@ object Base64Url {
         return decoded
     }
 
+    /** Encodes [value] with the URL-safe Base64 alphabet and without padding. */
     fun encode(value: ByteArray): String =
         Base64.getUrlEncoder().withoutPadding().encodeToString(value)
 }

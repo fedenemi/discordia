@@ -9,6 +9,24 @@ import jakarta.persistence.Table
 import java.time.Instant
 import java.util.UUID
 
+/**
+ * Durable work item for sending a password-recovery email.
+ *
+ * @property sourceEventId identifier of the recovery-request event and primary job key.
+ * @property resetId unique password-reset flow identifier.
+ * @property userId user who requested recovery.
+ * @property envelopeFingerprint digest used to detect conflicting duplicate events.
+ * @property protectedPayload encrypted email payload retained for delivery.
+ * @property encryptionKeyId identifier of the key protecting [protectedPayload].
+ * @property expiresAt instant after which delivery must not be attempted.
+ * @property status current job lifecycle state.
+ * @property attemptCount number of delivery attempts already started.
+ * @property nextAttemptAt earliest instant at which the job may be retried.
+ * @property leaseId identifier of the worker lease currently claiming the job.
+ * @property leaseExpiresAt instant at which the current worker lease expires.
+ * @property createdAt instant at which the job was created.
+ * @property updatedAt instant of the most recent job update.
+ */
 @Entity
 @Table(name = "recovery_email_jobs")
 class RecoveryEmailJob(
@@ -37,6 +55,7 @@ class RecoveryEmailJob(
     @field:Column(name = "updated_at", nullable = false) var updatedAt: Instant = Instant.EPOCH,
 ) {
     companion object {
+        /** Placeholder required by JPA's no-argument construction path. */
         private val ZERO_UUID: UUID = UUID(0, 0)
     }
 }

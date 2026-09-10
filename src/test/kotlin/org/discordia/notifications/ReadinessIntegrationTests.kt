@@ -2,12 +2,19 @@ package org.discordia.notifications
 
 import com.icegreen.greenmail.util.GreenMail
 import com.icegreen.greenmail.util.ServerSetup
+import java.time.Duration
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import org.discordia.notifications.config.ChannelActivityTopology
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
+import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry
+import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.context.ApplicationContext
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.test.web.servlet.MockMvc
@@ -24,13 +31,56 @@ import org.testcontainers.utility.DockerImageName
 class ReadinessIntegrationTests {
 
     @Autowired lateinit var mockMvc: MockMvc
+    @Autowired lateinit var applicationContext: ApplicationContext
 
     @Test
     fun reportsReadyWhenAllDependenciesRespond() {
+        val listener = channelActivityListener()
+        await("listener startup") { hasActiveConsumer(listener) }
+
         mockMvc.get("/readyz").andExpect {
             status { isOk() }
             content { json("""{"status":"ok"}""") }
         }
+    }
+
+    @Test
+    fun readinessFollowsChannelActivityListenerStopAndRecovery() {
+        val listener = channelActivityListener()
+
+        listener.stop()
+        try {
+            mockMvc.get("/readyz").andExpect {
+                status { isServiceUnavailable() }
+                content { json("""{"status":"unavailable"}""") }
+            }
+        } finally {
+            listener.start()
+        }
+
+        await("listener restart") { hasActiveConsumer(listener) }
+        mockMvc.get("/readyz").andExpect {
+            status { isOk() }
+            content { json("""{"status":"ok"}""") }
+        }
+    }
+
+    private fun channelActivityListener(): SimpleMessageListenerContainer {
+        val registry = applicationContext.getBean(RabbitListenerEndpointRegistry::class.java)
+        return assertNotNull(registry.getListenerContainer(ChannelActivityTopology.LISTENER_ID))
+            as SimpleMessageListenerContainer
+    }
+
+    private fun hasActiveConsumer(listener: SimpleMessageListenerContainer): Boolean =
+        listener.isRunning && listener.isActive && listener.activeConsumerCount > 0
+
+    private fun await(description: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos()
+        while (System.nanoTime() < deadline) {
+            if (condition()) return
+            Thread.sleep(25)
+        }
+        assertTrue(condition(), "Timed out waiting for $description")
     }
 
     companion object {
