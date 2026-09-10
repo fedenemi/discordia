@@ -63,8 +63,15 @@ Messages contain 1–2,000 Unicode code points, cannot be all whitespace and ret
 
 | Event | Payload |
 | --- | --- |
-| `communications.message_created.v1` | Server/channel/message/author IDs, sequence and time; no body or recipient array |
+| [`communications.message_created.v1`](notifications.md#implemented-channel-activity-workflow) | Server/channel/message/author IDs, sequence and time; no body or recipient array |
 | `communications.channel_history_deleted.v1` | Server/channel IDs, source deletion event ID and completion time |
+
+Communications owns the `communications.message_created.v1` event schema and its
+publication. The publisher remains deferred; when implemented, it must publish to
+the `discordia.events` exchange with routing key
+`communications.message_created.v1`. Notifications owns the consumer queue,
+binding, retry, and dead-letter topology described in the [channel-activity
+workflow](notifications.md#implemented-channel-activity-workflow).
 
 ## Channel deletion and retention
 
