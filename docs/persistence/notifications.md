@@ -3,8 +3,8 @@
 [Persistence index](../persistence-design.md) · PostgreSQL / JPA / Flyway · [service README](../../../discordia-notifications/README.md)
 
 This milestone implements the Notifications V1 PostgreSQL schema, strict event
-contracts, bounded dependency probes, and operational configuration. It does not
-implement notification workflows.
+contracts, bounded dependency probes, operational configuration, and the
+message-created channel-activity workflow.
 
 ## Implemented model
 
@@ -51,8 +51,32 @@ numeric timestamps, malformed UUIDs, malformed timestamps, and non-canonical
 unpadded Base64URL values are rejected. Unknown properties remain allowed so
 additive fields do not break an existing version.
 
-Malformed JSON and validation failures return safe HTTP 400 Problem Details.
-Exception messages, payloads, binding details, and stack traces are not exposed.
+Malformed HTTP request JSON and validation failures return safe HTTP 400 Problem
+Details; unsupported media types return 415. These responses apply only to HTTP
+requests. Exception messages, payloads, binding details, and stack traces are not
+exposed.
+
+### Implemented channel activity workflow
+
+Notifications consumes the `communications.message_created.v1` event from the
+durable `discordia.events` topic exchange through the durable
+`discordia.notifications.channel-activity.v1` queue. Publishers use routing key
+`communications.message_created.v1`, and Notifications binds its queue with the
+matching binding key. The consumer rejects permanent failures, including malformed
+or conflicting deliveries, without requeueing. RabbitMQ routes them through the
+durable direct exchange
+`discordia.dead-letter` with routing and binding key
+`discordia.notifications.channel-activity.v1.failed` to the durable
+`discordia.notifications.channel-activity.v1.dlq` queue. Transient processing
+failures are retried three times with 1s, 2s, and 4s delays before dead-lettering.
+
+The consumer preserves the application sequence as a `Long` while requiring a
+positive, digits-only decimal JSON string such as `"7"` in transport. A single
+conditional PostgreSQL upsert inserts initial activity and advances only a live
+row for the same server when the incoming sequence is greater. Equal, duplicate,
+older, and deleted-channel deliveries are no-ops; `latest_message_at` changes
+only with an advancing sequence. The stable event ID is not stored separately:
+the sequence high-water mark supplies natural idempotency.
 
 Kong is the sole CORS authority. Notifications has no MVC CORS mapping and no
 `@CrossOrigin`; direct browser preflight is not approved by the service. Browser
@@ -62,8 +86,9 @@ traffic uses the gateway’s explicit origin, method, header, and credential pol
 
 `/livez` is dependency-independent. `/readyz` retains the existing response body
 and returns `200` only when PostgreSQL responds, Flyway version `1` succeeded, all
-six tables exist, a fresh bounded RabbitMQ handshake succeeds, and a bounded SMTP
-greeting/quit exchange succeeds. Dependency or deadline failures return `503`.
+six tables exist, a fresh bounded RabbitMQ handshake succeeds, the channel-
+activity listener has an active consumer, and a bounded SMTP greeting/quit
+exchange succeeds. Dependency, listener, or deadline failures return `503`.
 Probe connections, statements, sockets, and executor tasks are closed or cancelled
 on success, failure, timeout, and shutdown.
 
@@ -74,14 +99,13 @@ while published ports remain loopback-bound by default.
 
 ## Planned and deferred
 
-The rules below are planned workflows. The current milestone provides the schema,
-contracts, bootstrap permissions, and probes; it does not provide their handlers,
-consumers, publishers, repositories, workers, or encryption/delivery adapters.
+The rules below are remaining planned workflows. The current milestone provides
+the schema, contracts, bootstrap permissions, probes, and channel-activity
+consumer; other handlers, consumers, publishers, repositories, workers, and
+encryption/delivery adapters remain deferred.
 
 ### Planned unread and deletion workflows
 
-- Message-created consumers will advance activity by maximum sequence. Only an
-  advancing sequence changes its timestamp; duplicate and older events are no-ops.
 - Membership removal will fence that membership incarnation before cleanup. A
   rejoin creates a new scope, and delayed joins cannot revive a removed scope.
 - Every read or progress mutation will validate the current session, membership,
