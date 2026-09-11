@@ -18,6 +18,9 @@ services:
       APP_DATABASE_PASSWORD: ${USERS_DATABASE_PASSWORD:?copy .env.test.example to .env.test}
       MIGRATION_DATABASE_USER: ${USERS_DATABASE_MIGRATION_USER:?copy .env.test.example to .env.test}
       MIGRATION_DATABASE_PASSWORD: ${USERS_DATABASE_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+      POSTGRES_CONNECT_TIMEOUT_SECONDS: ${USERS_DATABASE_BOOTSTRAP_CONNECT_TIMEOUT_SECONDS:-5}
+      POSTGRES_STATEMENT_TIMEOUT_MS: ${USERS_DATABASE_BOOTSTRAP_STATEMENT_TIMEOUT_MS:-5000}
+      POSTGRES_LOCK_TIMEOUT_MS: ${USERS_DATABASE_BOOTSTRAP_LOCK_TIMEOUT_MS:-2000}
     ports:
       - "${TEST_DATA_BIND_ADDRESS:-127.0.0.1}:${USERS_DATABASE_PORT:-55433}:5432"
     volumes:
@@ -26,23 +29,27 @@ services:
       - /var/lib/postgresql/data
     healthcheck: *test-healthcheck
 
-  profiles-db-test:
+  users-db-bootstrap-test:
     image: postgres:17.9-bookworm
+    entrypoint: ["/bin/bash", "/opt/discordia-bootstrap/10-create-service-roles.sh"]
     environment:
-      POSTGRES_DB: ${PROFILES_DATABASE_NAME:?copy .env.test.example to .env.test}
-      POSTGRES_USER: ${PROFILES_DATABASE_ADMIN_USER:?copy .env.test.example to .env.test}
-      POSTGRES_PASSWORD: ${PROFILES_DATABASE_ADMIN_PASSWORD:?copy .env.test.example to .env.test}
-      APP_DATABASE_USER: ${PROFILES_DATABASE_USER:?copy .env.test.example to .env.test}
-      APP_DATABASE_PASSWORD: ${PROFILES_DATABASE_PASSWORD:?copy .env.test.example to .env.test}
-      MIGRATION_DATABASE_USER: ${PROFILES_DATABASE_MIGRATION_USER:?copy .env.test.example to .env.test}
-      MIGRATION_DATABASE_PASSWORD: ${PROFILES_DATABASE_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
-    ports:
-      - "${TEST_DATA_BIND_ADDRESS:-127.0.0.1}:${PROFILES_DATABASE_PORT:-55435}:5432"
+      POSTGRES_HOST: users-db-test
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${USERS_DATABASE_NAME:?copy .env.test.example to .env.test}
+      POSTGRES_USER: ${USERS_DATABASE_ADMIN_USER:?copy .env.test.example to .env.test}
+      POSTGRES_PASSWORD: ${USERS_DATABASE_ADMIN_PASSWORD:?copy .env.test.example to .env.test}
+      APP_DATABASE_USER: ${USERS_DATABASE_USER:?copy .env.test.example to .env.test}
+      APP_DATABASE_PASSWORD: ${USERS_DATABASE_PASSWORD:?copy .env.test.example to .env.test}
+      MIGRATION_DATABASE_USER: ${USERS_DATABASE_MIGRATION_USER:?copy .env.test.example to .env.test}
+      MIGRATION_DATABASE_PASSWORD: ${USERS_DATABASE_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+      POSTGRES_CONNECT_TIMEOUT_SECONDS: ${USERS_DATABASE_BOOTSTRAP_CONNECT_TIMEOUT_SECONDS:-5}
+      POSTGRES_STATEMENT_TIMEOUT_MS: ${USERS_DATABASE_BOOTSTRAP_STATEMENT_TIMEOUT_MS:-5000}
+      POSTGRES_LOCK_TIMEOUT_MS: ${USERS_DATABASE_BOOTSTRAP_LOCK_TIMEOUT_MS:-2000}
     volumes:
-      - ./database-init/postgres:/docker-entrypoint-initdb.d:ro
-    tmpfs:
-      - /var/lib/postgresql/data
-    healthcheck: *test-healthcheck
+      - ./database-init/postgres:/opt/discordia-bootstrap:ro
+    depends_on:
+      users-db-test:
+        condition: service_healthy
 
   servers-db-test:
     image: postgres:17.9-bookworm
@@ -54,6 +61,9 @@ services:
       APP_DATABASE_PASSWORD: ${SERVERS_DATABASE_PASSWORD:?copy .env.test.example to .env.test}
       MIGRATION_DATABASE_USER: ${SERVERS_DATABASE_MIGRATION_USER:?copy .env.test.example to .env.test}
       MIGRATION_DATABASE_PASSWORD: ${SERVERS_DATABASE_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+      POSTGRES_CONNECT_TIMEOUT_SECONDS: ${SERVERS_DATABASE_BOOTSTRAP_CONNECT_TIMEOUT_SECONDS:-5}
+      POSTGRES_STATEMENT_TIMEOUT_MS: ${SERVERS_DATABASE_BOOTSTRAP_STATEMENT_TIMEOUT_MS:-5000}
+      POSTGRES_LOCK_TIMEOUT_MS: ${SERVERS_DATABASE_BOOTSTRAP_LOCK_TIMEOUT_MS:-2000}
     ports:
       - "${TEST_DATA_BIND_ADDRESS:-127.0.0.1}:${SERVERS_DATABASE_PORT:-55437}:5432"
     volumes:
@@ -61,6 +71,28 @@ services:
     tmpfs:
       - /var/lib/postgresql/data
     healthcheck: *test-healthcheck
+
+  servers-db-bootstrap-test:
+    image: postgres:17.9-bookworm
+    entrypoint: ["/bin/bash", "/opt/discordia-bootstrap/10-create-service-roles.sh"]
+    environment:
+      POSTGRES_HOST: servers-db-test
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${SERVERS_DATABASE_NAME:?copy .env.test.example to .env.test}
+      POSTGRES_USER: ${SERVERS_DATABASE_ADMIN_USER:?copy .env.test.example to .env.test}
+      POSTGRES_PASSWORD: ${SERVERS_DATABASE_ADMIN_PASSWORD:?copy .env.test.example to .env.test}
+      APP_DATABASE_USER: ${SERVERS_DATABASE_USER:?copy .env.test.example to .env.test}
+      APP_DATABASE_PASSWORD: ${SERVERS_DATABASE_PASSWORD:?copy .env.test.example to .env.test}
+      MIGRATION_DATABASE_USER: ${SERVERS_DATABASE_MIGRATION_USER:?copy .env.test.example to .env.test}
+      MIGRATION_DATABASE_PASSWORD: ${SERVERS_DATABASE_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+      POSTGRES_CONNECT_TIMEOUT_SECONDS: ${SERVERS_DATABASE_BOOTSTRAP_CONNECT_TIMEOUT_SECONDS:-5}
+      POSTGRES_STATEMENT_TIMEOUT_MS: ${SERVERS_DATABASE_BOOTSTRAP_STATEMENT_TIMEOUT_MS:-5000}
+      POSTGRES_LOCK_TIMEOUT_MS: ${SERVERS_DATABASE_BOOTSTRAP_LOCK_TIMEOUT_MS:-2000}
+    volumes:
+      - ./database-init/postgres:/opt/discordia-bootstrap:ro
+    depends_on:
+      servers-db-test:
+        condition: service_healthy
 
   notifications-db-test:
     image: postgres:18.6-bookworm
@@ -72,6 +104,9 @@ services:
       APP_DATABASE_PASSWORD: ${NOTIFICATIONS_DATABASE_PASSWORD:?copy .env.test.example to .env.test}
       MIGRATION_DATABASE_USER: ${NOTIFICATIONS_DATABASE_MIGRATION_USER:?copy .env.test.example to .env.test}
       MIGRATION_DATABASE_PASSWORD: ${NOTIFICATIONS_DATABASE_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+      POSTGRES_CONNECT_TIMEOUT_SECONDS: ${NOTIFICATIONS_DATABASE_BOOTSTRAP_CONNECT_TIMEOUT_SECONDS:-5}
+      POSTGRES_STATEMENT_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_BOOTSTRAP_STATEMENT_TIMEOUT_MS:-5000}
+      POSTGRES_LOCK_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_BOOTSTRAP_LOCK_TIMEOUT_MS:-2000}
     ports:
       - "${TEST_DATA_BIND_ADDRESS:-127.0.0.1}:${NOTIFICATIONS_DATABASE_PORT:-55439}:5432"
     volumes:
@@ -80,13 +115,38 @@ services:
       - /var/lib/postgresql
     healthcheck: *test-healthcheck
 
+  notifications-db-bootstrap-test:
+    image: postgres:18.6-bookworm
+    entrypoint: ["/bin/bash", "/opt/discordia-bootstrap/10-create-service-roles.sh"]
+    environment:
+      POSTGRES_HOST: notifications-db-test
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${NOTIFICATIONS_DATABASE_NAME:?copy .env.test.example to .env.test}
+      POSTGRES_USER: ${NOTIFICATIONS_DATABASE_ADMIN_USER:?copy .env.test.example to .env.test}
+      POSTGRES_PASSWORD: ${NOTIFICATIONS_DATABASE_ADMIN_PASSWORD:?copy .env.test.example to .env.test}
+      APP_DATABASE_USER: ${NOTIFICATIONS_DATABASE_USER:?copy .env.test.example to .env.test}
+      APP_DATABASE_PASSWORD: ${NOTIFICATIONS_DATABASE_PASSWORD:?copy .env.test.example to .env.test}
+      MIGRATION_DATABASE_USER: ${NOTIFICATIONS_DATABASE_MIGRATION_USER:?copy .env.test.example to .env.test}
+      MIGRATION_DATABASE_PASSWORD: ${NOTIFICATIONS_DATABASE_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+      POSTGRES_CONNECT_TIMEOUT_SECONDS: ${NOTIFICATIONS_DATABASE_BOOTSTRAP_CONNECT_TIMEOUT_SECONDS:-5}
+      POSTGRES_STATEMENT_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_BOOTSTRAP_STATEMENT_TIMEOUT_MS:-5000}
+      POSTGRES_LOCK_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_BOOTSTRAP_LOCK_TIMEOUT_MS:-2000}
+    volumes:
+      - ./database-init/postgres:/opt/discordia-bootstrap:ro
+    depends_on:
+      notifications-db-test:
+        condition: service_healthy
+
   rabbitmq-test:
     image: rabbitmq:4.3.5-alpine
+    hostname: ${RABBITMQ_NODE_HOSTNAME:-rabbitmq-test}
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?copy .env.test.example to .env.test}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?copy .env.test.example to .env.test}
     ports:
       - "${TEST_DATA_BIND_ADDRESS:-127.0.0.1}:${RABBITMQ_PORT:-5673}:5672"
+    tmpfs:
+      - /var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 2s
@@ -106,44 +166,60 @@ services:
       retries: 15
       start_period: 3s
 
-  messaging-db-test:
+  communications-db-test:
     image: mongo:8.0.29-noble
+    entrypoint: ["/bin/bash", "/opt/discordia-bootstrap/prepare-keyfile.sh", "run"]
+    command:
+      - mongod
+      - --replSet
+      - ${COMMUNICATIONS_MONGODB_REPLICA_SET:?copy .env.test.example to .env.test}
+      - --keyFile
+      - /run/discordia-internal/keyfile
+      - --bind_ip_all
     environment:
-      MONGO_INITDB_DATABASE: ${MESSAGING_MONGODB_NAME:?copy .env.test.example to .env.test}
-      MONGO_INITDB_ROOT_USERNAME: ${MESSAGING_MONGODB_ADMIN_USER:?copy .env.test.example to .env.test}
-      MONGO_INITDB_ROOT_PASSWORD: ${MESSAGING_MONGODB_ADMIN_PASSWORD:?copy .env.test.example to .env.test}
-      APP_MONGODB_USER: ${MESSAGING_MONGODB_USER:?copy .env.test.example to .env.test}
-      APP_MONGODB_PASSWORD: ${MESSAGING_MONGODB_PASSWORD:?copy .env.test.example to .env.test}
-      MIGRATION_MONGODB_USER: ${MESSAGING_MONGODB_MIGRATION_USER:?copy .env.test.example to .env.test}
-      MIGRATION_MONGODB_PASSWORD: ${MESSAGING_MONGODB_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+      MONGO_INITDB_DATABASE: ${COMMUNICATIONS_MONGODB_NAME:?copy .env.test.example to .env.test}
+      MONGO_INITDB_ROOT_USERNAME: ${COMMUNICATIONS_MONGODB_ADMIN_USER:?copy .env.test.example to .env.test}
+      MONGO_INITDB_ROOT_PASSWORD: ${COMMUNICATIONS_MONGODB_ADMIN_PASSWORD:?copy .env.test.example to .env.test}
     ports:
-      - "${TEST_DATA_BIND_ADDRESS:-127.0.0.1}:${MESSAGING_MONGODB_PORT:-57018}:27017"
+      - "${TEST_DATA_BIND_ADDRESS:-127.0.0.1}:${COMMUNICATIONS_MONGODB_PORT:-57018}:27017"
     volumes:
-      - ./database-init/mongodb:/docker-entrypoint-initdb.d:ro
+      - ./database-init/mongodb:/opt/discordia-bootstrap:ro
+      - ${COMMUNICATIONS_MONGODB_KEYFILE_PATH:-./.secrets/mongodb/communications-test.key}:/run/discordia-keyfile/source:ro
     tmpfs:
       - /data/db
+      - /data/configdb
     healthcheck:
       test:
         - CMD-SHELL
         - >-
-          mongosh --quiet --username "$${MONGO_INITDB_ROOT_USERNAME}"
+          timeout 5s mongosh --quiet --host 127.0.0.1 --port 27017
+          --username "$${MONGO_INITDB_ROOT_USERNAME}"
           --password "$${MONGO_INITDB_ROOT_PASSWORD}" --authenticationDatabase admin
-          --eval 'db.adminCommand({ ping: 1 })'
+          --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)'
       interval: 2s
       timeout: 3s
       retries: 15
       start_period: 3s
 
-  livekit-test:
-    image: livekit/livekit-server:v1.12.0
-    command: ["--bind", "0.0.0.0"]
+  communications-db-bootstrap-test:
+    image: mongo:8.0.29-noble
+    entrypoint: ["/bin/bash", "/opt/discordia-bootstrap/bootstrap-service.sh"]
     environment:
-      LIVEKIT_KEYS: "${VOICE_LIVEKIT_API_KEY:?copy .env.test.example to .env.test}: ${VOICE_LIVEKIT_API_SECRET:?copy .env.test.example to .env.test}"
-    ports:
-      - "${TEST_DATA_BIND_ADDRESS:-127.0.0.1}:${VOICE_LIVEKIT_PORT:-17890}:7880"
-    healthcheck:
-      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:7880/"]
-      interval: 2s
-      timeout: 3s
-      retries: 15
-      start_period: 3s
+      MONGODB_HOST: communications-db-test
+      MONGODB_PORT: 27017
+      MONGO_INITDB_DATABASE: ${COMMUNICATIONS_MONGODB_NAME:?copy .env.test.example to .env.test}
+      MONGO_INITDB_ROOT_USERNAME: ${COMMUNICATIONS_MONGODB_ADMIN_USER:?copy .env.test.example to .env.test}
+      MONGO_INITDB_ROOT_PASSWORD: ${COMMUNICATIONS_MONGODB_ADMIN_PASSWORD:?copy .env.test.example to .env.test}
+      APP_MONGODB_ROLE: ${COMMUNICATIONS_MONGODB_RUNTIME_ROLE:?copy .env.test.example to .env.test}
+      APP_MONGODB_USER: ${COMMUNICATIONS_MONGODB_USER:?copy .env.test.example to .env.test}
+      APP_MONGODB_PASSWORD: ${COMMUNICATIONS_MONGODB_PASSWORD:?copy .env.test.example to .env.test}
+      MIGRATION_MONGODB_USER: ${COMMUNICATIONS_MONGODB_MIGRATION_USER:?copy .env.test.example to .env.test}
+      MIGRATION_MONGODB_PASSWORD: ${COMMUNICATIONS_MONGODB_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+      MONGODB_REPLICA_SET_NAME: ${COMMUNICATIONS_MONGODB_REPLICA_SET:?copy .env.test.example to .env.test}
+      MONGODB_REPLICA_SET_MEMBER_HOST: ${COMMUNICATIONS_MONGODB_REPLICA_SET_MEMBER_HOST:-communications-db-test:27017}
+      MONGODB_BOOTSTRAP_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_BOOTSTRAP_TIMEOUT_SECONDS:-30}
+    volumes:
+      - ./database-init/mongodb:/opt/discordia-bootstrap:ro
+    depends_on:
+      communications-db-test:
+        condition: service_healthy
