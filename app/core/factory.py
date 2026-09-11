@@ -1,4 +1,4 @@
-"""Construct the identity application and own its process-scoped resources."""
+"""Act as the composition root without leaking infrastructure into application services."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -42,7 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-        """Wire startup resources and dispose the database engine at shutdown."""
+        """Fail closed on key loading, wire shared adapters, and dispose the engine."""
         resolved_settings = settings or Settings()
         access_tokens = _create_access_token_issuer(resolved_settings)
         engine = create_database_engine(resolved_settings)

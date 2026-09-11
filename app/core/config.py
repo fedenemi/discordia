@@ -1,4 +1,4 @@
-"""Load typed application, database, authentication, and health configuration."""
+"""Validate environment configuration before it reaches database or security adapters."""
 
 from pathlib import Path
 from typing import Annotated
@@ -14,7 +14,7 @@ PostgresRoleName = Annotated[
 
 
 class DatabaseSettings(BaseModel):
-    """Describe the runtime PostgreSQL connection owned by this service."""
+    """Keep runtime credentials, pool bounds, and timeouts in one validated contract."""
 
     host: str
     port: int = Field(ge=1, le=65535)
@@ -28,7 +28,7 @@ class DatabaseSettings(BaseModel):
 
     @property
     def url(self) -> URL:
-        """Build an encoded async SQLAlchemy URL from structured credentials."""
+        """Let SQLAlchemy encode credentials safely instead of interpolating a URL string."""
         return URL.create(
             drivername="postgresql+asyncpg",
             username=self.user,
@@ -40,13 +40,13 @@ class DatabaseSettings(BaseModel):
 
 
 class HealthSettings(BaseModel):
-    """Configure bounded checks of external readiness dependencies."""
+    """Prevent an unavailable database from making readiness probes wait indefinitely."""
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
 
 
 class AuthenticationSettings(BaseModel):
-    """Define session-token policy and locate the Users-owned signing key."""
+    """Constrain token lifetimes, hashing pressure, cookies, and Users' signing authority."""
 
     private_key_path: Path = Path("../discordia-infra/.secrets/auth/users/private.pem")
     key_id: Annotated[
@@ -68,7 +68,7 @@ class AuthenticationSettings(BaseModel):
 
 
 class DatabaseMigrationSettings(BaseSettings):
-    """Load only the address and elevated identity required by Alembic."""
+    """Keep elevated Alembic credentials separate from the API's runtime identity."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -89,7 +89,7 @@ class DatabaseMigrationSettings(BaseSettings):
 
     @property
     def url(self) -> URL:
-        """Build the encoded Alembic URL without loading runtime credentials."""
+        """Encode migration credentials only at the adapter boundary used by Alembic."""
         return URL.create(
             drivername="postgresql+asyncpg",
             username=self.database_migration_user,
@@ -101,7 +101,7 @@ class DatabaseMigrationSettings(BaseSettings):
 
 
 class Settings(BaseSettings):
-    """Compose application settings from nested environment variables."""
+    """Map one environment namespace into validated database, auth, and health groups."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
