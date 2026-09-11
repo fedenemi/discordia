@@ -1,88 +1,73 @@
 # Gateway architecture
 
-The gateway is the only public network entry point to Discordia backend APIs.
-Clients use stable paths under `/api/v1`; Kong removes the service prefix and
-forwards the remaining path to the backend that owns the domain.
-- Gateway DOES NOT have business inside.
-- Kong DOES NOT query business DBs.
+Kong is the only public network entry point to Discordia backend APIs. Clients
+use stable paths under `/api/v1` plus `/ws` for realtime connections. Kong
+preserves those paths when proxying so each backend owns its complete public API
+contract.
 
-Besides routing, it can also:
-- Validate auth
-- Propagate identity and context for traceability.
-- Apply rate limits and restrictions.
-- Normalize errors.
-- Combine multiple responses.
-- Register metrics.
+The gateway owns routing, session-token validation, rate limiting, CORS,
+security headers, and request IDs. It does not implement business rules, query a
+business database, or aggregate domain responses.
 
 ```text
-Mobile app / web app / backoffice
-                 |
-                 v
-        Kong API Gateway
-        - routing
-        - authentication
-        - rate limiting
-        - CORS and request IDs
-                 |
-       +---------+---------+
-       |         |         |
-       v         v         v
-     Users    Servers   Messaging ...
-       |         |         |
-       v         v         v
-   service-owned databases and integrations
+Mobile / web / backoffice
+            |
+            v
+      Kong API Gateway
+            |
+     +------+------+----------------+
+     |      |      |                |
+     v      v      v                v
+   Users  Servers  Communications  Notifications
+    SQL     SQL       MongoDB          SQL
 ```
 
 ## Security boundary
 
-Authentication and authorization are deliberately different responsibilities.
+Authentication and authorization are different responsibilities.
 
-- The gateway will authenticate a session token: signature, issuer, audience,
-  expiration, and the minimal identity claims agreed by the team.
-- A backend authorizes an operation against its current domain state. For
-  example, Servers decides whether an identity can administer a channel; Voice
-  decides whether an already-authorized identity receives LiveKit credentials.
-- Backends must not trust identity headers received directly from the public
-  network. Kong must remove any client-supplied versions before forwarding
-  verified identity context.
-- The gateway never queries service databases and never implements server roles,
-  membership, ownership, moderation, or billing rules.
+- Kong will validate session-token signature, issuer, audience, expiration, and
+  agreed identity claims.
+- The backend that owns a resource authorizes the requested operation against
+  current domain state.
+- Backends must not trust identity headers supplied by public clients. Kong must
+  remove client-provided identity headers before adding verified context.
+- Users owns account and profile policy; Servers owns membership, roles, and
+  channel permissions; Communications enforces approved access when admitting
+  realtime connections.
 
-JWT validation is intentionally not active in the initial configuration. It
-depends on an approved contract for issuer, algorithm, key distribution and
-rotation, audiences, claims, and public routes. Enabling a plugin before those
-decisions would provide misleading security.
+JWT validation remains disabled until the team approves the issuer, algorithm,
+key rotation, audiences, claims, and public-route contract.
 
 ## Routing boundary
 
-| Public prefix | Owner | Notes |
+| Public path | Owner | Notes |
 | --- | --- | --- |
-| `/api/v1/users` | Users | Account and session operations |
-| `/api/v1/profiles` | Profiles | Public and private profile data |
-| `/api/v1/servers` | Servers | Servers, channels, membership, roles, and permissions |
-| `/api/v1/messaging` | Messaging | HTTP and WebSocket traffic |
+| `/api/v1/users` | Users | Accounts, authentication, and sessions |
+| `/api/v1/profiles` | Users | Public and private profile data |
+| `/api/v1/servers` | Servers | Servers, membership, channels, roles, and permissions |
+| `/api/v1/messages` | Communications | Durable messaging operations |
+| `/api/v1/voice` | Communications | Voice-session coordination |
+| `/ws` | Communications | Messaging events and WebRTC signaling |
 | `/api/v1/notifications` | Notifications | Notification state and preferences |
-| `/api/v1/voice` | Voice | Voice-session control and LiveKit credentials |
 
-The gateway does not aggregate responses from multiple services. A synchronous
-cross-service composition belongs in a deliberately designed backend flow, not
-in Kong configuration.
+WebRTC media does not pass through Kong or Communications. Only signaling uses
+the proxied WebSocket connection.
 
 ## Rate limiting
 
-Kong uses Redis so multiple gateway replicas share counters. The initial limit
-is only a general capacity guard keyed by client IP. Login, password recovery,
-WebSocket connection attempts, and other sensitive operations require narrower
-route-specific policies once their routes and authenticated identity rules are
-defined.
+Kong uses the `local` policy with counters in node-local memory. The existing
+limit remains 120 requests per minute per client IP and backend service. This
+general capacity guard does not implement the required login and recovery
+limits per IP and account; those remain pending their authentication contracts.
 
-Redis is not a source of business truth. Losing its counters must not affect
-service-owned data. The current policy fails requests when Redis is unavailable
-instead of silently disabling protection.
+The local deployment uses one gateway instance. Counters reset when that
+instance restarts and are not shared between replicas. Revisit counter
+coordination before scaling the gateway horizontally. See the
+[local rate-limit policy](https://developer.konghq.com/plugins/rate-limiting/examples/rate-limit-with-local-policy/).
 
 ## Health
 
-`/livez` maps to Kong's local process status. `/readyz` maps to Kong's readiness
-status, which confirms that a non-empty declarative configuration and all Kong
-workers and plugins loaded successfully. It does not fan out to every backend:
-one unavailable service must not remove unrelated APIs from rotation.
+`/livez` maps to Kong process status. `/readyz` confirms that Kong loaded its
+declarative configuration and plugins. It deliberately does not query every
+backend: failure of one service must not remove unrelated APIs from rotation.
