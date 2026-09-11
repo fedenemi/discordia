@@ -1,5 +1,6 @@
-"""Load typed application, database, migration, and health configuration."""
+"""Load typed application, database, authentication, and health configuration."""
 
+from pathlib import Path
 from typing import Annotated
 
 from pydantic import BaseModel, Field, SecretStr, StringConstraints
@@ -42,6 +43,28 @@ class HealthSettings(BaseModel):
     """Configure bounded checks of external readiness dependencies."""
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+
+
+class AuthenticationSettings(BaseModel):
+    """Define session-token policy and locate the Users-owned signing key."""
+
+    private_key_path: Path = Path("../discordia-infra/.secrets/auth/users/private.pem")
+    key_id: Annotated[
+        str,
+        StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,64}$"),
+    ] = "discordia-local-1"
+
+    issuer: str = Field(default="discordia-users", min_length=1, max_length=200)
+    audience: str = Field(default="discordia-api", min_length=1, max_length=200)
+    access_token_ttl_seconds: int = Field(default=900, ge=60, le=900)
+    session_ttl_seconds: int = Field(default=604800, ge=900, le=604800)
+    clock_skew_seconds: int = Field(default=30, ge=0, le=60)
+    password_verify_concurrency: int = Field(default=2, ge=1, le=8)
+    refresh_cookie_name: str = Field(
+        default="discordia_refresh",
+        pattern=r"^[A-Za-z0-9_-]{1,64}$",
+    )
+    refresh_cookie_secure: bool = True
 
 
 class DatabaseMigrationSettings(BaseSettings):
@@ -90,4 +113,5 @@ class Settings(BaseSettings):
     )
 
     database: DatabaseSettings
+    auth: AuthenticationSettings = Field(default_factory=AuthenticationSettings)
     health: HealthSettings = Field(default_factory=HealthSettings)
