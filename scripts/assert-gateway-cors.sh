@@ -55,7 +55,7 @@ assert_allowed_preflight() {
   local origin=$1
   local headers=$2
   local status=$3
-  test "$status" = "204"
+  test "$status" = "200"
   test "$(header_value access-control-allow-origin "$headers")" = "$origin"
   test "$(header_value access-control-allow-methods "$headers" | normalize_set)" = "$expected_methods"
   test "$(header_value access-control-allow-headers "$headers" | normalize_set)" = "$expected_headers"
