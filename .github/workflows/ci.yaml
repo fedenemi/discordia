@@ -25,6 +25,19 @@ jobs:
       DATABASE_PASSWORD: runtime-ci-only-password
       DATABASE_MIGRATION_USER: discordia_users_ci_migration
       DATABASE_MIGRATION_PASSWORD: migration-ci-only-password
+      DATABASE_RUNTIME_ROLE: discordia_users_ci_app
+      AUTH_PRIVATE_KEY_PATH: /tmp/discordia-users-auth-private.pem
+      AUTH_KEY_ID: discordia-ci-1
+      USERS_DATABASE_HOST: 127.0.0.1
+      USERS_DATABASE_PORT: 5432
+      USERS_DATABASE_NAME: discordia_users_test
+      USERS_DATABASE_USER: discordia_users_ci_app
+      USERS_DATABASE_PASSWORD: runtime-ci-only-password
+      USERS_DATABASE_MIGRATION_USER: discordia_users_ci_migration
+      USERS_DATABASE_MIGRATION_PASSWORD: migration-ci-only-password
+      USERS_DATABASE_RUNTIME_ROLE: discordia_users_ci_app
+      USERS_AUTH_PRIVATE_KEY_PATH: /tmp/discordia-users-auth-private.pem
+      USERS_AUTH_KEY_ID: discordia-ci-1
       RUN_POSTGRES_INTEGRATION_TESTS: "1"
 
     services:
@@ -62,6 +75,11 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --all-groups
 
+      - name: Generate disposable authentication signing key
+        run: >-
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048
+          -out "$AUTH_PRIVATE_KEY_PATH"
+
       - name: Provision least-privilege database roles
         run: |
           database_container="$(docker ps --quiet --filter ancestor=postgres:17.9-bookworm)"
@@ -69,8 +87,10 @@ jobs:
             --username discordia_users_ci_admin --dbname discordia_users_test --set ON_ERROR_STOP=1 \
             --command "CREATE ROLE discordia_users_ci_migration LOGIN PASSWORD 'migration-ci-only-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION" \
             --command "CREATE ROLE discordia_users_ci_app LOGIN PASSWORD 'runtime-ci-only-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION" \
+            --command "REVOKE CONNECT, TEMPORARY ON DATABASE discordia_users_test FROM PUBLIC" \
             --command "REVOKE CREATE ON SCHEMA public FROM PUBLIC" \
             --command "GRANT CONNECT ON DATABASE discordia_users_test TO discordia_users_ci_migration, discordia_users_ci_app" \
+            --command "GRANT TEMPORARY ON DATABASE discordia_users_test TO discordia_users_ci_migration" \
             --command "GRANT ALL ON SCHEMA public TO discordia_users_ci_migration" \
             --command "GRANT USAGE ON SCHEMA public TO discordia_users_ci_app" \
             --command "ALTER DEFAULT PRIVILEGES FOR ROLE discordia_users_ci_migration IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO discordia_users_ci_app" \

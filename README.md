@@ -28,6 +28,20 @@ matching Users runtime and migration credentials provisioned through
 [Infra setup](../discordia-infra/README.md#configuration). Keep `.env` ignored;
 use separate credentials for integration tests.
 
+Generate the local RS256 keypair once from Infra before starting Users:
+
+```bash
+(cd ../discordia-infra && bash scripts/prepare-users-auth-keypair.sh generate .secrets/auth/users)
+```
+
+The ignored private key is loaded only by Users. Its public half is reserved for
+Gateway verification. See the [authentication decision record](docs/adr/0001-authentication-and-session-identity.md)
+for token, session, rotation, and client-storage rationale.
+
+Users releases its database snapshot before running Argon2id in worker threads.
+`AUTH_PASSWORD_VERIFY_CONCURRENCY` bounds simultaneous memory-hard checks per
+process; it protects local resources but does not replace Gateway account/IP limits.
+
 The application and readiness probe use the runtime identity configured through
 `DATABASE_USER` and `DATABASE_PASSWORD`. Alembic uses the separate
 `DATABASE_MIGRATION_USER` and `DATABASE_MIGRATION_PASSWORD` identity. Both share
@@ -65,6 +79,7 @@ Application clients must use the gateway.
 | Liveness | `http://127.0.0.1:8000/livez` | `http://127.0.0.1:18000/livez` |
 | Readiness | `http://127.0.0.1:8000/readyz` | `http://127.0.0.1:18000/readyz` |
 | OpenAPI | `http://127.0.0.1:8000/docs` | `http://127.0.0.1:18000/docs` |
+| Login | `http://127.0.0.1:8000/api/v1/users/sessions` | `http://127.0.0.1:18000/api/v1/users/sessions` |
 
 ## Tests
 

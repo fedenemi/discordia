@@ -7,9 +7,12 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.core.config import (
+    AuthenticationSettings,
     DatabaseMigrationSettings,
     DatabaseSettings,
     HealthSettings,
@@ -45,8 +48,23 @@ class IntegrationDatabase:
         return environment
 
 
+@pytest.fixture(scope="session")
+def rsa_private_key_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Create disposable RSA key material outside the repository."""
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    key_path = tmp_path_factory.mktemp("auth-keys") / "private.pem"
+    key_path.write_bytes(
+        private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+    )
+    return key_path
+
+
 @pytest.fixture
-def settings() -> Iterator[Settings]:
+def settings(rsa_private_key_path: Path) -> Iterator[Settings]:
     yield Settings(
         _env_file=None,
         database=DatabaseSettings(
@@ -55,6 +73,11 @@ def settings() -> Iterator[Settings]:
             name="discordia_users_test",
             user="discordia_users_test",
             password="test-only-password",
+        ),
+        auth=AuthenticationSettings(
+            private_key_path=rsa_private_key_path,
+            key_id="test-key-1",
+            refresh_cookie_secure=False,
         ),
         health=HealthSettings(readiness_timeout_seconds=0.05),
     )

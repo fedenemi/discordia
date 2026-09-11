@@ -1,5 +1,13 @@
-"""Load typed application, database, migration, and health configuration."""
+"""Define and validate the Users service's runtime configuration.
 
+The settings classes in this module read environment variables for PostgreSQL,
+connection pooling, and authentication. Validation happens during application
+startup so a missing secret, unsafe duration, or invalid resource limit stops the
+service before it accepts requests. Other modules receive these typed settings
+instead of reading environment variables themselves.
+"""
+
+from pathlib import Path
 from typing import Annotated
 
 from pydantic import BaseModel, Field, SecretStr, StringConstraints
@@ -13,7 +21,7 @@ PostgresRoleName = Annotated[
 
 
 class DatabaseSettings(BaseModel):
-    """Describe the runtime PostgreSQL connection owned by this service."""
+    """Keep runtime credentials, pool bounds, and timeouts in one validated contract."""
 
     host: str
     port: int = Field(ge=1, le=65535)
@@ -27,7 +35,7 @@ class DatabaseSettings(BaseModel):
 
     @property
     def url(self) -> URL:
-        """Build an encoded async SQLAlchemy URL from structured credentials."""
+        """Let SQLAlchemy encode credentials safely instead of interpolating a URL string."""
         return URL.create(
             drivername="postgresql+asyncpg",
             username=self.user,
@@ -39,13 +47,35 @@ class DatabaseSettings(BaseModel):
 
 
 class HealthSettings(BaseModel):
-    """Configure bounded checks of external readiness dependencies."""
+    """Prevent an unavailable database from making readiness probes wait indefinitely."""
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
 
 
+class AuthenticationSettings(BaseModel):
+    """Constrain token lifetimes, hashing pressure, cookies, and Users' signing authority."""
+
+    private_key_path: Path = Path("../discordia-infra/.secrets/auth/users/private.pem")
+    key_id: Annotated[
+        str,
+        StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,64}$"),
+    ] = "discordia-local-1"
+
+    issuer: str = Field(default="discordia-users", min_length=1, max_length=200)
+    audience: str = Field(default="discordia-api", min_length=1, max_length=200)
+    access_token_ttl_seconds: int = Field(default=900, ge=60, le=900)
+    session_ttl_seconds: int = Field(default=604800, ge=900, le=604800)
+    clock_skew_seconds: int = Field(default=30, ge=0, le=60)
+    password_verify_concurrency: int = Field(default=2, ge=1, le=8)
+    refresh_cookie_name: str = Field(
+        default="discordia_refresh",
+        pattern=r"^[A-Za-z0-9_-]{1,64}$",
+    )
+    refresh_cookie_secure: bool = True
+
+
 class DatabaseMigrationSettings(BaseSettings):
-    """Load only the address and elevated identity required by Alembic."""
+    """Keep elevated Alembic credentials separate from the API's runtime identity."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -66,7 +96,7 @@ class DatabaseMigrationSettings(BaseSettings):
 
     @property
     def url(self) -> URL:
-        """Build the encoded Alembic URL without loading runtime credentials."""
+        """Encode migration credentials only at the adapter boundary used by Alembic."""
         return URL.create(
             drivername="postgresql+asyncpg",
             username=self.database_migration_user,
@@ -78,7 +108,7 @@ class DatabaseMigrationSettings(BaseSettings):
 
 
 class Settings(BaseSettings):
-    """Compose application settings from nested environment variables."""
+    """Map one environment namespace into validated database, auth, and health groups."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -90,4 +120,5 @@ class Settings(BaseSettings):
     )
 
     database: DatabaseSettings
+    auth: AuthenticationSettings = Field(default_factory=AuthenticationSettings)
     health: HealthSettings = Field(default_factory=HealthSettings)

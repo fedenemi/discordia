@@ -1,4 +1,11 @@
-"""Map Users-owned identity data; external services never access this schema."""
+"""Describe the Users service's identity and login-session database tables.
+
+``User`` stores account identity and the password hash used during login. ``Session``
+represents one refreshable login on a browser or native client and stores only a
+hash of its refresh token. The constraints in these models preserve invariants even
+when data is written outside the normal application path. These tables are private
+to the Users service; other services receive identity through APIs or signed tokens.
+"""
 
 from datetime import datetime
 from uuid import UUID, uuid4
@@ -26,7 +33,7 @@ from app.db.base import Base
 
 
 class User(Base):
-    """Account authority and security version owned by Users."""
+    """Own credentials/status and the version that invalidates stale identity."""
 
     __tablename__ = "users"
     __table_args__ = (
@@ -53,7 +60,7 @@ class User(Base):
 
 
 class Profile(Base):
-    """One profile per account, with a compare-and-increment write version."""
+    """Keep one user profile with a version for optimistic concurrent updates."""
 
     __tablename__ = "profiles"
     __table_args__ = (
@@ -77,7 +84,7 @@ class Profile(Base):
 
 
 class Session(Base):
-    """Revocable login session storing only a refresh-token verification hash."""
+    """Make login identity revocable without persisting a usable refresh credential."""
 
     __tablename__ = "sessions"
     __table_args__ = (
@@ -109,7 +116,7 @@ class Session(Base):
 
 
 class PasswordResetToken(Base):
-    """Single-use recovery verification hash with one outstanding token per user."""
+    """Allow one short-lived recovery attempt without storing its bearer token."""
 
     __tablename__ = "password_reset_tokens"
     __table_args__ = (
@@ -142,7 +149,7 @@ class PasswordResetToken(Base):
 
 
 class AccountAction(Base):
-    """Append-only security transition; maintenance owns retention deletion."""
+    """Audit versioned security transitions without runtime history rewrites."""
 
     __tablename__ = "account_actions"
     __table_args__ = (
@@ -170,7 +177,7 @@ class AccountAction(Base):
 
 
 class IdentityOutbox(Base):
-    """Durable requests for the three approved identity delivery contracts."""
+    """Commit identity deliveries with state changes for reliable later publication."""
 
     __tablename__ = "identity_outbox"
     __table_args__ = (
