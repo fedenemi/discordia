@@ -1,8 +1,8 @@
 # discordia-notifications
 
 Notifications contains the V1 PostgreSQL persistence model, strict versioned event
-contracts, the bounded Spring Boot platform foundation, and channel-activity event
-consumption.
+contracts, the bounded Spring Boot platform foundation, and channel-activity and
+membership event projections.
 
 ## Requirements
 
@@ -73,6 +73,19 @@ high-water mark; duplicate, older, and deleted-channel deliveries are no-ops.
 Malformed or conflicting deliveries go directly to the dead-letter queue, while
 transient processing failures receive three retries with 1s, 2s, and 4s delays.
 
+The implemented membership consumer listens for
+`servers.membership_changed.v1` on the durable `discordia.events` exchange
+through `discordia.notifications.membership.v1`. Failed deliveries use
+`discordia.notifications.membership.v1.dlq` through the shared dead-letter
+exchange and failed routing key. Transient failures receive the same bounded 1s,
+2s, and 4s retry schedule.
+
+`access_version` orders each server/user projection. Departures remain as
+tombstones, and a newer membership ID deactivates older scopes and deletes their
+`channel_reads` in the same transaction. Duplicate and stale events are no-ops;
+identity reuse and conflicting equal versions are rejected. Presence events do
+not create per-channel rows and treat owners and ordinary members identically.
+
 Kong remains the only CORS authority. This service does not register MVC CORS
 mappings or emit browser CORS approval headers.
 
@@ -81,9 +94,10 @@ mappings or emit browser CORS approval headers.
 `/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`
 only when the process is live, Flyway version 1 succeeded, all six V1 tables are
 present, PostgreSQL responds, a fresh bounded RabbitMQ handshake succeeds, the
-channel-activity listener has an active consumer, and the SMTP greeting/quit
-exchange succeeds. Dependency, schema, listener, and deadline failures return
-`503 {"status":"unavailable"}`. Probe resources close on every outcome.
+channel-activity and membership listeners both have active consumers, and the
+SMTP greeting/quit exchange succeeds. Dependency, schema, listener, and deadline
+failures return `503 {"status":"unavailable"}`. Probe resources close on every
+outcome.
 
 Actuator exposes health functionality only. Shutdown is graceful and bounded;
 virtual threads remain enabled and readiness executor tasks are awaited during
