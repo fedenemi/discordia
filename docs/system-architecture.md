@@ -24,7 +24,7 @@ flowchart TB
   backoffice -. "HTTP integration" .-> gateway
 
   subgraph services["Business services · persistence and health implemented"]
-    users["Users<br/>Identity and profiles"]
+    users["Users<br/>Login/session issuance implemented;<br/>other identity flows pending"]
     servers["Servers<br/>Communities and access"]
     communications["Communications<br/>Messages and signaling"]
     notifications["Notifications<br/>Channel activity consumer implemented; other flows pending"]
@@ -83,8 +83,10 @@ business integrations. A provisioned dependency does not mean its business flow
 exists. Database counts exclude migration history. Peer media is a client activity,
 not a server; object-storage links indicate ownership, not a selected upload protocol.
 
-Immediate session/access/high-water checks between services still need explicit
-HTTP contracts; those undecided call paths are omitted. See the
+The current-session validation contract is agreed but its DIS-99/DIS-146 call path
+is not implemented, so it remains omitted. See the Users
+[authentication decision record](../../discordia-users/docs/adr/0001-authentication-and-session-identity.md)
+and the
 [global data model](persistence/data-model.md) for tables, collections and references.
 
 ## Boundaries
@@ -125,7 +127,7 @@ HTTP contracts; those undecided call paths are omitted. See the
 
 The single local gateway keeps rate-limit counters in node-local memory; they
 reset on restart and are not shared between replicas. Login and recovery limits
-per IP and account remain pending authentication-contract work. Datadog provides
+per IP and account remain pending gateway implementation. Datadog provides
 operational analytics and observability; Discordia does not own an Analytics
 service. Media objects belong in a future external object store, while services
 retain only their owned metadata.
@@ -134,6 +136,8 @@ Backoffice business indicators come from Discordia services through the gateway.
 An approved operational Datadog dashboard may be linked or embedded as an
 external read-only surface; Datadog credentials never belong in a client build.
 
-Production deployment, object storage, the authentication token contract,
-realtime pub/sub, and any required STUN/TURN provider remain explicit deferred
-decisions.
+Production deployment, object storage, realtime pub/sub, and any required STUN/TURN
+provider remain explicit deferred decisions. The authentication token contract is
+approved in the Users
+[authentication decision record](../../discordia-users/docs/adr/0001-authentication-and-session-identity.md);
+gateway enforcement and current-session validation remain pending implementation.

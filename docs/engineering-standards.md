@@ -63,6 +63,10 @@ function limit. Additional exceptions must be narrow and enforced consistently.
   Never modify an applied migration.
 - Keep one validated source of configuration. Client variables never contain
   secrets, and server secrets have no committed defaults.
+- In committed example environment files, explain each variable or cohesive group
+  with adjacent comments. State ownership and purpose, units or accepted values,
+  and security or deployment caveats where they are not obvious; placeholders must
+  never be usable secrets.
 
 ## Security and errors
 
@@ -92,13 +96,19 @@ function limit. Additional exceptions must be narrow and enforced consistently.
 ## Python documentation
 
 - Follow PEP 257 and use triple double quotes.
-- Add a module docstring when a file owns an architectural responsibility. State
-  its layer, ownership, and important external boundary.
-- Document public classes, protocols, and non-trivial public functions by their
-  contract and intent, not by restating their names or types.
+- Add a module docstring when a file owns an architectural responsibility. Give a
+  reader unfamiliar with the code enough context to understand when the module is
+  used, what responsibility belongs there, how it relates to adjacent layers, and
+  any important external boundary. A compressed architectural slogan is not enough.
+- Document public classes and protocols, plus non-trivial functions and methods
+  including private helpers, by their contract and intent rather than by restating
+  their names or types.
 - Record non-obvious I/O, lifecycle, expected failures, concurrency, security,
   and trust-boundary behavior. Use `Args`, `Returns`, and `Raises` only when they
   add information.
+- A docstring that only paraphrases the symbol name or type does not satisfy this
+  requirement. Explain why the boundary exists and the behavior a caller must know;
+  omit implementation narration that is already obvious from the code.
 - Infrastructure adapters state network I/O, resource ownership, and sensitive
   credential handling where relevant.
 - Keep docstrings concise and synchronized with behavior. Do not require them in
