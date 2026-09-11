@@ -25,6 +25,8 @@ jobs:
       DATABASE_PASSWORD: runtime-ci-only-password
       DATABASE_MIGRATION_USER: discordia_users_ci_migration
       DATABASE_MIGRATION_PASSWORD: migration-ci-only-password
+      AUTH_PRIVATE_KEY_PATH: ${{ runner.temp }}/discordia-users-auth-private.pem
+      AUTH_KEY_ID: discordia-ci-1
       RUN_POSTGRES_INTEGRATION_TESTS: "1"
 
     services:
@@ -61,6 +63,11 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --locked --all-groups
+
+      - name: Generate disposable authentication signing key
+        run: >-
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048
+          -out "$AUTH_PRIVATE_KEY_PATH"
 
       - name: Provision least-privilege database roles
         run: |
