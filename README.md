@@ -23,12 +23,16 @@ docker volume create discordia-local_notifications_postgres_data
 docker volume create discordia-local_communications_mongodb_data
 docker volume create discordia-local_rabbitmq_data
 bash database-init/mongodb/prepare-keyfile.sh generate .secrets/mongodb/communications.key
+bash scripts/prepare-users-auth-keypair.sh generate .secrets/auth/users
 ```
 
 Replace every placeholder credential. Administrator credentials bootstrap the
 database only, migration credentials belong to one-off jobs, and API containers
 receive only runtime credentials. Do not commit `.env`. Keep the MongoDB keyfile
-and `RABBITMQ_NODE_HOSTNAME` stable when reusing existing data volumes.
+and Users authentication keypair stable across ordinary restarts. The private RSA
+key is mounted only into Users; its generated public half is retained for Gateway
+verification work. Keep `RABBITMQ_NODE_HOSTNAME` stable when reusing existing data
+volumes.
 
 Published ports bind to `127.0.0.1` by default. Containers use Compose DNS names
 such as `users-db:5432`; host processes use the published ports below.
@@ -77,6 +81,7 @@ The isolated test dependencies use temporary storage:
 ```bash
 cp .env.test.example .env.test
 bash database-init/mongodb/prepare-keyfile.sh generate .secrets/mongodb/communications-test.key
+bash scripts/prepare-users-auth-keypair.sh generate .secrets/auth/users-test
 docker compose --env-file .env.test -f compose.test.yaml up -d --wait \
   users-db-test servers-db-test communications-db-test notifications-db-test \
   rabbitmq-test mailpit-test

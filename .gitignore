@@ -7,6 +7,9 @@
 # Local MongoDB replica-set internal authentication
 /.secrets/mongodb/*.key
 
+# Local Users access-token signing keys
+/.secrets/auth/
+
 # IDEs and operating systems
 .idea/
 .vscode/
