@@ -10,8 +10,9 @@ Users contracts and never query its database directly.
 
 ## Application boundaries
 
-The current identity module contains persistence models. The structure below guides
-future business implementation; routers, use-case services and workers are not yet implemented.
+The identity module contains persistence plus the login/session-creation vertical
+slice. Registration, refresh, revocation, recovery, profile handlers, publishers,
+and workers remain pending.
 
 - `app/main.py` is the process entrypoint and exposes the application created by
   the factory.
@@ -28,6 +29,21 @@ future business implementation; routers, use-case services and workers are not y
 Business rules belong in their owning module, not in the application factory,
 health checks, SQLAlchemy adapters, or route handlers.
 
+## Authentication and session identity
+
+`POST /api/v1/users/sessions` authenticates normalized email/password credentials,
+creates a seven-day database session, and returns a 15-minute RS256 access token.
+Browser refresh tokens use an HttpOnly cookie; native refresh tokens use response-body
+delivery for platform secure storage. Only the SHA-256 refresh-token hash is stored.
+The application service depends on a login unit-of-work contract rather than
+SQLAlchemy. Its initial account snapshot releases the database connection before a
+bounded worker-thread Argon2id check; a fresh transaction owns the locked recheck and
+session insert.
+
+The complete rationale, threat model, token claims, key lifecycle, trusted identity
+contract, and deferred DIS-99/DIS-146 work are maintained in
+[ADR 0001](adr/0001-authentication-and-session-identity.md).
+
 ## Persistence and lifecycle
 
 Users owns the `discordia_users` PostgreSQL database. API operations use the
@@ -39,4 +55,3 @@ The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
 with a bounded timeout, checking the expected Alembic revision and required table
 presence. It does not audit every column, constraint, index or grant.
-
