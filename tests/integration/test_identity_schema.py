@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import subprocess
 import sys
 import time
@@ -10,13 +12,24 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import CheckConstraint, ForeignKeyConstraint, delete, insert, select, text, update
+from pwdlib import PasswordHash
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKeyConstraint,
+    delete,
+    func,
+    insert,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, async_sessionmaker
 
 from app.core import health
 from app.core.config import HealthSettings
 from app.core.factory import create_app
+from app.modules.identity.authentication import InvalidCredentialsError, LoginCommand, LoginService
 from app.modules.identity.models import (
     AccountAction,
     IdentityOutbox,
@@ -24,6 +37,12 @@ from app.modules.identity.models import (
     Profile,
     Session,
     User,
+)
+from app.modules.identity.repository import SqlAlchemyLoginUnitOfWork
+from app.modules.identity.security import (
+    Argon2PasswordVerifier,
+    RsaAccessTokenIssuer,
+    SecureRefreshTokenFactory,
 )
 
 if TYPE_CHECKING:
@@ -291,6 +310,178 @@ async def test_only_one_concurrent_session_rotation_wins(runtime_engine: AsyncEn
     finally:
         async with runtime_engine.begin() as connection:
             await connection.execute(delete(Session).where(Session.id == session_id))
+            await connection.execute(delete(User).where(User.id == user_id))
+
+
+def _login_service(
+    private_key_path: Path,
+    session_factory,
+    unit_of_work=None,
+    password_verifier=None,
+) -> LoginService:
+    access_tokens = RsaAccessTokenIssuer.from_private_key_path(
+        private_key_path,
+        key_id="integration-key-1",
+        issuer="discordia-users",
+        audience="discordia-api",
+        ttl_seconds=900,
+    )
+    return LoginService(
+        unit_of_work=unit_of_work or SqlAlchemyLoginUnitOfWork(session_factory),
+        password_verifier=password_verifier or Argon2PasswordVerifier(max_concurrency=2),
+        refresh_tokens=SecureRefreshTokenFactory(),
+        access_tokens=access_tokens,
+        session_ttl_seconds=604800,
+    )
+
+
+@pytest.mark.integration
+async def test_login_persists_only_the_refresh_token_hash(
+    runtime_engine: AsyncEngine,
+    rsa_private_key_path: Path,
+) -> None:
+    user_id = uuid4()
+    password = "CorrectPassword1"
+    password_hash = PasswordHash.recommended().hash(password)
+    async with runtime_engine.begin() as connection:
+        await connection.execute(
+            insert(User).values(
+                id=user_id,
+                email=f"{user_id}@example.test",
+                password_hash=password_hash,
+            )
+        )
+
+    session_factory = async_sessionmaker(runtime_engine, expire_on_commit=False)
+    try:
+        established = await _login_service(rsa_private_key_path, session_factory).establish(
+            LoginCommand(email=f"{user_id}@example.test", password=password),
+        )
+
+        token_bytes = base64.urlsafe_b64decode(established.refresh_token + "=")
+        async with runtime_engine.connect() as connection:
+            stored_hash = await connection.scalar(
+                select(Session.refresh_token_hash).where(Session.id == established.session_id)
+            )
+        assert stored_hash == hashlib.sha256(token_bytes).digest()
+        assert established.session_expires_at <= datetime.now(UTC) + timedelta(days=7)
+    finally:
+        async with runtime_engine.begin() as connection:
+            await connection.execute(delete(Session).where(Session.user_id == user_id))
+            await connection.execute(delete(User).where(User.id == user_id))
+
+
+@pytest.mark.integration
+async def test_login_releases_snapshot_connection_before_password_verification(
+    runtime_engine: AsyncEngine,
+    rsa_private_key_path: Path,
+) -> None:
+    user_id = uuid4()
+    async with runtime_engine.begin() as connection:
+        await _create_user(connection, user_id=user_id, email=f"{user_id}@example.test")
+
+    class PoolObservingVerifier:
+        async def verify(self, _password, _encoded_hash):
+            assert runtime_engine.pool.checkedout() == 0
+            return True
+
+    session_factory = async_sessionmaker(runtime_engine, expire_on_commit=False)
+    try:
+        await _login_service(
+            rsa_private_key_path,
+            session_factory,
+            password_verifier=PoolObservingVerifier(),
+        ).establish(LoginCommand(email=f"{user_id}@example.test", password="password"))
+    finally:
+        async with runtime_engine.begin() as connection:
+            await connection.execute(delete(Session).where(Session.user_id == user_id))
+            await connection.execute(delete(User).where(User.id == user_id))
+
+
+@pytest.mark.integration
+async def test_real_http_login_creates_a_session(
+    integration_database: IntegrationDatabase,
+    runtime_engine: AsyncEngine,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    user_id = uuid4()
+    password = "CorrectPassword1"
+    async with runtime_engine.begin() as connection:
+        await connection.execute(
+            insert(User).values(
+                id=user_id,
+                email=f"{user_id}@example.test",
+                password_hash=PasswordHash.recommended().hash(password),
+            )
+        )
+
+    try:
+        application = create_app(integration_database.runtime)
+        with TestClient(application) as client:
+            response = client.post(
+                "/api/v1/users/sessions",
+                json={
+                    "email": f"{user_id}@example.test",
+                    "password": password,
+                    "refresh_token_delivery": "body",
+                },
+            )
+
+        assert response.status_code == 201
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json()["identity"]["user_id"] == str(user_id)
+        assert "refresh_token" in response.json()
+    finally:
+        async with runtime_engine.begin() as connection:
+            await connection.execute(delete(Session).where(Session.user_id == user_id))
+            await connection.execute(delete(User).where(User.id == user_id))
+
+
+@pytest.mark.integration
+async def test_security_transition_between_verification_and_lock_rejects_login(
+    runtime_engine: AsyncEngine,
+    rsa_private_key_path: Path,
+) -> None:
+    user_id = uuid4()
+    password = "CorrectPassword1"
+    async with runtime_engine.begin() as connection:
+        await connection.execute(
+            insert(User).values(
+                id=user_id,
+                email=f"{user_id}@example.test",
+                password_hash=PasswordHash.recommended().hash(password),
+            )
+        )
+
+    class SuspendingUnitOfWork(SqlAlchemyLoginUnitOfWork):
+        async def find_authentication_candidate(self, email):
+            found = await super().find_authentication_candidate(email)
+            async with runtime_engine.begin() as connection:
+                await connection.execute(
+                    update(User)
+                    .where(User.id == user_id)
+                    .values(status="suspended", security_version=User.security_version + 1)
+                )
+            return found
+
+    session_factory = async_sessionmaker(runtime_engine, expire_on_commit=False)
+    try:
+        with pytest.raises(InvalidCredentialsError):
+            await _login_service(
+                rsa_private_key_path,
+                session_factory,
+                unit_of_work=SuspendingUnitOfWork(session_factory),
+            ).establish(LoginCommand(email=f"{user_id}@example.test", password=password))
+
+        async with runtime_engine.connect() as connection:
+            session_count = await connection.scalar(
+                select(func.count()).select_from(Session).where(Session.user_id == user_id)
+            )
+        assert session_count == 0
+    finally:
+        async with runtime_engine.begin() as connection:
+            await connection.execute(delete(Session).where(Session.user_id == user_id))
             await connection.execute(delete(User).where(User.id == user_id))
 
 

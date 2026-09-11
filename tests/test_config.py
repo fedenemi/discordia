@@ -1,7 +1,12 @@
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import DatabaseMigrationSettings, DatabaseSettings, Settings
+from app.core.config import (
+    AuthenticationSettings,
+    DatabaseMigrationSettings,
+    DatabaseSettings,
+    Settings,
+)
 
 
 def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -10,6 +15,9 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("DATABASE_NAME", "discordia_users")
     monkeypatch.setenv("DATABASE_USER", "users_service")
     monkeypatch.setenv("DATABASE_PASSWORD", "not-a-real-secret")
+    monkeypatch.setenv("AUTH_PRIVATE_KEY_PATH", "/run/secrets/users-auth-private")
+    monkeypatch.setenv("AUTH_KEY_ID", "users-key-1")
+    monkeypatch.setenv("AUTH_PASSWORD_VERIFY_CONCURRENCY", "3")
     monkeypatch.setenv("HEALTH_READINESS_TIMEOUT_SECONDS", "1.5")
 
     settings = Settings(_env_file=None)
@@ -19,7 +27,30 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
     assert settings.database.name == "discordia_users"
     assert settings.database.user == "users_service"
     assert settings.database.password.get_secret_value() == "not-a-real-secret"
+    assert str(settings.auth.private_key_path) == "/run/secrets/users-auth-private"
+    assert settings.auth.key_id == "users-key-1"
+    assert settings.auth.access_token_ttl_seconds == 900
+    assert settings.auth.session_ttl_seconds == 604800
+    assert settings.auth.password_verify_concurrency == 3
     assert settings.health.readiness_timeout_seconds == 1.5
+
+
+def test_example_key_path_matches_the_documented_generator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("AUTH_PRIVATE_KEY_PATH", raising=False)
+
+    settings = Settings(_env_file=".env.example")
+
+    assert str(settings.auth.private_key_path) == (
+        "../discordia-infra/.secrets/auth/users/private.pem"
+    )
+
+
+@pytest.mark.parametrize("concurrency", [0, 9])
+def test_password_verification_concurrency_is_bounded(concurrency: int) -> None:
+    with pytest.raises(ValidationError):
+        AuthenticationSettings(password_verify_concurrency=concurrency)
 
 
 def test_database_url_encodes_special_password_characters() -> None:
