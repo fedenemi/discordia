@@ -111,8 +111,11 @@ runtime_psql() {
 admin_psql \
   --set=migration_user="$MIGRATION_DATABASE_USER" \
   --set=database_name="$POSTGRES_DB" \
-  --tuples-only --no-align \
-  --command="SELECT (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.flyway_schema_history'::regclass) = :'migration_user' AND (SELECT count(*) FROM public.flyway_schema_history) = 1 AND (SELECT marker FROM public.notifications_retained_fixture WHERE id = 1) = 'retained'" | grep --quiet --fixed-strings t
+  --tuples-only --no-align <<'SQL' | grep --quiet --fixed-strings t
+SELECT (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.flyway_schema_history'::regclass) = :'migration_user'
+  AND (SELECT count(*) FROM public.flyway_schema_history) = 1
+  AND (SELECT marker FROM public.notifications_retained_fixture WHERE id = 1) = 'retained';
+SQL
 
 runtime_psql --tuples-only --no-align --command="SELECT has_table_privilege(current_user, 'public.flyway_schema_history', 'SELECT') AND NOT has_table_privilege(current_user, 'public.flyway_schema_history', 'INSERT') AND NOT has_table_privilege(current_user, 'public.flyway_schema_history', 'UPDATE') AND NOT has_table_privilege(current_user, 'public.flyway_schema_history', 'DELETE') AND NOT has_table_privilege(current_user, 'public.flyway_schema_history', 'TRUNCATE')" | grep --quiet --fixed-strings t
 runtime_psql --tuples-only --no-align --command='SELECT count(*) FROM public.flyway_schema_history' | grep --quiet --fixed-strings 1
@@ -136,8 +139,9 @@ fi
 
 admin_psql \
   --set=migration_user="$MIGRATION_DATABASE_USER" \
-  --tuples-only --no-align \
-  --command="SELECT (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.notifications_retained_fixture'::regclass) = :'migration_user'" | grep --quiet --fixed-strings t
+  --tuples-only --no-align <<'SQL' | grep --quiet --fixed-strings t
+SELECT (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.notifications_retained_fixture'::regclass) = :'migration_user';
+SQL
 CONTAINER_SCRIPT
 
 echo 'Notifications bootstrap idempotence assertions passed.'
