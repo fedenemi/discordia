@@ -50,7 +50,11 @@ data class MembershipChangedPayload(
     val accessVersion: Long,
     val actorId: UUID,
     val changedAt: Instant,
-)
+) {
+    init {
+        require(accessVersion > 0) { "access_version must be positive" }
+    }
+}
 
 /**
  * Requests deletion of notification-owned state for a channel.

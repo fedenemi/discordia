@@ -23,7 +23,7 @@ object ChannelActivityTopology {
     const val LISTENER_ID = "channelActivityListener"
 
     /** Shared topic exchange that receives domain events. */
-    const val EVENTS_EXCHANGE = "discordia.events"
+    const val EVENTS_EXCHANGE = AmqpTopology.EVENTS_EXCHANGE
 
     /** Routing key for version 1 message-created events. */
     const val ROUTING_KEY = "communications.message_created.v1"
@@ -32,7 +32,7 @@ object ChannelActivityTopology {
     const val QUEUE = "discordia.notifications.channel-activity.v1"
 
     /** Direct exchange for messages that exhaust retries or must not be retried. */
-    const val DEAD_LETTER_EXCHANGE = "discordia.dead-letter"
+    const val DEAD_LETTER_EXCHANGE = AmqpTopology.DEAD_LETTER_EXCHANGE
 
     /** Durable queue retaining failed channel-activity messages. */
     const val DEAD_LETTER_QUEUE = "discordia.notifications.channel-activity.v1.dlq"
@@ -46,11 +46,6 @@ object ChannelActivityTopology {
 @Profile("!migration")
 @EnableRabbit
 class ChannelActivityMessagingConfiguration {
-    /** Declares the durable shared topic exchange for domain events. */
-    @Bean
-    fun eventsExchange(): TopicExchange =
-        TopicExchange(ChannelActivityTopology.EVENTS_EXCHANGE, true, false)
-
     /** Declares the durable channel-activity queue with dead-letter routing. */
     @Bean
     fun channelActivityQueue(): Queue =
@@ -69,16 +64,11 @@ class ChannelActivityMessagingConfiguration {
     @Bean
     fun channelActivityBinding(
         channelActivityQueue: Queue,
-        eventsExchange: TopicExchange,
+        @Qualifier("eventsExchange") eventsExchange: TopicExchange,
     ): Binding =
         org.springframework.amqp.core.BindingBuilder.bind(channelActivityQueue)
             .to(eventsExchange)
             .with(ChannelActivityTopology.ROUTING_KEY)
-
-    /** Declares the durable direct exchange for failed event deliveries. */
-    @Bean
-    fun deadLetterExchange(): DirectExchange =
-        DirectExchange(ChannelActivityTopology.DEAD_LETTER_EXCHANGE, true, false)
 
     /** Declares the durable queue that retains failed channel-activity messages. */
     @Bean
@@ -89,7 +79,7 @@ class ChannelActivityMessagingConfiguration {
     @Bean
     fun channelActivityDeadLetterBinding(
         channelActivityDeadLetterQueue: Queue,
-        deadLetterExchange: DirectExchange,
+        @Qualifier("deadLetterExchange") deadLetterExchange: DirectExchange,
     ): Binding =
         org.springframework.amqp.core.BindingBuilder.bind(channelActivityDeadLetterQueue)
             .to(deadLetterExchange)
