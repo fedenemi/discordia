@@ -1,4 +1,4 @@
-"""Coordinate credential authentication through persistence and crypto ports."""
+"""Own login ordering and security rules without depending on concrete infrastructure."""
 
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
@@ -14,7 +14,7 @@ class InvalidCredentialsError(Exception):
 
 @dataclass(frozen=True)
 class AuthenticationCandidate:
-    """Snapshot the security fields that must remain stable through login."""
+    """Carry detached security state for the post-hash race check."""
 
     user_id: UUID
     password_hash: str
@@ -25,7 +25,7 @@ class AuthenticationCandidate:
 
 @dataclass(frozen=True)
 class NewSession:
-    """Describe the session row to persist after credentials are accepted."""
+    """Represent a pending session without exposing an ORM model to application code."""
 
     session_id: UUID
     user_id: UUID
@@ -36,7 +36,7 @@ class NewSession:
 
 @dataclass(frozen=True)
 class RefreshTokenMaterial:
-    """Keep the client token beside, but distinct from, its storage hash."""
+    """Pair the one-time plaintext credential with the digest safe to persist."""
 
     token: str
     digest: bytes
@@ -44,7 +44,7 @@ class RefreshTokenMaterial:
 
 @dataclass(frozen=True)
 class EstablishedSession:
-    """Return the complete transport-neutral result of successful login."""
+    """Carry committed session identity and credentials without choosing HTTP delivery."""
 
     access_token: str
     access_token_expires_at: datetime
@@ -57,54 +57,54 @@ class EstablishedSession:
 
 @dataclass(frozen=True)
 class LoginCommand:
-    """Carry untrusted credentials from transport to the login use case."""
+    """Keep untrusted credentials transport-neutral so normalization remains a use-case rule."""
 
     email: str
     password: str
 
 
 class LoginTransaction(Protocol):
-    """Expose the persistence operations requiring one atomic transaction."""
+    """Limit application access to operations valid inside the atomic write scope."""
 
     async def lock_authentication_candidate(self, user_id: UUID) -> AuthenticationCandidate | None:
-        """Lock and return current account security state."""
+        """Hold account security state stable until session insertion commits or rolls back."""
         ...
 
     def add_session(self, new_session: NewSession) -> None:
-        """Stage a new session in the active transaction."""
+        """Stage insertion without giving the application direct commit control."""
         ...
 
 
 class LoginUnitOfWork(Protocol):
-    """Own short snapshot reads and atomic session-establishment transactions."""
+    """Separate a disposable snapshot read from the later locked write transaction."""
 
     async def find_authentication_candidate(self, email: str) -> AuthenticationCandidate | None:
-        """Return a detached snapshot without retaining database resources."""
+        """Release persistence resources before returning the fields needed for hashing."""
         ...
 
     def transaction(self) -> AbstractAsyncContextManager[LoginTransaction]:
-        """Open the atomic lock, recheck, and session-insert boundary."""
+        """Own commit or rollback around the locked recheck and insertion."""
         ...
 
 
 class PasswordVerifier(Protocol):
-    """Verify one password asynchronously using a stored or dummy hash."""
+    """Hide expensive hash execution while guaranteeing an awaitable, non-blocking call."""
 
     async def verify(self, password: str, encoded_hash: str | None) -> bool:
-        """Compare one password without blocking the caller's event loop."""
+        """Use a dummy hash when no stored hash exists and never reveal that distinction."""
         ...
 
 
 class RefreshTokenFactory(Protocol):
-    """Create opaque refresh material and its non-reversible storage form."""
+    """Keep refresh-token entropy and storage transformation outside login policy."""
 
     def create(self) -> RefreshTokenMaterial:
-        """Generate plaintext refresh material and its storage digest."""
+        """Return client material alongside only the value permitted in persistence."""
         ...
 
 
 class AccessTokenIssuer(Protocol):
-    """Sign a short-lived access token for one persisted session identity."""
+    """Hide signing-key custody and JWT implementation from the login use case."""
 
     def issue(
         self,
@@ -114,12 +114,12 @@ class AccessTokenIssuer(Protocol):
         security_version: int,
         issued_at: datetime,
     ) -> tuple[str, datetime]:
-        """Sign an access token for the accepted account and session."""
+        """Bind immutable user/session security identity to an explicit expiry."""
         ...
 
 
 class LoginService:
-    """Authenticate a stable account snapshot and commit one new session."""
+    """Enforce credential, race-check, and issuance ordering for one login attempt."""
 
     def __init__(
         self,
@@ -132,7 +132,7 @@ class LoginService:
         clock: Callable[[], datetime] | None = None,
         uuid_factory: Callable[[], UUID] = uuid4,
     ) -> None:
-        """Bind persistence and cryptographic contracts to the login policy."""
+        """Accept narrow ports so login policy remains independent and directly testable."""
         self._unit_of_work = unit_of_work
         self._password_verifier = password_verifier
         self._refresh_tokens = refresh_tokens
@@ -145,14 +145,14 @@ class LoginService:
         self,
         command: LoginCommand,
     ) -> EstablishedSession:
-        """Create a session only if credentials and locked security state agree."""
-        
+        """Return credentials only after the unchanged account and session commit together."""
+
         candidate = await self._authenticate(command)
         now = self._clock()
         session_id = self._uuid_factory()
         refresh = self._refresh_tokens.create()
         session_expires_at = now + self._session_ttl
-        
+
         new_session = NewSession(
             session_id=session_id,
             user_id=candidate.user_id,
@@ -160,7 +160,7 @@ class LoginService:
             created_at=now,
             expires_at=session_expires_at,
         )
-        
+
         async with self._unit_of_work.transaction() as transaction:
             account = await self._lock_unchanged_candidate(transaction, candidate)
             transaction.add_session(new_session)
@@ -182,8 +182,8 @@ class LoginService:
         )
 
     async def _authenticate(self, command: LoginCommand) -> AuthenticationCandidate:
-        """Read without a lasting transaction and verify one real or dummy hash."""
-        
+        """Release the snapshot resource before one indistinguishable password check."""
+
         email = command.email.strip().lower()
         candidate = await self._unit_of_work.find_authentication_candidate(email)
         encoded_hash = candidate.password_hash if candidate is not None else None
@@ -197,8 +197,8 @@ class LoginService:
         transaction: LoginTransaction,
         candidate: AuthenticationCandidate,
     ) -> AuthenticationCandidate:
-        """Lock the account and reject security changes made during verification."""
-        
+        """Reject a suspension, password change, or version change that raced with hashing."""
+
         locked = await transaction.lock_authentication_candidate(candidate.user_id)
         if (
             locked is None
