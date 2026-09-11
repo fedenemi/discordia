@@ -95,10 +95,10 @@ jobs:
           ROLECHECK
           done
 
-          docker compose --env-file .env.test.example -f compose.test.yaml exec -T communications-db-test bash -s <<'ROLECHECK'
+          docker compose --env-file .env.test.example -f compose.test.yaml run --rm --no-deps --entrypoint /bin/bash -T communications-db-bootstrap-test -s <<'ROLECHECK'
           set -e
-          mongosh --quiet --username "$APP_MONGODB_USER" --password "$APP_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval 'const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== "readWrite") quit(1)' >/dev/null
-          mongosh --quiet --username "$MIGRATION_MONGODB_USER" --password "$MIGRATION_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval 'const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== "dbAdmin,readWrite") quit(1)' >/dev/null
+          mongosh --quiet --host "$MONGODB_HOST" --port "$MONGODB_PORT" --username "$APP_MONGODB_USER" --password "$APP_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval 'const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== process.env.APP_MONGODB_ROLE) quit(1)' >/dev/null
+          mongosh --quiet --host "$MONGODB_HOST" --port "$MONGODB_PORT" --username "$MIGRATION_MONGODB_USER" --password "$MIGRATION_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval 'const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== "dbAdmin,readWrite") quit(1)' >/dev/null
           ROLECHECK
 
       - name: Run each database bootstrap twice
