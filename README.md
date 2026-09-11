@@ -1,8 +1,8 @@
 # discordia-notifications
 
-Notifications now contains the V1 PostgreSQL persistence model, strict versioned
-event contracts, and the bounded Spring Boot platform foundation. It does not yet
-consume events or deliver notifications.
+Notifications contains the V1 PostgreSQL persistence model, strict versioned event
+contracts, the bounded Spring Boot platform foundation, and channel-activity and
+membership event projections.
 
 ## Requirements
 
@@ -65,6 +65,27 @@ Unknown properties remain accepted for additive fields within a version. Invalid
 request bodies return safe HTTP 400 Problem Details; unsupported media types return
 415 without exposing parser or binding internals.
 
+The implemented channel-activity consumer listens for message-created events on
+the durable RabbitMQ topology. Sequences are transported as positive decimal
+strings such as "7" and remain Long values inside the application. It advances
+channel_activity only when the incoming sequence is greater than the live row's
+high-water mark; duplicate, older, and deleted-channel deliveries are no-ops.
+Malformed or conflicting deliveries go directly to the dead-letter queue, while
+transient processing failures receive three retries with 1s, 2s, and 4s delays.
+
+The implemented membership consumer listens for
+`servers.membership_changed.v1` on the durable `discordia.events` exchange
+through `discordia.notifications.membership.v1`. Failed deliveries use
+`discordia.notifications.membership.v1.dlq` through the shared dead-letter
+exchange and failed routing key. Transient failures receive the same bounded 1s,
+2s, and 4s retry schedule.
+
+`access_version` orders each server/user projection. Departures remain as
+tombstones, and a newer membership ID deactivates older scopes and deletes their
+`channel_reads` in the same transaction. Duplicate and stale events are no-ops;
+identity reuse and conflicting equal versions are rejected. Presence events do
+not create per-channel rows and treat owners and ordinary members identically.
+
 Kong remains the only CORS authority. This service does not register MVC CORS
 mappings or emit browser CORS approval headers.
 
@@ -72,8 +93,9 @@ mappings or emit browser CORS approval headers.
 
 `/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`
 only when the process is live, Flyway version 1 succeeded, all six V1 tables are
-present, PostgreSQL responds, a fresh bounded RabbitMQ handshake succeeds, and
-the SMTP greeting/quit exchange succeeds. Dependency, schema, and deadline
+present, PostgreSQL responds, a fresh bounded RabbitMQ handshake succeeds, the
+channel-activity and membership listeners both have active consumers, and the
+SMTP greeting/quit exchange succeeds. Dependency, schema, listener, and deadline
 failures return `503 {"status":"unavailable"}`. Probe resources close on every
 outcome.
 
@@ -83,17 +105,19 @@ shutdown.
 
 ## Deferred work
 
-Unread APIs, RabbitMQ consumers and topology, publishers, SMTP delivery, envelope
-encryption adapters, repositories, workers, preferences, push delivery, and
-notification-center history are intentionally outside this milestone.
+Unread APIs, the remaining RabbitMQ consumers and publishers, SMTP delivery,
+envelope encryption adapters, repositories, workers, preferences, push delivery,
+and notification-center history are intentionally outside this milestone.
 
 ## Tests
 
 ```bash
-./gradlew ktfmtCheck build --no-daemon
+./gradlew ktfmtCheck test jacocoTestCoverageVerification --no-daemon
+./gradlew build --no-daemon
 docker build --tag discordia-notifications:local .
 ```
 
 The build includes unit, MVC, mapping, migration-role, and Docker/Testcontainers
-integration coverage when Docker is available. The adjacent
+integration coverage when Docker is available. The channel-activity integration
+suite uses real PostgreSQL and RabbitMQ containers. The adjacent
 [`discordia-infra`](../discordia-infra/README.md) repository owns Compose.

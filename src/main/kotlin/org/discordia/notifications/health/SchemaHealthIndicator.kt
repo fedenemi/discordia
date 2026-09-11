@@ -8,6 +8,12 @@ import org.springframework.boot.health.contributor.HealthIndicator
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Component
 
+/**
+ * Reports whether the database is reachable and contains the required migrated schema.
+ *
+ * @property dataSource runtime database connection source.
+ * @property properties validated limits used to bound the readiness query.
+ */
 @Component("schema")
 @Profile("!migration")
 class SchemaHealthIndicator(
@@ -15,6 +21,7 @@ class SchemaHealthIndicator(
     private val properties: DatabaseProperties,
 ) : HealthIndicator {
 
+    /** Returns `UP` only when migration version 1 succeeded and all required tables exist. */
     override fun health(): Health =
         runCatching {
                 dataSource.connection.use { connection ->
@@ -27,6 +34,12 @@ class SchemaHealthIndicator(
             )
 }
 
+/**
+ * Checks the Flyway history and complete set of notification runtime tables.
+ *
+ * @param queryTimeoutSeconds positive JDBC query timeout in whole seconds.
+ * @return whether the required migration and tables are present.
+ */
 private fun Connection.readinessQuery(queryTimeoutSeconds: Int): Boolean {
     prepareStatement(
             """
@@ -61,5 +74,6 @@ private fun Connection.readinessQuery(queryTimeoutSeconds: Int): Boolean {
         }
 }
 
+/** Rounds a duration up to a positive whole-second JDBC query timeout. */
 private fun java.time.Duration.toQueryTimeoutSeconds(): Int =
     toMillis().coerceAtLeast(1).let { millis -> ((millis + 999) / 1000).coerceAtLeast(1).toInt() }

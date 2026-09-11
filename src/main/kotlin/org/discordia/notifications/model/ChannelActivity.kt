@@ -7,6 +7,17 @@ import jakarta.persistence.Table
 import java.time.Instant
 import java.util.UUID
 
+/**
+ * Persisted high-water mark for message activity in a channel.
+ *
+ * @property channelId channel represented by this row.
+ * @property serverId server that owns the channel.
+ * @property latestMessageSequence greatest message sequence processed for the channel.
+ * @property latestMessageAt creation time of the message at the high-water mark.
+ * @property deleted whether the channel has been tombstoned.
+ * @property deletedAt instant at which the channel was tombstoned, when applicable.
+ * @property deletionEventId event that requested deletion, when applicable.
+ */
 @Entity
 @Table(name = "channel_activity")
 class ChannelActivity(
@@ -24,6 +35,7 @@ class ChannelActivity(
     var deletionEventId: UUID? = null,
 ) {
     companion object {
+        /** Placeholder required by JPA's no-argument construction path. */
         private val ZERO_UUID: UUID = UUID(0, 0)
     }
 }

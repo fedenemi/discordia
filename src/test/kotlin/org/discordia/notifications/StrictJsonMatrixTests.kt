@@ -54,7 +54,7 @@ class StrictJsonMatrixTests {
 
         assertGolden(
             messageCreated,
-            """{"id":"00000000-0000-0000-0000-000000000010","type":"communications.message_created.v1","occurred_at":"2025-01-02T03:04:06Z","payload":{"server_id":"00000000-0000-0000-0000-000000000001","channel_id":"00000000-0000-0000-0000-000000000002","message_id":"00000000-0000-0000-0000-000000000003","author_id":"00000000-0000-0000-0000-000000000004","sequence":7,"created_at":"2025-01-02T03:04:05Z"}}""",
+            """{"id":"00000000-0000-0000-0000-000000000010","type":"communications.message_created.v1","occurred_at":"2025-01-02T03:04:06Z","payload":{"server_id":"00000000-0000-0000-0000-000000000001","channel_id":"00000000-0000-0000-0000-000000000002","message_id":"00000000-0000-0000-0000-000000000003","author_id":"00000000-0000-0000-0000-000000000004","sequence":"7","created_at":"2025-01-02T03:04:05Z"}}""",
             object : TypeReference<EventEnvelope<MessageCreatedPayload>>() {},
         )
         assertGolden(
@@ -85,13 +85,13 @@ class StrictJsonMatrixTests {
 
         assertFails {
             objectMapper.readValue(
-                valid.replace("\"sequence\":7", "\"sequence\":\"7\""),
+                valid.replace("\"sequence\":\"7\"", "\"sequence\":7"),
                 MessageCreatedPayload::class.java,
             )
         }
         assertFails {
             objectMapper.readValue(
-                valid.replace("\"sequence\":7", "\"sequence\":true"),
+                valid.replace("\"sequence\":\"7\"", "\"sequence\":true"),
                 MessageCreatedPayload::class.java,
             )
         }
@@ -150,7 +150,7 @@ class StrictJsonMatrixTests {
         }
         assertFails {
             objectMapper.readValue(
-                valid.replace("\"sequence\":7", "\"sequence\":7,\"sequence\":7"),
+                valid.replace("\"sequence\":\"7\"", "\"sequence\":\"7\",\"sequence\":\"7\""),
                 MessageCreatedPayload::class.java,
             )
         }
@@ -287,7 +287,7 @@ class StrictJsonMatrixTests {
         )
 
     private fun messagePayloadJson(): String =
-        """{"server_id":"00000000-0000-0000-0000-000000000001","channel_id":"00000000-0000-0000-0000-000000000002","message_id":"00000000-0000-0000-0000-000000000003","author_id":"00000000-0000-0000-0000-000000000004","sequence":7,"created_at":"2025-01-02T03:04:05Z"}"""
+        """{"server_id":"00000000-0000-0000-0000-000000000001","channel_id":"00000000-0000-0000-0000-000000000002","message_id":"00000000-0000-0000-0000-000000000003","author_id":"00000000-0000-0000-0000-000000000004","sequence":"7","created_at":"2025-01-02T03:04:05Z"}"""
 
     private fun uuid(value: String): UUID = UUID.fromString(value)
 }
