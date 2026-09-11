@@ -47,6 +47,7 @@ jobs:
         with:
           repository: discordia-is2/discordia-gateway
           ref: ${{ github.base_ref }}
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-gateway
           persist-credentials: false
 
@@ -55,6 +56,7 @@ jobs:
         with:
           repository: discordia-is2/discordia-notifications
           ref: ${{ github.base_ref }}
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-notifications
           persist-credentials: false
 
