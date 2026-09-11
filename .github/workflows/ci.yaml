@@ -87,8 +87,10 @@ jobs:
             --username discordia_users_ci_admin --dbname discordia_users_test --set ON_ERROR_STOP=1 \
             --command "CREATE ROLE discordia_users_ci_migration LOGIN PASSWORD 'migration-ci-only-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION" \
             --command "CREATE ROLE discordia_users_ci_app LOGIN PASSWORD 'runtime-ci-only-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION" \
+            --command "REVOKE CONNECT, TEMPORARY ON DATABASE discordia_users_test FROM PUBLIC" \
             --command "REVOKE CREATE ON SCHEMA public FROM PUBLIC" \
             --command "GRANT CONNECT ON DATABASE discordia_users_test TO discordia_users_ci_migration, discordia_users_ci_app" \
+            --command "GRANT TEMPORARY ON DATABASE discordia_users_test TO discordia_users_ci_migration" \
             --command "GRANT ALL ON SCHEMA public TO discordia_users_ci_migration" \
             --command "GRANT USAGE ON SCHEMA public TO discordia_users_ci_app" \
             --command "ALTER DEFAULT PRIVILEGES FOR ROLE discordia_users_ci_migration IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO discordia_users_ci_app" \
