@@ -28,6 +28,8 @@ test "$(value '.services.users.environment.AUTH_REFRESH_COOKIE_NAME')" = 'discor
 test "$(value '.services.users.environment.AUTH_REFRESH_COOKIE_SECURE')" = 'false'
 test "$(value '.services.users.secrets[0].source')" = 'users_auth_private_key'
 
+test "$(value '.services.gateway.healthcheck.test | join(" ")')" = 'CMD kong health'
+
 test "$(value '.services.notifications.environment.SERVER_ADDRESS')" = '0.0.0.0'
 test "$(value '.services.notifications.environment.SERVER_PORT')" = '8080'
 test "$(value '.services.notifications.environment.DATABASE_HOST')" = 'notifications-db'
