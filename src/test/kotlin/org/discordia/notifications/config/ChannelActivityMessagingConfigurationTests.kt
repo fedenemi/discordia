@@ -4,8 +4,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Test
-import org.springframework.amqp.core.DirectExchange
-import org.springframework.amqp.core.TopicExchange
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 
 class ChannelActivityMessagingConfigurationTests {
@@ -13,25 +11,15 @@ class ChannelActivityMessagingConfigurationTests {
     private val configuration = ChannelActivityMessagingConfiguration()
 
     @Test
-    fun declaresExactDurableExchangeAndQueueNames() {
-        val eventsExchange = configuration.eventsExchange()
+    fun declaresExactDurableQueueNames() {
         val activityQueue = configuration.channelActivityQueue()
-        val deadLetterExchange = configuration.deadLetterExchange()
         val deadLetterQueue = configuration.channelActivityDeadLetterQueue()
 
-        assertEquals(ChannelActivityTopology.EVENTS_EXCHANGE, eventsExchange.name)
-        assertEquals(TopicExchange::class, eventsExchange::class)
-        assertTrue(eventsExchange.isDurable)
-        assertFalse(eventsExchange.isAutoDelete)
         assertEquals(ChannelActivityTopology.QUEUE, activityQueue.name)
         assertTrue(activityQueue.isDurable)
         assertFalse(activityQueue.isExclusive)
         assertFalse(activityQueue.isAutoDelete)
 
-        assertEquals(ChannelActivityTopology.DEAD_LETTER_EXCHANGE, deadLetterExchange.name)
-        assertEquals(DirectExchange::class, deadLetterExchange::class)
-        assertTrue(deadLetterExchange.isDurable)
-        assertFalse(deadLetterExchange.isAutoDelete)
         assertEquals(ChannelActivityTopology.DEAD_LETTER_QUEUE, deadLetterQueue.name)
         assertTrue(deadLetterQueue.isDurable)
         assertFalse(deadLetterQueue.isExclusive)
@@ -55,7 +43,7 @@ class ChannelActivityMessagingConfigurationTests {
     @Test
     fun bindsMainQueueWithMessageCreatedRoutingKey() {
         val queue = configuration.channelActivityQueue()
-        val exchange = configuration.eventsExchange()
+        val exchange = AmqpConfiguration().eventsExchange()
 
         val binding = configuration.channelActivityBinding(queue, exchange)
 
@@ -67,7 +55,7 @@ class ChannelActivityMessagingConfigurationTests {
     @Test
     fun bindsDeadLetterQueueWithFailedRoutingKey() {
         val queue = configuration.channelActivityDeadLetterQueue()
-        val exchange = configuration.deadLetterExchange()
+        val exchange = AmqpConfiguration().deadLetterExchange()
 
         val binding = configuration.channelActivityDeadLetterBinding(queue, exchange)
 
@@ -93,11 +81,12 @@ class ChannelActivityMessagingConfigurationTests {
     private fun isMessagingBean(name: String): Boolean =
         name in
             setOf(
-                "eventsExchange",
                 "channelActivityQueue",
                 "channelActivityBinding",
-                "deadLetterExchange",
                 "channelActivityDeadLetterQueue",
                 "channelActivityDeadLetterBinding",
+                "channelActivityRetryPolicy",
+                "channelActivityRetryInterceptor",
+                "channelActivityListenerContainerFactory",
             )
 }
