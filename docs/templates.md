@@ -216,7 +216,8 @@ against current source, not architecture authority.
 ```markdown
 ## Linear
 
-- ABC-123
+- Implemented issue: ABC-123
+- Parent story: ABC-100 (required when the implemented issue is a sub-issue)
 
 ## Summary
 
