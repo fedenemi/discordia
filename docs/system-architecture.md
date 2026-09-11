@@ -27,7 +27,7 @@ flowchart TB
     users["Users<br/>Identity and profiles"]
     servers["Servers<br/>Communities and access"]
     communications["Communications<br/>Messages and signaling"]
-    notifications["Notifications<br/>Channel activity consumer implemented; other flows pending"]
+    notifications["Notifications<br/>Channel activity and membership consumers implemented; other flows pending"]
     usersDb[("Users PostgreSQL<br/>6 tables")]
     serversDb[("Servers PostgreSQL<br/>12 tables")]
     communicationsDb[("Communications MongoDB<br/>3 collections")]
@@ -48,7 +48,8 @@ flowchart TB
   communications -. "Message activity / purge acknowledgement" .-> broker
   notifications -. "Purge acknowledgement" .-> broker
   broker -->|Message-created channel activity| notifications
-  broker -. "Recovery / membership / deletion event consumption pending" .-> notifications
+  broker -->|Membership eligibility projection| notifications
+  broker -. "Recovery / channel deletion event consumption pending" .-> notifications
   broker -. "Security / access / deletion" .-> communications
   broker -. "Purge acknowledgements" .-> servers
 
@@ -113,7 +114,9 @@ HTTP contracts; those undecided call paths are omitted. See the
   duplicates, retries, and out-of-order delivery.
 - Notifications consumes the Communications-owned
   `communications.message_created.v1` event with a monotonic channel-activity
-  high-water mark; the remaining Notifications event flows are still deferred.
+  high-water mark and the Servers-owned `servers.membership_changed.v1` event
+  with access-version ordering, tombstones, and incarnation fencing; recovery
+  and channel-deletion Notifications flows remain deferred.
 - Communications owns the authenticated WebSocket connection used for messaging
   and WebRTC signaling.
 - Audio, video, and screen media travel directly between clients through
