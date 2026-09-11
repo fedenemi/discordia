@@ -6,6 +6,7 @@ import java.time.Duration
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.discordia.notifications.config.ChannelActivityTopology
+import org.discordia.notifications.config.MembershipTopology
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry
@@ -35,8 +36,11 @@ class ReadinessIntegrationTests {
 
     @Test
     fun reportsReadyWhenAllDependenciesRespond() {
-        val listener = channelActivityListener()
-        await("listener startup") { hasActiveConsumer(listener) }
+        val channelActivity = listener(ChannelActivityTopology.LISTENER_ID)
+        val membership = listener(MembershipTopology.LISTENER_ID)
+        await("both listener startups") {
+            hasActiveConsumer(channelActivity) && hasActiveConsumer(membership)
+        }
 
         mockMvc.get("/readyz").andExpect {
             status { isOk() }
@@ -46,7 +50,7 @@ class ReadinessIntegrationTests {
 
     @Test
     fun readinessFollowsChannelActivityListenerStopAndRecovery() {
-        val listener = channelActivityListener()
+        val listener = listener(ChannelActivityTopology.LISTENER_ID)
 
         listener.stop()
         try {
@@ -65,9 +69,30 @@ class ReadinessIntegrationTests {
         }
     }
 
-    private fun channelActivityListener(): SimpleMessageListenerContainer {
+    @Test
+    fun readinessFollowsMembershipListenerStopAndRecovery() {
+        val listener = listener(MembershipTopology.LISTENER_ID)
+
+        listener.stop()
+        try {
+            mockMvc.get("/readyz").andExpect {
+                status { isServiceUnavailable() }
+                content { json("""{"status":"unavailable"}""") }
+            }
+        } finally {
+            listener.start()
+        }
+
+        await("membership listener restart") { hasActiveConsumer(listener) }
+        mockMvc.get("/readyz").andExpect {
+            status { isOk() }
+            content { json("""{"status":"ok"}""") }
+        }
+    }
+
+    private fun listener(listenerId: String): SimpleMessageListenerContainer {
         val registry = applicationContext.getBean(RabbitListenerEndpointRegistry::class.java)
-        return assertNotNull(registry.getListenerContainer(ChannelActivityTopology.LISTENER_ID))
+        return assertNotNull(registry.getListenerContainer(listenerId))
             as SimpleMessageListenerContainer
     }
 
