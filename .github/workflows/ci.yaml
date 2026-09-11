@@ -25,6 +25,7 @@ jobs:
       DATABASE_PASSWORD: runtime-ci-only-password
       DATABASE_MIGRATION_USER: discordia_users_ci_migration
       DATABASE_MIGRATION_PASSWORD: migration-ci-only-password
+      DATABASE_RUNTIME_ROLE: discordia_users_ci_app
       AUTH_PRIVATE_KEY_PATH: /tmp/discordia-users-auth-private.pem
       AUTH_KEY_ID: discordia-ci-1
       RUN_POSTGRES_INTEGRATION_TESTS: "1"
