@@ -21,7 +21,7 @@ SessionFactory = async_sessionmaker[AsyncSession]
 
 
 def create_database_engine(settings: Settings) -> AsyncEngine:
-    """Create the reusable engine without opening a database connection."""
+    """Configure the shared bounded pool while keeping construction network-lazy."""
     return create_async_engine(
         settings.database.url,
         pool_pre_ping=True,
@@ -34,7 +34,7 @@ def create_database_engine(settings: Settings) -> AsyncEngine:
 
 
 def create_session_factory(engine: AsyncEngine) -> SessionFactory:
-    """Bind short-lived, explicitly committed sessions to the application engine."""
+    """Ensure each operation can obtain a distinct session with explicit commit ownership."""
     return async_sessionmaker(
         bind=engine,
         class_=AsyncSession,

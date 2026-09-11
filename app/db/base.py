@@ -1,4 +1,4 @@
-"""Provide the SQLAlchemy metadata registry for service-owned models."""
+"""Anchor Users-owned ORM metadata inspected by runtime code and Alembic."""
 
 from sqlalchemy import MetaData
 from sqlalchemy.ext.asyncio import AsyncAttrs
@@ -6,7 +6,7 @@ from sqlalchemy.orm import DeclarativeBase
 
 
 class Base(AsyncAttrs, DeclarativeBase):
-    """Declarative base shared by models owned by this service."""
+    """Keep Users models and naming conventions in their own metadata registry."""
 
     metadata = MetaData(
         naming_convention={

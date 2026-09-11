@@ -1,4 +1,4 @@
-"""Expose process liveness and bounded PostgreSQL readiness checks."""
+"""Separate process liveness from deadline-bound checks of required database state."""
 
 import asyncio
 
@@ -26,7 +26,7 @@ SCHEMA_READINESS_QUERY = """
 
 
 async def _database_is_ready(request: Request) -> bool:
-    """Check migration revision and table presence on a deadline-bound connection."""
+    """Fail readiness safely when connection, deadline, revision, or required tables fail."""
     settings: Settings = request.app.state.settings
     timeout = settings.health.readiness_timeout_seconds
     database = settings.database
@@ -65,13 +65,13 @@ async def _database_is_ready(request: Request) -> bool:
 
 @router.get("/livez")
 async def livez() -> dict[str, str]:
-    """Report process liveness without consulting external dependencies."""
+    """Let orchestration distinguish a running process from dependency readiness."""
     return {"status": "ok"}
 
 
 @router.get("/readyz")
 async def readyz(request: Request) -> JSONResponse:
-    """Report PostgreSQL availability, expected revision, and required table presence."""
+    """Admit traffic only when PostgreSQL has the schema this process expects."""
     if await _database_is_ready(request):
         return JSONResponse(content={"status": "ok"})
 
