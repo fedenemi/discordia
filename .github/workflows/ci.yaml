@@ -63,6 +63,11 @@ jobs:
       - name: Verify gateway and direct CORS boundary
         run: bash scripts/assert-notifications-cors.sh .env.example compose.yaml http://127.0.0.1:18006 http://127.0.0.1:18005
 
+      - name: Generate integration-test secrets
+        run: |
+          bash database-init/mongodb/prepare-keyfile.sh generate .secrets/mongodb/communications-test.key
+          bash scripts/prepare-users-auth-keypair.sh generate .secrets/auth/users-test
+
       - name: Start integration dependencies
         run: >-
           docker compose --env-file .env.test.example -f compose.test.yaml
