@@ -1,0 +1,67 @@
+"""Request and response schemas for server creation and related operations."""
+
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class CreateServerRequest(BaseModel):
+    """Client payload for creating a new community server.
+
+    The ``request_id`` is a client-generated UUID that guarantees idempotency:
+    a second request with the same ``request_id`` from the same user returns the
+    previously created server instead of creating a duplicate.
+    """
+
+    name: str = Field(min_length=1, max_length=100)
+    icon_url: str | None = Field(default=None, max_length=2048)
+    request_id: UUID
+
+    @field_validator("name")
+    @classmethod
+    def name_must_be_non_blank_after_strip(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Server name must not be blank")
+        return stripped
+
+    @field_validator("icon_url")
+    @classmethod
+    def icon_url_must_look_like_a_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        if not stripped.startswith(("https://", "http://")):
+            raise ValueError("Icon URL must start with https:// or http://")
+        return stripped
+
+
+class ChannelResponse(BaseModel):
+    """Public representation of a channel created during server bootstrap."""
+
+    id: UUID
+    server_id: UUID
+    name: str
+    kind: str
+    created_at: datetime
+
+
+class ServerResponse(BaseModel):
+    """Public representation of a newly created server."""
+
+    id: UUID
+    name: str
+    icon_url: str | None
+    owner_membership_id: UUID
+    default_role_id: UUID
+    created_at: datetime
+
+
+class CreateServerResponse(BaseModel):
+    """Combined response returned after successful server creation."""
+
+    server: ServerResponse
+    channels: list[ChannelResponse]
