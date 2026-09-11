@@ -1,0 +1,218 @@
+import asyncio
+import base64
+import hashlib
+import threading
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import UUID
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+from app.modules.identity.security import (
+    Argon2PasswordVerifier,
+    RsaAccessTokenIssuer,
+    SecureRefreshTokenFactory,
+)
+
+
+async def test_password_verifier_uses_argon2_and_hides_the_dummy_result() -> None:
+    verifier = Argon2PasswordVerifier(max_concurrency=2)
+    encoded = (
+        "$argon2id$v=19$m=65536,t=3,p=4$QbbcqKRjjswl7QImrYxfcQ$"
+        "pl17vSX0dojDWD21Z2j5ld5s9s5ZS/g/2fJEBjjPG1Q"
+    )
+
+    assert await verifier.verify("not-a-user-password", encoded) is True
+    assert await verifier.verify("not-a-user-password", None) is False
+    assert await verifier.verify("wrong-password", encoded) is False
+
+
+async def test_password_verifier_offloads_and_bounds_argon2_work(monkeypatch) -> None:
+    verifier = Argon2PasswordVerifier(max_concurrency=2)
+    caller_thread = threading.get_ident()
+    release = threading.Event()
+    two_started = threading.Event()
+    lock = threading.Lock()
+    active = 0
+    maximum_active = 0
+    worker_threads: set[int] = set()
+
+    def blocking_verify(_password: str, _encoded_hash: str) -> bool:
+        nonlocal active, maximum_active
+        with lock:
+            active += 1
+            maximum_active = max(maximum_active, active)
+            worker_threads.add(threading.get_ident())
+            if active == 2:
+                two_started.set()
+        release.wait(timeout=2)
+        with lock:
+            active -= 1
+        return True
+
+    monkeypatch.setattr(verifier._password_hash, "verify", blocking_verify)
+    tasks = [asyncio.create_task(verifier.verify("password", "encoded")) for _ in range(3)]
+    try:
+        assert await asyncio.to_thread(two_started.wait, 1)
+        assert maximum_active == 2
+        assert caller_thread not in worker_threads
+    finally:
+        release.set()
+    assert await asyncio.gather(*tasks) == [True, True, True]
+
+
+def test_refresh_token_contains_256_random_bits_and_hashes_only_raw_material() -> None:
+    material = SecureRefreshTokenFactory().create()
+    token_bytes = base64.urlsafe_b64decode(material.token + "=")
+
+    assert len(token_bytes) == 32
+    assert len(material.digest) == 32
+    assert material.digest == hashlib.sha256(token_bytes).digest()
+    assert material.token.encode() not in material.digest
+
+
+def test_access_token_uses_rs256_and_the_minimal_identity_claims(
+    rsa_private_key_path: Path,
+) -> None:
+    issuer = RsaAccessTokenIssuer.from_private_key_path(
+        rsa_private_key_path,
+        key_id="test-key-1",
+        issuer="discordia-users",
+        audience="discordia-api",
+        ttl_seconds=900,
+    )
+    issued_at = datetime(2026, 9, 10, 12, 0, tzinfo=UTC)
+    user_id = UUID("00000000-0000-4000-8000-000000000001")
+    session_id = UUID("00000000-0000-4000-8000-000000000002")
+
+    token, expires_at = issuer.issue(
+        user_id=user_id,
+        session_id=session_id,
+        security_version=3,
+        issued_at=issued_at,
+    )
+
+    private_key = load_pem_private_key(rsa_private_key_path.read_bytes(), password=None)
+    claims = jwt.decode(
+        token,
+        private_key.public_key(),
+        algorithms=["RS256"],
+        audience="discordia-api",
+        issuer="discordia-users",
+        options={"verify_exp": False, "verify_nbf": False},
+    )
+    assert jwt.get_unverified_header(token) == {
+        "alg": "RS256",
+        "kid": "test-key-1",
+        "typ": "JWT",
+    }
+    assert set(claims) == {"iss", "aud", "sub", "sid", "sv", "iat", "nbf", "exp"}
+    assert claims["sub"] == str(user_id)
+    assert claims["sid"] == str(session_id)
+    assert claims["sv"] == 3
+    assert expires_at == issued_at + timedelta(minutes=15)
+
+
+def test_access_token_rejects_the_wrong_audience(rsa_private_key_path: Path) -> None:
+    issuer = RsaAccessTokenIssuer.from_private_key_path(
+        rsa_private_key_path,
+        key_id="test-key-1",
+        issuer="discordia-users",
+        audience="discordia-api",
+        ttl_seconds=900,
+    )
+    token, _ = issuer.issue(
+        user_id=UUID("00000000-0000-4000-8000-000000000001"),
+        session_id=UUID("00000000-0000-4000-8000-000000000002"),
+        security_version=1,
+        issued_at=datetime.now(UTC),
+    )
+    private_key = load_pem_private_key(rsa_private_key_path.read_bytes(), password=None)
+
+    with pytest.raises(jwt.InvalidAudienceError):
+        jwt.decode(
+            token,
+            private_key.public_key(),
+            algorithms=["RS256"],
+            audience="different-audience",
+            issuer="discordia-users",
+        )
+
+
+def test_access_token_rejects_tampering_and_the_wrong_issuer(
+    rsa_private_key_path: Path,
+) -> None:
+    issuer = RsaAccessTokenIssuer.from_private_key_path(
+        rsa_private_key_path,
+        key_id="test-key-1",
+        issuer="discordia-users",
+        audience="discordia-api",
+        ttl_seconds=900,
+    )
+    token, _ = issuer.issue(
+        user_id=UUID("00000000-0000-4000-8000-000000000001"),
+        session_id=UUID("00000000-0000-4000-8000-000000000002"),
+        security_version=1,
+        issued_at=datetime.now(UTC),
+    )
+    private_key = load_pem_private_key(rsa_private_key_path.read_bytes(), password=None)
+    header, payload, signature = token.split(".")
+    replacement = "A" if signature[0] != "A" else "B"
+    tampered = ".".join((header, payload, replacement + signature[1:]))
+
+    with pytest.raises(jwt.InvalidSignatureError):
+        jwt.decode(
+            tampered,
+            private_key.public_key(),
+            algorithms=["RS256"],
+            audience="discordia-api",
+            issuer="discordia-users",
+        )
+    with pytest.raises(jwt.InvalidIssuerError):
+        jwt.decode(
+            token,
+            private_key.public_key(),
+            algorithms=["RS256"],
+            audience="discordia-api",
+            issuer="different-issuer",
+        )
+
+
+def test_access_token_expires_after_fifteen_minutes(rsa_private_key_path: Path) -> None:
+    issuer = RsaAccessTokenIssuer.from_private_key_path(
+        rsa_private_key_path,
+        key_id="test-key-1",
+        issuer="discordia-users",
+        audience="discordia-api",
+        ttl_seconds=900,
+    )
+    token, _ = issuer.issue(
+        user_id=UUID("00000000-0000-4000-8000-000000000001"),
+        session_id=UUID("00000000-0000-4000-8000-000000000002"),
+        security_version=1,
+        issued_at=datetime.now(UTC) - timedelta(minutes=16),
+    )
+    private_key = load_pem_private_key(rsa_private_key_path.read_bytes(), password=None)
+
+    with pytest.raises(jwt.ExpiredSignatureError):
+        jwt.decode(
+            token,
+            private_key.public_key(),
+            algorithms=["RS256"],
+            audience="discordia-api",
+            issuer="discordia-users",
+        )
+
+
+def test_access_token_issuer_rejects_rsa_keys_smaller_than_2048_bits() -> None:
+    with pytest.raises(ValueError, match="at least 2048 bits"):
+        RsaAccessTokenIssuer(
+            private_key=rsa.generate_private_key(public_exponent=65537, key_size=1024),
+            key_id="small-key",
+            issuer="discordia-users",
+            audience="discordia-api",
+            ttl_seconds=900,
+        )

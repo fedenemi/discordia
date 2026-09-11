@@ -1,0 +1,229 @@
+"""Describe the Users service's identity and login-session database tables.
+
+``User`` stores account identity and the password hash used during login. ``Session``
+represents one refreshable login on a browser or native client and stores only a
+hash of its refresh token. The constraints in these models preserve invariants even
+when data is written outside the normal application path. These tables are private
+to the Users service; other services receive identity through APIs or signed tokens.
+"""
+
+from datetime import datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    literal_column,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base
+
+
+class User(Base):
+    """Own credentials/status and the version that invalidates stale identity."""
+
+    __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("email", name="uq_users_email"),
+        CheckConstraint(
+            "email = lower(btrim(email)) AND length(email) > 0", name="email_normalized"
+        ),
+        CheckConstraint("length(btrim(password_hash)) > 0", name="password_hash_nonempty"),
+        CheckConstraint("status IN ('active', 'suspended')", name="status"),
+        CheckConstraint("security_version > 0", name="security_version"),
+        Index("ix_users_created_at_id", "created_at", "id"),
+        Index("ix_users_status_created_at_id", "status", "created_at", "id"),
+        Index("ix_users_email_prefix", "email", postgresql_ops={"email": "text_pattern_ops"}),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    email: Mapped[str] = mapped_column(String(254))
+    password_hash: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), server_default="active")
+    is_staff: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    security_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Profile(Base):
+    """Keep one user profile with a version for optimistic concurrent updates."""
+
+    __tablename__ = "profiles"
+    __table_args__ = (
+        CheckConstraint("length(btrim(display_name)) > 0", name="display_name_nonempty"),
+        CheckConstraint("version > 0", name="version"),
+        Index(
+            "ix_profiles_display_name_prefix",
+            literal_column("lower(display_name)").label("display_name_lower"),
+            postgresql_ops={"display_name_lower": "text_pattern_ops"},
+        ),
+    )
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True
+    )
+    display_name: Mapped[str] = mapped_column(String(100))
+    avatar_url: Mapped[str | None] = mapped_column(Text)
+    bio: Mapped[str] = mapped_column(String(500), server_default="")
+    version: Mapped[int] = mapped_column(BigInteger, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Session(Base):
+    """Make login identity revocable without persisting a usable refresh credential."""
+
+    __tablename__ = "sessions"
+    __table_args__ = (
+        UniqueConstraint("refresh_token_hash", name="uq_sessions_refresh_token_hash"),
+        CheckConstraint("octet_length(refresh_token_hash) = 32", name="hash_length"),
+        CheckConstraint(
+            "expires_at > created_at AND expires_at <= created_at + interval '7 days'",
+            name="expiry",
+        ),
+        CheckConstraint(
+            "(revoked_at IS NULL) = (revocation_reason IS NULL)", name="revocation_pair"
+        ),
+        CheckConstraint(
+            "revocation_reason IN ('logout', 'suspension', 'password_reset', 'staff_change')",
+            name="revocation_reason",
+        ),
+        Index("ix_sessions_user_created_at_id", "user_id", "created_at", "id"),
+        Index("ix_sessions_expires_at_id", "expires_at", "id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    refresh_token_hash: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revocation_reason: Mapped[str | None] = mapped_column(String(32))
+
+
+class PasswordResetToken(Base):
+    """Allow one short-lived recovery attempt without storing its bearer token."""
+
+    __tablename__ = "password_reset_tokens"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_password_reset_tokens_token_hash"),
+        CheckConstraint("octet_length(token_hash) = 32", name="hash_length"),
+        CheckConstraint(
+            "expires_at > created_at AND expires_at <= created_at + interval '1 hour'",
+            name="expiry",
+        ),
+        CheckConstraint("consumed_at IS NULL OR revoked_at IS NULL", name="terminal_state"),
+        Index(
+            "uq_password_reset_tokens_outstanding_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("consumed_at IS NULL AND revoked_at IS NULL"),
+        ),
+        Index("ix_password_reset_tokens_user_created_at_id", "user_id", "created_at", "id"),
+        Index("ix_password_reset_tokens_expires_at_id", "expires_at", "id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now() + interval '1 hour'")
+    )
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AccountAction(Base):
+    """Audit versioned security transitions without runtime history rewrites."""
+
+    __tablename__ = "account_actions"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "security_version", name="uq_account_actions_user_security_version"
+        ),
+        CheckConstraint("origin IN ('staff', 'bootstrap')", name="origin"),
+        CheckConstraint("origin <> 'staff' OR actor_user_id IS NOT NULL", name="staff_actor"),
+        CheckConstraint(
+            "action IN ('suspended', 'reactivated', 'staff_granted', 'staff_revoked')",
+            name="action",
+        ),
+        CheckConstraint("security_version > 0", name="security_version"),
+        Index("ix_account_actions_user_created_at_id", "user_id", "created_at", "id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    actor_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    origin: Mapped[str] = mapped_column(String(16))
+    action: Mapped[str] = mapped_column(String(32))
+    security_version: Mapped[int] = mapped_column(BigInteger)
+    reason: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class IdentityOutbox(Base):
+    """Commit identity deliveries with state changes for reliable later publication."""
+
+    __tablename__ = "identity_outbox"
+    __table_args__ = (
+        CheckConstraint("jsonb_typeof(payload) = 'object'", name="payload_object"),
+        CheckConstraint("attempt_count >= 0", name="attempt_count"),
+        CheckConstraint(
+            "(encrypted_payload IS NULL) = (encryption_key_id IS NULL)", name="encryption_pair"
+        ),
+        CheckConstraint("published_at IS NULL OR failed_at IS NULL", name="terminal_state"),
+        CheckConstraint(
+            "event_type IN ('users.account_security_changed.v1', "
+            "'users.session_revoked.v1', 'users.password_recovery_requested.v1')",
+            name="event_type",
+        ),
+        Index(
+            "ix_identity_outbox_pending",
+            "available_at",
+            "id",
+            postgresql_where=text("published_at IS NULL AND failed_at IS NULL"),
+        ),
+        Index(
+            "ix_identity_outbox_published",
+            "published_at",
+            "id",
+            postgresql_where=text("published_at IS NOT NULL"),
+        ),
+        Index(
+            "ix_identity_outbox_expires",
+            "expires_at",
+            "id",
+            postgresql_where=text("expires_at IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    event_type: Mapped[str] = mapped_column(String(64))
+    payload: Mapped[dict[str, object]] = mapped_column(JSONB)
+    encrypted_payload: Mapped[bytes | None] = mapped_column(LargeBinary)
+    encryption_key_id: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempt_count: Mapped[int] = mapped_column(Integer, server_default="0")
+    last_error_code: Mapped[str | None] = mapped_column(String(64))

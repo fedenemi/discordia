@@ -7,6 +7,9 @@ they form a single identity boundary and are read or changed together in common
 flows. Profile capabilities belong in a dedicated module inside this service;
 they are not a separate deployment or database.
 
+See [Architecture](docs/architecture.md) before adding modules or cross-service
+contracts.
+
 ## Requirements
 
 - Python 3.13
@@ -19,6 +22,25 @@ they are not a separate deployment or database.
 cp .env.example .env
 uv sync --locked --all-groups
 ```
+
+Before running locally, replace both password placeholders in `.env` with the
+matching Users runtime and migration credentials provisioned through
+[Infra setup](../discordia-infra/README.md#configuration). Keep `.env` ignored;
+use separate credentials for integration tests.
+
+Generate the local RS256 keypair once from Infra before starting Users:
+
+```bash
+(cd ../discordia-infra && bash scripts/prepare-users-auth-keypair.sh generate .secrets/auth/users)
+```
+
+The ignored private key is loaded only by Users. Its public half is reserved for
+Gateway verification. See the [authentication decision record](docs/adr/0001-authentication-and-session-identity.md)
+for token, session, rotation, and client-storage rationale.
+
+Users releases its database snapshot before running Argon2id in worker threads.
+`AUTH_PASSWORD_VERIFY_CONCURRENCY` bounds simultaneous memory-hard checks per
+process; it protects local resources but does not replace Gateway account/IP limits.
 
 The application and readiness probe use the runtime identity configured through
 `DATABASE_USER` and `DATABASE_PASSWORD`. Alembic uses the separate
@@ -49,12 +71,15 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 The Docker environment is managed by the `discordia-infra` repository.
+The direct URLs below are for local diagnostics and development; they bypass Kong.
+Application clients must use the gateway.
 
 | Endpoint | Local process | Docker Compose |
 | --- | --- | --- |
 | Liveness | `http://127.0.0.1:8000/livez` | `http://127.0.0.1:18000/livez` |
 | Readiness | `http://127.0.0.1:8000/readyz` | `http://127.0.0.1:18000/readyz` |
 | OpenAPI | `http://127.0.0.1:8000/docs` | `http://127.0.0.1:18000/docs` |
+| Login | `http://127.0.0.1:8000/api/v1/users/sessions` | `http://127.0.0.1:18000/api/v1/users/sessions` |
 
 ## Tests
 
