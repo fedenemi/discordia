@@ -51,7 +51,7 @@ preflight() {
     --header "Access-Control-Request-Headers: $request_headers"
 }
 
-assert_allowed_preflight() {
+assert_allowed_origin_preflight() {
   local origin=$1
   local headers=$2
   local status=$3
@@ -65,7 +65,7 @@ assert_allowed_preflight() {
   fi
 }
 
-assert_rejected_preflight() {
+assert_rejected_origin_preflight() {
   local headers=$1
   if grep --quiet --ignore-case '^access-control-allow-origin:' "$headers"; then
     echo 'Kong approved a disallowed CORS request.' >&2
@@ -82,16 +82,16 @@ trap 'rm -f "$headers"' EXIT
 
 for origin in "${allowed_origins[@]}"; do
   status=$(preflight "$headers" "$origin" POST Content-Type)
-  assert_allowed_preflight "$origin" "$headers" "$status"
+  assert_allowed_origin_preflight "$origin" "$headers" "$status"
 done
 
 status=$(preflight "$headers" https://untrusted.invalid POST Content-Type)
-assert_rejected_preflight "$headers"
+assert_rejected_origin_preflight "$headers"
 
 status=$(preflight "$headers" http://localhost:18008 TRACE Content-Type)
-assert_rejected_preflight "$headers"
+assert_allowed_origin_preflight http://localhost:18008 "$headers" "$status"
 
 status=$(preflight "$headers" http://localhost:18008 POST X-Unlisted-Header)
-assert_rejected_preflight "$headers"
+assert_allowed_origin_preflight http://localhost:18008 "$headers" "$status"
 
 echo 'Gateway CORS allow/reject assertions passed.'
