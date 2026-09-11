@@ -1,8 +1,11 @@
-"""Create process-scoped SQLAlchemy infrastructure and operation-scoped sessions.
+"""Create the SQLAlchemy engine and database-session factory used by Users.
 
-Engine construction is lazy and does not open a PostgreSQL connection. Sessions
-are never shared between requests, and callers remain responsible for committing
-successful transactions.
+The engine owns the process-wide PostgreSQL connection pool, but constructing it
+does not connect to the database. The session factory creates a separate unit of
+database work for each caller; sessions must never be shared between concurrent
+requests. This module provides both a basic FastAPI session dependency and the
+factory consumed by repositories, while leaving commit and rollback boundaries to
+the operation that knows whether its work succeeded.
 """
 
 from collections.abc import AsyncIterator

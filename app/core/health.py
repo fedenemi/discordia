@@ -1,4 +1,11 @@
-"""Separate process liveness from deadline-bound checks of required database state."""
+"""Expose health endpoints used by containers and deployment infrastructure.
+
+The liveness endpoint answers whether the Python process can serve HTTP. The
+readiness endpoint additionally checks, within a short deadline, that PostgreSQL is
+reachable and has the schema revision and tables required by this service. This
+separation prevents a temporary database failure from causing endless process
+restarts while still keeping an unready instance out of traffic.
+"""
 
 import asyncio
 

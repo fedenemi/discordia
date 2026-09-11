@@ -1,4 +1,12 @@
-"""Translate the public login contract while delegating all security decisions."""
+"""Expose login as the HTTP endpoint ``POST /api/v1/users/sessions``.
+
+FastAPI calls ``create_session`` when a client submits that route. This module
+validates the request shape, obtains the startup-created ``LoginService``, and asks
+it to authenticate the credentials and create a login session. It then translates
+the result into HTTP, including choosing whether the refresh token is returned in a
+secure cookie or the response body. Password verification and database decisions
+remain in the application and infrastructure layers rather than in the route.
+"""
 
 from typing import Annotated
 

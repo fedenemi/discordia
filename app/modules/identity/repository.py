@@ -1,4 +1,12 @@
-"""Keep SQLAlchemy and login database-resource ownership behind application ports."""
+"""Implement the login workflow's database operations with SQLAlchemy.
+
+The application workflow asks for candidates and transactions through protocols
+defined in ``authentication.py``. This module supplies those operations and owns the
+actual SQLAlchemy sessions. Candidate lookup uses a short-lived session that closes
+before expensive password hashing begins; successful authentication then uses a new
+transaction to lock the user, recheck mutable security state, and insert the login
+session atomically.
+"""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager

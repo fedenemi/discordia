@@ -1,4 +1,10 @@
-"""Anchor Users-owned ORM metadata inspected by runtime code and Alembic."""
+"""Provide the SQLAlchemy base class for tables owned by the Users service.
+
+Every Users ORM model inherits from ``Base`` and therefore contributes its table to
+one metadata registry. Runtime readiness checks and Alembic migrations inspect that
+same registry. The naming convention gives constraints and indexes predictable
+database names across generated migrations.
+"""
 
 from sqlalchemy import MetaData
 from sqlalchemy.ext.asyncio import AsyncAttrs

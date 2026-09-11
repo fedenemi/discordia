@@ -1,4 +1,11 @@
-"""Validate the public login boundary and keep sensitive delivery choices explicit."""
+"""Define the JSON request and response shapes for the login endpoint.
+
+FastAPI uses these Pydantic models before calling the route and again when serializing
+its result. Input limits reject malformed or unexpectedly large credentials before
+password hashing consumes work. The request explicitly selects cookie or response-
+body delivery because browsers and native clients store refresh tokens differently.
+The response exposes only the identity and token information promised by the API.
+"""
 
 from datetime import datetime
 from enum import StrEnum

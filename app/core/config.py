@@ -1,4 +1,11 @@
-"""Validate environment configuration before it reaches database or security adapters."""
+"""Define and validate the Users service's runtime configuration.
+
+The settings classes in this module read environment variables for PostgreSQL,
+connection pooling, and authentication. Validation happens during application
+startup so a missing secret, unsafe duration, or invalid resource limit stops the
+service before it accepts requests. Other modules receive these typed settings
+instead of reading environment variables themselves.
+"""
 
 from pathlib import Path
 from typing import Annotated

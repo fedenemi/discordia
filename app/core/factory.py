@@ -1,4 +1,12 @@
-"""Act as the composition root without leaking infrastructure into application services."""
+"""Construct the FastAPI application and connect its concrete dependencies.
+
+This is the one place that chooses which database repository, password verifier,
+token generator, and token signer implement the interfaces used by ``LoginService``.
+It creates process-wide resources during application startup, exposes the assembled
+service to request handlers through ``application.state``, and releases the database
+engine during shutdown. Keeping that wiring here lets the login workflow remain
+independent of FastAPI and SQLAlchemy.
+"""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager

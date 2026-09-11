@@ -1,4 +1,10 @@
-"""Replace framework error detail that could reflect submitted credentials."""
+"""Define safe HTTP responses for requests that fail input validation.
+
+FastAPI's normal validation response identifies invalid fields and may repeat part
+of the submitted value. Login requests can contain passwords, so this module
+replaces that detail with one stable public error. It deliberately records neither
+which field failed nor the rejected value.
+"""
 
 from fastapi import Request, status
 from fastapi.exceptions import RequestValidationError

@@ -1,4 +1,11 @@
-"""Map Users-owned identity data; external services never access this schema."""
+"""Describe the Users service's identity and login-session database tables.
+
+``User`` stores account identity and the password hash used during login. ``Session``
+represents one refreshable login on a browser or native client and stores only a
+hash of its refresh token. The constraints in these models preserve invariants even
+when data is written outside the normal application path. These tables are private
+to the Users service; other services receive identity through APIs or signed tokens.
+"""
 
 from datetime import datetime
 from uuid import UUID, uuid4

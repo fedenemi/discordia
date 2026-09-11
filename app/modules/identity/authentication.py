@@ -1,4 +1,12 @@
-"""Own login ordering and security rules without depending on concrete infrastructure."""
+"""Define the application-level workflow for logging a user in.
+
+``LoginService`` decides the order of the operation: load an authentication
+snapshot, verify the password, lock and recheck the user, create a persistent login
+session, and only then return tokens. The protocols in this module describe the
+database and cryptographic capabilities that workflow needs without choosing
+SQLAlchemy, Argon2, or JWT implementations. Concrete implementations are assembled
+in ``app.core.factory``, which also makes this workflow straightforward to test.
+"""
 
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
