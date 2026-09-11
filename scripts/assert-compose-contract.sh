@@ -15,6 +15,21 @@ value() {
   jq -er "$1" <<<"$config"
 }
 
+test "$(value '.services.users.environment.AUTH_PRIVATE_KEY_PATH')" = \
+  '/run/secrets/users_auth_private_key'
+test "$(value '.services.users.environment.AUTH_KEY_ID')" = 'discordia-local-1'
+test "$(value '.services.users.environment.AUTH_ISSUER')" = 'discordia-users'
+test "$(value '.services.users.environment.AUTH_AUDIENCE')" = 'discordia-api'
+test "$(value '.services.users.environment.AUTH_ACCESS_TOKEN_TTL_SECONDS')" = '900'
+test "$(value '.services.users.environment.AUTH_SESSION_TTL_SECONDS')" = '604800'
+test "$(value '.services.users.environment.AUTH_CLOCK_SKEW_SECONDS')" = '30'
+test "$(value '.services.users.environment.AUTH_PASSWORD_VERIFY_CONCURRENCY')" = '2'
+test "$(value '.services.users.environment.AUTH_REFRESH_COOKIE_NAME')" = 'discordia_refresh'
+test "$(value '.services.users.environment.AUTH_REFRESH_COOKIE_SECURE')" = 'false'
+test "$(value '.services.users.secrets[0].source')" = 'users_auth_private_key'
+
+test "$(value '.services.gateway.healthcheck.test | join(" ")')" = 'CMD kong health'
+
 test "$(value '.services.notifications.environment.SERVER_ADDRESS')" = '0.0.0.0'
 test "$(value '.services.notifications.environment.SERVER_PORT')" = '8080'
 test "$(value '.services.notifications.environment.DATABASE_HOST')" = 'notifications-db'
@@ -37,31 +52,29 @@ test "$(value '.services.notifications.environment.SMTP_READ_TIMEOUT_MS')" = '20
 test "$(value '.services.notifications.environment.SMTP_WRITE_TIMEOUT_MS')" = '2000'
 test "$(value '.services.notifications.environment.HEALTH_READINESS_TIMEOUT_SECONDS')" = '2'
 
-test "$(value '.services.notifications-migrations.environment.DATABASE_HOST')" = 'notifications-db'
-test "$(value '.services.notifications-migrations.environment.DATABASE_PORT')" = '5432'
-test "$(value '.services.notifications-migrations.environment.DATABASE_NAME')" = 'discordia_notifications'
-test "$(value '.services.notifications-migrations.environment.DATABASE_MIGRATION_USER')" = 'discordia_notifications_migration'
-test "$(value '.services.notifications-migrations.environment.DATABASE_RUNTIME_ROLE')" = 'discordia_notifications_app'
-test "$(value '.services.notifications-migrations.environment.DATABASE_CONNECT_TIMEOUT_SECONDS')" = '2'
-test "$(value '.services.notifications-migrations.environment.DATABASE_SOCKET_TIMEOUT_SECONDS')" = '2'
-test "$(value '.services.notifications-migrations.environment.DATABASE_POOL_CONNECTION_TIMEOUT_MS')" = '2000'
-test "$(value '.services.notifications-migrations.environment.DATABASE_POOL_VALIDATION_TIMEOUT_MS')" = '1000'
-test "$(value '.services.notifications-migrations.environment.DATABASE_POOL_MAX_SIZE')" = '10'
-test "$(value '.services.notifications-migrations.command[0]')" = '--spring.profiles.active=migration'
+test "$(value '.services["notifications-migrations"].environment.DATABASE_HOST')" = 'notifications-db'
+test "$(value '.services["notifications-migrations"].environment.DATABASE_PORT')" = '5432'
+test "$(value '.services["notifications-migrations"].environment.DATABASE_NAME')" = 'discordia_notifications'
+test "$(value '.services["notifications-migrations"].environment.DATABASE_MIGRATION_USER')" = 'discordia_notifications_migration'
+test "$(value '.services["notifications-migrations"].environment.DATABASE_RUNTIME_ROLE')" = 'discordia_notifications_app'
+test "$(value '.services["notifications-migrations"].environment.DATABASE_CONNECT_TIMEOUT_SECONDS')" = '2'
+test "$(value '.services["notifications-migrations"].environment.DATABASE_SOCKET_TIMEOUT_SECONDS')" = '2'
+test "$(value '.services["notifications-migrations"].environment.DATABASE_POOL_CONNECTION_TIMEOUT_MS')" = '2000'
+test "$(value '.services["notifications-migrations"].environment.DATABASE_POOL_VALIDATION_TIMEOUT_MS')" = '1000'
+test "$(value '.services["notifications-migrations"].environment.DATABASE_POOL_MAX_SIZE')" = '10'
+test "$(value '.services["notifications-migrations"].command[0]')" = '--spring.profiles.active=migration'
 
-test "$(value '.services.notifications-db-bootstrap.environment.POSTGRES_CONNECT_TIMEOUT_SECONDS')" = '5'
-test "$(value '.services.notifications-db-bootstrap.environment.POSTGRES_STATEMENT_TIMEOUT_MS')" = '5000'
-test "$(value '.services.notifications-db-bootstrap.environment.POSTGRES_LOCK_TIMEOUT_MS')" = '2000'
+test "$(value '.services["notifications-db-bootstrap"].environment.POSTGRES_CONNECT_TIMEOUT_SECONDS')" = '5'
+test "$(value '.services["notifications-db-bootstrap"].environment.POSTGRES_STATEMENT_TIMEOUT_MS')" = '5000'
+test "$(value '.services["notifications-db-bootstrap"].environment.POSTGRES_LOCK_TIMEOUT_MS')" = '2000'
 
-test "$(value '.services.notifications.depends_on.notifications-migrations.condition')" = 'service_completed_successfully'
+test "$(value '.services.notifications.depends_on["notifications-migrations"].condition')" = 'service_completed_successfully'
 test "$(value '.services.notifications.depends_on.rabbitmq.condition')" = 'service_healthy'
 test "$(value '.services.notifications.depends_on.mailpit.condition')" = 'service_healthy'
-test "$(value '.services.notifications-migrations.depends_on.notifications-db-bootstrap.condition')" = 'service_completed_successfully'
-test "$(value '.services.notifications-db-bootstrap.depends_on.notifications-db.condition')" = 'service_healthy'
+test "$(value '.services["notifications-migrations"].depends_on["notifications-db-bootstrap"].condition')" = 'service_completed_successfully'
+test "$(value '.services["notifications-db-bootstrap"].depends_on["notifications-db"].condition')" = 'service_healthy'
 test "$(value '.services.notifications.ports[0].host_ip')" = '127.0.0.1'
 test "$(value '.services.notifications.ports[0].published')" = '18005'
 test "$(value '.services.notifications.ports[0].target')" = '8080'
 
 echo 'Compose contract assertions passed.'
-
-

@@ -47,6 +47,7 @@ jobs:
         with:
           repository: discordia-is2/discordia-gateway
           ref: ${{ github.base_ref }}
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-gateway
           persist-credentials: false
 
@@ -55,16 +56,34 @@ jobs:
         with:
           repository: discordia-is2/discordia-notifications
           ref: ${{ github.base_ref }}
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-notifications
           persist-credentials: false
 
       - name: Verify gateway and direct CORS boundary
         run: bash scripts/assert-notifications-cors.sh .env.example compose.yaml http://127.0.0.1:18006 http://127.0.0.1:18005
 
+      - name: Generate integration-test secrets
+        run: |
+          bash database-init/mongodb/prepare-keyfile.sh generate .secrets/mongodb/communications-test.key
+          bash scripts/prepare-users-auth-keypair.sh generate .secrets/auth/users-test
+
       - name: Start integration dependencies
-        run: >-
-          docker compose --env-file .env.test.example -f compose.test.yaml
-          up --detach --wait
+        run: |
+          docker compose --env-file .env.test.example -f compose.test.yaml \
+            up --detach --wait \
+            users-db-test servers-db-test notifications-db-test \
+            communications-db-test rabbitmq-test mailpit-test
+
+      - name: Bootstrap integration database roles
+        run: |
+          for service in \
+            users-db-bootstrap-test \
+            servers-db-bootstrap-test \
+            notifications-db-bootstrap-test \
+            communications-db-bootstrap-test; do
+            docker compose --env-file .env.test.example -f compose.test.yaml run --rm "$service"
+          done
 
       - name: Verify bootstrapped database roles
         run: |
@@ -76,10 +95,10 @@ jobs:
           ROLECHECK
           done
 
-          docker compose --env-file .env.test.example -f compose.test.yaml exec -T communications-db-test bash -s <<'ROLECHECK'
+          docker compose --env-file .env.test.example -f compose.test.yaml run --rm --no-deps --entrypoint /bin/bash -T communications-db-bootstrap-test -s <<'ROLECHECK'
           set -e
-          mongosh --quiet --username "$APP_MONGODB_USER" --password "$APP_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval 'const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== "readWrite") quit(1)' >/dev/null
-          mongosh --quiet --username "$MIGRATION_MONGODB_USER" --password "$MIGRATION_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval 'const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== "dbAdmin,readWrite") quit(1)' >/dev/null
+          mongosh --quiet --host "$MONGODB_HOST" --port "$MONGODB_PORT" --username "$APP_MONGODB_USER" --password "$APP_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval 'const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== process.env.APP_MONGODB_ROLE) quit(1)' >/dev/null
+          mongosh --quiet --host "$MONGODB_HOST" --port "$MONGODB_PORT" --username "$MIGRATION_MONGODB_USER" --password "$MIGRATION_MONGODB_PASSWORD" --authenticationDatabase "$MONGO_INITDB_DATABASE" --eval 'const roles = db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles.map((entry) => entry.role).sort(); if (roles.join() !== "dbAdmin,readWrite") quit(1)' >/dev/null
           ROLECHECK
 
       - name: Run each database bootstrap twice

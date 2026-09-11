@@ -4,7 +4,7 @@
 
 This milestone implements the Notifications V1 PostgreSQL schema, strict event
 contracts, bounded dependency probes, operational configuration, and the
-message-created channel-activity and membership eligibility workflows.
+message-created channel-activity workflow.
 
 ## Implemented model
 
@@ -78,22 +78,6 @@ older, and deleted-channel deliveries are no-ops; `latest_message_at` changes
 only with an advancing sequence. The stable event ID is not stored separately:
 the sequence high-water mark supplies natural idempotency.
 
-### Implemented membership eligibility workflow
-
-Notifications consumes `servers.membership_changed.v1` from the durable
-`discordia.events` topic exchange through the durable
-`discordia.notifications.membership.v1` queue. The queue dead-letters to the
-shared `discordia.dead-letter` exchange and
-`discordia.notifications.membership.v1.dlq`. Permanent failures are rejected;
-transient failures retry after 1s, 2s, and 4s.
-
-`access_version` orders updates for each server/user pair under PostgreSQL
-advisory locks. Duplicate and stale events are no-ops. Conflicting equal-version
-state, membership-ID reuse, and reactivation of an inactive ID are rejected. A
-removal keeps a tombstone; a newer membership ID deactivates older scopes. Both
-paths delete affected `channel_reads` in the same transaction. Join events create
-only the membership scope, not per-channel rows.
-
 Kong is the sole CORS authority. Notifications has no MVC CORS mapping and no
 `@CrossOrigin`; direct browser preflight is not approved by the service. Browser
 traffic uses the gateway’s explicit origin, method, header, and credential policy.
@@ -103,9 +87,8 @@ traffic uses the gateway’s explicit origin, method, header, and credential pol
 `/livez` is dependency-independent. `/readyz` retains the existing response body
 and returns `200` only when PostgreSQL responds, Flyway version `1` succeeded, all
 six tables exist, a fresh bounded RabbitMQ handshake succeeds, the channel-
-activity and membership listeners both have active consumers, and a bounded SMTP
-greeting/quit exchange succeeds. Dependency, listener, or deadline failures
-return `503`.
+activity listener has an active consumer, and a bounded SMTP greeting/quit
+exchange succeeds. Dependency, listener, or deadline failures return `503`.
 Probe connections, statements, sockets, and executor tasks are closed or cancelled
 on success, failure, timeout, and shutdown.
 
@@ -117,14 +100,14 @@ while published ports remain loopback-bound by default.
 ## Planned and deferred
 
 The rules below are remaining planned workflows. The current milestone provides
-the schema, contracts, bootstrap permissions, probes, channel-activity consumer,
-and membership eligibility consumer; other handlers, consumers, publishers,
-repositories, workers, and encryption/delivery adapters remain deferred.
+the schema, contracts, bootstrap permissions, probes, and channel-activity
+consumer; other handlers, consumers, publishers, repositories, workers, and
+encryption/delivery adapters remain deferred.
 
 ### Planned unread and deletion workflows
 
-- Membership removal already fences that membership incarnation before cleanup.
-  A rejoin creates a new scope, and delayed joins cannot revive a removed scope.
+- Membership removal will fence that membership incarnation before cleanup. A
+  rejoin creates a new scope, and delayed joins cannot revive a removed scope.
 - Every read or progress mutation will validate the current session, membership,
   and channel authorization. Operations needing both projections will lock scope
   before activity to keep lock order stable.
@@ -137,7 +120,7 @@ repositories, workers, and encryption/delivery adapters remain deferred.
   commits independently, preserves newer unread messages, and is safe to retry.
 - Channel deletion will persist its fence, remove reads in bounded batches, clear
   activity only after the purge, and publish `notifications.channel_state_deleted.v1`
-  with a stable acknowledgement ID, using the same transactional cleanup principle.
+  with a stable acknowledgement ID. The same fence rule applies to membership removal.
 
 ### Planned recovery delivery and encryption
 

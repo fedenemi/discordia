@@ -1,8 +1,10 @@
 ## Linear
 
-<!-- List every related issue identifier, for example ABC-123. -->
+<!-- Identify the implemented issue. If it is a sub-issue, also identify its
+immediate parent story for product context; this does not close the parent. -->
 
--
+- Implemented issue:
+- Parent story:
 
 ## Summary
 
@@ -34,4 +36,3 @@
 - Configuration-sensitive: No —
 - Contract or deployment impact: None —
 - Remaining risk or skipped verification: None.
-

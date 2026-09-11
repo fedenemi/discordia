@@ -5,6 +5,9 @@
 Accounts, sessions, recovery, profiles, and global staff state. Community access
 and notification delivery remain external contracts.
 
+Authentication/session decisions are recorded in the Users
+[authentication decision record](../../../discordia-users/docs/adr/0001-authentication-and-session-identity.md).
+
 ## Model
 
 | Table | Purpose and key |
@@ -86,8 +89,9 @@ passwords, ciphertext, emails, private reasons, or credential-bearing URLs.
 | Account actions | 180 days; runtime INSERT/SELECT only, maintenance performs cleanup |
 | Published outbox | Seven days; pending work is retained, expired recovery loses sensitive material |
 
-Authentication handlers, hashing/encryption adapters, publisher and cleanup workers
-remain to implement. Current-session validation, envelope serialization, rate-limit
-policy and avatar provider need concrete contracts before their adapters are built.
+Login, Argon2id verification, session creation, refresh-token hashing, and RS256
+access-token issuance are implemented. Current-session validation, refresh/logout,
+envelope serialization, publisher and cleanup workers, gateway rate-limit policy,
+and the avatar provider remain to implement.
 Staff provisioning is administrative, never public self-assignment. Blocks, federation,
 PIN/2FA, public profiles and custom/activity status remain deferred optional features.

@@ -63,6 +63,10 @@ verified green `dev` through a green pull request to `main`.
 - Every pull request must reference at least one Linear issue identifier in its
   title or description, for example `ABC-123`. Promotion pull requests may
   reference multiple issues.
+- When the implemented Linear issue is a sub-issue, the pull request's Linear
+  section must identify both the implemented issue and its immediate parent story.
+  Label their roles explicitly; referencing the parent supplies product context
+  and does not claim that the parent story's remaining sub-issues are complete.
 - Approval is optional. The author may merge once every required check passes.
 - Failed, canceled, skipped, or pending required checks block the merge.
 
