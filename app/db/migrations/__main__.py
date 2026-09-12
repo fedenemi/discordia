@@ -2,19 +2,28 @@
 
 import asyncio
 
-from app.core.config import MongoMigrationCredentials, Settings
+from pymongo import ReadPreference
+from pymongo.read_concern import ReadConcern
+from pymongo.write_concern import WriteConcern
+
+from app.core.config import MongoMigrationSettings
 from app.db.client import create_mongo_client
 from app.db.migrations.runner import run_migrations
 
 
 async def main() -> None:
     """Run pending migrations and always close the process-scoped client."""
-    settings = Settings()
-    migration_settings = MongoMigrationCredentials().apply_to(settings.mongodb)
+    migration_settings = MongoMigrationSettings().to_mongo_settings()
     client = create_mongo_client(migration_settings)
+    database = client.get_database(
+        migration_settings.name,
+        read_preference=ReadPreference.PRIMARY,
+        read_concern=ReadConcern("majority"),
+        write_concern=WriteConcern("majority"),
+    )
 
     try:
-        applied = await run_migrations(client[settings.mongodb.name])
+        applied = await run_migrations(database)
     finally:
         await client.close()
 

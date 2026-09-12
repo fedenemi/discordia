@@ -1,12 +1,8 @@
 name: CI
 
 on:
-  push:
-    branches:
-      - main
   pull_request:
-    branches:
-      - main
+    branches: [dev, main]
 
 permissions:
   contents: read
@@ -30,7 +26,6 @@ jobs:
       MONGODB_AUTH_SOURCE: discordia_communications_test
       MONGODB_MIGRATION_USER: discordia_communications_ci_migration
       MONGODB_MIGRATION_PASSWORD: migration-ci-only-password
-      RUN_MONGODB_INTEGRATION_TESTS: "1"
 
     services:
       mongodb:

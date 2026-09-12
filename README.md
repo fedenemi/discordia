@@ -12,7 +12,7 @@ client or forwarding voice signaling.
 
 - Python 3.13
 - `uv` 0.12.5 or compatible
-- MongoDB 8.0
+- MongoDB 8.0 configured as a replica set (required for transactions)
 
 ## Setup
 
@@ -25,7 +25,9 @@ The application uses the runtime MongoDB identity configured through
 `MONGODB_USER` and `MONGODB_PASSWORD`. Data migrations use the separate
 `MONGODB_MIGRATION_USER` and `MONGODB_MIGRATION_PASSWORD` identity. The example
 targets the database port published by `discordia-infra`; Compose injects the
-internal database address.
+internal database address. Set `MONGODB_REPLICA_SET` to the expected set name.
+If omitted, the driver may discover a replica set, but standalone MongoDB will
+never pass readiness. Local Compose supplies the explicit name and direct connection settings.
 
 ## Data migrations
 
@@ -37,8 +39,9 @@ uv run python -m app.db.migrations
 
 Migration modules belong in `app/db/migrations/versions`. Index creation and
 data transformations must be idempotent and versioned with the code that needs
-them. Run one migration process at a time. There are currently no business
-collections or indexes to apply.
+them. Run one migration process at a time. Version `0001_message_storage` creates
+`channel_streams`, `messages`, and `message_outbox`, with strict validators and six
+business indexes. Applied versions are immutable; schema changes need a new version.
 
 ## Run
 
@@ -51,11 +54,13 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 | Liveness | `http://127.0.0.1:8000/livez` | `http://127.0.0.1:18003/livez` |
 | Readiness | `http://127.0.0.1:8000/readyz` | `http://127.0.0.1:18003/readyz` |
 | OpenAPI | `http://127.0.0.1:8000/docs` | `http://127.0.0.1:18003/docs` |
-| Realtime transport | `ws://127.0.0.1:8000/ws` | `ws://127.0.0.1:18003/ws` |
+| Development-only handshake | `ws://127.0.0.1:8000/ws` | `ws://127.0.0.1:18003/ws` |
 
-The WebSocket route currently implements only a connection handshake. Message
-commands, authentication, authorization, reconnection recovery, pub/sub, and
-WebRTC signaling are outside the initialization scope.
+The `/ws` route is an unauthenticated local transport test: it accepts a connection
+and sends `connected`, without accessing messages or forwarding signaling. Do not
+expose this scaffold as a production endpoint. Authenticated admission must precede
+message commands, reconnection, pub/sub and WebRTC signaling implementation.
+The direct URLs above bypass Kong; application clients must use the gateway.
 
 See `docs/architecture.md` and `docs/adr/0001-peer-to-peer-webrtc.md` before
 adding real-time behavior.
@@ -68,8 +73,15 @@ uv run ruff format --check .
 uv run pytest --cov=app --cov-report=term-missing
 ```
 
-Run the MongoDB integration test after starting the isolated test database from
-`discordia-infra/compose.test.yaml`:
+Prepare the isolated replica set and run its bootstrap using the
+[Infra test setup](../discordia-infra/README.md#integration-tests). Tests load
+`../discordia-infra/.env.test` by default, or `TEST_DATABASE_ENV_FILE` when set,
+with the `COMMUNICATIONS_` variable prefix. They require a database name ending
+in `_test` at `127.0.0.1:57018` and use replica set
+`discordia_communications_test_rs`. Supply matching runtime/migration credentials.
+Tests mutate isolated data; never substitute development settings.
+
+Then run:
 
 ```bash
 RUN_MONGODB_INTEGRATION_TESTS=1 uv run pytest tests/integration

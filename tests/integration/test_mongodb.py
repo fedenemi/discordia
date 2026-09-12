@@ -1,37 +1,610 @@
+import asyncio
 import os
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
+from bson.int64 import Int64
+from pymongo import ASCENDING, ReadPreference
+from pymongo.asynchronous.database import AsyncDatabase
+from pymongo.errors import DuplicateKeyError, OperationFailure
+from pymongo.read_concern import ReadConcern
+from pymongo.write_concern import WriteConcern
 
-from app.core.config import Settings
+from app.core.config import MongoMigrationSettings, MongoSettings, Settings
 from app.db.client import create_mongo_client
+from app.db.migrations.constants import (
+    EXPECTED_SCHEMA_VERSION,
+    REQUIRED_COLLECTIONS,
+    SCHEMA_MIGRATIONS_COLLECTION,
+)
+from app.db.migrations.runner import run_migrations
+from app.db.migrations.versions.v0001_message_storage import (
+    COLLECTION_VALIDATORS,
+    INDEXES,
+)
+from app.modules.messages.documents import published_purge_after
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
+        os.getenv("RUN_MONGODB_INTEGRATION_TESTS") != "1",
+        reason="set RUN_MONGODB_INTEGRATION_TESTS=1 to use the isolated test database",
+    ),
+]
+
+TEST_REPLICA_SET = "discordia_communications_test_rs"
 
 
-@pytest.mark.integration
-async def test_real_mongodb_connection() -> None:
-    if os.getenv("RUN_MONGODB_INTEGRATION_TESTS") != "1":
-        pytest.skip("set RUN_MONGODB_INTEGRATION_TESTS=1 to use the isolated test database")
+def _test_env_file() -> Path:
+    return Path(os.getenv("TEST_DATABASE_ENV_FILE", "../discordia-infra/.env.test"))
 
-    env_file = Path(os.getenv("TEST_DATABASE_ENV_FILE", "../discordia-infra/.env.test"))
-    if env_file.is_file():
-        settings = Settings(_env_file=env_file, _env_prefix="COMMUNICATIONS_")
-    else:
-        settings = Settings(_env_file=None)
 
-    if not settings.mongodb.name.endswith("_test"):
+def _with_test_topology(settings: MongoSettings) -> MongoSettings:
+    return settings.model_copy(
+        update={
+            "replica_set": TEST_REPLICA_SET,
+            "direct_connection": True,
+            "server_selection_timeout_seconds": 2.0,
+            "connect_timeout_seconds": 2.0,
+            "socket_timeout_seconds": 2.0,
+            "wait_queue_timeout_seconds": 2.0,
+        }
+    )
+
+
+def _assert_isolated(settings: MongoSettings) -> None:
+    if not settings.name.endswith("_test"):
         pytest.fail("integration tests require a database whose name ends in _test")
+    if settings.host != "127.0.0.1" or settings.port != 57018:
+        pytest.fail("integration tests require the isolated Communications test host and port")
 
-    client = create_mongo_client(settings.mongodb)
 
+@pytest.fixture
+def runtime_settings() -> MongoSettings:
+    settings = Settings(_env_file=_test_env_file(), _env_prefix="COMMUNICATIONS_").mongodb
+    settings = _with_test_topology(settings)
+    _assert_isolated(settings)
+    return settings
+
+
+@pytest.fixture
+def migration_settings() -> MongoSettings:
+    loaded = MongoMigrationSettings(
+        _env_file=_test_env_file(),
+        _env_prefix="COMMUNICATIONS_",
+        mongodb_replica_set=TEST_REPLICA_SET,
+        mongodb_direct_connection=True,
+    ).to_mongo_settings()
+    settings = _with_test_topology(loaded)
+    _assert_isolated(settings)
+    return settings
+
+
+@pytest.fixture
+async def runtime_database(
+    runtime_settings: MongoSettings,
+) -> AsyncIterator[tuple[Any, AsyncDatabase[dict[str, Any]]]]:
+    client = create_mongo_client(runtime_settings)
+    database = client.get_database(
+        runtime_settings.name,
+        read_preference=ReadPreference.PRIMARY,
+        read_concern=ReadConcern("majority"),
+        write_concern=WriteConcern("majority"),
+    )
     try:
-        response = await client[settings.mongodb.name].command("ping")
-        connection_status = await client[settings.mongodb.name].command(
-            "connectionStatus",
-            showPrivileges=True,
-        )
+        yield client, database
     finally:
         await client.close()
 
-    assert response["ok"] == 1
-    roles = {role["role"] for role in connection_status["authInfo"]["authenticatedUserRoles"]}
-    assert roles == {"readWrite"}
+
+@pytest.fixture
+async def migration_database(
+    migration_settings: MongoSettings,
+) -> AsyncIterator[tuple[Any, AsyncDatabase[dict[str, Any]]]]:
+    client = create_mongo_client(migration_settings)
+    database = client.get_database(
+        migration_settings.name,
+        read_preference=ReadPreference.PRIMARY,
+        read_concern=ReadConcern("majority"),
+        write_concern=WriteConcern("majority"),
+    )
+    try:
+        yield client, database
+    finally:
+        await client.close()
+
+
+def _utc_now_millis() -> datetime:
+    now = datetime.now(UTC)
+    return now.replace(microsecond=now.microsecond // 1000 * 1000)
+
+
+def _stream_document(
+    *,
+    channel_id: UUID | None = None,
+    server_id: UUID | None = None,
+) -> dict[str, Any]:
+    return {
+        "_id": channel_id or uuid4(),
+        "server_id": server_id or uuid4(),
+        "last_sequence": Int64(0),
+        "last_message_at": None,
+        "created_at": _utc_now_millis(),
+        "deleted_at": None,
+        "deletion_event_id": None,
+        "history_purged_at": None,
+        "purge_event_id": None,
+    }
+
+
+def _message_document(
+    *,
+    server_id: UUID,
+    channel_id: UUID,
+    sequence: Int64 | None = None,
+    author_id: UUID | None = None,
+    client_message_id: UUID | None = None,
+    content: str = "hello",
+) -> dict[str, Any]:
+    return {
+        "_id": uuid4(),
+        "server_id": server_id,
+        "channel_id": channel_id,
+        "author_id": author_id or uuid4(),
+        "client_message_id": client_message_id or uuid4(),
+        "sequence": sequence if sequence is not None else Int64(1),
+        "content": content,
+        "created_at": _utc_now_millis(),
+    }
+
+
+def _message_outbox_document(message: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "_id": uuid4(),
+        "server_id": message["server_id"],
+        "channel_id": message["channel_id"],
+        "event_type": "communications.message_created.v1",
+        "payload": {
+            "server_id": message["server_id"],
+            "channel_id": message["channel_id"],
+            "message_id": message["_id"],
+            "author_id": message["author_id"],
+            "sequence": message["sequence"],
+            "created_at": message["created_at"],
+        },
+        "created_at": message["created_at"],
+        "status": "pending",
+        "available_at": message["created_at"],
+        "lease_id": None,
+        "attempt_count": 0,
+        "published_at": None,
+        "failed_at": None,
+        "last_error_code": None,
+        "purge_after": None,
+    }
+
+
+async def test_migration_is_repeatable_and_definitions_match(
+    migration_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    _, database = migration_database
+
+    assert await run_migrations(database) == []
+    listed = await database.command(
+        {"listCollections": 1, "filter": {"name": {"$in": sorted(REQUIRED_COLLECTIONS)}}}
+    )
+    options_by_name = {item["name"]: item["options"] for item in listed["cursor"]["firstBatch"]}
+    assert set(options_by_name) == REQUIRED_COLLECTIONS
+    for name, validator in COLLECTION_VALIDATORS.items():
+        assert options_by_name[name]["validator"] == validator
+        assert options_by_name[name]["validationLevel"] == "strict"
+        assert options_by_name[name]["validationAction"] == "error"
+
+    for collection_name, expected_indexes in INDEXES.items():
+        current = await database[collection_name].index_information()
+        assert set(current) == {"_id_", *(str(index["name"]) for index in expected_indexes)}
+        for expected in expected_indexes:
+            actual = current[str(expected["name"])]
+            assert list(actual["key"]) == list(expected["keys"])
+            assert bool(actual.get("unique", False)) == bool(expected.get("unique", False))
+            assert actual.get("partialFilterExpression") == expected.get("partialFilterExpression")
+            assert actual.get("expireAfterSeconds") == expected.get("expireAfterSeconds")
+
+    versions = await database[SCHEMA_MIGRATIONS_COLLECTION].distinct("version")
+    assert versions == [EXPECTED_SCHEMA_VERSION]
+
+
+async def test_standard_uuid_int64_and_aware_date_round_trip(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    _, database = runtime_database
+    stream = _stream_document()
+    message = _message_document(
+        server_id=stream["server_id"],
+        channel_id=stream["_id"],
+    )
+    outbox = _message_outbox_document(message)
+
+    try:
+        await database.channel_streams.insert_one(stream)
+        await database.messages.insert_one(message)
+        await database.message_outbox.insert_one(outbox)
+        stored = await database.messages.find_one({"_id": message["_id"]})
+    finally:
+        await database.message_outbox.delete_one({"_id": outbox["_id"]})
+        await database.messages.delete_one({"_id": message["_id"]})
+        await database.channel_streams.delete_one({"_id": stream["_id"]})
+
+    assert stored is not None
+    assert isinstance(stored["_id"], UUID)
+    assert isinstance(stored["sequence"], Int64)
+    assert stored["created_at"].utcoffset().total_seconds() == 0
+    assert stored["created_at"] == message["created_at"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "stream_int32_counter",
+        "stream_partial_fence",
+        "stream_purge_without_fence",
+        "stream_missing_nullable_field",
+        "message_int32_sequence",
+        "message_string_uuid",
+        "message_empty",
+        "message_unicode_whitespace",
+        "message_too_long",
+        "message_extra_field",
+        "outbox_wrong_payload",
+        "outbox_payload_extra_field",
+        "outbox_pending_with_ttl",
+        "outbox_published_without_ttl",
+        "outbox_failed_without_date",
+        "outbox_int64_attempts",
+        "outbox_error_too_long",
+    ],
+)
+async def test_strict_validators_reject_invalid_documents(
+    migration_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+    case: str,
+) -> None:
+    _, database = migration_database
+    stream = _stream_document()
+    message = _message_document(server_id=stream["server_id"], channel_id=stream["_id"])
+    outbox = _message_outbox_document(message)
+
+    if case == "stream_int32_counter":
+        stream["last_sequence"] = 0
+        collection, document = database.channel_streams, stream
+    elif case == "stream_partial_fence":
+        stream["deleted_at"] = _utc_now_millis()
+        collection, document = database.channel_streams, stream
+    elif case == "stream_purge_without_fence":
+        stream["history_purged_at"] = _utc_now_millis()
+        stream["purge_event_id"] = uuid4()
+        collection, document = database.channel_streams, stream
+    elif case == "stream_missing_nullable_field":
+        del stream["last_message_at"]
+        collection, document = database.channel_streams, stream
+    elif case == "message_int32_sequence":
+        message["sequence"] = 1
+        collection, document = database.messages, message
+    elif case == "message_string_uuid":
+        message["author_id"] = str(uuid4())
+        collection, document = database.messages, message
+    elif case == "message_empty":
+        message["content"] = ""
+        collection, document = database.messages, message
+    elif case == "message_unicode_whitespace":
+        message["content"] = "\u00a0\u2003\u3000"
+        collection, document = database.messages, message
+    elif case == "message_too_long":
+        message["content"] = "x" * 2001
+        collection, document = database.messages, message
+    elif case == "message_extra_field":
+        message["unexpected"] = True
+        collection, document = database.messages, message
+    elif case == "outbox_wrong_payload":
+        outbox["event_type"] = "communications.channel_history_deleted.v1"
+        collection, document = database.message_outbox, outbox
+    elif case == "outbox_payload_extra_field":
+        outbox["payload"]["content"] = "must not leave the message collection"
+        collection, document = database.message_outbox, outbox
+    elif case == "outbox_pending_with_ttl":
+        outbox["purge_after"] = _utc_now_millis()
+        collection, document = database.message_outbox, outbox
+    elif case == "outbox_published_without_ttl":
+        outbox["status"] = "published"
+        outbox["published_at"] = _utc_now_millis()
+        collection, document = database.message_outbox, outbox
+    elif case == "outbox_failed_without_date":
+        outbox["status"] = "failed"
+        collection, document = database.message_outbox, outbox
+    elif case == "outbox_int64_attempts":
+        outbox["attempt_count"] = Int64(0)
+        collection, document = database.message_outbox, outbox
+    else:
+        outbox["last_error_code"] = "e" * 65
+        collection, document = database.message_outbox, outbox
+
+    with pytest.raises(OperationFailure) as captured:
+        await collection.insert_one(document)
+
+    assert captured.value.code == 121
+
+
+async def test_stream_validator_accepts_active_fenced_and_purged_states(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    _, database = runtime_database
+    active = _stream_document()
+    fenced = _stream_document()
+    fenced.update(deleted_at=_utc_now_millis(), deletion_event_id=uuid4())
+    purged = _stream_document()
+    purged.update(
+        deleted_at=_utc_now_millis(),
+        deletion_event_id=uuid4(),
+        history_purged_at=_utc_now_millis(),
+        purge_event_id=uuid4(),
+    )
+    ids = [active["_id"], fenced["_id"], purged["_id"]]
+
+    try:
+        await database.channel_streams.insert_many([active, fenced, purged])
+        stored = await database.channel_streams.find({"_id": {"$in": ids}}).to_list()
+    finally:
+        await database.channel_streams.delete_many({"_id": {"$in": ids}})
+
+    assert len(stored) == 3
+
+
+async def test_outbox_accepts_published_failed_and_deletion_event_states(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    _, database = runtime_database
+    now = _utc_now_millis()
+    server_id, channel_id = uuid4(), uuid4()
+    base_message = _message_document(server_id=server_id, channel_id=channel_id)
+    published = _message_outbox_document(base_message)
+    published.update(
+        status="published",
+        published_at=now,
+        purge_after=published_purge_after(now),
+    )
+    failed = _message_outbox_document(_message_document(server_id=server_id, channel_id=channel_id))
+    failed.update(status="failed", failed_at=now, last_error_code="broker_unavailable")
+    deletion = {
+        **_message_outbox_document(base_message),
+        "_id": uuid4(),
+        "event_type": "communications.channel_history_deleted.v1",
+        "payload": {
+            "server_id": server_id,
+            "channel_id": channel_id,
+            "deletion_event_id": uuid4(),
+            "purged_at": now,
+        },
+    }
+    ids = [published["_id"], failed["_id"], deletion["_id"]]
+
+    try:
+        await database.message_outbox.insert_many([published, failed, deletion])
+        stored = await database.message_outbox.find({"_id": {"$in": ids}}).to_list()
+    finally:
+        await database.message_outbox.delete_many({"_id": {"$in": ids}})
+
+    assert {document["status"] for document in stored} == {"pending", "published", "failed"}
+    assert published["purge_after"] - published["published_at"] == timedelta(days=7)
+
+
+@pytest.mark.parametrize("unique_key", ["channel_sequence", "author_request"])
+async def test_message_unique_indexes_reject_duplicates(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+    unique_key: str,
+) -> None:
+    _, database = runtime_database
+    server_id, channel_id, author_id, request_id = uuid4(), uuid4(), uuid4(), uuid4()
+    first = _message_document(
+        server_id=server_id,
+        channel_id=channel_id,
+        author_id=author_id,
+        client_message_id=request_id,
+    )
+    second = _message_document(
+        server_id=server_id,
+        channel_id=channel_id if unique_key == "channel_sequence" else uuid4(),
+        sequence=Int64(1) if unique_key == "channel_sequence" else Int64(2),
+        author_id=uuid4() if unique_key == "channel_sequence" else author_id,
+        client_message_id=uuid4() if unique_key == "channel_sequence" else request_id,
+    )
+    ids = [first["_id"], second["_id"]]
+
+    try:
+        await database.messages.insert_one(first)
+        with pytest.raises(DuplicateKeyError) as captured:
+            await database.messages.insert_one(second)
+        assert captured.value.code == 11000
+    finally:
+        await database.messages.delete_many({"_id": {"$in": ids}})
+
+
+async def _write_local_send(
+    client: Any,
+    database: AsyncDatabase[dict[str, Any]],
+    stream: dict[str, Any],
+    *,
+    barrier: asyncio.Barrier | None = None,
+) -> tuple[UUID, UUID]:
+    message = _message_document(server_id=stream["server_id"], channel_id=stream["_id"])
+    outbox = _message_outbox_document(message)
+    async with (
+        client.start_session() as session,
+        await session.start_transaction(
+            read_concern=ReadConcern("snapshot"),
+            write_concern=WriteConcern("majority"),
+            read_preference=ReadPreference.PRIMARY,
+            max_commit_time_ms=3000,
+        ),
+    ):
+        current = await database.channel_streams.find_one({"_id": stream["_id"]}, session=session)
+        assert current is not None
+        if barrier is not None:
+            await barrier.wait()
+        next_sequence = Int64(current["last_sequence"] + 1)
+        message["sequence"] = next_sequence
+        outbox["payload"]["sequence"] = next_sequence
+        updated = await database.channel_streams.update_one(
+            {
+                "_id": stream["_id"],
+                "server_id": message["server_id"],
+                "deleted_at": None,
+                "last_sequence": current["last_sequence"],
+            },
+            {
+                "$set": {
+                    "last_sequence": next_sequence,
+                    "last_message_at": message["created_at"],
+                }
+            },
+            session=session,
+        )
+        if updated.modified_count != 1:
+            raise RuntimeError("stream changed while allocating sequence")
+        await database.messages.insert_one(message, session=session)
+        await database.message_outbox.insert_one(outbox, session=session)
+    return message["_id"], outbox["_id"]
+
+
+async def test_local_send_transaction_commits_all_three_documents(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    client, database = runtime_database
+    stream = _stream_document()
+    await database.channel_streams.insert_one(stream)
+    message_id = outbox_id = None
+
+    try:
+        message_id, outbox_id = await _write_local_send(client, database, stream)
+        stored_stream = await database.channel_streams.find_one({"_id": stream["_id"]})
+        stored_message = await database.messages.find_one({"_id": message_id})
+        stored_outbox = await database.message_outbox.find_one({"_id": outbox_id})
+    finally:
+        if outbox_id is not None:
+            await database.message_outbox.delete_one({"_id": outbox_id})
+        if message_id is not None:
+            await database.messages.delete_one({"_id": message_id})
+        await database.channel_streams.delete_one({"_id": stream["_id"]})
+
+    assert stored_stream is not None and stored_stream["last_sequence"] == 1
+    assert stored_message is not None and stored_message["server_id"] == stream["server_id"]
+    assert stored_outbox is not None and stored_outbox["payload"]["message_id"] == message_id
+
+
+async def test_local_send_transaction_rolls_back_without_sequence_gap(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    client, database = runtime_database
+    stream = _stream_document()
+    message = _message_document(server_id=stream["server_id"], channel_id=stream["_id"])
+    outbox = _message_outbox_document(message)
+    await database.channel_streams.insert_one(stream)
+
+    try:
+        with pytest.raises(RuntimeError, match="force rollback"):
+            async with client.start_session() as session:
+                async with await session.start_transaction(
+                    read_concern=ReadConcern("snapshot"),
+                    write_concern=WriteConcern("majority"),
+                    read_preference=ReadPreference.PRIMARY,
+                ):
+                    await database.channel_streams.update_one(
+                        {"_id": stream["_id"]},
+                        {
+                            "$set": {
+                                "last_sequence": Int64(1),
+                                "last_message_at": message["created_at"],
+                            }
+                        },
+                        session=session,
+                    )
+                    await database.messages.insert_one(message, session=session)
+                    await database.message_outbox.insert_one(outbox, session=session)
+                    raise RuntimeError("force rollback")
+
+        stored_stream = await database.channel_streams.find_one({"_id": stream["_id"]})
+        stored_message = await database.messages.find_one({"_id": message["_id"]})
+        stored_outbox = await database.message_outbox.find_one({"_id": outbox["_id"]})
+    finally:
+        await database.message_outbox.delete_one({"_id": outbox["_id"]})
+        await database.messages.delete_one({"_id": message["_id"]})
+        await database.channel_streams.delete_one({"_id": stream["_id"]})
+
+    assert stored_stream is not None and stored_stream["last_sequence"] == 0
+    assert stored_message is None
+    assert stored_outbox is None
+
+
+async def test_concurrent_sequence_allocations_conflict_without_partial_writes(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    client, database = runtime_database
+    stream = _stream_document()
+    barrier = asyncio.Barrier(2)
+    await database.channel_streams.insert_one(stream)
+
+    try:
+        results = await asyncio.gather(
+            _write_local_send(client, database, stream, barrier=barrier),
+            _write_local_send(client, database, stream, barrier=barrier),
+            return_exceptions=True,
+        )
+        failures = [result for result in results if isinstance(result, BaseException)]
+        successes = [result for result in results if not isinstance(result, BaseException)]
+        stored_stream = await database.channel_streams.find_one({"_id": stream["_id"]})
+        stored_messages = await database.messages.find({"channel_id": stream["_id"]}).to_list()
+        stored_outbox = await database.message_outbox.find({"channel_id": stream["_id"]}).to_list()
+    finally:
+        await database.message_outbox.delete_many({"channel_id": stream["_id"]})
+        await database.messages.delete_many({"channel_id": stream["_id"]})
+        await database.channel_streams.delete_one({"_id": stream["_id"]})
+
+    assert len(successes) == 1
+    assert len(failures) == 1
+    assert isinstance(failures[0], OperationFailure)
+    assert failures[0].code in {112, 11000}
+    assert stored_stream is not None and stored_stream["last_sequence"] == 1
+    assert len(stored_messages) == len(stored_outbox) == 1
+
+
+async def test_runtime_role_can_read_history_but_cannot_change_schema_or_history(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    _, database = runtime_database
+    migration = await database[SCHEMA_MIGRATIONS_COLLECTION].find_one(
+        {"version": EXPECTED_SCHEMA_VERSION}
+    )
+    assert migration is not None
+
+    with pytest.raises(OperationFailure) as captured:
+        await database[f"outside_scope_{uuid4().hex}"].find_one({})
+    assert captured.value.code == 13
+
+    operations = [
+        database.create_collection(f"forbidden_{uuid4().hex}"),
+        database.messages.create_index([("forbidden", ASCENDING)], name=f"forbidden_{uuid4().hex}"),
+        database.command({"collMod": "messages", "validationLevel": "off"}),
+        database[SCHEMA_MIGRATIONS_COLLECTION].insert_one(
+            {"version": "forbidden", "applied_at": _utc_now_millis()}
+        ),
+        database[SCHEMA_MIGRATIONS_COLLECTION].update_one(
+            {"version": EXPECTED_SCHEMA_VERSION}, {"$set": {"description": "forbidden"}}
+        ),
+        database[SCHEMA_MIGRATIONS_COLLECTION].delete_one({"version": EXPECTED_SCHEMA_VERSION}),
+    ]
+    for operation in operations:
+        with pytest.raises(OperationFailure) as captured:
+            await operation
+        assert captured.value.code == 13

@@ -1,71 +1,241 @@
 import asyncio
+from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
-from app.core import factory
+from app.core import factory, health
 from app.core.config import Settings
+from app.db.migrations.constants import (
+    EXPECTED_SCHEMA_VERSION,
+    REQUIRED_COLLECTIONS,
+    SCHEMA_MIGRATIONS_COLLECTION,
+)
 
 
 class StubAdmin:
-    def __init__(self, *, error: Exception | None = None, delay: float = 0) -> None:
+    def __init__(
+        self,
+        hello: dict[str, Any],
+        *,
+        error: Exception | None = None,
+        delay: float = 0,
+    ) -> None:
+        self.hello = hello
         self.error = error
         self.delay = delay
         self.calls = 0
 
-    async def command(self, command: str) -> None:
+    async def command(self, command: dict[str, int]) -> dict[str, Any]:
         self.calls += 1
-        assert command == "ping"
+        assert command == {"hello": 1}
         await asyncio.sleep(self.delay)
         if self.error is not None:
             raise self.error
+        return self.hello
 
 
-class StubMongoClient:
-    def __init__(self, admin: StubAdmin) -> None:
-        self.admin = admin
+class StubMigrationCursor:
+    def __init__(self, migrations: list[dict[str, str]]) -> None:
+        self.migrations = migrations
+        self.limit_value: int | None = None
+
+    def limit(self, value: int) -> "StubMigrationCursor":
+        self.limit_value = value
+        return self
+
+    async def to_list(self, *, length: int) -> list[dict[str, str]]:
+        assert self.limit_value == 2
+        assert length == 2
+        return self.migrations[:length]
 
 
-def test_livez_returns_ok_without_touching_mongodb(settings: Settings) -> None:
+class StubMigrationCollection:
+    def __init__(self, migrations: list[dict[str, str]]) -> None:
+        self.migrations = migrations
+        self.calls = 0
+
+    def find(
+        self,
+        filter_document: dict[str, object],
+        projection: dict[str, int],
+    ) -> StubMigrationCursor:
+        self.calls += 1
+        assert filter_document == {}
+        assert projection == {"version": 1, "_id": 0}
+        return StubMigrationCursor(self.migrations)
+
+
+class StubDatabase:
+    def __init__(
+        self,
+        collection_names: set[str],
+        migration_versions: list[str],
+    ) -> None:
+        self.collection_names = collection_names
+        self.migrations = StubMigrationCollection(
+            [{"version": version} for version in migration_versions]
+        )
+        self.commands: list[dict[str, Any]] = []
+
+    async def command(self, command: dict[str, Any]) -> dict[str, Any]:
+        self.commands.append(command)
+        assert command["listCollections"] == 1
+        assert command["nameOnly"] is True
+        assert command["authorizedCollections"] is True
+        assert set(command["filter"]["name"]["$in"]) == REQUIRED_COLLECTIONS
+        return {
+            "cursor": {"firstBatch": [{"name": name} for name in sorted(self.collection_names)]}
+        }
+
+    def __getitem__(self, name: str) -> StubMigrationCollection:
+        assert name == SCHEMA_MIGRATIONS_COLLECTION
+        return self.migrations
+
+
+class StubProbeClient:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        hello: dict[str, Any] | None = None,
+        collection_names: set[str] | None = None,
+        migration_versions: list[str] | None = None,
+        error: Exception | None = None,
+        delay: float = 0,
+    ) -> None:
+        self.admin = StubAdmin(
+            hello
+            or {
+                "isWritablePrimary": True,
+                "setName": settings.mongodb.replica_set,
+            },
+            error=error,
+            delay=delay,
+        )
+        self.database = StubDatabase(
+            collection_names if collection_names is not None else set(REQUIRED_COLLECTIONS),
+            (migration_versions if migration_versions is not None else [EXPECTED_SCHEMA_VERSION]),
+        )
+        self.closed = False
+
+    def __getitem__(self, name: str) -> StubDatabase:
+        return self.database
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def install_probe(
+    monkeypatch: pytest.MonkeyPatch,
+    probe: StubProbeClient,
+) -> list[float | None]:
+    timeout_caps: list[float | None] = []
+
+    def create_client(_settings: object, *, timeout_cap_seconds: float | None = None):
+        timeout_caps.append(timeout_cap_seconds)
+        return probe
+
+    monkeypatch.setattr(health, "create_mongo_client", create_client)
+    return timeout_caps
+
+
+def test_livez_returns_ok_without_touching_mongodb(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_client(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("liveness must not create a readiness client")
+
+    monkeypatch.setattr(health, "create_mongo_client", unexpected_client)
     application = factory.create_app(settings)
 
     with TestClient(application) as client:
-        admin = StubAdmin(error=AssertionError("must not run"))
-        application.state.mongo_client = StubMongoClient(admin)
         response = client.get("/livez")
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-    assert admin.calls == 0
 
 
-def test_readyz_returns_ok_when_mongodb_responds(settings: Settings) -> None:
+def test_readyz_checks_primary_collections_and_schema(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    probe = StubProbeClient(settings)
+    timeout_caps = install_probe(monkeypatch, probe)
     application = factory.create_app(settings)
 
     with TestClient(application) as client:
-        application.state.mongo_client = StubMongoClient(StubAdmin())
         response = client.get("/readyz")
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+    assert timeout_caps == [settings.health.readiness_timeout_seconds]
+    assert probe.closed is True
+    assert probe.database.migrations.calls == 1
 
 
-def test_readyz_returns_503_when_mongodb_fails(settings: Settings) -> None:
+@pytest.mark.parametrize(
+    ("hello", "collection_names", "migration_versions"),
+    [
+        ({"isWritablePrimary": False, "setName": "discordia_communications_test_rs"}, None, None),
+        ({"isWritablePrimary": True}, None, None),
+        ({"isWritablePrimary": True, "setName": "different-rs"}, None, None),
+        (None, {"channel_streams", "messages"}, None),
+        (None, None, []),
+        (None, None, [EXPECTED_SCHEMA_VERSION, "0002_future"]),
+    ],
+)
+def test_readyz_rejects_wrong_topology_or_schema(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    hello: dict[str, Any] | None,
+    collection_names: set[str] | None,
+    migration_versions: list[str] | None,
+) -> None:
+    probe = StubProbeClient(
+        settings,
+        hello=hello,
+        collection_names=collection_names,
+        migration_versions=migration_versions,
+    )
+    install_probe(monkeypatch, probe)
     application = factory.create_app(settings)
 
     with TestClient(application) as client:
-        application.state.mongo_client = StubMongoClient(StubAdmin(error=OSError()))
         response = client.get("/readyz")
 
     assert response.status_code == 503
     assert response.json() == {"status": "unavailable"}
+    assert probe.closed is True
 
 
-def test_readyz_times_out(settings: Settings) -> None:
+def test_readyz_returns_503_when_mongodb_fails(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    probe = StubProbeClient(settings, error=OSError("unavailable"))
+    install_probe(monkeypatch, probe)
     application = factory.create_app(settings)
 
     with TestClient(application) as client:
-        application.state.mongo_client = StubMongoClient(StubAdmin(delay=0.2))
+        response = client.get("/readyz")
+
+    assert response.status_code == 503
+    assert probe.closed is True
+
+
+def test_readyz_times_out_and_closes_probe_client(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    probe = StubProbeClient(settings, delay=0.2)
+    install_probe(monkeypatch, probe)
+    application = factory.create_app(settings)
+
+    with TestClient(application) as client:
         response = client.get("/readyz")
 
     assert response.status_code == 503
     assert response.json() == {"status": "unavailable"}
+    assert probe.closed is True

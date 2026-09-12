@@ -1,32 +1,31 @@
 """Load typed application, MongoDB, migration, and health configuration."""
 
-from urllib.parse import quote_plus
-
 from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class MongoSettings(BaseModel):
-    """Describe the runtime MongoDB connection owned by this service."""
+class MongoTopologySettings(BaseModel):
+    """Describe the MongoDB topology and bounded client resource settings."""
 
-    host: str
+    host: str = Field(min_length=1)
     port: int = Field(ge=1, le=65535)
-    name: str
-    user: str
-    password: SecretStr
+    name: str = Field(min_length=1)
     auth_source: str | None = None
+    replica_set: str | None = None
+    direct_connection: bool = False
+    tls: bool = False
+    server_selection_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    connect_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    socket_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    max_pool_size: int = Field(default=10, ge=1, le=1000)
+    wait_queue_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
 
-    @property
-    def uri(self) -> str:
-        """Build an encoded URI and default authentication to the service database."""
-        user = quote_plus(self.user)
-        password = quote_plus(self.password.get_secret_value())
-        database = quote_plus(self.name)
-        auth_source = quote_plus(self.auth_source or self.name)
-        return (
-            f"mongodb://{user}:{password}@{self.host}:{self.port}/{database}"
-            f"?authSource={auth_source}"
-        )
+
+class MongoSettings(MongoTopologySettings):
+    """Describe the runtime MongoDB identity and connection owned by the service."""
+
+    user: str = Field(min_length=1)
+    password: SecretStr
 
 
 class HealthSettings(BaseModel):
@@ -35,32 +34,53 @@ class HealthSettings(BaseModel):
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
 
 
-class MongoMigrationCredentials(BaseSettings):
-    """Load the elevated MongoDB identity reserved for migration processes."""
+class MongoMigrationSettings(BaseSettings):
+    """Load topology plus the elevated identity used only by migrations."""
 
     model_config = SettingsConfigDict(
-        env_prefix="MONGODB_MIGRATION_",
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
     )
 
-    user: str
-    password: SecretStr
+    mongodb_host: str = Field(min_length=1)
+    mongodb_port: int = Field(ge=1, le=65535)
+    mongodb_name: str = Field(min_length=1)
+    mongodb_auth_source: str | None = None
+    mongodb_replica_set: str | None = None
+    mongodb_direct_connection: bool = False
+    mongodb_tls: bool = False
+    mongodb_server_selection_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    mongodb_connect_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    mongodb_socket_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    mongodb_max_pool_size: int = Field(default=10, ge=1, le=1000)
+    mongodb_wait_queue_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    mongodb_migration_user: str = Field(min_length=1)
+    mongodb_migration_password: SecretStr
 
-    def apply_to(self, mongodb: MongoSettings) -> MongoSettings:
-        """Replace runtime credentials with database-scoped migration credentials."""
-        return mongodb.model_copy(
-            update={
-                "user": self.user,
-                "password": self.password,
-            }
+    def to_mongo_settings(self) -> MongoSettings:
+        """Return client settings without reading or requiring runtime credentials."""
+        return MongoSettings(
+            host=self.mongodb_host,
+            port=self.mongodb_port,
+            name=self.mongodb_name,
+            auth_source=self.mongodb_auth_source,
+            replica_set=self.mongodb_replica_set,
+            direct_connection=self.mongodb_direct_connection,
+            tls=self.mongodb_tls,
+            server_selection_timeout_seconds=(self.mongodb_server_selection_timeout_seconds),
+            connect_timeout_seconds=self.mongodb_connect_timeout_seconds,
+            socket_timeout_seconds=self.mongodb_socket_timeout_seconds,
+            max_pool_size=self.mongodb_max_pool_size,
+            wait_queue_timeout_seconds=self.mongodb_wait_queue_timeout_seconds,
+            user=self.mongodb_migration_user,
+            password=self.mongodb_migration_password,
         )
 
 
 class Settings(BaseSettings):
-    """Compose application settings from nested environment variables."""
+    """Compose runtime application settings from nested environment variables."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
