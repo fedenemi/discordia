@@ -25,11 +25,9 @@ class SuccessfulProfileService:
 
 def client(settings: Settings) -> TestClient:
     application = create_app(settings)
-    application.dependency_overrides[get_profile_service] = (
-        lambda: SuccessfulProfileService()
-    )
-    application.dependency_overrides[get_authenticated_user_id] = (
-        lambda: UUID("00000000-0000-4000-8000-000000000001")
+    application.dependency_overrides[get_profile_service] = lambda: SuccessfulProfileService()
+    application.dependency_overrides[get_authenticated_user_id] = lambda: UUID(
+        "00000000-0000-4000-8000-000000000001"
     )
     return TestClient(application)
 

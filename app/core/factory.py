@@ -62,9 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.engine = engine
         session_factory = create_session_factory(engine)
         application.state.session_factory = session_factory
-        application.state.profile_service = ProfileService(
-            ProfileRepository(session_factory)
-        )
+        application.state.profile_service = ProfileService(ProfileRepository(session_factory))
         application.state.login_service = LoginService(
             unit_of_work=SqlAlchemyLoginUnitOfWork(session_factory),
             password_verifier=Argon2PasswordVerifier(
