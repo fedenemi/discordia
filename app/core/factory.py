@@ -27,6 +27,9 @@ from app.modules.identity.security import (
     RsaAccessTokenIssuer,
     SecureRefreshTokenFactory,
 )
+from app.modules.profile.repository import ProfileRepository
+from app.modules.profile.router import router as profile_router
+from app.modules.profile.service import ProfileService
 
 
 def _create_access_token_issuer(settings: Settings) -> RsaAccessTokenIssuer:
@@ -59,6 +62,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.engine = engine
         session_factory = create_session_factory(engine)
         application.state.session_factory = session_factory
+        application.state.profile_service = ProfileService(
+            ProfileRepository(session_factory)
+        )
         application.state.login_service = LoginService(
             unit_of_work=SqlAlchemyLoginUnitOfWork(session_factory),
             password_verifier=Argon2PasswordVerifier(
@@ -81,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(health_router)
     application.include_router(identity_router)
+    application.include_router(profile_router)
     application.add_exception_handler(InvalidCredentialsError, invalid_credentials_handler)
     application.add_exception_handler(RequestValidationError, invalid_request_handler)
 
