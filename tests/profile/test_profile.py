@@ -10,7 +10,6 @@ from app.modules.profile.router import (
     get_authenticated_user_id,
     get_profile_service,
 )
-from app.modules.profile.service import ProfileService
 
 
 class SuccessfulProfileService:

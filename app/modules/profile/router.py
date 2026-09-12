@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, Request, status
 from app.modules.profile.schemas import ProfileResponse
 from app.modules.profile.service import ProfileService
 
-
 router = APIRouter(
     prefix="/api/v1/users",
     tags=["profiles"],

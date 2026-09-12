@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from app.modules.profile.repository import ProfileRepository, ProfileRecord
+from app.modules.profile.repository import ProfileRecord, ProfileRepository
 
 
 class ProfileNotFoundError(Exception):
