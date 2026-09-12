@@ -36,6 +36,22 @@ class TestCreateServerRequestName:
         with pytest.raises(ValidationError):
             CreateServerRequest(name="a" * 101, request_id=uuid4())
 
+    def test_null_byte_in_name_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="null bytes"):
+            CreateServerRequest(name="Server\x00Name", request_id=uuid4())
+
+    def test_zero_width_space_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="printable characters"):
+            CreateServerRequest(name="\u200b", request_id=uuid4())
+
+    def test_internal_newline_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="line breaks"):
+            CreateServerRequest(name="Server\nName", request_id=uuid4())
+
+    def test_valid_unicode_emojis_accepted(self) -> None:
+        request = CreateServerRequest(name="🚀 Gaming Lounge 🎮", request_id=uuid4())
+        assert request.name == "🚀 Gaming Lounge 🎮"
+
 
 class TestCreateServerRequestIconUrl:
     """Validate optional icon_url constraints."""
@@ -70,6 +86,14 @@ class TestCreateServerRequestIconUrl:
         url = "  https://cdn.example.com/icon.png  "
         request = CreateServerRequest(name="S", icon_url=url, request_id=uuid4())
         assert request.icon_url == url.strip()
+
+    def test_null_byte_in_icon_url_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="null bytes"):
+            CreateServerRequest(
+                name="S",
+                icon_url="https://cdn.example.com/icon\x00.png",
+                request_id=uuid4(),
+            )
 
 
 class TestCreateServerRequestId:

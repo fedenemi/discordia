@@ -21,9 +21,15 @@ class CreateServerRequest(BaseModel):
     @field_validator("name")
     @classmethod
     def name_must_be_non_blank_after_strip(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("Server name must not contain null bytes")
         stripped = value.strip()
         if not stripped:
             raise ValueError("Server name must not be blank")
+        if not all(c.isprintable() for c in stripped) or any(c in "\r\n\t" for c in stripped):
+            raise ValueError(
+                "Server name must only contain printable characters and no line breaks"
+            )
         return stripped
 
     @field_validator("icon_url")
@@ -31,6 +37,8 @@ class CreateServerRequest(BaseModel):
     def icon_url_must_look_like_a_url(cls, value: str | None) -> str | None:
         if value is None:
             return None
+        if "\x00" in value:
+            raise ValueError("Icon URL must not contain null bytes")
         stripped = value.strip()
         if not stripped:
             return None
