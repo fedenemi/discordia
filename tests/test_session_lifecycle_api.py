@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
@@ -115,6 +116,25 @@ def test_internal_validation_uses_one_generic_current_state_error(settings: Sett
     }
 
 
+@pytest.mark.parametrize("coerced_version", [True, 1.0, "1"])
+def test_internal_validation_requires_a_strict_integer_security_version(
+    settings: Settings,
+    coerced_version,
+) -> None:
+    with client(settings, RecordingLifecycleService()) as test_client:
+        response = test_client.post(
+            "/internal/v1/session-validations",
+            json={
+                "user_id": str(USER_ID),
+                "session_id": str(SESSION_ID),
+                "security_version": coerced_version,
+            },
+        )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
+
+
 def test_native_refresh_rotates_only_through_the_response_body(settings: Settings) -> None:
     session_lifecycle = RecordingLifecycleService()
     with client(settings, session_lifecycle) as test_client:
@@ -163,6 +183,33 @@ def test_browser_refresh_rejects_an_untrusted_origin_before_rotation(settings: S
     assert session_lifecycle.presented_refresh_tokens == []
 
 
+@pytest.mark.parametrize(
+    "request_body",
+    [
+        None,
+        {"refresh_token": "malformed"},
+        {"refresh_token": PRESENTED_TOKEN},
+    ],
+    ids=["missing", "malformed", "noncurrent"],
+)
+def test_refresh_uses_one_error_for_all_unusable_credentials(
+    settings: Settings,
+    request_body: dict[str, str] | None,
+) -> None:
+    with client(settings, RecordingLifecycleService(reject=True)) as test_client:
+        response = test_client.post(
+            "/api/v1/users/sessions/refresh",
+            json=request_body,
+        )
+
+    assert response.status_code == 401
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {
+        "code": "invalid_session",
+        "message": "Session is invalid or expired.",
+    }
+
+
 def test_refresh_rejects_ambiguous_or_noncurrent_credentials(settings: Settings) -> None:
     session_lifecycle = RecordingLifecycleService(reject=True)
     with client(trusted_settings(settings), session_lifecycle) as test_client:
@@ -201,3 +248,34 @@ def test_cookie_logout_is_idempotent_and_clears_browser_state(settings: Settings
     assert "Max-Age=0" in first.headers["set-cookie"]
     assert second.status_code == 204
     assert session_lifecycle.logout_refresh_tokens == [PRESENTED_TOKEN, None]
+
+
+def test_cookie_logout_rejects_an_untrusted_origin_before_revocation(
+    settings: Settings,
+) -> None:
+    session_lifecycle = RecordingLifecycleService()
+    with client(trusted_settings(settings), session_lifecycle) as test_client:
+        test_client.cookies.set("discordia_refresh", PRESENTED_TOKEN, path="/api/v1/users/sessions")
+        response = test_client.delete(
+            "/api/v1/users/sessions/current",
+            headers={"Origin": "https://attacker.example"},
+        )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "untrusted_origin"
+    assert session_lifecycle.logout_refresh_tokens == []
+
+
+def test_logout_treats_a_malformed_credential_as_an_idempotent_success(
+    settings: Settings,
+) -> None:
+    session_lifecycle = RecordingLifecycleService()
+    with client(settings, session_lifecycle) as test_client:
+        response = test_client.request(
+            "DELETE",
+            "/api/v1/users/sessions/current",
+            json={"refresh_token": "malformed"},
+        )
+
+    assert response.status_code == 204
+    assert session_lifecycle.logout_refresh_tokens == ["malformed"]

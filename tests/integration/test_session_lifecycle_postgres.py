@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.core.factory import create_app
+from app.modules.identity import repository as identity_repository
 from app.modules.identity.models import IdentityOutbox, User
 from app.modules.identity.models import Session as LoginSession
 from app.modules.identity.repository import SqlAlchemySessionLifecycleRepository
@@ -165,6 +166,7 @@ async def test_validation_enforces_every_current_account_and_session_state(
 async def test_only_one_real_lifecycle_refresh_wins_and_replay_fails(
     runtime_engine: AsyncEngine,
     rsa_private_key_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = datetime.now(UTC)
     original_credential = RandomRefreshCredentialIssuer().issue()
@@ -174,6 +176,25 @@ async def test_only_one_real_lifecycle_refresh_wins_and_replay_fails(
         now,
     )
     session_lifecycle = _build_session_lifecycle(runtime_engine, rsa_private_key_path, now)
+    original_owner_lookup = identity_repository._find_session_owner_id
+    both_refreshes_reached_owner_lookup = asyncio.Barrier(2)
+
+    async def synchronized_owner_lookup(database_session, presented_lookup_key):
+        session_owner_id = await original_owner_lookup(
+            database_session,
+            presented_lookup_key,
+        )
+        await asyncio.wait_for(
+            both_refreshes_reached_owner_lookup.wait(),
+            timeout=2,
+        )
+        return session_owner_id
+
+    monkeypatch.setattr(
+        identity_repository,
+        "_find_session_owner_id",
+        synchronized_owner_lookup,
+    )
 
     async def attempt_refresh():
         try:
@@ -183,6 +204,11 @@ async def test_only_one_real_lifecycle_refresh_wins_and_replay_fails(
 
     try:
         results = await asyncio.gather(attempt_refresh(), attempt_refresh())
+        monkeypatch.setattr(
+            identity_repository,
+            "_find_session_owner_id",
+            original_owner_lookup,
+        )
         winners = [refresh_result for refresh_result in results if refresh_result is not None]
         assert len(winners) == 1
         winner = winners[0]
@@ -310,6 +336,54 @@ async def test_logout_rolls_back_revocation_when_outbox_insert_fails(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("session_state", ["unknown", "expired", "revoked"])
+async def test_real_http_refresh_hides_invalid_session_state(
+    integration_database: IntegrationDatabase,
+    runtime_engine: AsyncEngine,
+    session_state: str,
+) -> None:
+    now = datetime.now(UTC)
+    stored_credential = RandomRefreshCredentialIssuer().issue()
+    user_id, session_id, _ = await _seed_session(
+        runtime_engine,
+        stored_credential.lookup_key,
+        now,
+    )
+    presented_refresh_token = stored_credential.client_value
+
+    try:
+        if session_state == "unknown":
+            presented_refresh_token = RandomRefreshCredentialIssuer().issue().client_value
+        else:
+            invalid_state = (
+                {"expires_at": now - timedelta(seconds=1)}
+                if session_state == "expired"
+                else {"revoked_at": now, "revocation_reason": "logout"}
+            )
+            async with runtime_engine.begin() as connection:
+                await connection.execute(
+                    update(LoginSession)
+                    .where(LoginSession.id == session_id)
+                    .values(**invalid_state)
+                )
+
+        with TestClient(create_app(integration_database.runtime)) as client:
+            response = client.post(
+                "/api/v1/users/sessions/refresh",
+                json={"refresh_token": presented_refresh_token},
+            )
+
+        assert response.status_code == 401
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == {
+            "code": "invalid_session",
+            "message": "Session is invalid or expired.",
+        }
+    finally:
+        await _clean_session(runtime_engine, user_id)
+
+
+@pytest.mark.integration
 async def test_real_http_refresh_validation_and_logout_flow(
     integration_database: IntegrationDatabase,
     runtime_engine: AsyncEngine,
@@ -370,6 +444,10 @@ async def test_real_http_refresh_validation_and_logout_flow(
         assert login.status_code == 201
         assert refreshed.status_code == 200
         assert replay.status_code == 401
+        assert replay.json() == {
+            "code": "invalid_session",
+            "message": "Session is invalid or expired.",
+        }
         assert validation_response.status_code == 200
         assert logout.status_code == 204
         assert post_logout_validation.status_code == 401
