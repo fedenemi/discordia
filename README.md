@@ -31,8 +31,9 @@ database only, migration credentials belong to one-off jobs, and API containers
 receive only runtime credentials. Do not commit `.env`. Keep the MongoDB keyfile
 and Users authentication keypair stable across ordinary restarts. The private RSA
 key is mounted only into Users; its generated public half is retained for Gateway
-verification work. Keep `RABBITMQ_NODE_HOSTNAME` stable when reusing existing data
-volumes.
+verification work. Configure `USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS` as the
+exact JSON list of browser origins allowed to refresh or revoke cookie sessions. Keep
+`RABBITMQ_NODE_HOSTNAME` stable when reusing existing data volumes.
 
 Published ports bind to `127.0.0.1` by default. Containers use Compose DNS names
 such as `users-db:5432`; host processes use the published ports below.

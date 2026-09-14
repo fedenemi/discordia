@@ -89,9 +89,10 @@ passwords, ciphertext, emails, private reasons, or credential-bearing URLs.
 | Account actions | 180 days; runtime INSERT/SELECT only, maintenance performs cleanup |
 | Published outbox | Seven days; pending work is retained, expired recovery loses sensitive material |
 
-Login, Argon2id verification, session creation, refresh-token hashing, and RS256
-access-token issuance are implemented. Current-session validation, refresh/logout,
-envelope serialization, publisher and cleanup workers, gateway rate-limit policy,
-and the avatar provider remain to implement.
+Login, Argon2id verification, session creation, current-session validation,
+single-winner refresh rotation, logout/outbox enqueue, refresh-token hashing, and
+RS256 access-token issuance are implemented. Envelope serialization, publisher and
+cleanup workers, gateway enforcement/rate-limit policy, and the avatar provider remain
+to implement.
 Staff provisioning is administrative, never public self-assignment. Blocks, federation,
 PIN/2FA, public profiles and custom/activity status remain deferred optional features.
