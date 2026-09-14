@@ -4,7 +4,7 @@ Gateway verifies the access JWT's signature and immutable claims before asking
 ``SessionLifecycleService`` whether those claims still name a current Users-owned
 session. Refresh and logout instead authenticate with the opaque refresh credential.
 The service keeps those policies independent of HTTP and SQLAlchemy while narrow
-store operations provide the required atomicity.
+repository operations provide the required atomicity.
 """
 
 from collections.abc import Callable
@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID, uuid4
 
-from app.modules.identity.authentication import RefreshTokenMaterial
+from app.modules.identity.authentication import RefreshCredential
 
 
 class InvalidSessionError(Exception):
@@ -21,7 +21,7 @@ class InvalidSessionError(Exception):
 
 
 @dataclass(frozen=True)
-class SessionReference:
+class SessionValidationClaims:
     """Carry the immutable JWT claims already verified by Gateway."""
 
     user_id: UUID
@@ -30,7 +30,7 @@ class SessionReference:
 
 
 @dataclass(frozen=True)
-class CurrentSession:
+class CurrentSessionIdentity:
     """Represent the current identity state returned by Users persistence."""
 
     user_id: UUID
@@ -54,53 +54,53 @@ class RefreshedSession:
     is_staff: bool
 
 
-class SessionStore(Protocol):
+class SessionLifecycleRepository(Protocol):
     """Expose the atomic persistence operations required by session policy."""
 
-    async def find_current(
+    async def find_current_identity(
         self,
-        reference: SessionReference,
+        claims: SessionValidationClaims,
         checked_at: datetime,
-    ) -> CurrentSession | None:
+    ) -> CurrentSessionIdentity | None:
         """Return current identity only when every mutable validity check passes."""
         ...
 
-    async def rotate(
+    async def rotate_refresh_token(
         self,
-        presented_hash: bytes,
-        replacement_hash: bytes,
+        presented_lookup_key: bytes,
+        replacement_lookup_key: bytes,
         rotated_at: datetime,
-    ) -> CurrentSession | None:
+    ) -> CurrentSessionIdentity | None:
         """Conditionally replace one active session hash and return its current identity."""
         ...
 
-    async def revoke(
+    async def revoke_session(
         self,
-        presented_hash: bytes,
+        presented_lookup_key: bytes,
         revoked_at: datetime,
-        event_id: UUID,
+        revocation_event_id: UUID,
     ) -> bool:
         """Atomically revoke once and enqueue its durable notification event."""
         ...
 
 
-class RefreshTokenDigester(Protocol):
-    """Validate opaque refresh-token encoding and derive its lookup-safe digest."""
+class RefreshTokenLookupKeyDeriver(Protocol):
+    """Validate opaque refresh-token encoding and derive its safe lookup key."""
 
-    def digest(self, token: str) -> bytes | None:
-        """Return the token's digest, or ``None`` when its encoding is invalid."""
+    def derive(self, presented_refresh_token: str) -> bytes | None:
+        """Return a lookup key, or ``None`` when the credential encoding is invalid."""
         ...
 
 
-class RefreshTokenFactory(Protocol):
+class RefreshCredentialFactory(Protocol):
     """Create replacement material without exposing randomness policy here."""
 
-    def create(self) -> RefreshTokenMaterial:
-        """Return the client credential and only the digest permitted in storage."""
+    def create(self) -> RefreshCredential:
+        """Return the client credential and its database-safe lookup key."""
         ...
 
 
-class SessionAccessTokenIssuer(Protocol):
+class SessionBoundAccessTokenIssuer(Protocol):
     """Issue access identity without letting it outlive the absolute session."""
 
     def issue(
@@ -122,63 +122,79 @@ class SessionLifecycleService:
     def __init__(
         self,
         *,
-        store: SessionStore,
-        refresh_token_digester: RefreshTokenDigester,
-        refresh_tokens: RefreshTokenFactory,
-        access_tokens: SessionAccessTokenIssuer,
+        session_repository: SessionLifecycleRepository,
+        refresh_token_lookup_key_deriver: RefreshTokenLookupKeyDeriver,
+        refresh_credential_factory: RefreshCredentialFactory,
+        access_token_issuer: SessionBoundAccessTokenIssuer,
         clock: Callable[[], datetime] | None = None,
-        uuid_factory: Callable[[], UUID] = uuid4,
+        revocation_event_id_factory: Callable[[], UUID] = uuid4,
     ) -> None:
         """Accept replaceable boundaries so security policy can be tested directly."""
-        self._store = store
-        self._refresh_token_digester = refresh_token_digester
-        self._refresh_tokens = refresh_tokens
-        self._access_tokens = access_tokens
+        self._session_repository = session_repository
+        self._refresh_token_lookup_key_deriver = refresh_token_lookup_key_deriver
+        self._refresh_credential_factory = refresh_credential_factory
+        self._access_token_issuer = access_token_issuer
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._uuid_factory = uuid_factory
+        self._revocation_event_id_factory = revocation_event_id_factory
 
-    async def validate(self, reference: SessionReference) -> CurrentSession:
+    async def validate(self, claims: SessionValidationClaims) -> CurrentSessionIdentity:
         """Return current Users identity or one generic invalid-session failure."""
-        current = await self._store.find_current(reference, self._clock())
-        if current is None:
+        current_identity = await self._session_repository.find_current_identity(
+            claims,
+            self._clock(),
+        )
+        if current_identity is None:
             raise InvalidSessionError
-        return current
+        return current_identity
 
-    async def refresh(self, token: str) -> RefreshedSession:
+    async def refresh(self, presented_refresh_token: str) -> RefreshedSession:
         """Rotate one refresh credential and mint identity only after the atomic win."""
-        presented_hash = self._refresh_token_digester.digest(token)
-        if presented_hash is None:
+        presented_lookup_key = self._refresh_token_lookup_key_deriver.derive(
+            presented_refresh_token
+        )
+        if presented_lookup_key is None:
             raise InvalidSessionError
 
-        replacement = self._refresh_tokens.create()
-        now = self._clock()
-        current = await self._store.rotate(presented_hash, replacement.digest, now)
-        if current is None:
+        replacement_credential = self._refresh_credential_factory.create()
+        rotated_at = self._clock()
+        current_identity = await self._session_repository.rotate_refresh_token(
+            presented_lookup_key,
+            replacement_credential.lookup_key,
+            rotated_at,
+        )
+        if current_identity is None:
             raise InvalidSessionError
 
-        access_token, access_expires_at = self._access_tokens.issue(
-            user_id=current.user_id,
-            session_id=current.session_id,
-            security_version=current.security_version,
-            issued_at=now,
-            expires_no_later_than=current.expires_at,
+        access_token, access_expires_at = self._access_token_issuer.issue(
+            user_id=current_identity.user_id,
+            session_id=current_identity.session_id,
+            security_version=current_identity.security_version,
+            issued_at=rotated_at,
+            expires_no_later_than=current_identity.expires_at,
         )
         return RefreshedSession(
             access_token=access_token,
             access_token_expires_at=access_expires_at,
-            refresh_token=replacement.token,
-            session_expires_at=current.expires_at,
-            user_id=current.user_id,
-            session_id=current.session_id,
-            security_version=current.security_version,
-            is_staff=current.is_staff,
+            refresh_token=replacement_credential.client_value,
+            session_expires_at=current_identity.expires_at,
+            user_id=current_identity.user_id,
+            session_id=current_identity.session_id,
+            security_version=current_identity.security_version,
+            is_staff=current_identity.is_staff,
         )
 
-    async def logout(self, token: str | None) -> None:
+    async def logout(self, presented_refresh_token: str | None) -> None:
         """Revoke a recognizable current token once while making repeats succeed."""
-        if token is None:
+        if presented_refresh_token is None:
             return
-        presented_hash = self._refresh_token_digester.digest(token)
-        if presented_hash is None:
+        presented_lookup_key = self._refresh_token_lookup_key_deriver.derive(
+            presented_refresh_token
+        )
+        if presented_lookup_key is None:
             return
-        await self._store.revoke(presented_hash, self._clock(), self._uuid_factory())
+        revoked_at = self._clock()
+        await self._session_repository.revoke_session(
+            presented_lookup_key,
+            revoked_at,
+            self._revocation_event_id_factory(),
+        )
