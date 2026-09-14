@@ -72,9 +72,9 @@ class AuthenticationSettings(BaseModel):
         pattern=r"^[A-Za-z0-9_-]{1,64}$",
     )
     refresh_cookie_secure: bool = True
-    trusted_origins: tuple[AnyHttpUrl, ...] = ()
+    refresh_cookie_allowed_origins: tuple[AnyHttpUrl, ...] = ()
 
-    @field_validator("trusted_origins")
+    @field_validator("refresh_cookie_allowed_origins")
     @classmethod
     def require_origin_only_urls(
         cls,
@@ -89,13 +89,15 @@ class AuthenticationSettings(BaseModel):
                 or origin.username is not None
                 or origin.password is not None
             ):
-                raise ValueError("trusted origins must contain only scheme, host, and port")
+                raise ValueError("allowed origins must contain only scheme, host, and port")
         return origins
 
     @property
-    def trusted_origin_values(self) -> frozenset[str]:
+    def refresh_cookie_allowed_origin_values(self) -> frozenset[str]:
         """Normalize Pydantic's root slash for exact Origin-header comparison."""
-        return frozenset(str(origin).removesuffix("/") for origin in self.trusted_origins)
+        return frozenset(
+            str(origin).removesuffix("/") for origin in self.refresh_cookie_allowed_origins
+        )
 
 
 class DatabaseMigrationSettings(BaseSettings):
