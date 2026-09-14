@@ -1,6 +1,7 @@
 package org.discordia.notifications
 
 import kotlin.system.exitProcess
+import org.discordia.notifications.config.ChannelReadProperties
 import org.discordia.notifications.config.DatabaseProperties
 import org.discordia.notifications.config.HealthReadinessProperties
 import org.discordia.notifications.config.RabbitProbeProperties
@@ -15,6 +16,7 @@ import org.springframework.core.env.Profiles
 @SpringBootApplication
 @EnableConfigurationProperties(
     DatabaseProperties::class,
+    ChannelReadProperties::class,
     RabbitProbeProperties::class,
     SmtpProbeProperties::class,
     HealthReadinessProperties::class,
