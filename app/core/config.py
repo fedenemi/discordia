@@ -10,7 +10,7 @@ instead of reading environment variables themselves.
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import BaseModel, Field, SecretStr, StringConstraints
+from pydantic import AnyHttpUrl, BaseModel, Field, SecretStr, StringConstraints, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -72,6 +72,30 @@ class AuthenticationSettings(BaseModel):
         pattern=r"^[A-Za-z0-9_-]{1,64}$",
     )
     refresh_cookie_secure: bool = True
+    trusted_origins: tuple[AnyHttpUrl, ...] = ()
+
+    @field_validator("trusted_origins")
+    @classmethod
+    def require_origin_only_urls(
+        cls,
+        origins: tuple[AnyHttpUrl, ...],
+    ) -> tuple[AnyHttpUrl, ...]:
+        """Reject paths or credentials so comparisons represent exact web origins."""
+        for origin in origins:
+            if (
+                origin.path not in (None, "", "/")
+                or origin.query is not None
+                or origin.fragment is not None
+                or origin.username is not None
+                or origin.password is not None
+            ):
+                raise ValueError("trusted origins must contain only scheme, host, and port")
+        return origins
+
+    @property
+    def trusted_origin_values(self) -> frozenset[str]:
+        """Normalize Pydantic's root slash for exact Origin-header comparison."""
+        return frozenset(str(origin).removesuffix("/") for origin in self.trusted_origins)
 
 
 class DatabaseMigrationSettings(BaseSettings):
