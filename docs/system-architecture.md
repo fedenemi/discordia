@@ -27,7 +27,7 @@ flowchart TB
     users["Users<br/>Session issuance/lifecycle implemented;<br/>other identity flows pending"]
     servers["Servers<br/>Communities and access"]
     communications["Communications<br/>Messages and signaling"]
-    notifications["Notifications<br/>Channel activity consumer implemented; other flows pending"]
+    notifications["Notifications<br/>Channel activity, membership projections, and trusted-header read progress implemented;<br/>provisional provider integration pending"]
     usersDb[("Users PostgreSQL<br/>6 tables")]
     serversDb[("Servers PostgreSQL<br/>12 tables")]
     communicationsDb[("Communications MongoDB<br/>3 collections")]
@@ -48,7 +48,8 @@ flowchart TB
   communications -. "Message activity / purge acknowledgement" .-> broker
   notifications -. "Purge acknowledgement" .-> broker
   broker -->|Message-created channel activity| notifications
-  broker -. "Recovery / membership / deletion event consumption pending" .-> notifications
+  broker -->|Membership access projection| notifications
+  broker -. "Recovery / deletion event consumption pending" .-> notifications
   broker -. "Security / access / deletion" .-> communications
   broker -. "Purge acknowledgements" .-> servers
 
@@ -61,6 +62,8 @@ flowchart TB
     traversal["STUN / TURN if required<br/>Provider TBD"]
   end
   notifications -. "Recovery email delivery" .-> smtp
+  servers -. "Provisional channel-access fixture contract; DIS-150 pending" .-> notifications
+  communications -. "Provisional exact-sequence fixture contract; DIS-137 pending" .-> notifications
   users -. "Avatar integration" .-> objects
   servers -. "Icon integration" .-> objects
   services -. "Logs / metrics / traces" .-> observability
@@ -103,8 +106,9 @@ plus the
 - Servers is the source of truth for community membership, roles, channels, and
   permissions. Communications enforces an approved decision before admitting a
   connection.
-- Notifications reacts to business events; it does not become the source of
-  truth for the business operation that produced an event.
+- Notifications reacts to business events and consumes Gateway-trusted identity;
+  it does not become the source of truth for the business operation that produced
+  an event.
 - The gateway owns routing and edge policy, not domain authorization or response
   aggregation.
 
@@ -116,7 +120,11 @@ plus the
   duplicates, retries, and out-of-order delivery.
 - Notifications consumes the Communications-owned
   `communications.message_created.v1` event with a monotonic channel-activity
-  high-water mark; the remaining Notifications event flows are still deferred.
+  high-water mark and the Servers-owned `servers.membership_changed.v1` event
+  for access-versioned read scopes. Per-channel read progress consumes the
+  Gateway-trusted user identity, then uses provisional request-time Servers and
+  Communications provider shapes; their real provider implementations remain
+  pending.
 - Communications owns the authenticated WebSocket connection used for messaging
   and WebRTC signaling.
 - Audio, video, and screen media travel directly between clients through
