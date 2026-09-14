@@ -43,11 +43,11 @@ class NewSession:
 
 
 @dataclass(frozen=True)
-class RefreshTokenMaterial:
-    """Pair the one-time plaintext credential with the digest safe to persist."""
+class RefreshCredential:
+    """Pair the client-visible bearer value with its database-safe lookup key."""
 
-    token: str
-    digest: bytes
+    client_value: str
+    lookup_key: bytes
 
 
 @dataclass(frozen=True)
@@ -103,11 +103,11 @@ class PasswordVerifier(Protocol):
         ...
 
 
-class RefreshTokenFactory(Protocol):
-    """Keep refresh-token entropy and storage transformation outside login policy."""
+class RefreshCredentialIssuer(Protocol):
+    """Issue a client bearer credential and its database-safe lookup key."""
 
-    def create(self) -> RefreshTokenMaterial:
-        """Return client material alongside only the value permitted in persistence."""
+    def issue(self) -> RefreshCredential:
+        """Return the client value alongside only the lookup key permitted in storage."""
         ...
 
 
@@ -121,8 +121,9 @@ class AccessTokenIssuer(Protocol):
         session_id: UUID,
         security_version: int,
         issued_at: datetime,
+        expires_no_later_than: datetime | None = None,
     ) -> tuple[str, datetime]:
-        """Bind immutable user/session security identity to an explicit expiry."""
+        """Bind immutable identity to an expiry optionally capped by its session."""
         ...
 
 
@@ -134,20 +135,18 @@ class LoginService:
         *,
         unit_of_work: LoginUnitOfWork,
         password_verifier: PasswordVerifier,
-        refresh_tokens: RefreshTokenFactory,
-        access_tokens: AccessTokenIssuer,
+        refresh_credential_issuer: RefreshCredentialIssuer,
+        access_token_issuer: AccessTokenIssuer,
         session_ttl_seconds: int,
         clock: Callable[[], datetime] | None = None,
-        uuid_factory: Callable[[], UUID] = uuid4,
     ) -> None:
         """Accept narrow ports so login policy remains independent and directly testable."""
         self._unit_of_work = unit_of_work
         self._password_verifier = password_verifier
-        self._refresh_tokens = refresh_tokens
-        self._access_tokens = access_tokens
+        self._refresh_credential_issuer = refresh_credential_issuer
+        self._access_token_issuer = access_token_issuer
         self._session_ttl = timedelta(seconds=session_ttl_seconds)
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._uuid_factory = uuid_factory
 
     async def establish(
         self,
@@ -156,46 +155,49 @@ class LoginService:
         """Return credentials only after the unchanged account and session commit together."""
 
         candidate = await self._authenticate(command)
-        now = self._clock()
-        session_id = self._uuid_factory()
-        refresh = self._refresh_tokens.create()
-        session_expires_at = now + self._session_ttl
+        session_started_at = self._clock()
+        session_id = uuid4()
+        refresh_credential = self._refresh_credential_issuer.issue()
+        session_expires_at = session_started_at + self._session_ttl
 
         new_session = NewSession(
             session_id=session_id,
             user_id=candidate.user_id,
-            refresh_token_hash=refresh.digest,
-            created_at=now,
+            refresh_token_hash=refresh_credential.lookup_key,
+            created_at=session_started_at,
             expires_at=session_expires_at,
         )
 
         async with self._unit_of_work.transaction() as transaction:
-            account = await self._lock_unchanged_candidate(transaction, candidate)
+            confirmed_account = await self._lock_unchanged_candidate(transaction, candidate)
             transaction.add_session(new_session)
-            access_token, access_expires_at = self._access_tokens.issue(
-                user_id=account.user_id,
+            access_token, access_expires_at = self._access_token_issuer.issue(
+                user_id=confirmed_account.user_id,
                 session_id=session_id,
-                security_version=account.security_version,
-                issued_at=now,
+                security_version=confirmed_account.security_version,
+                issued_at=session_started_at,
             )
 
         return EstablishedSession(
             access_token=access_token,
             access_token_expires_at=access_expires_at,
-            refresh_token=refresh.token,
+            refresh_token=refresh_credential.client_value,
             session_id=session_id,
             session_expires_at=session_expires_at,
-            user_id=account.user_id,
-            is_staff=account.is_staff,
+            user_id=confirmed_account.user_id,
+            is_staff=confirmed_account.is_staff,
         )
 
     async def _authenticate(self, command: LoginCommand) -> AuthenticationCandidate:
         """Release the snapshot resource before one indistinguishable password check."""
 
-        email = command.email.strip().lower()
-        candidate = await self._unit_of_work.find_authentication_candidate(email)
-        encoded_hash = candidate.password_hash if candidate is not None else None
-        password_matches = await self._password_verifier.verify(command.password, encoded_hash)
+        normalized_email = command.email.strip().lower()
+        candidate = await self._unit_of_work.find_authentication_candidate(normalized_email)
+        password_verification_hash = candidate.password_hash if candidate is not None else None
+        password_matches = await self._password_verifier.verify(
+            command.password,
+            password_verification_hash,
+        )
         if candidate is None or not password_matches:
             raise InvalidCredentialsError
         return candidate
@@ -207,12 +209,12 @@ class LoginService:
     ) -> AuthenticationCandidate:
         """Reject a suspension, password change, or version change that raced with hashing."""
 
-        locked = await transaction.lock_authentication_candidate(candidate.user_id)
+        current_candidate = await transaction.lock_authentication_candidate(candidate.user_id)
         if (
-            locked is None
-            or locked.status != "active"
-            or locked.password_hash != candidate.password_hash
-            or locked.security_version != candidate.security_version
+            current_candidate is None
+            or current_candidate.status != "active"
+            or current_candidate.password_hash != candidate.password_hash
+            or current_candidate.security_version != candidate.security_version
         ):
             raise InvalidCredentialsError
-        return locked
+        return current_candidate

@@ -10,27 +10,29 @@ from app.modules.identity.authentication import (
     InvalidCredentialsError,
     LoginCommand,
     LoginService,
-    RefreshTokenMaterial,
+    RefreshCredential,
 )
 
 
 class FakeLoginUnitOfWork:
     def __init__(
         self,
-        candidate: AuthenticationCandidate | None,
-        locked: AuthenticationCandidate | None = None,
+        initial_candidate: AuthenticationCandidate | None,
+        current_candidate: AuthenticationCandidate | None = None,
     ) -> None:
-        self.candidate = candidate
-        self.locked = locked if locked is not None else candidate
-        self.emails: list[str] = []
-        self.sessions = []
+        self.initial_candidate = initial_candidate
+        self.current_candidate = (
+            current_candidate if current_candidate is not None else initial_candidate
+        )
+        self.requested_emails: list[str] = []
+        self.pending_sessions = []
         self.commits = 0
         self.rollbacks = 0
         self.transaction_open = False
 
     async def find_authentication_candidate(self, email: str):
-        self.emails.append(email)
-        return self.candidate
+        self.requested_emails.append(email)
+        return self.initial_candidate
 
     @asynccontextmanager
     async def transaction(self):
@@ -46,10 +48,10 @@ class FakeLoginUnitOfWork:
             self.transaction_open = False
 
     async def lock_authentication_candidate(self, _user_id: UUID):
-        return self.locked
+        return self.current_candidate
 
     def add_session(self, new_session) -> None:
-        self.sessions.append(new_session)
+        self.pending_sessions.append(new_session)
 
 
 class RecordingVerifier:
@@ -65,12 +67,12 @@ class RecordingVerifier:
         return self.result
 
 
-class FixedRefreshTokens:
-    def create(self) -> RefreshTokenMaterial:
-        return RefreshTokenMaterial(token="refresh-token", digest=b"h" * 32)
+class FixedRefreshCredentialIssuer:
+    def issue(self) -> RefreshCredential:
+        return RefreshCredential(client_value="refresh-token", lookup_key=b"h" * 32)
 
 
-class FixedAccessTokens:
+class FixedAccessTokenIssuer:
     def __init__(self, expires_at: datetime) -> None:
         self.expires_at = expires_at
 
@@ -78,7 +80,7 @@ class FixedAccessTokens:
         return "access-token", self.expires_at
 
 
-def candidate(**changes) -> AuthenticationCandidate:
+def authentication_candidate(**changes) -> AuthenticationCandidate:
     values = {
         "user_id": uuid4(),
         "password_hash": "encoded-password",
@@ -90,33 +92,32 @@ def candidate(**changes) -> AuthenticationCandidate:
     return AuthenticationCandidate(**values)
 
 
-def service(unit_of_work, verifier, now: datetime) -> LoginService:
+def build_login_service(unit_of_work, verifier, authentication_time: datetime) -> LoginService:
     return LoginService(
         unit_of_work=unit_of_work,
         password_verifier=verifier,
-        refresh_tokens=FixedRefreshTokens(),
-        access_tokens=FixedAccessTokens(now + timedelta(minutes=15)),
+        refresh_credential_issuer=FixedRefreshCredentialIssuer(),
+        access_token_issuer=FixedAccessTokenIssuer(authentication_time + timedelta(minutes=15)),
         session_ttl_seconds=604800,
-        clock=lambda: now,
-        uuid_factory=lambda: UUID("00000000-0000-4000-8000-000000000098"),
+        clock=lambda: authentication_time,
     )
 
 
 async def test_valid_credentials_commit_one_session_from_normalized_email() -> None:
     now = datetime(2026, 9, 10, tzinfo=UTC)
-    account = candidate(is_staff=True)
+    account = authentication_candidate(is_staff=True)
     unit_of_work = FakeLoginUnitOfWork(account)
     verifier = RecordingVerifier(True, lambda: assert_transaction_closed(unit_of_work))
 
-    established = await service(unit_of_work, verifier, now).establish(
+    established = await build_login_service(unit_of_work, verifier, now).establish(
         LoginCommand(email="  USER@Example.TEST ", password="correct-password"),
     )
 
-    assert unit_of_work.emails == ["user@example.test"]
+    assert unit_of_work.requested_emails == ["user@example.test"]
     assert verifier.hashes == [account.password_hash]
-    assert len(unit_of_work.sessions) == 1
-    assert unit_of_work.sessions[0].refresh_token_hash == b"h" * 32
-    assert unit_of_work.sessions[0].expires_at == now + timedelta(days=7)
+    assert len(unit_of_work.pending_sessions) == 1
+    assert unit_of_work.pending_sessions[0].refresh_token_hash == b"h" * 32
+    assert unit_of_work.pending_sessions[0].expires_at == now + timedelta(days=7)
     assert established.user_id == account.user_id
     assert established.is_staff is True
     assert established.refresh_token == "refresh-token"
@@ -128,8 +129,8 @@ async def test_valid_credentials_commit_one_session_from_normalized_email() -> N
     ("account", "password_matches", "expected_hash", "expected_rollbacks"),
     [
         (None, False, None, 0),
-        (candidate(), False, "encoded-password", 0),
-        (candidate(status="suspended"), True, "encoded-password", 1),
+        (authentication_candidate(), False, "encoded-password", 0),
+        (authentication_candidate(status="suspended"), True, "encoded-password", 1),
     ],
 )
 async def test_all_credential_and_account_failures_share_one_exception(
@@ -143,32 +144,32 @@ async def test_all_credential_and_account_failures_share_one_exception(
     verifier = RecordingVerifier(password_matches)
 
     with pytest.raises(InvalidCredentialsError):
-        await service(unit_of_work, verifier, now).establish(
+        await build_login_service(unit_of_work, verifier, now).establish(
             LoginCommand(email="user@example.test", password="candidate-password"),
         )
 
     assert verifier.hashes == [expected_hash]
-    assert unit_of_work.sessions == []
+    assert unit_of_work.pending_sessions == []
     assert unit_of_work.commits == 0
     assert unit_of_work.rollbacks == expected_rollbacks
 
 
 async def test_changed_security_snapshot_rejects_session_creation() -> None:
     now = datetime(2026, 9, 10, tzinfo=UTC)
-    original = candidate()
-    changed = candidate(
+    original = authentication_candidate()
+    changed = authentication_candidate(
         user_id=original.user_id,
         password_hash=original.password_hash,
         security_version=2,
     )
-    unit_of_work = FakeLoginUnitOfWork(original, locked=changed)
+    unit_of_work = FakeLoginUnitOfWork(original, current_candidate=changed)
 
     with pytest.raises(InvalidCredentialsError):
-        await service(unit_of_work, RecordingVerifier(True), now).establish(
+        await build_login_service(unit_of_work, RecordingVerifier(True), now).establish(
             LoginCommand(email="user@example.test", password="correct-password"),
         )
 
-    assert unit_of_work.sessions == []
+    assert unit_of_work.pending_sessions == []
     assert unit_of_work.rollbacks == 1
 
 
