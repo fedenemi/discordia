@@ -24,7 +24,11 @@ from app.modules.messages.exceptions import (
     MessageValidationError,
     SequenceAllocationError,
 )
-from app.modules.messages.schemas import MessageResult, SendMessageCommand
+from app.modules.messages.schemas import (
+    ChannelHistoryResponse,
+    MessageResult,
+    SendMessageCommand,
+)
 
 MAX_TRANSACTION_ATTEMPTS = 5
 RETRY_BACKOFF_SECONDS = 0.05
@@ -90,7 +94,54 @@ class MessageService:
             f"Failed to allocate sequence for channel {command.channel_id}"
         )
 
+    async def get_channel_history(
+        self,
+        channel_id: UUID,
+        *,
+        before: int | None = None,
+        limit: int = 50,
+    ) -> ChannelHistoryResponse:
+        """Retrieve chronological channel messages with cursor pagination.
+
+        Uses primary reads with majority read concern. If before is provided,
+        retrieves messages strictly before that sequence cursor. The returned
+        items are sorted chronologically (ascending by sequence).
+        """
+        if limit < 1 or limit > 100:
+            raise MessageValidationError("limit must be between 1 and 100")
+        if before is not None and before < 1:
+            raise MessageValidationError("before cursor must be greater than or equal to 1")
+
+        stream = await self._database.channel_streams.find_one({"_id": channel_id})
+        if stream is not None and stream.get("deleted_at") is not None:
+            raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
+
+        query: dict[str, Any] = {"channel_id": channel_id}
+        if before is not None:
+            query["sequence"] = {"$lt": Int64(before)}
+
+        collection = self._database.messages.with_options(
+            read_preference=ReadPreference.PRIMARY,
+            read_concern=ReadConcern("majority"),
+        )
+        cursor = collection.find(query).sort("sequence", -1).limit(limit + 1)
+        docs = await cursor.to_list(length=limit + 1)
+
+        has_more = len(docs) > limit
+        if has_more:
+            docs = docs[:limit]
+
+        docs.reverse()
+        next_cursor = docs[0]["sequence"] if has_more and docs else None
+
+        return ChannelHistoryResponse(
+            items=[MessageResult.model_validate(doc) for doc in docs],
+            has_more=has_more,
+            next_cursor=next_cursor,
+        )
+
     async def _execute_send_transaction(self, command: SendMessageCommand) -> MessageResult:
+
         now = datetime.now(UTC)
         message_id = uuid4()
 

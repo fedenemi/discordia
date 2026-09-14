@@ -11,6 +11,7 @@ from pymongo.write_concern import WriteConcern
 from app.core.config import Settings
 from app.core.health import router as health_router
 from app.db.client import create_mongo_client
+from app.modules.messages.router import router as messages_router
 from app.modules.realtime.router import router as realtime_router
 
 
@@ -47,6 +48,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     application.include_router(health_router)
+    application.include_router(messages_router)
     application.include_router(realtime_router)
 
     return application

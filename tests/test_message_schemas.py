@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.modules.messages import (
+    ChannelHistoryResponse,
     ChannelStreamFencedError,
     MessageError,
     MessageResult,
@@ -231,3 +232,34 @@ def test_domain_exceptions_hierarchy() -> None:
     assert issubclass(MessageValidationError, MessageError)
     assert issubclass(ChannelStreamFencedError, MessageError)
     assert issubclass(SequenceAllocationError, MessageError)
+
+
+def test_channel_history_response_empty() -> None:
+    response = ChannelHistoryResponse(items=[], has_more=False, next_cursor=None)
+    assert response.items == []
+    assert response.has_more is False
+    assert response.next_cursor is None
+
+
+def test_channel_history_response_with_items_and_next_cursor() -> None:
+    msg = MessageResult(
+        id=uuid4(),
+        server_id=uuid4(),
+        channel_id=uuid4(),
+        author_id=uuid4(),
+        client_message_id=uuid4(),
+        sequence=15,
+        content="History message",
+        created_at=datetime.now(UTC),
+    )
+    response = ChannelHistoryResponse(items=[msg], has_more=True, next_cursor=15)
+    assert len(response.items) == 1
+    assert response.items[0].sequence == 15
+    assert response.has_more is True
+    assert response.next_cursor == 15
+
+
+def test_channel_history_response_is_frozen() -> None:
+    response = ChannelHistoryResponse(items=[], has_more=False, next_cursor=None)
+    with pytest.raises(ValidationError):
+        response.has_more = True  # type: ignore[misc]
