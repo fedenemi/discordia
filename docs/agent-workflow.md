@@ -5,6 +5,9 @@ Repository documentation may add local constraints but cannot weaken it.
 
 ## Baseline
 
+- Treat Discordia as a university learning project. Optimize for code whose control
+  flow, data ownership, and security decisions a student can inspect directly. Do
+  not introduce production-scale architecture unless the issue requires it.
 - Write source code, identifiers, comments, docstrings, configuration comments,
   commit messages, and repository documentation in English. Don't skip useful docstrings.
 - Treat the user's current request and the approved Linear issue as the scope.
@@ -96,6 +99,13 @@ acceptance criterion, constraint, or out-of-scope decision.
 
 - Name the expected files, existing components to reuse, acceptance criteria,
   focused checks, runtime cases, and notable risks.
+- Perform a proportionality check before proposing a new module, protocol, helper,
+  injected dependency, or failure path. Name the current requirement it serves and
+  why a direct implementation is insufficient. If the only justification is a
+  hypothetical future implementation or easier test setup, leave it out.
+- Separate correctness cases from speculative hardening. Preserve realistic security,
+  authorization, concurrency, retry, rollback, and data-integrity behavior, but do not
+  build infrastructure for failures outside the approved contract.
 - Call out dependency, migration, configuration, public contract, deployment,
   and cross-service impact explicitly.
 - A migration-sensitive change alters migrations, indexes, data transformations,
@@ -111,6 +121,12 @@ acceptance criterion, constraint, or out-of-scope decision.
 - Make the smallest complete change that satisfies the approved outcome.
 - Follow [Engineering standards](engineering-standards.md) and reuse maintained
   boundaries before creating abstractions or helpers.
+- Keep business-significant behavior visible. Do not hide a short direct workflow
+  behind pass-through layers, interfaces without a current boundary need, or files
+  created only to make the design look extensible.
+- Do not add production dependency injection solely to make a test deterministic.
+  Inject nondeterminism only when controlling it demonstrates a business rule; otherwise
+  assert observable properties or control it at an existing adapter boundary.
 - Stop before edit-scope expansion, an undeclared dependency or migration, an
   undeclared public contract change, or an uncertain destructive or external
   operation.

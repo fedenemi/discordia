@@ -6,15 +6,27 @@ violations without forcing unrelated cleanup into a feature pull request.
 
 ## Design
 
+- Discordia is an educational project. Prefer direct, readable code that exposes why
+  a rule exists over architecture intended for hypothetical scale, teams, providers,
+  or implementations.
 - Keep each module and class focused on one cohesive responsibility. Split code
   when it has independent reasons to change, not merely because it is long.
 - Choose the simplest design that satisfies current acceptance criteria. Do not
   build extension points, generic frameworks, or speculative use cases.
 - Reuse an abstraction when code represents the same business rule or contract.
   Do not couple coincidentally similar behavior only to remove duplication.
-- Keep interfaces small and defined by consumer needs. Introduce ports at
-  external, replaceable, or test-relevant boundaries; an interface for every
-  internal class adds no value.
+- Keep interfaces small and defined by consumer needs. Introduce a port for an
+  external boundary, a second current implementation, or business-significant
+  nondeterminism that tests must control. Test convenience alone does not justify
+  production indirection, and an interface for every internal class adds no value.
+- Keep one contract for one capability. Do not duplicate structurally equivalent
+  protocols across use cases; share the existing contract when the semantics match.
+- Do not inject factories for ordinary UUIDs, containers, or data objects solely to
+  obtain predictable test values. Prefer asserting relevant properties or controlling
+  the existing persistence or external adapter. Inject a clock, random source, or ID
+  issuer only when its behavior is itself part of the rule under test.
+- Keep closely related code in one discoverable module until it has genuinely
+  independent responsibilities. Do not split files in anticipation of future growth.
 - Transport delegates to application services. Business rules do not live in
   routers, controllers, persistence adapters, or external-client adapters.
 - Application and domain code depend on contracts, not concrete databases,
@@ -24,6 +36,9 @@ violations without forcing unrelated cleanup into a feature pull request.
   lines. Production functions and methods stay at or below 50 physical lines.
 - Do not satisfy these limits with empty wrappers, arbitrary file splitting, or
   abstractions without a concrete owner and use case.
+- Structural simplicity must not remove required input validation, authorization,
+  secret handling, transaction atomicity, retry semantics, or concurrency protection.
+  Simplify the architecture around those guarantees, not the guarantees themselves.
 
 Generated files, dependency lockfiles, and vendored code are excluded from the
 file limit. Generated files, migrations, and tests are excluded from the

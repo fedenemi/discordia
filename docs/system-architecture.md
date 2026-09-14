@@ -24,7 +24,7 @@ flowchart TB
   backoffice -. "HTTP integration" .-> gateway
 
   subgraph services["Business services · persistence and health implemented"]
-    users["Users<br/>Login/session issuance implemented;<br/>other identity flows pending"]
+    users["Users<br/>Session issuance/lifecycle implemented;<br/>other identity flows pending"]
     servers["Servers<br/>Communities and access"]
     communications["Communications<br/>Messages and signaling"]
     notifications["Notifications<br/>Channel activity, membership projections, and trusted-header read progress implemented;<br/>provisional provider integration pending"]
@@ -86,10 +86,11 @@ business integrations. A provisioned dependency does not mean its business flow
 exists. Database counts exclude migration history. Peer media is a client activity,
 not a server; object-storage links indicate ownership, not a selected upload protocol.
 
-The current-session validation contract is agreed but its DIS-99/DIS-146 call path
-is not implemented, so it remains omitted. See the Users
+The Users current-session validation endpoint is implemented, but Gateway consumption
+remains DIS-99, so the runtime call path remains omitted. See the Users
 [authentication decision record](../../discordia-users/docs/adr/0001-authentication-and-session-identity.md)
-and the
+and [session-lifecycle decision record](../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md),
+plus the
 [global data model](persistence/data-model.md) for tables, collections and references.
 
 ## Boundaries
@@ -145,7 +146,7 @@ An approved operational Datadog dashboard may be linked or embedded as an
 external read-only surface; Datadog credentials never belong in a client build.
 
 Production deployment, object storage, realtime pub/sub, and any required STUN/TURN
-provider remain explicit deferred decisions. The authentication token contract is
-approved in the Users
-[authentication decision record](../../discordia-users/docs/adr/0001-authentication-and-session-identity.md);
-gateway enforcement and current-session validation remain pending implementation.
+provider remain explicit deferred decisions. The Users
+[authentication](../../discordia-users/docs/adr/0001-authentication-and-session-identity.md)
+and [session-lifecycle](../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md)
+contracts are implemented on the owning service; gateway enforcement remains pending.

@@ -26,6 +26,7 @@ test "$(value '.services.users.environment.AUTH_CLOCK_SKEW_SECONDS')" = '30'
 test "$(value '.services.users.environment.AUTH_PASSWORD_VERIFY_CONCURRENCY')" = '2'
 test "$(value '.services.users.environment.AUTH_REFRESH_COOKIE_NAME')" = 'discordia_refresh'
 test "$(value '.services.users.environment.AUTH_REFRESH_COOKIE_SECURE')" = 'false'
+test "$(value '.services.users.environment.AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS')" = '["http://127.0.0.1:18008"]'
 test "$(value '.services.users.secrets[0].source')" = 'users_auth_private_key'
 
 test "$(value '.services.gateway.healthcheck.test | join(" ")')" = 'CMD kong health'
