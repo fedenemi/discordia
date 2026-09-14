@@ -56,6 +56,17 @@ discordia:
       connection-timeout: ${SMTP_CONNECTION_TIMEOUT_MS:2000}ms
       read-timeout: ${SMTP_READ_TIMEOUT_MS:2000}ms
       write-timeout: ${SMTP_WRITE_TIMEOUT_MS:2000}ms
+  channel-read:
+    enabled: ${CHANNEL_READ_ENABLED:false}
+    servers-base-url: ${SERVERS_BASE_URL:http://servers:8000}
+    communications-base-url: ${COMMUNICATIONS_BASE_URL:http://communications:8000}
+    servers-access-path: ${SERVERS_CHANNEL_ACCESS_PATH:/internal/v1/channel-access-decisions}
+    communications-sequence-path: ${COMMUNICATIONS_COMMITTED_SEQUENCE_PATH:/internal/v1/channel-sequence-validations}
+    connect-timeout: ${CHANNEL_READ_CONNECT_TIMEOUT_SECONDS:2}s
+    response-timeout: ${CHANNEL_READ_RESPONSE_TIMEOUT_SECONDS:2}s
+    max-response-bytes: ${CHANNEL_READ_MAX_RESPONSE_BYTES:16384}
+    service-auth-header: ${CHANNEL_READ_SERVICE_AUTH_HEADER:X-Service-Authorization}
+    service-credential: ${CHANNEL_READ_SERVICE_CREDENTIAL:}
 
 ---
 spring:

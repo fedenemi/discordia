@@ -1,0 +1,86 @@
+package org.discordia.notifications.config
+
+import jakarta.validation.constraints.AssertTrue
+import jakarta.validation.constraints.Max
+import jakarta.validation.constraints.Min
+import jakarta.validation.constraints.NotBlank
+import java.net.URI
+import java.time.Duration
+import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.validation.annotation.Validated
+
+/** Runtime settings for the authenticated channel-read workflow and bounded dependencies. */
+@ConfigurationProperties("discordia.channel-read")
+@Validated
+class ChannelReadProperties(
+    /** Keeps the endpoint disabled until the upstream contracts are available. */
+    val enabled: Boolean = false,
+    @field:NotBlank val serversBaseUrl: String = "http://servers:8000",
+    @field:NotBlank val communicationsBaseUrl: String = "http://communications:8000",
+    @field:NotBlank val serversAccessPath: String = "/internal/v1/channel-access-decisions",
+    @field:NotBlank
+    val communicationsSequencePath: String = "/internal/v1/channel-sequence-validations",
+    val connectTimeout: Duration = Duration.ofSeconds(2),
+    val responseTimeout: Duration = Duration.ofSeconds(2),
+    @field:Min(1) @field:Max(1_048_576) val maxResponseBytes: Int = 16 * 1024,
+    @field:NotBlank val serviceAuthHeader: String = "X-Service-Authorization",
+    /** Credential used for both provisional internal provider contracts. */
+    val serviceCredential: String = "",
+) {
+    /** Returns whether both configured service URLs are absolute HTTP(S) URLs without user info. */
+    @AssertTrue(message = "Channel-read dependency URLs must be absolute HTTP(S) URLs")
+    fun hasValidDependencyUrls(): Boolean =
+        isValidBaseUrl(serversBaseUrl) && isValidBaseUrl(communicationsBaseUrl)
+
+    /** Returns whether configured internal endpoint paths are absolute, query-free paths. */
+    @AssertTrue(message = "Channel-read dependency paths must be absolute paths")
+    fun hasValidDependencyPaths(): Boolean =
+        isValidPath(serversAccessPath) && isValidPath(communicationsSequencePath)
+
+    /** Returns whether the connect timeout can be represented by HttpClient. */
+    @AssertTrue(message = "Channel-read connect timeout must be positive")
+    fun hasPositiveConnectTimeout(): Boolean = isUsableTimeout(connectTimeout)
+
+    /** Returns whether the response timeout can be represented by HttpClient. */
+    @AssertTrue(message = "Channel-read response timeout must be positive")
+    fun hasPositiveResponseTimeout(): Boolean = isUsableTimeout(responseTimeout)
+
+    /** Requires a safe provider credential only for the enabled request-time workflow. */
+    @AssertTrue(message = "Channel-read service credential must be nonblank and CR/LF-free")
+    fun hasValidServiceCredential(): Boolean =
+        !enabled ||
+            serviceCredential.isNotBlank() &&
+                !serviceCredential.contains('\r') &&
+                !serviceCredential.contains('\n')
+
+    /** Prevents malformed or multi-line header names from reaching the HTTP client. */
+    @AssertTrue(message = "Channel-read service auth header must be an HTTP token")
+    fun hasValidServiceAuthHeader(): Boolean = HTTP_TOKEN_PATTERN.matches(serviceAuthHeader)
+
+    private fun isValidBaseUrl(value: String): Boolean =
+        runCatching { URI.create(value) }
+            .getOrNull()
+            ?.let { uri ->
+                uri.isAbsolute &&
+                    (uri.scheme == "http" || uri.scheme == "https") &&
+                    !uri.host.isNullOrBlank() &&
+                    uri.userInfo == null &&
+                    uri.query == null &&
+                    uri.fragment == null
+            } == true
+
+    private fun isValidPath(value: String): Boolean =
+        value.startsWith("/") &&
+            !value.startsWith("//") &&
+            !value.contains('?') &&
+            !value.contains('#')
+
+    private fun isUsableTimeout(value: Duration): Boolean =
+        !value.isZero &&
+            !value.isNegative &&
+            runCatching { value.toMillis() > 0 }.getOrDefault(false)
+
+    private companion object {
+        val HTTP_TOKEN_PATTERN = Regex("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
+    }
+}
