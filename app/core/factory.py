@@ -1,11 +1,8 @@
 """Construct the FastAPI application and connect its concrete dependencies.
 
-This is the one place that chooses which database repository, password verifier,
-token generator, and token signer implement the interfaces used by ``LoginService``.
-It creates process-wide resources during application startup, exposes the assembled
-service to request handlers through ``application.state``, and releases the database
-engine during shutdown. Keeping that wiring here lets the login workflow remain
-independent of FastAPI and SQLAlchemy.
+This is the composition root: it chooses the concrete database and cryptographic
+implementations, assembles the application services, and owns process-wide startup
+and shutdown resources.
 """
 
 from collections.abc import AsyncIterator
@@ -15,18 +12,29 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
 from app.core.config import Settings
-from app.core.errors import invalid_request_handler
+from app.core.errors import InvalidRequestError, invalid_request_handler
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
 from app.modules.identity.authentication import InvalidCredentialsError, LoginService
-from app.modules.identity.repository import SqlAlchemyLoginUnitOfWork
-from app.modules.identity.router import invalid_credentials_handler
+from app.modules.identity.repository import (
+    SqlAlchemyLoginUnitOfWork,
+    SqlAlchemySessionLifecycleRepository,
+)
+from app.modules.identity.router import (
+    DisallowedRefreshCookieOriginError,
+    disallowed_refresh_cookie_origin_handler,
+    invalid_credentials_handler,
+    invalid_session_handler,
+)
+from app.modules.identity.router import internal_router as identity_internal_router
 from app.modules.identity.router import router as identity_router
 from app.modules.identity.security import (
     Argon2PasswordVerifier,
+    RandomRefreshCredentialIssuer,
     RsaAccessTokenIssuer,
-    SecureRefreshTokenFactory,
+    Sha256RefreshTokenLookupKeyDeriver,
 )
+from app.modules.identity.sessions import InvalidSessionError, SessionLifecycleService
 
 
 def _create_access_token_issuer(settings: Settings) -> RsaAccessTokenIssuer:
@@ -52,21 +60,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         """Fail closed on key loading, wire shared adapters, and dispose the engine."""
         resolved_settings = settings or Settings()
-        access_tokens = _create_access_token_issuer(resolved_settings)
+        access_token_issuer = _create_access_token_issuer(resolved_settings)
         engine = create_database_engine(resolved_settings)
 
         application.state.settings = resolved_settings
         application.state.engine = engine
         session_factory = create_session_factory(engine)
         application.state.session_factory = session_factory
+        refresh_credential_issuer = RandomRefreshCredentialIssuer()
         application.state.login_service = LoginService(
             unit_of_work=SqlAlchemyLoginUnitOfWork(session_factory),
             password_verifier=Argon2PasswordVerifier(
                 resolved_settings.auth.password_verify_concurrency
             ),
-            refresh_tokens=SecureRefreshTokenFactory(),
-            access_tokens=access_tokens,
+            refresh_credential_issuer=refresh_credential_issuer,
+            access_token_issuer=access_token_issuer,
             session_ttl_seconds=resolved_settings.auth.session_ttl_seconds,
+        )
+        application.state.session_lifecycle_service = SessionLifecycleService(
+            session_repository=SqlAlchemySessionLifecycleRepository(session_factory),
+            refresh_token_lookup_key_deriver=Sha256RefreshTokenLookupKeyDeriver(),
+            refresh_credential_issuer=refresh_credential_issuer,
+            access_token_issuer=access_token_issuer,
         )
 
         try:
@@ -81,7 +96,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(health_router)
     application.include_router(identity_router)
+    application.include_router(identity_internal_router)
     application.add_exception_handler(InvalidCredentialsError, invalid_credentials_handler)
+    application.add_exception_handler(InvalidSessionError, invalid_session_handler)
+    application.add_exception_handler(
+        DisallowedRefreshCookieOriginError,
+        disallowed_refresh_cookie_origin_handler,
+    )
     application.add_exception_handler(RequestValidationError, invalid_request_handler)
+    application.add_exception_handler(InvalidRequestError, invalid_request_handler)
 
     return application

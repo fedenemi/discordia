@@ -1,10 +1,9 @@
-"""Define the JSON request and response shapes for the login endpoint.
+"""Define public and internal HTTP schemas for authenticated sessions.
 
-FastAPI uses these Pydantic models before calling the route and again when serializing
-its result. Input limits reject malformed or unexpectedly large credentials before
-password hashing consumes work. The request explicitly selects cookie or response-
-body delivery because browsers and native clients store refresh tokens differently.
-The response exposes only the identity and token information promised by the API.
+FastAPI validates these Pydantic models before application policy sees untrusted
+credentials or Gateway-provided claims. Bounded login and refresh inputs prevent
+unnecessary work, while distinct validation/error shapes keep mutable identity and
+rejection details within their agreed contracts.
 """
 
 from datetime import datetime
@@ -31,6 +30,26 @@ class CreateSessionRequest(BaseModel):
     refresh_token_delivery: RefreshTokenDelivery
 
 
+class RefreshSessionRequest(BaseModel):
+    """Bound one native credential while leaving authentication to session policy."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    refresh_token: str = Field(
+        max_length=128,
+    )
+
+
+class SessionValidationRequest(BaseModel):
+    """Receive only immutable JWT claims already verified by Gateway."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: UUID
+    session_id: UUID
+    security_version: int = Field(strict=True, ge=1)
+
+
 class SessionIdentity(BaseModel):
     """Return current presentation identity separately from the deliberately minimal JWT."""
 
@@ -55,3 +74,26 @@ class AuthenticationErrorResponse(BaseModel):
 
     code: str = "invalid_credentials"
     message: str = "Invalid email or password."
+
+
+class SessionValidationResponse(BaseModel):
+    """Return current Users-owned identity after every mutable check succeeds."""
+
+    user_id: UUID
+    session_id: UUID
+    security_version: int
+    is_staff: bool
+
+
+class InvalidSessionErrorResponse(BaseModel):
+    """Keep every credential and current-state rejection indistinguishable."""
+
+    code: str = "invalid_session"
+    message: str = "Session is invalid or expired."
+
+
+class UntrustedOriginErrorResponse(BaseModel):
+    """Reject cross-origin cookie mutation without disclosing allowed origins."""
+
+    code: str = "untrusted_origin"
+    message: str = "Request origin is not allowed."

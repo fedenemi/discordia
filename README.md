@@ -80,6 +80,13 @@ Application clients must use the gateway.
 | Readiness | `http://127.0.0.1:8000/readyz` | `http://127.0.0.1:18000/readyz` |
 | OpenAPI | `http://127.0.0.1:8000/docs` | `http://127.0.0.1:18000/docs` |
 | Login | `http://127.0.0.1:8000/api/v1/users/sessions` | `http://127.0.0.1:18000/api/v1/users/sessions` |
+| Refresh | `http://127.0.0.1:8000/api/v1/users/sessions/refresh` | `http://127.0.0.1:18000/api/v1/users/sessions/refresh` |
+| Logout | `http://127.0.0.1:8000/api/v1/users/sessions/current` | `http://127.0.0.1:18000/api/v1/users/sessions/current` |
+
+`POST /internal/v1/session-validations` is the internal Gateway contract and must not
+be published as a client route. Cookie refresh/logout requires
+`AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS`;
+native body-token operations do not use browser ambient authority.
 
 ## Tests
 

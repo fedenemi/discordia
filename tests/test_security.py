@@ -13,8 +13,9 @@ from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 from app.modules.identity.security import (
     Argon2PasswordVerifier,
+    RandomRefreshCredentialIssuer,
     RsaAccessTokenIssuer,
-    SecureRefreshTokenFactory,
+    Sha256RefreshTokenLookupKeyDeriver,
 )
 
 
@@ -65,13 +66,24 @@ async def test_password_verifier_offloads_and_bounds_argon2_work(monkeypatch) ->
 
 
 def test_refresh_token_contains_256_random_bits_and_hashes_only_raw_material() -> None:
-    material = SecureRefreshTokenFactory().create()
-    token_bytes = base64.urlsafe_b64decode(material.token + "=")
+    refresh_credential = RandomRefreshCredentialIssuer().issue()
+    token_bytes = base64.urlsafe_b64decode(refresh_credential.client_value + "=")
 
     assert len(token_bytes) == 32
-    assert len(material.digest) == 32
-    assert material.digest == hashlib.sha256(token_bytes).digest()
-    assert material.token.encode() not in material.digest
+    assert len(refresh_credential.lookup_key) == 32
+    assert refresh_credential.lookup_key == hashlib.sha256(token_bytes).digest()
+    assert refresh_credential.client_value.encode() not in refresh_credential.lookup_key
+
+
+def test_refresh_token_lookup_key_accepts_only_issued_canonical_tokens() -> None:
+    refresh_credential = RandomRefreshCredentialIssuer().issue()
+    lookup_key_deriver = Sha256RefreshTokenLookupKeyDeriver()
+
+    assert (
+        lookup_key_deriver.derive(refresh_credential.client_value) == refresh_credential.lookup_key
+    )
+    assert lookup_key_deriver.derive(refresh_credential.client_value + "=") is None
+    assert lookup_key_deriver.derive("not-a-refresh-token") is None
 
 
 def test_access_token_uses_rs256_and_the_minimal_identity_claims(
@@ -205,6 +217,31 @@ def test_access_token_expires_after_fifteen_minutes(rsa_private_key_path: Path) 
             audience="discordia-api",
             issuer="discordia-users",
         )
+
+
+def test_access_token_expiry_is_capped_by_its_session(rsa_private_key_path: Path) -> None:
+    issuer = RsaAccessTokenIssuer.from_private_key_path(
+        rsa_private_key_path,
+        key_id="test-key-1",
+        issuer="discordia-users",
+        audience="discordia-api",
+        ttl_seconds=900,
+    )
+    issued_at = datetime.now(UTC)
+    session_expires_at = issued_at + timedelta(minutes=2)
+
+    token, expires_at = issuer.issue(
+        user_id=UUID("00000000-0000-4000-8000-000000000001"),
+        session_id=UUID("00000000-0000-4000-8000-000000000002"),
+        security_version=1,
+        issued_at=issued_at,
+        expires_no_later_than=session_expires_at,
+    )
+
+    assert expires_at == session_expires_at
+    assert jwt.decode(token, options={"verify_signature": False})["exp"] == int(
+        session_expires_at.timestamp()
+    )
 
 
 def test_access_token_issuer_rejects_rsa_keys_smaller_than_2048_bits() -> None:

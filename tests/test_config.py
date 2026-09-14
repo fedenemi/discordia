@@ -18,6 +18,10 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("AUTH_PRIVATE_KEY_PATH", "/run/secrets/users-auth-private")
     monkeypatch.setenv("AUTH_KEY_ID", "users-key-1")
     monkeypatch.setenv("AUTH_PASSWORD_VERIFY_CONCURRENCY", "3")
+    monkeypatch.setenv(
+        "AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS",
+        '["https://web.example.test"]',
+    )
     monkeypatch.setenv("HEALTH_READINESS_TIMEOUT_SECONDS", "1.5")
 
     settings = Settings(_env_file=None)
@@ -32,6 +36,9 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
     assert settings.auth.access_token_ttl_seconds == 900
     assert settings.auth.session_ttl_seconds == 604800
     assert settings.auth.password_verify_concurrency == 3
+    assert settings.auth.refresh_cookie_allowed_origin_values == frozenset(
+        {"https://web.example.test"}
+    )
     assert settings.health.readiness_timeout_seconds == 1.5
 
 
@@ -51,6 +58,15 @@ def test_example_key_path_matches_the_documented_generator(
 def test_password_verification_concurrency_is_bounded(concurrency: int) -> None:
     with pytest.raises(ValidationError):
         AuthenticationSettings(password_verify_concurrency=concurrency)
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["https://web.example.test/path", "https://user@web.example.test", "ftp://example.test"],
+)
+def test_trusted_browser_origins_reject_non_origin_urls(origin: str) -> None:
+    with pytest.raises(ValidationError):
+        AuthenticationSettings(refresh_cookie_allowed_origins=(origin,))
 
 
 def test_database_url_encodes_special_password_characters() -> None:
