@@ -1,16 +1,16 @@
-"""Provide the concrete cryptographic operations required during login.
+"""Provide concrete cryptographic operations for authenticated sessions.
 
-``authentication.py`` decides *when* a password must be checked and tokens created;
-this module defines *how* those security-sensitive operations happen. It verifies
-Argon2id password hashes on capacity-limited worker threads, creates unpredictable
-refresh tokens while retaining only their SHA-256 digests for database storage, and
-signs short-lived access tokens with the Users service's RSA private key. Centralizing
-these details makes their algorithms and resource limits explicit and replaceable
-without rewriting the login workflow.
+Application services decide *when* credentials are checked, rotated, or issued; this
+module defines *how* those security-sensitive operations happen. It verifies Argon2id
+password hashes on capacity-limited worker threads, creates and parses canonical
+refresh tokens while retaining only SHA-256 digests for persistence, and signs
+short-lived access tokens with the Users service's RSA private key.
 """
 
 import base64
+import binascii
 import hashlib
+import re
 import secrets
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -22,12 +22,13 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from pwdlib import PasswordHash
 
-from app.modules.identity.authentication import RefreshTokenMaterial
+from app.modules.identity.authentication import RefreshCredential
 
 _DUMMY_PASSWORD_HASH = (
     "$argon2id$v=19$m=65536,t=3,p=4$QbbcqKRjjswl7QImrYxfcQ$"
     "pl17vSX0dojDWD21Z2j5ld5s9s5ZS/g/2fJEBjjPG1Q"
 )
+_REFRESH_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 
 class Argon2PasswordVerifier:
@@ -40,7 +41,7 @@ class Argon2PasswordVerifier:
 
     async def verify(self, password: str, encoded_hash: str | None) -> bool:
         """Move memory-hard work off the event loop while preserving the concurrency cap."""
-        # execute _verify_sync without blockin event loop.
+        # Execute _verify_sync without blocking the event loop.
         return await to_thread.run_sync(
             self._verify_sync,
             password,
@@ -56,14 +57,37 @@ class Argon2PasswordVerifier:
         return matches if encoded_hash is not None else False
 
 
-class SecureRefreshTokenFactory:
+class SecureRefreshCredentialFactory:
     """Create high-entropy bearer credentials whose database form is not directly usable."""
 
-    def create(self) -> RefreshTokenMaterial:
+    def create(self) -> RefreshCredential:
         """Encode raw entropy for the client and hash those same bytes for indexed lookup."""
         token_bytes = secrets.token_bytes(32)
-        token = base64.urlsafe_b64encode(token_bytes).rstrip(b"=").decode("ascii")
-        return RefreshTokenMaterial(token=token, digest=hashlib.sha256(token_bytes).digest())
+        client_value = base64.urlsafe_b64encode(token_bytes).rstrip(b"=").decode("ascii")
+        return RefreshCredential(
+            client_value=client_value,
+            lookup_key=hashlib.sha256(token_bytes).digest(),
+        )
+
+
+class Sha256RefreshTokenLookupKeyDeriver:
+    """Build indexed SHA-256 lookup keys only from canonical refresh credentials."""
+
+    def derive(self, presented_refresh_token: str) -> bytes | None:
+        """Hash exactly 256 bits encoded as canonical unpadded base64url."""
+        if _REFRESH_TOKEN_PATTERN.fullmatch(presented_refresh_token) is None:
+            return None
+        try:
+            token_bytes = base64.b64decode(
+                presented_refresh_token + "=",
+                altchars=b"-_",
+                validate=True,
+            )
+        except (ValueError, binascii.Error):
+            return None
+        if len(token_bytes) != 32:
+            return None
+        return hashlib.sha256(token_bytes).digest()
 
 
 class RsaAccessTokenIssuer:
@@ -116,9 +140,14 @@ class RsaAccessTokenIssuer:
         session_id: UUID,
         security_version: int,
         issued_at: datetime,
+        expires_no_later_than: datetime | None = None,
     ) -> tuple[str, datetime]:
         """Issue only stable identity claims and return the exact expiry used in the JWT."""
         expires_at = issued_at + self._ttl
+        if expires_no_later_than is not None:
+            expires_at = min(expires_at, expires_no_later_than)
+        if expires_at <= issued_at:
+            raise ValueError("access-token expiry must be later than issuance")
         token = jwt.encode(
             {
                 "iss": self._issuer,
