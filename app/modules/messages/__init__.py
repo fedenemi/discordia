@@ -18,11 +18,16 @@ from app.modules.messages.exceptions import (
     MessageValidationError,
     SequenceAllocationError,
 )
-from app.modules.messages.schemas import MessageResult, SendMessageCommand
+from app.modules.messages.schemas import (
+    ChannelHistoryResponse,
+    MessageResult,
+    SendMessageCommand,
+)
 from app.modules.messages.service import MessageService
 
 __all__ = [
     "ChannelHistoryDeletedPayload",
+    "ChannelHistoryResponse",
     "ChannelStreamDocument",
     "ChannelStreamFencedError",
     "MessageCreatedPayload",

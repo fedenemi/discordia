@@ -42,3 +42,13 @@ class MessageResult(BaseModel):
     sequence: int = Field(ge=1)
     content: str
     created_at: datetime
+
+
+class ChannelHistoryResponse(BaseModel):
+    """Paginated chronological channel message history."""
+
+    model_config = ConfigDict(frozen=True)
+
+    items: list[MessageResult]
+    has_more: bool
+    next_cursor: int | None = None
