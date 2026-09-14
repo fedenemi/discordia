@@ -1,10 +1,8 @@
 """Construct the FastAPI application and connect its concrete dependencies.
 
-This is the one place that chooses which database stores, password verifier, token
-generator, digester, and signer implement the authentication/session application
-interfaces. It creates process-wide resources during startup, exposes assembled
-services to request handlers through ``application.state``, and releases the database
-engine during shutdown.
+This is the composition root: it chooses the concrete database and cryptographic
+implementations, assembles the application services, and owns process-wide startup
+and shutdown resources.
 """
 
 from collections.abc import AsyncIterator
@@ -18,7 +16,10 @@ from app.core.errors import InvalidRequestError, invalid_request_handler
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
 from app.modules.identity.authentication import InvalidCredentialsError, LoginService
-from app.modules.identity.repository import SqlAlchemyLoginUnitOfWork
+from app.modules.identity.repository import (
+    SqlAlchemyLoginUnitOfWork,
+    SqlAlchemySessionLifecycleRepository,
+)
 from app.modules.identity.router import (
     DisallowedRefreshCookieOriginError,
     disallowed_refresh_cookie_origin_handler,
@@ -29,11 +30,10 @@ from app.modules.identity.router import internal_router as identity_internal_rou
 from app.modules.identity.router import router as identity_router
 from app.modules.identity.security import (
     Argon2PasswordVerifier,
+    RandomRefreshCredentialIssuer,
     RsaAccessTokenIssuer,
-    SecureRefreshCredentialFactory,
     Sha256RefreshTokenLookupKeyDeriver,
 )
-from app.modules.identity.session_repository import SqlAlchemySessionLifecycleRepository
 from app.modules.identity.sessions import InvalidSessionError, SessionLifecycleService
 
 
@@ -67,20 +67,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.engine = engine
         session_factory = create_session_factory(engine)
         application.state.session_factory = session_factory
-        refresh_credential_factory = SecureRefreshCredentialFactory()
+        refresh_credential_issuer = RandomRefreshCredentialIssuer()
         application.state.login_service = LoginService(
             unit_of_work=SqlAlchemyLoginUnitOfWork(session_factory),
             password_verifier=Argon2PasswordVerifier(
                 resolved_settings.auth.password_verify_concurrency
             ),
-            refresh_credential_factory=refresh_credential_factory,
+            refresh_credential_issuer=refresh_credential_issuer,
             access_token_issuer=access_token_issuer,
             session_ttl_seconds=resolved_settings.auth.session_ttl_seconds,
         )
         application.state.session_lifecycle_service = SessionLifecycleService(
             session_repository=SqlAlchemySessionLifecycleRepository(session_factory),
             refresh_token_lookup_key_deriver=Sha256RefreshTokenLookupKeyDeriver(),
-            refresh_credential_factory=refresh_credential_factory,
+            refresh_credential_issuer=refresh_credential_issuer,
             access_token_issuer=access_token_issuer,
         )
 

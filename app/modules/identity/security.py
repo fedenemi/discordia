@@ -57,10 +57,10 @@ class Argon2PasswordVerifier:
         return matches if encoded_hash is not None else False
 
 
-class SecureRefreshCredentialFactory:
+class RandomRefreshCredentialIssuer:
     """Create high-entropy bearer credentials whose database form is not directly usable."""
 
-    def create(self) -> RefreshCredential:
+    def issue(self) -> RefreshCredential:
         """Encode raw entropy for the client and hash those same bytes for indexed lookup."""
         token_bytes = secrets.token_bytes(32)
         client_value = base64.urlsafe_b64encode(token_bytes).rstrip(b"=").decode("ascii")

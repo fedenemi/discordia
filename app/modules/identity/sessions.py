@@ -11,9 +11,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from app.modules.identity.authentication import RefreshCredential
+from app.modules.identity.authentication import AccessTokenIssuer, RefreshCredentialIssuer
 
 
 class InvalidSessionError(Exception):
@@ -78,7 +78,6 @@ class SessionLifecycleRepository(Protocol):
         self,
         presented_lookup_key: bytes,
         revoked_at: datetime,
-        revocation_event_id: UUID,
     ) -> bool:
         """Atomically revoke once and enqueue its durable notification event."""
         ...
@@ -92,30 +91,6 @@ class RefreshTokenLookupKeyDeriver(Protocol):
         ...
 
 
-class RefreshCredentialFactory(Protocol):
-    """Create replacement material without exposing randomness policy here."""
-
-    def create(self) -> RefreshCredential:
-        """Return the client credential and its database-safe lookup key."""
-        ...
-
-
-class SessionBoundAccessTokenIssuer(Protocol):
-    """Issue access identity without letting it outlive the absolute session."""
-
-    def issue(
-        self,
-        *,
-        user_id: UUID,
-        session_id: UUID,
-        security_version: int,
-        issued_at: datetime,
-        expires_no_later_than: datetime,
-    ) -> tuple[str, datetime]:
-        """Return a signed token capped by the supplied session expiry."""
-        ...
-
-
 class SessionLifecycleService:
     """Apply the authoritative validity, single-use refresh, and logout rules."""
 
@@ -124,18 +99,16 @@ class SessionLifecycleService:
         *,
         session_repository: SessionLifecycleRepository,
         refresh_token_lookup_key_deriver: RefreshTokenLookupKeyDeriver,
-        refresh_credential_factory: RefreshCredentialFactory,
-        access_token_issuer: SessionBoundAccessTokenIssuer,
+        refresh_credential_issuer: RefreshCredentialIssuer,
+        access_token_issuer: AccessTokenIssuer,
         clock: Callable[[], datetime] | None = None,
-        revocation_event_id_factory: Callable[[], UUID] = uuid4,
     ) -> None:
         """Accept replaceable boundaries so security policy can be tested directly."""
         self._session_repository = session_repository
         self._refresh_token_lookup_key_deriver = refresh_token_lookup_key_deriver
-        self._refresh_credential_factory = refresh_credential_factory
+        self._refresh_credential_issuer = refresh_credential_issuer
         self._access_token_issuer = access_token_issuer
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._revocation_event_id_factory = revocation_event_id_factory
 
     async def validate(self, claims: SessionValidationClaims) -> CurrentSessionIdentity:
         """Return current Users identity or one generic invalid-session failure."""
@@ -155,7 +128,7 @@ class SessionLifecycleService:
         if presented_lookup_key is None:
             raise InvalidSessionError
 
-        replacement_credential = self._refresh_credential_factory.create()
+        replacement_credential = self._refresh_credential_issuer.issue()
         rotated_at = self._clock()
         current_identity = await self._session_repository.rotate_refresh_token(
             presented_lookup_key,
@@ -196,5 +169,4 @@ class SessionLifecycleService:
         await self._session_repository.revoke_session(
             presented_lookup_key,
             revoked_at,
-            self._revocation_event_id_factory(),
         )

@@ -103,11 +103,11 @@ class PasswordVerifier(Protocol):
         ...
 
 
-class RefreshCredentialFactory(Protocol):
-    """Keep refresh-token entropy and storage transformation outside login policy."""
+class RefreshCredentialIssuer(Protocol):
+    """Issue a client bearer credential and its database-safe lookup key."""
 
-    def create(self) -> RefreshCredential:
-        """Return client material alongside only the value permitted in persistence."""
+    def issue(self) -> RefreshCredential:
+        """Return the client value alongside only the lookup key permitted in storage."""
         ...
 
 
@@ -135,20 +135,18 @@ class LoginService:
         *,
         unit_of_work: LoginUnitOfWork,
         password_verifier: PasswordVerifier,
-        refresh_credential_factory: RefreshCredentialFactory,
+        refresh_credential_issuer: RefreshCredentialIssuer,
         access_token_issuer: AccessTokenIssuer,
         session_ttl_seconds: int,
         clock: Callable[[], datetime] | None = None,
-        session_id_factory: Callable[[], UUID] = uuid4,
     ) -> None:
         """Accept narrow ports so login policy remains independent and directly testable."""
         self._unit_of_work = unit_of_work
         self._password_verifier = password_verifier
-        self._refresh_credential_factory = refresh_credential_factory
+        self._refresh_credential_issuer = refresh_credential_issuer
         self._access_token_issuer = access_token_issuer
         self._session_ttl = timedelta(seconds=session_ttl_seconds)
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._session_id_factory = session_id_factory
 
     async def establish(
         self,
@@ -158,8 +156,8 @@ class LoginService:
 
         candidate = await self._authenticate(command)
         session_started_at = self._clock()
-        session_id = self._session_id_factory()
-        refresh_credential = self._refresh_credential_factory.create()
+        session_id = uuid4()
+        refresh_credential = self._refresh_credential_issuer.issue()
         session_expires_at = session_started_at + self._session_ttl
 
         new_session = NewSession(
