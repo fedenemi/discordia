@@ -3,8 +3,10 @@
 [Persistence index](../persistence-design.md) · PostgreSQL / JPA / Flyway · [service README](../../../discordia-notifications/README.md)
 
 This milestone implements the Notifications V1 PostgreSQL schema, strict event
-contracts, bounded dependency probes, operational configuration, and the
-message-created channel-activity workflow.
+contracts, bounded dependency probes, operational configuration, the
+message-created channel-activity workflow, the membership read-scope projection,
+and the authenticated per-channel read-progress boundary. The real Gateway,
+Servers, and Communications integrations remain cross-service completion gates.
 
 ## Implemented model
 
@@ -78,6 +80,63 @@ older, and deleted-channel deliveries are no-ops; `latest_message_at` changes
 only with an advancing sequence. The stable event ID is not stored separately:
 the sequence high-water mark supplies natural idempotency.
 
+### Implemented membership workflow
+
+Notifications consumes `servers.membership_changed.v1` from the same durable
+`discordia.events` topic exchange through the durable
+`discordia.notifications.membership.v1` queue. Permanent failures, including
+malformed events, identity reuse, and contradictory equal versions, are rejected
+without requeueing and routed through
+`discordia.notifications.membership.v1.failed` to
+`discordia.notifications.membership.v1.dlq`. Transient failures receive three
+retries with 1s, 2s, and 4s delays before dead-lettering.
+
+`access_version` orders each server/user projection. A newer membership
+incarnation fences older active scopes and deletes their `channel_reads` in the
+same transaction. Departures remain as inactive tombstones, stale and duplicate
+events are no-ops, and a departed membership cannot be reactivated. The
+membership consumer has its own readiness listener check in addition to the
+channel-activity listener check.
+
+### Implemented per-channel read-progress boundary
+
+`PUT /api/v1/notifications/servers/{server_id}/channels/{channel_id}/read-progress`
+accepts a positive decimal-string `sequence` and returns `200` with
+`server_id`, `channel_id`, and the effective `read_sequence`. Gateway and Users
+own RS256 signature, claim, issuer, audience, timestamp, current-session, and
+revocation validation. Gateway strips client identity headers and injects the
+provisional trusted Gateway fixture header `X-Discordia-User-Id`; Notifications
+accepts only that trusted UUID, rejecting missing, malformed, or noncanonical
+values with `401`. DIS-99 finalizes the exact internal identity contract.
+
+The provisional fixture contract sequence is fixed: Servers receives `POST
+/internal/v1/channel-access-decisions` with the user/server/channel IDs and
+returns the current `membership_id` and `access_version`; Communications
+receives `POST /internal/v1/channel-sequence-validations` and confirms the exact
+requested sequence; only then does Notifications mutate its projection. Both
+outbound checks are bounded, read-only, authenticated with the configured
+service credential, and outside the database transaction. No client bearer,
+session, security-version, or Gateway headers are forwarded, and there is no
+automatic application retry.
+
+The transaction locks the active membership scope before the same channel
+advisory lock used by channel activity, verifies the Servers membership ID and
+access version against the local projection, locks an existing live activity row
+for the requested server, and conditionally advances `channel_reads`. Equal and
+older retries return the existing higher progress without rewriting `read_at`.
+A confirmed sequence may temporarily exceed the local activity high-water during
+projection lag, but a missing activity row fails retryably without creating a
+placeholder. Inaccessible/missing/deleted channels return `404`, uncommitted
+future sequences return `409`, and upstream or projection synchronization
+failures return `503` as safe Problem Details.
+
+Channel read is disabled by default in application and Compose configuration and
+requires a nonblank, CR/LF-free service credential when enabled. It remains
+disabled until the DIS-99 identity contract, Gateway, DIS-150, and DIS-137
+integrations are available. Servers and Communications implementations are
+provisional fixture contracts until those issues are complete; no Users private
+or public authentication key is mounted into Notifications.
+
 Kong is the sole CORS authority. Notifications has no MVC CORS mapping and no
 `@CrossOrigin`; direct browser preflight is not approved by the service. Browser
 traffic uses the gateway’s explicit origin, method, header, and credential policy.
@@ -86,8 +145,8 @@ traffic uses the gateway’s explicit origin, method, header, and credential pol
 
 `/livez` is dependency-independent. `/readyz` retains the existing response body
 and returns `200` only when PostgreSQL responds, Flyway version `1` succeeded, all
-six tables exist, a fresh bounded RabbitMQ handshake succeeds, the channel-
-activity listener has an active consumer, and a bounded SMTP greeting/quit
+six tables exist, a fresh bounded RabbitMQ handshake succeeds, both the
+channel-activity and membership listeners have active consumers, and a bounded SMTP greeting/quit
 exchange succeeds. Dependency, listener, or deadline failures return `503`.
 Probe connections, statements, sockets, and executor tasks are closed or cancelled
 on success, failure, timeout, and shutdown.
@@ -100,22 +159,16 @@ while published ports remain loopback-bound by default.
 ## Planned and deferred
 
 The rules below are remaining planned workflows. The current milestone provides
-the schema, contracts, bootstrap permissions, probes, and channel-activity
-consumer; other handlers, consumers, publishers, repositories, workers, and
-encryption/delivery adapters remain deferred.
+the schema, contracts, bootstrap permissions, probes, channel-activity and
+membership consumers, and per-channel mark-read persistence; other handlers,
+consumers, publishers, repositories, workers, and encryption/delivery adapters
+remain deferred.
 
 ### Planned unread and deletion workflows
 
-- Membership removal will fence that membership incarnation before cleanup. A
-  rejoin creates a new scope, and delayed joins cannot revive a removed scope.
-- Every read or progress mutation will validate the current session, membership,
-  and channel authorization. Operations needing both projections will lock scope
-  before activity to keep lock order stable.
 - Unread will be `latest_sequence > COALESCE(read_sequence, 0)` for an authorized
   live channel/current membership, then aggregated by server. Own sends will not
   silently mark messages read; activity remains eventually consistent.
-- Mark-read will validate a channel-scoped committed sequence with Communications
-  and apply `GREATEST(existing, confirmed)`, rejecting foreign or future values.
 - Mark-all will capture authorized cutoffs in batches of at most 100. Each batch
   commits independently, preserves newer unread messages, and is safe to retry.
 - Channel deletion will persist its fence, remove reads in bounded batches, clear
