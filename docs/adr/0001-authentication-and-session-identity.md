@@ -15,8 +15,9 @@ A signed token alone cannot provide immediate revocation.
 
 ### Ownership and flow
 
-- Users verifies credentials, creates sessions, hashes refresh tokens, and signs access
-  tokens. Gateway enforcement is DIS-99; validation, refresh, and logout are DIS-146.
+- Users verifies credentials, creates and validates sessions, rotates hashed refresh
+  tokens, performs logout, and signs access tokens. Gateway enforcement is DIS-99;
+  lifecycle details are recorded in [ADR 0002](0002-session-validation-refresh-and-revocation.md).
 - Resource-owning services retain domain authorization.
 - `POST /api/v1/users/sessions` accepts bounded `email`, `password`, and
   `refresh_token_delivery` (`cookie` or `body`). Email uses `strip().lower()`.
@@ -61,15 +62,17 @@ appropriate for indexed lookup and rotation. Sessions last at most seven days.
 - Native delivery: JSON response for platform secure storage; no cookie.
 
 Delivery channels are exclusive and responses use `Cache-Control: no-store`. Future
-cookie refresh/logout operations must validate origins and add CSRF tokens if needed.
+topologies may need a CSRF token in addition to the exact allowed-origin validation
+implemented for cookie refresh/logout.
 Success returns expiry metadata plus current `user_id`, `session_id`, and `is_staff`;
 staff context is not domain authorization.
 
 ### Validation and keys
 
-DIS-146 will expose `POST /internal/v1/session-validations`; DIS-99 will call it for
-each protected operation, remove client identity headers, and inject only Users-returned
-identity. This favors immediate revocation over caching.
+DIS-146 exposes `POST /internal/v1/session-validations`; DIS-99 will call it for each
+protected operation, remove client identity headers, and inject only Users-returned
+identity. This favors immediate revocation over caching. Gateway validates immutable
+JWT claims; Users validates current account/session state as detailed in ADR 0002.
 
 Infra generates an ignored RSA pair atomically. The private file is mode `0600` and
 mounted only into Users; production requires managed secrets. Rotation publishes the

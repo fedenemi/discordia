@@ -1,0 +1,157 @@
+# ADR 0002: Session validation, refresh, and revocation
+
+- Status: Accepted
+- Date: 2026-09-14
+- Issue: DIS-146
+- Extends: [ADR 0001](0001-authentication-and-session-identity.md)
+
+## Context
+
+ADR 0001 established short-lived signed access tokens and seven-day database
+sessions. A signature proves that Users minted a token, but it cannot show that the
+account and session remain active after logout, suspension, a password reset, or
+another security transition. Browser and native clients also need to renew access
+without storing a usable refresh credential in Users.
+
+The lifecycle must reject stale identity immediately, make refresh-token replay
+single-use under concurrency, support cookie and native storage without crossing
+delivery channels, and make logout both idempotent and observable to future realtime
+consumers.
+
+## Decision
+
+### Gateway and Users trust boundary
+
+Gateway verifies access-token RS256 signatures, `kid`, issuer, audience, `iat`, `nbf`,
+and `exp`. It maps the verified `sub`, `sid`, and `sv` claims to `user_id`,
+`session_id`, and `security_version` in `POST /internal/v1/session-validations`.
+
+Users then joins the named session to its account and succeeds only when:
+
+- the session belongs to the supplied user;
+- the session is unexpired and unrevoked;
+- the account is active; and
+- the supplied security version equals the account's current positive version.
+
+Success returns current `user_id`, `session_id`, `security_version`, and `is_staff`.
+Every state rejection is the same `401 invalid_session`. `is_staff` remains identity
+context for presentation or policy routing, not domain authorization.
+
+This endpoint trusts the internal Gateway caller to have verified immutable JWT
+claims. It must not be published as a client route. Users does not maintain a second
+public-key ring, and DIS-99 remains responsible for stripping client identity headers
+before injecting this result.
+
+### Vocabulary and dependency roles
+
+Names in the implementation distinguish policy roles from implementation mechanisms:
+
+- `SessionValidationClaims` are immutable identity claims whose signature Gateway has
+  already verified; `CurrentSessionIdentity` is the mutable account/session state that
+  Users has just confirmed in its database.
+- `RefreshCredential.client_value` is the bearer secret returned to the client;
+  `RefreshCredential.lookup_key` is the non-bearer SHA-256 value allowed in storage.
+- Application dependencies are named for the capability they provide, such as
+  `RefreshCredentialIssuer` and `SessionLifecycleRepository`. Concrete adapters may
+  also name their mechanism, such as `RandomRefreshCredentialIssuer` and
+  `SqlAlchemySessionLifecycleRepository`.
+- The session service creates only session-policy data. Persistence creates the
+  outbox event ID because that ID is an implementation detail of the atomic database
+  write, not part of the logout use case.
+- Login and lifecycle persistence share one `repository.py` module. At this project's
+  current size, keeping one obvious place for identity SQL is easier to learn than
+  splitting adapters into files pre-emptively.
+
+This is an educational project, so abstractions are kept only where they expose an
+important boundary: database transactions, password verification, credential issuance,
+token lookup, and token signing. Ordinary UUID creation and file organization do not
+receive extension points solely for hypothetical future implementations.
+
+### Refresh
+
+`POST /api/v1/users/sessions/refresh` accepts exactly one credential source:
+
+- the HttpOnly refresh cookie for browsers; or
+- a bounded JSON `refresh_token` for native secure storage.
+
+The 43-character unpadded base64url value must decode to exactly 32 bytes. Users
+hashes those bytes with SHA-256 and never stores or logs the presented value.
+
+Refresh locks the owning account before the session, rechecks active account state,
+expiry, revocation, and equality with the currently stored hash, then replaces that
+hash in the same transaction. This ordering matches future account-security writes
+and prevents lock-order deadlocks. Two requests using one token can both begin, but
+only the request that still finds the presented hash under lock can commit.
+
+The session ID and absolute expiry do not change. The replacement credential returns
+through the same channel that supplied its predecessor. The new access token uses
+current account identity and expires at the earlier of its normal 15-minute limit or
+the absolute session expiry.
+
+Rotation commits before new credentials are returned. If the winning response is
+lost, the old token is no longer usable and the client must log in again. Retaining a
+replay grace token would weaken the single-use rule and require additional state.
+
+### Logout and revocation event
+
+`DELETE /api/v1/users/sessions/current` authenticates through the same exclusive
+refresh-token channels. A recognized token conditionally sets `revoked_at` and the
+`logout` reason. The same transaction inserts one `users.session_revoked.v1` outbox
+row containing only user ID, session ID, and revocation time.
+
+Missing, malformed, unknown, or already revoked credentials still produce `204`.
+Only the first active-row transition inserts an event, so retries reveal no session
+existence and cannot duplicate the business transition. A browser response also
+expires the refresh cookie. Because validation reads the committed revocation row,
+subsequent protected operations fail immediately; outbox publication is not on that
+synchronous correctness path.
+
+### Browser request integrity
+
+Cookie-authenticated refresh and logout require an `Origin` header that exactly
+matches one configured HTTP(S) origin. Configuration accepts scheme, host, and port
+only. An empty allowlist fails cookie mutation closed. Browser credentials remain
+HttpOnly, SameSite=Lax, scoped to `/api/v1/users/sessions`, and Secure outside local
+HTTP development.
+
+SameSite=Lax plus exact origin validation is the approved CSRF defense for the
+current same-site topology. A separate CSRF token is deferred unless a future
+cross-site client topology makes it necessary. Native body credentials do not use
+ambient cookie authority and therefore do not require the browser origin check.
+
+## Alternatives rejected
+
+- **JWT expiry as the only validity check:** logout and security changes would remain
+  reusable for up to fifteen minutes.
+- **Cache Users validation at Gateway:** improves availability but introduces a
+  revocation window, contradicting the immediate-invalidation outcome.
+- **Send the raw JWT to Users for duplicate cryptographic verification:** would make
+  Users maintain the same overlapping public-key rotation ring as Gateway without
+  removing Gateway's own verification responsibility.
+- **Sliding seven-day sessions:** silently turns ordinary activity into indefinite
+  login persistence and makes client expiry metadata misleading.
+- **Read then overwrite a refresh hash without a locked conditional recheck:** allows
+  two concurrent requests to both receive valid replacements.
+- **Use the access token alone for logout:** couples public logout to completed Gateway
+  enforcement and does not prove possession of the refreshable session credential.
+- **Emit revocation after commit:** a crash between revocation and enqueue could leave
+  realtime consumers unaware of the transition.
+
+## Consequences
+
+- Protected traffic depends on Users availability and one database read per operation.
+- Account-first locking serializes simultaneous lifecycle writes for one user, including
+  independent device refreshes, in exchange for a consistent security lock order.
+- Access tokens remain small and free of mutable account/profile authorization state.
+- The database schema from migration 0001 is sufficient; this change needs no migration.
+- Allowed browser origins are configuration-sensitive and must be mapped by each
+  runtime environment.
+- Gateway integration, outbox publication, connected-socket closure, and client
+  redirection/pending-action behavior remain separate issues.
+
+## Verification
+
+Focused tests cover strict refresh encoding, access expiry capping, safe HTTP errors,
+exclusive cookie/body delivery, allowed origins, all validation states, concurrent
+single-winner rotation, replay rejection, idempotent logout, one outbox event, rollback
+when event insertion fails, and the real login-to-logout PostgreSQL/HTTP flow.
