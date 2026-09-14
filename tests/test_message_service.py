@@ -9,9 +9,11 @@ from bson.int64 import Int64
 from pymongo.errors import DuplicateKeyError
 
 from app.modules.messages import (
+    ChannelHistoryResponse,
     ChannelStreamFencedError,
     MessageResult,
     MessageService,
+    MessageValidationError,
     SendMessageCommand,
     SequenceAllocationError,
 )
@@ -262,3 +264,170 @@ async def test_persist_retries_on_concurrent_stream_bootstrap_duplicate_key_erro
     assert database.channel_streams.find_one.await_count == 2
     assert database.channel_streams.insert_one.await_count == 1
     assert database.channel_streams.update_one.await_count == 1
+
+
+def _mock_messages_find(database: MagicMock, docs: list[dict]) -> tuple[MagicMock, MagicMock]:
+    cursor = MagicMock()
+    cursor.sort.return_value = cursor
+    cursor.limit.return_value = cursor
+    cursor.to_list = AsyncMock(return_value=docs)
+    collection = MagicMock()
+    collection.find.return_value = cursor
+    collection.with_options.return_value = collection
+    database.messages = collection
+    return collection, cursor
+
+
+@pytest.mark.asyncio
+async def test_get_channel_history_empty_channel() -> None:
+    database = AsyncMock()
+    database.channel_streams.find_one = AsyncMock(return_value=None)
+    _mock_messages_find(database, [])
+
+    service = MessageService(database=database)
+    channel_id = uuid4()
+    result = await service.get_channel_history(channel_id, limit=50)
+
+    assert isinstance(result, ChannelHistoryResponse)
+    assert result.items == []
+    assert result.has_more is False
+    assert result.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_get_channel_history_fenced_channel_raises_error() -> None:
+    database = AsyncMock()
+    channel_id = uuid4()
+    database.channel_streams.find_one = AsyncMock(
+        return_value={"_id": channel_id, "deleted_at": datetime.now(UTC)}
+    )
+
+    service = MessageService(database=database)
+    with pytest.raises(ChannelStreamFencedError, match="deleted or fenced"):
+        await service.get_channel_history(channel_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_limit", [0, -1, 101, 1000])
+async def test_get_channel_history_invalid_limit(invalid_limit: int) -> None:
+    service = MessageService(database=AsyncMock())
+    with pytest.raises(MessageValidationError, match="limit must be between 1 and 100"):
+        await service.get_channel_history(uuid4(), limit=invalid_limit)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_before", [0, -1, -50])
+async def test_get_channel_history_invalid_before(invalid_before: int) -> None:
+    service = MessageService(database=AsyncMock())
+    with pytest.raises(
+        MessageValidationError, match="before cursor must be greater than or equal to 1"
+    ):
+        await service.get_channel_history(uuid4(), before=invalid_before)
+
+
+@pytest.mark.asyncio
+async def test_get_channel_history_chronological_ordering_and_has_more() -> None:
+    database = AsyncMock()
+    channel_id = uuid4()
+    server_id = uuid4()
+    author_id = uuid4()
+    database.channel_streams.find_one = AsyncMock(
+        return_value={"_id": channel_id, "deleted_at": None}
+    )
+
+    now = datetime.now(UTC)
+    # Database returns 3 docs (limit 2 + 1) sorted descending: seq 10, seq 9, seq 8
+    docs = [
+        {
+            "_id": uuid4(),
+            "server_id": server_id,
+            "channel_id": channel_id,
+            "author_id": author_id,
+            "client_message_id": uuid4(),
+            "sequence": Int64(10),
+            "content": "msg 10",
+            "created_at": now,
+        },
+        {
+            "_id": uuid4(),
+            "server_id": server_id,
+            "channel_id": channel_id,
+            "author_id": author_id,
+            "client_message_id": uuid4(),
+            "sequence": Int64(9),
+            "content": "msg 9",
+            "created_at": now,
+        },
+        {
+            "_id": uuid4(),
+            "server_id": server_id,
+            "channel_id": channel_id,
+            "author_id": author_id,
+            "client_message_id": uuid4(),
+            "sequence": Int64(8),
+            "content": "msg 8",
+            "created_at": now,
+        },
+    ]
+    _mock_messages_find(database, docs)
+
+    service = MessageService(database=database)
+    result = await service.get_channel_history(channel_id, limit=2)
+
+    # Output must be sliced to limit 2 and reversed into chronological order: seq 9, seq 10
+    assert len(result.items) == 2
+    assert result.items[0].sequence == 9
+    assert result.items[1].sequence == 10
+    assert result.has_more is True
+    assert result.next_cursor == 9
+
+
+@pytest.mark.asyncio
+async def test_get_channel_history_with_before_filter() -> None:
+    database = AsyncMock()
+    channel_id = uuid4()
+    server_id = uuid4()
+    author_id = uuid4()
+    database.channel_streams.find_one = AsyncMock(
+        return_value={"_id": channel_id, "deleted_at": None}
+    )
+
+    now = datetime.now(UTC)
+    # Only 2 docs returned when requesting limit 5 before sequence 9
+    docs = [
+        {
+            "_id": uuid4(),
+            "server_id": server_id,
+            "channel_id": channel_id,
+            "author_id": author_id,
+            "client_message_id": uuid4(),
+            "sequence": Int64(8),
+            "content": "msg 8",
+            "created_at": now,
+        },
+        {
+            "_id": uuid4(),
+            "server_id": server_id,
+            "channel_id": channel_id,
+            "author_id": author_id,
+            "client_message_id": uuid4(),
+            "sequence": Int64(7),
+            "content": "msg 7",
+            "created_at": now,
+        },
+    ]
+    collection, _ = _mock_messages_find(database, docs)
+
+    service = MessageService(database=database)
+    result = await service.get_channel_history(channel_id, before=9, limit=5)
+
+    # Verify query filter included sequence < 9
+    find_filter = collection.find.call_args[0][0]
+    assert find_filter["channel_id"] == channel_id
+    assert find_filter["sequence"] == {"$lt": Int64(9)}
+
+    assert len(result.items) == 2
+    assert result.items[0].sequence == 7
+    assert result.items[1].sequence == 8
+    assert result.has_more is False
+    assert result.next_cursor is None
