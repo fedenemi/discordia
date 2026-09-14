@@ -24,7 +24,8 @@ consumers.
 
 Gateway verifies access-token RS256 signatures, `kid`, issuer, audience, `iat`, `nbf`,
 and `exp`. It maps the verified `sub`, `sid`, and `sv` claims to `user_id`,
-`session_id`, and `security_version` in `POST /internal/v1/session-validations`.
+`session_id`, and a strict positive-integer `security_version` in
+`POST /internal/v1/session-validations`.
 
 Users then joins the named session to its account and succeeds only when:
 

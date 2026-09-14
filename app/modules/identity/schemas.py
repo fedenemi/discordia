@@ -31,14 +31,12 @@ class CreateSessionRequest(BaseModel):
 
 
 class RefreshSessionRequest(BaseModel):
-    """Accept one canonical native refresh credential when no cookie is used."""
+    """Bound one native credential while leaving authentication to session policy."""
 
     model_config = ConfigDict(extra="forbid")
 
     refresh_token: str = Field(
-        min_length=43,
-        max_length=43,
-        pattern=r"^[A-Za-z0-9_-]{43}$",
+        max_length=128,
     )
 
 
@@ -49,7 +47,7 @@ class SessionValidationRequest(BaseModel):
 
     user_id: UUID
     session_id: UUID
-    security_version: int = Field(ge=1)
+    security_version: int = Field(strict=True, ge=1)
 
 
 class SessionIdentity(BaseModel):
