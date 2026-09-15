@@ -24,9 +24,9 @@
 
 ## Verification
 
-| Command or runtime case | Result | Proves |
-| --- | --- | --- |
-| `exact command` | Passed / Not run | Acceptance criterion or invariant |
+| Command or runtime case | Result           | Proves                            |
+| ----------------------- | ---------------- | --------------------------------- |
+| `exact command`         | Passed / Not run | Acceptance criterion or invariant |
 
 ## Impact
 
