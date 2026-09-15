@@ -22,19 +22,16 @@ longer-lived state changes should be propagated through idempotent events.
 
 ## Realtime boundary
 
-The current `/ws` endpoint is an unauthenticated, development-only handshake;
-it reads no message data and forwards no signaling. It must not be exposed as a
-production endpoint. The future protocol must define authenticated admission, command and
-event envelopes, message identifiers, acknowledgements, reconnection cursors,
-errors, and WebRTC offer/answer/ICE messages.
+The `/ws` endpoint handles realtime bidirectional channel messaging over WebSocket.
+It defines standard command and event envelopes:
+- Client commands: `subscribe` (subscribes connection to a channel topic) and `send_message` (submits message content with client-allocated UUID).
+- Server events: `connected` (announces connection readiness upon WebSocket handshake), `message_ack` (acknowledges receipt and persistence to the sender), `message_created` (broadcasts persisted message to active channel subscribers), and `error` (structured error envelope with codes such as `invalid_json`, `invalid_payload`, `invalid_format`, `forbidden`, and `validation_error`).
 
 Durable message state belongs in MongoDB. WebRTC signaling is transient and
 must not be stored as message history. Media must never pass through FastAPI,
 MongoDB, RabbitMQ, or the API gateway.
 
-When multiple Communications instances are introduced, realtime events must be
-propagated through an approved pub/sub adapter. Its technology and protocol
-remain undecided and must be covered by an ADR before implementation.
+Local active connections are tracked by `ConnectionManager`. Multi-instance event distribution is abstracted behind the `FanoutAdapter` protocol; local standalone development uses `MemoryFanoutAdapter`. Production distributed fan-out (e.g. Redis/RabbitMQ) will be wired in DIS-134. Media media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
 
 ## Health and lifecycle
 

@@ -1,0 +1,66 @@
+"""Pydantic schemas for realtime WebSocket envelopes."""
+
+import re
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, Field, field_validator
+
+from app.modules.messages.schemas import MessageResult
+
+
+class SubscribeCommand(BaseModel):
+    """Client command to subscribe to channel events."""
+
+    type: Literal["subscribe"]
+    channel_id: UUID
+
+
+class SendMessageCommand(BaseModel):
+    """Client command to send a message."""
+
+    type: Literal["send_message"]
+    server_id: UUID
+    channel_id: UUID
+    client_message_id: UUID
+    content: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("content")
+    @classmethod
+    def validate_content_non_empty(cls, value: str) -> str:
+        """Ensure content contains no null bytes and has at least one non-whitespace character."""
+        if "\x00" in value:
+            raise ValueError("Message content cannot contain null bytes")
+        if not re.search(r"\S", value):
+            raise ValueError("Message content cannot be empty or consist only of whitespace")
+        return value
+
+
+class ConnectedEvent(BaseModel):
+    """Server event confirming WebSocket connection readiness."""
+
+    type: Literal["connected"] = "connected"
+
+
+class MessageAckEvent(BaseModel):
+    """Server acknowledgement for a sent message."""
+
+    type: Literal["message_ack"] = "message_ack"
+    client_message_id: UUID
+    message: MessageResult
+
+
+class ChannelMessageEvent(BaseModel):
+    """Server event broadcasting a new message."""
+
+    type: Literal["message_created"] = "message_created"
+    channel_id: UUID
+    message: MessageResult
+
+
+class ErrorEvent(BaseModel):
+    """Server event indicating an error."""
+
+    type: Literal["error"] = "error"
+    code: str
+    message: str

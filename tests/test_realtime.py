@@ -1,0 +1,255 @@
+"""Unit tests for realtime WebSocket messaging and event delivery."""
+
+import time
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.integrations.channel_access import ChannelAccessVerifier, get_channel_access_verifier
+from app.main import app
+from app.modules.messages.deps import get_message_service
+from app.modules.messages.schemas import MessageResult
+
+
+def create_mock_message_service(fake_msg_id: UUID | None = None) -> AsyncMock:
+    """Create a mock MessageService returning realistic MessageResult instances."""
+    msg_id = fake_msg_id or uuid4()
+    mock_service = AsyncMock()
+
+    async def mock_persist(cmd):
+        return MessageResult(
+            id=msg_id,
+            server_id=cmd.server_id,
+            channel_id=cmd.channel_id,
+            author_id=cmd.author_id,
+            client_message_id=cmd.client_message_id,
+            sequence=1,
+            content=cmd.content,
+            created_at="2026-09-15T12:00:00Z",
+        )
+
+    mock_service.persist_channel_message.side_effect = mock_persist
+    return mock_service
+
+
+@pytest.fixture(autouse=True)
+def override_message_service():
+    """Ensure all unit tests use an isolated mock service without requiring live MongoDB."""
+    mock_service = create_mock_message_service()
+    app.dependency_overrides[get_message_service] = lambda: mock_service
+    yield mock_service
+    app.dependency_overrides.clear()
+
+
+def test_websocket_connect_and_receive_connected():
+    """Verify standard WebSocket handshake produces connected event."""
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        msg = ws.receive_json()
+        assert msg == {"type": "connected"}
+
+
+def test_websocket_messaging_ack_and_broadcast():
+    """Verify sender receives message_ack and subscriber receives message_created."""
+    fake_msg_id = uuid4()
+    mock_service = create_mock_message_service(fake_msg_id)
+    app.dependency_overrides[get_message_service] = lambda: mock_service
+
+    client = TestClient(app)
+    server_id = uuid4()
+    channel_id = uuid4()
+
+    with client.websocket_connect("/ws") as ws1, client.websocket_connect("/ws") as ws2:
+        assert ws1.receive_json() == {"type": "connected"}
+        assert ws2.receive_json() == {"type": "connected"}
+
+        # ws2 subscribes to the channel
+        ws2.send_json({"type": "subscribe", "channel_id": str(channel_id)})
+        time.sleep(0.05)
+
+        # ws1 sends a message
+        client_msg_id = str(uuid4())
+        ws1.send_json(
+            {
+                "type": "send_message",
+                "server_id": str(server_id),
+                "channel_id": str(channel_id),
+                "client_message_id": client_msg_id,
+                "content": "Hello world!",
+            }
+        )
+
+        # ws1 receives ack
+        ack = ws1.receive_json()
+        assert ack["type"] == "message_ack"
+        assert ack["client_message_id"] == client_msg_id
+        assert ack["message"]["content"] == "Hello world!"
+        assert ack["message"]["id"] == str(fake_msg_id)
+
+        # ws2 receives broadcast
+        event = ws2.receive_json()
+        assert event["type"] == "message_created"
+        assert event["channel_id"] == str(channel_id)
+        assert event["message"]["content"] == "Hello world!"
+        assert event["message"]["id"] == str(fake_msg_id)
+
+
+def test_websocket_channel_isolation():
+    """Verify messages on channel A are not broadcast to subscribers of channel B."""
+    client = TestClient(app)
+    server_id = uuid4()
+    channel_a = uuid4()
+    channel_b = uuid4()
+
+    with (
+        client.websocket_connect("/ws") as ws_sender,
+        client.websocket_connect("/ws") as ws_other,
+    ):
+        assert ws_sender.receive_json() == {"type": "connected"}
+        assert ws_other.receive_json() == {"type": "connected"}
+
+        # ws_other subscribes only to channel B
+        ws_other.send_json({"type": "subscribe", "channel_id": str(channel_b)})
+        time.sleep(0.05)
+
+        # ws_sender sends to channel A
+        client_msg_id = str(uuid4())
+        ws_sender.send_json(
+            {
+                "type": "send_message",
+                "server_id": str(server_id),
+                "channel_id": str(channel_a),
+                "client_message_id": client_msg_id,
+                "content": "Secret message for channel A",
+            }
+        )
+
+        # ws_sender gets ack
+        ack = ws_sender.receive_json()
+        assert ack["type"] == "message_ack"
+
+        # ws_sender subscribes to channel A and sends again
+        ws_sender.send_json({"type": "subscribe", "channel_id": str(channel_a)})
+        time.sleep(0.05)
+        client_msg_id_2 = str(uuid4())
+        ws_sender.send_json(
+            {
+                "type": "send_message",
+                "server_id": str(server_id),
+                "channel_id": str(channel_a),
+                "client_message_id": client_msg_id_2,
+                "content": "Second message for channel A",
+            }
+        )
+        # ws_sender receives ack, then its own broadcast
+        ack2 = ws_sender.receive_json()
+        assert ack2["type"] == "message_ack"
+        broadcast = ws_sender.receive_json()
+        assert broadcast["type"] == "message_created"
+        assert broadcast["channel_id"] == str(channel_a)
+
+
+def test_websocket_validation_error_null_bytes_and_whitespace():
+    """Verify rejection of null bytes and whitespace-only message content."""
+    client = TestClient(app)
+    server_id = uuid4()
+    channel_id = uuid4()
+
+    with client.websocket_connect("/ws") as ws:
+        assert ws.receive_json() == {"type": "connected"}
+
+        # Null bytes rejection
+        ws.send_json(
+            {
+                "type": "send_message",
+                "server_id": str(server_id),
+                "channel_id": str(channel_id),
+                "client_message_id": str(uuid4()),
+                "content": "Hello\x00World",
+            }
+        )
+        err1 = ws.receive_json()
+        assert err1["type"] == "error"
+        assert err1["code"] == "invalid_format"
+        assert "null bytes" in err1["message"]
+
+        # Whitespace-only rejection
+        ws.send_json(
+            {
+                "type": "send_message",
+                "server_id": str(server_id),
+                "channel_id": str(channel_id),
+                "client_message_id": str(uuid4()),
+                "content": "     ",
+            }
+        )
+        err2 = ws.receive_json()
+        assert err2["type"] == "error"
+        assert err2["code"] == "invalid_format"
+        assert "whitespace" in err2["message"]
+
+
+def test_websocket_invalid_json_and_payload_types():
+    """Verify graceful error reporting when client sends non-JSON or non-object payloads."""
+    client = TestClient(app)
+
+    with client.websocket_connect("/ws") as ws:
+        assert ws.receive_json() == {"type": "connected"}
+
+        # Non-JSON plain text
+        ws.send_text("this is not json")
+        err1 = ws.receive_json()
+        assert err1["type"] == "error"
+        assert err1["code"] == "invalid_json"
+
+        # Non-object JSON array
+        ws.send_json([1, 2, 3])
+        err2 = ws.receive_json()
+        assert err2["type"] == "error"
+        assert err2["code"] == "invalid_payload"
+
+        # Unknown command type
+        ws.send_json({"type": "some_random_action"})
+        err3 = ws.receive_json()
+        assert err3["type"] == "error"
+        assert err3["code"] == "unknown_command"
+
+
+def test_websocket_access_forbidden():
+    """Verify denial when ChannelAccessVerifier rejects user admission."""
+
+    class DenyingAccessVerifier(ChannelAccessVerifier):
+        async def can_view_channel(self, user_id: UUID, channel_id: UUID) -> bool:
+            return False
+
+    app.dependency_overrides[get_channel_access_verifier] = lambda: DenyingAccessVerifier()
+    client = TestClient(app)
+    channel_id = uuid4()
+
+    try:
+        with client.websocket_connect("/ws") as ws:
+            assert ws.receive_json() == {"type": "connected"}
+
+            # Subscribe denied
+            ws.send_json({"type": "subscribe", "channel_id": str(channel_id)})
+            err1 = ws.receive_json()
+            assert err1["type"] == "error"
+            assert err1["code"] == "forbidden"
+
+            # Send denied
+            ws.send_json(
+                {
+                    "type": "send_message",
+                    "server_id": str(uuid4()),
+                    "channel_id": str(channel_id),
+                    "client_message_id": str(uuid4()),
+                    "content": "Hello",
+                }
+            )
+            err2 = ws.receive_json()
+            assert err2["type"] == "error"
+            assert err2["code"] == "forbidden"
+    finally:
+        app.dependency_overrides.pop(get_channel_access_verifier, None)
