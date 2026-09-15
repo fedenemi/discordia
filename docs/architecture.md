@@ -38,6 +38,11 @@ Registration returns the same access token and exclusive cookie/body refresh del
 as login, but only after the transaction commits. The registration rationale is
 maintained in [ADR 0003](adr/0003-account-registration.md).
 
+Registration policy, HTTP translation, and atomic persistence live in
+`registration.py`, `registration_router.py`, and `registration_repository.py`. Login
+and later session-lifecycle SQL remain together in `repository.py`; the session router
+owns the shared credential-delivery policy used by both registration and login.
+
 `POST /api/v1/users/sessions` authenticates normalized email/password credentials,
 creates a seven-day database session, and returns a 15-minute RS256 access token.
 Browser refresh tokens use an HttpOnly cookie; native refresh tokens use response-body
