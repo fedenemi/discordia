@@ -9,7 +9,10 @@ runs in DB-less mode and loads its complete routing policy from
 - Route versioned public paths to the owning backend service.
 - Preserve WebSocket upgrades for Communications.
 - Apply CORS, correlation IDs, security headers, and baseline rate limiting.
-- Validate session tokens after the authentication contract is approved.
+- Validate access-token cryptography and ask Users for current session state on
+  every protected HTTP request and WebSocket handshake.
+- Remove public credentials and forged identity headers before forwarding only
+  Users-confirmed identity context.
 
 Business authorization remains in the backend that owns the resource. See
 `docs/architecture.md` for the boundary in more detail.
@@ -27,7 +30,14 @@ Build the pinned Kong image and parse the declarative configuration:
 docker build --tag discordia-gateway:local .
 docker run --rm --entrypoint kong discordia-gateway:local \
   config parse /etc/kong/kong.yaml
+bash tests/run-unit.sh discordia-gateway:local
+
+cd ../discordia-infra
+bash scripts/assert-gateway-session-contract.sh .env.test.example compose.test.yaml
 ```
+
+The last command creates an isolated keypair and temporary databases, exercises
+the real Users and Gateway images, and removes the stack afterward.
 
 ## Run
 
@@ -45,6 +55,10 @@ The proxy is available at `http://127.0.0.1:18006`. Its health probes are:
 - `http://127.0.0.1:18006/readyz`
 
 The Admin API is disabled. The status listener is internal to the container.
+
+Read [Gateway architecture](docs/architecture.md), [ADR 0002](docs/adr/0002-session-enforcement.md),
+and the [session walkthrough](docs/session-authentication-walkthrough.md) before
+changing the authentication boundary.
 
 ## Stop
 

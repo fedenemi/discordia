@@ -26,18 +26,52 @@ Mobile / web / backoffice
 
 Authentication and authorization are different responsibilities.
 
-- Kong will validate session-token signature, issuer, audience, expiration, and
-  agreed identity claims.
+- Kong validates the access token's RS256 signature, configured `kid`, issuer,
+  audience, timestamps, maximum lifetime, and identity-claim shapes.
+- After local verification, Kong calls Users for current account and session
+  state on every protected HTTP request and WebSocket handshake. Successful
+  decisions are not cached, so logout and suspension affect the next operation.
 - The backend that owns a resource authorizes the requested operation against
   current domain state.
-- Backends must not trust identity headers supplied by public clients. Kong must
-  remove client-provided identity headers before adding verified context.
+- Kong removes the client `Authorization` header and all reserved identity
+  headers before proxying. It injects only `X-Discordia-User-Id`,
+  `X-Discordia-Session-Id`, `X-Discordia-Security-Version`, and
+  `X-Discordia-Is-Staff` from the exact Users response.
 - Users owns account and profile policy; Servers owns membership, roles, and
   channel permissions; Communications enforces approved access when admitting
   realtime connections.
 
-JWT validation remains disabled until the team approves the issuer, algorithm,
-key rotation, audiences, claims, and public-route contract.
+Malformed, forged, expired, or Users-rejected sessions receive the same generic
+`401 invalid_session`. A missing public key, unavailable Users service, timeout,
+or invalid Users response receives `503 session_validation_unavailable`. This
+keeps invalid credentials indistinguishable while not telling clients to log in
+again during an infrastructure failure.
+
+The public-key ring supports overlapping keys selected by `kid`. Users alone
+receives the private signing key. Rotation adds the new public key, switches
+Users to the matching private key and `kid`, retains the old public key for the
+access-token lifetime plus clock tolerance, then removes it.
+
+See [ADR 0002](adr/0002-session-enforcement.md) for alternatives and the
+[session walkthrough](session-authentication-walkthrough.md) for the complete
+request path.
+
+## Public session routes
+
+"Public" means the route does not require an access token; Users still validates
+credentials, refresh tokens, cookie origins, and session state.
+
+| Method and path | Why public |
+| --- | --- |
+| `POST /api/v1/users/sessions` | Exchanges email/password for a session; limited to 10 attempts/minute/IP in addition to the general limit |
+| `POST /api/v1/users/sessions/refresh` | Uses exactly one refresh credential source to rotate the session credential |
+| `DELETE /api/v1/users/sessions/current` | Uses the refresh credential and stays idempotent even when it is missing or invalid |
+| `GET /livez`, `GET /readyz` | Gateway orchestration probes |
+
+All `OPTIONS` requests bypass session authentication so the CORS plugin can
+answer browser preflights. Public registration and recovery paths are not listed
+until their owning issues define exact contracts; an unlisted route is protected
+by default.
 
 ## Routing boundary
 
@@ -56,10 +90,13 @@ the proxied WebSocket connection.
 
 ## Rate limiting
 
-Kong uses the `local` policy with counters in node-local memory. The existing
-limit remains 120 requests per minute per client IP and backend service. This
-general capacity guard does not implement the required login and recovery
-limits per IP and account; those remain pending their authentication contracts.
+Kong uses the `local` policy with counters in node-local memory. The general
+limit remains 120 requests per minute per client IP and backend service. Login
+has a narrower 10 requests per minute per-IP limit. An account-keyed limiter was
+not added: Kong has no trusted account identity before credential verification,
+and parsing an email from the login body into a rate-limit key would add sensitive
+body handling at the edge. Users independently caps concurrent Argon2 work.
+Recovery limits remain pending the recovery contract.
 
 The local deployment uses one gateway instance. Counters reset when that
 instance restarts and are not shared between replicas. Revisit counter

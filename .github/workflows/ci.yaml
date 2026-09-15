@@ -16,11 +16,15 @@ jobs:
     name: Validate configuration and image
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: discordia/discordia-gateway
 
     steps:
       - name: Check out repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          path: discordia/discordia-gateway
           persist-credentials: false
 
       - name: Build image
@@ -31,5 +35,30 @@ jobs:
           docker run --rm --entrypoint kong discordia-gateway:ci
           config parse /etc/kong/kong.yaml >/dev/null
 
+      - name: Verify session authentication policy
+        run: bash tests/run-unit.sh discordia-gateway:ci
+
       - name: Verify runtime identity
         run: test "$(docker image inspect --format '{{.Config.User}}' discordia-gateway:ci)" = "kong"
+
+      - name: Check out Users session producer
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: discordia-is2/discordia-users
+          ref: main
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
+          path: discordia/discordia-users
+          persist-credentials: false
+
+      - name: Check out Infra integration contract
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: discordia-is2/discordia-infra
+          ref: ${{ github.base_ref }}
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
+          path: discordia/discordia-infra
+          persist-credentials: false
+
+      - name: Verify the real session lifecycle through Gateway
+        working-directory: discordia/discordia-infra
+        run: bash scripts/assert-gateway-session-contract.sh .env.test.example compose.test.yaml
