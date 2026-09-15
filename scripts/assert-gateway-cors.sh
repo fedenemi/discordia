@@ -59,20 +59,13 @@ assert_allowed_origin_preflight() {
   test "$(header_value access-control-allow-origin "$headers")" = "$origin"
   test "$(header_value access-control-allow-methods "$headers" | normalize_set)" = "$expected_methods"
   test "$(header_value access-control-allow-headers "$headers" | normalize_set)" = "$expected_headers"
-  if grep --quiet --ignore-case '^access-control-allow-credentials:' "$headers"; then
-    echo 'Kong unexpectedly emitted a CORS credentials header.' >&2
-    exit 1
-  fi
+  test "$(header_value access-control-allow-credentials "$headers")" = "true"
 }
 
 assert_rejected_origin_preflight() {
   local headers=$1
   if grep --quiet --ignore-case '^access-control-allow-origin:' "$headers"; then
     echo 'Kong approved a disallowed CORS request.' >&2
-    exit 1
-  fi
-  if grep --quiet --ignore-case '^access-control-allow-credentials:' "$headers"; then
-    echo 'Kong unexpectedly emitted CORS credentials for a rejected request.' >&2
     exit 1
   fi
 }
