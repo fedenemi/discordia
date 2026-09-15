@@ -140,6 +140,41 @@ class MessageService:
             next_cursor=next_cursor,
         )
 
+    async def get_channel_messages_after(
+        self,
+        channel_id: UUID,
+        *,
+        after: int,
+        limit: int = 100,
+    ) -> list[MessageResult]:
+        """Retrieve chronological channel messages strictly after a sequence cursor.
+
+        Used to recover missed messages after WebSocket reconnection without gaps.
+        Returns messages in ascending order by sequence.
+        """
+        if limit < 1 or limit > 100:
+            raise MessageValidationError("limit must be between 1 and 100")
+        if after < 1:
+            raise MessageValidationError("after cursor must be greater than or equal to 1")
+
+        stream = await self._database.channel_streams.find_one({"_id": channel_id})
+        if stream is not None and stream.get("deleted_at") is not None:
+            raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
+
+        query: dict[str, Any] = {
+            "channel_id": channel_id,
+            "sequence": {"$gt": Int64(after)},
+        }
+
+        collection = self._database.messages.with_options(
+            read_preference=ReadPreference.PRIMARY,
+            read_concern=ReadConcern("majority"),
+        )
+        cursor = collection.find(query).sort("sequence", 1).limit(limit)
+        docs = await cursor.to_list(length=limit)
+
+        return [MessageResult.model_validate(doc) for doc in docs]
+
     async def _execute_send_transaction(self, command: SendMessageCommand) -> MessageResult:
 
         now = datetime.now(UTC)
