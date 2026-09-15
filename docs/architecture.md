@@ -25,7 +25,7 @@ longer-lived state changes should be propagated through idempotent events.
 The `/ws` endpoint handles realtime bidirectional channel messaging over WebSocket.
 It defines standard command and event envelopes:
 - Client commands: `subscribe` (subscribes connection to a channel topic) and `send_message` (submits message content with client-allocated UUID).
-- Server events: `message_ack` (acknowledges receipt and persistence to the sender), `message_created` (broadcasts persisted message to active channel subscribers), and `error` (structured error envelope with codes such as `invalid_json`, `invalid_payload`, `invalid_format`, `forbidden`, and `validation_error`).
+- Server events: `connected` (announces connection readiness upon WebSocket handshake), `message_ack` (acknowledges receipt and persistence to the sender), `message_created` (broadcasts persisted message to active channel subscribers), and `error` (structured error envelope with codes such as `invalid_json`, `invalid_payload`, `invalid_format`, `forbidden`, and `validation_error`).
 
 Durable message state belongs in MongoDB. WebRTC signaling is transient and
 must not be stored as message history. Media must never pass through FastAPI,
