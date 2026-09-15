@@ -6,6 +6,8 @@ compose_file=${2:?usage: assert-notifications-cors.sh ENV_FILE COMPOSE_FILE GATE
 gateway_url=${3:?usage: assert-notifications-cors.sh ENV_FILE COMPOSE_FILE GATEWAY_URL DIRECT_URL}
 direct_url=${4:?usage: assert-notifications-cors.sh ENV_FILE COMPOSE_FILE GATEWAY_URL DIRECT_URL}
 override_file=$(mktemp)
+temporary_directory=$(mktemp -d)
+temporary_key_directory="${temporary_directory}/users-auth"
 compose=(
   docker compose
   --project-name notifications-cors
@@ -20,10 +22,13 @@ direct_response_headers=$(mktemp)
 cleanup() {
   "${compose[@]}" down --remove-orphans --volumes >/dev/null 2>&1 || true
   rm -f "$override_file" "$direct_preflight_headers" "$direct_response_headers"
+  rm -rf -- "$temporary_directory"
 }
 trap cleanup EXIT
 
-cat >"$override_file" <<'YAML'
+bash "$script_dir/prepare-users-auth-keypair.sh" generate "$temporary_key_directory"
+
+cat >"$override_file" <<YAML
 volumes:
   notifications_postgres_data:
     name: discordia-cors-notifications
@@ -31,6 +36,9 @@ volumes:
   rabbitmq_data:
     name: discordia-cors-rabbitmq
     external: false
+secrets:
+  users_auth_public_key:
+    file: ${temporary_key_directory}/public.pem
 YAML
 
 "${compose[@]}" build gateway notifications
