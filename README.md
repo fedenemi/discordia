@@ -31,7 +31,10 @@ database only, migration credentials belong to one-off jobs, and API containers
 receive only runtime credentials. Do not commit `.env`. Keep the MongoDB keyfile
 and Users authentication keypair stable across ordinary restarts. The private RSA
 key is mounted only into Users; its generated public half is retained for Gateway
-verification work. Configure `USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS` as the
+verification. Local Compose copies the read-only private secret to a `0400`,
+Users-owned runtime file before starting the API as its normal non-root `app`
+user; Gateway receives only the public file. Configure
+`USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS` as the
 exact JSON list of browser origins allowed to refresh or revoke cookie sessions. Keep
 `RABBITMQ_NODE_HOSTNAME` stable when reusing existing data volumes.
 
@@ -104,6 +107,16 @@ Run the suites from their repositories:
 (cd ../discordia-notifications && ./gradlew test)
 ```
 
+Verify the complete session boundary with real Users, PostgreSQL, Gateway, and
+HTTP/WebSocket upstreams:
+
+```bash
+bash scripts/assert-gateway-session-contract.sh .env.test.example compose.test.yaml
+```
+
+This assertion creates its own keypair and temporary Compose project, verifies
+login through immediate logout/revocation, and removes the isolated stack.
+
 Stop test dependencies with:
 
 ```bash
@@ -122,7 +135,9 @@ and [Database roles](docs/database-roles.md) for the operational boundaries. The
 request, and CI rules; [engineering standards](docs/engineering-standards.md)
 define the shared architecture guardrails. [System architecture](docs/system-architecture.md)
 records service ownership and communication boundaries. Architecture decisions
-are recorded under `docs/adr`. [Work templates](docs/templates.md) provide the
+are recorded under `docs/adr`, including the
+[local Users signing-key handoff](docs/adr/0003-local-users-signing-key-handoff.md).
+[Work templates](docs/templates.md) provide the
 minimum structure for Linear issues and pull-request descriptions.
 
 The [persistence index](docs/persistence-design.md) links the service models,

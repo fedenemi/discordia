@@ -1,5 +1,36 @@
 name: discordia-test
 
+x-users-test-build: &users-test-build
+  context: ../discordia-users
+  dockerfile: Dockerfile
+
+x-users-test-environment: &users-test-environment
+  DATABASE_HOST: users-db-test
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${USERS_DATABASE_NAME:?copy .env.test.example to .env.test}
+  DATABASE_USER: ${USERS_DATABASE_USER:?copy .env.test.example to .env.test}
+  DATABASE_PASSWORD: ${USERS_DATABASE_PASSWORD:?copy .env.test.example to .env.test}
+  AUTH_PRIVATE_KEY_PATH: /run/discordia/users-auth-private-key.pem
+  AUTH_KEY_ID: ${USERS_AUTH_KEY_ID:-discordia-local-1}
+  AUTH_ISSUER: ${USERS_AUTH_ISSUER:-discordia-users}
+  AUTH_AUDIENCE: ${USERS_AUTH_AUDIENCE:-discordia-api}
+  AUTH_ACCESS_TOKEN_TTL_SECONDS: ${USERS_AUTH_ACCESS_TOKEN_TTL_SECONDS:-900}
+  AUTH_SESSION_TTL_SECONDS: ${USERS_AUTH_SESSION_TTL_SECONDS:-604800}
+  AUTH_CLOCK_SKEW_SECONDS: ${USERS_AUTH_CLOCK_SKEW_SECONDS:-30}
+  AUTH_PASSWORD_VERIFY_CONCURRENCY: ${USERS_AUTH_PASSWORD_VERIFY_CONCURRENCY:-2}
+  AUTH_REFRESH_COOKIE_NAME: ${USERS_AUTH_REFRESH_COOKIE_NAME:-discordia_refresh}
+  AUTH_REFRESH_COOKIE_SECURE: ${USERS_AUTH_REFRESH_COOKIE_SECURE:-false}
+  AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS: '${USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS:-["http://127.0.0.1:18008"]}'
+  HEALTH_READINESS_TIMEOUT_SECONDS: 2
+
+x-users-test-migration-environment: &users-test-migration-environment
+  DATABASE_HOST: users-db-test
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${USERS_DATABASE_NAME:?copy .env.test.example to .env.test}
+  DATABASE_MIGRATION_USER: ${USERS_DATABASE_MIGRATION_USER:?copy .env.test.example to .env.test}
+  DATABASE_MIGRATION_PASSWORD: ${USERS_DATABASE_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+  DATABASE_RUNTIME_ROLE: ${USERS_DATABASE_RUNTIME_ROLE:?copy .env.test.example to .env.test}
+
 x-test-healthcheck: &test-healthcheck
   test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
   interval: 2s
@@ -50,6 +81,81 @@ services:
     depends_on:
       users-db-test:
         condition: service_healthy
+
+  users-migrations:
+    image: discordia-users:test
+    build: *users-test-build
+    environment: *users-test-migration-environment
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      users-db-bootstrap-test:
+        condition: service_completed_successfully
+
+  users:
+    image: discordia-users:test
+    build: *users-test-build
+    user: root
+    entrypoint: ["/bin/sh", "/opt/discordia/run-users-with-private-key.sh"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment: *users-test-environment
+    depends_on:
+      users-migrations:
+        condition: service_completed_successfully
+    secrets:
+      - users_auth_private_key
+    volumes:
+      - ./scripts/support/run-users-with-private-key.sh:/opt/discordia/run-users-with-private-key.sh:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen("http://127.0.0.1:8000/readyz", timeout=3).close()
+      interval: 2s
+      timeout: 4s
+      retries: 15
+      start_period: 3s
+
+  gateway:
+    image: discordia-gateway:test
+    build:
+      context: ../discordia-gateway
+      dockerfile: Dockerfile
+    ports:
+      - "${TEST_API_BIND_ADDRESS:-127.0.0.1}:${GATEWAY_TEST_HOST_PORT:-18016}:8000"
+    secrets:
+      - users_auth_public_key
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
+
+  identity-echo:
+    image: discordia-users:test
+    entrypoint: ["python", "/test-support/identity-echo.py"]
+    volumes:
+      - ./scripts/support:/test-support:ro
+    networks:
+      default:
+        aliases:
+          - servers
+          - communications
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=3).close()
+      interval: 2s
+      timeout: 4s
+      retries: 15
+      start_period: 3s
 
   servers-db-test:
     image: postgres:17.9-bookworm
@@ -223,3 +329,9 @@ services:
     depends_on:
       communications-db-test:
         condition: service_healthy
+
+secrets:
+  users_auth_private_key:
+    file: ${USERS_AUTH_PRIVATE_KEY_PATH:-./.secrets/auth/users-test/private.pem}
+  users_auth_public_key:
+    file: ${USERS_AUTH_PUBLIC_KEY_PATH:-./.secrets/auth/users-test/public.pem}

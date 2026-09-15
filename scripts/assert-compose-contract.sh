@@ -16,7 +16,7 @@ value() {
 }
 
 test "$(value '.services.users.environment.AUTH_PRIVATE_KEY_PATH')" = \
-  '/run/secrets/users_auth_private_key'
+  '/run/discordia/users-auth-private-key.pem'
 test "$(value '.services.users.environment.AUTH_KEY_ID')" = 'discordia-local-1'
 test "$(value '.services.users.environment.AUTH_ISSUER')" = 'discordia-users'
 test "$(value '.services.users.environment.AUTH_AUDIENCE')" = 'discordia-api'
@@ -28,8 +28,15 @@ test "$(value '.services.users.environment.AUTH_REFRESH_COOKIE_NAME')" = 'discor
 test "$(value '.services.users.environment.AUTH_REFRESH_COOKIE_SECURE')" = 'false'
 test "$(value '.services.users.environment.AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS')" = '["http://127.0.0.1:18008"]'
 test "$(value '.services.users.secrets[0].source')" = 'users_auth_private_key'
+test "$(value '.services.users.user')" = 'root'
+test "$(value '.services.users.entrypoint | join(" ")')" = \
+  '/bin/sh /opt/discordia/run-users-with-private-key.sh'
+test "$(value '.services.users.command | join(" ")')" = \
+  'uvicorn app.main:app --host 0.0.0.0 --port 8000'
+test "$(value '.services.users.volumes[] | select(.target == "/opt/discordia/run-users-with-private-key.sh") | .read_only')" = 'true'
 
 test "$(value '.services.gateway.healthcheck.test | join(" ")')" = 'CMD kong health'
+test "$(value '.services.gateway.secrets[0].source')" = 'users_auth_public_key'
 
 test "$(value '.services.notifications.environment.SERVER_ADDRESS')" = '0.0.0.0'
 test "$(value '.services.notifications.environment.SERVER_PORT')" = '8080'
