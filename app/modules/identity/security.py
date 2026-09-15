@@ -31,8 +31,8 @@ _DUMMY_PASSWORD_HASH = (
 _REFRESH_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 
-class Argon2PasswordVerifier:
-    """Bound memory-hard work and make known and unknown account timing less distinct."""
+class Argon2PasswordProcessor:
+    """Bound all memory-hard password work and keep login timing indistinguishable."""
 
     def __init__(self, max_concurrency: int) -> None:
         """Share one limiter across requests so concurrent hashes cannot grow unbounded."""
@@ -46,6 +46,14 @@ class Argon2PasswordVerifier:
             self._verify_sync,
             password,
             encoded_hash,
+            limiter=self._limiter,
+        )
+
+    async def hash(self, password: str) -> str:
+        """Hash a new password off the event loop under the shared Argon2 capacity limit."""
+        return await to_thread.run_sync(
+            self._password_hash.hash,
+            password,
             limiter=self._limiter,
         )
 
