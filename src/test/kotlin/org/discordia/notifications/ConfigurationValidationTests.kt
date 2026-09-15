@@ -11,6 +11,7 @@ import org.discordia.notifications.config.ChannelReadProperties
 import org.discordia.notifications.config.DatabaseProperties
 import org.discordia.notifications.config.HealthReadinessProperties
 import org.discordia.notifications.config.RabbitProbeProperties
+import org.discordia.notifications.config.RecoveryEmailProperties
 import org.discordia.notifications.config.SmtpProbeProperties
 import org.discordia.notifications.controller.MarkChannelReadController
 import org.junit.jupiter.api.Test
@@ -145,6 +146,47 @@ class ConfigurationValidationTests {
     }
 
     @Test
+    fun recoveryEmailMayRemainDisabledWithoutSecrets() {
+        runner.withPropertyValues("discordia.recovery-email.enabled=false").run { context ->
+            assertNull(context.startupFailure)
+        }
+    }
+
+    @Test
+    fun enabledRecoveryEmailRequiresSafeDeliveryAndKeySettings() {
+        listOf(
+                "discordia.recovery-email.from-address=" to validRecoveryProperties(),
+                "discordia.recovery-email.from-address=Name <mail@example.com>" to
+                    validRecoveryProperties(),
+                "discordia.recovery-email.recovery-link-base-url=relative" to
+                    validRecoveryProperties(),
+                "discordia.recovery-email.recovery-link-base-url=https://user@app.example/reset" to
+                    validRecoveryProperties(),
+                "discordia.recovery-email.recovery-link-base-url=https://app.example/reset?x=1" to
+                    validRecoveryProperties(),
+                "discordia.recovery-email.envelope-key-id=" to validRecoveryProperties(),
+                "discordia.recovery-email.envelope-key=short" to validRecoveryProperties(),
+                "discordia.recovery-email.lease-duration=0s" to validRecoveryProperties(),
+                "discordia.recovery-email.lease-duration=11m" to validRecoveryProperties(),
+            )
+            .forEach { (invalid, valid) ->
+                assertBindingFailure(
+                    *valid
+                        .filterNot { it.substringBefore('=') == invalid.substringBefore('=') }
+                        .toTypedArray(),
+                    invalid,
+                )
+            }
+    }
+
+    @Test
+    fun acceptsACompleteEnabledRecoveryEmailConfiguration() {
+        runner.withPropertyValues(*validRecoveryProperties()).run { context ->
+            assertNull(context.startupFailure)
+        }
+    }
+
+    @Test
     fun channelReadEndpointIsAbsentWhileDisabledAndPresentWhenEnabled() {
         endpointRunner.withPropertyValues("discordia.channel-read.enabled=false").run { context ->
             assertTrue(context.getBeansOfType(MarkChannelReadHandler::class.java).isEmpty())
@@ -182,6 +224,16 @@ class ConfigurationValidationTests {
             "discordia.channel-read.max-response-bytes=16384",
         )
 
+    private fun validRecoveryProperties(): Array<String> =
+        arrayOf(
+            "discordia.recovery-email.enabled=true",
+            "discordia.recovery-email.from-address=no-reply@discordia.local",
+            "discordia.recovery-email.recovery-link-base-url=https://app.example/password-recovery",
+            "discordia.recovery-email.envelope-key-id=recovery-key-v1",
+            "discordia.recovery-email.envelope-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "discordia.recovery-email.lease-duration=30s",
+        )
+
     private data class InvalidSetting(val property: String, val zero: String, val negative: String)
 
     private companion object {
@@ -205,6 +257,7 @@ class ConfigurationValidationTests {
 @TestConfiguration(proxyBeanMethods = false)
 @EnableConfigurationProperties(
     ChannelReadProperties::class,
+    RecoveryEmailProperties::class,
     DatabaseProperties::class,
     RabbitProbeProperties::class,
     SmtpProbeProperties::class,
