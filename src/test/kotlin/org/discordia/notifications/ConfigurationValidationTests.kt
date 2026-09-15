@@ -71,6 +71,40 @@ class ConfigurationValidationTests {
     }
 
     @Test
+    fun unreadIsDisabledByDefaultAndCanBeEnabledWithoutMarkRead() {
+        runner.run { context ->
+            assertNull(context.startupFailure)
+            val properties = context.getBean(ChannelReadProperties::class.java)
+            assertFalse(unreadEnabled(properties), "unread traffic must be gated by default")
+        }
+
+        endpointRunner.withPropertyValues(*validEnabledUnreadProperties()).run { context ->
+            assertNull(context.startupFailure)
+            assertTrue(context.getBeansOfType(MarkChannelReadHandler::class.java).isEmpty())
+            assertTrue(context.getBeansOfType(MarkChannelReadController::class.java).isEmpty())
+            assertTrue(unreadEnabled(context.getBean(ChannelReadProperties::class.java)))
+        }
+    }
+
+    @Test
+    fun enabledUnreadRequiresANonblankProviderCredential() {
+        listOf("", "   ").forEach { credential ->
+            assertBindingFailure(
+                "discordia.channel-read.enabled=false",
+                "discordia.channel-read.unread-enabled=true",
+                "discordia.channel-read.service-credential=$credential",
+            )
+        }
+    }
+
+    @Test
+    fun unreadDeadlineMustBePositive() {
+        listOf("0ms", "-1ms").forEach { value ->
+            assertBindingFailure("discordia.channel-read.unread-deadline=$value")
+        }
+    }
+
+    @Test
     fun serviceCredentialRejectsCarriageReturnsAndLineFeeds() {
         listOf("fixture\r", "fixture\n", "fixture\r\n").forEach { credential ->
             assertFalse(
@@ -181,6 +215,18 @@ class ConfigurationValidationTests {
             "discordia.channel-read.service-credential=fixture-secret",
             "discordia.channel-read.max-response-bytes=16384",
         )
+
+    private fun validEnabledUnreadProperties(): Array<String> =
+        arrayOf(
+            "discordia.channel-read.enabled=false",
+            "discordia.channel-read.unread-enabled=true",
+            "discordia.channel-read.unread-deadline=4s",
+            "discordia.channel-read.service-credential=fixture-secret",
+        )
+
+    /** Reflection keeps test source compilable before the new property exists. */
+    private fun unreadEnabled(properties: ChannelReadProperties): Boolean =
+        properties.javaClass.getMethod("getUnreadEnabled").invoke(properties) as Boolean
 
     private data class InvalidSetting(val property: String, val zero: String, val negative: String)
 
