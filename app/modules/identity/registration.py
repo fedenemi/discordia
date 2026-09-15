@@ -105,16 +105,19 @@ class RegistrationService:
 
     async def register(self, command: RegistrationCommand) -> EstablishedSession:
         """Return session credentials only after every registration row commits."""
+
         display_name = _normalize_display_name(command.display_name)
         email = _normalize_and_validate_email(command.email)
         _require_strong_password(command.password)
         password_hash = await self._password_hasher.hash(command.password)
         user_id = uuid4()
+
         new_session, established_session = self._prepare_initial_session(
             user_id,
             _INITIAL_SECURITY_VERSION,
             _INITIAL_STAFF_STATE,
         )
+
         await self._repository.add(
             NewRegistration(
                 user_id=user_id,
@@ -147,12 +150,14 @@ class RegistrationService:
             created_at=created_at,
             expires_at=expires_at,
         )
+
         access_token, access_expires_at = self._access_token_issuer.issue(
             user_id=user_id,
             session_id=session_id,
             security_version=security_version,
             issued_at=created_at,
         )
+
         return (
             new_session,
             EstablishedSession(
