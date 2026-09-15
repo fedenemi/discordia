@@ -24,6 +24,21 @@ before the dependent work; do not merge unfinished prerequisite code just to
 unblock a dependent pull request. Preserve prerequisite commit ancestry during
 integration so dependent branches do not reintroduce the same changes.
 
+When creating a work branch from a remote ref, prevent Git from assigning that
+ref as its upstream:
+
+```bash
+git fetch origin
+git switch --no-track -c feature/DIS-98 origin/main
+git push --set-upstream origin HEAD
+```
+
+Before committing or pushing, `git branch -vv` must show that a published work
+branch tracks `origin/<same-branch>`, never `origin/dev` or `origin/main`. Repair
+a mismatch with `git branch --unset-upstream` followed by
+`git push --set-upstream origin HEAD`. Never push a work-branch refspec to `dev`
+or `main`.
+
 `dev` is the only branch promoted to `main` and must always be releasable. Do not
 merge unfinished work into it. After merging a hotfix into `dev`, immediately
 promote `dev` through a normal pull request; hotfixes never bypass CI.
