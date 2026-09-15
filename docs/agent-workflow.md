@@ -80,6 +80,8 @@ acceptance criterion, constraint, or out-of-scope decision.
   diff statistics. Identify unrelated dirty paths without modifying them.
 - Confirm the issue, affected repositories, expected base branch, and required
   verification.
+- For branch or publication work, enforce the branch/upstream invariant in
+  [Repository workflow](repository-workflow.md) before committing or pushing.
 
 ### 2. Research
 
