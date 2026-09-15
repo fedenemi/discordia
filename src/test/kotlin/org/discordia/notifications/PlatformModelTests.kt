@@ -160,11 +160,15 @@ class PlatformModelTests {
         assertFails { Base64Url.decode("A") }
         assertFails { ProtectedRecoveryEnvelope(0, "key-1", nonce, ciphertext) }
         assertFails { ProtectedRecoveryEnvelope(1, "", nonce, ciphertext) }
+        assertFails { ProtectedRecoveryEnvelope(1, "k".repeat(129), nonce, ciphertext) }
         assertFails {
             ProtectedRecoveryEnvelope(1, "key-1", Base64Url.encode(ByteArray(11)), ciphertext)
         }
         assertFails {
             ProtectedRecoveryEnvelope(1, "key-1", nonce, Base64Url.encode(ByteArray(15)))
+        }
+        assertFails {
+            ProtectedRecoveryEnvelope(1, "key-1", nonce, Base64Url.encode(ByteArray(1025)))
         }
     }
 }
