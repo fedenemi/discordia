@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from app.core.config import Settings
 from app.core.errors import InvalidRequestError, InvalidRequestErrorResponse
 from app.modules.identity.authentication import (
+    EstablishedSession,
     InvalidCredentialsError,
     LoginCommand,
     LoginService,
@@ -86,30 +87,11 @@ async def create_session(
     established_session = await login_service.establish(
         LoginCommand(email=submitted_credentials.email, password=submitted_credentials.password),
     )
-    settings: Settings = request.app.state.settings
-    response.headers["Cache-Control"] = "no-store"
-
-    refresh_token: str | None = None
-    if submitted_credentials.refresh_token_delivery is RefreshTokenDelivery.COOKIE:
-        _set_refresh_cookie(
-            response,
-            established_session.refresh_token,
-            settings,
-            established_session.session_expires_at,
-        )
-    else:
-        refresh_token = established_session.refresh_token
-
-    return CreateSessionResponse(
-        access_token=established_session.access_token,
-        access_token_expires_at=established_session.access_token_expires_at,
-        session_expires_at=established_session.session_expires_at,
-        identity=SessionIdentity(
-            user_id=established_session.user_id,
-            session_id=established_session.session_id,
-            is_staff=established_session.is_staff,
-        ),
-        refresh_token=refresh_token,
+    return deliver_established_session(
+        established_session,
+        submitted_credentials.refresh_token_delivery,
+        response,
+        request.app.state.settings,
     )
 
 
@@ -239,6 +221,37 @@ def _resolve_refresh_credential(
     return PresentedRefreshCredential(
         refresh_token=body_refresh_token,
         was_delivered_by_cookie=False,
+    )
+
+
+def deliver_established_session(
+    established_session: EstablishedSession,
+    delivery: RefreshTokenDelivery,
+    response: Response,
+    settings: Settings,
+) -> CreateSessionResponse:
+    """Apply the same exclusive refresh-delivery contract to login and registration."""
+    response.headers["Cache-Control"] = "no-store"
+    refresh_token: str | None = None
+    if delivery is RefreshTokenDelivery.COOKIE:
+        _set_refresh_cookie(
+            response,
+            established_session.refresh_token,
+            settings,
+            established_session.session_expires_at,
+        )
+    else:
+        refresh_token = established_session.refresh_token
+    return CreateSessionResponse(
+        access_token=established_session.access_token,
+        access_token_expires_at=established_session.access_token_expires_at,
+        session_expires_at=established_session.session_expires_at,
+        identity=SessionIdentity(
+            user_id=established_session.user_id,
+            session_id=established_session.session_id,
+            is_staff=established_session.is_staff,
+        ),
+        refresh_token=refresh_token,
     )
 
 

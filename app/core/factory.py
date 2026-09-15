@@ -16,6 +16,21 @@ from app.core.errors import InvalidRequestError, invalid_request_handler
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
 from app.modules.identity.authentication import InvalidCredentialsError, LoginService
+from app.modules.identity.registration import (
+    EmailAlreadyRegisteredError,
+    InvalidDisplayNameError,
+    InvalidRegistrationEmailError,
+    RegistrationService,
+    WeakPasswordError,
+)
+from app.modules.identity.registration_repository import SqlAlchemyRegistrationRepository
+from app.modules.identity.registration_router import (
+    email_already_registered_handler,
+    invalid_display_name_handler,
+    invalid_registration_email_handler,
+    weak_password_handler,
+)
+from app.modules.identity.registration_router import router as identity_registration_router
 from app.modules.identity.repository import (
     SqlAlchemyLoginUnitOfWork,
     SqlAlchemySessionLifecycleRepository,
@@ -29,7 +44,7 @@ from app.modules.identity.router import (
 from app.modules.identity.router import internal_router as identity_internal_router
 from app.modules.identity.router import router as identity_router
 from app.modules.identity.security import (
-    Argon2PasswordVerifier,
+    Argon2PasswordProcessor,
     RandomRefreshCredentialIssuer,
     RsaAccessTokenIssuer,
     Sha256RefreshTokenLookupKeyDeriver,
@@ -68,11 +83,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session_factory = create_session_factory(engine)
         application.state.session_factory = session_factory
         refresh_credential_issuer = RandomRefreshCredentialIssuer()
+        password_processor = Argon2PasswordProcessor(
+            resolved_settings.auth.password_verify_concurrency
+        )
         application.state.login_service = LoginService(
             unit_of_work=SqlAlchemyLoginUnitOfWork(session_factory),
-            password_verifier=Argon2PasswordVerifier(
-                resolved_settings.auth.password_verify_concurrency
-            ),
+            password_verifier=password_processor,
+            refresh_credential_issuer=refresh_credential_issuer,
+            access_token_issuer=access_token_issuer,
+            session_ttl_seconds=resolved_settings.auth.session_ttl_seconds,
+        )
+        application.state.registration_service = RegistrationService(
+            repository=SqlAlchemyRegistrationRepository(session_factory),
+            password_hasher=password_processor,
             refresh_credential_issuer=refresh_credential_issuer,
             access_token_issuer=access_token_issuer,
             session_ttl_seconds=resolved_settings.auth.session_ttl_seconds,
@@ -95,9 +118,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     application.include_router(health_router)
+    application.include_router(identity_registration_router)
     application.include_router(identity_router)
     application.include_router(identity_internal_router)
     application.add_exception_handler(InvalidCredentialsError, invalid_credentials_handler)
+    application.add_exception_handler(
+        EmailAlreadyRegisteredError,
+        email_already_registered_handler,
+    )
+    application.add_exception_handler(
+        InvalidRegistrationEmailError,
+        invalid_registration_email_handler,
+    )
+    application.add_exception_handler(WeakPasswordError, weak_password_handler)
+    application.add_exception_handler(InvalidDisplayNameError, invalid_display_name_handler)
     application.add_exception_handler(InvalidSessionError, invalid_session_handler)
     application.add_exception_handler(
         DisallowedRefreshCookieOriginError,
