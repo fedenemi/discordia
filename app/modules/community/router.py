@@ -9,8 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_session
 from app.modules.community.deps import get_current_user_id
-from app.modules.community.schemas import CreateServerRequest, CreateServerResponse
-from app.modules.community.service import create_server
+from app.modules.community.schemas import (
+    CreateServerRequest,
+    CreateServerResponse,
+    ServerNavigationResponse,
+)
+from app.modules.community.service import create_server, get_server_navigation
 
 router = APIRouter()
 
@@ -44,3 +48,22 @@ async def create_server_endpoint(
         )
 
     return response
+
+
+@router.get(
+    "/{server_id}",
+    response_model=ServerNavigationResponse,
+    summary="Get accessible server navigation data",
+    description=(
+        "Return the server and channel data needed for navigation when the "
+        "authenticated user is a current member."
+    ),
+    responses={404: {"description": "Server not found"}},
+)
+async def get_server_navigation_endpoint(
+    server_id: UUID,
+    user_id: CurrentUserId,
+    session: DbSession,
+) -> ServerNavigationResponse:
+    """Return a member-visible server without turning the endpoint into discovery."""
+    return await get_server_navigation(session, user_id, server_id)
