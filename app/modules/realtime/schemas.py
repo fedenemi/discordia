@@ -14,6 +14,11 @@ class SubscribeCommand(BaseModel):
 
     type: Literal["subscribe"]
     channel_id: UUID
+    after: int | None = Field(
+        default=None,
+        ge=1,
+        description="Sequence cursor to recover missed messages strictly after this sequence.",
+    )
 
 
 class SendMessageCommand(BaseModel):
