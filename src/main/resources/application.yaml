@@ -67,6 +67,13 @@ discordia:
     max-response-bytes: ${CHANNEL_READ_MAX_RESPONSE_BYTES:16384}
     service-auth-header: ${CHANNEL_READ_SERVICE_AUTH_HEADER:X-Service-Authorization}
     service-credential: ${CHANNEL_READ_SERVICE_CREDENTIAL:}
+  recovery-email:
+    enabled: ${RECOVERY_EMAIL_ENABLED:false}
+    from-address: ${RECOVERY_EMAIL_FROM:}
+    recovery-link-base-url: ${RECOVERY_EMAIL_LINK_BASE_URL:http://localhost:5173/password-recovery}
+    envelope-key-id: ${RECOVERY_ENVELOPE_KEY_ID:}
+    envelope-key: ${RECOVERY_ENVELOPE_KEY:}
+    lease-duration: ${RECOVERY_EMAIL_LEASE_SECONDS:30}s
 
 ---
 spring:
@@ -108,7 +115,7 @@ management:
         liveness:
           include: livenessState
         readiness:
-          include: readinessState,schema,rabbit,mail,channelActivityListener,membershipListener
+          include: readinessState,schema,rabbit,mail,channelActivityListener,membershipListener,recoveryEmailListener
   health:
     db:
       enabled: false
