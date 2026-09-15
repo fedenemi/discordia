@@ -116,3 +116,35 @@ async def test_message_history_fenced_channel_raises_error(
             await service.get_channel_history(channel_id)
     finally:
         await database.channel_streams.delete_one({"_id": channel_id})
+
+
+async def test_message_recovery_after_sequence(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    client, database = runtime_database
+    service = MessageService(database=database, client=client)
+
+    server_id = uuid4()
+    channel_id = uuid4()
+    author_id = uuid4()
+
+    try:
+        for i in range(1, 6):
+            command = SendMessageCommand(
+                server_id=server_id,
+                channel_id=channel_id,
+                author_id=author_id,
+                client_message_id=uuid4(),
+                content=f"Message {i}",
+            )
+            await service.persist_channel_message(command)
+
+        # Recover messages strictly after sequence 2
+        missed = await service.get_channel_messages_after(channel_id, after=2)
+        assert len(missed) == 3
+        assert [m.sequence for m in missed] == [3, 4, 5]
+        assert [m.content for m in missed] == ["Message 3", "Message 4", "Message 5"]
+    finally:
+        await database.message_outbox.delete_many({"channel_id": channel_id})
+        await database.messages.delete_many({"channel_id": channel_id})
+        await database.channel_streams.delete_one({"_id": channel_id})
