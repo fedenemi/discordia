@@ -1,6 +1,6 @@
 # ADR 0003: Hand off the local Users signing key without weakening it
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-14
 - Issues: DIS-146, discovered while verifying DIS-99
 
