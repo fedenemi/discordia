@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 from app.modules.identity.security import (
-    Argon2PasswordVerifier,
+    Argon2PasswordProcessor,
     RandomRefreshCredentialIssuer,
     RsaAccessTokenIssuer,
     Sha256RefreshTokenLookupKeyDeriver,
@@ -20,7 +20,7 @@ from app.modules.identity.security import (
 
 
 async def test_password_verifier_uses_argon2_and_hides_the_dummy_result() -> None:
-    verifier = Argon2PasswordVerifier(max_concurrency=2)
+    verifier = Argon2PasswordProcessor(max_concurrency=2)
     encoded = (
         "$argon2id$v=19$m=65536,t=3,p=4$QbbcqKRjjswl7QImrYxfcQ$"
         "pl17vSX0dojDWD21Z2j5ld5s9s5ZS/g/2fJEBjjPG1Q"
@@ -31,8 +31,8 @@ async def test_password_verifier_uses_argon2_and_hides_the_dummy_result() -> Non
     assert await verifier.verify("wrong-password", encoded) is False
 
 
-async def test_password_verifier_offloads_and_bounds_argon2_work(monkeypatch) -> None:
-    verifier = Argon2PasswordVerifier(max_concurrency=2)
+async def test_password_processor_offloads_and_jointly_bounds_hash_and_verify(monkeypatch) -> None:
+    processor = Argon2PasswordProcessor(max_concurrency=2)
     caller_thread = threading.get_ident()
     release = threading.Event()
     two_started = threading.Event()
@@ -41,7 +41,7 @@ async def test_password_verifier_offloads_and_bounds_argon2_work(monkeypatch) ->
     maximum_active = 0
     worker_threads: set[int] = set()
 
-    def blocking_verify(_password: str, _encoded_hash: str) -> bool:
+    def blocking_work():
         nonlocal active, maximum_active
         with lock:
             active += 1
@@ -52,17 +52,39 @@ async def test_password_verifier_offloads_and_bounds_argon2_work(monkeypatch) ->
         release.wait(timeout=2)
         with lock:
             active -= 1
+
+    def blocking_verify(_password: str, _encoded_hash: str) -> bool:
+        blocking_work()
         return True
 
-    monkeypatch.setattr(verifier._password_hash, "verify", blocking_verify)
-    tasks = [asyncio.create_task(verifier.verify("password", "encoded")) for _ in range(3)]
+    def blocking_hash(_password: str) -> str:
+        blocking_work()
+        return "encoded"
+
+    monkeypatch.setattr(processor._password_hash, "verify", blocking_verify)
+    monkeypatch.setattr(processor._password_hash, "hash", blocking_hash)
+    tasks = [
+        asyncio.create_task(processor.verify("password", "encoded")),
+        asyncio.create_task(processor.hash("password")),
+        asyncio.create_task(processor.verify("password", "encoded")),
+    ]
     try:
         assert await asyncio.to_thread(two_started.wait, 1)
         assert maximum_active == 2
         assert caller_thread not in worker_threads
     finally:
         release.set()
-    assert await asyncio.gather(*tasks) == [True, True, True]
+    assert await asyncio.gather(*tasks) == [True, "encoded", True]
+
+
+async def test_password_processor_creates_an_argon2id_hash() -> None:
+    processor = Argon2PasswordProcessor(max_concurrency=2)
+
+    encoded = await processor.hash("CorrectPassword1")
+
+    assert encoded.startswith("$argon2id$")
+    assert encoded != "CorrectPassword1"
+    assert await processor.verify("CorrectPassword1", encoded) is True
 
 
 def test_refresh_token_contains_256_random_bits_and_hashes_only_raw_material() -> None:
