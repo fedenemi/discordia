@@ -15,6 +15,7 @@ from app.modules.realtime.adapter import get_fanout_adapter
 from app.modules.realtime.manager import ConnectionManager
 from app.modules.realtime.schemas import (
     ChannelMessageEvent,
+    ConnectedEvent,
     ErrorEvent,
     MessageAckEvent,
     SendMessageCommand,
@@ -46,7 +47,7 @@ async def websocket_connection(
     current_user_id = UUID("00000000-0000-0000-0000-000000000001")
 
     await websocket.accept()
-    await websocket.send_json({"type": "connected"})
+    await websocket.send_json(ConnectedEvent().model_dump(mode="json"))
 
     try:
         while True:
@@ -87,6 +88,8 @@ async def websocket_connection(
                     await websocket.send_json(err.model_dump(mode="json"))
                     continue
 
+                # Note: ChannelAccessVerifier will be extended with explicit write
+                # permissions in DIS-152. For now, can_view_channel gates both.
                 if not await access_verifier.can_view_channel(current_user_id, cmd.channel_id):
                     err = ErrorEvent(code="forbidden", message="Access denied to channel")
                     await websocket.send_json(err.model_dump(mode="json"))

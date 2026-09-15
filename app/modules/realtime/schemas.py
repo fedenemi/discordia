@@ -36,6 +36,12 @@ class SendMessageCommand(BaseModel):
         return value
 
 
+class ConnectedEvent(BaseModel):
+    """Server event confirming WebSocket connection readiness."""
+
+    type: Literal["connected"] = "connected"
+
+
 class MessageAckEvent(BaseModel):
     """Server acknowledgement for a sent message."""
 

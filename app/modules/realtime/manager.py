@@ -1,12 +1,15 @@
 """WebSocket connection manager for realtime delivery."""
 
 import asyncio
+import logging
 from collections import defaultdict
 from uuid import UUID
 
-from fastapi import WebSocket
+from fastapi import WebSocket, WebSocketDisconnect
 
 from app.modules.realtime.adapter import FanoutAdapter
+
+logger = logging.getLogger(__name__)
 
 
 class ConnectionManager:
@@ -53,8 +56,12 @@ class ConnectionManager:
                 for ws in websockets:
                     try:
                         await ws.send_text(message_json)
-                    except Exception:
-                        # If a websocket fails to send, remove it
+                    except (WebSocketDisconnect, RuntimeError) as exc:
+                        logger.warning(
+                            "WebSocket send failed for channel %s, removing subscriber: %s",
+                            channel_id,
+                            exc,
+                        )
                         self.unsubscribe(ws, channel_id)
         except asyncio.CancelledError:
             # Task cancelled when last subscriber leaves

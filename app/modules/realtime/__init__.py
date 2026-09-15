@@ -2,6 +2,7 @@
 
 from app.modules.realtime.schemas import (
     ChannelMessageEvent,
+    ConnectedEvent,
     ErrorEvent,
     MessageAckEvent,
     SendMessageCommand,
@@ -10,6 +11,7 @@ from app.modules.realtime.schemas import (
 
 __all__ = [
     "ChannelMessageEvent",
+    "ConnectedEvent",
     "ErrorEvent",
     "MessageAckEvent",
     "SendMessageCommand",
