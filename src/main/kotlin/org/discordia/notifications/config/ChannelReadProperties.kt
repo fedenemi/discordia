@@ -15,6 +15,8 @@ import org.springframework.validation.annotation.Validated
 class ChannelReadProperties(
     /** Keeps the endpoint disabled until the upstream contracts are available. */
     val enabled: Boolean = false,
+    /** Keeps the server unread snapshot disabled until its upstream contract is available. */
+    val unreadEnabled: Boolean = false,
     @field:NotBlank val serversBaseUrl: String = "http://servers:8000",
     @field:NotBlank val communicationsBaseUrl: String = "http://communications:8000",
     @field:NotBlank val serversAccessPath: String = "/internal/v1/channel-access-decisions",
@@ -22,6 +24,8 @@ class ChannelReadProperties(
     val communicationsSequencePath: String = "/internal/v1/channel-sequence-validations",
     val connectTimeout: Duration = Duration.ofSeconds(2),
     val responseTimeout: Duration = Duration.ofSeconds(2),
+    /** Overall deadline for collecting a complete paged server visibility snapshot. */
+    val unreadDeadline: Duration = Duration.ofSeconds(4),
     @field:Min(1) @field:Max(1_048_576) val maxResponseBytes: Int = 16 * 1024,
     @field:NotBlank val serviceAuthHeader: String = "X-Service-Authorization",
     /** Credential used for both provisional internal provider contracts. */
@@ -45,10 +49,14 @@ class ChannelReadProperties(
     @AssertTrue(message = "Channel-read response timeout must be positive")
     fun hasPositiveResponseTimeout(): Boolean = isUsableTimeout(responseTimeout)
 
-    /** Requires a safe provider credential only for the enabled request-time workflow. */
+    /** Returns whether the complete unread visibility operation has a usable deadline. */
+    @AssertTrue(message = "Channel-read unread deadline must be positive")
+    fun hasPositiveUnreadDeadline(): Boolean = isUsableTimeout(unreadDeadline)
+
+    /** Requires a safe provider credential for either enabled request-time workflow. */
     @AssertTrue(message = "Channel-read service credential must be nonblank and CR/LF-free")
     fun hasValidServiceCredential(): Boolean =
-        !enabled ||
+        (!enabled && !unreadEnabled) ||
             serviceCredential.isNotBlank() &&
                 !serviceCredential.contains('\r') &&
                 !serviceCredential.contains('\n')
