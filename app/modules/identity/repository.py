@@ -1,24 +1,27 @@
-"""Implement the login workflow's database operations with SQLAlchemy.
+"""Implement identity and session database operations with SQLAlchemy.
 
 The application workflow asks for candidates and transactions through protocols
 defined in ``authentication.py``. This module supplies those operations and owns the
 actual SQLAlchemy sessions. Candidate lookup uses a short-lived session that closes
 before expensive password hashing begins; successful authentication then uses a new
 transaction to lock the user, recheck mutable security state, and insert the login
-session atomically.
+session atomically. Session validation, refresh, and logout use the same module so
+the complete identity persistence boundary is easy to find in this small service.
 """
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from uuid import UUID
+from datetime import datetime
+from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import SessionFactory
 from app.modules.identity.authentication import AuthenticationCandidate, NewSession
+from app.modules.identity.models import IdentityOutbox, User
 from app.modules.identity.models import Session as LoginSession
-from app.modules.identity.models import User
+from app.modules.identity.sessions import CurrentSessionIdentity, SessionValidationClaims
 
 
 class SqlAlchemyLoginTransaction:
@@ -115,4 +118,186 @@ def _to_candidate(row) -> AuthenticationCandidate | None:
         status=row.status,
         security_version=row.security_version,
         is_staff=row.is_staff,
+    )
+
+
+class SqlAlchemySessionLifecycleRepository:
+    """Persist validation, refresh rotation, and logout in short database scopes."""
+
+    def __init__(self, session_factory: SessionFactory) -> None:
+        self._session_factory = session_factory
+
+    async def find_current_identity(
+        self,
+        claims: SessionValidationClaims,
+        checked_at: datetime,
+    ) -> CurrentSessionIdentity | None:
+        """Return identity only when the account and session are currently valid."""
+
+        async with self._session_factory() as session:
+            identity_row = (
+                await session.execute(
+                    select(
+                        LoginSession.user_id,
+                        LoginSession.id.label("session_id"),
+                        LoginSession.expires_at,
+                        User.security_version,
+                        User.is_staff,
+                    )
+                    .join(User, User.id == LoginSession.user_id)
+                    .where(
+                        LoginSession.id == claims.session_id,
+                        LoginSession.user_id == claims.user_id,
+                        LoginSession.revoked_at.is_(None),
+                        LoginSession.expires_at > checked_at,
+                        User.status == "active",
+                        User.security_version == claims.security_version,
+                    )
+                )
+            ).one_or_none()
+        return _to_current_session_identity(identity_row)
+
+    async def rotate_refresh_token(
+        self,
+        presented_lookup_key: bytes,
+        replacement_lookup_key: bytes,
+        rotated_at: datetime,
+    ) -> CurrentSessionIdentity | None:
+        """Lock account then session and replace a still-current refresh lookup key."""
+
+        async with self._session_factory.begin() as session:
+            session_owner_id = await _find_session_owner_id(session, presented_lookup_key)
+            account_security_state = await _lock_active_account(session, session_owner_id)
+
+            if account_security_state is None:
+                return None
+            refreshable_session = await _lock_refreshable_session(
+                session,
+                presented_lookup_key,
+                account_security_state.id,
+                rotated_at,
+            )
+            if refreshable_session is None:
+                return None
+
+            await session.execute(
+                update(LoginSession)
+                .where(
+                    LoginSession.id == refreshable_session.id,
+                    LoginSession.refresh_token_hash == presented_lookup_key,
+                )
+                .values(
+                    refresh_token_hash=replacement_lookup_key,
+                    refreshed_at=rotated_at,
+                )
+            )
+            return CurrentSessionIdentity(
+                user_id=account_security_state.id,
+                session_id=refreshable_session.id,
+                security_version=account_security_state.security_version,
+                is_staff=account_security_state.is_staff,
+                expires_at=refreshable_session.expires_at,
+            )
+
+    async def revoke_session(
+        self,
+        presented_lookup_key: bytes,
+        revoked_at: datetime,
+    ) -> bool:
+        """Revoke once and insert its outbox event in the same transaction."""
+
+        async with self._session_factory.begin() as session:
+            session_owner_id = await _find_session_owner_id(session, presented_lookup_key)
+            account_security_state = await _lock_account(session, session_owner_id)
+            if account_security_state is None:
+                return False
+
+            revoked_session_id = (
+                await session.execute(
+                    update(LoginSession)
+                    .where(
+                        LoginSession.user_id == account_security_state.id,
+                        LoginSession.refresh_token_hash == presented_lookup_key,
+                        LoginSession.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=revoked_at, revocation_reason="logout")
+                    .returning(LoginSession.id)
+                )
+            ).scalar_one_or_none()
+            if revoked_session_id is None:
+                return False
+
+            session.add(
+                IdentityOutbox(
+                    id=uuid4(),
+                    user_id=account_security_state.id,
+                    event_type="users.session_revoked.v1",
+                    payload={
+                        "user_id": str(account_security_state.id),
+                        "session_id": str(revoked_session_id),
+                        "revoked_at": revoked_at.isoformat(),
+                    },
+                )
+            )
+            return True
+
+
+async def _find_session_owner_id(
+    session: AsyncSession,
+    presented_lookup_key: bytes,
+) -> UUID | None:
+    """Resolve the owning account ID before taking locks in account-first order."""
+    return await session.scalar(
+        select(LoginSession.user_id).where(LoginSession.refresh_token_hash == presented_lookup_key)
+    )
+
+
+async def _lock_account(session: AsyncSession, user_id: UUID | None):
+    """Lock an existing account before any session row."""
+    if user_id is None:
+        return None
+    return (
+        await session.execute(select(User).where(User.id == user_id).with_for_update())
+    ).scalar_one_or_none()
+
+
+async def _lock_active_account(session: AsyncSession, user_id: UUID | None):
+    """Return a locked account only when it remains active."""
+    account = await _lock_account(session, user_id)
+    if account is None or account.status != "active":
+        return None
+    return account
+
+
+async def _lock_refreshable_session(
+    session: AsyncSession,
+    presented_lookup_key: bytes,
+    user_id: UUID,
+    rotated_at: datetime,
+):
+    """Lock and return a session only while its presented token remains usable."""
+    return (
+        await session.execute(
+            select(LoginSession)
+            .where(
+                LoginSession.user_id == user_id,
+                LoginSession.refresh_token_hash == presented_lookup_key,
+                LoginSession.revoked_at.is_(None),
+                LoginSession.expires_at > rotated_at,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+
+
+def _to_current_session_identity(identity_row) -> CurrentSessionIdentity | None:
+    """Detach the narrow joined projection from SQLAlchemy."""
+    if identity_row is None:
+        return None
+    return CurrentSessionIdentity(
+        user_id=identity_row.user_id,
+        session_id=identity_row.session_id,
+        security_version=identity_row.security_version,
+        is_staff=identity_row.is_staff,
+        expires_at=identity_row.expires_at,
     )

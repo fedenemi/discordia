@@ -40,9 +40,9 @@ from app.modules.identity.models import (
 )
 from app.modules.identity.repository import SqlAlchemyLoginUnitOfWork
 from app.modules.identity.security import (
-    Argon2PasswordVerifier,
+    Argon2PasswordProcessor,
+    RandomRefreshCredentialIssuer,
     RsaAccessTokenIssuer,
-    SecureRefreshTokenFactory,
 )
 
 if TYPE_CHECKING:
@@ -328,9 +328,9 @@ def _login_service(
     )
     return LoginService(
         unit_of_work=unit_of_work or SqlAlchemyLoginUnitOfWork(session_factory),
-        password_verifier=password_verifier or Argon2PasswordVerifier(max_concurrency=2),
-        refresh_tokens=SecureRefreshTokenFactory(),
-        access_tokens=access_tokens,
+        password_verifier=password_verifier or Argon2PasswordProcessor(max_concurrency=2),
+        refresh_credential_issuer=RandomRefreshCredentialIssuer(),
+        access_token_issuer=access_tokens,
         session_ttl_seconds=604800,
     )
 

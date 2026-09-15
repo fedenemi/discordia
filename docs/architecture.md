@@ -10,9 +10,9 @@ Users contracts and never query its database directly.
 
 ## Application boundaries
 
-The identity module contains persistence plus the login/session-creation vertical
-slice. Registration, refresh, revocation, recovery, profile handlers, publishers,
-and workers remain pending.
+The identity module contains persistence plus registration, login, current-session
+validation, refresh rotation, and current-session logout vertical slices. Recovery,
+profile handlers, outbox publishers, and cleanup workers remain pending.
 
 - `app/main.py` is the process entrypoint and exposes the application created by
   the factory.
@@ -31,6 +31,18 @@ health checks, SQLAlchemy adapters, or route handlers.
 
 ## Authentication and session identity
 
+`POST /api/v1/users` validates and normalizes account input, hashes the password with
+bounded Argon2id work, and atomically inserts the user, profile, and first session.
+The database email constraint selects one winner for concurrent duplicate attempts.
+Registration returns the same access token and exclusive cookie/body refresh delivery
+as login, but only after the transaction commits. The registration rationale is
+maintained in [ADR 0003](adr/0003-account-registration.md).
+
+Registration policy, HTTP translation, and atomic persistence live in
+`registration.py`, `registration_router.py`, and `registration_repository.py`. Login
+and later session-lifecycle SQL remain together in `repository.py`; the session router
+owns the shared credential-delivery policy used by both registration and login.
+
 `POST /api/v1/users/sessions` authenticates normalized email/password credentials,
 creates a seven-day database session, and returns a 15-minute RS256 access token.
 Browser refresh tokens use an HttpOnly cookie; native refresh tokens use response-body
@@ -40,9 +52,15 @@ SQLAlchemy. Its initial account snapshot releases the database connection before
 bounded worker-thread Argon2id check; a fresh transaction owns the locked recheck and
 session insert.
 
-The complete rationale, threat model, token claims, key lifecycle, trusted identity
-contract, and deferred DIS-99/DIS-146 work are maintained in
-[ADR 0001](adr/0001-authentication-and-session-identity.md).
+`POST /internal/v1/session-validations` resolves Gateway-verified user/session/version
+claims against current account status, security version, expiry, and revocation.
+Refresh conditionally rotates the hash without extending the seven-day session, and
+logout commits revocation with one outbox event. Cookie mutations require an exact
+allowed browser origin.
+
+The issuance/key rationale is maintained in [ADR 0001](adr/0001-authentication-and-session-identity.md);
+validation, rotation, revocation, origin, and concurrency decisions are maintained in
+[ADR 0002](adr/0002-session-validation-refresh-and-revocation.md).
 
 ## Persistence and lifecycle
 

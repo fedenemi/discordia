@@ -12,6 +12,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 
+class InvalidRequestError(Exception):
+    """Reject an ambiguous transport shape without retaining sensitive input."""
+
+
 class InvalidRequestErrorResponse(BaseModel):
     """Provide one stable malformed-input shape without field values or internals."""
 
@@ -21,7 +25,7 @@ class InvalidRequestErrorResponse(BaseModel):
 
 async def invalid_request_handler(
     _request: Request,
-    _exception: RequestValidationError,
+    _exception: RequestValidationError | InvalidRequestError,
 ) -> JSONResponse:
     """Discard FastAPI validation details because they may contain password input."""
     error = InvalidRequestErrorResponse()

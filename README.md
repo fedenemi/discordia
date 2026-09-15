@@ -38,9 +38,10 @@ The ignored private key is loaded only by Users. Its public half is reserved for
 Gateway verification. See the [authentication decision record](docs/adr/0001-authentication-and-session-identity.md)
 for token, session, rotation, and client-storage rationale.
 
-Users releases its database snapshot before running Argon2id in worker threads.
-`AUTH_PASSWORD_VERIFY_CONCURRENCY` bounds simultaneous memory-hard checks per
-process; it protects local resources but does not replace Gateway account/IP limits.
+Users performs Argon2id password hashes and checks in worker threads without holding
+database resources. `AUTH_PASSWORD_VERIFY_CONCURRENCY` bounds their combined
+memory-hard work per process; it protects local resources but does not replace Gateway
+account/IP limits. The established variable name is retained for deployment compatibility.
 
 The application and readiness probe use the runtime identity configured through
 `DATABASE_USER` and `DATABASE_PASSWORD`. Alembic uses the separate
@@ -79,7 +80,15 @@ Application clients must use the gateway.
 | Liveness | `http://127.0.0.1:8000/livez` | `http://127.0.0.1:18000/livez` |
 | Readiness | `http://127.0.0.1:8000/readyz` | `http://127.0.0.1:18000/readyz` |
 | OpenAPI | `http://127.0.0.1:8000/docs` | `http://127.0.0.1:18000/docs` |
+| Registration | `http://127.0.0.1:8000/api/v1/users` | `http://127.0.0.1:18000/api/v1/users` |
 | Login | `http://127.0.0.1:8000/api/v1/users/sessions` | `http://127.0.0.1:18000/api/v1/users/sessions` |
+| Refresh | `http://127.0.0.1:8000/api/v1/users/sessions/refresh` | `http://127.0.0.1:18000/api/v1/users/sessions/refresh` |
+| Logout | `http://127.0.0.1:8000/api/v1/users/sessions/current` | `http://127.0.0.1:18000/api/v1/users/sessions/current` |
+
+`POST /internal/v1/session-validations` is the internal Gateway contract and must not
+be published as a client route. Cookie refresh/logout requires
+`AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS`;
+native body-token operations do not use browser ambient authority.
 
 ## Tests
 
