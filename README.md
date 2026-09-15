@@ -32,6 +32,8 @@ load `.env` files automatically. Start from [.env.example](.env.example).
 | `SERVERS_BASE_URL` | `http://servers:8000` | Request-time Servers provider base URL |
 | `COMMUNICATIONS_BASE_URL` | `http://communications:8000` | Request-time Communications provider base URL |
 | `CHANNEL_READ_ENABLED` | `false` | Enables the authenticated read-progress endpoint |
+| `CHANNEL_UNREAD_ENABLED` | `false` | Enables the authenticated per-server unread snapshot |
+| `CHANNEL_UNREAD_DEADLINE_SECONDS` | `4` | Overall bound for the complete paged Servers visibility operation |
 | `SERVERS_CHANNEL_ACCESS_PATH` | `/internal/v1/channel-access-decisions` | Servers access-decision path |
 | `COMMUNICATIONS_COMMITTED_SEQUENCE_PATH` | `/internal/v1/channel-sequence-validations` | Communications exact-sequence path |
 | `CHANNEL_READ_CONNECT_TIMEOUT_SECONDS` | `2` | Channel-read provider connect bound |
@@ -150,6 +152,35 @@ until Gateway, DIS-99, DIS-150, and DIS-137 integrations are available.
 Kong remains the only CORS authority. This service does not register MVC CORS
 mappings or emit browser CORS approval headers.
 
+## Per-server unread snapshot
+
+`GET /api/v1/notifications/servers/{server_id}/unread` returns the current
+server snapshot:
+
+```json
+{
+  "server_id": "00000000-0000-0000-0000-000000000002",
+  "has_unread": true,
+  "unread_channel_ids": ["00000000-0000-0000-0000-000000000004"]
+}
+```
+
+Notifications asks Servers for current visible text-channel IDs in pages of at
+most 100. The provisional request is `POST
+/internal/v1/channel-access-decisions` with `user_id`, `server_id`, `limit: 100`,
+and an optional opaque `cursor`; it carries only the configured service
+credential. Each allowed page echoes `server_id`, one positive `access_version`,
+one `membership_id`, the `text_channel_ids`, and an optional `next_cursor`.
+Notifications completes all pages before opening one repeatable-read local
+transaction. It then returns only live matching-server activity whose latest
+sequence is greater than the current membership's read sequence, treating a
+missing read row as zero. IDs are sorted by canonical UUID string.
+
+Servers denial returns `404`; malformed transport identity is `400`/`401`; an
+unusable provider response, deadline, or local membership projection returns
+`503`. The endpoint is disabled by default and remains a fixture/development
+boundary until the Gateway identity and DIS-150 Servers contract are available.
+
 ## Health
 
 `/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`
@@ -166,7 +197,7 @@ shutdown.
 
 ## Deferred work
 
-Unread APIs, mark-all read behavior (DIS-157), the remaining RabbitMQ consumers
+Mark-all read behavior (DIS-157), the remaining RabbitMQ consumers
 and publishers, SMTP delivery,
 envelope encryption adapters, repositories, workers, preferences, push delivery,
 and notification-center history are intentionally outside this milestone.
