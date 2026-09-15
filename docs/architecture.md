@@ -24,14 +24,18 @@ longer-lived state changes should be propagated through idempotent events.
 
 The `/ws` endpoint handles realtime bidirectional channel messaging over WebSocket.
 It defines standard command and event envelopes:
-- Client commands: `subscribe` (subscribes connection to a channel topic) and `send_message` (submits message content with client-allocated UUID).
-- Server events: `connected` (announces connection readiness upon WebSocket handshake), `message_ack` (acknowledges receipt and persistence to the sender), `message_created` (broadcasts persisted message to active channel subscribers), and `error` (structured error envelope with codes such as `invalid_json`, `invalid_payload`, `invalid_format`, `forbidden`, and `validation_error`).
+- Client commands: `subscribe` (subscribes connection to a channel topic, with optional `after` sequence cursor for reconnect recovery) and `send_message` (submits message content with client-allocated UUID).
+- Server events: `connected` (announces connection readiness upon WebSocket handshake), `message_ack` (acknowledges receipt and persistence to the sender), `message_created` (broadcasts persisted message to active channel subscribers), and `error` (structured error envelope with codes such as `invalid_json`, `invalid_payload`, `invalid_format`, `forbidden`, `not_found`, and `validation_error`).
+
+### Reconnect recovery
+
+When a client reconnects after a brief disconnect, it supplies an optional `after` sequence cursor in the `subscribe` command. The connection is subscribed to channel events and retrieves any missed messages strictly after the cursor from MongoDB, emitting them in chronological order as `message_created` events to bring the client up to date without losing messages.
 
 Durable message state belongs in MongoDB. WebRTC signaling is transient and
 must not be stored as message history. Media must never pass through FastAPI,
 MongoDB, RabbitMQ, or the API gateway.
 
-Local active connections are tracked by `ConnectionManager`. Multi-instance event distribution is abstracted behind the `FanoutAdapter` protocol; local standalone development uses `MemoryFanoutAdapter`. Production distributed fan-out (e.g. Redis/RabbitMQ) will be wired in DIS-134. Media media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
+Local active connections are tracked by `ConnectionManager`. Multi-instance event distribution is abstracted behind the `FanoutAdapter` protocol; local standalone development uses `MemoryFanoutAdapter`. Production distributed fan-out (e.g. Redis/RabbitMQ) will be wired in DIS-134. Media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
 
 ## Health and lifecycle
 
