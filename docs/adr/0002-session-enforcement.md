@@ -1,6 +1,6 @@
 # ADR 0002: Enforce current sessions at Gateway
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-14
 - Issue: DIS-99
 
