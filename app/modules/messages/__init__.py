@@ -1,1 +1,47 @@
-"""Durable message document contracts."""
+"""Durable message document contracts, schemas, domain exceptions, and service."""
+
+from app.modules.messages.documents import (
+    ChannelHistoryDeletedPayload,
+    ChannelStreamDocument,
+    MessageCreatedPayload,
+    MessageDocument,
+    MessageEventType,
+    MessageOutboxDocument,
+    OutboxEventType,
+    OutboxStatus,
+    published_purge_after,
+    require_standard_uuid,
+)
+from app.modules.messages.exceptions import (
+    ChannelStreamFencedError,
+    MessageError,
+    MessageValidationError,
+    SequenceAllocationError,
+)
+from app.modules.messages.schemas import (
+    ChannelHistoryResponse,
+    MessageResult,
+    SendMessageCommand,
+)
+from app.modules.messages.service import MessageService
+
+__all__ = [
+    "ChannelHistoryDeletedPayload",
+    "ChannelHistoryResponse",
+    "ChannelStreamDocument",
+    "ChannelStreamFencedError",
+    "MessageCreatedPayload",
+    "MessageDocument",
+    "MessageError",
+    "MessageEventType",
+    "MessageOutboxDocument",
+    "MessageResult",
+    "MessageService",
+    "MessageValidationError",
+    "OutboxEventType",
+    "OutboxStatus",
+    "SendMessageCommand",
+    "SequenceAllocationError",
+    "published_purge_after",
+    "require_standard_uuid",
+]
