@@ -36,6 +36,9 @@ jobs:
       - name: Check shell script syntax
         run: find . -type f -name '*.sh' -print0 | xargs --null --no-run-if-empty --max-args=1 bash -n
 
+      - name: Check Python support script syntax
+        run: python3 -m py_compile scripts/support/identity-echo.py
+
       - name: Check Compose contract prerequisites
         run: command -v jq
 
