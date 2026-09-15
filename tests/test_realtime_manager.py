@@ -77,3 +77,33 @@ async def test_connection_manager_unsubscribe_all():
     manager.unsubscribe_all(mock_ws)
     assert channel1 not in manager._subscriptions
     assert channel2 not in manager._subscriptions
+
+
+async def test_connection_manager_drops_failing_websocket():
+    """Verify manager unregisters a socket when send_text raises disconnect errors."""
+    adapter = MemoryFanoutAdapter()
+    manager = ConnectionManager(adapter)
+    channel_id = uuid4()
+
+    failing_ws = AsyncMock()
+    failing_ws.send_text.side_effect = RuntimeError("Connection closed")
+
+    healthy_ws = AsyncMock()
+
+    await manager.subscribe(failing_ws, channel_id)
+    await manager.subscribe(healthy_ws, channel_id)
+
+    assert failing_ws in manager._subscriptions[channel_id]
+    assert healthy_ws in manager._subscriptions[channel_id]
+
+    # Let listener task start and subscribe to the adapter queue
+    await asyncio.sleep(0.01)
+
+    await adapter.publish(channel_id, "hello")
+    # Yield control to let the listener background task process the message
+    await asyncio.sleep(0.02)
+
+    # Failing socket was removed, healthy socket remains
+    assert failing_ws not in manager._subscriptions[channel_id]
+    assert healthy_ws in manager._subscriptions[channel_id]
+    healthy_ws.send_text.assert_awaited_once_with("hello")

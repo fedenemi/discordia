@@ -224,25 +224,28 @@ def test_websocket_access_forbidden():
     client = TestClient(app)
     channel_id = uuid4()
 
-    with client.websocket_connect("/ws") as ws:
-        assert ws.receive_json() == {"type": "connected"}
+    try:
+        with client.websocket_connect("/ws") as ws:
+            assert ws.receive_json() == {"type": "connected"}
 
-        # Subscribe denied
-        ws.send_json({"type": "subscribe", "channel_id": str(channel_id)})
-        err1 = ws.receive_json()
-        assert err1["type"] == "error"
-        assert err1["code"] == "forbidden"
+            # Subscribe denied
+            ws.send_json({"type": "subscribe", "channel_id": str(channel_id)})
+            err1 = ws.receive_json()
+            assert err1["type"] == "error"
+            assert err1["code"] == "forbidden"
 
-        # Send denied
-        ws.send_json(
-            {
-                "type": "send_message",
-                "server_id": str(uuid4()),
-                "channel_id": str(channel_id),
-                "client_message_id": str(uuid4()),
-                "content": "Hello",
-            }
-        )
-        err2 = ws.receive_json()
-        assert err2["type"] == "error"
-        assert err2["code"] == "forbidden"
+            # Send denied
+            ws.send_json(
+                {
+                    "type": "send_message",
+                    "server_id": str(uuid4()),
+                    "channel_id": str(channel_id),
+                    "client_message_id": str(uuid4()),
+                    "content": "Hello",
+                }
+            )
+            err2 = ws.receive_json()
+            assert err2["type"] == "error"
+            assert err2["code"] == "forbidden"
+    finally:
+        app.dependency_overrides.pop(get_channel_access_verifier, None)
