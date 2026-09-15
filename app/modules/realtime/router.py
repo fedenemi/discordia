@@ -8,7 +8,11 @@ from pydantic import ValidationError
 
 from app.integrations.channel_access import ChannelAccessVerifier, get_channel_access_verifier
 from app.modules.messages.deps import get_message_service
-from app.modules.messages.exceptions import MessageValidationError, SequenceAllocationError
+from app.modules.messages.exceptions import (
+    ChannelStreamFencedError,
+    MessageValidationError,
+    SequenceAllocationError,
+)
 from app.modules.messages.schemas import SendMessageCommand as InternalSendMessageCommand
 from app.modules.messages.service import MessageService
 from app.modules.realtime.adapter import get_fanout_adapter
@@ -79,6 +83,18 @@ async def websocket_connection(
                     continue
 
                 await manager.subscribe(websocket, cmd.channel_id)
+
+                if cmd.after is not None:
+                    try:
+                        missed = await message_service.get_channel_messages_after(
+                            cmd.channel_id, after=cmd.after
+                        )
+                        for msg in missed:
+                            event = ChannelMessageEvent(channel_id=cmd.channel_id, message=msg)
+                            await websocket.send_json(event.model_dump(mode="json"))
+                    except ChannelStreamFencedError:
+                        err = ErrorEvent(code="not_found", message="Channel not found or deleted")
+                        await websocket.send_json(err.model_dump(mode="json"))
 
             elif command_type == "send_message":
                 try:
