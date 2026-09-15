@@ -18,7 +18,7 @@ flowchart TB
     mobile["Mobile"]
     backoffice["Backoffice"]
   end
-  gateway["Kong · routing implemented<br/>Session validation pending"]
+  gateway["Kong · routing and<br/>session enforcement implemented"]
   web -. "HTTP / WebSocket integration" .-> gateway
   mobile -. "HTTP / WebSocket integration" .-> gateway
   backoffice -. "HTTP integration" .-> gateway
@@ -38,6 +38,7 @@ flowchart TB
     notifications --> notificationsDb
   end
   gateway -->|HTTP routes| users
+  gateway -->|Current session validation on each<br/>protected request / WebSocket handshake| users
   gateway -->|HTTP routes| servers
   gateway -->|HTTP / WebSocket routes| communications
   gateway -->|HTTP routes| notifications
@@ -86,8 +87,11 @@ business integrations. A provisioned dependency does not mean its business flow
 exists. Database counts exclude migration history. Peer media is a client activity,
 not a server; object-storage links indicate ownership, not a selected upload protocol.
 
-The Users current-session validation endpoint is implemented, but Gateway consumption
-remains DIS-99, so the runtime call path remains omitted. See the Users
+Gateway verifies immutable access-token facts with the Users public key, then
+calls the Users current-session validation endpoint without caching before each
+protected HTTP request or WebSocket handshake. See the Gateway
+[session enforcement decision](../../discordia-gateway/docs/adr/0002-session-enforcement.md),
+the Users
 [authentication decision record](../../discordia-users/docs/adr/0001-authentication-and-session-identity.md)
 and [session-lifecycle decision record](../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md),
 plus the
@@ -115,7 +119,8 @@ plus the
 ## Communication
 
 - Use synchronous HTTP only when an immediate user-facing decision or result is
-  required. Avoid chains of synchronous service calls.
+  required. Gateway-to-Users session validation is one approved hop because it
+  provides immediate logout/suspension semantics. Avoid longer synchronous chains.
 - RabbitMQ carries asynchronous business events. Consumers must tolerate
   duplicates, retries, and out-of-order delivery.
 - Notifications consumes the Communications-owned
@@ -135,8 +140,9 @@ plus the
 ## Platform capabilities
 
 The single local gateway keeps rate-limit counters in node-local memory; they
-reset on restart and are not shared between replicas. Login and recovery limits
-per IP and account remain pending gateway implementation. Datadog provides
+reset on restart and are not shared between replicas. Login is limited to 10
+attempts per minute per IP; shared/account-keyed and recovery policies remain
+pending their exact contracts. Datadog provides
 operational analytics and observability; Discordia does not own an Analytics
 service. Media objects belong in a future external object store, while services
 retain only their owned metadata.
@@ -149,4 +155,4 @@ Production deployment, object storage, realtime pub/sub, and any required STUN/T
 provider remain explicit deferred decisions. The Users
 [authentication](../../discordia-users/docs/adr/0001-authentication-and-session-identity.md)
 and [session-lifecycle](../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md)
-contracts are implemented on the owning service; gateway enforcement remains pending.
+contracts are implemented on the owning service; Gateway enforces them at the edge.

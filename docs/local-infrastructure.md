@@ -12,7 +12,7 @@ the production deployment definition.
 | Servers | PostgreSQL |
 | Communications | MongoDB |
 | Notifications | PostgreSQL, RabbitMQ, Mailpit |
-| Gateway | Backend services; rate-limit counters stay in Kong memory |
+| Gateway | Backend services, Users public verification key; rate-limit counters stay in Kong memory |
 | Web | Gateway public URL embedded in the build |
 | Backoffice | Gateway public URL embedded in the build |
 
@@ -46,6 +46,19 @@ Kong runs in DB-less mode and keeps rate-limit counters in local memory. Gateway
 readiness does not fan out to every backend, so one failed service does not make
 unrelated APIs unavailable.
 
+Users' generated private key remains a host file with mode `0600`. Local Compose
+file-backed secrets are bind mounts and cannot honor requested container
+`uid`/`gid`/`mode`. The Users service therefore starts a tiny root-owned wrapper,
+copies the key to an in-container `0400` file owned by `app`, fixes the user
+environment, and immediately `exec`s Uvicorn through `setpriv` as UID/GID 999.
+The long-running process is non-root. Gateway mounts only the public key. See
+[ADR 0003](adr/0003-local-users-signing-key-handoff.md).
+
+For protected requests, Gateway verifies the access JWT locally and performs a
+bounded synchronous call to Users for current session state. Gateway readiness
+does not perform this call; an unavailable Users service affects protected
+requests with a 503 but does not remove unrelated public routes from rotation.
+
 ## Data and tests
 
 Development databases and RabbitMQ use external named volumes and survive
@@ -60,3 +73,5 @@ but does not provide high availability. Existing volumes and credentials are
 validated before explicit bootstrap reconciles scoped identities.
 
 See the [persistence index](persistence-design.md) for service models and migration constraints.
+The isolated `scripts/assert-gateway-session-contract.sh` test proves the complete
+login, validation, header, refresh/logout, revocation, and WebSocket-upgrade path.

@@ -22,7 +22,7 @@ x-users-environment: &users-environment
   DATABASE_NAME: ${USERS_DATABASE_NAME:?copy .env.example to .env}
   DATABASE_USER: ${USERS_DATABASE_USER:?copy .env.example to .env}
   DATABASE_PASSWORD: ${USERS_DATABASE_PASSWORD:?copy .env.example to .env}
-  AUTH_PRIVATE_KEY_PATH: /run/secrets/users_auth_private_key
+  AUTH_PRIVATE_KEY_PATH: /run/discordia/users-auth-private-key.pem
   AUTH_KEY_ID: ${USERS_AUTH_KEY_ID:-discordia-local-1}
   AUTH_ISSUER: ${USERS_AUTH_ISSUER:-discordia-users}
   AUTH_AUDIENCE: ${USERS_AUTH_AUDIENCE:-discordia-api}
@@ -232,6 +232,9 @@ services:
   users:
     image: discordia-users:local
     build: *users-build
+    user: root
+    entrypoint: ["/bin/sh", "/opt/discordia/run-users-with-private-key.sh"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment: *users-environment
     ports:
       - "${API_BIND_ADDRESS:-127.0.0.1}:${USERS_HOST_PORT:-18000}:8000"
@@ -240,6 +243,8 @@ services:
         condition: service_completed_successfully
     secrets:
       - users_auth_private_key
+    volumes:
+      - ./scripts/support/run-users-with-private-key.sh:/opt/discordia/run-users-with-private-key.sh:ro
     healthcheck:
       test:
         - CMD
@@ -537,6 +542,8 @@ services:
       timeout: 3s
       retries: 5
       start_period: 10s
+    secrets:
+      - users_auth_public_key
     restart: unless-stopped
 
   web:
@@ -576,3 +583,5 @@ volumes:
 secrets:
   users_auth_private_key:
     file: ${USERS_AUTH_PRIVATE_KEY_PATH:-./.secrets/auth/users/private.pem}
+  users_auth_public_key:
+    file: ${USERS_AUTH_PUBLIC_KEY_PATH:-./.secrets/auth/users/public.pem}
