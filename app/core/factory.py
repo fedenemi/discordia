@@ -49,10 +49,10 @@ from app.modules.identity.security import (
     RsaAccessTokenIssuer,
     Sha256RefreshTokenLookupKeyDeriver,
 )
+from app.modules.identity.sessions import InvalidSessionError, SessionLifecycleService
 from app.modules.profile.repository import ProfileRepository
 from app.modules.profile.router import router as profile_router
 from app.modules.profile.service import ProfileService
-from app.modules.identity.sessions import InvalidSessionError, SessionLifecycleService
 
 
 def _create_access_token_issuer(settings: Settings) -> RsaAccessTokenIssuer:
