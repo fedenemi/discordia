@@ -1,0 +1,101 @@
+"""HTTP tests for the member-scoped server navigation endpoint."""
+
+from unittest.mock import ANY, AsyncMock, patch
+from uuid import UUID, uuid4
+
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+
+from app.core.factory import create_app
+from app.db.session import get_session
+from app.modules.community.schemas import (
+    NavigationChannelResponse,
+    NavigationServerResponse,
+    ServerNavigationResponse,
+)
+
+
+@pytest_asyncio.fixture
+async def client() -> AsyncClient:
+    """HTTP client with a database dependency that is not used by mocked services."""
+    app = create_app()
+
+    async def fake_session():
+        yield AsyncMock()
+
+    app.dependency_overrides[get_session] = fake_session
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as async_client:
+        yield async_client
+
+
+def _navigation_response(server_id: UUID) -> ServerNavigationResponse:
+    """Build a representative member-visible navigation response."""
+    return ServerNavigationResponse(
+        server=NavigationServerResponse(
+            id=server_id,
+            name="Study Group",
+            icon_url="https://cdn.example.com/study-group.png",
+        ),
+        channels=[
+            NavigationChannelResponse(id=uuid4(), name="general", kind="text"),
+            NavigationChannelResponse(id=uuid4(), name="lounge", kind="voice"),
+        ],
+    )
+
+
+class TestGetServerNavigation:
+    """Verify HTTP transport behavior without a real database."""
+
+    @patch(
+        "app.modules.community.router.get_server_navigation",
+        new_callable=AsyncMock,
+    )
+    async def test_returns_navigation_for_an_authenticated_member(
+        self,
+        mock_get_navigation: AsyncMock,
+        client: AsyncClient,
+    ) -> None:
+        server_id = uuid4()
+        user_id = uuid4()
+        mock_get_navigation.return_value = _navigation_response(server_id)
+
+        response = await client.get(
+            f"/servers/{server_id}",
+            headers={"X-User-Id": str(user_id)},
+        )
+
+        assert response.status_code == 200
+        assert response.json() == mock_get_navigation.return_value.model_dump(mode="json")
+        mock_get_navigation.assert_awaited_once_with(ANY, user_id, server_id)
+
+    @patch(
+        "app.modules.community.router.get_server_navigation",
+        new_callable=AsyncMock,
+    )
+    async def test_rejects_an_invalid_server_identifier(
+        self,
+        mock_get_navigation: AsyncMock,
+        client: AsyncClient,
+    ) -> None:
+        response = await client.get(
+            "/servers/not-a-uuid",
+            headers={"X-User-Id": str(uuid4())},
+        )
+
+        assert response.status_code == 422
+        mock_get_navigation.assert_not_awaited()
+
+    @patch(
+        "app.modules.community.router.get_server_navigation",
+        new_callable=AsyncMock,
+    )
+    async def test_requires_the_gateway_identity_header(
+        self,
+        mock_get_navigation: AsyncMock,
+        client: AsyncClient,
+    ) -> None:
+        response = await client.get(f"/servers/{uuid4()}")
+
+        assert response.status_code == 422
+        mock_get_navigation.assert_not_awaited()

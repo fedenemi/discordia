@@ -2,6 +2,7 @@
 
 from uuid import UUID
 
+from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community import repository
@@ -9,6 +10,9 @@ from app.modules.community.schemas import (
     ChannelResponse,
     CreateServerRequest,
     CreateServerResponse,
+    NavigationChannelResponse,
+    NavigationServerResponse,
+    ServerNavigationResponse,
     ServerResponse,
 )
 
@@ -18,7 +22,7 @@ async def create_server(
     user_id: UUID,
     request: CreateServerRequest,
 ) -> tuple[CreateServerResponse, bool]:
-    """Create a new server or return the existing one for the same request.
+    """Create a new server or return the existing one for a duplicate request.
 
     Returns a tuple of ``(response, created)`` where *created* is ``True``
     when a new server was bootstrapped and ``False`` when an existing server
@@ -42,6 +46,41 @@ async def create_server(
     await session.commit()
 
     return _build_response(result.server, result.channels), True
+
+
+async def get_server_navigation(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+) -> ServerNavigationResponse:
+    """Return a server's navigation data when the requester is a member.
+
+    A missing server and a server unavailable to the requester intentionally
+    share one not-found response so this read does not become a discovery API.
+    """
+    server = await repository.find_server_for_member(session, user_id, server_id)
+    if server is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Server not found",
+        )
+
+    channels = await repository.find_channels_by_server(session, server_id)
+    return ServerNavigationResponse(
+        server=NavigationServerResponse(
+            id=server.id,
+            name=server.name,
+            icon_url=server.icon_url,
+        ),
+        channels=[
+            NavigationChannelResponse(
+                id=channel.id,
+                name=channel.name,
+                kind=channel.kind,
+            )
+            for channel in channels
+        ],
+    )
 
 
 def _build_response(server, channels) -> CreateServerResponse:
