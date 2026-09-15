@@ -1,5 +1,6 @@
 """Unit tests for realtime WebSocket messaging and event delivery."""
 
+import time
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -66,6 +67,7 @@ def test_websocket_messaging_ack_and_broadcast():
 
         # ws2 subscribes to the channel
         ws2.send_json({"type": "subscribe", "channel_id": str(channel_id)})
+        time.sleep(0.05)
 
         # ws1 sends a message
         client_msg_id = str(uuid4())
@@ -110,6 +112,7 @@ def test_websocket_channel_isolation():
 
         # ws_other subscribes only to channel B
         ws_other.send_json({"type": "subscribe", "channel_id": str(channel_b)})
+        time.sleep(0.05)
 
         # ws_sender sends to channel A
         client_msg_id = str(uuid4())
@@ -129,6 +132,7 @@ def test_websocket_channel_isolation():
 
         # ws_sender subscribes to channel A and sends again
         ws_sender.send_json({"type": "subscribe", "channel_id": str(channel_a)})
+        time.sleep(0.05)
         client_msg_id_2 = str(uuid4())
         ws_sender.send_json(
             {
