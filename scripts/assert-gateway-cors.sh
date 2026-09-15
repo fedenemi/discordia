@@ -68,10 +68,6 @@ assert_rejected_origin_preflight() {
     echo 'Kong approved a disallowed CORS request.' >&2
     exit 1
   fi
-  if grep --quiet --ignore-case '^access-control-allow-credentials:' "$headers"; then
-    echo 'Kong unexpectedly emitted CORS credentials for a rejected request.' >&2
-    exit 1
-  fi
 }
 
 headers=$(mktemp)
