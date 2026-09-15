@@ -3,13 +3,24 @@ package org.discordia.notifications
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.SQLException
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.discordia.notifications.application.ChannelReadAdvanceOutcome
+import org.discordia.notifications.persistence.PostgresChannelReadStore
 import org.flywaydb.core.Flyway
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
+import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.jdbc.support.JdbcTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
@@ -27,8 +38,8 @@ class PostgresRoleIntegrationTests {
             .withPassword("admin-password")
             .withInitScript("postgres/init-roles.sql")
 
-    @Test
-    fun separatesMigrationAndRuntimePermissions() {
+    @BeforeEach
+    fun migrate() {
         Flyway.configure()
             .dataSource(
                 postgres.jdbcUrl,
@@ -38,7 +49,10 @@ class PostgresRoleIntegrationTests {
             .placeholders(mapOf("runtime_role" to "discordia_notifications_test_app"))
             .load()
             .migrate()
+    }
 
+    @Test
+    fun separatesMigrationAndRuntimePermissions() {
         runtimeConnection().use { connection ->
             connection.createStatement().use { statement ->
                 statement
@@ -57,30 +71,28 @@ class PostgresRoleIntegrationTests {
                         "SELECT has_schema_privilege(current_user, 'public', 'CREATE')",
                     )
                 )
-                assertTrue(
-                    queryBoolean(
-                        connection,
-                        "SELECT has_table_privilege(current_user, 'public.channel_activity', 'SELECT')",
-                    )
-                )
-                assertTrue(
-                    queryBoolean(
-                        connection,
-                        "SELECT has_table_privilege(current_user, 'public.channel_activity', 'INSERT')",
-                    )
-                )
-                assertTrue(
-                    queryBoolean(
-                        connection,
-                        "SELECT has_table_privilege(current_user, 'public.channel_activity', 'UPDATE')",
-                    )
-                )
-                assertTrue(
-                    queryBoolean(
-                        connection,
-                        "SELECT has_table_privilege(current_user, 'public.channel_activity', 'DELETE')",
-                    )
-                )
+                RUNTIME_TABLES.forEach { table ->
+                    listOf("SELECT", "INSERT", "UPDATE", "DELETE").forEach { privilege ->
+                        assertTrue(
+                            queryBoolean(
+                                connection,
+                                "SELECT has_table_privilege(current_user, " +
+                                    "'public.$table', '$privilege')",
+                            ),
+                            "$table must grant $privilege",
+                        )
+                    }
+                    listOf("TRUNCATE", "REFERENCES", "TRIGGER").forEach { privilege ->
+                        assertFalse(
+                            queryBoolean(
+                                connection,
+                                "SELECT has_table_privilege(current_user, " +
+                                    "'public.$table', '$privilege')",
+                            ),
+                            "$table must not grant $privilege",
+                        )
+                    }
+                }
                 assertTrue(
                     queryBoolean(
                         connection,
@@ -196,6 +208,83 @@ class PostgresRoleIntegrationTests {
         }
     }
 
+    @Test
+    fun runtimeRoleCanCreateAndAdvanceAChannelReadThroughTheRealStore() {
+        adminConnection().use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute(
+                    "DELETE FROM channel_reads WHERE membership_id = '$MEMBERSHIP_ID'"
+                )
+                statement.execute("DELETE FROM channel_activity WHERE channel_id = '$CHANNEL_ID'")
+                statement.execute(
+                    "DELETE FROM membership_read_scopes WHERE membership_id = '$MEMBERSHIP_ID'"
+                )
+                statement.execute(
+                    "INSERT INTO membership_read_scopes(" +
+                        "membership_id, server_id, user_id, access_version, changed_at" +
+                        ") VALUES ('$MEMBERSHIP_ID', '$SERVER_ID', '$USER_ID', 7, " +
+                        "TIMESTAMPTZ '2025-01-02T03:00:00Z')"
+                )
+                statement.execute(
+                    "INSERT INTO channel_activity(" +
+                        "channel_id, server_id, latest_message_sequence, latest_message_at" +
+                        ") VALUES ('$CHANNEL_ID', '$SERVER_ID', 43, " +
+                        "TIMESTAMPTZ '2025-01-02T03:04:00Z')"
+                )
+            }
+        }
+
+        val runtimeDataSource =
+            DriverManagerDataSource(
+                postgres.jdbcUrl,
+                "discordia_notifications_test_app",
+                "runtime-password",
+            )
+        val store =
+            PostgresChannelReadStore(
+                NamedParameterJdbcTemplate(runtimeDataSource),
+                Clock.fixed(READ_AT, ZoneOffset.UTC),
+            )
+        val transactions = TransactionTemplate(JdbcTransactionManager(runtimeDataSource))
+
+        val inserted = transactions.execute {
+            store.advance(USER_ID, SERVER_ID, MEMBERSHIP_ID, 7, CHANNEL_ID, 42)
+        }
+        val advanced = transactions.execute {
+            store.advance(USER_ID, SERVER_ID, MEMBERSHIP_ID, 7, CHANNEL_ID, 43)
+        }
+
+        assertEquals(ChannelReadAdvanceOutcome.ADVANCED, inserted.outcome)
+        assertEquals(ChannelReadAdvanceOutcome.ADVANCED, advanced.outcome)
+        adminConnection().use { connection ->
+            connection
+                .prepareStatement(
+                    "SELECT membership_id, server_id, read_sequence, read_at " +
+                        "FROM channel_reads WHERE membership_id = ? AND channel_id = ?"
+                )
+                .use { statement ->
+                    statement.setObject(1, MEMBERSHIP_ID)
+                    statement.setObject(2, CHANNEL_ID)
+                    statement.executeQuery().use { result ->
+                        assertTrue(result.next())
+                        assertEquals(
+                            MEMBERSHIP_ID,
+                            result.getObject("membership_id", UUID::class.java),
+                        )
+                        assertEquals(SERVER_ID, result.getObject("server_id", UUID::class.java))
+                        assertEquals(43, result.getLong("read_sequence"))
+                        assertEquals(
+                            READ_AT,
+                            result
+                                .getObject("read_at", java.time.OffsetDateTime::class.java)
+                                .toInstant(),
+                        )
+                        assertFalse(result.next())
+                    }
+                }
+        }
+    }
+
     private fun adminConnection(): Connection =
         DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password)
 
@@ -215,6 +304,21 @@ class PostgresRoleIntegrationTests {
         }
 
     companion object {
+        private val USER_ID = UUID.fromString("00000000-0000-0000-0000-000000000101")
+        private val SERVER_ID = UUID.fromString("00000000-0000-0000-0000-000000000102")
+        private val MEMBERSHIP_ID = UUID.fromString("00000000-0000-0000-0000-000000000103")
+        private val CHANNEL_ID = UUID.fromString("00000000-0000-0000-0000-000000000104")
+        private val READ_AT = Instant.parse("2025-01-02T03:05:00Z")
+        private val RUNTIME_TABLES =
+            listOf(
+                "channel_activity",
+                "membership_read_scopes",
+                "channel_reads",
+                "recovery_email_jobs",
+                "email_delivery_attempts",
+                "channel_deletion_acks",
+            )
+
         private const val TABLE_NAMES =
             "'channel_activity', 'membership_read_scopes', 'channel_reads', " +
                 "'recovery_email_jobs', 'email_delivery_attempts', 'channel_deletion_acks'"

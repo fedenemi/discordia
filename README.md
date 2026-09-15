@@ -1,8 +1,9 @@
 # discordia-notifications
 
 Notifications contains the V1 PostgreSQL persistence model, strict versioned event
-contracts, the bounded Spring Boot platform foundation, and channel-activity and
-membership event projections.
+contracts, the bounded Spring Boot platform foundation, channel-activity and
+membership event projections, monotonic per-channel read progress, and protected
+one-shot password-recovery email delivery.
 
 ## Requirements
 
@@ -29,6 +30,22 @@ load `.env` files automatically. Start from [.env.example](.env.example).
 | `SMTP_READ_TIMEOUT_MS` | `2000` | SMTP greeting/response bound |
 | `SMTP_WRITE_TIMEOUT_MS` | `2000` | SMTP command bound |
 | `HEALTH_READINESS_TIMEOUT_SECONDS` | `2` | Overall `/readyz` deadline |
+| `SERVERS_BASE_URL` | `http://servers:8000` | Request-time Servers provider base URL |
+| `COMMUNICATIONS_BASE_URL` | `http://communications:8000` | Request-time Communications provider base URL |
+| `CHANNEL_READ_ENABLED` | `false` | Enables the authenticated read-progress endpoint |
+| `SERVERS_CHANNEL_ACCESS_PATH` | `/internal/v1/channel-access-decisions` | Servers access-decision path |
+| `COMMUNICATIONS_COMMITTED_SEQUENCE_PATH` | `/internal/v1/channel-sequence-validations` | Communications exact-sequence path |
+| `CHANNEL_READ_CONNECT_TIMEOUT_SECONDS` | `2` | Channel-read provider connect bound |
+| `CHANNEL_READ_RESPONSE_TIMEOUT_SECONDS` | `2` | Channel-read provider response bound |
+| `CHANNEL_READ_MAX_RESPONSE_BYTES` | `16384` | Maximum provider response body |
+| `CHANNEL_READ_SERVICE_AUTH_HEADER` | `X-Service-Authorization` | Configured internal auth header |
+| `CHANNEL_READ_SERVICE_CREDENTIAL` | empty | Runtime-only internal auth credential |
+| `RECOVERY_EMAIL_ENABLED` | `false` | Enables protected recovery consumption and SMTP delivery |
+| `RECOVERY_EMAIL_FROM` | empty | Sender mailbox required while recovery delivery is enabled |
+| `RECOVERY_EMAIL_LINK_BASE_URL` | `http://localhost:5173/password-recovery` | Client entry URL placed before the protected link fragment |
+| `RECOVERY_ENVELOPE_KEY_ID` | empty | Expected version-one dedicated key identifier |
+| `RECOVERY_ENVELOPE_KEY` | empty | Runtime-only 32-byte unpadded-Base64URL AES key |
+| `RECOVERY_EMAIL_LEASE_SECONDS` | `30` | Ownership bound for the one-shot delivery attempt |
 
 All timeout and pool values must be positive. `DATABASE_RUNTIME_ROLE` is required
 when the migration profile is active; the API receives only the runtime database
@@ -86,18 +103,89 @@ tombstones, and a newer membership ID deactivates older scopes and deletes their
 identity reuse and conflicting equal versions are rejected. Presence events do
 not create per-channel rows and treat owners and ordinary members identically.
 
+## Per-channel mark-read
+
+`PUT /api/v1/notifications/servers/{server_id}/channels/{channel_id}/read-progress` accepts:
+
+```json
+{"sequence":"42"}
+```
+
+The server/channel IDs and sequence are validated at the transport boundary.
+Gateway/Users own RS256 verification, current-session validation, revocation,
+and Gateway-header injection. Notifications consumes only
+`X-Discordia-User-Id`, a provisional trusted Gateway fixture header, and does
+not accept identity from the request body.
+Missing, malformed, or noncanonical trusted identity returns `401`.
+
+Successful requests return `200`:
+
+```json
+{"server_id":"00000000-0000-0000-0000-000000000002","channel_id":"00000000-0000-0000-0000-000000000004","read_sequence":"42"}
+```
+
+Notifications asks Servers at `/internal/v1/channel-access-decisions` for current
+access and the active membership incarnation, then asks Communications at
+`/internal/v1/channel-sequence-validations` to confirm the exact requested
+sequence. These are provisional fixture contracts for DIS-150 and DIS-137.
+Outbound requests use only the configured service-authentication credential; no
+client bearer, session, security-version, or Gateway headers are forwarded. The
+external checks complete before the Notifications transaction.
+
+Read progress is scoped to the active membership ID and access version. Repeated,
+equal, or lower requests return the existing higher `read_sequence` without
+rewriting `read_at`. The database update is conditional, so progress never moves
+backward and a message arriving after the viewed cutoff remains unread. Responses
+use sanitized Problem Details: malformed input is `400`, authentication/context
+failure is `401`, inaccessible/missing/deleted channels are `404`, uncommitted
+future sequences are `409`, and upstream or local projection synchronization
+failures are `503`.
+
+The transaction locks the active membership scope before the channel advisory lock,
+locks the existing live activity row for the requested server, and permits a
+Communications-confirmed sequence to exceed the event-driven local high-water
+while that projection catches up. No activity placeholder is created when the row
+has not arrived; the request fails retryably without mutation.
+
+The Servers and Communications URLs, endpoint paths, bounded timeouts, response
+limit, and service credential are runtime configuration. When enabled, the
+credential must be nonblank and CR/LF-free. Missing or unavailable provider
+implementations fail at request time with `503`; they are not added to `/readyz`,
+and Compose does not add startup dependency chains. Channel read remains disabled
+until Gateway, DIS-99, DIS-150, and DIS-137 integrations are available.
+
 Kong remains the only CORS authority. This service does not register MVC CORS
 mappings or emit browser CORS approval headers.
+
+## Password-recovery email
+
+When explicitly enabled, Notifications consumes `users.password_recovery_requested.v1`
+through the durable `discordia.notifications.recovery-email.v1` queue. The visible event
+contains only IDs, expiry, and an AES-256-GCM protected envelope. Recipient email and the
+32-byte bearer reset token are authenticated and decrypted only in memory. Notifications
+builds a plain-text client link with credential data in the URL fragment, sends it with a
+stable event-derived `Message-ID`, and records the attempt and terminal job state.
+
+The job is persisted before RabbitMQ acknowledgement. Intake, claim, and completion use
+separate short transactions; SMTP never runs while a database transaction is open. Expiry is
+checked at intake, claim, and immediately before SMTP. Terminal transitions erase protected
+payload/key data. Malformed, conflicting, unauthenticated, and uncertain SMTP deliveries are
+dead-lettered without retry in this slice. DIS-148 owns retry, abandoned-lease, and duplicate
+hardening; `sent` means SMTP acceptance rather than inbox delivery.
+
+The exact event plaintext, authenticated-data bytes, state transitions, auth/session ownership,
+alternatives, and code walkthrough are recorded in
+[ADR 0001](docs/adr/0001-recovery-email-delivery.md).
 
 ## Health
 
 `/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`
 only when the process is live, Flyway version 1 succeeded, all six V1 tables are
 present, PostgreSQL responds, a fresh bounded RabbitMQ handshake succeeds, the
-channel-activity and membership listeners both have active consumers, and the
-SMTP greeting/quit exchange succeeds. Dependency, schema, listener, and deadline
-failures return `503 {"status":"unavailable"}`. Probe resources close on every
-outcome.
+channel-activity and membership listeners have active consumers, an enabled recovery
+listener is consuming, and the SMTP greeting/quit exchange succeeds. Dependency,
+schema, listener, and deadline failures return `503 {"status":"unavailable"}`.
+Probe resources close on every outcome.
 
 Actuator exposes health functionality only. Shutdown is graceful and bounded;
 virtual threads remain enabled and readiness executor tasks are awaited during
@@ -105,9 +193,9 @@ shutdown.
 
 ## Deferred work
 
-Unread APIs, the remaining RabbitMQ consumers and publishers, SMTP delivery,
-envelope encryption adapters, repositories, workers, preferences, push delivery,
-and notification-center history are intentionally outside this milestone.
+Unread APIs, mark-all read behavior (DIS-157), the remaining RabbitMQ consumers
+and publishers, recovery retry/redelivery hardening (DIS-148), preferences, push
+delivery, and notification-center history are intentionally outside this milestone.
 
 ## Tests
 
@@ -119,5 +207,6 @@ docker build --tag discordia-notifications:local .
 
 The build includes unit, MVC, mapping, migration-role, and Docker/Testcontainers
 integration coverage when Docker is available. The channel-activity integration
-suite uses real PostgreSQL and RabbitMQ containers. The adjacent
+suite uses real PostgreSQL and RabbitMQ containers. Recovery workflow coverage adds
+real AES-GCM processing and a GreenMail SMTP server. The adjacent
 [`discordia-infra`](../discordia-infra/README.md) repository owns Compose.

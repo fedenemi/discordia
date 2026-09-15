@@ -1,21 +1,42 @@
 package org.discordia.notifications
 
+import javax.sql.DataSource
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.discordia.notifications.application.MarkChannelReadHandler
+import org.discordia.notifications.config.ChannelReadConfiguration
+import org.discordia.notifications.config.ChannelReadProperties
 import org.discordia.notifications.config.DatabaseProperties
 import org.discordia.notifications.config.HealthReadinessProperties
 import org.discordia.notifications.config.RabbitProbeProperties
+import org.discordia.notifications.config.RecoveryEmailProperties
 import org.discordia.notifications.config.SmtpProbeProperties
+import org.discordia.notifications.controller.MarkChannelReadController
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.mock
 import org.springframework.boot.context.properties.ConfigurationPropertiesBindException
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.json.JsonMapper
 
 class ConfigurationValidationTests {
 
     private val runner =
         ApplicationContextRunner().withUserConfiguration(ValidationConfiguration::class.java)
+
+    private val endpointRunner =
+        ApplicationContextRunner()
+            .withUserConfiguration(
+                ValidationConfiguration::class.java,
+                ChannelReadConfiguration::class.java,
+                MarkChannelReadController::class.java,
+            )
+            .withBean(DataSource::class.java, { mock(DataSource::class.java) })
+            .withBean(ObjectMapper::class.java, { JsonMapper.builder().build() })
 
     @Test
     fun rejectsZeroAndNegativeValuesForEveryTimeoutAndPoolSetting() {
@@ -32,6 +53,186 @@ class ConfigurationValidationTests {
             }
         }
     }
+
+    @Test
+    fun channelReadMayRemainDisabledWithoutAProviderCredential() {
+        runner.withPropertyValues("discordia.channel-read.enabled=false").run { context ->
+            assertNull(context.startupFailure)
+        }
+    }
+
+    @Test
+    fun enabledChannelReadRequiresANonblankProviderCredential() {
+        listOf("", "   ").forEach { credential ->
+            assertBindingFailure(
+                "discordia.channel-read.enabled=true",
+                "discordia.channel-read.service-credential=$credential",
+            )
+        }
+    }
+
+    @Test
+    fun serviceCredentialRejectsCarriageReturnsAndLineFeeds() {
+        listOf("fixture\r", "fixture\n", "fixture\r\n").forEach { credential ->
+            assertFalse(
+                ChannelReadProperties(enabled = true, serviceCredential = credential)
+                    .hasValidServiceCredential()
+            )
+        }
+    }
+
+    @Test
+    fun rejectsMalformedAndNonHttpDependencyUrls() {
+        listOf(
+                "relative-host",
+                "ftp://servers.example",
+                "http://",
+                "http://user@servers.example",
+                "https://servers.example?query=1",
+                "https://servers.example#fragment",
+            )
+            .forEach { value ->
+                assertBindingFailure("discordia.channel-read.servers-base-url=$value")
+                assertBindingFailure("discordia.channel-read.communications-base-url=$value")
+            }
+    }
+
+    @Test
+    fun rejectsInvalidProviderPaths() {
+        listOf("relative", "//authority", "/path?query=1", "/path#fragment").forEach { value ->
+            assertBindingFailure("discordia.channel-read.servers-access-path=$value")
+            assertBindingFailure("discordia.channel-read.communications-sequence-path=$value")
+        }
+    }
+
+    @Test
+    fun rejectsNonpositiveChannelReadTimeoutsAndResponseLimits() {
+        listOf(
+                "discordia.channel-read.connect-timeout" to listOf("0ms", "-1ms"),
+                "discordia.channel-read.response-timeout" to listOf("0ms", "-1ms"),
+                "discordia.channel-read.max-response-bytes" to listOf("0", "-1"),
+            )
+            .forEach { (property, values) ->
+                values.forEach { value -> assertBindingFailure("$property=$value") }
+            }
+    }
+
+    @Test
+    fun rejectsAuthenticationHeaderNamesThatAreNotHttpTokens() {
+        listOf(
+                "",
+                "X Service Auth",
+                "X:Service-Auth",
+                "X(Service)",
+                "X@Service",
+                "X,Service",
+                "X/Service",
+                "X[Service]",
+                "X{Service}",
+                "X?Service",
+                "X\tService",
+                "X\u0001Service",
+            )
+            .forEach { value ->
+                assertBindingFailure("discordia.channel-read.service-auth-header=$value")
+            }
+    }
+
+    @Test
+    fun acceptsACompleteEnabledChannelReadConfiguration() {
+        runner.withPropertyValues(*validEnabledChannelReadProperties()).run { context ->
+            assertNull(context.startupFailure)
+        }
+    }
+
+    @Test
+    fun recoveryEmailMayRemainDisabledWithoutSecrets() {
+        runner.withPropertyValues("discordia.recovery-email.enabled=false").run { context ->
+            assertNull(context.startupFailure)
+        }
+    }
+
+    @Test
+    fun enabledRecoveryEmailRequiresSafeDeliveryAndKeySettings() {
+        listOf(
+                "discordia.recovery-email.from-address=" to validRecoveryProperties(),
+                "discordia.recovery-email.from-address=Name <mail@example.com>" to
+                    validRecoveryProperties(),
+                "discordia.recovery-email.recovery-link-base-url=relative" to
+                    validRecoveryProperties(),
+                "discordia.recovery-email.recovery-link-base-url=https://user@app.example/reset" to
+                    validRecoveryProperties(),
+                "discordia.recovery-email.recovery-link-base-url=https://app.example/reset?x=1" to
+                    validRecoveryProperties(),
+                "discordia.recovery-email.envelope-key-id=" to validRecoveryProperties(),
+                "discordia.recovery-email.envelope-key=short" to validRecoveryProperties(),
+                "discordia.recovery-email.lease-duration=0s" to validRecoveryProperties(),
+                "discordia.recovery-email.lease-duration=11m" to validRecoveryProperties(),
+            )
+            .forEach { (invalid, valid) ->
+                assertBindingFailure(
+                    *valid
+                        .filterNot { it.substringBefore('=') == invalid.substringBefore('=') }
+                        .toTypedArray(),
+                    invalid,
+                )
+            }
+    }
+
+    @Test
+    fun acceptsACompleteEnabledRecoveryEmailConfiguration() {
+        runner.withPropertyValues(*validRecoveryProperties()).run { context ->
+            assertNull(context.startupFailure)
+        }
+    }
+
+    @Test
+    fun channelReadEndpointIsAbsentWhileDisabledAndPresentWhenEnabled() {
+        endpointRunner.withPropertyValues("discordia.channel-read.enabled=false").run { context ->
+            assertTrue(context.getBeansOfType(MarkChannelReadHandler::class.java).isEmpty())
+            assertTrue(context.getBeansOfType(MarkChannelReadController::class.java).isEmpty())
+        }
+
+        endpointRunner.withPropertyValues(*validEnabledChannelReadProperties()).run { context ->
+            assertTrue(context.getBeansOfType(MarkChannelReadHandler::class.java).size == 1)
+            assertTrue(context.getBeansOfType(MarkChannelReadController::class.java).size == 1)
+        }
+    }
+
+    private fun assertBindingFailure(vararg properties: String) {
+        runner.withPropertyValues(*properties).run { context ->
+            val failure = assertNotNull(context.startupFailure, properties.joinToString())
+            assertTrue(
+                generateSequence(failure) { it.cause }
+                    .any { it is ConfigurationPropertiesBindException },
+                properties.joinToString(),
+            )
+        }
+    }
+
+    private fun validEnabledChannelReadProperties(): Array<String> =
+        arrayOf(
+            "discordia.channel-read.enabled=true",
+            "discordia.channel-read.servers-base-url=https://servers.example",
+            "discordia.channel-read.communications-base-url=https://communications.example",
+            "discordia.channel-read.servers-access-path=/internal/channel-access",
+            "discordia.channel-read.communications-sequence-path=/internal/committed-sequence",
+            "discordia.channel-read.connect-timeout=100ms",
+            "discordia.channel-read.response-timeout=200ms",
+            "discordia.channel-read.service-auth-header=X-Service-Authorization",
+            "discordia.channel-read.service-credential=fixture-secret",
+            "discordia.channel-read.max-response-bytes=16384",
+        )
+
+    private fun validRecoveryProperties(): Array<String> =
+        arrayOf(
+            "discordia.recovery-email.enabled=true",
+            "discordia.recovery-email.from-address=no-reply@discordia.local",
+            "discordia.recovery-email.recovery-link-base-url=https://app.example/password-recovery",
+            "discordia.recovery-email.envelope-key-id=recovery-key-v1",
+            "discordia.recovery-email.envelope-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "discordia.recovery-email.lease-duration=30s",
+        )
 
     private data class InvalidSetting(val property: String, val zero: String, val negative: String)
 
@@ -55,6 +256,8 @@ class ConfigurationValidationTests {
 
 @TestConfiguration(proxyBeanMethods = false)
 @EnableConfigurationProperties(
+    ChannelReadProperties::class,
+    RecoveryEmailProperties::class,
     DatabaseProperties::class,
     RabbitProbeProperties::class,
     SmtpProbeProperties::class,

@@ -7,8 +7,8 @@ import tools.jackson.databind.annotation.JsonNaming
 /**
  * Encrypted password-recovery content safe for transport through the event bus.
  *
- * The constructor validates canonical, unpadded Base64URL encoding, a 96-bit nonce, and enough
- * ciphertext bytes to contain an authentication tag.
+ * The constructor validates canonical, unpadded Base64URL encoding, a bounded key identifier, a
+ * 96-bit nonce, and bounded ciphertext containing an authentication tag.
  *
  * @property version positive envelope-format version.
  * @property keyId identifier of the encryption key required to open the envelope.
@@ -25,16 +25,22 @@ data class ProtectedRecoveryEnvelope(
 ) {
     init {
         require(version > 0) { "Envelope version must be positive" }
-        require(keyId.isNotBlank()) { "Envelope key ID must not be blank" }
+        require(keyId.length in 1..128 && keyId.none(Char::isISOControl)) {
+            "Envelope key ID must contain 1 to 128 safe characters"
+        }
         Base64Url.decode(nonce, expectedLength = 12)
-        require(Base64Url.decode(ciphertext).size >= GCM_TAG_LENGTH) {
-            "Envelope ciphertext must include an authentication tag"
+        val ciphertextLength = Base64Url.decode(ciphertext).size
+        require(ciphertextLength in GCM_TAG_LENGTH..MAX_CIPHERTEXT_LENGTH) {
+            "Envelope ciphertext length is invalid"
         }
     }
 
     companion object {
         /** AES-GCM authentication-tag length in bytes. */
         private const val GCM_TAG_LENGTH = 16
+
+        /** Bound for the small recipient/token JSON plus the GCM authentication tag. */
+        private const val MAX_CIPHERTEXT_LENGTH = 1024
     }
 }
 
