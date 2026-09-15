@@ -23,6 +23,9 @@ import org.discordia.notifications.application.CommittedChannelSequenceDecision
 import org.discordia.notifications.application.CommittedChannelSequencePort
 import org.discordia.notifications.application.CommittedChannelSequenceRequest
 import org.discordia.notifications.application.DependencyUnavailableException
+import org.discordia.notifications.application.ServerUnreadVisibilityDecision
+import org.discordia.notifications.application.ServerUnreadVisibilityPort
+import org.discordia.notifications.application.ServerUnreadVisibilityRequest
 import org.springframework.http.MediaType
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.PropertyNamingStrategies
@@ -71,6 +74,79 @@ class HttpChannelAccessDecisionAdapter(
             maxResponseBytes = maxResponseBytes,
             body = body,
         )
+}
+
+/** HTTP adapter for the provisional paged Servers visibility fixture contract. */
+class HttpServerUnreadVisibilityAdapter(
+    private val endpoint: URI,
+    private val client: HttpClient,
+    private val responseTimeout: Duration,
+    private val unreadDeadline: Duration,
+    private val authenticator: InternalRequestAuthenticator,
+    private val objectMapper: ObjectMapper,
+    private val maxResponseBytes: Int = DEFAULT_MAX_RESPONSE_BYTES,
+) : ServerUnreadVisibilityPort {
+    init {
+        require(!responseTimeout.isZero && !responseTimeout.isNegative) {
+            "responseTimeout must be positive"
+        }
+        require(!unreadDeadline.isZero && !unreadDeadline.isNegative) {
+            "unreadDeadline must be positive"
+        }
+        require(maxResponseBytes > 0) { "maxResponseBytes must be positive" }
+    }
+
+    override fun visibleTextChannels(
+        request: ServerUnreadVisibilityRequest
+    ): ServerUnreadVisibilityDecision {
+        val deadlineNanos = System.nanoTime() + unreadDeadline.toNanos()
+        val pages = ServerUnreadPageAccumulator(request.serverId)
+
+        do {
+            val response = requestPage(request, pages.cursor, deadlineNanos)
+            when (val page = decodePage(response, request.serverId)) {
+                ServerUnreadPage.Denied -> return ServerUnreadVisibilityDecision.Denied
+                is ServerUnreadPage.Allowed -> pages.accept(page)
+            }
+        } while (pages.cursor != null)
+
+        return pages.result()
+    }
+
+    private fun requestPage(
+        request: ServerUnreadVisibilityRequest,
+        cursor: String?,
+        deadlineNanos: Long,
+    ): HttpPayload =
+        sendJson(
+            endpoint = endpoint,
+            client = client,
+            responseTimeout = remainingTimeout(deadlineNanos),
+            authenticator = authenticator,
+            objectMapper = objectMapper,
+            maxResponseBytes = maxResponseBytes,
+            body = serverUnreadRequest(request, cursor),
+        )
+
+    private fun decodePage(response: HttpPayload, serverId: UUID): ServerUnreadPage {
+        return when (response.statusCode) {
+            403,
+            404 -> ServerUnreadPage.Denied
+            200 -> {
+                requireJsonResponse(response)
+                decodeServerUnreadPage(response.body, serverId, objectMapper)
+            }
+            else -> throw unexpectedStatus("Servers")
+        }
+    }
+
+    private fun remainingTimeout(deadlineNanos: Long): Duration {
+        val remainingNanos = deadlineNanos - System.nanoTime()
+        if (remainingNanos <= 0) {
+            throw DependencyUnavailableException(HttpTimeoutException("Unread request timed out"))
+        }
+        return minOf(responseTimeout, Duration.ofNanos(remainingNanos))
+    }
 }
 
 /** HTTP adapter for the provisional Communications exact-sequence-validation fixture contract. */
@@ -127,6 +203,16 @@ class HttpCommittedChannelSequenceAdapter(
 private data class ScopedAccessRequest(val userId: UUID, val serverId: UUID, val channelId: UUID)
 
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
+private class ServerUnreadPageResponse {
+    var allowed: Boolean? = null
+    var serverId: String? = null
+    var membershipId: String? = null
+    var accessVersion: Long? = null
+    var textChannelIds: List<String>? = null
+    var nextCursor: String? = null
+}
+
+@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
 private data class AccessResponse(
     val allowed: Boolean? = null,
     val serverId: String? = null,
@@ -151,6 +237,115 @@ private data class CommittedSequenceResponse(
 )
 
 private data class HttpPayload(val statusCode: Int, val headers: HttpHeaders, val body: String)
+
+private sealed interface ServerUnreadPage {
+    data object Denied : ServerUnreadPage
+
+    data class Allowed(
+        val membershipId: UUID,
+        val accessVersion: Long,
+        val textChannelIds: List<UUID>,
+        val nextCursor: String?,
+    ) : ServerUnreadPage
+}
+
+private class ServerUnreadPageAccumulator(private val serverId: UUID) {
+    private val seenCursors = mutableSetOf<String>()
+    private val channelIds = linkedSetOf<UUID>()
+    var cursor: String? = null
+        private set
+
+    private var membershipId: UUID? = null
+    private var accessVersion: Long? = null
+
+    fun accept(page: ServerUnreadPage.Allowed) {
+        if (membershipId == null) {
+            membershipId = page.membershipId
+        } else {
+            require(membershipId == page.membershipId) {
+                "Servers changed membership identity between pages"
+            }
+        }
+        if (accessVersion == null) {
+            accessVersion = page.accessVersion
+        } else {
+            require(accessVersion == page.accessVersion) {
+                "Servers changed access version between pages"
+            }
+        }
+        page.textChannelIds.forEach { channelId ->
+            require(channelIds.add(channelId)) { "Servers repeated a channel between pages" }
+        }
+        page.nextCursor?.let { nextCursor ->
+            require(seenCursors.add(nextCursor)) { "Servers repeated a page cursor" }
+        }
+        cursor = page.nextCursor
+    }
+
+    fun result(): ServerUnreadVisibilityDecision.Allowed =
+        ServerUnreadVisibilityDecision.Allowed(
+            serverId = serverId,
+            membershipId = requireNotNull(membershipId),
+            accessVersion = requireNotNull(accessVersion),
+            textChannelIds = channelIds.toList(),
+        )
+}
+
+private fun serverUnreadRequest(
+    request: ServerUnreadVisibilityRequest,
+    cursor: String?,
+): Map<String, Any> =
+    linkedMapOf<String, Any>(
+            "user_id" to request.userId,
+            "server_id" to request.serverId,
+            "limit" to MAX_CHANNEL_PAGE_SIZE,
+        )
+        .also { body -> cursor?.let { body["cursor"] = it } }
+
+private fun decodeServerUnreadPage(
+    body: String,
+    expectedServerId: UUID,
+    objectMapper: ObjectMapper,
+): ServerUnreadPage =
+    try {
+        val response = objectMapper.readValue(body, ServerUnreadPageResponse::class.java)
+        when (response.allowed) {
+            false -> ServerUnreadPage.Denied
+            true -> {
+                val serverId = requireCanonicalUuid(response.serverId)
+                require(serverId == expectedServerId) {
+                    "Servers returned a different server identity"
+                }
+                val membershipId = requireCanonicalUuid(response.membershipId)
+                val accessVersion = requireNotNull(response.accessVersion)
+                require(accessVersion > 0) { "access_version must be positive" }
+                val rawChannelIds = requireNotNull(response.textChannelIds)
+                require(rawChannelIds.size <= MAX_CHANNEL_PAGE_SIZE) {
+                    "Servers returned too many channel IDs"
+                }
+                val channelIds = rawChannelIds.map(::requireCanonicalUuid)
+                require(channelIds.size == channelIds.toSet().size) {
+                    "Servers repeated a channel within a page"
+                }
+                response.nextCursor?.let(::requireValidCursor)
+                ServerUnreadPage.Allowed(
+                    membershipId = membershipId,
+                    accessVersion = accessVersion,
+                    textChannelIds = channelIds,
+                    nextCursor = response.nextCursor,
+                )
+            }
+            null -> throw IllegalArgumentException("Missing allowed decision")
+        }
+    } catch (failure: RuntimeException) {
+        throw DependencyUnavailableException(failure)
+    }
+
+private fun requireValidCursor(cursor: String) {
+    require(cursor.isNotBlank()) { "Cursor must not be blank" }
+    require(cursor.length <= MAX_CURSOR_LENGTH) { "Cursor is too long" }
+    require(cursor.none(Char::isISOControl)) { "Cursor contains a control character" }
+}
 
 private fun decodeAccessDecision(body: String, objectMapper: ObjectMapper): ChannelAccessDecision =
     try {
@@ -460,4 +655,6 @@ private class CancellableBodyFuture<T>(private val onCancel: () -> Unit) : Compl
 }
 
 private const val DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024
+private const val MAX_CHANNEL_PAGE_SIZE = 100
+private const val MAX_CURSOR_LENGTH = 2_048
 private val DECIMAL_PATTERN = Regex("[0-9]+")
