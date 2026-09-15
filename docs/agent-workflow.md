@@ -74,6 +74,10 @@ acceptance criterion, constraint, or out-of-scope decision.
 
 ### 1. Preflight
 
+- Before research or changes, inspect every sibling Discordia repository. Only
+  when every checkout is clean and tracks `origin/<same-branch>`, run
+  `git pull --ff-only` in each. If any check or pull fails, stop and report it;
+  never stash, discard, merge, or rebase unrelated work to make the sync pass.
 - Read the workspace instructions and the relevant documentation described
   above.
 - Take one scope snapshot covering `git status`, staged and unstaged names, and
