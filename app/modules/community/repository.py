@@ -78,6 +78,21 @@ async def find_channels_by_server(
     return list(result.scalars().all())
 
 
+async def find_server_for_member(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+) -> Server | None:
+    """Return a server only when the user currently belongs to it."""
+    statement = (
+        select(Server)
+        .join(Membership, Membership.server_id == Server.id)
+        .where(Server.id == server_id, Membership.user_id == user_id)
+    )
+    result = await session.execute(statement)
+    return result.scalar_one_or_none()
+
+
 async def create_server_atomically(
     session: AsyncSession,
     *,

@@ -73,3 +73,26 @@ class CreateServerResponse(BaseModel):
 
     server: ServerResponse
     channels: list[ChannelResponse]
+
+
+class NavigationServerResponse(BaseModel):
+    """Server data required to identify an accessible navigation destination."""
+
+    id: UUID
+    name: str
+    icon_url: str | None
+
+
+class NavigationChannelResponse(BaseModel):
+    """Channel data required to render a server navigation entry."""
+
+    id: UUID
+    name: str
+    kind: str
+
+
+class ServerNavigationResponse(BaseModel):
+    """Accessible server and its channels for the navigation client."""
+
+    server: NavigationServerResponse
+    channels: list[NavigationChannelResponse]
