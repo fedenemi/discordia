@@ -5,8 +5,9 @@
 This milestone implements the Notifications V1 PostgreSQL schema, strict event
 contracts, bounded dependency probes, operational configuration, the
 message-created channel-activity workflow, the membership read-scope projection,
-and the authenticated per-channel read-progress boundary. The real Gateway,
-Servers, and Communications integrations remain cross-service completion gates.
+the authenticated per-channel read-progress boundary, and the per-server unread
+snapshot boundary. The real Gateway, Servers, and Communications integrations
+remain cross-service completion gates.
 
 ## Implemented model
 
@@ -137,6 +138,27 @@ integrations are available. Servers and Communications implementations are
 provisional fixture contracts until those issues are complete; no Users private
 or public authentication key is mounted into Notifications.
 
+### Implemented per-server unread snapshot
+
+`GET /api/v1/notifications/servers/{server_id}/unread` returns `server_id`,
+`has_unread`, and sorted `unread_channel_ids`. When enabled, Notifications asks
+the provisional Servers access path for pages of at most 100 visible text-channel
+IDs using the trusted `user_id`, requested `server_id`, a fixed `limit`, and an
+optional opaque cursor. Every allowed page must echo the server, one positive
+access version, and one membership ID; mixed page identities, malformed IDs or
+cursors, repeated cursors, oversized pages, late denials, and unexpected provider
+responses fail safely.
+
+All Servers pages complete before Notifications opens one repeatable-read local
+transaction. The active local scope must match the returned user, server, and
+membership incarnation; the local access version may be newer or older because
+Servers' current visibility result is authoritative. The query joins only the
+supplied IDs to live same-server activity and compares
+`latest_message_sequence > COALESCE(read_sequence, 0)`. Missing activity,
+deleted rows, wrong-server rows, and channels omitted by Servers are excluded.
+The unread switch is independent from mark-read, defaults off, and uses the
+shared service credential plus a four-second complete-page deadline.
+
 Kong is the sole CORS authority. Notifications has no MVC CORS mapping and no
 `@CrossOrigin`; direct browser preflight is not approved by the service. Browser
 traffic uses the gateway’s explicit origin, method, header, and credential policy.
@@ -164,11 +186,8 @@ membership consumers, and per-channel mark-read persistence; other handlers,
 consumers, publishers, repositories, workers, and encryption/delivery adapters
 remain deferred.
 
-### Planned unread and deletion workflows
+### Planned mark-all and deletion workflows
 
-- Unread will be `latest_sequence > COALESCE(read_sequence, 0)` for an authorized
-  live channel/current membership, then aggregated by server. Own sends will not
-  silently mark messages read; activity remains eventually consistent.
 - Mark-all will capture authorized cutoffs in batches of at most 100. Each batch
   commits independently, preserves newer unread messages, and is safe to retry.
 - Channel deletion will persist its fence, remove reads in bounded batches, clear
