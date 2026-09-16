@@ -18,6 +18,7 @@ from app.modules.messages.exceptions import (
     MessageValidationError,
     SequenceAllocationError,
 )
+from app.modules.messages.outbox import OutboxProcessor, serialize_outbox_event
 from app.modules.messages.schemas import (
     ChannelHistoryResponse,
     MessageResult,
@@ -39,9 +40,11 @@ __all__ = [
     "MessageService",
     "MessageValidationError",
     "OutboxEventType",
+    "OutboxProcessor",
     "OutboxStatus",
     "SendMessageCommand",
     "SequenceAllocationError",
     "published_purge_after",
     "require_standard_uuid",
+    "serialize_outbox_event",
 ]
