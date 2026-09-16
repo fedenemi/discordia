@@ -1,0 +1,284 @@
+"""Unit tests for OutboxProcessor and outbox event serialization."""
+
+import asyncio
+import json
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID, uuid4
+
+import pytest
+
+from app.core.config import RabbitMQSettings
+from app.integrations.rabbitmq import MemoryEventPublisher, RabbitMQEventPublisher
+from app.modules.messages.documents import MessageOutboxDocument
+from app.modules.messages.outbox import OutboxProcessor, serialize_outbox_event
+
+
+def _sample_message_created_outbox_doc(
+    *,
+    outbox_id: UUID | None = None,
+    sequence: int = 10,
+    status: str = "pending",
+    attempt_count: int = 0,
+) -> MessageOutboxDocument:
+    now = datetime.now(UTC)
+    srv_id = uuid4()
+    chan_id = uuid4()
+    msg_id = uuid4()
+    auth_id = uuid4()
+    return {
+        "_id": outbox_id or uuid4(),
+        "server_id": srv_id,
+        "channel_id": chan_id,
+        "event_type": "communications.message_created.v1",
+        "payload": {
+            "server_id": srv_id,
+            "channel_id": chan_id,
+            "message_id": msg_id,
+            "author_id": auth_id,
+            "sequence": sequence,
+            "created_at": now,
+        },
+        "created_at": now,
+        "status": status,
+        "available_at": now,
+        "lease_id": None,
+        "attempt_count": attempt_count,
+        "published_at": None,
+        "failed_at": None,
+        "last_error_code": None,
+        "purge_after": None,
+    }
+
+
+def test_serialize_message_created_event_envelope() -> None:
+    doc = _sample_message_created_outbox_doc(sequence=42)
+    serialized_bytes = serialize_outbox_event(doc)
+    data = json.loads(serialized_bytes.decode("utf-8"))
+
+    assert data["id"] == str(doc["_id"])
+    assert data["type"] == "communications.message_created.v1"
+    assert "occurred_at" in data
+
+    payload = data["payload"]
+    assert payload["server_id"] == str(doc["server_id"])
+    assert payload["channel_id"] == str(doc["channel_id"])
+    assert payload["author_id"] == str(doc["payload"]["author_id"])
+    assert payload["message_id"] == str(doc["payload"]["message_id"])
+    # Decimal string encoding for Notifications contract compatibility
+    assert payload["sequence"] == "42"
+    assert "created_at" in payload
+
+
+def test_serialize_channel_history_deleted_event() -> None:
+    now = datetime.now(UTC)
+    del_event_id = uuid4()
+    doc: MessageOutboxDocument = {
+        "_id": uuid4(),
+        "server_id": uuid4(),
+        "channel_id": uuid4(),
+        "event_type": "communications.channel_history_deleted.v1",
+        "payload": {
+            "server_id": uuid4(),
+            "channel_id": uuid4(),
+            "deletion_event_id": del_event_id,
+            "purged_at": now,
+        },
+        "created_at": now,
+        "status": "pending",
+        "available_at": now,
+        "lease_id": None,
+        "attempt_count": 0,
+        "published_at": None,
+        "failed_at": None,
+        "last_error_code": None,
+        "purge_after": None,
+    }
+
+    serialized_bytes = serialize_outbox_event(doc)
+    data = json.loads(serialized_bytes.decode("utf-8"))
+    assert data["type"] == "communications.channel_history_deleted.v1"
+    assert data["payload"]["deletion_event_id"] == str(del_event_id)
+
+
+def test_serialize_rejects_unsupported_event_type() -> None:
+    doc = _sample_message_created_outbox_doc()
+    doc["event_type"] = "unknown.event.type"  # type: ignore[typeddict-item]
+    with pytest.raises(ValueError, match="Unsupported outbox event type"):
+        serialize_outbox_event(doc)
+
+
+@pytest.mark.asyncio
+async def test_process_one_returns_false_when_no_pending_events() -> None:
+    database = MagicMock()
+    database.message_outbox.find_one_and_update = AsyncMock(return_value=None)
+    publisher = MemoryEventPublisher()
+
+    processor = OutboxProcessor(database=database, publisher=publisher)
+    result = await processor.process_one()
+
+    assert result is False
+    assert len(publisher.published_events) == 0
+
+
+@pytest.mark.asyncio
+async def test_process_one_publishes_and_marks_published() -> None:
+    doc = _sample_message_created_outbox_doc(sequence=1, attempt_count=1)
+    database = MagicMock()
+    database.message_outbox.find_one_and_update = AsyncMock(return_value=doc)
+    database.message_outbox.update_one = AsyncMock()
+
+    publisher = MemoryEventPublisher()
+    processor = OutboxProcessor(
+        database=database,
+        publisher=publisher,
+        events_exchange="test.events",
+    )
+
+    result = await processor.process_one()
+
+    assert result is True
+    assert len(publisher.published_events) == 1
+    exchange, routing_key, body = publisher.published_events[0]
+    assert exchange == "test.events"
+    assert routing_key == "communications.message_created.v1"
+
+    data = json.loads(body.decode("utf-8"))
+    assert data["payload"]["sequence"] == "1"
+
+    database.message_outbox.update_one.assert_awaited_once()
+    call_args = database.message_outbox.update_one.call_args
+    filter_query = call_args[0][0]
+    update_doc = call_args[0][1]
+
+    assert filter_query["_id"] == doc["_id"]
+    assert update_doc["$set"]["status"] == "published"
+    assert update_doc["$set"]["published_at"] is not None
+    assert update_doc["$set"]["purge_after"] is not None
+    assert update_doc["$set"]["lease_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_process_one_schedules_backoff_on_transient_failure() -> None:
+    doc = _sample_message_created_outbox_doc(sequence=1, attempt_count=1)
+    database = MagicMock()
+    database.message_outbox.find_one_and_update = AsyncMock(return_value=doc)
+    database.message_outbox.update_one = AsyncMock()
+
+    publisher = AsyncMock()
+    publisher.publish.side_effect = RuntimeError("Broker connection timeout")
+
+    processor = OutboxProcessor(
+        database=database,
+        publisher=publisher,
+        max_attempts=5,
+    )
+
+    result = await processor.process_one()
+
+    assert result is True
+    database.message_outbox.update_one.assert_awaited_once()
+    update_doc = database.message_outbox.update_one.call_args[0][1]["$set"]
+
+    assert "available_at" in update_doc
+    assert update_doc["lease_id"] is None
+    assert update_doc["last_error_code"] == "RuntimeError"
+    assert "status" not in update_doc  # Status remains pending
+
+
+@pytest.mark.asyncio
+async def test_process_one_marks_failed_when_max_attempts_exhausted() -> None:
+    doc = _sample_message_created_outbox_doc(sequence=1, attempt_count=5)
+    database = MagicMock()
+    database.message_outbox.find_one_and_update = AsyncMock(return_value=doc)
+    database.message_outbox.update_one = AsyncMock()
+
+    publisher = AsyncMock()
+    publisher.publish.side_effect = RuntimeError("Permanent broker failure")
+
+    processor = OutboxProcessor(
+        database=database,
+        publisher=publisher,
+        max_attempts=5,
+    )
+
+    result = await processor.process_one()
+
+    assert result is True
+    database.message_outbox.update_one.assert_awaited_once()
+    update_doc = database.message_outbox.update_one.call_args[0][1]["$set"]
+
+    assert update_doc["status"] == "failed"
+    assert update_doc["failed_at"] is not None
+    assert update_doc["lease_id"] is None
+    assert update_doc["last_error_code"] == "RuntimeError"
+    assert update_doc["purge_after"] is None
+
+
+@pytest.mark.asyncio
+async def test_process_batch_processes_until_empty() -> None:
+    doc1 = _sample_message_created_outbox_doc(sequence=1, attempt_count=1)
+    doc2 = _sample_message_created_outbox_doc(sequence=2, attempt_count=1)
+
+    database = MagicMock()
+    database.message_outbox.find_one_and_update = AsyncMock(side_effect=[doc1, doc2, None])
+    database.message_outbox.update_one = AsyncMock()
+
+    publisher = MemoryEventPublisher()
+    processor = OutboxProcessor(database=database, publisher=publisher, batch_size=10)
+
+    count = await processor.process_batch()
+
+    assert count == 2
+    assert len(publisher.published_events) == 2
+
+
+@pytest.mark.asyncio
+async def test_start_and_stop_lifecycle() -> None:
+    database = MagicMock()
+    database.message_outbox.find_one_and_update = AsyncMock(return_value=None)
+    publisher = MemoryEventPublisher()
+
+    processor = OutboxProcessor(
+        database=database,
+        publisher=publisher,
+        poll_interval_seconds=0.01,
+    )
+
+    task = processor.start()
+    assert not task.done()
+    await asyncio.sleep(0.02)
+    await processor.stop()
+    assert task.done()
+
+
+@pytest.mark.asyncio
+async def test_rabbitmq_event_publisher_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = RabbitMQSettings(
+        host="rabbitmq.local",
+        user="test_user",
+        password="test_password",
+    )
+    mock_exchange = AsyncMock()
+    mock_channel = AsyncMock()
+    mock_channel.declare_exchange = AsyncMock(return_value=mock_exchange)
+    mock_channel.is_closed = False
+
+    mock_connection = AsyncMock()
+    mock_connection.channel = AsyncMock(return_value=mock_channel)
+    mock_connection.is_closed = False
+
+    monkeypatch.setattr(
+        "aio_pika.connect_robust",
+        AsyncMock(return_value=mock_connection),
+    )
+
+    publisher = RabbitMQEventPublisher(settings)
+    await publisher.publish("discordia.events", "test.key", b"test_payload")
+
+    mock_channel.declare_exchange.assert_awaited_once()
+    mock_exchange.publish.assert_awaited_once()
+
+    await publisher.close()
+    mock_channel.close.assert_awaited_once()
+    mock_connection.close.assert_awaited_once()
