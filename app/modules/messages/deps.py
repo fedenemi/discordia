@@ -2,7 +2,8 @@
 
 from uuid import UUID
 
-from fastapi import Header, HTTPException, Request, status
+from fastapi import Header, HTTPException, status
+from starlette.requests import HTTPConnection
 
 from app.modules.messages.service import MessageService
 
@@ -34,9 +35,9 @@ async def get_current_user_id(
         ) from None
 
 
-async def get_message_service(request: Request) -> MessageService:
+async def get_message_service(conn: HTTPConnection) -> MessageService:
     """Provide a MessageService instance wired with application state MongoDB resources."""
     return MessageService(
-        database=request.app.state.mongo_database,
-        client=request.app.state.mongo_client,
+        database=conn.app.state.mongo_database,
+        client=conn.app.state.mongo_client,
     )

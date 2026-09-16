@@ -431,3 +431,96 @@ async def test_get_channel_history_with_before_filter() -> None:
     assert result.items[1].sequence == 8
     assert result.has_more is False
     assert result.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_get_channel_messages_after_success() -> None:
+    database = AsyncMock()
+    channel_id = uuid4()
+    server_id = uuid4()
+    author_id = uuid4()
+    database.channel_streams.find_one = AsyncMock(
+        return_value={"_id": channel_id, "deleted_at": None}
+    )
+
+    now = datetime.now(UTC)
+    docs = [
+        {
+            "_id": uuid4(),
+            "server_id": server_id,
+            "channel_id": channel_id,
+            "author_id": author_id,
+            "client_message_id": uuid4(),
+            "sequence": Int64(6),
+            "content": "msg 6",
+            "created_at": now,
+        },
+        {
+            "_id": uuid4(),
+            "server_id": server_id,
+            "channel_id": channel_id,
+            "author_id": author_id,
+            "client_message_id": uuid4(),
+            "sequence": Int64(7),
+            "content": "msg 7",
+            "created_at": now,
+        },
+    ]
+    collection, cursor = _mock_messages_find(database, docs)
+
+    service = MessageService(database=database)
+    results = await service.get_channel_messages_after(channel_id, after=5, limit=50)
+
+    # Verify query filter included sequence > 5 and ascending sort
+    find_filter = collection.find.call_args[0][0]
+    assert find_filter["channel_id"] == channel_id
+    assert find_filter["sequence"] == {"$gt": Int64(5)}
+    cursor.sort.assert_called_once_with("sequence", 1)
+    cursor.limit.assert_called_once_with(50)
+
+    assert len(results) == 2
+    assert results[0].sequence == 6
+    assert results[1].sequence == 7
+    assert results[0].content == "msg 6"
+
+
+@pytest.mark.asyncio
+async def test_get_channel_messages_after_fenced_channel_raises_error() -> None:
+    database = AsyncMock()
+    channel_id = uuid4()
+    database.channel_streams.find_one = AsyncMock(
+        return_value={"_id": channel_id, "deleted_at": datetime.now(UTC)}
+    )
+
+    service = MessageService(database=database)
+    with pytest.raises(ChannelStreamFencedError, match="deleted or fenced"):
+        await service.get_channel_messages_after(channel_id, after=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_after", [0, -1, -10])
+async def test_get_channel_messages_after_invalid_after(invalid_after: int) -> None:
+    service = MessageService(database=AsyncMock())
+    with pytest.raises(
+        MessageValidationError, match="after cursor must be greater than or equal to 1"
+    ):
+        await service.get_channel_messages_after(uuid4(), after=invalid_after)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_limit", [0, -1, 101, 200])
+async def test_get_channel_messages_after_invalid_limit(invalid_limit: int) -> None:
+    service = MessageService(database=AsyncMock())
+    with pytest.raises(MessageValidationError, match="limit must be between 1 and 100"):
+        await service.get_channel_messages_after(uuid4(), after=1, limit=invalid_limit)
+
+
+@pytest.mark.asyncio
+async def test_get_channel_messages_after_empty_stream() -> None:
+    database = AsyncMock()
+    database.channel_streams.find_one = AsyncMock(return_value=None)
+    _mock_messages_find(database, [])
+
+    service = MessageService(database=database)
+    results = await service.get_channel_messages_after(uuid4(), after=1)
+    assert results == []
