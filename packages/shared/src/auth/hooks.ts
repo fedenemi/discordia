@@ -7,10 +7,13 @@ import {
   setAuthenticatedUser,
   subscribeToSession,
 } from './activeSession';
-import type { LoginHandler } from './types';
+import type { AuthAdapter, LoginHandler } from './types';
 import {
   validateEmail,
+  validatePasswordConfirmation,
   validateRequiredPassword,
+  validateSecurePassword,
+  validateUsername,
 } from './validation';
 
 type Errors<T> = Partial<Record<keyof T, string | undefined>>;
@@ -67,6 +70,25 @@ export function useLoginForm(login: LoginHandler, onSuccess: () => void) {
       onSuccess();
     },
     'No pudimos iniciar sesión. Intentá nuevamente.',
+  );
+}
+
+export function useRegisterForm(adapter: AuthAdapter, onSuccess: () => void) {
+  return useAuthForm(
+    { username: '', email: '', password: '', confirmation: '' },
+    ({ username, email, password, confirmation }) => ({
+      username: validateUsername(username),
+      email: validateEmail(email),
+      password: validateSecurePassword(password),
+      confirmation: validatePasswordConfirmation(password, confirmation),
+    }),
+    async ({ username, email, password }) => {
+      setAuthenticatedUser(
+        await adapter.register({ username, email, password }),
+      );
+      onSuccess();
+    },
+    'No pudimos crear la cuenta. Intentá nuevamente.',
   );
 }
 

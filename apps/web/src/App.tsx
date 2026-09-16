@@ -7,6 +7,7 @@ import {
   type LogoutHandler,
   type RefreshSessionHandler,
 } from '@discordia/shared';
+import { RegisterScreen } from './features/auth/RegisterScreen';
 import { routeFromPathname } from './features/auth/routing';
 import type { AuthRoute } from './features/auth/routing';
 import './styles.css';
@@ -109,7 +110,11 @@ export function App({ login, logout, refreshSession }: AppProps) {
     );
   }
 
-  const screen = <AuthScreen login={login} navigate={navigate} />;
+  const authRoute = route === '/home' ? '/login' : route;
+  let screen = <AuthScreen login={login} navigate={navigate} />;
+  if (authRoute === '/register') {
+    screen = <RegisterScreen navigate={navigate} />;
+  }
 
   return (
     <main className="auth-shell">
