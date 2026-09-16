@@ -63,6 +63,46 @@ describe('Web authentication journey', () => {
     );
   });
 
+  it('registers a simulated user and displays that identity in Home', async () => {
+    render(<App />);
+    click('Registrarse');
+    click('Crear cuenta');
+    expect(
+      screen.getByText('Ingresá un nombre de usuario.'),
+    ).toBeInTheDocument();
+    fill('Nombre de usuario', 'Nueva persona');
+    fill('Correo electrónico', 'new@example.test');
+    fill('Contraseña', 'Password1');
+    fill('Confirmar contraseña', 'different');
+    click('Crear cuenta');
+    expect(
+      screen.getByText('Las contraseñas no coinciden.'),
+    ).toBeInTheDocument();
+    fill('Confirmar contraseña', 'Password1');
+    click('Crear cuenta');
+    expect(
+      await screen.findByRole('heading', { name: '¡Hola, Nueva persona!' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('new@example.test')).toBeInTheDocument();
+  });
+
+  it('shows duplicate registration feedback and returns to login', async () => {
+    window.history.replaceState(null, '', '/register');
+    render(<App />);
+    fill('Nombre de usuario', 'Alex');
+    fill('Correo electrónico', 'alex.gamer@gmail.com');
+    fill('Contraseña', 'Password1');
+    fill('Confirmar contraseña', 'Password1');
+    click('Crear cuenta');
+    expect(
+      await screen.findByText('Ese correo electrónico ya está en uso.'),
+    ).toBeInTheDocument();
+    click('Iniciá sesión');
+    expect(
+      screen.getByRole('heading', { name: 'Discordia' }),
+    ).toBeInTheDocument();
+  });
+
   it.each(['/home', '/unknown'])(
     'protects or normalizes direct route %s',
     (path) => {

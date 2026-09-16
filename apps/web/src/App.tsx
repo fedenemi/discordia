@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { AuthScreen } from './features/auth/AuthScreen';
 import { mockAuthAdapter, useAuthSession } from '@discordia/shared';
+import { RegisterScreen } from './features/auth/RegisterScreen';
 import { routeFromPathname } from './features/auth/routing';
 import type { AuthRoute } from './features/auth/routing';
 import './styles.css';
@@ -63,7 +64,12 @@ export function App() {
     );
   }
 
-  const screen = <AuthScreen login={mockAuthAdapter.login} navigate={navigate} />;
+  const authRoute = route === '/home' ? '/login' : route;
+  let screen = <AuthScreen login={mockAuthAdapter.login} navigate={navigate} />;
+  if (authRoute === '/register') {
+    screen = <RegisterScreen navigate={navigate} />;
+  }
+
 
   return (
     <main className="auth-shell">
