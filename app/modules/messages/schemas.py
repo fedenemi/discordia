@@ -52,3 +52,38 @@ class ChannelHistoryResponse(BaseModel):
     items: list[MessageResult]
     has_more: bool
     next_cursor: int | None = None
+
+
+class MessageCreatedNotificationPayload(BaseModel):
+    """Describe the metadata-only message-created payload for external notifications."""
+
+    model_config = ConfigDict(frozen=True)
+
+    server_id: UUID
+    channel_id: UUID
+    message_id: UUID
+    author_id: UUID
+    sequence: str
+    created_at: datetime
+
+
+class ChannelHistoryDeletedNotificationPayload(BaseModel):
+    """Describe the channel history deletion payload for external notifications."""
+
+    model_config = ConfigDict(frozen=True)
+
+    server_id: UUID
+    channel_id: UUID
+    deletion_event_id: UUID
+    purged_at: datetime
+
+
+class EventEnvelope[PayloadT](BaseModel):
+    """Transport envelope shared by notification-domain events."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID
+    type: str
+    occurred_at: datetime
+    payload: PayloadT
