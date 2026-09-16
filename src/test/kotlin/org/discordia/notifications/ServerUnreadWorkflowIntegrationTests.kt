@@ -57,6 +57,10 @@ class ServerUnreadWorkflowIntegrationTests {
 
     @Autowired private lateinit var mockMvc: MockMvc
     @Autowired private lateinit var jdbc: JdbcTemplate
+    @Autowired
+    @Qualifier("requestMappingHandlerMapping")
+    private lateinit var mappings:
+        org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping
 
     @BeforeEach
     fun resetState() {
@@ -65,6 +69,12 @@ class ServerUnreadWorkflowIntegrationTests {
         jdbc.update("DELETE FROM channel_activity")
         jdbc.update("DELETE FROM membership_read_scopes")
         seedScope(MEMBERSHIP_ID, 7)
+    }
+
+    @Test
+    fun unreadGateWithoutReadGateDoesNotRegisterGlobalReadAll() {
+        val paths = mappings.handlerMethods.keys.flatMap { it.patternValues }
+        assertFalse("/api/v1/notifications/read-all" in paths)
     }
 
     @Test
@@ -436,6 +446,7 @@ class ServerUnreadDisabledIntegrationTests {
         val paths = mappings.handlerMethods.keys.flatMap { it.patternValues }
         assertFalse(paths.any { it.endsWith("/unread") })
         assertFalse(paths.any { it.endsWith("/read-progress") })
+        assertFalse("/api/v1/notifications/read-all" in paths)
         mockMvc
             .perform(get("/api/v1/notifications/servers/" + channel(3) + "/unread"))
             .andExpect(status().isNotFound)
