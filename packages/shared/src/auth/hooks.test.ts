@@ -1,0 +1,101 @@
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthError } from './authError';
+import { clearActiveSession, getSessionState } from './activeSession';
+import {
+  useAuthSession,
+  useLoginForm,
+} from './hooks';
+import type { AuthAdapter } from './types';
+
+const user = { email: 'user@example.test', displayName: 'User' };
+function adapter(): AuthAdapter {
+  return {
+    login: vi.fn().mockResolvedValue(user),
+    register: vi.fn().mockResolvedValue(user),
+    requestPasswordRecovery: vi.fn().mockResolvedValue(undefined),
+    resetPassword: vi.fn().mockResolvedValue(undefined),
+  };
+}
+
+beforeEach(clearActiveSession);
+afterEach(cleanup);
+
+describe('shared authentication forms', () => {
+  it('validates login without sending invalid fields', async () => {
+    const service = adapter();
+    const { result } = renderHook(() => useLoginForm(service.login, vi.fn()));
+    act(() => {
+      result.current.setField('email', 'invalid');
+      result.current.setField('password', '');
+    });
+    await act(() => result.current.submit());
+    expect(service.login).not.toHaveBeenCalled();
+    expect(result.current.errors.email).toBeTruthy();
+    expect(result.current.errors.password).toBeTruthy();
+  });
+
+  it('blocks simultaneous submits and publishes the authenticated user', async () => {
+    let finish!: (value: typeof user) => void;
+    const login = vi.fn(
+      () =>
+        new Promise<typeof user>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const onSuccess = vi.fn();
+    const { result } = renderHook(() => useLoginForm(login, onSuccess));
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.submit();
+      void result.current.submit();
+    });
+    expect(result.current.busy).toBe(true);
+    expect(login).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finish(user);
+      await pending;
+    });
+    expect(result.current.busy).toBe(false);
+    expect(getSessionState().user).toEqual(user);
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains input after a failure and allows retry', async () => {
+    const login = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new AuthError('invalid_credentials', 'Credenciales incorrectas'),
+      )
+      .mockResolvedValue(user);
+    const { result } = renderHook(() => useLoginForm(login, vi.fn()));
+    act(() => result.current.setField('email', user.email));
+    await act(() => result.current.submit());
+    expect(result.current.formError).toBe('Credenciales incorrectas');
+    expect(result.current.values.email).toBe(user.email);
+    expect(result.current.busy).toBe(false);
+    expect(getSessionState().user).toBeUndefined();
+    await act(() => result.current.submit());
+    expect(result.current.formError).toBe('');
+    expect(getSessionState().user).toEqual(user);
+  });
+
+  it('shows a safe fallback for unexpected login failures', async () => {
+    const { result } = renderHook(() =>
+      useLoginForm(vi.fn().mockRejectedValue(new Error('offline')), vi.fn()),
+    );
+    await act(() => result.current.submit());
+    expect(result.current.formError).toBe(
+      'No pudimos iniciar sesión. Intentá nuevamente.',
+    );
+  });
+
+  it('notifies all session consumers and clears identity on logout', async () => {
+    const session = renderHook(useAuthSession);
+    const form = renderHook(() => useLoginForm(adapter().login, vi.fn()));
+    await act(() => form.result.current.submit());
+    expect(session.result.current.user).toEqual(user);
+    act(() => session.result.current.logOut());
+    expect(session.result.current.user).toBeUndefined();
+  });
+});
