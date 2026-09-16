@@ -92,6 +92,27 @@ export function useRegisterForm(adapter: AuthAdapter, onSuccess: () => void) {
   );
 }
 
+export function useRecoveryForm(adapter: AuthAdapter) {
+  return useAuthForm(
+    { email: '' },
+    ({ email }) => ({ email: validateEmail(email) }),
+    ({ email }) => adapter.requestPasswordRecovery(email),
+    'No pudimos enviar el enlace. Intentá nuevamente.',
+  );
+}
+
+export function useResetPasswordForm(adapter: AuthAdapter) {
+  return useAuthForm(
+    { password: '', confirmation: '' },
+    ({ password, confirmation }) => ({
+      password: validateSecurePassword(password),
+      confirmation: validatePasswordConfirmation(password, confirmation),
+    }),
+    ({ password }) => adapter.resetPassword(password),
+    'No pudimos actualizar la contraseña. Intentá nuevamente.',
+  );
+}
+
 export function useAuthSession() {
   const state = useSyncExternalStore(
     subscribeToSession,
