@@ -4,11 +4,15 @@ import java.net.URI
 import java.net.http.HttpClient
 import javax.sql.DataSource
 import org.discordia.notifications.application.GetServerUnread
+import org.discordia.notifications.application.MarkAllRead
+import org.discordia.notifications.application.MarkAllReadHandler
+import org.discordia.notifications.application.MarkAllReadStore
 import org.discordia.notifications.application.ServerUnreadHandler
 import org.discordia.notifications.application.ServerUnreadStore
 import org.discordia.notifications.application.ServerUnreadVisibilityPort
 import org.discordia.notifications.integration.HttpServerUnreadVisibilityAdapter
 import org.discordia.notifications.integration.InternalRequestAuthenticator
+import org.discordia.notifications.persistence.PostgresMarkAllReadStore
 import org.discordia.notifications.persistence.PostgresServerUnreadStore
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -76,6 +80,30 @@ class ServerUnreadConfiguration {
         serverUnreadVisibilityPort: ServerUnreadVisibilityPort,
         serverUnreadStore: ServerUnreadStore,
     ): GetServerUnread = GetServerUnread(serverUnreadVisibilityPort, serverUnreadStore)
+
+    /** Creates mark-all persistence only when the channel-read write gate is also enabled. */
+    @Bean
+    @ConditionalOnProperty(
+        prefix = "discordia.channel-read",
+        name = ["enabled"],
+        havingValue = "true",
+    )
+    @ConditionalOnMissingBean(MarkAllReadStore::class)
+    fun postgresMarkAllReadStore(dataSource: DataSource): MarkAllReadStore =
+        PostgresMarkAllReadStore(NamedParameterJdbcTemplate(dataSource))
+
+    /** Creates the global mark-all coordinator only when both existing gates are enabled. */
+    @Bean
+    @ConditionalOnProperty(
+        prefix = "discordia.channel-read",
+        name = ["enabled"],
+        havingValue = "true",
+    )
+    @ConditionalOnMissingBean(MarkAllReadHandler::class)
+    fun markAllRead(
+        serverUnreadVisibilityPort: ServerUnreadVisibilityPort,
+        markAllReadStore: MarkAllReadStore,
+    ): MarkAllReadHandler = MarkAllRead(serverUnreadVisibilityPort, markAllReadStore)
 
     private fun endpoint(baseUrl: String, path: String): URI =
         URI.create(baseUrl.trimEnd('/') + "/" + path.trimStart('/'))

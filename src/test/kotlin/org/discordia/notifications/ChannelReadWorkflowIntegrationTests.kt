@@ -25,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.jdbc.core.JdbcTemplate
@@ -58,6 +59,10 @@ import org.testcontainers.utility.DockerImageName
 class ChannelReadWorkflowIntegrationTests {
 
     @Autowired private lateinit var mockMvc: MockMvc
+    @Autowired
+    @Qualifier("requestMappingHandlerMapping")
+    private lateinit var mappings:
+        org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping
     @Autowired private lateinit var jdbc: JdbcTemplate
     @Autowired private lateinit var activity: ChannelActivityStore
     @Autowired private lateinit var memberships: MembershipStore
@@ -74,6 +79,12 @@ class ChannelReadWorkflowIntegrationTests {
         TransactionTemplate(transactionManager).executeWithoutResult {
             activity.record(SERVER_ID, CHANNEL_ID, 42, MESSAGE_TIME)
         }
+    }
+
+    @Test
+    fun readGateWithoutUnreadGateDoesNotRegisterGlobalReadAll() {
+        val paths = mappings.handlerMethods.keys.flatMap { it.patternValues }
+        assertTrue("/api/v1/notifications/read-all" !in paths)
     }
 
     @Test
