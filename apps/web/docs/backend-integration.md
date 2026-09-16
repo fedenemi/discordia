@@ -1,0 +1,105 @@
+# Web backend integration
+
+This guide records the agreed frontend boundary for the browser client. It is a
+working reference, not an API specification: routes, payloads, authentication,
+and realtime events are implemented only after their owning backend service
+publishes an approved, versioned contract.
+
+## Current readiness
+
+Discordia already has persistence models, migrations, health checks, local
+Compose wiring, and gateway routing infrastructure. Product HTTP endpoints,
+gateway session validation, public OpenAPI documents, and an authenticated
+realtime protocol are still pending.
+
+The existing Communications `/ws` endpoint is an unauthenticated development
+handshake. It cannot authenticate a user, send messages, replay history, or
+signal a call. Build browser UI with fixtures until a production contract is
+approved; do not infer request payloads from database models or direct-service
+documentation.
+
+## Backend boundary
+
+| Concern                                                 | Owner          | Web client responsibility                                                                |
+| ------------------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------- |
+| Public entry point                                      | Gateway        | Call the gateway only. Never call a service or database directly.                        |
+| Identity, sessions, recovery, profile                   | Users          | Render contract results; Users remains authoritative.                                    |
+| Servers, channels, roles, memberships, permissions      | Servers        | Hide unavailable actions when useful, but never treat a UI check as authorization.       |
+| Message history, presence, realtime and voice signaling | Communications | Connect only through its approved gateway contract.                                      |
+| Notification state, preferences and delivery            | Notifications  | Present the state exposed by its contract; delivery is not a browser business operation. |
+| Audio, video and screen media                           | Client peers   | Use WebRTC once signaling is approved; media never travels through a backend service.    |
+
+Backend implementation languages are not frontend dependencies. Users, Servers,
+and Communications use Python/FastAPI; Notifications uses Kotlin/Spring; Kong
+provides gateway routing. Web integrates with documented HTTP/WebSocket
+contracts and generated or maintained TypeScript clients, never by importing
+service code.
+
+## Transport decision
+
+| Need                                                                            | Intended transport                                            | Current state                              |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------ |
+| Sign in, save a profile, create a server, change a role, load a list or history | Versioned HTTP through the gateway                            | Contract pending                           |
+| Deliver a live message, presence change, room change, or call signaling         | Authenticated WebSocket through the gateway to Communications | Protocol pending                           |
+| Send audio, video, or screen frames                                             | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending  |
+| Notify a user away from the app                                                 | Notification provider owned by Notifications                  | Push and browser delivery contract pending |
+
+Do not add polling to imitate chat or presence. A fixture can demonstrate a
+state during UI work, but it must not become a second production protocol.
+
+## Mock-first workflow
+
+1. Choose one mandatory story and its acceptance criteria from `Enunciado.md`.
+2. Build the route, accessible UI, and loading, empty, error, retry, and
+   partial-content states using feature-local fixtures.
+3. Keep the fixture behind a feature adapter or hook. Components must not know
+   whether data is mock or remote.
+4. Record the required backend dependency: owner, gateway capability, expected
+   data, authorization outcome, errors, and acceptance evidence. Mark unknowns
+   as pending rather than guessing them.
+5. Replace the fixture adapter only after the owning service publishes the
+   approved contract. Preserve the screen-facing interface where possible.
+6. Verify the real gateway flow for success, validation errors, unauthenticated
+   or forbidden access, timeout, empty data, duplicate submission, and
+   reconnect behavior when applicable.
+
+For realtime stories, prove cross-client behavior: a Mobile action must appear
+in Web and a Web action must appear in Mobile.
+
+## Contract checklist
+
+Before an HTTP integration starts, agree on:
+
+- gateway path, HTTP method, version, and owning service;
+- request/response schemas, field names, identifiers, timestamps, ordering, and
+  pagination where needed;
+- client-visible validation limits, including characters, bytes, attachment
+  types, and sizes where the story accepts those inputs;
+- session and authorization outcomes;
+- safe error shape, status codes, timeout, retry, and idempotency behavior;
+- OpenAPI location plus ownership of the generated or maintained client;
+- reachable test data or integration environment.
+
+Before implementing a browser WebSocket client, additionally agree on:
+
+- gateway `wss` route and an authentication method that does not expose tokens
+  in long-lived URLs or logs;
+- versioned command, event, acknowledgement, and error envelopes;
+- request/message identifiers, deduplication, ordering, replay cursor,
+  reconnect backoff, heartbeat, and terminal failure behavior;
+- channel admission/revocation and WebRTC offer, answer, ICE, mute, and leave
+  signaling;
+- observability-safe logging: never log tokens, message bodies, or signaling
+  payloads.
+
+## Browser-specific rules
+
+`VITE_API_BASE_URL` is the public gateway address embedded at build time. Local
+Compose defaults it to `http://127.0.0.1:18006`; production must use the
+approved public HTTPS/WSS gateway address. `VITE_*` values are public build
+inputs and must never contain credentials, privileged tokens, or private keys.
+
+Browser CORS approval belongs to the gateway. Do not add direct-service origins
+or browser workarounds in the client. Keep keyboard focus available during every
+remote state, make retries accessible, and close/reconnect a socket according to
+the approved browser lifecycle contract rather than component re-renders.
