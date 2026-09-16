@@ -1,16 +1,31 @@
 import { useEffect, useState } from 'react';
 
 import { AuthScreen } from './features/auth/AuthScreen';
-import { mockAuthAdapter, useAuthSession } from '@discordia/shared';
+import {
+  useAuthSession,
+  type LoginHandler,
+  type LogoutHandler,
+  type RefreshSessionHandler,
+} from '@discordia/shared';
 import { routeFromPathname } from './features/auth/routing';
 import type { AuthRoute } from './features/auth/routing';
 import './styles.css';
 
-export function App() {
+type AppProps = Readonly<{
+  login: LoginHandler;
+  logout: LogoutHandler;
+  refreshSession: RefreshSessionHandler;
+}>;
+
+const REFRESH_ADVANCE_MS = 60_000;
+
+export function App({ login, logout, refreshSession }: AppProps) {
   const [route, setRoute] = useState<AuthRoute>(() =>
     routeFromPathname(window.location.pathname),
   );
-  const { user, logOut: clearSession } = useAuthSession();
+  const { session, user, logOut: clearSession } = useAuthSession();
+  const [logoutBusy, setLogoutBusy] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
 
   useEffect(() => {
     function handlePopState() {
@@ -21,15 +36,41 @@ export function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
+  useEffect(() => {
+    if (!session) return;
+    const expiresAt = Date.parse(session.accessTokenExpiresAt);
+    const delay = Number.isNaN(expiresAt)
+      ? 0
+      : Math.max(0, expiresAt - Date.now() - REFRESH_ADVANCE_MS);
+    const timeout = window.setTimeout(() => {
+      void refreshSession().catch(() => {
+        clearSession();
+        window.history.replaceState(null, '', '/login');
+        setRoute('/login');
+      });
+    }, delay);
+    return () => window.clearTimeout(timeout);
+  }, [clearSession, refreshSession, session]);
+
   function navigate(nextRoute: AuthRoute, replace = false) {
     const method = replace ? 'replaceState' : 'pushState';
     window.history[method](null, '', nextRoute);
     setRoute(nextRoute);
   }
 
-  function logOut() {
-    clearSession();
-    navigate('/login', true);
+  async function logOut() {
+    if (logoutBusy) return;
+    setLogoutBusy(true);
+    setLogoutError('');
+    try {
+      await logout();
+      clearSession();
+      navigate('/login', true);
+    } catch {
+      setLogoutError('No pudimos cerrar la sesión. Intentá nuevamente.');
+    } finally {
+      setLogoutBusy(false);
+    }
   }
 
   if (route === '/home' && user) {
@@ -39,12 +80,9 @@ export function App() {
           <span aria-hidden="true" className="welcome-card__check">
             ✓
           </span>
-          <p className="eyebrow">Sesión de demostración</p>
+          <p className="eyebrow">Sesión activa</p>
           <h1 id="welcome-title">¡Hola, {user.displayName}!</h1>
-          <p>
-            Este flujo usa datos simulados mientras se completa la integración
-            con el servidor.
-          </p>
+          <p>Entraste a Discordia con tu cuenta.</p>
           <dl>
             <div>
               <dt>Usuario</dt>
@@ -55,15 +93,23 @@ export function App() {
               <dd>{user.email}</dd>
             </div>
           </dl>
-          <button className="secondary-button" onClick={logOut} type="button">
-            Cerrar sesión
+          <p aria-live="polite" className="form-status" role="alert">
+            {logoutError}
+          </p>
+          <button
+            className="secondary-button"
+            disabled={logoutBusy}
+            onClick={() => void logOut()}
+            type="button"
+          >
+            {logoutBusy ? 'Cerrando…' : 'Cerrar sesión'}
           </button>
         </section>
       </main>
     );
   }
 
-  const screen = <AuthScreen login={mockAuthAdapter.login} navigate={navigate} />;
+  const screen = <AuthScreen login={login} navigate={navigate} />;
 
   return (
     <main className="auth-shell">

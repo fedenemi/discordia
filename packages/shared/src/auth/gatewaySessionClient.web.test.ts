@@ -115,4 +115,48 @@ describe('createGatewaySessionClient', () => {
       code: 'network_error',
     });
   });
+
+  it('revokes the browser session with its HttpOnly cookie', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(null, { status: 204 }));
+    const client = createGatewaySessionClient({
+      refreshTokenDelivery: 'cookie',
+      apiBaseUrl: 'https://gateway.example.test/',
+      fetch: fetchMock,
+    });
+
+    await expect(client.revokeCurrentSession()).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://gateway.example.test/api/v1/users/sessions/current',
+      {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      },
+    );
+  });
+
+  it('rotates the browser session with its HttpOnly cookie', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse(sessionResponse, 200));
+    const client = createGatewaySessionClient({
+      refreshTokenDelivery: 'cookie',
+      apiBaseUrl: 'https://gateway.example.test/',
+      fetch: fetchMock,
+    });
+
+    await expect(client.refreshSession()).resolves.toMatchObject({
+      accessToken: 'signed-access-token',
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://gateway.example.test/api/v1/users/sessions/refresh',
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      },
+    );
+  });
 });

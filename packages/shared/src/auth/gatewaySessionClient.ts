@@ -1,6 +1,7 @@
 import type { LoginInput } from './types';
 
 const SESSION_PATH = '/api/v1/users/sessions';
+const CURRENT_SESSION_PATH = `${SESSION_PATH}/current`;
 
 export type SessionIdentity = Readonly<{
   userId: string;
@@ -37,6 +38,8 @@ export class GatewaySessionError extends Error {
 
 export type GatewaySessionClient = Readonly<{
   createSession(input: LoginInput): Promise<AuthenticatedSession>;
+  refreshSession(refreshToken?: string): Promise<AuthenticatedSession>;
+  revokeCurrentSession(refreshToken?: string): Promise<void>;
 }>;
 
 type GatewaySessionClientOptions = Readonly<{
@@ -101,6 +104,7 @@ function unexpectedResponse(): GatewaySessionError {
 async function readSession(
   response: Response,
   delivery: RefreshTokenDelivery,
+  successStatus = 201,
 ): Promise<AuthenticatedSession> {
   if (response.status === 401) {
     throw new GatewaySessionError(
@@ -114,7 +118,7 @@ async function readSession(
       'Los datos enviados no son válidos.',
     );
   }
-  if (response.status !== 201) throw unexpectedResponse();
+  if (response.status !== successStatus) throw unexpectedResponse();
 
   try {
     return parseSession(await response.json(), delivery);
@@ -130,6 +134,8 @@ export function createGatewaySessionClient({
   fetch: fetchImplementation = globalThis.fetch,
 }: GatewaySessionClientOptions): GatewaySessionClient {
   const sessionUrl = `${apiBaseUrl.replace(/\/$/, '')}${SESSION_PATH}`;
+  const refreshSessionUrl = `${sessionUrl}/refresh`;
+  const currentSessionUrl = `${apiBaseUrl.replace(/\/$/, '')}${CURRENT_SESSION_PATH}`;
 
   return {
     async createSession(input) {
@@ -158,6 +164,60 @@ export function createGatewaySessionClient({
       }
 
       return readSession(response, refreshTokenDelivery);
+    },
+    async refreshSession(refreshToken) {
+      let response: Response;
+      try {
+        response = await fetchImplementation(refreshSessionUrl, {
+          method: 'POST',
+          ...(refreshTokenDelivery === 'cookie'
+            ? { credentials: 'include' as const }
+            : {}),
+          headers: {
+            Accept: 'application/json',
+            ...(refreshTokenDelivery === 'body'
+              ? { 'Content-Type': 'application/json' }
+              : {}),
+          },
+          ...(refreshTokenDelivery === 'body'
+            ? { body: JSON.stringify({ refresh_token: refreshToken }) }
+            : {}),
+        });
+      } catch {
+        throw new GatewaySessionError(
+          'network_error',
+          'No pudimos comunicarnos con el servidor.',
+        );
+      }
+
+      return readSession(response, refreshTokenDelivery, 200);
+    },
+    async revokeCurrentSession(refreshToken) {
+      let response: Response;
+      try {
+        response = await fetchImplementation(currentSessionUrl, {
+          method: 'DELETE',
+          ...(refreshTokenDelivery === 'cookie'
+            ? { credentials: 'include' as const }
+            : {}),
+          headers: {
+            Accept: 'application/json',
+            ...(refreshTokenDelivery === 'body'
+              ? { 'Content-Type': 'application/json' }
+              : {}),
+          },
+          ...(refreshTokenDelivery === 'body'
+            ? { body: JSON.stringify({ refresh_token: refreshToken }) }
+            : {}),
+        });
+      } catch {
+        throw new GatewaySessionError(
+          'network_error',
+          'No pudimos comunicarnos con el servidor.',
+        );
+      }
+
+      if (response.status !== 204) throw unexpectedResponse();
     },
   };
 }

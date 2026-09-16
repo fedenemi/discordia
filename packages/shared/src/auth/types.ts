@@ -9,6 +9,7 @@ export type LoginInput = Readonly<{
 }>;
 
 export type LoginHandler = (input: LoginInput) => Promise<AuthenticatedUser>;
+export type LogoutHandler = () => Promise<void>;
 
 export type RegisterInput = LoginInput &
   Readonly<{
