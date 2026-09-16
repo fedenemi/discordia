@@ -5,7 +5,9 @@ import { clearActiveSession, getSessionState } from './activeSession';
 import {
   useAuthSession,
   useLoginForm,
+  useRecoveryForm,
   useRegisterForm,
+  useResetPasswordForm,
 } from './hooks';
 import type { AuthAdapter } from './types';
 
@@ -114,6 +116,43 @@ describe('shared authentication forms', () => {
     });
     expect(getSessionState().user).toEqual(user);
     expect(onSuccess).toHaveBeenCalledOnce();
+  });
+
+  it('validates recovery, handles errors, and completes only after success', async () => {
+    const service = adapter();
+    vi.mocked(service.requestPasswordRecovery).mockRejectedValueOnce(
+      new Error('offline'),
+    );
+    const { result } = renderHook(() => useRecoveryForm(service));
+    await act(() => result.current.submit());
+    expect(result.current.errors.email).toBeTruthy();
+    act(() => result.current.setField('email', user.email));
+    await act(() => result.current.submit());
+    expect(result.current.complete).toBe(false);
+    expect(result.current.formError).toBeTruthy();
+    await act(() => result.current.submit());
+    expect(result.current.complete).toBe(true);
+    expect(service.requestPasswordRecovery).toHaveBeenCalledWith(user.email);
+  });
+
+  it('validates reset and handles a retry after failure', async () => {
+    const service = adapter();
+    vi.mocked(service.resetPassword).mockRejectedValueOnce(
+      new Error('offline'),
+    );
+    const { result } = renderHook(() => useResetPasswordForm(service));
+    await act(() => result.current.submit());
+    expect(service.resetPassword).not.toHaveBeenCalled();
+    act(() => {
+      result.current.setField('password', 'Password1');
+      result.current.setField('confirmation', 'Password1');
+    });
+    await act(() => result.current.submit());
+    expect(result.current.complete).toBe(false);
+    expect(result.current.formError).toBeTruthy();
+    await act(() => result.current.submit());
+    expect(result.current.complete).toBe(true);
+    expect(service.resetPassword).toHaveBeenCalledWith('Password1');
   });
 
   it('notifies all session consumers and clears identity on logout', async () => {
