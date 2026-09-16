@@ -1,0 +1,80 @@
+import { useRef, useState, useSyncExternalStore } from 'react';
+
+import { AuthError } from './authError';
+import {
+  clearActiveSession,
+  getSessionState,
+  setAuthenticatedUser,
+  subscribeToSession,
+} from './activeSession';
+import type { LoginHandler } from './types';
+import {
+  validateEmail,
+  validateRequiredPassword,
+} from './validation';
+
+type Errors<T> = Partial<Record<keyof T, string | undefined>>;
+
+function useAuthForm<T extends Record<string, string>>(
+  initialValues: T,
+  validate: (values: T) => Errors<T>,
+  execute: (values: T) => Promise<void>,
+  fallbackError: string,
+) {
+  const [values, setValues] = useState(initialValues);
+  const [errors, setErrors] = useState<Errors<T>>({});
+  const [formError, setFormError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [complete, setComplete] = useState(false);
+  const submitting = useRef(false);
+
+  function setField<K extends keyof T>(field: K, value: T[K]) {
+    setValues((current) => ({ ...current, [field]: value }));
+  }
+
+  async function submit(): Promise<void> {
+    if (submitting.current) return;
+    const nextErrors = validate(values);
+    setErrors(nextErrors);
+    setFormError('');
+    if (Object.values(nextErrors).some(Boolean)) return;
+
+    submitting.current = true;
+    setBusy(true);
+    try {
+      await execute(values);
+      setComplete(true);
+    } catch (error) {
+      setFormError(error instanceof AuthError ? error.message : fallbackError);
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+
+  return { values, setField, errors, formError, busy, complete, submit };
+}
+
+export function useLoginForm(login: LoginHandler, onSuccess: () => void) {
+  return useAuthForm(
+    { email: 'alex.gamer@gmail.com', password: 'Discordia1' },
+    ({ email, password }) => ({
+      email: validateEmail(email),
+      password: validateRequiredPassword(password),
+    }),
+    async (values) => {
+      setAuthenticatedUser(await login(values));
+      onSuccess();
+    },
+    'No pudimos iniciar sesión. Intentá nuevamente.',
+  );
+}
+
+export function useAuthSession() {
+  const state = useSyncExternalStore(
+    subscribeToSession,
+    getSessionState,
+    getSessionState,
+  );
+  return { ...state, logOut: clearActiveSession };
+}
