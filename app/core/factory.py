@@ -50,6 +50,9 @@ from app.modules.identity.security import (
     Sha256RefreshTokenLookupKeyDeriver,
 )
 from app.modules.identity.sessions import InvalidSessionError, SessionLifecycleService
+from app.modules.profile.repository import ProfileRepository
+from app.modules.profile.router import router as profile_router
+from app.modules.profile.service import ProfileService
 
 
 def _create_access_token_issuer(settings: Settings) -> RsaAccessTokenIssuer:
@@ -82,6 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.engine = engine
         session_factory = create_session_factory(engine)
         application.state.session_factory = session_factory
+        application.state.profile_service = ProfileService(ProfileRepository(session_factory))
         refresh_credential_issuer = RandomRefreshCredentialIssuer()
         password_processor = Argon2PasswordProcessor(
             resolved_settings.auth.password_verify_concurrency
@@ -120,6 +124,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router)
     application.include_router(identity_registration_router)
     application.include_router(identity_router)
+    application.include_router(profile_router)
     application.include_router(identity_internal_router)
     application.add_exception_handler(InvalidCredentialsError, invalid_credentials_handler)
     application.add_exception_handler(
