@@ -32,8 +32,8 @@ load `.env` files automatically. Start from [.env.example](.env.example).
 | `HEALTH_READINESS_TIMEOUT_SECONDS` | `2` | Overall `/readyz` deadline |
 | `SERVERS_BASE_URL` | `http://servers:8000` | Request-time Servers provider base URL |
 | `COMMUNICATIONS_BASE_URL` | `http://communications:8000` | Request-time Communications provider base URL |
-| `CHANNEL_READ_ENABLED` | `false` | Enables the authenticated read-progress endpoint |
-| `CHANNEL_UNREAD_ENABLED` | `false` | Enables the authenticated per-server unread snapshot |
+| `CHANNEL_READ_ENABLED` | `false` | Enables authenticated read progress; together with `CHANNEL_UNREAD_ENABLED`, enables global mark-all |
+| `CHANNEL_UNREAD_ENABLED` | `false` | Enables the authenticated per-server unread snapshot; together with `CHANNEL_READ_ENABLED`, enables global mark-all |
 | `CHANNEL_UNREAD_DEADLINE_SECONDS` | `4` | Overall bound for the complete paged Servers visibility operation |
 | `SERVERS_CHANNEL_ACCESS_PATH` | `/internal/v1/channel-access-decisions` | Servers access-decision path |
 | `COMMUNICATIONS_COMMITTED_SEQUENCE_PATH` | `/internal/v1/channel-sequence-validations` | Communications exact-sequence path |
@@ -208,6 +208,32 @@ unusable provider response, deadline, or local membership projection returns
 `503`. The endpoint is disabled by default and remains a fixture/development
 boundary until the Gateway identity and DIS-150 Servers contract are available.
 
+## Global mark-all read
+
+`POST /api/v1/notifications/read-all` marks the current projected activity in
+all accessible text channels as read. It takes no request fields and uses only
+the canonical `X-Discordia-User-Id` trusted Gateway header. A complete request
+returns `204`; missing, malformed, or noncanonical trusted identity returns
+`401`, and provider or local projection failures return sanitized `503` Problem
+Details. The service emits no CORS approval headers.
+
+Notifications traverses active local membership scopes with bounded keyset pages.
+For each server it first completes the paged Servers visibility decision, then
+splits the allowed text-channel IDs into batches of at most 100. Each batch
+locks and verifies the active membership ID and access version, captures the
+positive live same-server activity sequences, and conditionally advances
+membership-scoped `channel_reads`. Activity arriving after that capture remains
+unread; equal, older, and repeated requests preserve the higher sequence and
+`read_at`.
+
+Servers denial skips that server without a write. Each batch commits separately,
+so a later provider or projection failure returns `503` while earlier progress
+remains committed for a safe retry. The route exists only when both
+`CHANNEL_READ_ENABLED` and `CHANNEL_UNREAD_ENABLED` are true, and it reuses the
+provisional Servers visibility fixture and configured service credential. The
+real Servers provider and final Gateway identity contract remain pending under
+DIS-150 and DIS-99.
+
 ## Health
 
 `/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`
@@ -224,9 +250,9 @@ shutdown.
 
 ## Deferred work
 
-Mark-all read behavior (DIS-157), the remaining RabbitMQ consumers
-and publishers, recovery retry/redelivery hardening (DIS-148), preferences, push
-delivery, and notification-center history are intentionally outside this milestone.
+The remaining RabbitMQ consumers and publishers, recovery retry/redelivery
+hardening (DIS-148), preferences, push delivery, and notification-center history
+are intentionally outside this milestone.
 
 ## Tests
 
