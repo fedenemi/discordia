@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.integrations.channel_access import ChannelAccessVerifier, get_channel_access_verifier
 from app.main import app
 from app.modules.messages.deps import get_message_service
+from app.modules.messages.exceptions import ChannelStreamFencedError
 from app.modules.messages.schemas import MessageResult
 
 
@@ -31,6 +32,7 @@ def create_mock_message_service(fake_msg_id: UUID | None = None) -> AsyncMock:
         )
 
     mock_service.persist_channel_message.side_effect = mock_persist
+    mock_service.get_channel_messages_after.return_value = []
     return mock_service
 
 
@@ -253,3 +255,134 @@ def test_websocket_access_forbidden():
             assert err2["code"] == "forbidden"
     finally:
         app.dependency_overrides.pop(get_channel_access_verifier, None)
+
+
+def test_websocket_subscribe_with_after_recovers_missed_messages():
+    """Verify subscribing with after cursor returns missed messages before live ones."""
+    server_id = uuid4()
+    channel_id = uuid4()
+    author_id = uuid4()
+
+    msg2 = MessageResult(
+        id=uuid4(),
+        server_id=server_id,
+        channel_id=channel_id,
+        author_id=author_id,
+        client_message_id=uuid4(),
+        sequence=2,
+        content="Missed message 2",
+        created_at="2026-09-15T12:01:00Z",
+    )
+    msg3 = MessageResult(
+        id=uuid4(),
+        server_id=server_id,
+        channel_id=channel_id,
+        author_id=author_id,
+        client_message_id=uuid4(),
+        sequence=3,
+        content="Missed message 3",
+        created_at="2026-09-15T12:02:00Z",
+    )
+
+    mock_service = create_mock_message_service()
+    mock_service.get_channel_messages_after.return_value = [msg2, msg3]
+    app.dependency_overrides[get_message_service] = lambda: mock_service
+
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        assert ws.receive_json() == {"type": "connected"}
+
+        # Subscribe with after=1
+        ws.send_json({"type": "subscribe", "channel_id": str(channel_id), "after": 1})
+
+        # Client receives missed message 2
+        evt1 = ws.receive_json()
+        assert evt1["type"] == "message_created"
+        assert evt1["message"]["sequence"] == 2
+        assert evt1["message"]["content"] == "Missed message 2"
+
+        # Client receives missed message 3
+        evt2 = ws.receive_json()
+        assert evt2["type"] == "message_created"
+        assert evt2["message"]["sequence"] == 3
+        assert evt2["message"]["content"] == "Missed message 3"
+
+        mock_service.get_channel_messages_after.assert_awaited_once_with(channel_id, after=1)
+
+
+def test_websocket_subscribe_with_after_fenced_channel():
+    """Verify subscribe with after on a fenced/deleted channel returns not_found error."""
+    channel_id = uuid4()
+    mock_service = create_mock_message_service()
+    mock_service.get_channel_messages_after.side_effect = ChannelStreamFencedError("fenced")
+    app.dependency_overrides[get_message_service] = lambda: mock_service
+
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        assert ws.receive_json() == {"type": "connected"}
+
+        ws.send_json({"type": "subscribe", "channel_id": str(channel_id), "after": 1})
+        err = ws.receive_json()
+        assert err["type"] == "error"
+        assert err["code"] == "not_found"
+        assert "Channel not found or deleted" in err["message"]
+
+
+def test_websocket_subscribe_with_after_invalid_cursor():
+    """Verify subscribe with after < 1 returns invalid_format error."""
+    channel_id = uuid4()
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        assert ws.receive_json() == {"type": "connected"}
+
+        ws.send_json({"type": "subscribe", "channel_id": str(channel_id), "after": 0})
+        err = ws.receive_json()
+        assert err["type"] == "error"
+        assert err["code"] == "invalid_format"
+
+
+def test_websocket_repeated_reconnects_with_after():
+    """Verify repeated client reconnects cleanly resume from updated after sequence."""
+    channel_id = uuid4()
+    server_id = uuid4()
+    author_id = uuid4()
+
+    mock_service = create_mock_message_service()
+
+    def get_messages_mock(cid, *, after):
+        return [
+            MessageResult(
+                id=uuid4(),
+                server_id=server_id,
+                channel_id=channel_id,
+                author_id=author_id,
+                client_message_id=uuid4(),
+                sequence=s,
+                content=f"Message {s}",
+                created_at="2026-09-15T12:00:00Z",
+            )
+            for s in range(after + 1, after + 3)
+        ]
+
+    mock_service.get_channel_messages_after.side_effect = get_messages_mock
+    app.dependency_overrides[get_message_service] = lambda: mock_service
+
+    client = TestClient(app)
+
+    # First connection: client reconnects after sequence 10
+    with client.websocket_connect("/ws") as ws1:
+        assert ws1.receive_json() == {"type": "connected"}
+        ws1.send_json({"type": "subscribe", "channel_id": str(channel_id), "after": 10})
+        e1 = ws1.receive_json()
+        assert e1["message"]["sequence"] == 11
+        e2 = ws1.receive_json()
+        assert e2["message"]["sequence"] == 12
+
+    # Second connection: client reconnects after sequence 12
+    with client.websocket_connect("/ws") as ws2:
+        assert ws2.receive_json() == {"type": "connected"}
+        ws2.send_json({"type": "subscribe", "channel_id": str(channel_id), "after": 12})
+        e3 = ws2.receive_json()
+        assert e3["message"]["sequence"] == 13
+        e4 = ws2.receive_json()
+        assert e4["message"]["sequence"] == 14
