@@ -5,6 +5,7 @@ import { clearActiveSession, getSessionState } from './activeSession';
 import {
   useAuthSession,
   useLoginForm,
+  useRegisterForm,
 } from './hooks';
 import type { AuthAdapter } from './types';
 
@@ -88,6 +89,31 @@ describe('shared authentication forms', () => {
     expect(result.current.formError).toBe(
       'No pudimos iniciar sesión. Intentá nuevamente.',
     );
+  });
+
+  it('validates registration and sends only account fields', async () => {
+    const service = adapter();
+    const onSuccess = vi.fn();
+    const { result } = renderHook(() => useRegisterForm(service, onSuccess));
+    await act(() => result.current.submit());
+    expect(service.register).not.toHaveBeenCalled();
+    act(() => {
+      result.current.setField('username', 'User');
+      result.current.setField('email', user.email);
+      result.current.setField('password', 'Password1');
+      result.current.setField('confirmation', 'different');
+    });
+    await act(() => result.current.submit());
+    expect(result.current.errors.confirmation).toBeTruthy();
+    act(() => result.current.setField('confirmation', 'Password1'));
+    await act(() => result.current.submit());
+    expect(service.register).toHaveBeenCalledWith({
+      username: 'User',
+      email: user.email,
+      password: 'Password1',
+    });
+    expect(getSessionState().user).toEqual(user);
+    expect(onSuccess).toHaveBeenCalledOnce();
   });
 
   it('notifies all session consumers and clears identity on logout', async () => {
