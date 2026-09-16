@@ -1,0 +1,163 @@
+import type { LoginInput } from './types';
+
+const SESSION_PATH = '/api/v1/users/sessions';
+
+export type SessionIdentity = Readonly<{
+  userId: string;
+  sessionId: string;
+  isStaff: boolean;
+}>;
+
+export type RefreshTokenDelivery = 'cookie' | 'body';
+
+export type AuthenticatedSession = Readonly<{
+  refreshToken?: string;
+  accessToken: string;
+  tokenType: 'Bearer';
+  accessTokenExpiresAt: string;
+  sessionExpiresAt: string;
+  identity: SessionIdentity;
+}>;
+
+export type GatewaySessionErrorCode =
+  | 'invalid_credentials'
+  | 'invalid_request'
+  | 'unexpected_response'
+  | 'network_error';
+
+export class GatewaySessionError extends Error {
+  constructor(
+    public readonly code: GatewaySessionErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'GatewaySessionError';
+  }
+}
+
+export type GatewaySessionClient = Readonly<{
+  createSession(input: LoginInput): Promise<AuthenticatedSession>;
+}>;
+
+type GatewaySessionClientOptions = Readonly<{
+  apiBaseUrl: string;
+  refreshTokenDelivery: RefreshTokenDelivery;
+  fetch?: typeof fetch;
+}>;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseSession(
+  value: unknown,
+  delivery: RefreshTokenDelivery,
+): AuthenticatedSession {
+  if (!isRecord(value) || !isRecord(value.identity)) {
+    throw unexpectedResponse();
+  }
+
+  const identity = value.identity;
+  if (
+    typeof value.access_token !== 'string' ||
+    value.access_token.length === 0 ||
+    value.token_type !== 'Bearer' ||
+    typeof value.access_token_expires_at !== 'string' ||
+    typeof value.session_expires_at !== 'string' ||
+    typeof identity.user_id !== 'string' ||
+    typeof identity.session_id !== 'string' ||
+    typeof identity.is_staff !== 'boolean' ||
+    (delivery === 'cookie'
+      ? value.refresh_token !== undefined
+      : typeof value.refresh_token !== 'string' ||
+        value.refresh_token.length === 0)
+  ) {
+    throw unexpectedResponse();
+  }
+
+  return {
+    ...(delivery === 'body'
+      ? { refreshToken: value.refresh_token as string }
+      : {}),
+    accessToken: value.access_token,
+    tokenType: value.token_type,
+    accessTokenExpiresAt: value.access_token_expires_at,
+    sessionExpiresAt: value.session_expires_at,
+    identity: {
+      userId: identity.user_id,
+      sessionId: identity.session_id,
+      isStaff: identity.is_staff,
+    },
+  };
+}
+
+function unexpectedResponse(): GatewaySessionError {
+  return new GatewaySessionError(
+    'unexpected_response',
+    'El servidor devolvió una respuesta inesperada.',
+  );
+}
+
+async function readSession(
+  response: Response,
+  delivery: RefreshTokenDelivery,
+): Promise<AuthenticatedSession> {
+  if (response.status === 401) {
+    throw new GatewaySessionError(
+      'invalid_credentials',
+      'El correo o la contraseña son incorrectos.',
+    );
+  }
+  if (response.status === 422) {
+    throw new GatewaySessionError(
+      'invalid_request',
+      'Los datos enviados no son válidos.',
+    );
+  }
+  if (response.status !== 201) throw unexpectedResponse();
+
+  try {
+    return parseSession(await response.json(), delivery);
+  } catch (error) {
+    if (error instanceof GatewaySessionError) throw error;
+    throw unexpectedResponse();
+  }
+}
+
+export function createGatewaySessionClient({
+  apiBaseUrl,
+  refreshTokenDelivery,
+  fetch: fetchImplementation = globalThis.fetch,
+}: GatewaySessionClientOptions): GatewaySessionClient {
+  const sessionUrl = `${apiBaseUrl.replace(/\/$/, '')}${SESSION_PATH}`;
+
+  return {
+    async createSession(input) {
+      let response: Response;
+      try {
+        response = await fetchImplementation(sessionUrl, {
+          method: 'POST',
+          ...(refreshTokenDelivery === 'cookie'
+            ? { credentials: 'include' as const }
+            : {}),
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            email: input.email,
+            password: input.password,
+            refresh_token_delivery: refreshTokenDelivery,
+          }),
+        });
+      } catch {
+        throw new GatewaySessionError(
+          'network_error',
+          'No pudimos comunicarnos con el servidor.',
+        );
+      }
+
+      return readSession(response, refreshTokenDelivery);
+    },
+  };
+}
