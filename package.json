@@ -1,0 +1,52 @@
+{
+  "name": "discordia",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "packageManager": "npm@11.19.0",
+  "engines": {
+    "node": "22.22.3",
+    "npm": ">=10.9.8 <12"
+  },
+  "scripts": {
+    "dev:web": "npm run dev --workspace=discordia-web --",
+    "dev:mobile": "npm run start --workspace=discordia-mobile --",
+    "android": "npm run android --workspace=discordia-mobile --",
+    "build:web": "npm run build --workspace=discordia-web",
+    "build:mobile": "npm run build --workspace=discordia-mobile",
+    "build": "npm run build:web && npm run build:mobile",
+    "typecheck": "npm run typecheck --workspaces",
+    "lint": "npm run lint --workspaces",
+    "test": "npm run test --workspaces",
+    "test:coverage": "npm run test:coverage --workspace=@discordia/shared && npm run test:coverage --workspace=discordia-web && npm run test --workspace=discordia-mobile",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "validate": "npm run format:check && npm run lint && npm run typecheck && npm run test:coverage && npm run build"
+  },
+  "devDependencies": {
+    "prettier": "3.9.6",
+    "vitest": "5.0.0",
+    "@vitest/coverage-v8": "5.0.0",
+    "typescript": "6.0.3",
+    "@types/node": "22.20.1",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.7",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/dom": "10.4.1",
+    "@testing-library/jest-dom": "7.0.1",
+    "jsdom": "30.0.1",
+    "oxlint": "1.81.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  },
+  "overrides": {
+    "react": "$react",
+    "react-dom": "$react-dom",
+    "react-native-reanimated": "4.5.1",
+    "react-native-worklets": "0.10.1",
+    "react-native-gesture-handler": "~2.32.0"
+  }
+}
