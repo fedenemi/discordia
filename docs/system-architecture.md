@@ -27,7 +27,7 @@ flowchart TB
     users["Users<br/>Session issuance/lifecycle implemented;<br/>other identity flows pending"]
     servers["Servers<br/>Communities and access"]
     communications["Communications<br/>Messages and signaling"]
-    notifications["Notifications<br/>Channel activity, membership projections, and trusted-header read progress implemented;<br/>provisional provider integration pending"]
+    notifications["Notifications<br/>Channel activity, membership projections, per-channel and global trusted-header read progress implemented;<br/>provisional provider integration pending"]
     usersDb[("Users PostgreSQL<br/>6 tables")]
     serversDb[("Servers PostgreSQL<br/>12 tables")]
     communicationsDb[("Communications MongoDB<br/>3 collections")]
@@ -126,9 +126,11 @@ plus the
 - Notifications consumes the Communications-owned
   `communications.message_created.v1` event with a monotonic channel-activity
   high-water mark and the Servers-owned `servers.membership_changed.v1` event
-  for access-versioned read scopes. Per-channel read progress consumes the
-  Gateway-trusted user identity, then uses provisional request-time Servers and
-  Communications provider shapes; their real provider implementations remain
+  for access-versioned read scopes. Per-channel and global mark-all read
+  progress consumes the Gateway-trusted user identity; global mark-all reuses
+  complete provisional Servers visibility pages and locally projected activity,
+  while per-channel read progress also uses the provisional Communications
+  sequence-validation shape. Their real provider implementations remain
   pending.
 - Communications owns the authenticated WebSocket connection used for messaging
   and WebRTC signaling.
