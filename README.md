@@ -43,6 +43,16 @@ database resources. `AUTH_PASSWORD_VERIFY_CONCURRENCY` bounds their combined
 memory-hard work per process; it protects local resources but does not replace Gateway
 account/IP limits. The established variable name is retained for deployment compatibility.
 
+Password-recovery request handling is disabled by default. Enabling
+`RECOVERY_ENABLED` requires `RECOVERY_ENVELOPE_KEY_ID` and an unpadded-Base64URL
+`RECOVERY_ENVELOPE_KEY` that decodes to exactly 32 bytes. Infra must provide the same
+dedicated key to Notifications; never commit it or reuse an access-token signing key.
+Enabled requests are limited to one accepted issuance per account per minute, create a
+one-hour token, and return the same generic response for known, unknown, suspended, and
+throttled accounts. Gateway/IP recovery rate limiting remains a separate edge policy.
+See the [recovery request decision record](docs/adr/0004-password-recovery-request-acceptance.md)
+for the token, concurrency, transaction, and cross-service rationale.
+
 The application and readiness probe use the runtime identity configured through
 `DATABASE_USER` and `DATABASE_PASSWORD`. Alembic uses the separate
 `DATABASE_MIGRATION_USER` and `DATABASE_MIGRATION_PASSWORD` identity. Both share
@@ -81,6 +91,7 @@ Application clients must use the gateway.
 | Readiness | `http://127.0.0.1:8000/readyz` | `http://127.0.0.1:18000/readyz` |
 | OpenAPI | `http://127.0.0.1:8000/docs` | `http://127.0.0.1:18000/docs` |
 | Registration | `http://127.0.0.1:8000/api/v1/users` | `http://127.0.0.1:18000/api/v1/users` |
+| Recovery request | `http://127.0.0.1:8000/api/v1/users/password-recovery-requests` | `http://127.0.0.1:18000/api/v1/users/password-recovery-requests` |
 | Login | `http://127.0.0.1:8000/api/v1/users/sessions` | `http://127.0.0.1:18000/api/v1/users/sessions` |
 | Refresh | `http://127.0.0.1:8000/api/v1/users/sessions/refresh` | `http://127.0.0.1:18000/api/v1/users/sessions/refresh` |
 | Logout | `http://127.0.0.1:8000/api/v1/users/sessions/current` | `http://127.0.0.1:18000/api/v1/users/sessions/current` |
@@ -89,6 +100,16 @@ Application clients must use the gateway.
 be published as a client route. Cookie refresh/logout requires
 `AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS`;
 native body-token operations do not use browser ambient authority.
+
+An enabled recovery request accepts `{"email":"learner@example.com"}` and always
+returns HTTP `202` with a generic message for valid input. Users stores only the
+SHA-256 token hash. Recipient and bearer plaintext are sealed in memory using the
+version-one AES-256-GCM contract maintained by Notifications, and the reset row plus
+protected outbox intent commit atomically. RabbitMQ publication belongs to DIS-147;
+until then the durable work remains pending in `identity_outbox`.
+Gateway does not yet expose this as an unauthenticated application route or apply its
+recovery-specific edge limit. The direct URLs above are therefore only for diagnostics
+and tests until that integration is completed.
 
 ## Tests
 
