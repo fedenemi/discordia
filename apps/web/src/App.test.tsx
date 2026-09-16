@@ -25,6 +25,16 @@ function click(name: string) {
   fireEvent.click(screen.getByRole('button', { name }));
 }
 
+function renderApp() {
+  return render(
+    <App
+      login={mockAuthAdapter.login}
+      logout={() => Promise.resolve()}
+      refreshSession={() => Promise.resolve()}
+    />,
+  );
+}
+
 describe('Web authentication journey', () => {
   it('identifies the client and signs in and out with the shared session', async () => {
     const logout = vi.fn().mockResolvedValue(undefined);
@@ -77,6 +87,46 @@ describe('Web authentication journey', () => {
     expect(screen.getByLabelText('Correo electrónico')).toHaveValue(
       'user@example.test',
     );
+  });
+
+  it('registers a simulated user and displays that identity in Home', async () => {
+    renderApp();
+    click('Registrarse');
+    click('Crear cuenta');
+    expect(
+      screen.getByText('Ingresá un nombre de usuario.'),
+    ).toBeInTheDocument();
+    fill('Nombre de usuario', 'Nueva persona');
+    fill('Correo electrónico', 'new@example.test');
+    fill('Contraseña', 'Password1');
+    fill('Confirmar contraseña', 'different');
+    click('Crear cuenta');
+    expect(
+      screen.getByText('Las contraseñas no coinciden.'),
+    ).toBeInTheDocument();
+    fill('Confirmar contraseña', 'Password1');
+    click('Crear cuenta');
+    expect(
+      await screen.findByRole('heading', { name: '¡Hola, Nueva persona!' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('new@example.test')).toBeInTheDocument();
+  });
+
+  it('shows duplicate registration feedback and returns to login', async () => {
+    window.history.replaceState(null, '', '/register');
+    renderApp();
+    fill('Nombre de usuario', 'Alex');
+    fill('Correo electrónico', 'alex.gamer@gmail.com');
+    fill('Contraseña', 'Password1');
+    fill('Confirmar contraseña', 'Password1');
+    click('Crear cuenta');
+    expect(
+      await screen.findByText('Ese correo electrónico ya está en uso.'),
+    ).toBeInTheDocument();
+    click('Iniciá sesión');
+    expect(
+      screen.getByRole('heading', { name: 'Discordia' }),
+    ).toBeInTheDocument();
   });
 
   it.each(['/home', '/unknown'])(
