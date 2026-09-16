@@ -6,6 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from bson.int64 import Int64
 from pymongo.asynchronous.database import AsyncDatabase
 
 from app.modules.messages import (
@@ -101,7 +102,7 @@ async def test_message_history_fenced_channel_raises_error(
     fenced_stream = {
         "_id": channel_id,
         "server_id": server_id,
-        "last_sequence": 10,
+        "last_sequence": Int64(10),
         "last_message_at": now,
         "created_at": now,
         "deleted_at": now,
