@@ -95,6 +95,8 @@ async def websocket_connection(
                     except ChannelStreamFencedError:
                         err = ErrorEvent(code="not_found", message="Channel not found or deleted")
                         await websocket.send_json(err.model_dump(mode="json"))
+                        await websocket.close(code=1008)
+                        break
 
             elif command_type == "send_message":
                 try:
