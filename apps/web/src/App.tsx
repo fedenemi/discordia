@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 
 import { AuthScreen } from './features/auth/AuthScreen';
+import {
+  RecoveryScreen,
+  ResetPasswordScreen,
+} from './features/auth/PasswordRecoveryScreen';
 import { mockAuthAdapter, useAuthSession } from '@discordia/shared';
 import { RegisterScreen } from './features/auth/RegisterScreen';
 import { routeFromPathname } from './features/auth/routing';
@@ -69,7 +73,10 @@ export function App() {
   if (authRoute === '/register') {
     screen = <RegisterScreen navigate={navigate} />;
   }
-
+  if (authRoute === '/recover') screen = <RecoveryScreen navigate={navigate} />;
+  if (authRoute === '/reset-password') {
+    screen = <ResetPasswordScreen navigate={navigate} />;
+  }
 
   return (
     <main className="auth-shell">
