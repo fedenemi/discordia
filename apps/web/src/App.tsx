@@ -2,6 +2,10 @@ import { useEffect, useState } from 'react';
 
 import { AuthScreen } from './features/auth/AuthScreen';
 import {
+  RecoveryScreen,
+  ResetPasswordScreen,
+} from './features/auth/PasswordRecoveryScreen';
+import {
   useAuthSession,
   type LoginHandler,
   type LogoutHandler,
@@ -114,6 +118,10 @@ export function App({ login, logout, refreshSession }: AppProps) {
   let screen = <AuthScreen login={login} navigate={navigate} />;
   if (authRoute === '/register') {
     screen = <RegisterScreen navigate={navigate} />;
+  }
+  if (authRoute === '/recover') screen = <RecoveryScreen navigate={navigate} />;
+  if (authRoute === '/reset-password') {
+    screen = <ResetPasswordScreen navigate={navigate} />;
   }
 
   return (

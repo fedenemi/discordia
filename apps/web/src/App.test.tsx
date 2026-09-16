@@ -129,6 +129,46 @@ describe('Web authentication journey', () => {
     ).toBeInTheDocument();
   });
 
+  it('completes recovery and reset through their existing screens', async () => {
+    renderApp();
+    click('¿Olvidé mi contraseña?');
+    click('Enviar enlace');
+    expect(
+      screen.getByText('Ingresá tu correo electrónico.'),
+    ).toBeInTheDocument();
+    fill('Correo electrónico', 'user@example.test');
+    click('Enviar enlace');
+    await screen.findByText(/Si existe una cuenta asociada/);
+    click('Probar enlace de recuperación');
+    click('Actualizar contraseña');
+    expect(screen.getByText('Ingresá una contraseña.')).toBeInTheDocument();
+    fill('Nueva contraseña', 'Password1');
+    fill('Confirmar contraseña', 'Password1');
+    click('Actualizar contraseña');
+    await screen.findByText('Tu contraseña fue actualizada.');
+    click('Iniciar sesión');
+    expect(
+      screen.getByRole('heading', { name: 'Discordia' }),
+    ).toBeInTheDocument();
+  });
+
+  it('supports returning from recovery before and after submitting', async () => {
+    renderApp();
+    click('¿Olvidé mi contraseña?');
+    click('Volver al inicio de sesión');
+    expect(
+      screen.getByRole('heading', { name: 'Discordia' }),
+    ).toBeInTheDocument();
+    click('¿Olvidé mi contraseña?');
+    fill('Correo electrónico', 'user@example.test');
+    click('Enviar enlace');
+    await screen.findByText(/Si existe una cuenta asociada/);
+    click('Volver al inicio de sesión');
+    expect(
+      screen.getByRole('heading', { name: 'Discordia' }),
+    ).toBeInTheDocument();
+  });
+
   it.each(['/home', '/unknown'])(
     'protects or normalizes direct route %s',
     (path) => {
@@ -148,4 +188,14 @@ describe('Web authentication journey', () => {
       ).not.toBeInTheDocument();
     },
   );
+  it('responds to browser history navigation', async () => {
+    renderApp();
+    window.history.pushState(null, '', '/recover');
+    fireEvent.popState(window);
+    await waitFor(() =>
+      expect(
+        screen.getByRole('heading', { name: 'Recuperar acceso' }),
+      ).toBeInTheDocument(),
+    );
+  });
 });
