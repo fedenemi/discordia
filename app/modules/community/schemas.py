@@ -96,3 +96,51 @@ class ServerNavigationResponse(BaseModel):
 
     server: NavigationServerResponse
     channels: list[NavigationChannelResponse]
+
+
+class CreateChannelRequest(BaseModel):
+    """Client payload for creating a text or voice channel in a server."""
+
+    name: str = Field(min_length=1, max_length=100)
+    kind: str = Field(pattern="^(text|voice)$")
+    topic: str = Field(default="", max_length=1024)
+    category_id: UUID | None = None
+
+    @field_validator("name")
+    @classmethod
+    def name_must_be_normalized(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("Channel name must not contain null bytes")
+        stripped = value.strip().lower()
+        if not stripped:
+            raise ValueError("Channel name must not be blank")
+        if not all(c.isprintable() for c in stripped) or any(c in "\r\n\t" for c in stripped):
+            raise ValueError(
+                "Channel name must only contain printable characters and no line breaks"
+            )
+        return stripped
+
+    @field_validator("topic")
+    @classmethod
+    def topic_must_be_sanitized(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("Channel topic must not contain null bytes")
+        stripped = value.strip()
+        if not all(c.isprintable() for c in stripped if c != "\n") or any(
+            c in "\r\t" for c in stripped
+        ):
+            raise ValueError("Channel topic must only contain printable characters")
+        return stripped
+
+
+class ChannelDetailResponse(BaseModel):
+    """Detailed public representation of a community channel."""
+
+    id: UUID
+    server_id: UUID
+    category_id: UUID | None
+    name: str
+    kind: str
+    topic: str
+    version: int
+    created_at: datetime
