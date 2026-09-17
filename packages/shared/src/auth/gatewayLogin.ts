@@ -1,11 +1,13 @@
-import { setActiveSession } from './activeSession';
+import { getActiveSession, setActiveSession } from './activeSession';
 import { AuthError } from './authError';
 import {
   createGatewaySessionClient,
   GatewaySessionError,
   type RefreshTokenDelivery,
 } from './gatewaySessionClient';
-import type { LoginHandler } from './types';
+import type { LoginHandler, LogoutHandler } from './types';
+
+export type RefreshSessionHandler = () => Promise<void>;
 
 function displayNameFromEmail(email: string): string {
   return email.split('@')[0] || email;
@@ -33,5 +35,29 @@ export function createGatewayLogin(
       }
       throw error;
     }
+  };
+}
+
+export function createGatewayLogout(apiBaseUrl: string): LogoutHandler {
+  const client = createGatewaySessionClient({
+    apiBaseUrl,
+    refreshTokenDelivery: 'cookie',
+  });
+
+  return () => client.revokeCurrentSession();
+}
+
+export function createGatewayRefresh(
+  apiBaseUrl: string,
+): RefreshSessionHandler {
+  const client = createGatewaySessionClient({
+    apiBaseUrl,
+    refreshTokenDelivery: 'cookie',
+  });
+
+  return async () => {
+    setActiveSession(
+      await client.refreshSession(getActiveSession()?.refreshToken),
+    );
   };
 }

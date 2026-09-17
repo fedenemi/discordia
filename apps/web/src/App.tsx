@@ -1,70 +1,89 @@
 import { useEffect, useState } from 'react';
-
+import {
+  useAuthSession,
+  type LoginHandler,
+  type LogoutHandler,
+  type RefreshSessionHandler,
+} from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
-import { mockAuthAdapter, useAuthSession } from '@discordia/shared';
-import { routeFromPathname } from './features/auth/routing';
-import type { AuthRoute } from './features/auth/routing';
+import { routeFromPathname, type AuthRoute } from './features/auth/routing';
+import { ServersScreen } from './features/servers/ServersScreen';
 import './styles.css';
 
-export function App() {
-  const [route, setRoute] = useState<AuthRoute>(() =>
+type AppProps = Readonly<{
+  login: LoginHandler;
+  logout: LogoutHandler;
+  refreshSession: RefreshSessionHandler;
+}>;
+
+function useNavigation() {
+  const [route, setRoute] = useState(() =>
     routeFromPathname(window.location.pathname),
   );
-  const { user, logOut: clearSession } = useAuthSession();
-
   useEffect(() => {
-    function handlePopState() {
-      setRoute(routeFromPathname(window.location.pathname));
-    }
-
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    const update = () => setRoute(routeFromPathname(window.location.pathname));
+    window.addEventListener('popstate', update);
+    return () => window.removeEventListener('popstate', update);
   }, []);
-
-  function navigate(nextRoute: AuthRoute, replace = false) {
-    const method = replace ? 'replaceState' : 'pushState';
-    window.history[method](null, '', nextRoute);
-    setRoute(nextRoute);
+  function navigate(next: AuthRoute, replace = false) {
+    window.history[replace ? 'replaceState' : 'pushState'](null, '', next);
+    setRoute(next);
   }
+  return { route, navigate };
+}
 
-  function logOut() {
-    clearSession();
-    navigate('/login', true);
+function useSessionLifecycle(
+  logout: LogoutHandler,
+  refreshSession: RefreshSessionHandler,
+  navigate: (route: AuthRoute, replace?: boolean) => void,
+) {
+  const { user, session, logOut: clearSession } = useAuthSession();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!session) return;
+    const expiry = Date.parse(session.accessTokenExpiresAt);
+    const delay = Number.isNaN(expiry)
+      ? 0
+      : Math.max(0, expiry - Date.now() - 60_000);
+    const timeout = window.setTimeout(() => {
+      void refreshSession().catch(() => {
+        clearSession();
+        navigate('/login', true);
+      });
+    }, delay);
+    return () => window.clearTimeout(timeout);
+  }, [session, clearSession, refreshSession, navigate]);
+  async function logOut() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await logout();
+      clearSession();
+      navigate('/login', true);
+    } catch {
+      setError('No pudimos cerrar la sesión. Intentá nuevamente.');
+    } finally {
+      setBusy(false);
+    }
   }
+  return { user, busy, error, logOut };
+}
 
-  if (route === '/home' && user) {
+export function App({ login, logout, refreshSession }: AppProps) {
+  const { route, navigate } = useNavigation();
+  const auth = useSessionLifecycle(logout, refreshSession, navigate);
+  if (route === '/home' && auth.user) {
     return (
-      <main className="authenticated-shell">
-        <section aria-labelledby="welcome-title" className="welcome-card">
-          <span aria-hidden="true" className="welcome-card__check">
-            ✓
-          </span>
-          <p className="eyebrow">Sesión de demostración</p>
-          <h1 id="welcome-title">¡Hola, {user.displayName}!</h1>
-          <p>
-            Este flujo usa datos simulados mientras se completa la integración
-            con el servidor.
-          </p>
-          <dl>
-            <div>
-              <dt>Usuario</dt>
-              <dd>{user.displayName}</dd>
-            </div>
-            <div>
-              <dt>Correo</dt>
-              <dd>{user.email}</dd>
-            </div>
-          </dl>
-          <button className="secondary-button" onClick={logOut} type="button">
-            Cerrar sesión
-          </button>
-        </section>
-      </main>
+      <ServersScreen
+        user={auth.user}
+        logout={() => void auth.logOut()}
+        logoutBusy={auth.busy}
+        logoutError={auth.error}
+      />
     );
   }
-
-  const screen = <AuthScreen login={mockAuthAdapter.login} navigate={navigate} />;
-
   return (
     <main className="auth-shell">
       <aside aria-label="Presentación de Discordia" className="auth-pitch">
@@ -72,7 +91,7 @@ export function App() {
         <h2>Volvé a la conversación.</h2>
         <p>Campañas, partidas y amigos te esperan en Discordia.</p>
       </aside>
-      {screen}
+      <AuthScreen login={login} navigate={navigate} />
     </main>
   );
 }

@@ -8,15 +8,18 @@ publishes an approved, versioned contract.
 ## Current readiness
 
 Discordia already has persistence models, migrations, health checks, local
-Compose wiring, and gateway routing infrastructure. Product HTTP endpoints,
-gateway session validation, public OpenAPI documents, and an authenticated
-realtime protocol are still pending.
+Compose wiring, gateway routing and the approved login/session-creation
+contract. Web calls `POST /api/v1/users/sessions` through the Gateway and asks
+Users to deliver its refresh token in an HttpOnly cookie. Web renews that session
+before access-token expiry and remotely revokes it on logout. Startup session
+restoration, the remaining product HTTP integrations and the authenticated realtime
+protocol are still pending.
 
 The existing Communications `/ws` endpoint is an unauthenticated development
 handshake. It cannot authenticate a user, send messages, replay history, or
-signal a call. Build browser UI with fixtures until a production contract is
-approved; do not infer request payloads from database models or direct-service
-documentation.
+signal a call. Keep browser features other than the approved login flow behind
+fixtures until their production contracts are approved; do not infer request
+payloads from database models or direct-service documentation.
 
 ## Backend boundary
 
@@ -37,12 +40,13 @@ service code.
 
 ## Transport decision
 
-| Need                                                                            | Intended transport                                            | Current state                              |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------ |
-| Sign in, save a profile, create a server, change a role, load a list or history | Versioned HTTP through the gateway                            | Contract pending                           |
-| Deliver a live message, presence change, room change, or call signaling         | Authenticated WebSocket through the gateway to Communications | Protocol pending                           |
-| Send audio, video, or screen frames                                             | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending  |
-| Notify a user away from the app                                                 | Notification provider owned by Notifications                  | Push and browser delivery contract pending |
+| Need                                                                    | Intended transport                                            | Current state                              |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------ |
+| Sign in                                                                 | Versioned HTTP through the gateway                            | Session creation wired in Web              |
+| Save a profile, create a server, change a role, load a list or history  | Versioned HTTP through the gateway                            | Frontend integration pending               |
+| Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                           |
+| Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending  |
+| Notify a user away from the app                                         | Notification provider owned by Notifications                  | Push and browser delivery contract pending |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.

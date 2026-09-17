@@ -3,8 +3,10 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from '@testing-library/react';
-import { clearActiveSession } from '@discordia/shared';
+import { clearActiveSession, mockAuthAdapter } from '@discordia/shared';
+import { vi } from 'vitest';
 
 import { App } from './App';
 
@@ -25,17 +27,25 @@ function click(name: string) {
 
 describe('Web authentication journey', () => {
   it('identifies the client and signs in and out with the shared session', async () => {
-    render(<App />);
+    const logout = vi.fn().mockResolvedValue(undefined);
+    render(
+      <App
+        login={mockAuthAdapter.login}
+        logout={logout}
+        refreshSession={() => Promise.resolve()}
+      />,
+    );
     expect(
       screen.getByRole('heading', { name: 'Discordia' }),
     ).toBeInTheDocument();
     click('Iniciar sesión');
     expect(screen.getByRole('button', { name: 'Ingresando…' })).toBeDisabled();
     expect(
-      await screen.findByRole('heading', { name: '¡Hola, AlexGamer!' }),
+      await screen.findByRole('heading', { name: 'Mis servidores' }),
     ).toBeInTheDocument();
     expect(window.location.pathname).toBe('/home');
     click('Cerrar sesión');
+    await waitFor(() => expect(logout).toHaveBeenCalledOnce());
     expect(
       screen.getByRole('heading', { name: 'Discordia' }),
     ).toBeInTheDocument();
@@ -44,7 +54,13 @@ describe('Web authentication journey', () => {
   });
 
   it('retains values and shows field and service errors', async () => {
-    render(<App />);
+    render(
+      <App
+        login={mockAuthAdapter.login}
+        logout={() => Promise.resolve()}
+        refreshSession={() => Promise.resolve()}
+      />,
+    );
     fill('Correo electrónico', 'invalid');
     fill('Contraseña', '');
     click('Iniciar sesión');
@@ -67,7 +83,13 @@ describe('Web authentication journey', () => {
     'protects or normalizes direct route %s',
     (path) => {
       window.history.replaceState(null, '', path);
-      render(<App />);
+      render(
+        <App
+          login={mockAuthAdapter.login}
+          logout={() => Promise.resolve()}
+          refreshSession={() => Promise.resolve()}
+        />,
+      );
       expect(
         screen.getByRole('heading', { name: 'Discordia' }),
       ).toBeInTheDocument();
@@ -76,5 +98,4 @@ describe('Web authentication journey', () => {
       ).not.toBeInTheDocument();
     },
   );
-
 });
