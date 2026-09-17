@@ -29,6 +29,7 @@ function renderApp() {
   return render(
     <App
       login={mockAuthAdapter.login}
+      register={mockAuthAdapter.register}
       logout={() => Promise.resolve()}
       refreshSession={() => Promise.resolve()}
     />,
@@ -41,6 +42,7 @@ describe('Web authentication journey', () => {
     render(
       <App
         login={mockAuthAdapter.login}
+        register={mockAuthAdapter.register}
         logout={logout}
         refreshSession={() => Promise.resolve()}
       />,
@@ -67,6 +69,7 @@ describe('Web authentication journey', () => {
     render(
       <App
         login={mockAuthAdapter.login}
+        register={mockAuthAdapter.register}
         logout={() => Promise.resolve()}
         refreshSession={() => Promise.resolve()}
       />,
@@ -89,7 +92,7 @@ describe('Web authentication journey', () => {
     );
   });
 
-  it('registers a simulated user and displays that identity in Home', async () => {
+  it('registers a user and displays that identity in Home', async () => {
     renderApp();
     click('Registrarse');
     click('Crear cuenta');
@@ -176,6 +179,7 @@ describe('Web authentication journey', () => {
       render(
         <App
           login={mockAuthAdapter.login}
+          register={mockAuthAdapter.register}
           logout={() => Promise.resolve()}
           refreshSession={() => Promise.resolve()}
         />,

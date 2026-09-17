@@ -96,7 +96,9 @@ describe('shared authentication forms', () => {
   it('validates registration and sends only account fields', async () => {
     const service = adapter();
     const onSuccess = vi.fn();
-    const { result } = renderHook(() => useRegisterForm(service, onSuccess));
+    const { result } = renderHook(() =>
+      useRegisterForm(service.register, onSuccess),
+    );
     await act(() => result.current.submit());
     expect(service.register).not.toHaveBeenCalled();
     act(() => {

@@ -30,6 +30,7 @@ function openProfile(
   return render(
     <App
       login={vi.fn().mockResolvedValue(user)}
+      register={vi.fn().mockResolvedValue(user)}
       logout={logout}
       refreshSession={vi.fn().mockResolvedValue(undefined)}
       profileReader={reader}
@@ -186,6 +187,7 @@ it('retains session refresh and returns to login on expiry', async () => {
   render(
     <App
       login={vi.fn()}
+      register={vi.fn()}
       logout={vi.fn()}
       refreshSession={refresh}
       profileReader={vi.fn().mockResolvedValue(profile)}

@@ -8,12 +8,13 @@ publishes an approved, versioned contract.
 ## Current readiness
 
 Discordia already has persistence models, migrations, health checks, local
-Compose wiring, gateway routing and the approved login/session-creation
-contract. Web calls `POST /api/v1/users/sessions` through the Gateway and asks
-Users to deliver its refresh token in an HttpOnly cookie. Web renews that session
-before access-token expiry and remotely revokes it on logout. Startup session
-restoration, the remaining product HTTP integrations and the authenticated realtime
-protocol are still pending.
+Compose wiring, gateway routing and approved login, registration, and session
+contracts. Web calls `POST /api/v1/users/sessions` and `POST /api/v1/users`
+through the Gateway and asks Users to deliver the refresh token in an HttpOnly
+cookie. Web renews that session before access-token expiry, verifies the cookie
+before restoring presentation identity on reload, and remotely revokes the
+session on logout. The remaining product HTTP integrations and authenticated
+realtime protocol are still pending.
 
 The existing Communications `/ws` endpoint is an unauthenticated development
 handshake. It cannot authenticate a user, send messages, replay history, or
@@ -42,7 +43,7 @@ service code.
 
 | Need                                                                    | Intended transport                                            | Current state                              |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------ |
-| Sign in                                                                 | Versioned HTTP through the gateway                            | Session creation wired in Web              |
+| Sign in or register                                                     | Versioned HTTP through the gateway                            | Login and registration wired in Web        |
 | Save a profile, create a server, change a role, load a list or history  | Versioned HTTP through the gateway                            | Frontend integration pending               |
 | Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                           |
 | Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending  |

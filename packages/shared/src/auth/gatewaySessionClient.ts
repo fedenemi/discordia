@@ -1,5 +1,6 @@
-import type { LoginInput } from './types';
+import type { LoginInput, RegisterInput } from './types';
 
+const REGISTRATION_PATH = '/api/v1/users';
 const SESSION_PATH = '/api/v1/users/sessions';
 const CURRENT_SESSION_PATH = `${SESSION_PATH}/current`;
 
@@ -23,6 +24,10 @@ export type AuthenticatedSession = Readonly<{
 export type GatewaySessionErrorCode =
   | 'invalid_credentials'
   | 'invalid_request'
+  | 'email_in_use'
+  | 'invalid_email'
+  | 'weak_password'
+  | 'invalid_display_name'
   | 'unexpected_response'
   | 'network_error';
 
@@ -37,6 +42,7 @@ export class GatewaySessionError extends Error {
 }
 
 export type GatewaySessionClient = Readonly<{
+  registerAccount(input: RegisterInput): Promise<AuthenticatedSession>;
   createSession(input: LoginInput): Promise<AuthenticatedSession>;
   refreshSession(refreshToken?: string): Promise<AuthenticatedSession>;
   revokeCurrentSession(refreshToken?: string): Promise<void>;
@@ -128,16 +134,74 @@ async function readSession(
   }
 }
 
+const REGISTRATION_ERROR_CODES = [
+  'email_in_use',
+  'invalid_email',
+  'weak_password',
+  'invalid_display_name',
+  'invalid_request',
+] as const;
+
+async function readRegistrationSession(
+  response: Response,
+  delivery: RefreshTokenDelivery,
+): Promise<AuthenticatedSession> {
+  if (response.status === 201) return readSession(response, delivery);
+  if (response.status === 409 || response.status === 422) {
+    try {
+      const body: unknown = await response.json();
+      if (isRecord(body) && typeof body.code === 'string') {
+        const code = REGISTRATION_ERROR_CODES.find(
+          (candidate) => candidate === body.code,
+        );
+        if (code) throw new GatewaySessionError(code, code);
+      }
+    } catch (error) {
+      if (error instanceof GatewaySessionError) throw error;
+    }
+  }
+  throw unexpectedResponse();
+}
+
 export function createGatewaySessionClient({
   apiBaseUrl,
   refreshTokenDelivery,
   fetch: fetchImplementation = globalThis.fetch,
 }: GatewaySessionClientOptions): GatewaySessionClient {
   const sessionUrl = `${apiBaseUrl.replace(/\/$/, '')}${SESSION_PATH}`;
+  const registrationUrl = `${apiBaseUrl.replace(/\/$/, '')}${REGISTRATION_PATH}`;
   const refreshSessionUrl = `${sessionUrl}/refresh`;
   const currentSessionUrl = `${apiBaseUrl.replace(/\/$/, '')}${CURRENT_SESSION_PATH}`;
 
   return {
+    async registerAccount(input) {
+      let response: Response;
+      try {
+        response = await fetchImplementation(registrationUrl, {
+          method: 'POST',
+          ...(refreshTokenDelivery === 'cookie'
+            ? { credentials: 'include' as const }
+            : {}),
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            display_name: input.username,
+            email: input.email,
+            password: input.password,
+            refresh_token_delivery: refreshTokenDelivery,
+          }),
+        });
+      } catch {
+        throw new GatewaySessionError(
+          'network_error',
+          'No pudimos comunicarnos con el servidor.',
+        );
+      }
+
+      return readRegistrationSession(response, refreshTokenDelivery);
+    },
     async createSession(input) {
       let response: Response;
       try {

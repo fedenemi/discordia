@@ -5,6 +5,7 @@ export * from './auth/mockAuthAdapter';
 export * from './auth/activeSession';
 export * from './auth/gatewaySessionClient';
 export * from './auth/gatewayLogin';
+export * from './auth/gatewayRegistration';
 export * from './auth/hooks';
 export * from './config';
 export * from './servers/servers';

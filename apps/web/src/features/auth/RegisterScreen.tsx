@@ -3,13 +3,14 @@ import { AuthCard } from './components/AuthCard';
 import { AuthField } from './components/AuthField';
 import { StatusMessage, SubmitButton } from './components/AuthFeedback';
 import type { AuthRoute } from './routing';
-import { useRegisterForm, mockAuthAdapter } from '@discordia/shared';
+import { useRegisterForm, type RegisterHandler } from '@discordia/shared';
 type RegisterScreenProps = Readonly<{
   navigate: (route: AuthRoute, replace?: boolean) => void;
+  register: RegisterHandler;
 }>;
-export function RegisterScreen({ navigate }: RegisterScreenProps) {
+export function RegisterScreen({ navigate, register }: RegisterScreenProps) {
   const { values, setField, errors, formError, busy, submit } = useRegisterForm(
-    mockAuthAdapter,
+    register,
     () => navigate('/home', true),
   );
   const { username, email, password, confirmation } = values;

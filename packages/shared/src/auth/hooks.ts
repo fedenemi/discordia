@@ -7,7 +7,7 @@ import {
   setAuthenticatedUser,
   subscribeToSession,
 } from './activeSession';
-import type { AuthAdapter, LoginHandler } from './types';
+import type { AuthAdapter, LoginHandler, RegisterHandler } from './types';
 import {
   validateEmail,
   validatePasswordConfirmation,
@@ -73,7 +73,10 @@ export function useLoginForm(login: LoginHandler, onSuccess: () => void) {
   );
 }
 
-export function useRegisterForm(adapter: AuthAdapter, onSuccess: () => void) {
+export function useRegisterForm(
+  register: RegisterHandler,
+  onSuccess: () => void,
+) {
   return useAuthForm(
     { username: '', email: '', password: '', confirmation: '' },
     ({ username, email, password, confirmation }) => ({
@@ -83,9 +86,7 @@ export function useRegisterForm(adapter: AuthAdapter, onSuccess: () => void) {
       confirmation: validatePasswordConfirmation(password, confirmation),
     }),
     async ({ username, email, password }) => {
-      setAuthenticatedUser(
-        await adapter.register({ username, email, password }),
-      );
+      setAuthenticatedUser(await register({ username, email, password }));
       onSuccess();
     },
     'No pudimos crear la cuenta. Intentá nuevamente.',

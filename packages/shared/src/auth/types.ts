@@ -16,9 +16,13 @@ export type RegisterInput = LoginInput &
     username: string;
   }>;
 
+export type RegisterHandler = (
+  input: RegisterInput,
+) => Promise<AuthenticatedUser>;
+
 export interface AuthAdapter {
   login(input: LoginInput): Promise<AuthenticatedUser>;
-  register(input: RegisterInput): Promise<AuthenticatedUser>;
+  register: RegisterHandler;
   requestPasswordRecovery(email: string): Promise<void>;
   resetPassword(password: string): Promise<void>;
 }
