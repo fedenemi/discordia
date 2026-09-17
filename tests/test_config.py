@@ -5,6 +5,7 @@ from app.core.config import (
     AuthenticationSettings,
     DatabaseMigrationSettings,
     DatabaseSettings,
+    RecoverySettings,
     Settings,
 )
 
@@ -58,6 +59,55 @@ def test_example_key_path_matches_the_documented_generator(
 def test_password_verification_concurrency_is_bounded(concurrency: int) -> None:
     with pytest.raises(ValidationError):
         AuthenticationSettings(password_verify_concurrency=concurrency)
+
+
+def test_recovery_is_disabled_without_key_material() -> None:
+    recovery = RecoverySettings()
+
+    assert recovery.enabled is False
+
+
+def test_enabled_recovery_decodes_canonical_aes_256_key() -> None:
+    recovery = RecoverySettings(
+        enabled=True,
+        envelope_key_id="recovery-key-v1",
+        envelope_key="AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    )
+
+    assert recovery.envelope_material == ("recovery-key-v1", bytes(range(32)))
+
+
+@pytest.mark.parametrize(
+    ("key_id", "key"),
+    [
+        ("", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"),
+        ("unsafe key", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"),
+        ("recovery-key-v1", "short"),
+        ("recovery-key-v1", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
+    ],
+)
+def test_enabled_recovery_rejects_invalid_envelope_configuration(key_id: str, key: str) -> None:
+    recovery = RecoverySettings(enabled=True, envelope_key_id=key_id, envelope_key=key)
+
+    with pytest.raises(ValueError):
+        _ = recovery.envelope_material
+
+
+def test_invalid_recovery_key_is_absent_from_startup_error_surfaces() -> None:
+    submitted_key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    recovery = RecoverySettings(
+        enabled=True,
+        envelope_key_id="recovery-key-v1",
+        envelope_key=submitted_key,
+    )
+
+    with pytest.raises(ValueError) as caught:
+        _ = recovery.envelope_material
+
+    assert submitted_key not in str(caught.value)
+    assert submitted_key not in repr(caught.value)
+    assert submitted_key not in repr(recovery)
+    assert submitted_key not in repr(recovery.model_dump())
 
 
 @pytest.mark.parametrize(

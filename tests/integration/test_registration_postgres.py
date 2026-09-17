@@ -15,20 +15,20 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.core.factory import create_app
-from app.modules.identity.authentication import RefreshCredential
-from app.modules.identity.models import Profile, User
-from app.modules.identity.models import Session as LoginSession
-from app.modules.identity.registration import (
+from app.modules.identity.accounts.registration import (
     EmailAlreadyRegisteredError,
     RegistrationCommand,
     RegistrationService,
 )
-from app.modules.identity.registration_repository import SqlAlchemyRegistrationRepository
+from app.modules.identity.accounts.repository import SqlAlchemyRegistrationRepository
+from app.modules.identity.models import Profile, User
+from app.modules.identity.models import Session as LoginSession
 from app.modules.identity.security import (
     Argon2PasswordProcessor,
     RandomRefreshCredentialIssuer,
     RsaAccessTokenIssuer,
 )
+from app.modules.identity.sessions.login import RefreshCredential
 from tests.conftest import IntegrationDatabase
 
 

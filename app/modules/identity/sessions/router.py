@@ -8,7 +8,6 @@ infrastructure layers.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response, status
@@ -16,28 +15,26 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import Settings
 from app.core.errors import InvalidRequestError, InvalidRequestErrorResponse
-from app.modules.identity.authentication import (
-    EstablishedSession,
-    InvalidCredentialsError,
-    LoginCommand,
-    LoginService,
+from app.modules.identity.sessions.delivery import (
+    deliver_established_session,
+    set_refresh_cookie,
 )
-from app.modules.identity.schemas import (
+from app.modules.identity.sessions.lifecycle import (
+    InvalidSessionError,
+    SessionLifecycleService,
+    SessionValidationClaims,
+)
+from app.modules.identity.sessions.login import InvalidCredentialsError, LoginCommand, LoginService
+from app.modules.identity.sessions.schemas import (
     AuthenticationErrorResponse,
     CreateSessionRequest,
     CreateSessionResponse,
     InvalidSessionErrorResponse,
     RefreshSessionRequest,
-    RefreshTokenDelivery,
     SessionIdentity,
     SessionValidationRequest,
     SessionValidationResponse,
     UntrustedOriginErrorResponse,
-)
-from app.modules.identity.sessions import (
-    InvalidSessionError,
-    SessionLifecycleService,
-    SessionValidationClaims,
 )
 
 router = APIRouter(prefix="/api/v1/users", tags=["sessions"])
@@ -122,7 +119,7 @@ async def refresh_session(
     response.headers["Cache-Control"] = "no-store"
     response_body_refresh_token: str | None = refreshed_session.refresh_token
     if presented_refresh.was_delivered_by_cookie:
-        _set_refresh_cookie(
+        set_refresh_cookie(
             response,
             refreshed_session.refresh_token,
             settings,
@@ -224,37 +221,6 @@ def _resolve_refresh_credential(
     )
 
 
-def deliver_established_session(
-    established_session: EstablishedSession,
-    delivery: RefreshTokenDelivery,
-    response: Response,
-    settings: Settings,
-) -> CreateSessionResponse:
-    """Apply the same exclusive refresh-delivery contract to login and registration."""
-    response.headers["Cache-Control"] = "no-store"
-    refresh_token: str | None = None
-    if delivery is RefreshTokenDelivery.COOKIE:
-        _set_refresh_cookie(
-            response,
-            established_session.refresh_token,
-            settings,
-            established_session.session_expires_at,
-        )
-    else:
-        refresh_token = established_session.refresh_token
-    return CreateSessionResponse(
-        access_token=established_session.access_token,
-        access_token_expires_at=established_session.access_token_expires_at,
-        session_expires_at=established_session.session_expires_at,
-        identity=SessionIdentity(
-            user_id=established_session.user_id,
-            session_id=established_session.session_id,
-            is_staff=established_session.is_staff,
-        ),
-        refresh_token=refresh_token,
-    )
-
-
 def _require_allowed_refresh_cookie_origin(request: Request, settings: Settings) -> None:
     """Fail closed unless the browser-supplied Origin exactly matches configuration."""
     request_origin = request.headers.get("origin")
@@ -263,24 +229,6 @@ def _require_allowed_refresh_cookie_origin(request: Request, settings: Settings)
         or request_origin not in settings.auth.refresh_cookie_allowed_origin_values
     ):
         raise DisallowedRefreshCookieOriginError
-
-
-def _set_refresh_cookie(
-    response: Response,
-    refresh_token: str,
-    settings: Settings,
-    expires_at: datetime,
-) -> None:
-    """Apply one browser policy without sliding beyond the absolute session expiry."""
-    response.set_cookie(
-        key=settings.auth.refresh_cookie_name,
-        value=refresh_token,
-        expires=expires_at,
-        path="/api/v1/users/sessions",
-        secure=settings.auth.refresh_cookie_secure,
-        httponly=True,
-        samesite="lax",
-    )
 
 
 async def invalid_credentials_handler(

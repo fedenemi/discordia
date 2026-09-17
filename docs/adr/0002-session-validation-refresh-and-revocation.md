@@ -4,6 +4,7 @@
 - Date: 2026-09-14
 - Issue: DIS-146
 - Extends: [ADR 0001](0001-authentication-and-session-identity.md)
+- Amended by: [ADR 0005](0005-capability-packages-inside-identity.md)
 
 ## Context
 
@@ -59,9 +60,10 @@ Names in the implementation distinguish policy roles from implementation mechani
 - The session service creates only session-policy data. Persistence creates the
   outbox event ID because that ID is an implementation detail of the atomic database
   write, not part of the logout use case.
-- Login and lifecycle persistence share one `repository.py` module. At this project's
-  current size, keeping one obvious place for identity SQL is easier to learn than
-  splitting adapters into files pre-emptively.
+- Login and lifecycle persistence share one `sessions/repository.py` module because
+  both use the account-first locking and mutable session-state boundary. ADR 0005 later
+  grouped the session files into their own capability package without splitting that
+  cohesive repository.
 
 This is an educational project, so abstractions are kept only where they expose an
 important boundary: database transactions, password verification, credential issuance,
