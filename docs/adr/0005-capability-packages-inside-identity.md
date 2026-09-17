@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-09-16
 - Issues: DIS-102, DIS-112, DIS-146
+- Amended by: [ADR 0006](0006-password-reset-consumption.md)
 - Amends: [ADR 0002](0002-session-validation-refresh-and-revocation.md),
   [ADR 0003](0003-account-registration.md), and
   [ADR 0004](0004-password-recovery-request-acceptance.md)
@@ -41,15 +42,18 @@ identity/
 │   ├── lifecycle.py
 │   ├── login.py
 │   ├── repository.py
+│   ├── revocation.py
 │   ├── router.py
 │   └── schemas.py
 ├── recovery/
 │   ├── repository.py
+│   ├── reset.py
 │   ├── router.py
 │   ├── schemas.py
 │   ├── security.py
 │   └── service.py
 ├── models.py
+├── passwords.py
 └── security.py
 ```
 
@@ -73,6 +77,11 @@ refresh-credential adapters, and JWT issuer are concrete identity adapters reuse
 both account registration and login establish sessions. Recovery-specific AES-GCM and
 reset-token generation stay inside `recovery/security.py` because they have a distinct
 consumer and key contract.
+
+ADR 0006 later added `passwords.py` because registration and reset now enforce one
+business policy, `recovery/reset.py` for the independently changing consumption use
+case, and `sessions/revocation.py` so logout and reset cannot drift on the existing
+session-revocation event contract.
 
 ### Dependency rules
 
