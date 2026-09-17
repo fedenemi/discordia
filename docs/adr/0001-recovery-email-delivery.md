@@ -1,8 +1,9 @@
-# ADR 0001: Protected one-shot password-recovery email delivery
+# ADR 0001: Protected password-recovery email delivery
 
 - Status: Accepted
 - Date: 2026-09-15
 - Issue: DIS-115
+- Amended: 2026-09-16 by DIS-148
 - Related: DIS-112, DIS-113, DIS-147, DIS-148, DIS-114
 
 ## Context
@@ -10,7 +11,7 @@
 Users owns accounts, credentials, reset tokens, and sessions. Notifications owns email
 delivery and its delivery history. A password-recovery message must cross RabbitMQ without
 putting the recipient address or bearer reset token in ordinary event JSON, logs, or durable
-plaintext. The first slice must also avoid sending expired links and must record what happened
+plaintext. The workflow must also avoid sending expired links and must record what happened
 around SMTP without claiming that broker and email delivery are exactly once.
 
 The Users authentication and session decisions remain canonical in
@@ -44,9 +45,15 @@ sequenceDiagram
     N->>N: authenticate/decrypt in memory; recheck expiry
     N->>S: send stable Message-ID and recovery link
     S-->>N: accepted or failed/unknown
-    N->>D: complete attempt + job; erase protected payload
-    S-->>C: recovery email
-    C->>U: reset ID + bearer token + new password
+    alt SMTP accepted
+        N->>D: complete attempt + job; erase protected payload
+        S-->>C: recovery email
+        C->>U: reset ID + bearer token + new password
+    else known transient and another attempt fits
+        N->>D: complete attempt; schedule retry; retain protected payload
+    else terminal outcome
+        N->>D: complete attempt + job; erase protected payload
+    end
     Note over U: token validity and session invalidation belong to Users
 ```
 
@@ -100,12 +107,13 @@ conflict.
 
 Intake, claim, and completion are three short PostgreSQL transactions:
 
-1. Intake inserts the protected job before broker acknowledgement. Already-expired work is
-   recorded as `expired` without retaining protected bytes.
-2. Claim locks the job, checks expiry again, changes it to `sending`, assigns a bounded lease, and
-   inserts attempt 1 as `started` atomically.
-3. Completion locks the same lease, completes the attempt and job, and erases ciphertext/key
-   references atomically.
+1. Intake uses PostgreSQL time to insert the protected job before broker acknowledgement.
+   Already-expired work is recorded as `expired` without retaining protected bytes.
+2. Claim locks the job, checks expiry and due time, changes it to `sending`, assigns a bounded
+   lease, and inserts the next numbered attempt as `started` atomically.
+3. Completion locks the same lease and always finalizes the attempt. A retry returns the job to
+   `pending` and retains ciphertext/key references; a terminal disposition finalizes the job and
+   erases them atomically.
 
 Decryption and SMTP happen between transactions. Keeping network I/O outside a database
 transaction prevents a slow provider from holding row locks or connections.
@@ -125,22 +133,49 @@ Recovery delivery is disabled by default. Enabling it requires a valid sender, b
 key, and bounded lease. DIS-114 owns supplying matching secrets and enabling the real local
 Users-to-Mailpit path.
 
-## Failure behavior and DIS-148 boundary
+## Failure classification and retry state machine
 
-DIS-115 deliberately makes one attempt and configures no listener retry:
+RabbitMQ owns transport until durable intake succeeds; PostgreSQL owns delivery after intake.
+The listener keeps automatic acknowledgement, so returning after a successful insert, exact
+duplicate, expiry, or persisted retry acknowledges the broker delivery. Malformed or conflicting
+work and terminal failures discovered during that original listener call are rejected to the
+dead-letter queue. Once a transient result has been persisted, the broker message is acknowledged;
+a later scheduled permanent or unknown result therefore exists only in the PostgreSQL job and
+attempt history because there is no broker delivery left to reject. PostgreSQL is the inspection
+record for those post-ack outcomes. A redelivery with the same immutable fingerprint observes or
+resumes the existing job instead of inserting another.
 
-- malformed events are rejected before persistence;
-- invalid or unauthenticated protected content records `permanent_failure`;
-- an SMTP exception records `unknown`, because acceptance may have occurred before the client
-  observed the failure;
-- failed work is dead-lettered for inspection; and
-- terminal protected material is erased.
+SMTP classification uses typed Spring Mail failures and structured Angus SMTP response codes,
+never provider message text. Permanent evidence takes precedence in an aggregate failure, and a
+failure is transient only when every terminal cause is known to be safe to retry:
 
-A crash after SMTP acceptance but before database completion leaves a `sending` job and
-`started` attempt. Retrying it might send a duplicate; never retrying it might lose an email.
-DIS-148 owns abandoned-lease recovery, transient/permanent SMTP classification, bounded backoff,
-duplicate handling, and documenting that unavoidable ambiguity. This slice does not claim
-exactly-once email.
+| Observation | Attempt | Job | Protected material |
+| --- | --- | --- | --- |
+| SMTP acceptance | `sent` | `sent` | erased |
+| SMTP 4xx or connection failure before sending | `transient_failure` | `pending` when another attempt fits | retained only for that retry |
+| SMTP 5xx, authentication, invalid address/message, invalid protected envelope | `permanent_failure` | `failed` | erased |
+| No definitive response after sending may have begun | `unknown` | `failed` | erased |
+| Request expires before SMTP | `permanent_failure` with an expiry outcome code | `expired` | erased |
+
+There are at most five attempts. Known-transient failures after attempts one through four use
+persisted delays of 1s, 2s, 4s, and 8s. A retry time must be strictly before reset expiry; if the
+next delay reaches expiry, the job becomes `expired` immediately. This policy is intentionally
+code-owned rather than runtime-configurable so every instance applies one inspectable rule.
+
+A bounded scheduled worker polls once per second and processes at most ten actionable jobs per
+run. It selects due `pending` jobs and expired `sending` leases with `FOR UPDATE SKIP LOCKED`, so
+multiple instances skip rows another instance already owns. SMTP remains outside the claim and
+completion transactions. PostgreSQL `CURRENT_TIMESTAMP`, rather than an instance's application
+clock, decides intake expiry, pre-SMTP expiry, due work, expired leases, completion ownership, and
+the absolute retry deadline. A worker supplies only the code-owned retry duration, so clock skew
+cannot move a retry earlier/later or erase otherwise-valid work.
+
+When a lease expires, the worker atomically marks the abandoned `started` attempt `unknown` and,
+when attempts and expiry permit, creates the next leased attempt. The old worker cannot complete
+after lease expiry. If SMTP accepted before that worker crashed, the retry can send a duplicate.
+All attempts reuse the event-derived `Message-ID`, which may help a provider or mailbox deduplicate
+but supplies no exactly-once guarantee. The design prefers recovery from a lost worker while
+making the possible duplicate visible in attempt history.
 
 ## Alternatives rejected
 
@@ -152,8 +187,12 @@ exactly-once email.
   link configuration.
 - Hold a database transaction open during SMTP: consumes scarce database resources and extends
   locks across an unreliable network call.
-- Add retries now: duplicates DIS-148 and hides the send/confirmation ambiguity behind premature
-  policy.
+- Use RabbitMQ listener retry for SMTP: loses restart-safe due times and couples broker delivery to
+  a side effect already represented as durable PostgreSQL work.
+- Treat every SMTP exception as transient: can repeat permanently invalid work and hides whether
+  message acceptance may already have happened.
+- Never reclaim expired leases: avoids duplicates but can permanently lose an email after a worker
+  crash.
 - Put the bearer token in a query string: increases exposure in ordinary server and analytics
   logs compared with a client-handled fragment.
 
@@ -162,21 +201,24 @@ exactly-once email.
 - [`RecoveryEmailConsumer`](../../src/main/kotlin/org/discordia/notifications/messaging/RecoveryEmailConsumer.kt)
   validates the untrusted event boundary and maps permanent work to broker rejection.
 - [`RecoveryEmailService`](../../src/main/kotlin/org/discordia/notifications/application/RecoveryEmailService.kt)
-  shows the business sequence: accept, claim, open, recheck expiry, send, complete.
+  shows the business sequence and the five-attempt expiry-aware backoff rule.
 - [`PostgresRecoveryEmailStore`](../../src/main/kotlin/org/discordia/notifications/persistence/PostgresRecoveryEmailStore.kt)
-  makes each transaction and lease check explicit.
+  makes each transaction, authoritative lease, `SKIP LOCKED` claim, and abandoned-attempt
+  transition explicit.
 - [`AesGcmRecoveryEnvelopeOpener`](../../src/main/kotlin/org/discordia/notifications/integration/AesGcmRecoveryEnvelopeOpener.kt)
   implements the cross-language encryption/AAD contract.
 - [`SmtpRecoveryEmailSender`](../../src/main/kotlin/org/discordia/notifications/integration/SmtpRecoveryEmailSender.kt)
-  owns the plain-text SMTP message and stable identity.
+  owns the plain-text SMTP message, stable identity, and structured failure classification.
+- [`RecoveryEmailRetryWorker`](../../src/main/kotlin/org/discordia/notifications/messaging/RecoveryEmailRetryWorker.kt)
+  drains bounded database-owned retry work independently of broker redelivery.
 - [`RecoveryEmailWorkflowIntegrationTests`](../../src/test/kotlin/org/discordia/notifications/RecoveryEmailWorkflowIntegrationTests.kt)
   proves the actual RabbitMQ, PostgreSQL, AES-GCM, and SMTP composition.
 
 ## Consequences
 
-- No schema migration or new library is required.
+- No schema migration is required. Angus Mail was already the Spring Boot runtime provider and is
+  now an explicit compile dependency because classification reads its structured SMTP reply codes.
 - Runtime configuration and the DIS-147 producer contract are coordinated changes.
 - Plaintext delivery material is not persisted, but ciphertext must remain available until a job
   becomes terminal or later retry policy no longer needs it.
-- The feature remains intentionally incomplete until DIS-148 hardening and DIS-114 integrated
-  wiring are delivered.
+- Local end-to-end enablement remains owned by DIS-114.

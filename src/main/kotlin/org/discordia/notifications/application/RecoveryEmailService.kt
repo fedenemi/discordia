@@ -1,7 +1,6 @@
 package org.discordia.notifications.application
 
 import java.net.URI
-import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -16,6 +15,9 @@ enum class RecoveryEmailOutcome {
 
     /** The recovery request expired before SMTP delivery began. */
     EXPIRED,
+
+    /** A known-transient SMTP failure was durably scheduled for another attempt. */
+    RETRY_SCHEDULED,
 
     /** The durable job was already terminal or is currently owned by another delivery. */
     ALREADY_PROCESSED,
@@ -53,6 +55,9 @@ sealed interface RecoveryJobClaim {
     /** The job became expired while it was waiting to be claimed. */
     data object Expired : RecoveryJobClaim
 
+    /** The attempt limit was reached while recovering durable work. */
+    data object Exhausted : RecoveryJobClaim
+
     /** The job is terminal, missing, or already claimed. */
     data object Unavailable : RecoveryJobClaim
 }
@@ -61,6 +66,9 @@ sealed interface RecoveryJobClaim {
 enum class RecoveryAttemptCompletion {
     /** SMTP accepted the message. */
     SENT,
+
+    /** SMTP definitively rejected or could not start delivery for a retryable reason. */
+    TRANSIENT_FAILURE,
 
     /** Protected work was invalid and cannot succeed on retry. */
     PERMANENT_FAILURE,
@@ -72,26 +80,64 @@ enum class RecoveryAttemptCompletion {
     UNKNOWN,
 }
 
+/** Durable job transition paired atomically with one attempt completion. */
+enum class RecoveryJobDisposition {
+    /** SMTP accepted the message. */
+    SENT,
+
+    /** No further delivery attempt is permitted. */
+    FAILED,
+
+    /** The reset request can no longer be usefully delivered. */
+    EXPIRED,
+
+    /** Protected material remains available until the next due attempt. */
+    RETRY,
+}
+
+/** Complete description of one attempt result and the resulting job state. */
+data class RecoveryCompletion(
+    val attempt: RecoveryAttemptCompletion,
+    val job: RecoveryJobDisposition,
+    val outcomeCode: String,
+    val retryDelay: Duration? = null,
+) {
+    init {
+        require(outcomeCode.length in 1..64) { "Recovery outcome code length is invalid" }
+        require((job == RecoveryJobDisposition.RETRY) == (retryDelay != null)) {
+            "Only retry transitions have a retry delay"
+        }
+        require(
+            job != RecoveryJobDisposition.RETRY ||
+                attempt == RecoveryAttemptCompletion.TRANSIENT_FAILURE
+        ) {
+            "Only a known-transient attempt may be scheduled for retry"
+        }
+        require(retryDelay == null || (!retryDelay.isNegative && !retryDelay.isZero)) {
+            "Recovery retry delay must be positive"
+        }
+    }
+}
+
 /** Persistence operations that surround, but never include, external SMTP I/O. */
 interface RecoveryEmailStore {
     /** Inserts a new job or classifies an equivalent/conflicting duplicate. */
-    fun accept(event: PasswordRecoveryRequestedEvent, receivedAt: Instant): RecoveryJobAcceptance
+    fun accept(event: PasswordRecoveryRequestedEvent): RecoveryJobAcceptance
 
     /** Claims one pending job and creates its started delivery-attempt record atomically. */
-    fun claim(
-        sourceEventId: UUID,
-        claimedAt: Instant,
-        leaseId: UUID,
-        leaseExpiresAt: Instant,
-    ): RecoveryJobClaim
+    fun claim(sourceEventId: UUID, leaseId: UUID, leaseDuration: Duration): RecoveryJobClaim
 
-    /** Completes the attempt and its job only while [claim]'s lease is still authoritative. */
+    /** Claims one due pending job or reclaims one expired worker lease without waiting on peers. */
+    fun claimNext(leaseId: UUID, leaseDuration: Duration): RecoveryJobClaim
+
+    /** Checks expiry using the database clock while [claim]'s lease remains authoritative. */
+    fun isExpired(claim: ClaimedRecoveryEmail): Boolean
+
+    /** Completes the attempt and returns the database-resolved job disposition. */
     fun complete(
         claim: ClaimedRecoveryEmail,
-        completion: RecoveryAttemptCompletion,
-        outcomeCode: String,
-        completedAt: Instant,
-    )
+        completion: RecoveryCompletion,
+    ): RecoveryJobDisposition
 }
 
 /** Plaintext opened from a protected recovery envelope and retained only in memory. */
@@ -128,10 +174,25 @@ class InvalidRecoveryEnvelopeException(message: String, cause: Throwable? = null
     RuntimeException(message, cause)
 
 /** Indicates an SMTP result that cannot be treated as a confirmed delivery. */
-class RecoveryEmailTransportException(message: String, cause: Throwable) :
-    RuntimeException(message, cause)
+class RecoveryEmailTransportException(
+    val kind: RecoveryEmailTransportFailureKind,
+    message: String,
+    cause: Throwable,
+) : RuntimeException(message, cause)
 
-/** Indicates work that must be dead-lettered without retry in the DIS-115 one-shot slice. */
+/** Classification of a failed SMTP operation at the external adapter boundary. */
+enum class RecoveryEmailTransportFailureKind {
+    /** SMTP did not accept the message and a later attempt may succeed. */
+    TRANSIENT,
+
+    /** The same message cannot succeed without changing its input or configuration. */
+    PERMANENT,
+
+    /** Delivery may have begun, so acceptance cannot be proved or disproved. */
+    UNKNOWN,
+}
+
+/** Indicates work that must be dead-lettered rather than durably retried. */
 class PermanentRecoveryEmailException(message: String, cause: Throwable) :
     RuntimeException(message, cause)
 
@@ -141,6 +202,43 @@ fun interface RecoveryEmailHandler {
     fun handle(event: PasswordRecoveryRequestedEvent): RecoveryEmailOutcome
 }
 
+/** Application boundary used by the scheduled durable-retry worker. */
+fun interface RecoveryEmailRetryHandler {
+    /** Processes at most one due or abandoned job and reports whether work was found. */
+    fun retryNext(): Boolean
+}
+
+/** Bounded persisted backoff policy for known-transient SMTP failures. */
+class RecoveryEmailRetryPolicy {
+    /** Returns the persisted delay for another attempt, or exhaustion at the schema limit. */
+    fun decide(attemptNumber: Short): RecoveryRetryDecision {
+        if (attemptNumber.toInt() >= MAX_ATTEMPTS) return RecoveryRetryDecision.Exhausted
+        return RecoveryRetryDecision.RetryAfter(RETRY_DELAYS[attemptNumber.toInt() - 1])
+    }
+
+    companion object {
+        /** Matches the applied schema limit for one recovery-email job. */
+        const val MAX_ATTEMPTS: Int = 5
+
+        private val RETRY_DELAYS =
+            listOf(
+                Duration.ofSeconds(1),
+                Duration.ofSeconds(2),
+                Duration.ofSeconds(4),
+                Duration.ofSeconds(8),
+            )
+    }
+}
+
+/** Result of applying the bounded retry policy after a transient attempt. */
+sealed interface RecoveryRetryDecision {
+    /** Another attempt may begin after [delay], measured by PostgreSQL at completion. */
+    data class RetryAfter(val delay: Duration) : RecoveryRetryDecision
+
+    /** The schema-backed attempt limit has been reached. */
+    data object Exhausted : RecoveryRetryDecision
+}
+
 /** Coordinates durable work around one bounded SMTP side effect. */
 class RecoveryEmailService(
     private val store: RecoveryEmailStore,
@@ -148,14 +246,14 @@ class RecoveryEmailService(
     private val sender: RecoveryEmailSender,
     private val recoveryLinkBase: URI,
     private val leaseDuration: Duration,
-    private val clock: Clock = Clock.systemUTC(),
-) : RecoveryEmailHandler {
+    private val retryPolicy: RecoveryEmailRetryPolicy = RecoveryEmailRetryPolicy(),
+) : RecoveryEmailHandler, RecoveryEmailRetryHandler {
 
     /** Delivers one event while keeping every database transaction outside SMTP I/O. */
     override fun handle(event: PasswordRecoveryRequestedEvent): RecoveryEmailOutcome {
         val acceptance =
             try {
-                store.accept(event, clock.instant())
+                store.accept(event)
             } catch (conflict: RecoveryJobConflictException) {
                 throw PermanentRecoveryEmailException("Conflicting recovery event", conflict)
             }
@@ -163,31 +261,46 @@ class RecoveryEmailService(
 
         return when (val claim = claim(event.id)) {
             RecoveryJobClaim.Expired -> RecoveryEmailOutcome.EXPIRED
+            RecoveryJobClaim.Exhausted -> RecoveryEmailOutcome.ALREADY_PROCESSED
             RecoveryJobClaim.Unavailable -> RecoveryEmailOutcome.ALREADY_PROCESSED
             is RecoveryJobClaim.Claimed -> deliver(claim.email)
         }
     }
 
+    /** Processes one database-owned retry independently of the original broker delivery. */
+    override fun retryNext(): Boolean {
+        val claim = store.claimNext(leaseId = UUID.randomUUID(), leaseDuration = leaseDuration)
+        return when (claim) {
+            RecoveryJobClaim.Unavailable -> false
+            RecoveryJobClaim.Expired,
+            RecoveryJobClaim.Exhausted -> true
+            is RecoveryJobClaim.Claimed -> {
+                deliver(claim.email)
+                true
+            }
+        }
+    }
+
     /** Allocates a short ownership lease before any protected data is opened. */
     private fun claim(sourceEventId: UUID): RecoveryJobClaim {
-        val claimedAt = clock.instant()
         return store.claim(
             sourceEventId = sourceEventId,
-            claimedAt = claimedAt,
             leaseId = UUID.randomUUID(),
-            leaseExpiresAt = claimedAt.plus(leaseDuration),
+            leaseDuration = leaseDuration,
         )
     }
 
     /** Opens and sends one claimed job, then records the observable outcome. */
     private fun deliver(claim: ClaimedRecoveryEmail): RecoveryEmailOutcome {
         val content = openOrFail(claim)
-        if (!claim.expiresAt.isAfter(clock.instant())) {
+        if (store.isExpired(claim)) {
             store.complete(
                 claim,
-                RecoveryAttemptCompletion.EXPIRED,
-                "expired_before_smtp",
-                clock.instant(),
+                RecoveryCompletion(
+                    RecoveryAttemptCompletion.EXPIRED,
+                    RecoveryJobDisposition.EXPIRED,
+                    "expired_before_smtp",
+                ),
             )
             return RecoveryEmailOutcome.EXPIRED
         }
@@ -199,15 +312,73 @@ class RecoveryEmailService(
                 messageId = "<recovery.${claim.sourceEventId}@notifications.discordia>",
             )
         } catch (failure: RecoveryEmailTransportException) {
-            completeFailure(
-                claim,
-                RecoveryAttemptCompletion.UNKNOWN,
-                "smtp_result_unknown",
-                failure,
-            )
+            return handleTransportFailure(claim, failure)
         }
-        store.complete(claim, RecoveryAttemptCompletion.SENT, "smtp_accepted", clock.instant())
+        store.complete(
+            claim,
+            RecoveryCompletion(
+                RecoveryAttemptCompletion.SENT,
+                RecoveryJobDisposition.SENT,
+                "smtp_accepted",
+            ),
+        )
         return RecoveryEmailOutcome.SENT
+    }
+
+    /** Applies retry policy only to an SMTP failure known not to have been accepted. */
+    private fun handleTransportFailure(
+        claim: ClaimedRecoveryEmail,
+        failure: RecoveryEmailTransportException,
+    ): RecoveryEmailOutcome =
+        when (failure.kind) {
+            RecoveryEmailTransportFailureKind.TRANSIENT -> completeTransientFailure(claim, failure)
+            RecoveryEmailTransportFailureKind.PERMANENT ->
+                completeTerminalFailure(
+                    claim,
+                    RecoveryAttemptCompletion.PERMANENT_FAILURE,
+                    "smtp_permanent_failure",
+                    failure,
+                )
+            RecoveryEmailTransportFailureKind.UNKNOWN ->
+                completeTerminalFailure(
+                    claim,
+                    RecoveryAttemptCompletion.UNKNOWN,
+                    "smtp_result_unknown",
+                    failure,
+                )
+        }
+
+    /** Persists a retry time or terminalizes when expiry or the attempt limit wins. */
+    private fun completeTransientFailure(
+        claim: ClaimedRecoveryEmail,
+        failure: RecoveryEmailTransportException,
+    ): RecoveryEmailOutcome {
+        return when (val decision = retryPolicy.decide(claim.attemptNumber)) {
+            is RecoveryRetryDecision.RetryAfter -> {
+                val disposition =
+                    store.complete(
+                        claim,
+                        RecoveryCompletion(
+                            RecoveryAttemptCompletion.TRANSIENT_FAILURE,
+                            RecoveryJobDisposition.RETRY,
+                            "smtp_transient_failure",
+                            decision.delay,
+                        ),
+                    )
+                when (disposition) {
+                    RecoveryJobDisposition.RETRY -> RecoveryEmailOutcome.RETRY_SCHEDULED
+                    RecoveryJobDisposition.EXPIRED -> RecoveryEmailOutcome.EXPIRED
+                    else -> error("Transient retry resolved to an invalid job disposition")
+                }
+            }
+            RecoveryRetryDecision.Exhausted ->
+                completeTerminalFailure(
+                    claim,
+                    RecoveryAttemptCompletion.TRANSIENT_FAILURE,
+                    "smtp_attempts_exhausted",
+                    failure,
+                )
+        }
     }
 
     /** Converts invalid protected work into a recorded permanent failure. */
@@ -215,7 +386,7 @@ class RecoveryEmailService(
         try {
             envelopeOpener.open(claim)
         } catch (failure: InvalidRecoveryEnvelopeException) {
-            completeFailure(
+            completeTerminalFailure(
                 claim,
                 RecoveryAttemptCompletion.PERMANENT_FAILURE,
                 "invalid_recovery_envelope",
@@ -223,15 +394,18 @@ class RecoveryEmailService(
             )
         }
 
-    /** Records a terminal failure before surfacing it to the listener for dead-lettering. */
-    private fun completeFailure(
+    /** Records a terminal failure before the current caller handles the terminal outcome. */
+    private fun completeTerminalFailure(
         claim: ClaimedRecoveryEmail,
         completion: RecoveryAttemptCompletion,
         outcomeCode: String,
         failure: RuntimeException,
     ): Nothing {
         try {
-            store.complete(claim, completion, outcomeCode, clock.instant())
+            store.complete(
+                claim,
+                RecoveryCompletion(completion, RecoveryJobDisposition.FAILED, outcomeCode),
+            )
         } catch (recordingFailure: RuntimeException) {
             recordingFailure.addSuppressed(failure)
             throw recordingFailure

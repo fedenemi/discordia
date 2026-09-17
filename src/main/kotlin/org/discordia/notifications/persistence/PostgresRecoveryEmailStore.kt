@@ -2,16 +2,20 @@ package org.discordia.notifications.persistence
 
 import java.security.MessageDigest
 import java.sql.Types
+import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 import org.discordia.notifications.application.ClaimedRecoveryEmail
 import org.discordia.notifications.application.RecoveryAttemptCompletion
+import org.discordia.notifications.application.RecoveryCompletion
+import org.discordia.notifications.application.RecoveryEmailRetryPolicy
 import org.discordia.notifications.application.RecoveryEmailStore
 import org.discordia.notifications.application.RecoveryJobAcceptance
 import org.discordia.notifications.application.RecoveryJobClaim
 import org.discordia.notifications.application.RecoveryJobConflictException
+import org.discordia.notifications.application.RecoveryJobDisposition
 import org.discordia.notifications.contract.PasswordRecoveryRequestedEvent
 import org.discordia.notifications.contract.ProtectedRecoveryEnvelope
 import org.springframework.context.annotation.Profile
@@ -35,22 +39,19 @@ class PostgresRecoveryEmailStore(
     /**
      * Inserts immutable protected work and rejects event-ID or reset-ID reuse with changed data.
      */
-    override fun accept(
-        event: PasswordRecoveryRequestedEvent,
-        receivedAt: Instant,
-    ): RecoveryJobAcceptance =
-        requireNotNull(transactions.execute { acceptInTransaction(event, receivedAt) })
+    override fun accept(event: PasswordRecoveryRequestedEvent): RecoveryJobAcceptance =
+        requireNotNull(transactions.execute { acceptInTransaction(event, databaseNow()) })
 
     /**
      * Performs intake under one explicit transaction so conflict classification sees a stable row.
      */
     private fun acceptInTransaction(
         event: PasswordRecoveryRequestedEvent,
-        receivedAt: Instant,
+        databaseNow: Instant,
     ): RecoveryJobAcceptance {
-        val expired = !event.payload.expiresAt.isAfter(receivedAt)
+        val expired = !event.payload.expiresAt.isAfter(databaseNow)
         val protectedPayload = objectMapper.writeValueAsBytes(event.payload.protectedEnvelope)
-        val parameters = intakeParameters(event, receivedAt, protectedPayload, expired)
+        val parameters = intakeParameters(event, databaseNow, protectedPayload, expired)
         if (jdbcTemplate.update(INSERT_JOB_SQL, parameters) == 1) {
             return if (expired) RecoveryJobAcceptance.EXPIRED else RecoveryJobAcceptance.ACCEPTED
         }
@@ -62,38 +63,78 @@ class PostgresRecoveryEmailStore(
         throw RecoveryJobConflictException("Recovery event or reset ID was reused")
     }
 
-    /** Locks one pending job, expires it or atomically creates its sole DIS-115 attempt. */
+    /** Locks one named job, then claims due work or reclaims its abandoned lease. */
     override fun claim(
         sourceEventId: UUID,
-        claimedAt: Instant,
         leaseId: UUID,
-        leaseExpiresAt: Instant,
+        leaseDuration: Duration,
     ): RecoveryJobClaim =
         requireNotNull(
             transactions.execute {
-                claimInTransaction(sourceEventId, claimedAt, leaseId, leaseExpiresAt)
+                val job =
+                    findJobForUpdate(sourceEventId) ?: return@execute RecoveryJobClaim.Unavailable
+                claimLockedJob(job, leaseId, leaseDuration)
             }
         )
 
-    /** Performs the lock, expiry decision, lease allocation, and attempt insert atomically. */
-    private fun claimInTransaction(
-        sourceEventId: UUID,
+    /** Selects one due or abandoned job without waiting for another worker's row lock. */
+    override fun claimNext(leaseId: UUID, leaseDuration: Duration): RecoveryJobClaim =
+        requireNotNull(
+            transactions.execute {
+                val job = findNextJobForUpdate() ?: return@execute RecoveryJobClaim.Unavailable
+                claimLockedJob(job, leaseId, leaseDuration)
+            }
+        )
+
+    /** Applies expiry, lease-recovery and attempt-limit rules while the job row is locked. */
+    private fun claimLockedJob(
+        job: StoredRecoveryJob,
+        leaseId: UUID,
+        leaseDuration: Duration,
+    ): RecoveryJobClaim {
+        require(!leaseDuration.isZero && !leaseDuration.isNegative) {
+            "Recovery lease duration must be positive"
+        }
+        val claimedAt = job.databaseNow
+        if (job.status == "pending" && job.nextAttemptAt.isAfter(claimedAt)) {
+            return RecoveryJobClaim.Unavailable
+        }
+        if (job.status == "sending") {
+            val currentLeaseExpiry = job.leaseExpiresAt ?: return RecoveryJobClaim.Unavailable
+            if (currentLeaseExpiry.isAfter(claimedAt)) return RecoveryJobClaim.Unavailable
+            completeAbandonedAttempt(job, claimedAt)
+        } else if (job.status != "pending") {
+            return RecoveryJobClaim.Unavailable
+        }
+        if (!job.expiresAt.isAfter(claimedAt)) {
+            terminalize(job.sourceEventId, RecoveryJobDisposition.EXPIRED, claimedAt)
+            return RecoveryJobClaim.Expired
+        }
+        if (job.attemptCount.toInt() >= RecoveryEmailRetryPolicy.MAX_ATTEMPTS) {
+            terminalize(job.sourceEventId, RecoveryJobDisposition.FAILED, claimedAt)
+            return RecoveryJobClaim.Exhausted
+        }
+        return startAttempt(job, claimedAt, leaseId, claimedAt.plus(leaseDuration))
+    }
+
+    /** Assigns the next numbered attempt and lease under the already-held job lock. */
+    private fun startAttempt(
+        job: StoredRecoveryJob,
         claimedAt: Instant,
         leaseId: UUID,
         leaseExpiresAt: Instant,
     ): RecoveryJobClaim {
-        val job = findJobForUpdate(sourceEventId) ?: return RecoveryJobClaim.Unavailable
-        if (job.status != "pending") return RecoveryJobClaim.Unavailable
-        if (!job.expiresAt.isAfter(claimedAt)) {
-            expire(job.sourceEventId, claimedAt)
-            return RecoveryJobClaim.Expired
-        }
-        if (job.attemptCount != 0.toShort()) return RecoveryJobClaim.Unavailable
-
         val attemptId = UUID.randomUUID()
-        val attemptNumber: Short = 1
+        val attemptNumber = (job.attemptCount + 1).toShort()
         val parameters =
-            claimParameters(job.sourceEventId, claimedAt, leaseId, leaseExpiresAt, attemptId)
+            claimParameters(
+                job.sourceEventId,
+                claimedAt,
+                leaseId,
+                leaseExpiresAt,
+                attemptId,
+                attemptNumber,
+            )
         check(jdbcTemplate.update(CLAIM_JOB_SQL, parameters) == 1) {
             "Locked recovery job could not be claimed"
         }
@@ -121,41 +162,103 @@ class PostgresRecoveryEmailStore(
         )
     }
 
-    /** Completes one attempt and erases its protected payload under the matching worker lease. */
-    override fun complete(
-        claim: ClaimedRecoveryEmail,
-        completion: RecoveryAttemptCompletion,
-        outcomeCode: String,
-        completedAt: Instant,
-    ) {
-        requireNotNull(
-            transactions.execute {
-                completeInTransaction(claim, completion, outcomeCode, completedAt)
-                true
-            }
-        )
+    /** Records the outcome ambiguity left by a worker that outlived its lease. */
+    private fun completeAbandonedAttempt(job: StoredRecoveryJob, completedAt: Instant) {
+        val parameters =
+            MapSqlParameterSource()
+                .addValue("sourceEventId", job.sourceEventId)
+                .addValue("attemptNumber", job.attemptCount)
+                .timestamp("completedAt", completedAt)
+        check(jdbcTemplate.update(COMPLETE_ABANDONED_ATTEMPT_SQL, parameters) == 1) {
+            "Abandoned recovery attempt was not in progress"
+        }
     }
 
-    /** Applies the attempt and job terminal writes under the same authoritative lease lock. */
-    private fun completeInTransaction(
-        claim: ClaimedRecoveryEmail,
-        completion: RecoveryAttemptCompletion,
-        outcomeCode: String,
-        completedAt: Instant,
-    ) {
-        require(outcomeCode.length in 1..64) { "Recovery outcome code length is invalid" }
-        val terminal = terminalState(completion)
-        val parameters = completionParameters(claim, terminal, outcomeCode, completedAt)
-        check(
-            jdbcTemplate.queryForObject(OWNS_LEASE_SQL, parameters, Boolean::class.java) == true
+    /** Checks request expiry against PostgreSQL time without trusting the worker's clock. */
+    override fun isExpired(claim: ClaimedRecoveryEmail): Boolean {
+        val parameters =
+            MapSqlParameterSource()
+                .addValue("sourceEventId", claim.sourceEventId)
+                .addValue("attemptNumber", claim.attemptNumber)
+                .addValue("leaseId", claim.leaseId)
+        return checkNotNull(
+            jdbcTemplate
+                .query(DELIVERY_EXPIRY_SQL, parameters) { result, _ ->
+                    result.getBoolean("expired")
+                }
+                .singleOrNull()
         ) {
             "Recovery delivery lease is no longer authoritative"
         }
+    }
+
+    /** Finalizes one attempt; terminal dispositions also erase its protected payload. */
+    override fun complete(
+        claim: ClaimedRecoveryEmail,
+        completion: RecoveryCompletion,
+    ): RecoveryJobDisposition =
+        requireNotNull(transactions.execute { completeInTransaction(claim, completion) })
+
+    /** Applies the attempt and resolved job writes under the same authoritative lease lock. */
+    private fun completeInTransaction(
+        claim: ClaimedRecoveryEmail,
+        completion: RecoveryCompletion,
+    ): RecoveryJobDisposition {
+        val completedAt = completionDatabaseTime(claim)
+        val resolved = resolveCompletion(claim, completion, completedAt)
+        val parameters = completionParameters(claim, resolved, completedAt)
         check(jdbcTemplate.update(COMPLETE_ATTEMPT_SQL, parameters) == 1) {
             "Recovery delivery attempt was not in progress"
         }
-        check(jdbcTemplate.update(COMPLETE_JOB_SQL, parameters) == 1) {
+        val jobUpdate =
+            if (resolved.job == RecoveryJobDisposition.RETRY) RETRY_JOB_SQL else COMPLETE_JOB_SQL
+        check(jdbcTemplate.update(jobUpdate, parameters) == 1) {
             "Recovery email job could not be completed"
+        }
+        return resolved.job
+    }
+
+    /** Locks the matching live lease and returns the transaction's authoritative database time. */
+    private fun completionDatabaseTime(claim: ClaimedRecoveryEmail): Instant {
+        val parameters =
+            MapSqlParameterSource()
+                .addValue("sourceEventId", claim.sourceEventId)
+                .addValue("attemptNumber", claim.attemptNumber)
+                .addValue("leaseId", claim.leaseId)
+        return checkNotNull(
+            jdbcTemplate
+                .query(FIND_COMPLETION_TIME_SQL, parameters) { result, _ ->
+                    result.getObject("database_now", OffsetDateTime::class.java).toInstant()
+                }
+                .singleOrNull()
+        ) {
+            "Recovery delivery lease is no longer authoritative"
+        }
+    }
+
+    /** Resolves retry due time and expiry using the same database time as lease ownership. */
+    private fun resolveCompletion(
+        claim: ClaimedRecoveryEmail,
+        completion: RecoveryCompletion,
+        databaseNow: Instant,
+    ): ResolvedCompletion {
+        if (completion.job != RecoveryJobDisposition.RETRY) {
+            return ResolvedCompletion(completion.attempt, completion.job, completion.outcomeCode)
+        }
+        val retryAt = databaseNow.plus(requireNotNull(completion.retryDelay))
+        return if (retryAt.isBefore(claim.expiresAt)) {
+            ResolvedCompletion(
+                completion.attempt,
+                RecoveryJobDisposition.RETRY,
+                completion.outcomeCode,
+                retryAt,
+            )
+        } else {
+            ResolvedCompletion(
+                completion.attempt,
+                RecoveryJobDisposition.EXPIRED,
+                "smtp_retry_after_expiry",
+            )
         }
     }
 
@@ -165,34 +268,53 @@ class PostgresRecoveryEmailStore(
             .query(
                 FIND_JOB_FOR_UPDATE_SQL,
                 MapSqlParameterSource("sourceEventId", sourceEventId),
-            ) { result, _ ->
-                StoredRecoveryJob(
-                    sourceEventId = result.getObject("source_event_id", UUID::class.java),
-                    resetId = result.getObject("reset_id", UUID::class.java),
-                    userId = result.getObject("user_id", UUID::class.java),
-                    protectedPayload = result.getBytes("protected_payload"),
-                    encryptionKeyId = result.getString("encryption_key_id"),
-                    expiresAt =
-                        result.getObject("expires_at", OffsetDateTime::class.java).toInstant(),
-                    status = result.getString("status"),
-                    attemptCount = result.getShort("attempt_count"),
-                )
-            }
+                ::mapStoredJob,
+            )
             .singleOrNull()
 
-    /** Applies the terminal expiry transition without creating a delivery attempt. */
-    private fun expire(sourceEventId: UUID, expiredAt: Instant) {
+    /** Locks one currently actionable row while allowing peer workers to skip held jobs. */
+    private fun findNextJobForUpdate(): StoredRecoveryJob? =
+        jdbcTemplate
+            .query(FIND_NEXT_JOB_FOR_UPDATE_SQL, MapSqlParameterSource(), ::mapStoredJob)
+            .singleOrNull()
+
+    /** Maps the durable fields required to decide and create the next attempt. */
+    private fun mapStoredJob(result: java.sql.ResultSet, rowNumber: Int): StoredRecoveryJob =
+        StoredRecoveryJob(
+            sourceEventId = result.getObject("source_event_id", UUID::class.java),
+            resetId = result.getObject("reset_id", UUID::class.java),
+            userId = result.getObject("user_id", UUID::class.java),
+            protectedPayload = result.getBytes("protected_payload"),
+            encryptionKeyId = result.getString("encryption_key_id"),
+            expiresAt = result.getObject("expires_at", OffsetDateTime::class.java).toInstant(),
+            status = result.getString("status"),
+            attemptCount = result.getShort("attempt_count"),
+            nextAttemptAt =
+                result.getObject("next_attempt_at", OffsetDateTime::class.java).toInstant(),
+            leaseExpiresAt =
+                result.getObject("lease_expires_at", OffsetDateTime::class.java)?.toInstant(),
+            databaseNow = result.getObject("database_now", OffsetDateTime::class.java).toInstant(),
+        )
+
+    /** Applies a terminal transition and erases protected material under the job lock. */
+    private fun terminalize(
+        sourceEventId: UUID,
+        disposition: RecoveryJobDisposition,
+        completedAt: Instant,
+    ) {
         val parameters =
-            MapSqlParameterSource("sourceEventId", sourceEventId).timestamp("updatedAt", expiredAt)
-        check(jdbcTemplate.update(EXPIRE_JOB_SQL, parameters) == 1) {
-            "Locked recovery job could not be expired"
+            MapSqlParameterSource("sourceEventId", sourceEventId)
+                .addValue("jobStatus", jobStatus(disposition))
+                .timestamp("completedAt", completedAt)
+        check(jdbcTemplate.update(TERMINALIZE_JOB_SQL, parameters) == 1) {
+            "Locked recovery job could not be terminalized"
         }
     }
 
     /** Builds insert and duplicate-classification values without exposing protected data. */
     private fun intakeParameters(
         event: PasswordRecoveryRequestedEvent,
-        receivedAt: Instant,
+        databaseNow: Instant,
         protectedPayload: ByteArray,
         expired: Boolean,
     ): MapSqlParameterSource =
@@ -208,7 +330,7 @@ class PostgresRecoveryEmailStore(
             )
             .timestamp("expiresAt", event.payload.expiresAt)
             .addValue("status", if (expired) "expired" else "pending")
-            .timestamp("receivedAt", receivedAt)
+            .timestamp("databaseNow", databaseNow)
 
     /** Creates the values shared by the claim and attempt inserts. */
     private fun claimParameters(
@@ -217,20 +339,21 @@ class PostgresRecoveryEmailStore(
         leaseId: UUID,
         leaseExpiresAt: Instant,
         attemptId: UUID,
+        attemptNumber: Short,
     ): MapSqlParameterSource =
         MapSqlParameterSource()
             .addValue("sourceEventId", sourceEventId)
             .addValue("leaseId", leaseId)
             .addValue("attemptId", attemptId)
-            .addValue("attemptNumber", 1)
+            .addValue("attemptNumber", attemptNumber)
+            .addValue("previousAttemptNumber", attemptNumber - 1)
             .timestamp("claimedAt", claimedAt)
             .timestamp("leaseExpiresAt", leaseExpiresAt)
 
     /** Creates values for the paired attempt/job terminal transition. */
     private fun completionParameters(
         claim: ClaimedRecoveryEmail,
-        terminal: TerminalState,
-        outcomeCode: String,
+        completion: ResolvedCompletion,
         completedAt: Instant,
     ): MapSqlParameterSource =
         MapSqlParameterSource()
@@ -238,10 +361,22 @@ class PostgresRecoveryEmailStore(
             .addValue("attemptId", claim.attemptId)
             .addValue("attemptNumber", claim.attemptNumber)
             .addValue("leaseId", claim.leaseId)
-            .addValue("attemptStatus", terminal.attemptStatus)
-            .addValue("jobStatus", terminal.jobStatus)
-            .addValue("outcomeCode", outcomeCode)
+            .addValue("attemptStatus", attemptStatus(completion.attempt))
+            .addValue("jobStatus", jobStatus(completion.job))
+            .addValue("outcomeCode", completion.outcomeCode)
+            .timestamp("nextAttemptAt", completion.nextAttemptAt ?: completedAt)
             .timestamp("completedAt", completedAt)
+
+    /** Reads PostgreSQL time within the current transaction. */
+    private fun databaseNow(): Instant =
+        requireNotNull(
+                jdbcTemplate.queryForObject(
+                    "SELECT CURRENT_TIMESTAMP",
+                    MapSqlParameterSource(),
+                    OffsetDateTime::class.java,
+                )
+            )
+            .toInstant()
 
     /** Computes the immutable event fingerprint used for semantic duplicate comparison. */
     private fun fingerprint(event: PasswordRecoveryRequestedEvent): ByteArray =
@@ -256,13 +391,23 @@ class PostgresRecoveryEmailStore(
             fingerprint = result.getBytes("envelope_fingerprint"),
         )
 
-    private fun terminalState(completion: RecoveryAttemptCompletion): TerminalState =
+    /** Maps application attempt outcomes to the fixed schema vocabulary. */
+    private fun attemptStatus(completion: RecoveryAttemptCompletion): String =
         when (completion) {
-            RecoveryAttemptCompletion.SENT -> TerminalState("sent", "sent")
-            RecoveryAttemptCompletion.PERMANENT_FAILURE ->
-                TerminalState("permanent_failure", "failed")
-            RecoveryAttemptCompletion.EXPIRED -> TerminalState("permanent_failure", "expired")
-            RecoveryAttemptCompletion.UNKNOWN -> TerminalState("unknown", "failed")
+            RecoveryAttemptCompletion.SENT -> "sent"
+            RecoveryAttemptCompletion.TRANSIENT_FAILURE -> "transient_failure"
+            RecoveryAttemptCompletion.PERMANENT_FAILURE,
+            RecoveryAttemptCompletion.EXPIRED -> "permanent_failure"
+            RecoveryAttemptCompletion.UNKNOWN -> "unknown"
+        }
+
+    /** Maps the application job transition to the fixed schema vocabulary. */
+    private fun jobStatus(disposition: RecoveryJobDisposition): String =
+        when (disposition) {
+            RecoveryJobDisposition.SENT -> "sent"
+            RecoveryJobDisposition.FAILED -> "failed"
+            RecoveryJobDisposition.EXPIRED -> "expired"
+            RecoveryJobDisposition.RETRY -> "pending"
         }
 
     private data class StoredRecoveryJob(
@@ -274,6 +419,16 @@ class PostgresRecoveryEmailStore(
         val expiresAt: Instant,
         val status: String,
         val attemptCount: Short,
+        val nextAttemptAt: Instant,
+        val leaseExpiresAt: Instant?,
+        val databaseNow: Instant,
+    )
+
+    private data class ResolvedCompletion(
+        val attempt: RecoveryAttemptCompletion,
+        val job: RecoveryJobDisposition,
+        val outcomeCode: String,
+        val nextAttemptAt: Instant? = null,
     )
 
     private data class StoredDuplicate(
@@ -294,8 +449,6 @@ class PostgresRecoveryEmailStore(
                 MessageDigest.isEqual(fingerprint, expectedFingerprint)
     }
 
-    private data class TerminalState(val attemptStatus: String, val jobStatus: String)
-
     private companion object {
         private val INSERT_JOB_SQL =
             """
@@ -306,7 +459,7 @@ class PostgresRecoveryEmailStore(
             ) VALUES (
                 :sourceEventId, :resetId, :userId, :fingerprint,
                 :protectedPayload, :encryptionKeyId, :expiresAt, :status,
-                0, :receivedAt, :receivedAt, :receivedAt
+                0, :databaseNow, :databaseNow, :databaseNow
             )
             ON CONFLICT DO NOTHING
             """
@@ -324,28 +477,39 @@ class PostgresRecoveryEmailStore(
         private val FIND_JOB_FOR_UPDATE_SQL =
             """
             SELECT source_event_id, reset_id, user_id, protected_payload, encryption_key_id,
-                   expires_at, status, attempt_count
+                   expires_at, status, attempt_count, next_attempt_at, lease_expires_at,
+                   CURRENT_TIMESTAMP AS database_now
             FROM recovery_email_jobs
             WHERE source_event_id = :sourceEventId
             FOR UPDATE
             """
                 .trimIndent()
 
-        private val EXPIRE_JOB_SQL =
+        private val FIND_NEXT_JOB_FOR_UPDATE_SQL =
             """
-            UPDATE recovery_email_jobs
-            SET status = 'expired', protected_payload = NULL, encryption_key_id = NULL,
-                updated_at = :updatedAt
-            WHERE source_event_id = :sourceEventId AND status = 'pending'
+            SELECT source_event_id, reset_id, user_id, protected_payload, encryption_key_id,
+                   expires_at, status, attempt_count, next_attempt_at, lease_expires_at,
+                   CURRENT_TIMESTAMP AS database_now
+            FROM recovery_email_jobs
+            WHERE (status = 'pending' AND next_attempt_at <= CURRENT_TIMESTAMP)
+               OR (status = 'sending' AND lease_expires_at <= CURRENT_TIMESTAMP)
+            ORDER BY
+                CASE WHEN status = 'sending' THEN 0 ELSE 1 END,
+                CASE WHEN status = 'sending' THEN lease_expires_at ELSE next_attempt_at END,
+                created_at
+            LIMIT 1
+            FOR UPDATE SKIP LOCKED
             """
                 .trimIndent()
 
         private val CLAIM_JOB_SQL =
             """
             UPDATE recovery_email_jobs
-            SET status = 'sending', attempt_count = 1, lease_id = :leaseId,
+            SET status = 'sending', attempt_count = :attemptNumber, lease_id = :leaseId,
                 lease_expires_at = :leaseExpiresAt, updated_at = :claimedAt
-            WHERE source_event_id = :sourceEventId AND status = 'pending' AND attempt_count = 0
+            WHERE source_event_id = :sourceEventId
+              AND status IN ('pending', 'sending')
+              AND attempt_count = :previousAttemptNumber
             """
                 .trimIndent()
 
@@ -357,17 +521,39 @@ class PostgresRecoveryEmailStore(
             """
                 .trimIndent()
 
-        private val OWNS_LEASE_SQL =
+        private val DELIVERY_EXPIRY_SQL =
             """
-            SELECT EXISTS(
-                SELECT 1
-                FROM recovery_email_jobs
-                WHERE source_event_id = :sourceEventId
-                  AND status = 'sending'
-                  AND lease_id = :leaseId
-                  AND attempt_count = :attemptNumber
-                FOR UPDATE
-            )
+            SELECT expires_at <= CURRENT_TIMESTAMP AS expired
+            FROM recovery_email_jobs
+            WHERE source_event_id = :sourceEventId
+              AND status = 'sending'
+              AND lease_id = :leaseId
+              AND attempt_count = :attemptNumber
+              AND lease_expires_at > CURRENT_TIMESTAMP
+            """
+                .trimIndent()
+
+        private val FIND_COMPLETION_TIME_SQL =
+            """
+            SELECT CURRENT_TIMESTAMP AS database_now
+            FROM recovery_email_jobs
+            WHERE source_event_id = :sourceEventId
+              AND status = 'sending'
+              AND lease_id = :leaseId
+              AND attempt_count = :attemptNumber
+              AND lease_expires_at > CURRENT_TIMESTAMP
+            FOR UPDATE
+            """
+                .trimIndent()
+
+        private val COMPLETE_ABANDONED_ATTEMPT_SQL =
+            """
+            UPDATE email_delivery_attempts
+            SET status = 'unknown', completed_at = :completedAt,
+                outcome_code = 'lease_expired'
+            WHERE job_id = :sourceEventId
+              AND attempt_number = :attemptNumber
+              AND status = 'started'
             """
                 .trimIndent()
 
@@ -381,6 +567,16 @@ class PostgresRecoveryEmailStore(
             """
                 .trimIndent()
 
+        private val RETRY_JOB_SQL =
+            """
+            UPDATE recovery_email_jobs
+            SET status = 'pending', next_attempt_at = :nextAttemptAt,
+                lease_id = NULL, lease_expires_at = NULL, updated_at = :completedAt
+            WHERE source_event_id = :sourceEventId AND status = 'sending'
+              AND lease_id = :leaseId AND attempt_count = :attemptNumber
+            """
+                .trimIndent()
+
         private val COMPLETE_JOB_SQL =
             """
             UPDATE recovery_email_jobs
@@ -388,6 +584,16 @@ class PostgresRecoveryEmailStore(
                 lease_id = NULL, lease_expires_at = NULL, updated_at = :completedAt
             WHERE source_event_id = :sourceEventId AND status = 'sending'
               AND lease_id = :leaseId AND attempt_count = :attemptNumber
+            """
+                .trimIndent()
+
+        private val TERMINALIZE_JOB_SQL =
+            """
+            UPDATE recovery_email_jobs
+            SET status = :jobStatus, protected_payload = NULL, encryption_key_id = NULL,
+                lease_id = NULL, lease_expires_at = NULL, updated_at = :completedAt
+            WHERE source_event_id = :sourceEventId
+              AND status IN ('pending', 'sending')
             """
                 .trimIndent()
     }

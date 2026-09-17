@@ -15,6 +15,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Profile
 import org.springframework.mail.javamail.JavaMailSender
+import org.springframework.scheduling.annotation.EnableScheduling
 import tools.jackson.databind.ObjectMapper
 
 /** Wires the enabled recovery-email application flow to its cryptographic and SMTP adapters. */
@@ -25,6 +26,7 @@ import tools.jackson.databind.ObjectMapper
     name = ["enabled"],
     havingValue = "true",
 )
+@EnableScheduling
 class RecoveryEmailConfiguration {
 
     /** Creates the single-key version-one AES-GCM envelope opener. */
@@ -56,7 +58,7 @@ class RecoveryEmailConfiguration {
         envelopeOpener: RecoveryEnvelopeOpener,
         sender: RecoveryEmailSender,
         properties: RecoveryEmailProperties,
-    ): RecoveryEmailHandler =
+    ): RecoveryEmailService =
         RecoveryEmailService(
             store = store,
             envelopeOpener = envelopeOpener,

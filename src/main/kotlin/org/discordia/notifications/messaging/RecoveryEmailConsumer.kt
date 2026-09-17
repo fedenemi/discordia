@@ -28,7 +28,8 @@ class RecoveryEmailConsumer(
 ) {
 
     /**
-     * Listener entry point; exceptions are dead-lettered because DIS-115 deliberately has no retry.
+     * Listener entry point; terminal work found now is dead-lettered, while later retry outcomes
+     * stay in PostgreSQL because this broker delivery has already been acknowledged.
      */
     @RabbitListener(
         id = RecoveryEmailTopology.LISTENER_ID,

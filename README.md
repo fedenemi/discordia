@@ -3,7 +3,7 @@
 Notifications contains the V1 PostgreSQL persistence model, strict versioned event
 contracts, the bounded Spring Boot platform foundation, channel-activity and
 membership event projections, monotonic per-channel read progress, and protected
-one-shot password-recovery email delivery.
+password-recovery email delivery with durable bounded retries.
 
 ## Requirements
 
@@ -47,7 +47,7 @@ load `.env` files automatically. Start from [.env.example](.env.example).
 | `RECOVERY_EMAIL_LINK_BASE_URL` | `http://localhost:5173/password-recovery` | Client entry URL placed before the protected link fragment |
 | `RECOVERY_ENVELOPE_KEY_ID` | empty | Expected version-one dedicated key identifier |
 | `RECOVERY_ENVELOPE_KEY` | empty | Runtime-only 32-byte unpadded-Base64URL AES key |
-| `RECOVERY_EMAIL_LEASE_SECONDS` | `30` | Ownership bound for the one-shot delivery attempt |
+| `RECOVERY_EMAIL_LEASE_SECONDS` | `30` | Ownership bound for each recovery delivery attempt |
 
 All timeout and pool values must be positive. `DATABASE_RUNTIME_ROLE` is required
 when the migration profile is active; the API receives only the runtime database
@@ -171,9 +171,21 @@ stable event-derived `Message-ID`, and records the attempt and terminal job stat
 The job is persisted before RabbitMQ acknowledgement. Intake, claim, and completion use
 separate short transactions; SMTP never runs while a database transaction is open. Expiry is
 checked at intake, claim, and immediately before SMTP. Terminal transitions erase protected
-payload/key data. Malformed, conflicting, unauthenticated, and uncertain SMTP deliveries are
-dead-lettered without retry in this slice. DIS-148 owns retry, abandoned-lease, and duplicate
-hardening; `sent` means SMTP acceptance rather than inbox delivery.
+payload/key data. Known-transient SMTP failures schedule four PostgreSQL-owned retries after
+1s, 2s, 4s, and 8s, never at or after request expiry and never beyond five total attempts. A
+bounded scheduled worker claims due work and expired leases with `FOR UPDATE SKIP LOCKED`.
+Malformed, conflicting, unauthenticated, permanent, and uncertain SMTP outcomes are terminal.
+Terminal outcomes found during the original RabbitMQ listener call are dead-lettered. Once a
+transient retry has been persisted and the broker message acknowledged, later terminal outcomes
+are retained in PostgreSQL attempt history because no live broker delivery remains to reject.
+
+Exact broker redelivery observes or resumes the same fingerprinted job. An expired lease marks
+its abandoned attempt `unknown` before a new attempt is created. That recovery can duplicate a
+message accepted before a worker crashed; the stable `Message-ID` helps downstream deduplication
+but does not provide exactly-once email. `sent` means SMTP acceptance rather than inbox delivery.
+PostgreSQL time is authoritative for intake and pre-send expiry, retry deadlines, due work,
+completion timestamps, and lease ownership across instances; workers supply retry durations, not
+wall-clock timestamps.
 
 The exact event plaintext, authenticated-data bytes, state transitions, auth/session ownership,
 alternatives, and code walkthrough are recorded in
@@ -250,9 +262,8 @@ shutdown.
 
 ## Deferred work
 
-The remaining RabbitMQ consumers and publishers, recovery retry/redelivery
-hardening (DIS-148), preferences, push delivery, and notification-center history
-are intentionally outside this milestone.
+The remaining RabbitMQ consumers and publishers, preferences, push delivery, and
+notification-center history are intentionally outside this milestone.
 
 ## Tests
 

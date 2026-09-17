@@ -1,16 +1,24 @@
 package org.discordia.notifications.persistence
 
 import java.sql.DriverManager
+import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import org.discordia.notifications.application.RecoveryAttemptCompletion
+import org.discordia.notifications.application.RecoveryCompletion
+import org.discordia.notifications.application.RecoveryEmailRetryPolicy
 import org.discordia.notifications.application.RecoveryJobAcceptance
 import org.discordia.notifications.application.RecoveryJobClaim
 import org.discordia.notifications.application.RecoveryJobConflictException
+import org.discordia.notifications.application.RecoveryJobDisposition
 import org.discordia.notifications.contract.Base64Url
 import org.discordia.notifications.contract.EventTypes
 import org.discordia.notifications.contract.PasswordRecoveryRequestedEvent
@@ -54,8 +62,8 @@ class PostgresRecoveryEmailStoreIntegrationTests {
 
     @Test
     fun persistsProtectedWorkAndAcceptsOnlyEquivalentDuplicates() {
-        assertEquals(RecoveryJobAcceptance.ACCEPTED, store.accept(EVENT, NOW))
-        assertEquals(RecoveryJobAcceptance.DUPLICATE, store.accept(EVENT, NOW.plusSeconds(1)))
+        assertEquals(RecoveryJobAcceptance.ACCEPTED, store.accept(EVENT))
+        assertEquals(RecoveryJobAcceptance.DUPLICATE, store.accept(EVENT))
 
         val row = jobRow()
         assertEquals("pending", row.status)
@@ -71,20 +79,20 @@ class PostgresRecoveryEmailStoreIntegrationTests {
                 EVENT.copy(
                     payload =
                         EVENT.payload.copy(expiresAt = EVENT.payload.expiresAt.minusSeconds(1))
-                ),
-                NOW,
+                )
             )
         }
         assertFailsWith<RecoveryJobConflictException> {
-            store.accept(EVENT.copy(id = UUID.randomUUID()), NOW)
+            store.accept(EVENT.copy(id = UUID.randomUUID()))
         }
     }
 
     @Test
     fun storesAlreadyExpiredWorkWithoutProtectedMaterialOrAttempt() {
-        val expired = EVENT.copy(payload = EVENT.payload.copy(expiresAt = NOW))
+        val expired =
+            EVENT.copy(payload = EVENT.payload.copy(expiresAt = Instant.now().minusSeconds(1)))
 
-        assertEquals(RecoveryJobAcceptance.EXPIRED, store.accept(expired, NOW))
+        assertEquals(RecoveryJobAcceptance.EXPIRED, store.accept(expired))
 
         assertEquals("expired", jobRow().status)
         assertNull(jobRow().protectedPayload)
@@ -93,16 +101,14 @@ class PostgresRecoveryEmailStoreIntegrationTests {
 
     @Test
     fun claimCreatesOneLeaseAndAttemptThenSentCompletionErasesProtectedWork() {
-        store.accept(EVENT, NOW)
+        store.accept(EVENT)
 
-        val claim =
-            store.claim(EVENT_ID, NOW.plusSeconds(1), LEASE_ID, NOW.plusSeconds(31))
-                as RecoveryJobClaim.Claimed
+        val claim = store.claim(EVENT_ID, LEASE_ID, LEASE_DURATION) as RecoveryJobClaim.Claimed
 
         assertEquals(EVENT_ID, claim.email.sourceEventId)
         assertEquals(
             RecoveryJobClaim.Unavailable,
-            store.claim(EVENT_ID, NOW.plusSeconds(2), UUID.randomUUID(), NOW.plusSeconds(32)),
+            store.claim(EVENT_ID, UUID.randomUUID(), LEASE_DURATION),
         )
         assertEquals("sending", jobRow().status)
         assertEquals(1, attemptCount())
@@ -110,9 +116,11 @@ class PostgresRecoveryEmailStoreIntegrationTests {
 
         store.complete(
             claim.email,
-            RecoveryAttemptCompletion.SENT,
-            "smtp_accepted",
-            NOW.plusSeconds(3),
+            RecoveryCompletion(
+                RecoveryAttemptCompletion.SENT,
+                RecoveryJobDisposition.SENT,
+                "smtp_accepted",
+            ),
         )
 
         val completed = jobRow()
@@ -124,15 +132,13 @@ class PostgresRecoveryEmailStoreIntegrationTests {
 
     @Test
     fun expiresPendingWorkAtClaimTimeWithoutAllocatingAnAttempt() {
-        store.accept(EVENT, NOW)
+        store.accept(EVENT)
+        jdbc.update(
+            "UPDATE recovery_email_jobs SET expires_at = CURRENT_TIMESTAMP WHERE source_event_id = ?",
+            EVENT_ID,
+        )
 
-        val claim =
-            store.claim(
-                EVENT_ID,
-                EVENT.payload.expiresAt,
-                LEASE_ID,
-                EVENT.payload.expiresAt.plusSeconds(30),
-            )
+        val claim = store.claim(EVENT_ID, LEASE_ID, LEASE_DURATION)
 
         assertEquals(RecoveryJobClaim.Expired, claim)
         assertEquals("expired", jobRow().status)
@@ -142,23 +148,219 @@ class PostgresRecoveryEmailStoreIntegrationTests {
 
     @Test
     fun wrongLeaseCannotPartiallyCompleteTheAttempt() {
-        store.accept(EVENT, NOW)
+        store.accept(EVENT)
         val claim =
-            (store.claim(EVENT_ID, NOW.plusSeconds(1), LEASE_ID, NOW.plusSeconds(31))
-                    as RecoveryJobClaim.Claimed)
-                .email
+            (store.claim(EVENT_ID, LEASE_ID, LEASE_DURATION) as RecoveryJobClaim.Claimed).email
 
         assertFailsWith<IllegalStateException> {
             store.complete(
                 claim.copy(leaseId = UUID.randomUUID()),
-                RecoveryAttemptCompletion.SENT,
-                "smtp_accepted",
-                NOW.plusSeconds(2),
+                RecoveryCompletion(
+                    RecoveryAttemptCompletion.SENT,
+                    RecoveryJobDisposition.SENT,
+                    "smtp_accepted",
+                ),
             )
         }
 
         assertEquals("sending", jobRow().status)
         assertEquals("started", attemptStatus())
+    }
+
+    @Test
+    fun transientCompletionRetainsPayloadAndMakesTheNextAttemptDue() {
+        store.accept(EVENT)
+        val first =
+            (store.claim(EVENT_ID, LEASE_ID, LEASE_DURATION) as RecoveryJobClaim.Claimed).email
+        store.complete(
+            first,
+            RecoveryCompletion(
+                RecoveryAttemptCompletion.TRANSIENT_FAILURE,
+                RecoveryJobDisposition.RETRY,
+                "smtp_transient_failure",
+                Duration.ofSeconds(30),
+            ),
+        )
+
+        assertEquals("pending", jobRow().status)
+        assertNotNull(jobRow().protectedPayload)
+        assertEquals("transient_failure", attemptStatus(1))
+        assertEquals(
+            RecoveryJobClaim.Unavailable,
+            store.claimNext(UUID.randomUUID(), LEASE_DURATION),
+        )
+        jdbc.update(
+            "UPDATE recovery_email_jobs SET next_attempt_at = CURRENT_TIMESTAMP - INTERVAL '1 second' " +
+                "WHERE source_event_id = ?",
+            EVENT_ID,
+        )
+        val second = store.claimNext(UUID.randomUUID(), LEASE_DURATION) as RecoveryJobClaim.Claimed
+        assertEquals(2, second.email.attemptNumber)
+        assertEquals("started", attemptStatus(2))
+    }
+
+    @Test
+    fun expiredLeaseBecomesUnknownBeforeTheNextAttemptIsClaimed() {
+        store.accept(EVENT)
+        val first =
+            (store.claim(EVENT_ID, LEASE_ID, LEASE_DURATION) as RecoveryJobClaim.Claimed).email
+        jdbc.update(
+            "UPDATE recovery_email_jobs SET lease_expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' " +
+                "WHERE source_event_id = ?",
+            EVENT_ID,
+        )
+
+        val second = store.claimNext(UUID.randomUUID(), LEASE_DURATION) as RecoveryJobClaim.Claimed
+
+        assertEquals(2, second.email.attemptNumber)
+        assertEquals("unknown", attemptStatus(1))
+        assertEquals("lease_expired", attemptOutcome(1))
+        assertEquals("started", attemptStatus(2))
+        assertFailsWith<IllegalStateException> {
+            store.complete(
+                first,
+                RecoveryCompletion(
+                    RecoveryAttemptCompletion.SENT,
+                    RecoveryJobDisposition.SENT,
+                    "smtp_accepted",
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun retryScheduleUsesDatabaseTimeAsItsOnlyTimestampAuthority() {
+        store.accept(EVENT)
+        val claim =
+            (store.claim(EVENT_ID, LEASE_ID, LEASE_DURATION) as RecoveryJobClaim.Claimed).email
+
+        val disposition =
+            store.complete(
+                claim,
+                RecoveryCompletion(
+                    RecoveryAttemptCompletion.TRANSIENT_FAILURE,
+                    RecoveryJobDisposition.RETRY,
+                    "smtp_transient_failure",
+                    Duration.ofSeconds(1),
+                ),
+            )
+
+        assertEquals(RecoveryJobDisposition.RETRY, disposition)
+        assertEquals(
+            1.0,
+            jdbc.queryForObject(
+                "SELECT EXTRACT(EPOCH FROM (next_attempt_at - updated_at)) " +
+                    "FROM recovery_email_jobs WHERE source_event_id = ?",
+                Double::class.java,
+                EVENT_ID,
+            ),
+        )
+    }
+
+    @Test
+    fun retryThatReachesDatabaseExpiryTerminalizesAndErasesProtectedWork() {
+        val expiringEvent =
+            EVENT.copy(payload = EVENT.payload.copy(expiresAt = Instant.now().plusSeconds(5)))
+        store.accept(expiringEvent)
+        val claim =
+            (store.claim(EVENT_ID, LEASE_ID, LEASE_DURATION) as RecoveryJobClaim.Claimed).email
+
+        val disposition =
+            store.complete(
+                claim,
+                RecoveryCompletion(
+                    RecoveryAttemptCompletion.TRANSIENT_FAILURE,
+                    RecoveryJobDisposition.RETRY,
+                    "smtp_transient_failure",
+                    Duration.ofSeconds(10),
+                ),
+            )
+
+        assertEquals(RecoveryJobDisposition.EXPIRED, disposition)
+        assertEquals("expired", jobRow().status)
+        assertNull(jobRow().protectedPayload)
+        assertEquals("smtp_retry_after_expiry", attemptOutcome())
+    }
+
+    @Test
+    fun fifthTransientAttemptTerminalizesAndErasesProtectedWork() {
+        store.accept(EVENT)
+        var claim =
+            (store.claim(EVENT_ID, LEASE_ID, LEASE_DURATION) as RecoveryJobClaim.Claimed).email
+
+        repeat(RecoveryEmailRetryPolicy.MAX_ATTEMPTS) { index ->
+            val finalAttempt = index + 1 == RecoveryEmailRetryPolicy.MAX_ATTEMPTS
+            store.complete(
+                claim,
+                RecoveryCompletion(
+                    RecoveryAttemptCompletion.TRANSIENT_FAILURE,
+                    if (finalAttempt) {
+                        RecoveryJobDisposition.FAILED
+                    } else {
+                        RecoveryJobDisposition.RETRY
+                    },
+                    if (finalAttempt) "smtp_attempts_exhausted" else "smtp_transient_failure",
+                    if (finalAttempt) null else Duration.ofSeconds(1),
+                ),
+            )
+            if (!finalAttempt) {
+                jdbc.update(
+                    "UPDATE recovery_email_jobs SET next_attempt_at = CURRENT_TIMESTAMP - INTERVAL '1 second' " +
+                        "WHERE source_event_id = ?",
+                    EVENT_ID,
+                )
+                claim =
+                    (store.claimNext(UUID.randomUUID(), LEASE_DURATION) as RecoveryJobClaim.Claimed)
+                        .email
+            }
+        }
+
+        assertEquals("failed", jobRow().status)
+        assertNull(jobRow().protectedPayload)
+        assertEquals(RecoveryEmailRetryPolicy.MAX_ATTEMPTS, attemptCount())
+        assertEquals(
+            List(RecoveryEmailRetryPolicy.MAX_ATTEMPTS) { "transient_failure" },
+            attemptStatuses(),
+        )
+    }
+
+    @Test
+    fun concurrentDueClaimsOwnDistinctJobs() {
+        val secondEvent =
+            EVENT.copy(
+                id = UUID.fromString("00000000-0000-0000-0000-000000000511"),
+                payload =
+                    EVENT.payload.copy(
+                        resetId = UUID.fromString("00000000-0000-0000-0000-000000000512")
+                    ),
+            )
+        store.accept(EVENT)
+        store.accept(secondEvent)
+        val ready = CountDownLatch(2)
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val claims =
+                List(2) {
+                    executor.submit<RecoveryJobClaim> {
+                        ready.countDown()
+                        check(start.await(5, TimeUnit.SECONDS))
+                        store.claimNext(UUID.randomUUID(), LEASE_DURATION)
+                    }
+                }
+            check(ready.await(5, TimeUnit.SECONDS))
+            start.countDown()
+
+            val claimedIds =
+                claims
+                    .map { it.get(5, TimeUnit.SECONDS) as RecoveryJobClaim.Claimed }
+                    .map { it.email.sourceEventId }
+                    .toSet()
+
+            assertEquals(setOf(EVENT.id, secondEvent.id), claimedIds)
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     private fun jobRow(): JobRow =
@@ -184,18 +386,31 @@ class PostgresRecoveryEmailStoreIntegrationTests {
     private fun attemptCount(): Int =
         jdbc.queryForObject("SELECT count(*) FROM email_delivery_attempts", Int::class.java) ?: -1
 
-    private fun attemptStatus(): String =
-        requireNotNull(
-            jdbc.queryForObject("SELECT status FROM email_delivery_attempts", String::class.java)
-        )
-
-    private fun attemptOutcome(): String =
+    private fun attemptStatus(attemptNumber: Int? = null): String =
         requireNotNull(
             jdbc.queryForObject(
-                "SELECT outcome_code FROM email_delivery_attempts",
+                "SELECT status FROM email_delivery_attempts" +
+                    if (attemptNumber == null) "" else " WHERE attempt_number = $attemptNumber",
                 String::class.java,
             )
         )
+
+    private fun attemptOutcome(attemptNumber: Int? = null): String =
+        requireNotNull(
+            jdbc.queryForObject(
+                "SELECT outcome_code FROM email_delivery_attempts" +
+                    if (attemptNumber == null) "" else " WHERE attempt_number = $attemptNumber",
+                String::class.java,
+            )
+        )
+
+    private fun attemptStatuses(): List<String> =
+        jdbc
+            .queryForList(
+                "SELECT status FROM email_delivery_attempts ORDER BY attempt_number",
+                String::class.java,
+            )
+            .map(::requireNotNull)
 
     private data class JobRow(
         val status: String,
@@ -205,11 +420,12 @@ class PostgresRecoveryEmailStoreIntegrationTests {
 
     companion object {
         private const val RUNTIME_ROLE = "notifications_recovery_test"
-        private val NOW = Instant.parse("2026-09-15T12:00:00Z")
+        private val NOW = Instant.now().truncatedTo(ChronoUnit.MICROS).minusSeconds(1)
         private val EVENT_ID = UUID.fromString("00000000-0000-0000-0000-000000000501")
         private val USER_ID = UUID.fromString("00000000-0000-0000-0000-000000000502")
         private val RESET_ID = UUID.fromString("00000000-0000-0000-0000-000000000503")
         private val LEASE_ID = UUID.fromString("00000000-0000-0000-0000-000000000504")
+        private val LEASE_DURATION = Duration.ofSeconds(30)
         private val EVENT =
             PasswordRecoveryRequestedEvent(
                 id = EVENT_ID,
