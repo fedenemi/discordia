@@ -63,15 +63,15 @@ credentials, refresh tokens, cookie origins, and session state.
 
 | Method and path | Why public |
 | --- | --- |
+| `POST /api/v1/users` | Creates an account and its initial session before the client can hold an access token |
 | `POST /api/v1/users/sessions` | Exchanges email/password for a session; limited to 10 attempts/minute/IP in addition to the general limit |
 | `POST /api/v1/users/sessions/refresh` | Uses exactly one refresh credential source to rotate the session credential |
 | `DELETE /api/v1/users/sessions/current` | Uses the refresh credential and stays idempotent even when it is missing or invalid |
 | `GET /livez`, `GET /readyz` | Gateway orchestration probes |
 
 All `OPTIONS` requests bypass session authentication so the CORS plugin can
-answer browser preflights. Public registration and recovery paths are not listed
-until their owning issues define exact contracts; an unlisted route is protected
-by default.
+answer browser preflights. Recovery paths are not listed until their owning
+issues define exact contracts; an unlisted route is protected by default.
 
 ## Routing boundary
 
