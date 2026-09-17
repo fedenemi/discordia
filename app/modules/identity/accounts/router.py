@@ -19,7 +19,6 @@ from app.modules.identity.accounts.registration import (
     InvalidRegistrationEmailError,
     RegistrationCommand,
     RegistrationService,
-    WeakPasswordError,
 )
 from app.modules.identity.accounts.schemas import (
     EmailInUseErrorResponse,
@@ -28,6 +27,7 @@ from app.modules.identity.accounts.schemas import (
     RegisterAccountRequest,
     WeakPasswordErrorResponse,
 )
+from app.modules.identity.passwords import WeakPasswordError
 from app.modules.identity.sessions.delivery import deliver_established_session
 from app.modules.identity.sessions.schemas import CreateSessionResponse
 

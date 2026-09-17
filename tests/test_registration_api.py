@@ -10,9 +10,9 @@ from app.modules.identity.accounts.registration import (
     EmailAlreadyRegisteredError,
     InvalidDisplayNameError,
     InvalidRegistrationEmailError,
-    WeakPasswordError,
 )
 from app.modules.identity.accounts.router import get_registration_service
+from app.modules.identity.passwords import WeakPasswordError
 from app.modules.identity.sessions.login import EstablishedSession
 
 

@@ -92,6 +92,7 @@ Application clients must use the gateway.
 | OpenAPI | `http://127.0.0.1:8000/docs` | `http://127.0.0.1:18000/docs` |
 | Registration | `http://127.0.0.1:8000/api/v1/users` | `http://127.0.0.1:18000/api/v1/users` |
 | Recovery request | `http://127.0.0.1:8000/api/v1/users/password-recovery-requests` | `http://127.0.0.1:18000/api/v1/users/password-recovery-requests` |
+| Password reset | `http://127.0.0.1:8000/api/v1/users/password-resets` | `http://127.0.0.1:18000/api/v1/users/password-resets` |
 | Login | `http://127.0.0.1:8000/api/v1/users/sessions` | `http://127.0.0.1:18000/api/v1/users/sessions` |
 | Refresh | `http://127.0.0.1:8000/api/v1/users/sessions/refresh` | `http://127.0.0.1:18000/api/v1/users/sessions/refresh` |
 | Logout | `http://127.0.0.1:8000/api/v1/users/sessions/current` | `http://127.0.0.1:18000/api/v1/users/sessions/current` |
@@ -110,6 +111,16 @@ until then the durable work remains pending in `identity_outbox`.
 Gateway does not yet expose this as an unauthenticated application route or apply its
 recovery-specific edge limit. The direct URLs above are therefore only for diagnostics
 and tests until that integration is completed.
+
+Password-reset consumption remains available independently of new-request issuance so an
+already-issued one-hour link is not invalidated by disabling delivery. The client submits
+the reset ID, 43-character bearer, new password, and confirmation to
+`POST /api/v1/users/password-resets`. A successful non-cacheable `204` consumes the link,
+changes the password, advances the account security version, and revokes every existing
+session without creating a replacement login. Expired, revoked, consumed, unknown, and
+mismatched links share one `400 invalid_recovery_link` result. See the
+[password-reset decision record](docs/adr/0006-password-reset-consumption.md) for the
+transaction, concurrency, error, and session-invalidation rationale.
 
 ## Tests
 

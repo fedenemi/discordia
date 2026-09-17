@@ -29,3 +29,28 @@ class RecoveryUnavailableErrorResponse(BaseModel):
 
     code: str = "recovery_unavailable"
     message: str = "Password recovery is temporarily unavailable."
+
+
+class PasswordResetRequest(BaseModel):
+    """Bound recovery-link and new-password input before security processing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reset_id: str = Field(max_length=128)
+    token: str = Field(max_length=128)
+    new_password: str = Field(min_length=1, max_length=128)
+    new_password_confirmation: str = Field(min_length=1, max_length=128)
+
+
+class InvalidRecoveryLinkErrorResponse(BaseModel):
+    """Hide whether a reset ID, bearer, expiry, or terminal state rejected use."""
+
+    code: str = "invalid_recovery_link"
+    message: str = "Password recovery link is invalid or expired."
+
+
+class PasswordConfirmationMismatchErrorResponse(BaseModel):
+    """Report only that the submitted password fields differ."""
+
+    code: str = "password_confirmation_mismatch"
+    message: str = "Password confirmation does not match."
