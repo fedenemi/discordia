@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 
 from email_validator import EmailNotValidError, validate_email
 
+from app.modules.identity.passwords import require_strong_password
 from app.modules.identity.sessions.login import (
     AccessTokenIssuer,
     EstablishedSession,
@@ -33,10 +34,6 @@ class EmailAlreadyRegisteredError(Exception):
 
 class InvalidRegistrationEmailError(Exception):
     """Reject malformed email syntax without exposing validator internals."""
-
-
-class WeakPasswordError(Exception):
-    """Reject a password that does not satisfy the explicit registration policy."""
 
 
 class InvalidDisplayNameError(Exception):
@@ -108,7 +105,7 @@ class RegistrationService:
 
         display_name = _normalize_display_name(command.display_name)
         email = _normalize_and_validate_email(command.email)
-        _require_strong_password(command.password)
+        require_strong_password(command.password)
         password_hash = await self._password_hasher.hash(command.password)
         user_id = uuid4()
 
@@ -188,12 +185,3 @@ def _normalize_and_validate_email(email: str) -> str:
     except EmailNotValidError:
         raise InvalidRegistrationEmailError from None
     return normalized
-
-
-def _require_strong_password(password: str) -> None:
-    """Enforce exactly the parent story's minimum password composition policy."""
-    has_uppercase = any(character.isupper() for character in password)
-    has_lowercase = any(character.islower() for character in password)
-    has_ascii_digit = any("0" <= character <= "9" for character in password)
-    if len(password) < 8 or not has_uppercase or not has_lowercase or not has_ascii_digit:
-        raise WeakPasswordError
