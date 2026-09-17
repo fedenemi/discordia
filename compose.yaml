@@ -549,8 +549,8 @@ services:
   web:
     image: discordia-web:local
     build:
-      context: ../discordia-web
-      dockerfile: Dockerfile
+      context: ../discordia-app
+      dockerfile: apps/web/Dockerfile
       args:
         VITE_API_BASE_URL: ${GATEWAY_PUBLIC_URL:-http://127.0.0.1:18006}
     ports:
