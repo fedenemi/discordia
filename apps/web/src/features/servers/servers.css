@@ -1,0 +1,320 @@
+.servers-shell {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 228px minmax(0, 1fr);
+  background: #101019;
+  color: #f5f5fa;
+  font-family: inherit;
+}
+.servers-shell * {
+  box-sizing: border-box;
+}
+.servers-shell button {
+  cursor: pointer;
+  min-height: 44px;
+  border: 1px solid #38394e;
+  border-radius: 10px;
+  padding: 10px 16px;
+  background: #242437;
+  color: #f5f5fa;
+  font: inherit;
+}
+.servers-shell button:hover {
+  background: #303047;
+}
+.servers-shell button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.servers-shell :focus-visible {
+  outline: 3px solid #a7aaff;
+  outline-offset: 4px;
+}
+.servers-sidebar {
+  padding: 28px 20px;
+  border-right: 1px solid #29293d;
+  background: #171722;
+  display: flex;
+  flex-direction: column;
+  gap: 48px;
+}
+.servers-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 21px;
+  font-weight: 800;
+}
+.servers-brand > span {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  background: #6263ec;
+  border-radius: 12px;
+}
+.servers-sidebar nav {
+  display: grid;
+  gap: 8px;
+}
+.servers-sidebar nav button {
+  width: 100%;
+  text-align: left;
+}
+.servers-sidebar nav .servers-nav-active {
+  background: #292749;
+  border-color: #5754a4;
+}
+.servers-account {
+  margin-top: auto;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.servers-account > span {
+  color: #b1b1c3;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.servers-account p {
+  margin: 0;
+  color: #ffb1b9;
+}
+.servers-content {
+  padding: clamp(24px, 5vw, 72px);
+  min-width: 0;
+}
+.servers-content:focus {
+  outline: none;
+}
+.servers-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 38px;
+}
+.servers-shell h1 {
+  font-size: clamp(28px, 4vw, 40px);
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+  margin: 8px 0 12px;
+  overflow-wrap: anywhere;
+}
+.servers-shell h2 {
+  overflow-wrap: anywhere;
+}
+.servers-shell p {
+  color: #b3b3c6;
+  line-height: 1.6;
+}
+.servers-shell .servers-eyebrow {
+  color: #a4a3ff;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.15em;
+}
+.servers-shell .servers-primary {
+  background: #6160db;
+  border-color: #8281f2;
+  font-weight: 700;
+}
+.servers-shell .servers-primary:hover {
+  background: #7372e7;
+}
+.servers-empty {
+  border: 1px dashed #414159;
+  border-radius: 20px;
+  background: #171723;
+  padding: 56px 24px;
+  text-align: center;
+}
+.servers-empty > p {
+  max-width: 410px;
+  margin: 0 auto 28px;
+}
+.servers-empty-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  background: #292746;
+  border-radius: 24px;
+  color: #b1aeff;
+  font-size: 38px;
+}
+.servers-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  gap: 24px;
+}
+.server-card {
+  border: 1px solid #313146;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #1a1a29;
+}
+.server-cover {
+  height: 140px;
+  background:
+    radial-gradient(ellipse at top right, #675da0, transparent),
+    linear-gradient(135deg, #282647, #323654);
+  display: grid;
+  place-items: center;
+}
+.server-cover > span {
+  font-size: 36px;
+  font-weight: 800;
+  color: #eeeaff;
+}
+.server-card-body {
+  padding: 20px;
+}
+.server-card h2 {
+  margin: 0;
+  font-size: 19px;
+}
+.server-card p {
+  font-size: 13px;
+}
+.server-card button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.server-form-card {
+  max-width: 640px;
+  margin: auto;
+}
+.server-form-card form {
+  margin-top: 30px;
+  padding: 28px;
+  border: 1px solid #333347;
+  border-radius: 18px;
+  background: #191925;
+}
+.server-form-card label {
+  display: block;
+  font-weight: 600;
+  margin: 26px 0 10px;
+}
+.server-form-card input {
+  width: 100%;
+  min-height: 50px;
+  border: 1px solid #505068;
+  border-radius: 10px;
+  background: #10101a;
+  color: #f5f5fa;
+  padding: 12px;
+  font: inherit;
+}
+.server-form-card input[aria-invalid='true'] {
+  border-color: #ff939f;
+}
+.server-icon-preview {
+  display: inline-grid;
+  place-items: center;
+  min-width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  background: #353156;
+  color: #e2dcff;
+  font-size: 23px;
+  font-weight: 700;
+}
+.servers-shell .servers-hint {
+  color: #b3b3c6;
+  font-size: 13px;
+}
+.server-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 28px;
+}
+.servers-shell .servers-field-error,
+.servers-shell .servers-error {
+  color: #ffb1b9;
+}
+.servers-error {
+  background: #38212c;
+  border: 1px solid #724255;
+  border-radius: 10px;
+  padding: 16px;
+}
+.servers-shell .servers-back {
+  background: transparent;
+  border: none;
+  padding-left: 0;
+  margin-bottom: 22px;
+  color: #c1bfff;
+}
+.server-channel-groups {
+  display: grid;
+  gap: 24px;
+  margin-bottom: 24px;
+}
+.server-channel-groups section {
+  background: #191925;
+  border: 1px solid #303044;
+  border-radius: 16px;
+  padding: 24px;
+}
+.server-channel-groups h2 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #b3b3c6;
+}
+.server-channel-groups ul {
+  list-style: none;
+  padding: 0;
+  margin-bottom: 0;
+}
+.server-channel-groups li {
+  display: flex;
+  gap: 16px;
+  padding: 14px;
+  background: #26253e;
+  border-radius: 8px;
+}
+@media (max-width: 700px) {
+  .servers-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .servers-sidebar {
+    padding: 18px 20px;
+    gap: 18px;
+    border-right: none;
+    border-bottom: 1px solid #29293d;
+  }
+  .servers-brand {
+    font-size: 18px;
+  }
+  .servers-account {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .servers-account > span {
+    grid-column: 1;
+  }
+  .servers-account > button {
+    grid-row: 1 / 3;
+    grid-column: 2;
+  }
+  .servers-account > p {
+    grid-column: 1 / -1;
+  }
+  .servers-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .servers-content {
+    padding: 24px 18px;
+  }
+  .server-form-card form {
+    padding: 20px;
+  }
+}

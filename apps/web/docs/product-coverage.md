@@ -4,18 +4,18 @@ Source: [coursework statement](../../../../../Enunciado.md). The statement defin
 
 ## Mandatory-story traceability
 
-| Capability     | Mandatory stories                                                          | Planned Web surface                       | Status  |
-| -------------- | -------------------------------------------------------------------------- | ----------------------------------------- | ------- |
-| Users          | Registration; email/password login; password recovery                      | Authentication forms                      | Pending |
-| Profile        | Edit profile; own profile view                                             | Profile and settings                      | Pending |
-| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations | Pending |
-| Channels       | Create; edit; delete; organize in categories                               | Server management                         | Pending |
-| Messaging      | Send channel message; history and reconnection                             | Chat and composer                         | Pending |
-| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                   | Pending |
-| Roles          | Create; edit permissions; assign; default role                             | Server management                         | Pending |
-| Moderation     | Ban; revoke ban                                                            | Member actions                            | Pending |
-| Notifications  | View unread; mark read                                                     | Alerts                                    | Pending |
-| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed       | Pending |
+| Capability     | Mandatory stories                                                          | Planned Web surface                                 | Status  |
+| -------------- | -------------------------------------------------------------------------- | --------------------------------------------------- | ------- |
+| Users          | Registration; email/password login; password recovery                      | Authentication forms                                | Pending |
+| Profile        | Edit profile; own profile view                                             | Own profile UI with simulated data; editing pending | Pending |
+| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations           | Pending |
+| Channels       | Create; edit; delete; organize in categories                               | Server management                                   | Pending |
+| Messaging      | Send channel message; history and reconnection                             | Chat and composer                                   | Pending |
+| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                             | Pending |
+| Roles          | Create; edit permissions; assign; default role                             | Server management                                   | Pending |
+| Moderation     | Ban; revoke ban                                                            | Member actions                                      | Pending |
+| Notifications  | View unread; mark read                                                     | Alerts                                              | Pending |
+| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                 | Pending |
 
 The eight mockup screens visually cover authentication, servers, channels, chat, voice, and profile. They do not alone cover validation, DMs, roles, moderation, notifications, or administration.
 
@@ -24,3 +24,45 @@ The eight mockup screens visually cover authentication, servers, channels, chat,
 Users: registration, login, recovery, federated login, PIN registration, 2FA. Profile: edit, own/public view, activity, custom status. Servers: create, invitation, join, configure, leave, delete, transfer ownership. Channels: create, edit, delete, categories, reorder. Messaging: channel message, DM, block, edit/delete, history, mentions, attachments, reactions, search. Voice: join/leave/mute/participants, private call, speaker indicator, local mute, screen share, video. Roles: create, permissions, assign, default, delete, reorder, channel overrides, members. Moderation: kick, ban, revoke, temporary mute, audit log, report, filter. Notifications: unread, mark read, mute, preferences, push, history. Administration: suspend/reactivate, server list/delete, user filters, suspend server, case file. Metrics: server/global activity, growth, CSV, incidents. Monetization: custom emoji, Premium, cancel, points, boost, benefits.
 
 A story is done only when its frontend and owning backend flow jointly satisfy the statement criteria, relevant loading/empty/error states exist, and browser evidence or automated tests cover the flow. Theme and locale are verified when internationalization is included. Gateway integration requires an approved contract.
+
+## Own-profile UI
+
+The authenticated `/profile` route is reachable from Home and returns there. It
+shows the session display name, an initials avatar, and clearly identified sample
+description and registration date. Missing images/descriptions/dates have visible
+fallbacks. Loading failures offer retry; leaving the screen, ending the session,
+or changing identity invalidates unfinished reads. Nothing is persisted.
+
+`packages/shared/src/profile` owns presentation types, the read-only fixture and
+the loading hook. These are not a public HTTP schema. Profile transport through
+Gateway remains pending DIS-106 integration. The name currently available after
+Web login is derived from the sign-in email; it is not yet the authoritative
+Users profile name. Native presentation remains DIS-108.
+
+The edit button is disabled and explained until DIS-110. Therefore the parent
+story's direct editing criterion is not complete. Avatar upload awaits DIS-105;
+activity status remains optional and deferred. DIS-107 stays open.
+
+This branch depends on DIS-100. When the server shell is integrated, connect its
+Profile navigation to the existing screen; keep the session lifecycle unchanged.
+
+### Verification of this local UI delivery
+
+- Web and shared lint, type checking and coverage suites pass: 16 Web tests and
+  51 shared tests, including profile states, stale reads, logout and expiry.
+- The Web production build passes. Chrome checks cover guarded entry, Home/Profile
+  navigation, logout, heading/keyboard focus and no horizontal overflow at 320,
+  375, 768 and 1440 px. Desktop and 320 px screenshots were visually reviewed
+  against the profile mockup. Browser authentication responses were intercepted
+  test fixtures, not a live Gateway integration test.
+- Full `npm run validate` was attempted but stops on existing formatting in
+  `packages/shared/src/auth/hooks.ts` and `hooks.test.ts`, unchanged here.
+  Workspace lint/type checking also cannot pass for Mobile: the DIS-100 base
+  contains its package scaffold but no Mobile source, tests or TypeScript config.
+  Expo scaffold exports do not establish native compatibility of the new shared
+  profile code. Recheck with the Mobile dependency present during integration;
+  no Android screen or device acceptance is claimed by this delivery.
+- Linear was rechecked on 2026-09-16: DIS-106 was In Progress. On 2026-09-17,
+  DIS-107 was moved from Todo to In Progress with user authorization to reflect
+  the local UI work, not completed integration. The delivery is recorded in local
+  DIS-107 commits only; no remote branch or pull request was changed.

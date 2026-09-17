@@ -1,6 +1,4 @@
 import { useEffect, useState } from 'react';
-
-import { AuthScreen } from './features/auth/AuthScreen';
 import {
   RecoveryScreen,
   ResetPasswordScreen,
@@ -10,110 +8,107 @@ import {
   type LoginHandler,
   type LogoutHandler,
   type RefreshSessionHandler,
+  type ProfileReader,
 } from '@discordia/shared';
+import { AuthScreen } from './features/auth/AuthScreen';
 import { RegisterScreen } from './features/auth/RegisterScreen';
-import { routeFromPathname } from './features/auth/routing';
-import type { AuthRoute } from './features/auth/routing';
+import { routeFromPathname, type AuthRoute } from './features/auth/routing';
+import { ProfileScreen } from './features/profile/ProfileScreen';
+import { ServersScreen } from './features/servers/ServersScreen';
 import './styles.css';
 
 type AppProps = Readonly<{
   login: LoginHandler;
   logout: LogoutHandler;
   refreshSession: RefreshSessionHandler;
+  profileReader?: ProfileReader;
 }>;
 
-const REFRESH_ADVANCE_MS = 60_000;
-
-export function App({ login, logout, refreshSession }: AppProps) {
-  const [route, setRoute] = useState<AuthRoute>(() =>
+function useNavigation() {
+  const [route, setRoute] = useState(() =>
     routeFromPathname(window.location.pathname),
   );
-  const { session, user, logOut: clearSession } = useAuthSession();
-  const [logoutBusy, setLogoutBusy] = useState(false);
-  const [logoutError, setLogoutError] = useState('');
-
   useEffect(() => {
-    function handlePopState() {
-      setRoute(routeFromPathname(window.location.pathname));
-    }
-
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    const update = () => setRoute(routeFromPathname(window.location.pathname));
+    window.addEventListener('popstate', update);
+    return () => window.removeEventListener('popstate', update);
   }, []);
+  function navigate(next: AuthRoute, replace = false) {
+    window.history[replace ? 'replaceState' : 'pushState'](null, '', next);
+    setRoute(next);
+  }
+  return { route, navigate };
+}
 
+function useSessionLifecycle(
+  logout: LogoutHandler,
+  refreshSession: RefreshSessionHandler,
+  navigate: (route: AuthRoute, replace?: boolean) => void,
+) {
+  const { user, session, logOut: clearSession } = useAuthSession();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   useEffect(() => {
     if (!session) return;
-    const expiresAt = Date.parse(session.accessTokenExpiresAt);
-    const delay = Number.isNaN(expiresAt)
+    const expiry = Date.parse(session.accessTokenExpiresAt);
+    const delay = Number.isNaN(expiry)
       ? 0
-      : Math.max(0, expiresAt - Date.now() - REFRESH_ADVANCE_MS);
+      : Math.max(0, expiry - Date.now() - 60_000);
     const timeout = window.setTimeout(() => {
       void refreshSession().catch(() => {
         clearSession();
-        window.history.replaceState(null, '', '/login');
-        setRoute('/login');
+        navigate('/login', true);
       });
     }, delay);
     return () => window.clearTimeout(timeout);
-  }, [clearSession, refreshSession, session]);
-
-  function navigate(nextRoute: AuthRoute, replace = false) {
-    const method = replace ? 'replaceState' : 'pushState';
-    window.history[method](null, '', nextRoute);
-    setRoute(nextRoute);
-  }
-
+  }, [session, clearSession, refreshSession, navigate]);
   async function logOut() {
-    if (logoutBusy) return;
-    setLogoutBusy(true);
-    setLogoutError('');
+    if (busy) return;
+    setBusy(true);
+    setError('');
     try {
       await logout();
       clearSession();
       navigate('/login', true);
     } catch {
-      setLogoutError('No pudimos cerrar la sesión. Intentá nuevamente.');
+      setError('No pudimos cerrar la sesión. Intentá nuevamente.');
     } finally {
-      setLogoutBusy(false);
+      setBusy(false);
     }
   }
+  return { user, busy, error, logOut };
+}
 
-  if (route === '/home' && user) {
+export function App({
+  login,
+  logout,
+  refreshSession,
+  profileReader,
+}: AppProps) {
+  const { route, navigate } = useNavigation();
+  const auth = useSessionLifecycle(logout, refreshSession, navigate);
+  if (route === '/profile' && auth.user) {
     return (
-      <main className="authenticated-shell">
-        <section aria-labelledby="welcome-title" className="welcome-card">
-          <span aria-hidden="true" className="welcome-card__check">
-            ✓
-          </span>
-          <p className="eyebrow">Sesión activa</p>
-          <h1 id="welcome-title">¡Hola, {user.displayName}!</h1>
-          <p>Entraste a Discordia con tu cuenta.</p>
-          <dl>
-            <div>
-              <dt>Usuario</dt>
-              <dd>{user.displayName}</dd>
-            </div>
-            <div>
-              <dt>Correo</dt>
-              <dd>{user.email}</dd>
-            </div>
-          </dl>
-          <p aria-live="polite" className="form-status" role="alert">
-            {logoutError}
-          </p>
-          <button
-            className="secondary-button"
-            disabled={logoutBusy}
-            onClick={() => void logOut()}
-            type="button"
-          >
-            {logoutBusy ? 'Cerrando…' : 'Cerrar sesión'}
-          </button>
-        </section>
-      </main>
+      <ProfileScreen
+        onBack={() => navigate('/home')}
+        onLogout={() => void auth.logOut()}
+        logoutBusy={auth.busy}
+        logoutError={auth.error}
+        reader={profileReader}
+      />
     );
   }
-
+  if (route === '/home' && auth.user) {
+    return (
+      <ServersScreen
+        user={auth.user}
+        profile={() => navigate('/profile')}
+        logout={() => void auth.logOut()}
+        logoutBusy={auth.busy}
+        logoutError={auth.error}
+      />
+    );
+  }
   const authRoute = route === '/home' ? '/login' : route;
   let screen = <AuthScreen login={login} navigate={navigate} />;
   if (authRoute === '/register') {
@@ -123,7 +118,6 @@ export function App({ login, logout, refreshSession }: AppProps) {
   if (authRoute === '/reset-password') {
     screen = <ResetPasswordScreen navigate={navigate} />;
   }
-
   return (
     <main className="auth-shell">
       <aside aria-label="Presentación de Discordia" className="auth-pitch">
