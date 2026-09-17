@@ -8,10 +8,12 @@ import {
   type LoginHandler,
   type LogoutHandler,
   type RefreshSessionHandler,
+  type ProfileReader,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { RegisterScreen } from './features/auth/RegisterScreen';
 import { routeFromPathname, type AuthRoute } from './features/auth/routing';
+import { ProfileScreen } from './features/profile/ProfileScreen';
 import { ServersScreen } from './features/servers/ServersScreen';
 import './styles.css';
 
@@ -19,6 +21,7 @@ type AppProps = Readonly<{
   login: LoginHandler;
   logout: LogoutHandler;
   refreshSession: RefreshSessionHandler;
+  profileReader?: ProfileReader;
 }>;
 
 function useNavigation() {
@@ -76,13 +79,30 @@ function useSessionLifecycle(
   return { user, busy, error, logOut };
 }
 
-export function App({ login, logout, refreshSession }: AppProps) {
+export function App({
+  login,
+  logout,
+  refreshSession,
+  profileReader,
+}: AppProps) {
   const { route, navigate } = useNavigation();
   const auth = useSessionLifecycle(logout, refreshSession, navigate);
+  if (route === '/profile' && auth.user) {
+    return (
+      <ProfileScreen
+        onBack={() => navigate('/home')}
+        onLogout={() => void auth.logOut()}
+        logoutBusy={auth.busy}
+        logoutError={auth.error}
+        reader={profileReader}
+      />
+    );
+  }
   if (route === '/home' && auth.user) {
     return (
       <ServersScreen
         user={auth.user}
+        profile={() => navigate('/profile')}
         logout={() => void auth.logOut()}
         logoutBusy={auth.busy}
         logoutError={auth.error}

@@ -10,3 +10,5 @@ export * from './config';
 export * from './servers/servers';
 export * from './servers/mockServersAdapter';
 export * from './servers/hooks';
+export * from './profile/profile';
+export * from './profile/useOwnProfile';

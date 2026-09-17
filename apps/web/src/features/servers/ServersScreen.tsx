@@ -9,6 +9,7 @@ import './servers.css';
 
 type Props = Readonly<{
   user: AuthenticatedUser;
+  profile: () => void;
   logout: () => void;
   logoutBusy: boolean;
   logoutError: string;
@@ -39,6 +40,7 @@ function useServerNavigation() {
 
 export function ServersScreen({
   user,
+  profile,
   logout,
   logoutBusy,
   logoutError,
@@ -57,6 +59,7 @@ export function ServersScreen({
         logoutBusy={logoutBusy}
         logoutError={logoutError}
         home={() => navigate('')}
+        profile={profile}
       />
       <main className="servers-content" ref={content} tabIndex={-1}>
         {page === 'create' ? (
@@ -90,6 +93,7 @@ function ServerSidebar({
   logoutBusy,
   logoutError,
   home,
+  profile,
 }: Omit<Props, 'adapter'> & { home: () => void }) {
   return (
     <aside className="servers-sidebar">
@@ -103,6 +107,9 @@ function ServerSidebar({
           aria-current="page"
         >
           ▦ Mis servidores
+        </button>
+        <button onClick={profile}>
+          <span aria-hidden="true">☺</span> Mi perfil
         </button>
       </nav>
       <div className="servers-account">

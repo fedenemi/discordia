@@ -26,6 +26,7 @@ function show(adapter: ServersAdapter = mockServersAdapter) {
   render(
     <ServersScreen
       user={user}
+      profile={vi.fn()}
       logout={vi.fn()}
       logoutBusy={false}
       logoutError=""

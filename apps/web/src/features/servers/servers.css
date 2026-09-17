@@ -53,8 +53,15 @@
   background: #6263ec;
   border-radius: 12px;
 }
+.servers-sidebar nav {
+  display: grid;
+  gap: 8px;
+}
 .servers-sidebar nav button {
   width: 100%;
+  text-align: left;
+}
+.servers-sidebar nav .servers-nav-active {
   background: #292749;
   border-color: #5754a4;
 }

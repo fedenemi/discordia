@@ -1,5 +1,10 @@
 export type AuthRoute =
-  '/login' | '/register' | '/recover' | '/reset-password' | '/home';
+  | '/login'
+  | '/register'
+  | '/recover'
+  | '/reset-password'
+  | '/home'
+  | '/profile';
 
 const AUTH_ROUTES: readonly AuthRoute[] = [
   '/login',
@@ -7,6 +12,7 @@ const AUTH_ROUTES: readonly AuthRoute[] = [
   '/recover',
   '/reset-password',
   '/home',
+  '/profile',
 ];
 
 export function routeFromPathname(pathname: string): AuthRoute {
