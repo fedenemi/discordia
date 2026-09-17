@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
-from app.modules.identity.authentication import AccessTokenIssuer, RefreshCredentialIssuer
+from app.modules.identity.sessions.login import AccessTokenIssuer, RefreshCredentialIssuer
 
 
 class InvalidSessionError(Exception):

@@ -6,14 +6,14 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.core.factory import create_app
-from app.modules.identity.authentication import EstablishedSession
-from app.modules.identity.registration import (
+from app.modules.identity.accounts.registration import (
     EmailAlreadyRegisteredError,
     InvalidDisplayNameError,
     InvalidRegistrationEmailError,
     WeakPasswordError,
 )
-from app.modules.identity.registration_router import get_registration_service
+from app.modules.identity.accounts.router import get_registration_service
+from app.modules.identity.sessions.login import EstablishedSession
 
 
 class RegistrationResultService:
@@ -122,3 +122,13 @@ def test_structurally_invalid_registration_uses_scrubbed_error(settings: Setting
         "message": "Request body is invalid.",
     }
     assert "x" * 129 not in response.text
+
+
+def test_registration_openapi_preserves_existing_invalid_email_component(
+    settings: Settings,
+) -> None:
+    schema_names = set(create_app(settings).openapi()["components"]["schemas"])
+
+    assert "InvalidEmailErrorResponse" in schema_names
+    assert "InvalidRecoveryEmailErrorResponse" in schema_names
+    assert not any(name.endswith("__InvalidEmailErrorResponse") for name in schema_names)

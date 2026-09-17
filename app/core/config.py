@@ -1,16 +1,26 @@
 """Define and validate the Users service's runtime configuration.
 
 The settings classes in this module read environment variables for PostgreSQL,
-connection pooling, and authentication. Validation happens during application
-startup so a missing secret, unsafe duration, or invalid resource limit stops the
-service before it accepts requests. Other modules receive these typed settings
-instead of reading environment variables themselves.
+connection pooling, authentication, and protected recovery work. Validation happens
+during application startup so a missing secret, unsafe duration, or invalid resource
+limit stops the service before it accepts requests. Other modules receive these typed
+settings instead of reading environment variables themselves.
 """
 
+import base64
+import binascii
+import re
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import AnyHttpUrl, BaseModel, Field, SecretStr, StringConstraints, field_validator
+from pydantic import (
+    AnyHttpUrl,
+    BaseModel,
+    Field,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -100,6 +110,36 @@ class AuthenticationSettings(BaseModel):
         )
 
 
+class RecoverySettings(BaseModel):
+    """Keep protected recovery work inert until matching key material is configured."""
+
+    enabled: bool = False
+    envelope_key_id: str = ""
+    envelope_key: SecretStr = SecretStr("")
+
+    @property
+    def envelope_material(self) -> tuple[str, bytes]:
+        """Validate enabled key material outside Pydantic's input-bearing error path."""
+        if not self.enabled:
+            raise ValueError("recovery envelope material is unavailable while recovery is disabled")
+        if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", self.envelope_key_id) is None:
+            raise ValueError("enabled recovery requires a safe envelope key ID")
+        key = _decode_recovery_envelope_key(self.envelope_key.get_secret_value())
+        return self.envelope_key_id, key
+
+
+def _decode_recovery_envelope_key(value: str) -> bytes:
+    """Decode one canonical unpadded Base64URL AES-256 key without reflecting it."""
+    try:
+        decoded = base64.b64decode(value + "=", altchars=b"-_", validate=True)
+    except (ValueError, binascii.Error):
+        raise ValueError("recovery envelope key must be canonical unpadded Base64URL") from None
+    canonical = base64.urlsafe_b64encode(decoded).rstrip(b"=").decode("ascii")
+    if len(decoded) != 32 or canonical != value:
+        raise ValueError("recovery envelope key must encode exactly 32 bytes")
+    return decoded
+
+
 class DatabaseMigrationSettings(BaseSettings):
     """Keep elevated Alembic credentials separate from the API's runtime identity."""
 
@@ -147,4 +187,5 @@ class Settings(BaseSettings):
 
     database: DatabaseSettings
     auth: AuthenticationSettings = Field(default_factory=AuthenticationSettings)
+    recovery: RecoverySettings = Field(default_factory=RecoverySettings)
     health: HealthSettings = Field(default_factory=HealthSettings)
