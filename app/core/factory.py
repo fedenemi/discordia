@@ -20,7 +20,6 @@ from app.modules.identity.accounts.registration import (
     InvalidDisplayNameError,
     InvalidRegistrationEmailError,
     RegistrationService,
-    WeakPasswordError,
 )
 from app.modules.identity.accounts.repository import SqlAlchemyRegistrationRepository
 from app.modules.identity.accounts.router import (
@@ -30,16 +29,28 @@ from app.modules.identity.accounts.router import (
     weak_password_handler,
 )
 from app.modules.identity.accounts.router import router as identity_registration_router
-from app.modules.identity.recovery.repository import SqlAlchemyRecoveryUnitOfWork
+from app.modules.identity.passwords import WeakPasswordError
+from app.modules.identity.recovery.repository import (
+    SqlAlchemyPasswordResetUnitOfWork,
+    SqlAlchemyRecoveryUnitOfWork,
+)
+from app.modules.identity.recovery.reset import (
+    InvalidRecoveryLinkError,
+    PasswordConfirmationMismatchError,
+    PasswordResetService,
+)
 from app.modules.identity.recovery.router import (
     RecoveryUnavailableError,
     invalid_recovery_email_handler,
+    invalid_recovery_link_handler,
+    password_confirmation_mismatch_handler,
     recovery_unavailable_handler,
 )
 from app.modules.identity.recovery.router import router as identity_recovery_router
 from app.modules.identity.recovery.security import (
     AesGcmRecoveryEnvelopeSealer,
     RandomRecoveryCredentialIssuer,
+    Sha256RecoveryTokenLookupKeyDeriver,
 )
 from app.modules.identity.recovery.service import InvalidRecoveryEmailError, RecoveryRequestService
 from app.modules.identity.security import (
@@ -127,6 +138,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             refresh_credential_issuer=refresh_credential_issuer,
             access_token_issuer=access_token_issuer,
         )
+        application.state.password_reset_service = PasswordResetService(
+            unit_of_work=SqlAlchemyPasswordResetUnitOfWork(session_factory),
+            token_lookup_key_deriver=Sha256RecoveryTokenLookupKeyDeriver(),
+            password_hasher=password_processor,
+        )
         application.state.recovery_service = None
         if recovery_material is not None:
             envelope_key_id, envelope_key = recovery_material
@@ -167,6 +183,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.add_exception_handler(WeakPasswordError, weak_password_handler)
     application.add_exception_handler(InvalidDisplayNameError, invalid_display_name_handler)
     application.add_exception_handler(InvalidRecoveryEmailError, invalid_recovery_email_handler)
+    application.add_exception_handler(InvalidRecoveryLinkError, invalid_recovery_link_handler)
+    application.add_exception_handler(
+        PasswordConfirmationMismatchError,
+        password_confirmation_mismatch_handler,
+    )
     application.add_exception_handler(RecoveryUnavailableError, recovery_unavailable_handler)
     application.add_exception_handler(InvalidSessionError, invalid_session_handler)
     application.add_exception_handler(

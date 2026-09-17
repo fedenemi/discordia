@@ -1,8 +1,8 @@
-"""Persist password-reset tokens and protected recovery work atomically.
+"""Implement recovery database operations behind short SQLAlchemy units of work.
 
-The unit of work owns one short SQLAlchemy transaction. It locks the account before
-checking the throttle window, revokes any outstanding predecessor, and stages the new
-token plus outbox rows without performing network I/O or retaining bearer plaintext.
+Issuance and consumption services decide their workflows. This adapter supplies their
+account-first locks, explicit reads and writes, atomic commit, and rollback without
+performing network I/O or retaining bearer plaintext.
 """
 
 from collections.abc import AsyncIterator
@@ -15,11 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import SessionFactory
 from app.modules.identity.models import IdentityOutbox, PasswordResetToken, User
+from app.modules.identity.models import Session as LoginSession
+from app.modules.identity.recovery.reset import LockedResetToken, PasswordResetTransaction
 from app.modules.identity.recovery.service import (
     RECOVERY_EVENT_TYPE,
     NewRecoveryRequest,
     RecoveryAccount,
 )
+from app.modules.identity.sessions.revocation import new_session_revocation_event
 
 
 class SqlAlchemyRecoveryTransaction:
@@ -122,3 +125,142 @@ class SqlAlchemyRecoveryUnitOfWork:
         """Commit all recovery rows together or roll back on any failure."""
         async with self._session_factory() as session, session.begin():
             yield SqlAlchemyRecoveryTransaction(session)
+
+
+class SqlAlchemyPasswordResetTransaction(PasswordResetTransaction):
+    """Implement password-reset persistence operations inside a caller-owned transaction."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def find_account_id(
+        self,
+        *,
+        reset_id: UUID,
+        token_lookup_key: bytes,
+    ) -> UUID | None:
+        """Resolve a candidate owner without locking a token before its account."""
+        return await self._session.scalar(
+            select(PasswordResetToken.user_id).where(
+                PasswordResetToken.id == reset_id,
+                PasswordResetToken.token_hash == token_lookup_key,
+            )
+        )
+
+    async def lock_account(self, user_id: UUID) -> bool:
+        """Lock the account row and report whether it still exists."""
+        locked_id = await self._session.scalar(
+            select(User.id).where(User.id == user_id).with_for_update()
+        )
+        return locked_id is not None
+
+    async def lock_token(
+        self,
+        *,
+        reset_id: UUID,
+        user_id: UUID,
+    ) -> LockedResetToken | None:
+        """Lock a reset row and return persistence state without interpreting it."""
+        row = (
+            await self._session.execute(
+                select(
+                    PasswordResetToken.token_hash,
+                    PasswordResetToken.expires_at,
+                    PasswordResetToken.consumed_at,
+                    PasswordResetToken.revoked_at,
+                )
+                .where(
+                    PasswordResetToken.id == reset_id,
+                    PasswordResetToken.user_id == user_id,
+                )
+                .with_for_update()
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        return LockedResetToken(
+            lookup_key=row.token_hash,
+            expires_at=row.expires_at,
+            consumed_at=row.consumed_at,
+            revoked_at=row.revoked_at,
+        )
+
+    async def mark_token_consumed(self, reset_id: UUID, consumed_at: datetime) -> None:
+        """Write the consumption timestamp on the already locked reset row."""
+        await self._session.execute(
+            update(PasswordResetToken)
+            .where(PasswordResetToken.id == reset_id)
+            .values(consumed_at=consumed_at)
+        )
+
+    async def update_password(
+        self,
+        user_id: UUID,
+        password_hash: str,
+        updated_at: datetime,
+    ) -> None:
+        """Write the new password hash and account timestamp."""
+        await self._session.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(password_hash=password_hash, updated_at=updated_at)
+        )
+
+    async def increment_security_version(self, user_id: UUID) -> None:
+        """Increment the persisted version without choosing when that is required."""
+        await self._session.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(security_version=User.security_version + 1)
+        )
+
+    async def revoke_unrevoked_sessions(
+        self,
+        *,
+        user_id: UUID,
+        revoked_at: datetime,
+        reason: str,
+    ) -> list[UUID]:
+        """Update unrevoked rows and return precisely which session IDs changed."""
+        return list(
+            (
+                await self._session.execute(
+                    update(LoginSession)
+                    .where(
+                        LoginSession.user_id == user_id,
+                        LoginSession.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=revoked_at, revocation_reason=reason)
+                    .returning(LoginSession.id)
+                )
+            ).scalars()
+        )
+
+    def add_session_revocation_event(
+        self,
+        *,
+        user_id: UUID,
+        session_id: UUID,
+        revoked_at: datetime,
+    ) -> None:
+        """Stage a durable event using the shared session-revocation shape."""
+        self._session.add(
+            new_session_revocation_event(
+                user_id=user_id,
+                session_id=session_id,
+                revoked_at=revoked_at,
+            )
+        )
+
+
+class SqlAlchemyPasswordResetUnitOfWork:
+    """Create password-reset transactions and commit only successful orchestration."""
+
+    def __init__(self, session_factory: SessionFactory) -> None:
+        self._session_factory = session_factory
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[SqlAlchemyPasswordResetTransaction]:
+        """Commit on normal exit and roll back application or persistence failures."""
+        async with self._session_factory() as session, session.begin():
+            yield SqlAlchemyPasswordResetTransaction(session)

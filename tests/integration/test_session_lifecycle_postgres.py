@@ -311,7 +311,7 @@ async def test_logout_rolls_back_revocation_when_outbox_insert_fails(
             )
         )
     monkeypatch.setattr(
-        "app.modules.identity.sessions.repository.uuid4",
+        "app.modules.identity.sessions.revocation.uuid4",
         lambda: duplicate_event_id,
     )
     session_lifecycle = _build_session_lifecycle(runtime_engine, rsa_private_key_path, now)

@@ -8,8 +8,8 @@ from app.modules.identity.accounts.registration import (
     InvalidRegistrationEmailError,
     RegistrationCommand,
     RegistrationService,
-    WeakPasswordError,
 )
+from app.modules.identity.passwords import WeakPasswordError
 from app.modules.identity.sessions.login import RefreshCredential
 
 

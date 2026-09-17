@@ -12,16 +12,17 @@ they share account-first locking and the same mutable session-state boundary.
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import SessionFactory
-from app.modules.identity.models import IdentityOutbox, User
 from app.modules.identity.models import Session as LoginSession
+from app.modules.identity.models import User
 from app.modules.identity.sessions.lifecycle import CurrentSessionIdentity, SessionValidationClaims
 from app.modules.identity.sessions.login import AuthenticationCandidate, NewSession
+from app.modules.identity.sessions.revocation import new_session_revocation_event
 
 
 class SqlAlchemyLoginTransaction:
@@ -228,15 +229,10 @@ class SqlAlchemySessionLifecycleRepository:
                 return False
 
             session.add(
-                IdentityOutbox(
-                    id=uuid4(),
+                new_session_revocation_event(
                     user_id=account_security_state.id,
-                    event_type="users.session_revoked.v1",
-                    payload={
-                        "user_id": str(account_security_state.id),
-                        "session_id": str(revoked_session_id),
-                        "revoked_at": revoked_at.isoformat(),
-                    },
+                    session_id=revoked_session_id,
+                    revoked_at=revoked_at,
                 )
             )
             return True

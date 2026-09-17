@@ -76,7 +76,7 @@ The issuance/key rationale is maintained in [ADR 0001](adr/0001-authentication-a
 validation, rotation, revocation, origin, and concurrency decisions are maintained in
 [ADR 0002](adr/0002-session-validation-refresh-and-revocation.md).
 
-## Password-recovery requests
+## Password recovery
 
 `POST /api/v1/users/password-recovery-requests` normalizes and validates the submitted
 email, then returns one generic non-cacheable `202` result for every valid known,
@@ -103,6 +103,23 @@ DIS-147 owns RabbitMQ publication and retry state. DIS-113 owns atomic token con
 password replacement, session revocation, and security-version advancement.
 The request-acceptance rationale, concurrency rules, and rejected alternatives are
 maintained in [ADR 0004](adr/0004-password-recovery-request-acceptance.md).
+
+`POST /api/v1/users/password-resets` consumes the reset ID plus canonical bearer and
+returns a non-cacheable `204` without creating a replacement session. The application
+validates confirmation and the same password policy as registration, then performs
+bounded Argon2id hashing before database work. The application service also decides the
+locked token's validity and explicitly orders token consumption, password replacement,
+security-version advancement, session revocation with reason `password_reset`, and the
+creation of standard revocation events. The repository exposes the account-first locks
+and individual reads/writes needed to execute that sequence in one atomic transaction;
+it does not hide the reset policy behind one persistence call.
+
+Old access tokens fail current-session validation through their stale security version;
+old refresh credentials fail through explicit session revocation. Invalid, expired,
+revoked, consumed, unknown, and mismatched links share one safe response. Consumption is
+wired independently of issuance configuration so disabling new email work does not cancel
+an already-issued one-hour link. The detailed contract, rejected alternatives, and code
+walkthrough are maintained in [ADR 0006](adr/0006-password-reset-consumption.md).
 
 ## Persistence and lifecycle
 
