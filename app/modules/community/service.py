@@ -3,11 +3,14 @@
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community import repository
 from app.modules.community.schemas import (
+    ChannelDetailResponse,
     ChannelResponse,
+    CreateChannelRequest,
     CreateServerRequest,
     CreateServerResponse,
     NavigationChannelResponse,
@@ -80,6 +83,71 @@ async def get_server_navigation(
             )
             for channel in channels
         ],
+    )
+
+
+async def create_channel(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+    request: CreateChannelRequest,
+) -> ChannelDetailResponse:
+    """Create a new text or voice channel for an authorized member.
+
+    Rejects requests from non-members with 404 (anti-discovery policy),
+    missing categories with 404, and duplicate names within the category
+    scope with 409.
+    """
+    server = await repository.find_server_for_member(session, user_id, server_id)
+    if server is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Server not found",
+        )
+
+    if request.category_id is not None:
+        category = await repository.find_category_by_id(session, server_id, request.category_id)
+        if category is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Category not found",
+            )
+
+    existing = await repository.find_channel_by_name(
+        session, server_id, request.category_id, request.name
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Channel name already exists in this scope",
+        )
+
+    try:
+        channel = await repository.create_channel(
+            session,
+            server_id=server_id,
+            category_id=request.category_id,
+            name=request.name,
+            kind=request.kind,
+            topic=request.topic,
+        )
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Channel name already exists in this scope",
+        ) from exc
+
+    return ChannelDetailResponse(
+        id=channel.id,
+        server_id=channel.server_id,
+        category_id=channel.category_id,
+        name=channel.name,
+        kind=channel.kind,
+        topic=channel.topic,
+        version=channel.version,
+        created_at=channel.created_at,
     )
 
 
