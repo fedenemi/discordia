@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community.models import (
+    Category,
     Channel,
     Membership,
     MembershipRole,
@@ -91,6 +92,68 @@ async def find_server_for_member(
     )
     result = await session.execute(statement)
     return result.scalar_one_or_none()
+
+
+async def find_category_by_id(
+    session: AsyncSession,
+    server_id: UUID,
+    category_id: UUID,
+) -> Category | None:
+    """Return a category belonging to a server, or None if not found."""
+    statement = select(Category).where(
+        Category.id == category_id,
+        Category.server_id == server_id,
+    )
+    result = await session.execute(statement)
+    return result.scalar_one_or_none()
+
+
+async def find_channel_by_name(
+    session: AsyncSession,
+    server_id: UUID,
+    category_id: UUID | None,
+    name: str,
+) -> Channel | None:
+    """Return a channel matching the server, category, and normalized name.
+
+    In PostgreSQL, channel names are scoped by (server_id, category_id),
+    treating NULL categories as equal to each other (nulls not distinct).
+    """
+    conditions = [
+        Channel.server_id == server_id,
+        Channel.name == name,
+    ]
+    if category_id is None:
+        conditions.append(Channel.category_id.is_(None))
+    else:
+        conditions.append(Channel.category_id == category_id)
+
+    statement = select(Channel).where(*conditions)
+    result = await session.execute(statement)
+    return result.scalar_one_or_none()
+
+
+async def create_channel(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    category_id: UUID | None,
+    name: str,
+    kind: str,
+    topic: str = "",
+) -> Channel:
+    """Create and persist a new channel within the caller's transaction."""
+    channel = Channel(
+        id=uuid4(),
+        server_id=server_id,
+        category_id=category_id,
+        name=name,
+        kind=kind,
+        topic=topic,
+    )
+    session.add(channel)
+    await session.flush()
+    return channel
 
 
 async def create_server_atomically(
