@@ -1,0 +1,202 @@
+import { useFocusEffect } from 'expo-router';
+import {
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import {
+  useCreateServer,
+  useServerList,
+  useServerDetail,
+  serverInitials,
+  type ServerDetail,
+} from '@discordia/shared';
+import { ReadFeedback, ServerButton } from './ServerControls';
+import { styles } from './styles';
+
+export function ServerList({
+  create,
+  open,
+}: {
+  create: () => void;
+  open: (id: string) => void;
+}) {
+  const state = useServerList();
+  useFocusEffect(state.retry);
+  return (
+    <FlatList
+      contentContainerStyle={styles.content}
+      data={state.data ?? []}
+      keyExtractor={item => item.id}
+      ListHeaderComponent={
+        <View style={{ gap: 16 }}>
+          <Text style={styles.eyebrow}>TU COMUNIDAD</Text>
+          <Text accessibilityRole="header" style={styles.title}>
+            Mis servidores
+          </Text>
+          <Text style={styles.text}>Un lugar para encontrarte con tu gente.</Text>
+          <ServerButton title="Crear servidor" primary onPress={create} />
+          <ReadFeedback {...state} />
+        </View>
+      }
+      ListEmptyComponent={
+        !state.loading && !state.error ? (
+          <View style={styles.empty}>
+            <Text accessibilityRole="header" style={styles.subtitle}>
+              Tu comunidad empieza acá
+            </Text>
+            <Text style={styles.text}>
+              Todavía no tenés servidores. Creá el primero y dale un lugar a tus
+              conversaciones.
+            </Text>
+          </View>
+        ) : null
+      }
+      renderItem={({ item }) => <ServerCard server={item} open={open} />}
+    />
+  );
+}
+
+export function CreateServer({
+  cancel,
+  created,
+}: {
+  cancel: () => void;
+  created: (server: ServerDetail) => void;
+}) {
+  const form = useCreateServer(created);
+  return (
+    <KeyboardAvoidingView
+      style={styles.body}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.content}>
+        <ServerButton
+          title="Volver a mis servidores"
+          onPress={cancel}
+          disabled={form.busy}
+        />
+        <Text style={styles.eyebrow}>UN NUEVO ESPACIO</Text>
+        <Text accessibilityRole="header" style={styles.title}>
+          Crear servidor
+        </Text>
+        <Text style={styles.text}>Empezá con un canal de texto y uno de voz.</Text>
+        <View style={styles.form}>
+          <View style={styles.preview} accessible={false}>
+            <Text style={styles.initials}>{serverInitials(form.name) || 'DS'}</Text>
+          </View>
+          <Text style={styles.hint}>
+            Ícono de ejemplo. Por ahora se usan las iniciales del nombre.
+          </Text>
+          <ServerNameField form={form} />
+          {Boolean(form.error) && (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {form.error}
+            </Text>
+          )}
+          <ServerButton
+            title={form.busy ? 'Creando…' : 'Crear servidor'}
+            primary
+            disabled={form.busy}
+            onPress={() => void form.submit()}
+          />
+          <ServerButton title="Cancelar" disabled={form.busy} onPress={cancel} />
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+export function ServerDetails({ id, back }: { id: string; back: () => void }) {
+  const state = useServerDetail(id);
+  return (
+    <ScrollView contentContainerStyle={styles.content}>
+      <ServerButton title="Volver a mis servidores" onPress={back} />
+      <ReadFeedback {...state} />
+      {state.data && (
+        <>
+          <Text style={styles.eyebrow}>TU SERVIDOR</Text>
+          <Text accessibilityRole="header" style={styles.title}>
+            {state.data.name}
+          </Text>
+          <Text style={styles.text}>Estos son los canales de tu comunidad.</Text>
+          {(['text', 'voice'] as const).map(kind => (
+            <View key={kind} style={styles.channelGroup}>
+              <Text accessibilityRole="header" style={styles.eyebrow}>
+                {kind === 'text' ? 'CANALES DE TEXTO' : 'CANALES DE VOZ'}
+              </Text>
+              {state.data?.channels
+                .filter(channel => channel.kind === kind)
+                .map(channel => (
+                  <Text key={channel.id} style={styles.channel}>
+                    {kind === 'text' ? '#' : '◖◗'} {channel.name}
+                  </Text>
+                ))}
+            </View>
+          ))}
+          <Text style={styles.hint}>
+            El chat y las llamadas estarán disponibles próximamente.
+          </Text>
+        </>
+      )}
+    </ScrollView>
+  );
+}
+
+function ServerCard({
+  server,
+  open,
+}: {
+  server: { id: string; name: string };
+  open: (id: string) => void;
+}) {
+  return (
+    <View style={styles.card}>
+      <View style={styles.cover} accessible={false}>
+        <Text style={styles.initials}>{serverInitials(server.name)}</Text>
+      </View>
+      <View style={styles.cardBody}>
+        <Text accessibilityRole="header" style={styles.subtitle}>
+          {server.name}
+        </Text>
+        <Text style={styles.hint}>Tu espacio de texto y voz</Text>
+        <ServerButton title={`Abrir ${server.name}`} onPress={() => open(server.id)} />
+      </View>
+    </View>
+  );
+}
+
+function ServerNameField({ form }: { form: ReturnType<typeof useCreateServer> }) {
+  return (
+    <>
+      <Text nativeID="server-name-label" style={styles.text}>
+        Nombre del servidor
+      </Text>
+      <TextInput
+        accessibilityLabel="Nombre del servidor"
+        accessibilityLabelledBy="server-name-label"
+        accessibilityHint="Hasta 100 caracteres"
+        autoFocus
+        value={form.name}
+        onChangeText={form.setName}
+        editable={!form.busy}
+        placeholder="Por ejemplo, La Taberna de Rol"
+        placeholderTextColor="#A6A6B8"
+        style={[styles.input, Boolean(form.nameError) && styles.invalid]}
+        returnKeyType="done"
+        onSubmitEditing={() => void form.submit()}
+      />
+      <Text style={styles.hint}>Hasta 100 caracteres.</Text>
+      {Boolean(form.nameError) && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {form.nameError}
+        </Text>
+      )}
+    </>
+  );
+}
