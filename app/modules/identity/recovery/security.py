@@ -7,8 +7,10 @@ the dedicated AES-256-GCM key shared with Notifications.
 """
 
 import base64
+import binascii
 import hashlib
 import json
+import re
 import secrets
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -21,6 +23,8 @@ from app.modules.identity.recovery.service import (
     RecoveryEnvelopeCommand,
 )
 
+_RECOVERY_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
+
 
 class RandomRecoveryCredentialIssuer:
     """Create canonical 256-bit recovery bearers and database-safe lookup hashes."""
@@ -32,6 +36,26 @@ class RandomRecoveryCredentialIssuer:
             client_value=_base64url(token_bytes),
             lookup_key=hashlib.sha256(token_bytes).digest(),
         )
+
+
+class Sha256RecoveryTokenLookupKeyDeriver:
+    """Build a lookup hash only from a canonical 256-bit recovery bearer."""
+
+    def derive(self, presented_token: str) -> bytes | None:
+        """Reject noncanonical Base64URL before hashing the raw token bytes."""
+        if _RECOVERY_TOKEN_PATTERN.fullmatch(presented_token) is None:
+            return None
+        try:
+            token_bytes = base64.b64decode(
+                presented_token + "=",
+                altchars=b"-_",
+                validate=True,
+            )
+        except (ValueError, binascii.Error):
+            return None
+        if len(token_bytes) != 32:
+            return None
+        return hashlib.sha256(token_bytes).digest()
 
 
 class AesGcmRecoveryEnvelopeSealer:
