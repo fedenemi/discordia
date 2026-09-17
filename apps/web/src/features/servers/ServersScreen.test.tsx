@@ -1,0 +1,129 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  clearActiveSession,
+  setAuthenticatedUser,
+  ServerError,
+  mockServersAdapter,
+  type ServersAdapter,
+} from '@discordia/shared';
+import { ServersScreen } from './ServersScreen';
+
+const user = { displayName: 'Demo', email: 'demo@example.test' };
+beforeEach(() => {
+  clearActiveSession();
+  setAuthenticatedUser(user);
+  window.history.replaceState(null, '', '/home');
+});
+afterEach(cleanup);
+function show(adapter: ServersAdapter = mockServersAdapter) {
+  render(
+    <ServersScreen
+      user={user}
+      logout={vi.fn()}
+      logoutBusy={false}
+      logoutError=""
+      adapter={adapter}
+    />,
+  );
+}
+function click(name: string) {
+  fireEvent.click(screen.getByRole('button', { name }));
+}
+
+describe('Server UI journey', () => {
+  it('creates from an empty list, opens default channels and navigates back', async () => {
+    show();
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    await screen.findByText('Tu comunidad empieza acá');
+    click('Crear mi primer servidor');
+    click('Crear servidor');
+    expect(
+      screen.getByText('Ingresá un nombre para el servidor.'),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
+      target: { value: 'La Taberna' },
+    });
+    click('Crear servidor');
+    expect(screen.getByRole('button', { name: 'Creando…' })).toBeDisabled();
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    expect(
+      screen.getByRole('heading', { name: 'Canales de texto' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Canales de voz' }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('general')).toHaveLength(2);
+    click('← Mis servidores');
+    click(
+      await screen
+        .findByRole('button', { name: 'Abrir La Taberna' })
+        .then((button) => button.getAttribute('aria-label')!),
+    );
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    window.history.replaceState(null, '', '/home');
+    fireEvent.popState(window);
+    await screen.findByRole('heading', { name: 'Mis servidores' });
+  });
+  it('allows canceling creation without adding a server', async () => {
+    show();
+    click('＋ Crear servidor');
+    click('Cancelar');
+    await screen.findByText('Tu comunidad empieza acá');
+    click('＋ Crear servidor');
+    click('← Mis servidores');
+    await screen.findByRole('heading', { name: 'Mis servidores' });
+  });
+  it('retains the name after a failed create and allows a successful retry', async () => {
+    const adapter = {
+      ...mockServersAdapter,
+      create: vi
+        .fn()
+        .mockRejectedValueOnce(new ServerError('No se pudo crear.'))
+        .mockImplementation(mockServersAdapter.create),
+    };
+    show(adapter);
+    click('＋ Crear servidor');
+    fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
+      target: { value: 'Comunidad' },
+    });
+    click('Crear servidor');
+    await screen.findByText('No se pudo crear.');
+    expect(screen.getByLabelText('Nombre del servidor')).toHaveValue(
+      'Comunidad',
+    );
+    click('Crear servidor');
+    await screen.findByRole('heading', { name: 'Comunidad' });
+  });
+  it('handles list and missing-server failures with retry and back navigation', async () => {
+    const adapter = {
+      ...mockServersAdapter,
+      list: vi
+        .fn()
+        .mockRejectedValueOnce(new Error('private'))
+        .mockImplementation(mockServersAdapter.list),
+    };
+    show(adapter);
+    click(
+      await screen
+        .findByRole('button', { name: 'Reintentar' })
+        .then((button) => button.textContent!),
+    );
+    await screen.findByText('Tu comunidad empieza acá');
+    window.history.pushState(null, '', '/home#server/missing');
+    fireEvent.popState(window);
+    await screen.findByText('Este servidor no está disponible.');
+    click('← Mis servidores');
+    await waitFor(() =>
+      expect(
+        screen.getByRole('heading', { name: 'Mis servidores' }),
+      ).toBeInTheDocument(),
+    );
+  });
+});
