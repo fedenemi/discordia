@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 
 import { AuthScreen } from './features/auth/AuthScreen';
+import { ProfileScreen } from './features/profile/ProfileScreen';
 import {
   useAuthSession,
   type LoginHandler,
   type LogoutHandler,
   type RefreshSessionHandler,
+  type ProfileReader,
 } from '@discordia/shared';
 import { routeFromPathname } from './features/auth/routing';
 import type { AuthRoute } from './features/auth/routing';
@@ -15,11 +17,17 @@ type AppProps = Readonly<{
   login: LoginHandler;
   logout: LogoutHandler;
   refreshSession: RefreshSessionHandler;
+  profileReader?: ProfileReader;
 }>;
 
 const REFRESH_ADVANCE_MS = 60_000;
 
-export function App({ login, logout, refreshSession }: AppProps) {
+export function App({
+  login,
+  logout,
+  refreshSession,
+  profileReader,
+}: AppProps) {
   const [route, setRoute] = useState<AuthRoute>(() =>
     routeFromPathname(window.location.pathname),
   );
@@ -73,6 +81,18 @@ export function App({ login, logout, refreshSession }: AppProps) {
     }
   }
 
+  if (route === '/profile' && user) {
+    return (
+      <ProfileScreen
+        onBack={() => navigate('/home')}
+        onLogout={() => void logOut()}
+        logoutBusy={logoutBusy}
+        logoutError={logoutError}
+        reader={profileReader}
+      />
+    );
+  }
+
   if (route === '/home' && user) {
     return (
       <main className="authenticated-shell">
@@ -93,6 +113,13 @@ export function App({ login, logout, refreshSession }: AppProps) {
               <dd>{user.email}</dd>
             </div>
           </dl>
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={() => navigate('/profile')}
+          >
+            Ver mi perfil
+          </button>
           <p aria-live="polite" className="form-status" role="alert">
             {logoutError}
           </p>
