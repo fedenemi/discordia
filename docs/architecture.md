@@ -48,3 +48,16 @@ The application owns one lazy lifespan client and closes it on shutdown. Each
 readiness probe creates and closes a separate client with shorter timeout caps;
 this isolates probe deadlines at the cost of extra connections. Future critical
 pub/sub dependencies belong in readiness once implemented.
+
+## Transactional outbox publication
+
+When a channel message is created, `MessageService` atomically writes a `communications.message_created.v1`
+record with status `pending` into MongoDB's `message_outbox` collection alongside the message document and stream counter.
+
+An asynchronous background worker (`OutboxProcessor`) runs continuously during the application lifespan:
+- Atomically leases pending records (`find_one_and_update` on `available_at <= now()`) with an assigned `lease_id` to prevent duplicate concurrent processing across horizontal service instances.
+- Formats each document into an `EventEnvelope` matching the `discordia-notifications` contract, encoding `sequence` as a decimal string to preserve precision across architectures and formatting timestamps as ISO-8601 with UTC `Z`.
+- Publishes the payload to the durable topic exchange `discordia.events` with routing key `communications.message_created.v1`.
+- On successful publication, marks the record as `published`, unsets `lease_id`, timestamps `published_at`, and computes `purge_after` for eventual TTL collection cleanup.
+- On transient failure, schedules exponential retry backoff and increments `attempt_count`. If `max_attempts` is exhausted, transitions the record to `failed` and records `last_error_code`.
+

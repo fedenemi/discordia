@@ -1,0 +1,139 @@
+"""Integration tests for transactional outbox publication against MongoDB and RabbitMQ."""
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import aio_pika
+import pytest
+from dotenv import dotenv_values
+from pymongo.asynchronous.database import AsyncDatabase
+
+from app.core.config import RabbitMQSettings
+from app.integrations.rabbitmq import RabbitMQEventPublisher
+from app.modules.messages import MessageService, SendMessageCommand
+from app.modules.messages.outbox import OutboxProcessor
+
+pytest_plugins = ["tests.integration.test_mongodb"]
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
+        os.getenv("RUN_MONGODB_INTEGRATION_TESTS") != "1",
+        reason="set RUN_MONGODB_INTEGRATION_TESTS=1 to use the isolated test database",
+    ),
+]
+
+
+def _test_rabbitmq_settings() -> RabbitMQSettings:
+    env_path = Path(os.getenv("TEST_DATABASE_ENV_FILE", "../discordia-infra/.env.test"))
+    values = dotenv_values(env_path)
+    return RabbitMQSettings(
+        host=values.get("RABBITMQ_HOST", "127.0.0.1") or "127.0.0.1",
+        port=int(values.get("RABBITMQ_PORT", "5673") or 5673),
+        user=values.get("RABBITMQ_USER", "discordia_notifications_test")
+        or "discordia_notifications_test",
+        password=values.get("RABBITMQ_PASSWORD", "replace-with-a-rabbitmq-test-password")
+        or "replace-with-a-rabbitmq-test-password",
+        virtual_host=values.get("RABBITMQ_VIRTUAL_HOST", "/") or "/",
+        connection_timeout_seconds=float(
+            values.get("RABBITMQ_CONNECTION_TIMEOUT_SECONDS", "2.0") or 2.0
+        ),
+        events_exchange="discordia.events",
+    )
+
+
+async def test_outbox_publishes_persisted_message_to_rabbitmq(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    client, database = runtime_database
+    service = MessageService(database=database, client=client)
+    rabbit_settings = _test_rabbitmq_settings()
+
+    # Connect subscriber to RabbitMQ test queue bound to the events topic exchange
+    connection = await aio_pika.connect_robust(
+        host=rabbit_settings.host,
+        port=rabbit_settings.port,
+        login=rabbit_settings.user,
+        password=rabbit_settings.password.get_secret_value(),
+        virtualhost=rabbit_settings.virtual_host,
+        timeout=rabbit_settings.connection_timeout_seconds,
+    )
+
+    channel = await connection.channel()
+    exchange = await channel.declare_exchange(
+        rabbit_settings.events_exchange,
+        type=aio_pika.ExchangeType.TOPIC,
+        durable=True,
+    )
+    queue = await channel.declare_queue(exclusive=True)
+    await queue.bind(exchange, routing_key="communications.message_created.v1")
+
+    publisher = RabbitMQEventPublisher(rabbit_settings)
+    processor = OutboxProcessor(
+        database=database,
+        publisher=publisher,
+        events_exchange=rabbit_settings.events_exchange,
+    )
+
+    server_id = uuid4()
+    channel_id = uuid4()
+    author_id = uuid4()
+    client_message_id = uuid4()
+
+    try:
+        command = SendMessageCommand(
+            server_id=server_id,
+            channel_id=channel_id,
+            author_id=author_id,
+            client_message_id=client_message_id,
+            content="Integration outbox event publication test",
+        )
+        message_result = await service.persist_channel_message(command)
+
+        # 1. Assert document is initially pending in MongoDB outbox
+        initial_outbox = await database.message_outbox.find_one(
+            {"payload.message_id": message_result.id}
+        )
+        assert initial_outbox is not None
+        assert initial_outbox["status"] == "pending"
+
+        # 2. Process outbox event
+        processed = await processor.process_one()
+        assert processed is True
+
+        # 3. Assert document status updated to published in MongoDB
+        updated_outbox = await database.message_outbox.find_one({"_id": initial_outbox["_id"]})
+        assert updated_outbox is not None
+        assert updated_outbox["status"] == "published"
+        assert updated_outbox["published_at"] is not None
+        assert updated_outbox["purge_after"] is not None
+        assert updated_outbox["lease_id"] is None
+        assert updated_outbox["last_error_code"] is None
+
+        # 4. Consume from RabbitMQ and assert envelope and payload
+        message = await queue.get(timeout=5.0)
+        assert message is not None
+        await message.ack()
+
+        event = json.loads(message.body.decode("utf-8"))
+        assert event["id"] == str(initial_outbox["_id"])
+        assert event["type"] == "communications.message_created.v1"
+        assert "occurred_at" in event
+
+        payload = event["payload"]
+        assert payload["server_id"] == str(server_id)
+        assert payload["channel_id"] == str(channel_id)
+        assert payload["message_id"] == str(message_result.id)
+        assert payload["author_id"] == str(author_id)
+        assert payload["sequence"] == "1"
+        assert "created_at" in payload
+    finally:
+        await database.message_outbox.delete_many({"channel_id": channel_id})
+        await database.messages.delete_many({"channel_id": channel_id})
+        await database.channel_streams.delete_one({"_id": channel_id})
+        await queue.delete()
+        await publisher.close()
+        await connection.close()

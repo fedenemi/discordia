@@ -1,0 +1,228 @@
+"""Transactional outbox processor for publishing persisted channel activity."""
+
+import asyncio
+import logging
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import uuid4
+
+from pymongo import ReturnDocument
+from pymongo.asynchronous.database import AsyncDatabase
+
+from app.integrations.rabbitmq import EventPublisher
+from app.modules.messages.documents import (
+    MessageOutboxDocument,
+    published_purge_after,
+    require_standard_uuid,
+)
+from app.modules.messages.schemas import (
+    ChannelHistoryDeletedNotificationPayload,
+    EventEnvelope,
+    MessageCreatedNotificationPayload,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def serialize_outbox_event(doc: MessageOutboxDocument) -> bytes:
+    """Serialize a persisted outbox document into an approved notification EventEnvelope.
+
+    Encodes sequences as decimal strings and formats timestamps to ISO-8601 with UTC Z.
+    """
+    event_id = require_standard_uuid(doc["_id"], field="_id")
+    event_type = doc["event_type"]
+    occurred_at = doc["created_at"]
+    payload = doc["payload"]
+
+    if event_type == "communications.message_created.v1":
+        notif_payload = MessageCreatedNotificationPayload(
+            server_id=require_standard_uuid(payload["server_id"], field="server_id"),
+            channel_id=require_standard_uuid(payload["channel_id"], field="channel_id"),
+            message_id=require_standard_uuid(payload["message_id"], field="message_id"),
+            author_id=require_standard_uuid(payload["author_id"], field="author_id"),
+            sequence=str(payload["sequence"]),
+            created_at=payload["created_at"],
+        )
+        envelope = EventEnvelope(
+            id=event_id,
+            type=event_type,
+            occurred_at=occurred_at,
+            payload=notif_payload,
+        )
+        return envelope.model_dump_json().encode("utf-8")
+
+    if event_type == "communications.channel_history_deleted.v1":
+        del_payload = ChannelHistoryDeletedNotificationPayload(
+            server_id=require_standard_uuid(payload["server_id"], field="server_id"),
+            channel_id=require_standard_uuid(payload["channel_id"], field="channel_id"),
+            deletion_event_id=require_standard_uuid(
+                payload["deletion_event_id"], field="deletion_event_id"
+            ),
+            purged_at=payload["purged_at"],
+        )
+        envelope = EventEnvelope(
+            id=event_id,
+            type=event_type,
+            occurred_at=occurred_at,
+            payload=del_payload,
+        )
+        return envelope.model_dump_json().encode("utf-8")
+
+    raise ValueError(f"Unsupported outbox event type: {event_type}")
+
+
+class OutboxProcessor:
+    """Poll, lease, and publish pending outbox events with bounded retry backoff."""
+
+    def __init__(
+        self,
+        database: AsyncDatabase[dict[str, Any]],
+        publisher: EventPublisher,
+        *,
+        events_exchange: str = "discordia.events",
+        poll_interval_seconds: float = 1.0,
+        lease_duration_seconds: float = 30.0,
+        batch_size: int = 50,
+        max_attempts: int = 5,
+    ) -> None:
+        self._database = database
+        self._publisher = publisher
+        self._events_exchange = events_exchange
+        self._poll_interval_seconds = poll_interval_seconds
+        self._lease_duration_seconds = lease_duration_seconds
+        self._batch_size = batch_size
+        self._max_attempts = max_attempts
+        self._running = False
+        self._task: asyncio.Task[None] | None = None
+
+    async def process_one(self) -> bool:
+        """Attempt to atomically lease and publish one pending outbox event.
+
+        Returns True if an event was claimed and handled, or False if no pending events are due.
+        """
+        now = datetime.now(UTC)
+        lease_id = uuid4()
+        lease_until = now + timedelta(seconds=self._lease_duration_seconds)
+
+        doc = await self._database.message_outbox.find_one_and_update(
+            {
+                "status": "pending",
+                "available_at": {"$lte": now},
+            },
+            {
+                "$set": {
+                    "lease_id": lease_id,
+                    "available_at": lease_until,
+                },
+                "$inc": {"attempt_count": 1},
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+
+        if doc is None:
+            return False
+
+        outbox_id = doc["_id"]
+        attempt_count = int(doc.get("attempt_count", 1))
+
+        try:
+            body = serialize_outbox_event(doc)
+            routing_key = doc["event_type"]
+            await self._publisher.publish(self._events_exchange, routing_key, body)
+
+            published_now = datetime.now(UTC)
+            await self._database.message_outbox.update_one(
+                {"_id": outbox_id, "lease_id": lease_id},
+                {
+                    "$set": {
+                        "status": "published",
+                        "published_at": published_now,
+                        "failed_at": None,
+                        "lease_id": None,
+                        "last_error_code": None,
+                        "purge_after": published_purge_after(published_now),
+                    }
+                },
+            )
+            return True
+        except Exception as exc:
+            error_code = exc.__class__.__name__[:64]
+            logger.warning(
+                "Failed to publish outbox event %s (attempt %d/%d): %s",
+                outbox_id,
+                attempt_count,
+                self._max_attempts,
+                exc,
+            )
+
+            if attempt_count >= self._max_attempts:
+                failed_now = datetime.now(UTC)
+                await self._database.message_outbox.update_one(
+                    {"_id": outbox_id, "lease_id": lease_id},
+                    {
+                        "$set": {
+                            "status": "failed",
+                            "failed_at": failed_now,
+                            "lease_id": None,
+                            "last_error_code": error_code,
+                            "purge_after": None,
+                        }
+                    },
+                )
+            else:
+                backoff_seconds = min(60.0, float(2 ** (attempt_count - 1)))
+                retry_available_at = datetime.now(UTC) + timedelta(seconds=backoff_seconds)
+                await self._database.message_outbox.update_one(
+                    {"_id": outbox_id, "lease_id": lease_id},
+                    {
+                        "$set": {
+                            "available_at": retry_available_at,
+                            "lease_id": None,
+                            "last_error_code": error_code,
+                        }
+                    },
+                )
+            return True
+
+    async def process_batch(self, limit: int | None = None) -> int:
+        """Process up to limit pending events.
+
+        Returns the number of claimed and processed events.
+        """
+        count = 0
+        max_items = limit or self._batch_size
+        for _ in range(max_items):
+            processed = await self.process_one()
+            if not processed:
+                break
+            count += 1
+        return count
+
+    async def run_loop(self) -> None:
+        """Continuously poll and process pending outbox events."""
+        while self._running:
+            try:
+                processed_count = await self.process_batch()
+                if processed_count == 0:
+                    await asyncio.sleep(self._poll_interval_seconds)
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                logger.error("Unexpected error in outbox processor loop: %s", exc)
+                await asyncio.sleep(self._poll_interval_seconds)
+
+    def start(self) -> asyncio.Task[None]:
+        """Start the outbox background processing task."""
+        self._running = True
+        self._task = asyncio.create_task(self.run_loop())
+        return self._task
+
+    async def stop(self) -> None:
+        """Stop and cancel the outbox background processing task."""
+        self._running = False
+        if self._task is not None:
+            self._task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._task
+            self._task = None
