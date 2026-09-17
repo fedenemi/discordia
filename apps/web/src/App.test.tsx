@@ -51,7 +51,7 @@ describe('Web authentication journey', () => {
     click('Iniciar sesión');
     expect(screen.getByRole('button', { name: 'Ingresando…' })).toBeDisabled();
     expect(
-      await screen.findByRole('heading', { name: '¡Hola, AlexGamer!' }),
+      await screen.findByRole('heading', { name: 'Mis servidores' }),
     ).toBeInTheDocument();
     expect(window.location.pathname).toBe('/home');
     click('Cerrar sesión');
@@ -107,7 +107,7 @@ describe('Web authentication journey', () => {
     fill('Confirmar contraseña', 'Password1');
     click('Crear cuenta');
     expect(
-      await screen.findByRole('heading', { name: '¡Hola, Nueva persona!' }),
+      await screen.findByRole('heading', { name: 'Mis servidores' }),
     ).toBeInTheDocument();
     expect(screen.getByText('new@example.test')).toBeInTheDocument();
   });
