@@ -2,13 +2,19 @@ package org.discordia.notifications.integration
 
 import com.icegreen.greenmail.util.GreenMail
 import com.icegreen.greenmail.util.ServerSetup
+import jakarta.mail.internet.InternetAddress
+import java.net.ConnectException
 import java.net.URI
 import java.time.Instant
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import org.discordia.notifications.application.RecoveryEmailTransportException
+import org.discordia.notifications.application.RecoveryEmailTransportFailureKind
+import org.eclipse.angus.mail.smtp.SMTPAddressFailedException
 import org.junit.jupiter.api.Test
+import org.springframework.mail.MailAuthenticationException
+import org.springframework.mail.MailSendException
 import org.springframework.mail.javamail.JavaMailSenderImpl
 
 class SmtpRecoveryEmailSenderTests {
@@ -56,6 +62,83 @@ class SmtpRecoveryEmailSenderTests {
             }
 
         assertEquals("SMTP did not confirm acceptance", thrown.message)
+        assertEquals(RecoveryEmailTransportFailureKind.TRANSIENT, thrown.kind)
+    }
+
+    @Test
+    fun classifiesStructuredSmtpResponseCodesWithoutParsingProviderText() {
+        val transient =
+            MailSendException(
+                mapOf(
+                    Any() to
+                        SMTPAddressFailedException(
+                            InternetAddress(RECIPIENT),
+                            "RCPT TO",
+                            451,
+                            "temporary",
+                        )
+                )
+            )
+        val permanent =
+            MailSendException(
+                mapOf(
+                    Any() to
+                        SMTPAddressFailedException(
+                            InternetAddress(RECIPIENT),
+                            "RCPT TO",
+                            550,
+                            "rejected",
+                        )
+                )
+            )
+
+        assertEquals(RecoveryEmailTransportFailureKind.TRANSIENT, classifyMailFailure(transient))
+        assertEquals(RecoveryEmailTransportFailureKind.PERMANENT, classifyMailFailure(permanent))
+    }
+
+    @Test
+    fun treatsAuthenticationAsPermanentAndUnstructuredSendFailureAsUnknown() {
+        assertEquals(
+            RecoveryEmailTransportFailureKind.PERMANENT,
+            classifyMailFailure(MailAuthenticationException("authentication failed")),
+        )
+        assertEquals(
+            RecoveryEmailTransportFailureKind.UNKNOWN,
+            classifyMailFailure(MailSendException("unconfirmed")),
+        )
+    }
+
+    @Test
+    fun permanentAndUnknownEvidencePreventMixedFailuresFromBeingRetried() {
+        val permanentWithConnection =
+            MailSendException(
+                mapOf(
+                    Any() to ConnectException("unavailable"),
+                    Any() to
+                        SMTPAddressFailedException(
+                            InternetAddress(RECIPIENT),
+                            "RCPT TO",
+                            550,
+                            "rejected",
+                        ),
+                )
+            )
+        val transientWithUnknown =
+            MailSendException(
+                mapOf(
+                    Any() to ConnectException("unavailable"),
+                    Any() to IllegalStateException("unconfirmed"),
+                )
+            )
+
+        assertEquals(
+            RecoveryEmailTransportFailureKind.PERMANENT,
+            classifyMailFailure(permanentWithConnection),
+        )
+        assertEquals(
+            RecoveryEmailTransportFailureKind.UNKNOWN,
+            classifyMailFailure(transientWithUnknown),
+        )
     }
 
     companion object {
