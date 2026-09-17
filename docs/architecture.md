@@ -10,9 +10,22 @@ Users contracts and never query its database directly.
 
 ## Application boundaries
 
-The identity module contains persistence plus registration, login, current-session
-validation, refresh rotation, and current-session logout vertical slices. Recovery,
-profile handlers, outbox publishers, and cleanup workers remain pending.
+`app/modules/identity` is the bounded-context root, not a flat feature bucket. Its
+capability packages are:
+
+- `accounts`: registration policy, transport, schemas, and atomic account/profile/
+  initial-session persistence;
+- `sessions`: login, validation, refresh, logout, session transport, credential
+  delivery, and account/session locking persistence; and
+- `recovery`: request acceptance, protected-delivery preparation, transport, schemas,
+  and reset/outbox persistence. Future reset consumption belongs here.
+
+`identity/models.py` remains the shared relational map imported by Alembic and the
+capability repositories. `identity/security.py` contains concrete password, refresh,
+and access-token adapters reused when registration and login establish sessions. New
+business behavior belongs in a capability package rather than another prefixed file at
+the identity root. Profile handlers, outbox publishers, and cleanup workers remain
+pending.
 
 - `app/main.py` is the process entrypoint and exposes the application created by
   the factory.
@@ -22,8 +35,8 @@ profile handlers, outbox publishers, and cleanup workers remain pending.
   model metadata, and database lifecycle.
 - `app/integrations` contains adapters for external systems when a concrete use
   case requires them.
-- `app/modules/<capability>` owns a vertical business capability. Routers handle
-  transport, services coordinate use cases, repositories implement persistence,
+- `app/modules/<context>/<capability>` owns a vertical business capability. Routers
+  handle transport, services coordinate use cases, repositories implement persistence,
   schemas define transport data, and models define owned database state.
 
 Business rules belong in their owning module, not in the application factory,
@@ -38,10 +51,11 @@ Registration returns the same access token and exclusive cookie/body refresh del
 as login, but only after the transaction commits. The registration rationale is
 maintained in [ADR 0003](adr/0003-account-registration.md).
 
-Registration policy, HTTP translation, and atomic persistence live in
-`registration.py`, `registration_router.py`, and `registration_repository.py`. Login
-and later session-lifecycle SQL remain together in `repository.py`; the session router
-owns the shared credential-delivery policy used by both registration and login.
+Registration policy, HTTP translation, schemas, and atomic persistence live together
+under `identity/accounts`. Login and later session-lifecycle policy, transport, schemas,
+and SQL live under `identity/sessions`; `delivery.py` owns the cookie/body credential
+delivery policy reused by registration and login. The reasons for this capability
+layout are maintained in [ADR 0005](adr/0005-capability-packages-inside-identity.md).
 
 `POST /api/v1/users/sessions` authenticates normalized email/password credentials,
 creates a seven-day database session, and returns a 15-minute RS256 access token.
@@ -61,6 +75,34 @@ allowed browser origin.
 The issuance/key rationale is maintained in [ADR 0001](adr/0001-authentication-and-session-identity.md);
 validation, rotation, revocation, origin, and concurrency decisions are maintained in
 [ADR 0002](adr/0002-session-validation-refresh-and-revocation.md).
+
+## Password-recovery requests
+
+`POST /api/v1/users/password-recovery-requests` normalizes and validates the submitted
+email, then returns one generic non-cacheable `202` result for every valid known,
+unknown, suspended, or throttled account. Recovery is disabled by default so current
+deployments do not require a shared secret before Infra wires the complete flow.
+Gateway exposure as an unauthenticated route and its recovery-specific edge limit are
+still pending, so application clients cannot use this direct Users contract yet.
+
+For an eligible active account, `identity/recovery/service.py` locks the account,
+enforces one accepted issuance per minute, and prepares a 256-bit bearer with an exact
+one-hour expiry. `identity/recovery/repository.py` revokes the prior outstanding token,
+cancels and erases any still-unpublished predecessor email work, and inserts the new
+token hash plus outbox row in the same transaction. The account lock serializes
+competing requests and account security changes; rollback leaves the predecessor usable
+and publishable.
+
+`identity/recovery/security.py` stores no usable bearer. It seals the normalized
+recipient and unpadded-Base64URL token using the dedicated AES-256-GCM key and the version-one
+associated-data contract maintained in Notifications
+[`ADR 0001`](../../discordia-notifications/docs/adr/0001-recovery-email-delivery.md).
+The stable outbox ID becomes the event ID; JSONB contains only reset ID, expiry,
+envelope version, and nonce, while existing typed columns retain ciphertext and key ID.
+DIS-147 owns RabbitMQ publication and retry state. DIS-113 owns atomic token consumption,
+password replacement, session revocation, and security-version advancement.
+The request-acceptance rationale, concurrency rules, and rejected alternatives are
+maintained in [ADR 0004](adr/0004-password-recovery-request-acceptance.md).
 
 ## Persistence and lifecycle
 

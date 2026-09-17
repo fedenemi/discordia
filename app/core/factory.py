@@ -15,41 +15,53 @@ from app.core.config import Settings
 from app.core.errors import InvalidRequestError, invalid_request_handler
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
-from app.modules.identity.authentication import InvalidCredentialsError, LoginService
-from app.modules.identity.registration import (
+from app.modules.identity.accounts.registration import (
     EmailAlreadyRegisteredError,
     InvalidDisplayNameError,
     InvalidRegistrationEmailError,
     RegistrationService,
     WeakPasswordError,
 )
-from app.modules.identity.registration_repository import SqlAlchemyRegistrationRepository
-from app.modules.identity.registration_router import (
+from app.modules.identity.accounts.repository import SqlAlchemyRegistrationRepository
+from app.modules.identity.accounts.router import (
     email_already_registered_handler,
     invalid_display_name_handler,
     invalid_registration_email_handler,
     weak_password_handler,
 )
-from app.modules.identity.registration_router import router as identity_registration_router
-from app.modules.identity.repository import (
-    SqlAlchemyLoginUnitOfWork,
-    SqlAlchemySessionLifecycleRepository,
+from app.modules.identity.accounts.router import router as identity_registration_router
+from app.modules.identity.recovery.repository import SqlAlchemyRecoveryUnitOfWork
+from app.modules.identity.recovery.router import (
+    RecoveryUnavailableError,
+    invalid_recovery_email_handler,
+    recovery_unavailable_handler,
 )
-from app.modules.identity.router import (
-    DisallowedRefreshCookieOriginError,
-    disallowed_refresh_cookie_origin_handler,
-    invalid_credentials_handler,
-    invalid_session_handler,
+from app.modules.identity.recovery.router import router as identity_recovery_router
+from app.modules.identity.recovery.security import (
+    AesGcmRecoveryEnvelopeSealer,
+    RandomRecoveryCredentialIssuer,
 )
-from app.modules.identity.router import internal_router as identity_internal_router
-from app.modules.identity.router import router as identity_router
+from app.modules.identity.recovery.service import InvalidRecoveryEmailError, RecoveryRequestService
 from app.modules.identity.security import (
     Argon2PasswordProcessor,
     RandomRefreshCredentialIssuer,
     RsaAccessTokenIssuer,
     Sha256RefreshTokenLookupKeyDeriver,
 )
-from app.modules.identity.sessions import InvalidSessionError, SessionLifecycleService
+from app.modules.identity.sessions.lifecycle import InvalidSessionError, SessionLifecycleService
+from app.modules.identity.sessions.login import InvalidCredentialsError, LoginService
+from app.modules.identity.sessions.repository import (
+    SqlAlchemyLoginUnitOfWork,
+    SqlAlchemySessionLifecycleRepository,
+)
+from app.modules.identity.sessions.router import (
+    DisallowedRefreshCookieOriginError,
+    disallowed_refresh_cookie_origin_handler,
+    invalid_credentials_handler,
+    invalid_session_handler,
+)
+from app.modules.identity.sessions.router import internal_router as identity_internal_router
+from app.modules.identity.sessions.router import router as identity_router
 from app.modules.profile.repository import ProfileRepository
 from app.modules.profile.router import router as profile_router
 from app.modules.profile.service import ProfileService
@@ -79,6 +91,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Fail closed on key loading, wire shared adapters, and dispose the engine."""
         resolved_settings = settings or Settings()
         access_token_issuer = _create_access_token_issuer(resolved_settings)
+        recovery_material = (
+            resolved_settings.recovery.envelope_material
+            if resolved_settings.recovery.enabled
+            else None
+        )
         engine = create_database_engine(resolved_settings)
 
         application.state.settings = resolved_settings
@@ -110,6 +127,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             refresh_credential_issuer=refresh_credential_issuer,
             access_token_issuer=access_token_issuer,
         )
+        application.state.recovery_service = None
+        if recovery_material is not None:
+            envelope_key_id, envelope_key = recovery_material
+            application.state.recovery_service = RecoveryRequestService(
+                unit_of_work=SqlAlchemyRecoveryUnitOfWork(session_factory),
+                credential_issuer=RandomRecoveryCredentialIssuer(),
+                envelope_sealer=AesGcmRecoveryEnvelopeSealer(
+                    key_id=envelope_key_id,
+                    key=envelope_key,
+                ),
+            )
 
         try:
             yield
@@ -123,6 +151,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(health_router)
     application.include_router(identity_registration_router)
+    application.include_router(identity_recovery_router)
     application.include_router(identity_router)
     application.include_router(profile_router)
     application.include_router(identity_internal_router)
@@ -137,6 +166,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.add_exception_handler(WeakPasswordError, weak_password_handler)
     application.add_exception_handler(InvalidDisplayNameError, invalid_display_name_handler)
+    application.add_exception_handler(InvalidRecoveryEmailError, invalid_recovery_email_handler)
+    application.add_exception_handler(RecoveryUnavailableError, recovery_unavailable_handler)
     application.add_exception_handler(InvalidSessionError, invalid_session_handler)
     application.add_exception_handler(
         DisallowedRefreshCookieOriginError,

@@ -1,12 +1,12 @@
 """Implement identity and session database operations with SQLAlchemy.
 
 The application workflow asks for candidates and transactions through protocols
-defined in ``authentication.py``. This module supplies those operations and owns the
+defined in ``login.py``. This module supplies those operations and owns the
 actual SQLAlchemy sessions. Candidate lookup uses a short-lived session that closes
 before expensive password hashing begins; successful authentication then uses a new
 transaction to lock the user, recheck mutable security state, and insert the login
-session atomically. Session validation, refresh, and logout use the same module so
-the complete identity persistence boundary is easy to find in this small service.
+session atomically. Session validation, refresh, and logout use the same module because
+they share account-first locking and the same mutable session-state boundary.
 """
 
 from collections.abc import AsyncIterator
@@ -18,10 +18,10 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import SessionFactory
-from app.modules.identity.authentication import AuthenticationCandidate, NewSession
 from app.modules.identity.models import IdentityOutbox, User
 from app.modules.identity.models import Session as LoginSession
-from app.modules.identity.sessions import CurrentSessionIdentity, SessionValidationClaims
+from app.modules.identity.sessions.lifecycle import CurrentSessionIdentity, SessionValidationClaims
+from app.modules.identity.sessions.login import AuthenticationCandidate, NewSession
 
 
 class SqlAlchemyLoginTransaction:

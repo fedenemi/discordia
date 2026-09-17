@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 
 from email_validator import EmailNotValidError, validate_email
 
-from app.modules.identity.authentication import (
+from app.modules.identity.sessions.login import (
     AccessTokenIssuer,
     EstablishedSession,
     NewSession,

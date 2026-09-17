@@ -5,11 +5,11 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.core.factory import create_app
-from app.modules.identity.authentication import (
+from app.modules.identity.sessions.login import (
     EstablishedSession,
     InvalidCredentialsError,
 )
-from app.modules.identity.router import get_login_service
+from app.modules.identity.sessions.router import get_login_service
 
 
 class SuccessfulLoginService:

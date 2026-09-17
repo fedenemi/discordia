@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.modules.identity.authentication import (
+from app.modules.identity.sessions.login import (
     AuthenticationCandidate,
     InvalidCredentialsError,
     LoginCommand,

@@ -4,6 +4,7 @@
 - Date: 2026-09-15
 - Issue: DIS-102
 - Reuses: [ADR 0001](0001-authentication-and-session-identity.md)
+- Amended by: [ADR 0005](0005-capability-packages-inside-identity.md)
 
 ## Context
 
@@ -92,17 +93,16 @@ does not change JWT claims, token lifetimes, refresh rotation, validation, or lo
 
 ### Module placement
 
-Registration has independent reasons to change at three boundaries, so its application
-policy, HTTP adapter, and SQLAlchemy adapter live in `registration.py`,
-`registration_router.py`, and `registration_repository.py`. This keeps future profile or
-recovery endpoints from accumulating in one transport or persistence file merely because
-they belong to Users.
+Registration has independent reasons to change at its application, HTTP, schema, and
+SQLAlchemy boundaries, so those files now live together under the `identity/accounts`
+capability package. This keeps profile, session, and recovery behavior from accumulating
+in one transport or persistence module merely because they belong to Users.
 
-The split stops at that current boundary. Login and session-lifecycle persistence remain
-together in `repository.py` as decided by ADR 0002 because they share account/session
-locking and mutable session-state concepts. The session router retains the one public
-response-delivery function reused by registration, avoiding duplicate cookie policy and
-a speculative generic transport layer.
+The split stops at that capability boundary. Login and session-lifecycle persistence
+remain together in `identity/sessions/repository.py` as decided by ADR 0002 because they
+share account/session locking and mutable session-state concepts. Session credential
+delivery lives in `identity/sessions/delivery.py` and is reused by both registration and
+login, avoiding duplicate cookie policy and router-to-router coupling.
 
 ## Alternatives rejected
 
