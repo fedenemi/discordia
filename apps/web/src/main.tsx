@@ -4,6 +4,7 @@ import {
   clearActiveSession,
   createGatewayLogin,
   createGatewayLogout,
+  createGatewayProfileReader,
   createGatewayRefresh,
   createGatewayRegistration,
   setAuthenticatedUser,
@@ -31,6 +32,7 @@ const gatewayLogin = createGatewayLogin(apiBaseUrl, 'cookie');
 const gatewayRegister = createGatewayRegistration(apiBaseUrl, 'cookie');
 const gatewayLogout = createGatewayLogout(apiBaseUrl);
 const gatewayRefreshSession = createGatewayRefresh(apiBaseUrl);
+const gatewayProfileReader = createGatewayProfileReader(apiBaseUrl);
 
 const login: LoginHandler = async (input) => {
   const user = await gatewayLogin(input);
@@ -70,6 +72,7 @@ async function start(rootElement: HTMLElement) {
         register={register}
         logout={logout}
         refreshSession={refreshSession}
+        profileReader={gatewayProfileReader}
       />
     </StrictMode>,
   );
