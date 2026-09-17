@@ -26,7 +26,7 @@ object RecoveryEmailTopology {
     /** Durable queue owned by Notifications. */
     const val QUEUE = "discordia.notifications.recovery-email.v1"
 
-    /** Durable queue retaining work rejected by the one-shot DIS-115 flow. */
+    /** Retains terminal work discovered while the original broker delivery is still active. */
     const val DEAD_LETTER_QUEUE = "discordia.notifications.recovery-email.v1.dlq"
 
     /** Direct routing key for recovery messages that need inspection or later handling. */
@@ -65,7 +65,9 @@ class RecoveryEmailMessagingConfiguration {
         @Qualifier("eventsExchange") exchange: TopicExchange,
     ): Binding = BindingBuilder.bind(queue).to(exchange).with(RecoveryEmailTopology.ROUTING_KEY)
 
-    /** Declares the durable queue used after malformed, permanent, or uncertain outcomes. */
+    /**
+     * Declares the queue for terminal outcomes found before the original message is acknowledged.
+     */
     @Bean
     fun recoveryEmailDeadLetterQueue(): Queue =
         Queue(RecoveryEmailTopology.DEAD_LETTER_QUEUE, true, false, false)
@@ -78,7 +80,7 @@ class RecoveryEmailMessagingConfiguration {
     ): Binding =
         BindingBuilder.bind(queue).to(exchange).with(RecoveryEmailTopology.DEAD_LETTER_ROUTING_KEY)
 
-    /** Uses automatic acknowledgement only after the one-shot handler returns successfully. */
+    /** Acknowledges only after durable intake and any immediate attempt transition succeed. */
     @Bean
     fun recoveryEmailListenerContainerFactory(
         connectionFactory: ConnectionFactory

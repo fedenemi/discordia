@@ -1,10 +1,8 @@
 package org.discordia.notifications.application
 
 import java.net.URI
-import java.time.Clock
 import java.time.Duration
 import java.time.Instant
-import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -30,7 +28,7 @@ class RecoveryEmailServiceTests {
         assertEquals(1, store.accepted.size)
         assertEquals(listOf(EVENT.id), store.claimed)
         assertEquals(
-            listOf(Completion(RecoveryAttemptCompletion.SENT, "smtp_accepted", NOW)),
+            listOf(Completion(RecoveryAttemptCompletion.SENT, "smtp_accepted")),
             store.completions,
         )
         val delivery = deliveries.single()
@@ -81,22 +79,15 @@ class RecoveryEmailServiceTests {
 
     @Test
     fun rechecksExpiryAfterOpeningContentAndBeforeStartingSmtp() {
-        val store = RecordingStore(claim = RecoveryJobClaim.Claimed(CLAIM))
+        val store = RecordingStore(claim = RecoveryJobClaim.Claimed(CLAIM), expired = true)
         val deliveries = mutableListOf<Delivery>()
-        val clock = SequenceClock(NOW, NOW, CLAIM.expiresAt, CLAIM.expiresAt)
 
-        val outcome = service(store = store, deliveries = deliveries, clock = clock).handle(EVENT)
+        val outcome = service(store = store, deliveries = deliveries).handle(EVENT)
 
         assertEquals(RecoveryEmailOutcome.EXPIRED, outcome)
         assertTrue(deliveries.isEmpty())
         assertEquals(
-            listOf(
-                Completion(
-                    RecoveryAttemptCompletion.EXPIRED,
-                    "expired_before_smtp",
-                    CLAIM.expiresAt,
-                )
-            ),
+            listOf(Completion(RecoveryAttemptCompletion.EXPIRED, "expired_before_smtp")),
             store.completions,
         )
     }
@@ -112,11 +103,7 @@ class RecoveryEmailServiceTests {
         assertEquals(invalid, thrown.cause)
         assertEquals(
             listOf(
-                Completion(
-                    RecoveryAttemptCompletion.PERMANENT_FAILURE,
-                    "invalid_recovery_envelope",
-                    NOW,
-                )
+                Completion(RecoveryAttemptCompletion.PERMANENT_FAILURE, "invalid_recovery_envelope")
             ),
             store.completions,
         )
@@ -125,7 +112,12 @@ class RecoveryEmailServiceTests {
     @Test
     fun recordsAnUnconfirmedSmtpResultAsUnknown() {
         val store = RecordingStore(claim = RecoveryJobClaim.Claimed(CLAIM))
-        val transport = RecoveryEmailTransportException("smtp failed", IllegalStateException())
+        val transport =
+            RecoveryEmailTransportException(
+                RecoveryEmailTransportFailureKind.UNKNOWN,
+                "smtp failed",
+                IllegalStateException(),
+            )
         val service =
             service(store = store, sender = RecoveryEmailSender { _, _, _, _ -> throw transport })
 
@@ -133,9 +125,93 @@ class RecoveryEmailServiceTests {
 
         assertEquals(transport, thrown.cause)
         assertEquals(
-            listOf(Completion(RecoveryAttemptCompletion.UNKNOWN, "smtp_result_unknown", NOW)),
+            listOf(Completion(RecoveryAttemptCompletion.UNKNOWN, "smtp_result_unknown")),
             store.completions,
         )
+    }
+
+    @Test
+    fun schedulesKnownTransientFailureWithPersistedBackoff() {
+        val store = RecordingStore(claim = RecoveryJobClaim.Claimed(CLAIM))
+        val transport =
+            RecoveryEmailTransportException(
+                RecoveryEmailTransportFailureKind.TRANSIENT,
+                "smtp unavailable",
+                IllegalStateException(),
+            )
+        val service =
+            service(store = store, sender = RecoveryEmailSender { _, _, _, _ -> throw transport })
+
+        val outcome = service.handle(EVENT)
+
+        assertEquals(RecoveryEmailOutcome.RETRY_SCHEDULED, outcome)
+        assertEquals(
+            listOf(
+                Completion(
+                    RecoveryAttemptCompletion.TRANSIENT_FAILURE,
+                    "smtp_transient_failure",
+                    RecoveryJobDisposition.RETRY,
+                    Duration.ofSeconds(1),
+                )
+            ),
+            store.completions,
+        )
+    }
+
+    @Test
+    fun expiresTransientWorkWhenBackoffWouldReachExpiry() {
+        val store =
+            RecordingStore(
+                claim = RecoveryJobClaim.Claimed(CLAIM),
+                retryResolution = RecoveryJobDisposition.EXPIRED,
+            )
+        val transport =
+            RecoveryEmailTransportException(
+                RecoveryEmailTransportFailureKind.TRANSIENT,
+                "smtp unavailable",
+                IllegalStateException(),
+            )
+        val service =
+            service(store = store, sender = RecoveryEmailSender { _, _, _, _ -> throw transport })
+
+        val outcome = service.handle(EVENT)
+
+        assertEquals(RecoveryEmailOutcome.EXPIRED, outcome)
+        assertEquals(RecoveryJobDisposition.RETRY, store.completions.single().job)
+        assertEquals(Duration.ofSeconds(1), store.completions.single().retryDelay)
+    }
+
+    @Test
+    fun terminalizesTransientFailureAfterFifthAttempt() {
+        val fifthClaim = CLAIM.copy(attemptNumber = 5)
+        val store = RecordingStore(claim = RecoveryJobClaim.Claimed(fifthClaim))
+        val transport =
+            RecoveryEmailTransportException(
+                RecoveryEmailTransportFailureKind.TRANSIENT,
+                "smtp unavailable",
+                IllegalStateException(),
+            )
+        val service =
+            service(store = store, sender = RecoveryEmailSender { _, _, _, _ -> throw transport })
+
+        assertFailsWith<PermanentRecoveryEmailException> { service.handle(EVENT) }
+
+        assertEquals(RecoveryJobDisposition.FAILED, store.completions.single().job)
+        assertEquals("smtp_attempts_exhausted", store.completions.single().outcomeCode)
+    }
+
+    @Test
+    fun processesOneDatabaseOwnedRetryWithoutAcceptingAnotherEvent() {
+        val store =
+            RecordingStore(nextClaim = RecoveryJobClaim.Claimed(CLAIM.copy(attemptNumber = 2)))
+        val deliveries = mutableListOf<Delivery>()
+
+        val processed = service(store = store, deliveries = deliveries).retryNext()
+
+        assertTrue(processed)
+        assertTrue(store.accepted.isEmpty())
+        assertEquals(1, deliveries.size)
+        assertEquals("<recovery.$EVENT_ID@notifications.discordia>", deliveries.single().messageId)
     }
 
     @Test
@@ -156,7 +232,6 @@ class RecoveryEmailServiceTests {
         opener: RecoveryEnvelopeOpener = RecoveryEnvelopeOpener { CONTENT },
         sender: RecoveryEmailSender? = null,
         deliveries: MutableList<Delivery> = mutableListOf(),
-        clock: Clock = Clock.fixed(NOW, ZoneOffset.UTC),
     ): RecoveryEmailService =
         RecoveryEmailService(
             store = store,
@@ -168,55 +243,67 @@ class RecoveryEmailServiceTests {
                     },
             recoveryLinkBase = URI.create("http://localhost:5173/password-recovery"),
             leaseDuration = Duration.ofSeconds(30),
-            clock = clock,
         )
 
     private class RecordingStore(
         private val acceptance: RecoveryJobAcceptance = RecoveryJobAcceptance.ACCEPTED,
         private val claim: RecoveryJobClaim = RecoveryJobClaim.Unavailable,
+        private val nextClaim: RecoveryJobClaim = RecoveryJobClaim.Unavailable,
         private val conflict: Boolean = false,
+        private val expired: Boolean = false,
+        private val retryResolution: RecoveryJobDisposition = RecoveryJobDisposition.RETRY,
     ) : RecoveryEmailStore {
         val accepted = mutableListOf<PasswordRecoveryRequestedEvent>()
         val claimed = mutableListOf<UUID>()
         val completions = mutableListOf<Completion>()
 
-        override fun accept(
-            event: PasswordRecoveryRequestedEvent,
-            receivedAt: Instant,
-        ): RecoveryJobAcceptance {
+        override fun accept(event: PasswordRecoveryRequestedEvent): RecoveryJobAcceptance {
             if (conflict) throw RecoveryJobConflictException("conflict")
             accepted += event
-            assertEquals(NOW, receivedAt)
             return acceptance
         }
 
         override fun claim(
             sourceEventId: UUID,
-            claimedAt: Instant,
             leaseId: UUID,
-            leaseExpiresAt: Instant,
+            leaseDuration: Duration,
         ): RecoveryJobClaim {
             claimed += sourceEventId
-            assertEquals(NOW, claimedAt)
-            assertEquals(NOW.plusSeconds(30), leaseExpiresAt)
+            assertEquals(Duration.ofSeconds(30), leaseDuration)
             return claim
         }
 
+        override fun claimNext(leaseId: UUID, leaseDuration: Duration): RecoveryJobClaim {
+            assertEquals(Duration.ofSeconds(30), leaseDuration)
+            return nextClaim
+        }
+
+        override fun isExpired(claim: ClaimedRecoveryEmail): Boolean = expired
+
         override fun complete(
             claim: ClaimedRecoveryEmail,
-            completion: RecoveryAttemptCompletion,
-            outcomeCode: String,
-            completedAt: Instant,
-        ) {
-            assertEquals(CLAIM, claim)
-            completions += Completion(completion, outcomeCode, completedAt)
+            completion: RecoveryCompletion,
+        ): RecoveryJobDisposition {
+            completions +=
+                Completion(
+                    completion.attempt,
+                    completion.outcomeCode,
+                    completion.job,
+                    completion.retryDelay,
+                )
+            return if (completion.job == RecoveryJobDisposition.RETRY) {
+                retryResolution
+            } else {
+                completion.job
+            }
         }
     }
 
     private data class Completion(
         val completion: RecoveryAttemptCompletion,
         val outcomeCode: String,
-        val completedAt: Instant,
+        val job: RecoveryJobDisposition = defaultJobDisposition(completion),
+        val retryDelay: Duration? = null,
     )
 
     private data class Delivery(
@@ -226,17 +313,18 @@ class RecoveryEmailServiceTests {
         val messageId: String,
     )
 
-    private class SequenceClock(vararg instants: Instant) : Clock() {
-        private val remaining = ArrayDeque(instants.toList())
-
-        override fun getZone() = ZoneOffset.UTC
-
-        override fun withZone(zone: java.time.ZoneId): Clock = this
-
-        override fun instant(): Instant = remaining.removeFirst()
-    }
-
     companion object {
+        private fun defaultJobDisposition(
+            completion: RecoveryAttemptCompletion
+        ): RecoveryJobDisposition =
+            when (completion) {
+                RecoveryAttemptCompletion.SENT -> RecoveryJobDisposition.SENT
+                RecoveryAttemptCompletion.EXPIRED -> RecoveryJobDisposition.EXPIRED
+                RecoveryAttemptCompletion.TRANSIENT_FAILURE -> RecoveryJobDisposition.RETRY
+                RecoveryAttemptCompletion.PERMANENT_FAILURE,
+                RecoveryAttemptCompletion.UNKNOWN -> RecoveryJobDisposition.FAILED
+            }
+
         private val NOW = Instant.parse("2026-09-15T12:00:00Z")
         private val EVENT_ID = UUID.fromString("00000000-0000-0000-0000-000000000101")
         private val USER_ID = UUID.fromString("00000000-0000-0000-0000-000000000102")

@@ -57,7 +57,7 @@ class RecoveryEmailProperties(
     fun hasValidEnvelopeKey(): Boolean =
         !enabled || runCatching { Base64Url.decode(envelopeKey, 32) }.isSuccess
 
-    /** Bounds a one-shot lease so a crash cannot appear current indefinitely. */
+    /** Bounds each attempt lease so a crash cannot appear current indefinitely. */
     @AssertTrue(message = "Recovery email lease must be between 1 second and 10 minutes")
     fun hasValidLeaseDuration(): Boolean =
         !enabled ||

@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -14,7 +15,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.discordia.notifications.application.ClaimedRecoveryEmail
+import org.discordia.notifications.application.RecoveryEmailSender
+import org.discordia.notifications.application.RecoveryEmailTransportException
+import org.discordia.notifications.application.RecoveryEmailTransportFailureKind
 import org.discordia.notifications.config.AmqpTopology
+import org.discordia.notifications.config.RecoveryEmailProperties
 import org.discordia.notifications.config.RecoveryEmailTopology
 import org.discordia.notifications.contract.Base64Url
 import org.discordia.notifications.contract.EventTypes
@@ -22,6 +27,7 @@ import org.discordia.notifications.contract.PasswordRecoveryRequestedEvent
 import org.discordia.notifications.contract.PasswordRecoveryRequestedPayload
 import org.discordia.notifications.contract.ProtectedRecoveryEnvelope
 import org.discordia.notifications.integration.AesGcmRecoveryEnvelopeOpener
+import org.discordia.notifications.integration.SmtpRecoveryEmailSender
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -29,7 +35,13 @@ import org.springframework.amqp.rabbit.core.RabbitAdmin
 import org.springframework.amqp.rabbit.core.RabbitTemplate
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
+import org.springframework.context.annotation.Profile
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.mail.javamail.JavaMailSender
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.testcontainers.junit.jupiter.Container
@@ -41,11 +53,13 @@ import tools.jackson.databind.ObjectMapper
 
 @SpringBootTest
 @Testcontainers(disabledWithoutDocker = true)
+@Import(RecoveryEmailWorkflowIntegrationTests.RetryTestConfiguration::class)
 class RecoveryEmailWorkflowIntegrationTests {
     @Autowired private lateinit var rabbitAdmin: RabbitAdmin
     @Autowired private lateinit var rabbitTemplate: RabbitTemplate
     @Autowired private lateinit var jdbc: JdbcTemplate
     @Autowired private lateinit var objectMapper: ObjectMapper
+    @Autowired private lateinit var controlledSender: ControlledRecoveryEmailSender
 
     @BeforeEach
     fun resetState() {
@@ -54,6 +68,7 @@ class RecoveryEmailWorkflowIntegrationTests {
         jdbc.update("DELETE FROM email_delivery_attempts")
         jdbc.update("DELETE FROM recovery_email_jobs")
         greenMail.purgeEmailFromAllMailboxes()
+        controlledSender.failNext(0)
     }
 
     @Test
@@ -124,6 +139,38 @@ class RecoveryEmailWorkflowIntegrationTests {
         assertEquals("failed", jobStatus())
         assertTrue(greenMail.receivedMessages.isEmpty())
         assertNull(protectedPayload())
+    }
+
+    @Test
+    fun exactBrokerRedeliveryDoesNotCreateAnotherAttemptOrEmail() {
+        val event = encryptedEvent(EXPIRES_AT)
+
+        publish(event)
+        publish(event)
+
+        await("one terminal delivery") {
+            greenMail.receivedMessages.size == 1 && jobStatus() == "sent"
+        }
+        Thread.sleep(250)
+
+        assertEquals(1, greenMail.receivedMessages.size)
+        assertEquals(1, attemptCount())
+        assertNull(rabbitTemplate.receive(RecoveryEmailTopology.DEAD_LETTER_QUEUE))
+    }
+
+    @Test
+    fun retriesKnownTransientSmtpFailureFromDurableWork() {
+        controlledSender.failNext(1)
+
+        publish(encryptedEvent(EXPIRES_AT))
+
+        await("persisted retry and SMTP acceptance") {
+            greenMail.receivedMessages.size == 1 && jobStatus() == "sent" && attemptCount() == 2
+        }
+
+        assertEquals(listOf("transient_failure", "sent"), attemptStatuses())
+        assertNull(protectedPayload())
+        assertNull(rabbitTemplate.receive(RecoveryEmailTopology.DEAD_LETTER_QUEUE))
     }
 
     private fun publish(event: PasswordRecoveryRequestedEvent) {
@@ -205,6 +252,15 @@ class RecoveryEmailWorkflowIntegrationTests {
             EVENT_ID,
         ) ?: -1
 
+    private fun attemptStatuses(): List<String> =
+        jdbc
+            .queryForList(
+                "SELECT status FROM email_delivery_attempts WHERE job_id = ? ORDER BY attempt_number",
+                String::class.java,
+                EVENT_ID,
+            )
+            .map(::requireNotNull)
+
     private fun await(description: String, condition: () -> Boolean) {
         val deadline = System.nanoTime() + TIMEOUT.toNanos()
         while (System.nanoTime() < deadline) {
@@ -272,5 +328,45 @@ class RecoveryEmailWorkflowIntegrationTests {
         fun stopGreenMail() {
             greenMail.stop()
         }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    @Profile("!migration")
+    class RetryTestConfiguration {
+        @Bean
+        @Primary
+        fun controlledRecoveryEmailSender(
+            mailSender: JavaMailSender,
+            properties: RecoveryEmailProperties,
+        ): ControlledRecoveryEmailSender =
+            ControlledRecoveryEmailSender(
+                SmtpRecoveryEmailSender(mailSender, properties.fromAddress)
+            )
+    }
+}
+
+/** Test SMTP boundary that can inject a known pre-send transient failure. */
+class ControlledRecoveryEmailSender(private val delegate: RecoveryEmailSender) :
+    RecoveryEmailSender {
+    private val failuresRemaining = AtomicInteger()
+
+    fun failNext(count: Int) {
+        failuresRemaining.set(count)
+    }
+
+    override fun send(
+        recipientEmail: String,
+        recoveryLink: java.net.URI,
+        expiresAt: Instant,
+        messageId: String,
+    ) {
+        if (failuresRemaining.getAndUpdate { current -> maxOf(0, current - 1) } > 0) {
+            throw RecoveryEmailTransportException(
+                RecoveryEmailTransportFailureKind.TRANSIENT,
+                "Injected pre-send SMTP failure",
+                java.net.ConnectException("unavailable"),
+            )
+        }
+        delegate.send(recipientEmail, recoveryLink, expiresAt, messageId)
     }
 }
