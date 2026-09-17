@@ -21,6 +21,62 @@ function jsonResponse(body: unknown, status = 201): Response {
 }
 
 describe('createGatewaySessionClient', () => {
+  it('registers an account with browser-cookie session delivery', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse(sessionResponse));
+    const client = createGatewaySessionClient({
+      refreshTokenDelivery: 'cookie',
+      apiBaseUrl: 'https://gateway.example.test/',
+      fetch: fetchMock,
+    });
+
+    await expect(
+      client.registerAccount({
+        username: 'New User',
+        email: 'new@example.test',
+        password: 'Password1',
+      }),
+    ).resolves.toMatchObject({ accessToken: 'signed-access-token' });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://gateway.example.test/api/v1/users',
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          display_name: 'New User',
+          email: 'new@example.test',
+          password: 'Password1',
+          refresh_token_delivery: 'cookie',
+        }),
+      },
+    );
+  });
+
+  it('preserves stable registration policy errors', async () => {
+    const client = createGatewaySessionClient({
+      refreshTokenDelivery: 'cookie',
+      apiBaseUrl: 'https://gateway.example.test',
+      fetch: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          jsonResponse({ code: 'email_in_use', message: 'safe' }, 409),
+        ),
+    });
+
+    await expect(
+      client.registerAccount({
+        username: 'User',
+        email: 'used@example.test',
+        password: 'Password1',
+      }),
+    ).rejects.toMatchObject({ code: 'email_in_use' });
+  });
+
   it('requests browser-cookie delivery through the gateway', async () => {
     const fetchMock = vi
       .fn<typeof fetch>()

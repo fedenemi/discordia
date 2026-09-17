@@ -5,10 +5,12 @@ import {
   createGatewayLogin,
   createGatewayLogout,
   createGatewayRefresh,
+  createGatewayRegistration,
   setAuthenticatedUser,
   type LoginHandler,
   type LogoutHandler,
   type RefreshSessionHandler,
+  type RegisterHandler,
 } from '@discordia/shared';
 
 import { App } from './App';
@@ -26,11 +28,18 @@ if (!root) {
 
 const { apiBaseUrl } = loadWebConfig();
 const gatewayLogin = createGatewayLogin(apiBaseUrl, 'cookie');
+const gatewayRegister = createGatewayRegistration(apiBaseUrl, 'cookie');
 const gatewayLogout = createGatewayLogout(apiBaseUrl);
 const gatewayRefreshSession = createGatewayRefresh(apiBaseUrl);
 
 const login: LoginHandler = async (input) => {
   const user = await gatewayLogin(input);
+  rememberSessionUser(user);
+  return user;
+};
+
+const register: RegisterHandler = async (input) => {
+  const user = await gatewayRegister(input);
   rememberSessionUser(user);
   return user;
 };
@@ -56,7 +65,12 @@ async function start(rootElement: HTMLElement) {
 
   createRoot(rootElement).render(
     <StrictMode>
-      <App login={login} logout={logout} refreshSession={refreshSession} />
+      <App
+        login={login}
+        register={register}
+        logout={logout}
+        refreshSession={refreshSession}
+      />
     </StrictMode>,
   );
 }

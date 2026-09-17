@@ -8,6 +8,7 @@ import {
   type LoginHandler,
   type LogoutHandler,
   type RefreshSessionHandler,
+  type RegisterHandler,
   type ProfileReader,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
@@ -19,6 +20,7 @@ import './styles.css';
 
 type AppProps = Readonly<{
   login: LoginHandler;
+  register: RegisterHandler;
   logout: LogoutHandler;
   refreshSession: RefreshSessionHandler;
   profileReader?: ProfileReader;
@@ -81,6 +83,7 @@ function useSessionLifecycle(
 
 export function App({
   login,
+  register,
   logout,
   refreshSession,
   profileReader,
@@ -112,7 +115,7 @@ export function App({
   const authRoute = route === '/home' ? '/login' : route;
   let screen = <AuthScreen login={login} navigate={navigate} />;
   if (authRoute === '/register') {
-    screen = <RegisterScreen navigate={navigate} />;
+    screen = <RegisterScreen navigate={navigate} register={register} />;
   }
   if (authRoute === '/recover') screen = <RecoveryScreen navigate={navigate} />;
   if (authRoute === '/reset-password') {

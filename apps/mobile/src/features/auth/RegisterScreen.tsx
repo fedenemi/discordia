@@ -6,7 +6,7 @@ import { AuthLayout } from './components/AuthLayout';
 import { useRegisterForm, mockAuthAdapter } from '@discordia/shared';
 export function RegisterScreen() {
   const { values, setField, errors, formError, busy, submit } = useRegisterForm(
-    mockAuthAdapter,
+    mockAuthAdapter.register,
     () => router.replace('/home'),
   );
   const { username, email, password, confirmation } = values;
