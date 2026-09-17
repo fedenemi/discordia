@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from app.modules.identity.recovery.security import (
     AesGcmRecoveryEnvelopeSealer,
     RandomRecoveryCredentialIssuer,
+    Sha256RecoveryTokenLookupKeyDeriver,
 )
 from app.modules.identity.recovery.service import RecoveryEnvelopeCommand
 
@@ -20,6 +21,17 @@ def test_recovery_credential_has_canonical_256_bit_bearer_and_hash() -> None:
     assert len(credential.client_value) == 43
     assert len(raw_token) == 32
     assert credential.lookup_key == hashlib.sha256(raw_token).digest()
+
+
+def test_recovery_lookup_deriver_accepts_only_canonical_256_bit_bearer() -> None:
+    raw_token = bytes(range(32))
+    token = base64.urlsafe_b64encode(raw_token).rstrip(b"=").decode()
+    deriver = Sha256RecoveryTokenLookupKeyDeriver()
+
+    assert deriver.derive(token) == hashlib.sha256(raw_token).digest()
+    assert deriver.derive(token + "=") is None
+    assert deriver.derive(token[:-1]) is None
+    assert deriver.derive("!" * 43) is None
 
 
 def test_recovery_envelope_matches_notifications_aes_gcm_contract(monkeypatch) -> None:
