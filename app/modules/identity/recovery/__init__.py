@@ -1,1 +1,1 @@
-"""Own password-recovery request issuance and future reset consumption."""
+"""Own password-recovery request issuance and password-reset consumption."""
