@@ -1,0 +1,147 @@
+"""PostgreSQL integration tests for channel repository queries and persistence."""
+
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
+
+from app.modules.community.models import Category, Membership, Role, Server
+from app.modules.community.repository import (
+    create_channel,
+    find_category_by_id,
+    find_channel_by_name,
+)
+
+
+async def _seed_test_server(
+    connection: AsyncConnection,
+) -> tuple[UUID, UUID, UUID]:
+    """Create a server with owner membership and return (server_id, owner_id, category_id)."""
+    server_id = uuid4()
+    owner_user_id = uuid4()
+    owner_membership_id = uuid4()
+    default_role_id = uuid4()
+    category_id = uuid4()
+
+    await connection.execute(
+        insert(Server).values(
+            id=server_id,
+            name="Channel Test Server",
+            created_by_user_id=owner_user_id,
+            creation_request_id=uuid4(),
+            owner_membership_id=owner_membership_id,
+            default_role_id=default_role_id,
+        )
+    )
+    await connection.execute(
+        insert(Membership).values(
+            id=owner_membership_id,
+            server_id=server_id,
+            user_id=owner_user_id,
+        )
+    )
+    await connection.execute(
+        insert(Role).values(
+            id=default_role_id,
+            server_id=server_id,
+            name="Member",
+            hierarchy_position=0,
+        )
+    )
+    await connection.execute(
+        insert(Category).values(
+            id=category_id,
+            server_id=server_id,
+            name="Text Channels",
+        )
+    )
+    return server_id, owner_user_id, category_id
+
+
+@pytest.mark.integration
+async def test_find_category_by_id(database_connection: AsyncConnection) -> None:
+    server_id, _, category_id = await _seed_test_server(database_connection)
+    other_server_id = uuid4()
+
+    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        found = await find_category_by_id(session, server_id, category_id)
+        assert found is not None
+        assert found.id == category_id
+        assert found.server_id == server_id
+
+        # Non-existent category
+        assert await find_category_by_id(session, server_id, uuid4()) is None
+
+        # Category belonging to different server
+        assert await find_category_by_id(session, other_server_id, category_id) is None
+
+
+@pytest.mark.integration
+async def test_find_channel_by_name_with_null_and_assigned_categories(
+    database_connection: AsyncConnection,
+) -> None:
+    server_id, _, category_id = await _seed_test_server(database_connection)
+
+    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        # Create channel without category
+        root_ch = await create_channel(
+            session,
+            server_id=server_id,
+            category_id=None,
+            name="announcements",
+            kind="text",
+        )
+        # Create channel with category
+        cat_ch = await create_channel(
+            session,
+            server_id=server_id,
+            category_id=category_id,
+            name="announcements",
+            kind="text",
+        )
+        await session.flush()
+
+        # Lookup channel with category_id=None
+        found_root = await find_channel_by_name(session, server_id, None, "announcements")
+        assert found_root is not None
+        assert found_root.id == root_ch.id
+        assert found_root.category_id is None
+
+        # Lookup channel with category_id=category_id
+        found_cat = await find_channel_by_name(session, server_id, category_id, "announcements")
+        assert found_cat is not None
+        assert found_cat.id == cat_ch.id
+        assert found_cat.category_id == category_id
+
+        # Lookup non-existent name
+        assert await find_channel_by_name(session, server_id, None, "random") is None
+
+
+@pytest.mark.integration
+async def test_create_channel_enforces_uniqueness_constraint(
+    database_connection: AsyncConnection,
+) -> None:
+    server_id, _, category_id = await _seed_test_server(database_connection)
+
+    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        await create_channel(
+            session,
+            server_id=server_id,
+            category_id=category_id,
+            name="lounge",
+            kind="voice",
+        )
+        await session.flush()
+
+        # Duplicate in the same category scope should raise IntegrityError
+        with pytest.raises(IntegrityError):
+            await create_channel(
+                session,
+                server_id=server_id,
+                category_id=category_id,
+                name="lounge",
+                kind="voice",
+            )
+            await session.flush()
