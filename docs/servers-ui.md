@@ -29,8 +29,8 @@ at most 100 Unicode code points). The initial text and voice channels are named
 
 The Web worktree uses `feature/DIS-119` based on `feature/DIS-100`.
 The Mobile worktree uses `feature/DIS-120` based on `feature/DIS-101`.
-The shared implementation belongs to DIS-119. Mobile must consume those commits
-through a dependency merge into DIS-120, preserving its DIS-101 prerequisite.
+The shared implementation belongs to DIS-119. DIS-120 includes those commits
+through a dependency merge of `feature/DIS-119`, preserving its DIS-101 prerequisite.
 Do not commit a second copy of the shared patch or cherry-pick the dependency.
 Neither work branch is based on `dev`. Local commits do not authorize publishing
 or imply that the remaining integrated acceptance criteria are complete.
@@ -62,3 +62,25 @@ the integration owner completes the remaining end-to-end acceptance evidence.
 The DIS-100 base only contains the Mobile scaffold, so the complete workspace
 check belongs to the combined review checkout until the feature dependencies
 are integrated. Do not interpret a bundle export as a native runtime test.
+
+## Mobile dependency verification — 2026-09-17
+
+DIS-120 retains both DIS-101 and DIS-119 as ancestors. Shared server code is
+inherited, not committed again. The Web real session lifecycle and Mobile mock
+authentication are preserved. Both feature branches remain local; no push or PR
+has been performed.
+
+- `npm run validate` exited 1 at its formatting gate. The unchanged inherited
+  `packages/shared/src/auth/hooks.ts` and `hooks.test.ts` fail Prettier; neither
+  was modified as part of this server feature.
+- `npm run lint && npm run typecheck && npm run test:coverage && npm run build`
+  exited 0: 53 shared, 11 Web and 4 Mobile configuration tests passed, as did
+  the Web build and Android/iOS bundle exports.
+- These 68 tests cover the dependency-combined feature branch, which does not
+  include the registration/recovery branches in the older 76-test dev review.
+- Task-owned file formatting and `git diff --check` passed. Native runtime
+  verification remains pending; exporting bundles does not replace it.
+- Linear DIS-119/120 are In Progress, not Done or In Review. Their original
+  acceptance criteria remain open. The repo-label discrepancy (local unified
+  `discordia-app` versus Linear's retired app label) needs coordination; no
+  repository labels were changed.
