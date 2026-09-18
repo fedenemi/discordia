@@ -5,7 +5,12 @@ import {
   setAuthenticatedUser,
 } from '../auth/activeSession';
 import { mockServersAdapter } from './mockServersAdapter';
-import { useCreateServer, useServerDetail, useServerList } from './hooks';
+import {
+  useCreateChannel,
+  useCreateServer,
+  useServerDetail,
+  useServerList,
+} from './hooks';
 import {
   ServerError,
   normalizeChannelInput,
@@ -215,5 +220,50 @@ describe('Shared server screen behavior', () => {
       await pending;
     });
     expect(created).not.toHaveBeenCalled();
+  });
+  it('validates channel metadata and prevents duplicate submissions', async () => {
+    const service = adapter();
+    const created = vi.fn();
+    const form = renderHook(() =>
+      useCreateChannel('server-1', created, service),
+    );
+    await act(async () => form.result.current.submit());
+    expect(service.createChannel).not.toHaveBeenCalled();
+
+    act(() => {
+      form.result.current.setName('Noticias');
+      form.result.current.setKind('voice');
+      form.result.current.setTopic('Anuncios importantes');
+    });
+    vi.mocked(service.createChannel).mockRejectedValueOnce(
+      new ServerError('Ya existe un canal con ese nombre.'),
+    );
+    await act(async () => form.result.current.submit());
+    expect(form.result.current.error).toContain('Ya existe');
+    expect(form.result.current.name).toBe('Noticias');
+
+    let complete!: (channel: ServerDetail['channels'][number]) => void;
+    vi.mocked(service.createChannel).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    let pending!: Promise<void>;
+    act(() => {
+      pending = form.result.current.submit();
+      void form.result.current.submit();
+    });
+    expect(service.createChannel).toHaveBeenCalledTimes(2);
+    expect(service.createChannel).toHaveBeenLastCalledWith('server-1', {
+      name: 'Noticias',
+      kind: 'voice',
+      topic: 'Anuncios importantes',
+    });
+    await act(async () => {
+      complete(fixture.channels[1]);
+      await pending;
+    });
+    expect(created).toHaveBeenCalledExactlyOnceWith(fixture.channels[1]);
   });
 });
