@@ -10,6 +10,7 @@ from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
 from app.core.config import Settings
+from app.core.errors import channel_stream_fenced_handler, message_validation_handler
 from app.core.health import router as health_router
 from app.db.client import create_mongo_client
 from app.integrations.channel_access import (
@@ -24,6 +25,10 @@ from app.integrations.rabbitmq import (
     MemoryRevocationConsumer,
     RabbitMQEventPublisher,
     RabbitMQRevocationConsumer,
+)
+from app.modules.messages.exceptions import (
+    ChannelStreamFencedError,
+    MessageValidationError,
 )
 from app.modules.messages.outbox import OutboxProcessor
 from app.modules.messages.router import router as messages_router
@@ -118,6 +123,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+    application.add_exception_handler(ChannelStreamFencedError, channel_stream_fenced_handler)
+    application.add_exception_handler(MessageValidationError, message_validation_handler)
     application.include_router(health_router)
     application.include_router(messages_router)
     application.include_router(realtime_router)
