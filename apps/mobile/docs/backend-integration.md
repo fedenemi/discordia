@@ -7,10 +7,11 @@ backend service publishes an approved, versioned contract.
 
 ## Current readiness
 
-Discordia already has persistence models, migrations, health checks, local
-Compose wiring, and gateway routing infrastructure. Product HTTP endpoints,
-gateway session validation, public OpenAPI documents, and an authenticated
-realtime protocol are still pending.
+Discordia has persistence models, migrations, health checks, local Compose
+wiring, gateway routing infrastructure, and an approved Users session
+lifecycle. Mobile login, refresh, restoration, and logout now use that contract
+through the Gateway. Other product HTTP endpoints, public OpenAPI documents,
+and an authenticated realtime protocol are still pending.
 
 The existing Communications `/ws` endpoint is an unauthenticated development
 handshake. It cannot authenticate a user, send messages, replay history, or
@@ -37,12 +38,13 @@ service code.
 
 ## Transport decision
 
-| Need                                                                            | Intended transport                                            | Current state                                   |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------- |
-| Sign in, save a profile, create a server, change a role, load a list or history | Versioned HTTP through the gateway                            | Contract pending                                |
-| Deliver a live message, presence change, room change, or call signaling         | Authenticated WebSocket through the gateway to Communications | Protocol pending                                |
-| Send audio, video, or screen frames                                             | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending       |
-| Notify a user away from the app                                                 | Notification provider owned by Notifications                  | Push registration and delivery contract pending |
+| Need                                                                    | Intended transport                                            | Current state                                   |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------- |
+| Sign in and manage the current session                                  | Versioned HTTP through the gateway                            | Integrated with the approved Users contract     |
+| Save a profile, create a server, change a role, load a list or history  | Versioned HTTP through the gateway                            | Contract pending                                |
+| Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                                |
+| Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending       |
+| Notify a user away from the app                                         | Notification provider owned by Notifications                  | Push registration and delivery contract pending |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
@@ -107,3 +109,9 @@ is initiated, explain denial, and retain a usable fallback state. Deep links and
 session storage remain client responsibilities, but their data format and token
 lifecycle must follow the future authentication contract rather than being
 invented by the app.
+
+The Mobile refresh token is returned in the response body and persisted only in
+the native secure store. The access token remains in memory. App startup restores
+the presentation identity only after a successful Gateway refresh; expiry renews
+the access token one minute early, and logout revokes the server session before
+clearing local state.

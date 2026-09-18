@@ -20,7 +20,7 @@ npm run dev:web
 
 In another terminal, run `npm run dev:mobile` for Expo or `npm run android` to open Android. Install dependencies only at the repository root. Each application imports `@discordia/shared` directly; it does not need a separate shared-package build.
 
-Web login and registration now call their approved Users contracts through the configured Gateway and request browser refresh-token delivery through an HttpOnly cookie. Web renews the access token before expiry, restores the displayed user after a successful cookie refresh on reload, and revokes the server session before clearing local state on logout. Mobile authentication, Web recovery and password reset remain simulated. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
+Web login and registration call their approved Users contracts through the configured Gateway and request browser refresh-token delivery through an HttpOnly cookie. Mobile login requests response-body delivery, keeps its refresh token in the native secure store, restores and renews the session through the Gateway, and revokes it before local logout. Mobile registration and both clients' recovery and password-reset flows remain simulated. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
 
 ## Shared logic and platform UI
 
@@ -28,7 +28,7 @@ Add business rules, services, types and stateful form behavior to `packages/shar
 
 Keep DOM events, browser history, native controls, permissions, styles and routing inside the relevant application. Shared source must not import React DOM, React Native, Expo Router or read platform environment variables. Expo animation dependencies are pinned to the versions included in its SDK to avoid incompatible native modules. React is a peer dependency of the shared package; both apps use the Expo-compatible React 19.2.3 version.
 
-`createGatewaySessionClient`, `createGatewayLogin`, and `createGatewayRegistration` require an explicit delivery choice: `cookie` for Web, `body` for Mobile. Web enables those clients at startup; Mobile still uses the mock adapter. Cookie responses must not expose a refresh token; body responses must include one. Platform configuration reads `VITE_API_BASE_URL` or `EXPO_PUBLIC_API_BASE_URL`; these are public values, never secrets.
+`createGatewaySessionClient`, `createGatewayLogin`, and `createGatewayRegistration` require an explicit delivery choice: `cookie` for Web, `body` for Mobile. Cookie responses must not expose a refresh token; body responses must include one. The Mobile login uses the body contract and never persists the short-lived access token. Platform configuration reads `VITE_API_BASE_URL` or `EXPO_PUBLIC_API_BASE_URL`; these are public values, never secrets.
 
 ## Checks and builds
 
