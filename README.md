@@ -54,6 +54,10 @@ The Docker environment is managed by the `discordia-infra` repository.
 | Readiness | `http://127.0.0.1:8002/readyz` | `http://127.0.0.1:18002/readyz` |
 | OpenAPI | `http://127.0.0.1:8002/docs` | `http://127.0.0.1:18002/docs` |
 
+Clients use the protected public base path
+`http://127.0.0.1:18006/api/v1/servers` through the Gateway. They must not call
+the direct Servers port or provide trusted identity headers themselves.
+
 ## Tests
 
 ```bash

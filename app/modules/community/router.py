@@ -10,11 +10,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_session
 from app.modules.community.deps import get_current_user_id
 from app.modules.community.schemas import (
+    ChannelDetailResponse,
+    CreateChannelRequest,
     CreateServerRequest,
     CreateServerResponse,
     ServerNavigationResponse,
 )
-from app.modules.community.service import create_server, get_server_navigation
+from app.modules.community.service import (
+    create_channel,
+    create_server,
+    get_server_navigation,
+)
 
 router = APIRouter()
 
@@ -67,3 +73,28 @@ async def get_server_navigation_endpoint(
 ) -> ServerNavigationResponse:
     """Return a member-visible server without turning the endpoint into discovery."""
     return await get_server_navigation(session, user_id, server_id)
+
+
+@router.post(
+    "/{server_id}/channels",
+    response_model=ChannelDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a new channel",
+    description=(
+        "Create text or voice channel metadata for an authorized member. "
+        "Rejects invalid names, duplicate names within the same category scope, "
+        "and unauthorized requests."
+    ),
+    responses={
+        404: {"description": "Server or category not found"},
+        409: {"description": "Channel name already exists in this scope"},
+    },
+)
+async def create_channel_endpoint(
+    server_id: UUID,
+    body: CreateChannelRequest,
+    user_id: CurrentUserId,
+    session: DbSession,
+) -> ChannelDetailResponse:
+    """Create a channel within the specified server."""
+    return await create_channel(session, user_id, server_id, body)

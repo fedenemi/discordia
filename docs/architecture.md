@@ -26,6 +26,17 @@ directly.
 Permission decisions remain inside Servers. Do not duplicate permission truth in
 the gateway or another service merely to avoid a contract.
 
+## Gateway contract
+
+Clients access Servers only through the versioned `/api/v1/servers` public path.
+The Gateway validates the current session, removes client-supplied reserved
+identity headers, and injects `X-Discordia-User-Id`. Servers accepts that header
+as its authenticated user identity and still owns membership and permission
+decisions for every requested resource.
+
+Direct service calls are limited to health, OpenAPI, isolated tests, and trusted
+local diagnostics. They are not an alternative client integration path.
+
 ## Persistence and lifecycle
 
 Servers owns the `discordia_servers` PostgreSQL database. API operations use the
@@ -36,4 +47,3 @@ startup must not call `create_all()` or apply migrations.
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
 with a bounded timeout.
-
