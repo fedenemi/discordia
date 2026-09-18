@@ -27,7 +27,7 @@ flowchart TB
     users["Users<br/>Sessions and password recovery implemented;<br/>other identity flows pending"]
     servers["Servers<br/>Communities and access"]
     communications["Communications<br/>Messages and signaling"]
-    notifications["Notifications<br/>Channel activity, membership projections, read progress,<br/>and recovery email delivery implemented"]
+    notifications["Notifications<br/>Channel activity, membership projections, per-channel and global trusted-header read progress,<br/>and recovery email delivery implemented;<br/>provider switch disabled until prerequisites"]
     usersDb[("Users PostgreSQL<br/>6 tables")]
     serversDb[("Servers PostgreSQL<br/>12 tables")]
     communicationsDb[("Communications MongoDB<br/>3 collections")]
@@ -65,7 +65,8 @@ flowchart TB
     traversal["STUN / TURN if required<br/>Provider TBD"]
   end
   notifications -->|Local recovery email delivery| smtp
-  servers -. "Provisional channel-access fixture contract; DIS-150 pending" .-> notifications
+  communications -->|POST channel-access decisions| servers
+  notifications -. "POST visibility-page decisions;<br/>feature switch disabled" .-> servers
   communications -. "Provisional exact-sequence fixture contract; DIS-137 pending" .-> notifications
   users -. "Avatar integration" .-> objects
   servers -. "Icon integration" .-> objects
@@ -110,8 +111,9 @@ plus the
   authenticated realtime connections and channel access. It never transports
   media.
 - Servers is the source of truth for community membership, roles, channels, and
-  permissions. Communications enforces an approved decision before admitting a
-  connection.
+  permissions. Communications requests current channel decisions from Servers
+  before admitting a connection; Notifications will request visibility pages
+  from the same provider when its remaining prerequisites are enabled.
 - Notifications reacts to business events and consumes Gateway-trusted identity;
   it does not become the source of truth for the business operation that produced
   an event.
@@ -123,6 +125,12 @@ plus the
 - Use synchronous HTTP only when an immediate user-facing decision or result is
   required. Gateway-to-Users session validation is one approved hop because it
   provides immediate logout/suspension semantics. Avoid longer synchronous chains.
+- Communications calls the Servers-owned
+  `POST /internal/v1/channel-access-decisions` contract for single-channel
+  decisions. Notifications uses its page form for text-channel visibility;
+  both calls carry the shared runtime-only service credential, while the
+  Notifications feature switches remain disabled until their other prerequisites
+  are complete.
 - RabbitMQ carries asynchronous business events. Consumers must tolerate
   duplicates, retries, and out-of-order delivery.
 - Notifications consumes the Communications-owned
@@ -130,10 +138,10 @@ plus the
   high-water mark and the Servers-owned `servers.membership_changed.v1` event
   for access-versioned read scopes. Per-channel and global mark-all read
   progress consumes the Gateway-trusted user identity; global mark-all reuses
-  complete provisional Servers visibility pages and locally projected activity,
+  complete Servers visibility pages and locally projected activity,
   while per-channel read progress also uses the provisional Communications
-  sequence-validation shape. Their real provider implementations remain
-  pending.
+  sequence-validation shape. The Servers visibility provider is implemented;
+  the remaining consumer and identity prerequisites stay pending.
 - Communications owns the authenticated WebSocket connection used for messaging
   and WebRTC signaling.
 - Audio, video, and screen media travel directly between clients through
