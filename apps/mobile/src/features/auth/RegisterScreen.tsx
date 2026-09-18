@@ -3,10 +3,13 @@ import { StyleSheet, Text, View } from 'react-native';
 import { PrimaryButton, StatusMessage, TextLink } from './components/AuthControls';
 import { AuthField } from './components/AuthField';
 import { AuthLayout } from './components/AuthLayout';
-import { useRegisterForm, mockAuthAdapter } from '@discordia/shared';
-export function RegisterScreen() {
+import { useRegisterForm, type RegisterHandler } from '@discordia/shared';
+
+type RegisterScreenProps = Readonly<{ register: RegisterHandler }>;
+
+export function RegisterScreen({ register }: RegisterScreenProps) {
   const { values, setField, errors, formError, busy, submit } = useRegisterForm(
-    mockAuthAdapter.register,
+    register,
     () => router.replace('/home'),
   );
   const { username, email, password, confirmation } = values;
