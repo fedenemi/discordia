@@ -1,6 +1,6 @@
 """Expose the WebSocket boundary for messaging and WebRTC signaling."""
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
@@ -36,6 +36,94 @@ _connection_manager = ConnectionManager(_global_adapter)
 def get_connection_manager() -> ConnectionManager:
     """Provide the active ConnectionManager instance."""
     return _connection_manager
+
+
+async def _handle_subscribe(
+    websocket: WebSocket,
+    current_user_id: UUID,
+    data: dict[str, Any],
+    access_verifier: ChannelAccessVerifier,
+    message_service: MessageService,
+    manager: ConnectionManager,
+) -> bool:
+    """Handle a channel subscription command. Return False if connection must close."""
+    try:
+        cmd = SubscribeCommand.model_validate(data)
+    except ValidationError as e:
+        err = ErrorEvent(code="invalid_format", message=str(e))
+        await websocket.send_json(err.model_dump(mode="json"))
+        return True
+
+    if not await access_verifier.can_view_channel(current_user_id, cmd.channel_id):
+        err = ErrorEvent(code="forbidden", message="Access denied to channel")
+        await websocket.send_json(err.model_dump(mode="json"))
+        return True
+
+    await manager.subscribe(websocket, cmd.channel_id)
+
+    if cmd.after is not None:
+        try:
+            missed = await message_service.get_channel_messages_after(
+                cmd.channel_id, after=cmd.after
+            )
+            for msg in missed:
+                event = ChannelMessageEvent(channel_id=cmd.channel_id, message=msg)
+                await websocket.send_json(event.model_dump(mode="json"))
+        except ChannelStreamFencedError:
+            err = ErrorEvent(code="not_found", message="Channel not found or deleted")
+            await websocket.send_json(err.model_dump(mode="json"))
+            await websocket.close(code=1008)
+            return False
+
+    return True
+
+
+async def _handle_send_message(
+    websocket: WebSocket,
+    current_user_id: UUID,
+    data: dict[str, Any],
+    access_verifier: ChannelAccessVerifier,
+    message_service: MessageService,
+    manager: ConnectionManager,
+) -> None:
+    """Handle a send message command and fan out the resulting event."""
+    try:
+        cmd = SendMessageCommand.model_validate(data)
+    except ValidationError as e:
+        err = ErrorEvent(code="invalid_format", message=str(e))
+        await websocket.send_json(err.model_dump(mode="json"))
+        return
+
+    if not await access_verifier.can_send_message(
+        current_user_id, cmd.channel_id, server_id=cmd.server_id
+    ):
+        err = ErrorEvent(code="forbidden", message="Access denied to channel")
+        await websocket.send_json(err.model_dump(mode="json"))
+        return
+
+    internal_cmd = InternalSendMessageCommand(
+        server_id=cmd.server_id,
+        channel_id=cmd.channel_id,
+        author_id=current_user_id,
+        client_message_id=cmd.client_message_id,
+        content=cmd.content,
+    )
+
+    try:
+        result = await message_service.persist_channel_message(internal_cmd)
+
+        ack = MessageAckEvent(
+            client_message_id=cmd.client_message_id,
+            message=result,
+        )
+        await websocket.send_json(ack.model_dump(mode="json"))
+
+        event = ChannelMessageEvent(channel_id=cmd.channel_id, message=result)
+        await manager.adapter.publish(cmd.channel_id, event.model_dump_json())
+
+    except (MessageValidationError, SequenceAllocationError) as e:
+        err = ErrorEvent(code="validation_error", message=str(e))
+        await websocket.send_json(err.model_dump(mode="json"))
 
 
 @router.websocket("/ws")
@@ -76,75 +164,15 @@ async def websocket_connection(
                 continue
 
             command_type = data.get("type")
-
             if command_type == "subscribe":
-                try:
-                    cmd = SubscribeCommand.model_validate(data)
-                except ValidationError as e:
-                    err = ErrorEvent(code="invalid_format", message=str(e))
-                    await websocket.send_json(err.model_dump(mode="json"))
-                    continue
-
-                if not await access_verifier.can_view_channel(current_user_id, cmd.channel_id):
-                    err = ErrorEvent(code="forbidden", message="Access denied to channel")
-                    await websocket.send_json(err.model_dump(mode="json"))
-                    continue
-
-                await manager.subscribe(websocket, cmd.channel_id)
-
-                if cmd.after is not None:
-                    try:
-                        missed = await message_service.get_channel_messages_after(
-                            cmd.channel_id, after=cmd.after
-                        )
-                        for msg in missed:
-                            event = ChannelMessageEvent(channel_id=cmd.channel_id, message=msg)
-                            await websocket.send_json(event.model_dump(mode="json"))
-                    except ChannelStreamFencedError:
-                        err = ErrorEvent(code="not_found", message="Channel not found or deleted")
-                        await websocket.send_json(err.model_dump(mode="json"))
-                        await websocket.close(code=1008)
-                        break
-
-            elif command_type == "send_message":
-                try:
-                    cmd = SendMessageCommand.model_validate(data)
-                except ValidationError as e:
-                    err = ErrorEvent(code="invalid_format", message=str(e))
-                    await websocket.send_json(err.model_dump(mode="json"))
-                    continue
-
-                if not await access_verifier.can_send_message(
-                    current_user_id, cmd.channel_id, server_id=cmd.server_id
+                if not await _handle_subscribe(
+                    websocket, current_user_id, data, access_verifier, message_service, manager
                 ):
-                    err = ErrorEvent(code="forbidden", message="Access denied to channel")
-                    await websocket.send_json(err.model_dump(mode="json"))
-                    continue
-
-                internal_cmd = InternalSendMessageCommand(
-                    server_id=cmd.server_id,
-                    channel_id=cmd.channel_id,
-                    author_id=current_user_id,
-                    client_message_id=cmd.client_message_id,
-                    content=cmd.content,
+                    break
+            elif command_type == "send_message":
+                await _handle_send_message(
+                    websocket, current_user_id, data, access_verifier, message_service, manager
                 )
-
-                try:
-                    result = await message_service.persist_channel_message(internal_cmd)
-
-                    ack = MessageAckEvent(
-                        client_message_id=cmd.client_message_id,
-                        message=result,
-                    )
-                    await websocket.send_json(ack.model_dump(mode="json"))
-
-                    event = ChannelMessageEvent(channel_id=cmd.channel_id, message=result)
-                    await manager.adapter.publish(cmd.channel_id, event.model_dump_json())
-
-                except (MessageValidationError, SequenceAllocationError) as e:
-                    err = ErrorEvent(code="validation_error", message=str(e))
-                    await websocket.send_json(err.model_dump(mode="json"))
-
             elif command_type == "websocket.disconnect":
                 break
             else:
