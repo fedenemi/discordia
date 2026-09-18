@@ -6,8 +6,13 @@ import { AuthLayout } from './components/AuthLayout';
 import { useLoginForm, type LoginHandler } from '@discordia/shared';
 type AuthScreenProps = Readonly<{ login: LoginHandler }>;
 export function AuthScreen({ login }: AuthScreenProps) {
-  const { values, setField, errors, formError, busy, submit } = useLoginForm(login, () =>
-    router.replace('/home'),
+  const { values, setField, errors, formError, busy, submit } = useLoginForm(
+    login,
+    () => router.replace('/home'),
+    {
+      email: 'nacho.local@example.com',
+      password: 'DiscordiaLocal123',
+    },
   );
   const { email, password } = values;
 
