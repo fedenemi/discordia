@@ -3,27 +3,46 @@
 DIS-119 (Web) and DIS-120 (Android) deliver the presentation slice of DIS-23.
 Screens list, create and open servers through `ServersAdapter` in the shared
 package. The adapter is a screen-facing interface, not a public HTTP contract.
-The mock keeps data only in the current application session, starts empty,
-provides one `general` text channel and one `general` voice channel, and clears
-data on logout or user change. Refreshing the application also clears it.
+Mobile now uses the Gateway adapter for creation and detail navigation. The Web
+screen still uses the mock adapter.
 
-Web preserves the real Gateway login lifecycle. Android retains simulated
-authentication. Server creation and navigation do not call the backend.
+Both clients preserve their real Gateway login lifecycle. Mobile server creation
+and navigation call Servers only through the Gateway.
 Initials are example icons; file picking, upload and file validation are pending
 DIS-105 and are not evidence that the complete DIS-23 criteria are satisfied.
 Chat and voice controls are not implemented in this slice.
 
 ## Integration boundary
 
-Replace the shared mock adapter after agreeing the Gateway contracts. DIS-118
-owns creation, owner access and default channels; DIS-149 owns accessible-server
-navigation. The list here represents this session's created servers: an actual
-membership-list API must be agreed before remote listing is connected.
+DIS-118 owns creation, owner access and default channels; DIS-149 owns
+accessible-server navigation. The Mobile adapter consumes both contracts. Its
+list represents this session's created servers because an actual membership-list
+API must be agreed before remote listing is connected.
 Keep request IDs/idempotency and transport error mapping in that adapter;
 screens must not invent endpoints or enforce domain authorization.
 Name validation follows the current Servers schema (nonblank printable text,
-at most 100 Unicode code points). The initial text and voice channels are named
-`general` in the existing Servers implementation.
+at most 100 Unicode code points). The initial text channel is named `general` and
+the voice channel is named `general-voice`.
+
+## Mobile Gateway integration — 2026-09-18
+
+- `POST /api/v1/servers` creates the server with a client-generated idempotency
+  UUID and maps the returned default text and voice channels.
+- `GET /api/v1/servers/{server_id}` reloads navigation data for a server the
+  authenticated user can access.
+- Both calls use the active Mobile access token and the Gateway `Bearer`
+  authorization contract. Clients never send the reserved user identity header.
+- Safe UI messages cover expired sessions, forbidden or missing servers,
+  invalid input, malformed responses and network failure.
+- The temporary created-server list is isolated by authenticated user and is
+  cleared when the active identity changes. It is not presented as a remote
+  membership list.
+- The Servers Gateway-contract correction is merged. A local authenticated HTTP
+  run verified `Gateway → Servers → PostgreSQL`: creation returned `201`, detail
+  returned `200`, and both default channels were persisted and returned.
+- The remaining runtime evidence is the same flow initiated from Mobile on the
+  connected Android device; bundle exports do not replace that check.
+- Icon selection/upload remains out of scope while DIS-105 is unresolved.
 
 ## Local review
 

@@ -86,5 +86,4 @@ export const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '600',
   },
-  bottom: { borderTopWidth: 1, borderColor: '#303044', padding: 12 },
 });

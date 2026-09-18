@@ -15,6 +15,7 @@ import {
   serverInitials,
   type ServerDetail,
 } from '@discordia/shared';
+import { mobileServersAdapter } from '../../core/mobileServersAdapter';
 import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
 
@@ -25,7 +26,7 @@ export function ServerList({
   create: () => void;
   open: (id: string) => void;
 }) {
-  const state = useServerList();
+  const state = useServerList(mobileServersAdapter);
   useFocusEffect(state.retry);
   return (
     <FlatList
@@ -68,7 +69,7 @@ export function CreateServer({
   cancel: () => void;
   created: (server: ServerDetail) => void;
 }) {
-  const form = useCreateServer(created);
+  const form = useCreateServer(created, mobileServersAdapter);
   return (
     <KeyboardAvoidingView
       style={styles.body}
@@ -113,7 +114,7 @@ export function CreateServer({
 }
 
 export function ServerDetails({ id, back }: { id: string; back: () => void }) {
-  const state = useServerDetail(id);
+  const state = useServerDetail(id, mobileServersAdapter);
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <ServerButton title="Volver a mis servidores" onPress={back} />
@@ -189,7 +190,7 @@ function ServerNameField({ form }: { form: ReturnType<typeof useCreateServer> })
         placeholderTextColor="#A6A6B8"
         style={[styles.input, Boolean(form.nameError) && styles.invalid]}
         returnKeyType="done"
-        onSubmitEditing={() => void form.submit()}
+        submitBehavior="blurAndSubmit"
       />
       <Text style={styles.hint}>Hasta 100 caracteres.</Text>
       {Boolean(form.nameError) && (
