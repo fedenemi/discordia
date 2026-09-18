@@ -15,6 +15,7 @@ contracts.
 - Python 3.13
 - `uv` 0.12.5 or compatible
 - PostgreSQL 17
+- RabbitMQ 4 when recovery publication is enabled
 
 ## Setup
 
@@ -106,11 +107,21 @@ An enabled recovery request accepts `{"email":"learner@example.com"}` and always
 returns HTTP `202` with a generic message for valid input. Users stores only the
 SHA-256 token hash. Recipient and bearer plaintext are sealed in memory using the
 version-one AES-256-GCM contract maintained by Notifications, and the reset row plus
-protected outbox intent commit atomically. RabbitMQ publication belongs to DIS-147;
-until then the durable work remains pending in `identity_outbox`.
+protected outbox intent commit atomically. When `RECOVERY_PUBLISHER_ENABLED` is true,
+a bounded background worker publishes that durable work to RabbitMQ with mandatory
+routing and publisher confirms. Broker failures are recorded and retried without
+failing the request API; confirmed or expired work has its protected bytes erased.
 Gateway does not yet expose this as an unauthenticated application route or apply its
 recovery-specific edge limit. The direct URLs above are therefore only for diagnostics
 and tests until that integration is completed.
+
+Request acceptance and publication are independent switches so already accepted work can
+drain while new recovery requests are disabled. RabbitMQ host, port, runtime credential,
+virtual host, connection timeout, and publish-confirm timeout use the documented
+`RABBITMQ_*` variables in `.env.example`. DIS-114 owns enabling and mapping them in the
+deployed Compose flow. The publication transaction, duplicate window, retry schedule,
+expiry behavior, and session boundary are explained in
+[ADR 0007](docs/adr/0007-recovery-outbox-publication.md).
 
 Password-reset consumption remains available independently of new-request issuance so an
 already-issued one-hour link is not invalidated by disabling delivery. The client submits
@@ -135,4 +146,14 @@ Run the PostgreSQL integration test after starting the test environment from
 
 ```bash
 RUN_POSTGRES_INTEGRATION_TESTS=1 uv run pytest tests/integration
+```
+
+With the isolated RabbitMQ test service running, verify the real producer route as well:
+
+```bash
+RUN_POSTGRES_INTEGRATION_TESTS=1 \
+RUN_RABBITMQ_INTEGRATION_TESTS=1 \
+TEST_DATABASE_ENV_FILE=../discordia-infra/.env.test \
+RABBITMQ_TEST_ENV_FILE=../discordia-infra/.env.test \
+uv run pytest tests/integration/test_recovery_rabbitmq.py
 ```
