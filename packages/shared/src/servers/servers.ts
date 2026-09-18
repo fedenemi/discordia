@@ -4,13 +4,23 @@ export type ServerSummary = Readonly<{
   name: string;
   iconUrl?: string;
 }>;
+export type ChannelKind = 'text' | 'voice';
 export type ServerChannel = Readonly<{
   id: string;
   name: string;
-  kind: 'text' | 'voice';
+  kind: ChannelKind;
+  topic?: string;
+  categoryId?: string;
 }>;
 export type ServerDetail = ServerSummary &
   Readonly<{ channels: readonly ServerChannel[] }>;
+
+export type CreateChannelInput = Readonly<{
+  name: string;
+  kind: ChannelKind;
+  topic?: string;
+  categoryId?: string;
+}>;
 
 export type ServersAdapter = Readonly<{
   list(): Promise<readonly ServerSummary[]>;
@@ -33,6 +43,39 @@ export function validateServerName(value: string): string | undefined {
 
 export function serverInitials(name: string): string {
   return [...name.trim()].slice(0, 2).join('').toLocaleUpperCase('es-AR');
+}
+
+/** Mirrors the DIS-121 channel metadata contract before transport. */
+export function validateChannelName(value: string): string | undefined {
+  if (!value.trim()) return 'Ingresá un nombre para el canal.';
+  if ([...value].length > 100)
+    return 'El nombre puede tener hasta 100 caracteres.';
+  if (/[^\S ]|[\p{C}\p{Zl}\p{Zp}]/u.test(value.trim())) {
+    return 'Usá un nombre sin saltos de línea ni caracteres de control.';
+  }
+  return undefined;
+}
+
+export function validateChannelTopic(value: string): string | undefined {
+  if ([...value].length > 1024)
+    return 'El tema puede tener hasta 1024 caracteres.';
+  const withoutNewlines = value.replaceAll('\n', '');
+  if (/[\p{C}\p{Zl}\p{Zp}]/u.test(withoutNewlines)) {
+    return 'Usá un tema sin tabulaciones ni caracteres de control.';
+  }
+  return undefined;
+}
+
+export function normalizeChannelInput(
+  input: CreateChannelInput,
+): CreateChannelInput {
+  const topic = input.topic?.trim() ?? '';
+  return {
+    name: input.name.trim().toLowerCase(),
+    kind: input.kind,
+    ...(topic ? { topic } : {}),
+    ...(input.categoryId ? { categoryId: input.categoryId } : {}),
+  };
 }
 
 export function serverErrorMessage(error: unknown): string {

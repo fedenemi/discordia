@@ -8,7 +8,10 @@ import { mockServersAdapter } from './mockServersAdapter';
 import { useCreateServer, useServerDetail, useServerList } from './hooks';
 import {
   ServerError,
+  normalizeChannelInput,
   serverInitials,
+  validateChannelName,
+  validateChannelTopic,
   validateServerName,
   type ServersAdapter,
   type ServerDetail,
@@ -52,6 +55,28 @@ describe('Server fixtures and validation', () => {
     for (const valid of [' Comunidad ', 'a'.repeat(100), '🎮'.repeat(100)])
       expect(validateServerName(valid)).toBeUndefined();
     expect(serverInitials(' 🎮 Comunidad ')).toBe('🎮 ');
+  });
+  it('matches the channel metadata validation and normalization contract', () => {
+    for (const invalid of ['', '   ', 'a'.repeat(101), 'a\nb', 'a\tb']) {
+      expect(validateChannelName(invalid)).toBeTruthy();
+    }
+    for (const valid of [' General ', 'sala de rol', '🎮'.repeat(100)]) {
+      expect(validateChannelName(valid)).toBeUndefined();
+    }
+    expect(validateChannelTopic('línea uno\nlínea dos')).toBeUndefined();
+    expect(validateChannelTopic('tema\tprivado')).toBeTruthy();
+    expect(validateChannelTopic('a'.repeat(1025))).toBeTruthy();
+    expect(
+      normalizeChannelInput({
+        name: ' General ',
+        kind: 'text',
+        topic: '  Charlas generales  ',
+      }),
+    ).toEqual({
+      name: 'general',
+      kind: 'text',
+      topic: 'Charlas generales',
+    });
   });
   it('creates once, opens both channels and clears data across logout', async () => {
     expect(await mockServersAdapter.list()).toEqual([]);
