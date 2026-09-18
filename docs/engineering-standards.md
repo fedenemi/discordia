@@ -115,20 +115,26 @@ function limit. Additional exceptions must be narrow and enforced consistently.
   reader unfamiliar with the code enough context to understand when the module is
   used, what responsibility belongs there, how it relates to adjacent layers, and
   any important external boundary. A compressed architectural slogan is not enough.
-- Document public classes and protocols, plus non-trivial functions and methods
-  including private helpers, by their contract and intent rather than by restating
-  their names or types.
-- Record non-obvious I/O, lifecycle, expected failures, concurrency, security,
-  and trust-boundary behavior. Use `Args`, `Returns`, and `Raises` only when they
-  add information.
-- A docstring that only paraphrases the symbol name or type does not satisfy this
-  requirement. Explain why the boundary exists and the behavior a caller must know;
-  omit implementation narration that is already obvious from the code.
-- Infrastructure adapters state network I/O, resource ownership, and sensitive
-  credential handling where relevant.
-- Keep docstrings concise and synchronized with behavior. Do not require them in
-  empty `__init__.py`, generated migrations, trivial entrypoints, or clear tests.
-- Never place secrets or credential-bearing examples in docstrings.
+- Document public classes and protocols, plus decision-bearing functions and private
+  helpers. Decision-bearing code includes security, transactions, ownership,
+  concurrency, idempotency, retries, failure handling, and deliberately limited
+  guarantees.
+- Use a multi-paragraph teaching docstring when needed: start with responsibility,
+  then explain **why** the design exists, its invariants and consequences, and any
+  relevant ownership, sensitive data, lifecycle, concurrency, retry, failure, or
+  non-guarantee. Explain the concrete risk prevented by a non-obvious design.
+- Follow the `RecoveryPublication` pattern: “stores recovery data” is insufficient;
+  explain why the row is locked, why the payload is encrypted, what exposure permits,
+  and why broker confirmation does not mean email delivery.
+- One line is appropriate only for genuinely obvious symbols. Do not add filler,
+  narrate syntax, duplicate issue history or ADRs, or invent guarantees.
+- Keep claims synchronized with source and canonical docs. Infrastructure adapters
+  must explain external I/O, resource ownership, timeouts or confirmations, retries,
+  and credential handling where relevant.
+- `Args`, `Returns`, and `Raises` are optional and must add meaning beyond the
+  signature. Never place secrets or credential-bearing examples in docstrings.
+- Exempt empty `__init__.py`, generated migrations, trivial entrypoints, obvious
+  data-only transport shapes, accessors, and clear tests.
 
 ## Architecture documentation
 

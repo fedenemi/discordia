@@ -9,7 +9,11 @@ Repository documentation may add local constraints but cannot weaken it.
   flow, data ownership, and security decisions a student can inspect directly. Do
   not introduce production-scale architecture unless the issue requires it.
 - Write source code, identifiers, comments, docstrings, configuration comments,
-  commit messages, and repository documentation in English. Don't skip useful docstrings.
+  commit messages, and repository documentation in English.
+- Treat docstrings as a teaching surface. For decision-bearing production code,
+  explain the reason, protected invariants, consequences, and relevant lifecycle,
+  security, concurrency, or failure behavior; a one-line paraphrase is insufficient.
+  Follow [Engineering standards](engineering-standards.md#python-documentation).
 - Treat the user's current request and the approved Linear issue as the scope.
   Current source and configuration are the authority for existing behavior.
 - Preserve all pre-existing staged, unstaged, and untracked work. Never discard,
@@ -114,6 +118,8 @@ acceptance criterion, constraint, or out-of-scope decision.
   build infrastructure for failures outside the approved contract.
 - Call out dependency, migration, configuration, public contract, deployment,
   and cross-service impact explicitly.
+- Identify touched decision-bearing symbols that need explanatory docstrings and the
+  current source or canonical document that verifies their claims.
 - A migration-sensitive change alters migrations, indexes, data transformations,
   or schema/ORM declarations. A configuration-sensitive change alters an
   environment value's name, meaning, requiredness, default, validation, secret
@@ -127,6 +133,8 @@ acceptance criterion, constraint, or out-of-scope decision.
 - Make the smallest complete change that satisfies the approved outcome.
 - Follow [Engineering standards](engineering-standards.md) and reuse maintained
   boundaries before creating abstractions or helpers.
+- Update decision-rich docstrings alongside the behavior they explain; a learner
+  should not need old issue history to discover the maintained reason or limitation.
 - Keep business-significant behavior visible. Do not hide a short direct workflow
   behind pass-through layers, interfaces without a current boundary need, or files
   created only to make the design look extensible.
@@ -159,6 +167,8 @@ acceptance criterion, constraint, or out-of-scope decision.
   suggests unexpected workspace changes. Targeted edits do not require one.
 - Review task-owned staged, unstaged, and untracked content. Start with changed
   names and use bounded sections for diffs over 60 lines.
+- Verify touched docstrings against current source and canonical docs. They must state
+  the important reason or limitation without promising a stronger guarantee.
 
 Save large command output to a task-specific temporary log:
 
