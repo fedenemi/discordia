@@ -25,11 +25,16 @@ async def create_server(
     user_id: UUID,
     request: CreateServerRequest,
 ) -> tuple[CreateServerResponse, bool]:
-    """Create a new server or return the existing one for a duplicate request.
+    """Create one complete community or replay a previously completed request.
 
-    Returns a tuple of ``(response, created)`` where *created* is ``True``
-    when a new server was bootstrapped and ``False`` when an existing server
-    matched the idempotency key (user_id + request_id).
+    ``user_id`` plus the client ``request_id`` identifies a sequential retry. A found
+    server returns its stored result; otherwise bootstrap and commit happen atomically.
+    The database uniqueness constraint prevents duplicate roots, but this service does
+    not yet translate a simultaneous insert conflict into a replay response, so the
+    current idempotency guarantee is narrower than full concurrent duplicate handling.
+
+    The returned flag is true only for the transaction committed by this call. Server
+    creation currently stages no community outbox event.
     """
     # Idempotency check: return existing server if request_id was already used.
     existing = await repository.find_server_by_creation_request(

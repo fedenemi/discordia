@@ -1,4 +1,11 @@
-"""Map community state owned exclusively by the Servers service."""
+"""Map the community invariants enforced by the Servers database.
+
+Servers is the source of truth for community membership and permission state. These
+models use scoped foreign keys, uniqueness, lifecycle checks, and stable identifiers to
+keep one community from referencing another and to preserve concurrency fences. The
+schema does not itself authorize operations or publish events; application workflows
+must lock, recheck, and write the constrained rows in the documented order.
+"""
 
 from datetime import datetime
 from uuid import UUID, uuid4
@@ -26,7 +33,15 @@ from app.db.base import Base
 
 
 class Server(Base):
-    """Community root with deferred owner-membership and default-role references."""
+    """Anchor community ownership, default access, and the access-version fence.
+
+    Owner membership and default role must belong to this same server. Their composite
+    foreign keys are deferred so bootstrap can insert the mutually dependent root,
+    membership, and role in one transaction, while commit still rejects missing or
+    cross-community references. ``access_version`` is the monotonic value carried by
+    permission-sensitive events; the schema stores it but workflows decide when to
+    advance it.
+    """
 
     __tablename__ = "servers"
     __table_args__ = (
@@ -76,7 +91,14 @@ class Server(Base):
 
 
 class Membership(Base):
-    """One current membership incarnation for a user in a community."""
+    """Represent one current incarnation of a user's community membership.
+
+    A user has at most one row per server, but leaving and later rejoining receives a
+    new membership ID. References such as role assignments and ownership proposals use
+    that ID so authority attached to an old incarnation cannot silently transfer to a
+    new join. The table records membership state only; callers still enforce bans,
+    authorization, and server-level lock ordering.
+    """
 
     __tablename__ = "memberships"
     __table_args__ = (
@@ -93,7 +115,14 @@ class Membership(Base):
 
 
 class Invitation(Base):
-    """Bounded-use invitation storing only its token verification hash."""
+    """Store bounded invitation state without retaining a usable bearer token.
+
+    Only a 32-byte lookup hash is persisted, limiting the effect of ordinary database
+    inspection. Expiry, revocation, and maximum-use constraints reject impossible rows,
+    but they do not by themselves make redemption single-winner: a consumer must lock
+    the server and invitation, recheck eligibility, then increment ``use_count`` in the
+    same transaction.
+    """
 
     __tablename__ = "invitations"
     __table_args__ = (
@@ -137,7 +166,13 @@ class Category(Base):
 
 
 class Channel(Base):
-    """Text or voice channel with null-aware scoped-name uniqueness."""
+    """Keep a versioned text or voice channel inside one community and category.
+
+    The composite category reference prevents cross-server placement. PostgreSQL's
+    nulls-not-distinct uniqueness also treats uncategorized channels as one scope, so
+    two top-level channels of the same kind-independent name cannot slip through the
+    usual ``NULL`` exception. ``version`` lets mutations reject stale concurrent edits.
+    """
 
     __tablename__ = "channels"
     __table_args__ = (
@@ -181,7 +216,13 @@ class Channel(Base):
 
 
 class Role(Base):
-    """Versioned community role ordered by a unique hierarchy position."""
+    """Order a versioned role at one unambiguous position inside its community.
+
+    Positions are unique per server so higher/lower comparisons cannot tie, and the
+    version supports optimistic conflict detection by role-changing workflows. The row
+    does not grant authority on its own: permissions and membership assignments remain
+    explicit, server-scoped records, and application policy must interpret hierarchy.
+    """
 
     __tablename__ = "roles"
     __table_args__ = (
@@ -206,7 +247,13 @@ class Role(Base):
 
 
 class RolePermission(Base):
-    """One approved permission grant attached to a community role."""
+    """Grant one allowlisted community capability to a role.
+
+    The database rejects unknown permission names so stored authority cannot exceed the
+    vocabulary understood by Servers. Absence means no grant; this table contains no
+    deny rule or resource override, and ``administrator`` semantics remain an
+    application authorization decision rather than an implicit database shortcut.
+    """
 
     __tablename__ = "role_permissions"
     __table_args__ = (
@@ -226,7 +273,13 @@ class RolePermission(Base):
 
 
 class MembershipRole(Base):
-    """Explicit role assignment fenced to one membership incarnation and server."""
+    """Fence an explicit role assignment to one membership incarnation and server.
+
+    Composite foreign keys require membership and role to belong to the recorded
+    community, preventing cross-server authority. Deleting a non-owner membership
+    cascades its assignments, so a later rejoin with a new membership ID does not regain
+    old roles; role deletion is restricted so authority is never discarded implicitly.
+    """
 
     __tablename__ = "membership_roles"
     __table_args__ = (
@@ -260,7 +313,14 @@ class MembershipRole(Base):
 
 
 class ServerBan(Base):
-    """Retained ban command with at most one active ban per user and server."""
+    """Retain moderation history while allowing only one active community ban.
+
+    Actor plus request ID makes a repeated moderation command identifiable, while the
+    partial unique index prevents two active bans for the same target. Revocation keeps
+    the original row and requires timestamp and actor together. Join/ban workflows must
+    still lock the server and recheck this state; constraints alone do not serialize a
+    concurrent membership insertion.
+    """
 
     __tablename__ = "server_bans"
     __table_args__ = (
@@ -303,7 +363,14 @@ class ServerBan(Base):
 
 
 class OwnershipTransfer(Base):
-    """Explicit ownership proposal retaining historical external identifiers."""
+    """Retain an explicit ownership proposal and its historical participants.
+
+    At most one proposal may be pending for a server, and resolution time must agree
+    with terminal status. ``target_membership_id`` is intentionally not a foreign key:
+    departure must not erase transfer history. Acceptance must therefore lock the
+    server and recheck that the same membership incarnation still belongs to the target
+    user before changing ownership; the schema alone does not perform that workflow.
+    """
 
     __tablename__ = "ownership_transfers"
     __table_args__ = (
@@ -354,7 +421,14 @@ class OwnershipTransfer(Base):
 
 
 class ChannelDeletion(Base):
-    """Minimal tombstone tracking both remote channel-purge acknowledgements."""
+    """Retain a deletion fence until both remote data owners acknowledge purging.
+
+    The tombstone survives removal of the channel row and carries the server access
+    version that made the deletion authoritative. Communications and Notifications can
+    set their separate acknowledgement timestamps conditionally, making redelivery
+    idempotent. Neither acknowledgement proves the other completed, so cleanup must not
+    discard this record until both are present.
+    """
 
     __tablename__ = "channel_deletions"
     __table_args__ = (
@@ -387,7 +461,14 @@ class ChannelDeletion(Base):
 
 
 class CommunityOutbox(Base):
-    """Durable requests for the three approved community event contracts."""
+    """Persist approved community event intent beside the authoritative state change.
+
+    The stable row ID, event allowlist, payload object, and ``access_version`` provide
+    the fence consumers need to reject stale membership, permission, or channel-deletion
+    information. Pending, published, and failed fields record producer progress for a
+    later publisher; this schema does not itself send events or claim exactly-once
+    delivery, so consumers must tolerate a stable event being delivered again.
+    """
 
     __tablename__ = "community_outbox"
     __table_args__ = (
