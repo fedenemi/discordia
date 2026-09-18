@@ -3,10 +3,16 @@ import { AuthError, type AuthErrorCode } from './authError';
 import {
   createGatewaySessionClient,
   GatewaySessionError,
+  type AuthenticatedSession,
+  type GatewaySessionClient,
   type GatewaySessionErrorCode,
   type RefreshTokenDelivery,
 } from './gatewaySessionClient';
-import type { RegisterHandler } from './types';
+import type {
+  AuthenticatedUser,
+  RegisterHandler,
+  RegisterInput,
+} from './types';
 
 const REGISTRATION_ERRORS: Partial<
   Record<GatewaySessionErrorCode, { code: AuthErrorCode; message: string }>
@@ -34,6 +40,35 @@ const REGISTRATION_ERRORS: Partial<
   },
 };
 
+export type GatewayRegistrationResult = Readonly<{
+  session: AuthenticatedSession;
+  user: AuthenticatedUser;
+}>;
+
+export async function registerGatewayAccount(
+  client: Pick<GatewaySessionClient, 'registerAccount'>,
+  input: RegisterInput,
+): Promise<GatewayRegistrationResult> {
+  try {
+    return {
+      session: await client.registerAccount(input),
+      user: {
+        email: input.email.trim().toLowerCase(),
+        displayName: input.username.trim(),
+      },
+    };
+  } catch (error) {
+    if (error instanceof GatewaySessionError) {
+      const mapped = REGISTRATION_ERRORS[error.code];
+      throw new AuthError(
+        mapped?.code ?? 'registration_failed',
+        mapped?.message ?? error.message,
+      );
+    }
+    throw error;
+  }
+}
+
 export function createGatewayRegistration(
   apiBaseUrl: string,
   refreshTokenDelivery: RefreshTokenDelivery,
@@ -44,22 +79,8 @@ export function createGatewayRegistration(
   });
 
   return async (input) => {
-    try {
-      const session = await client.registerAccount(input);
-      setActiveSession(session);
-      return {
-        email: input.email.trim().toLowerCase(),
-        displayName: input.username.trim(),
-      };
-    } catch (error) {
-      if (error instanceof GatewaySessionError) {
-        const mapped = REGISTRATION_ERRORS[error.code];
-        throw new AuthError(
-          mapped?.code ?? 'registration_failed',
-          mapped?.message ?? error.message,
-        );
-      }
-      throw error;
-    }
+    const { session, user } = await registerGatewayAccount(client, input);
+    setActiveSession(session);
+    return user;
   };
 }

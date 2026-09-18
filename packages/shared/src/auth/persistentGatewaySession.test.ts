@@ -75,6 +75,48 @@ describe('persistent Gateway session', () => {
     );
   });
 
+  it('registers with body delivery and persists the returned refresh token', async () => {
+    const persistence = createPersistence(null);
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse(sessionResponse(), 201));
+    const session = createPersistentGatewaySession({
+      apiBaseUrl: 'https://gateway.example.test',
+      fetch: fetchMock,
+      persistence,
+    });
+
+    await expect(
+      session.register({
+        username: ' New User ',
+        email: ' NEW@example.test ',
+        password: 'Password1',
+      }),
+    ).resolves.toEqual({
+      displayName: 'New User',
+      email: 'new@example.test',
+    });
+    expect(persistence.write).toHaveBeenCalledWith({
+      user: {
+        displayName: 'New User',
+        email: 'new@example.test',
+      },
+      refreshToken: 'next-refresh',
+    });
+    expect(getActiveSession()?.accessToken).toBe('access-token');
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://gateway.example.test/api/v1/users',
+      expect.objectContaining({
+        body: JSON.stringify({
+          display_name: ' New User ',
+          email: ' NEW@example.test ',
+          password: 'Password1',
+          refresh_token_delivery: 'body',
+        }),
+      }),
+    );
+  });
+
   it('restores presentation identity only after refreshing the saved session', async () => {
     const persistence = createPersistence();
     const fetchMock = vi

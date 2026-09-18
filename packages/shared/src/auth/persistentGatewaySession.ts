@@ -10,7 +10,13 @@ import {
   GatewaySessionError,
   type AuthenticatedSession,
 } from './gatewaySessionClient';
-import type { AuthenticatedUser, LoginHandler, LogoutHandler } from './types';
+import { registerGatewayAccount } from './gatewayRegistration';
+import type {
+  AuthenticatedUser,
+  LoginHandler,
+  LogoutHandler,
+  RegisterHandler,
+} from './types';
 
 export type PersistentSessionRecord = Readonly<{
   user: AuthenticatedUser;
@@ -27,6 +33,7 @@ export type PersistentGatewaySession = Readonly<{
   clearLocal(): Promise<void>;
   login: LoginHandler;
   logout: LogoutHandler;
+  register: RegisterHandler;
   refresh(): Promise<void>;
   restore(): Promise<AuthenticatedUser | undefined>;
 }>;
@@ -101,6 +108,11 @@ export function createPersistentGatewaySession({
         getActiveSession()?.refreshToken ?? stored?.refreshToken;
       if (refreshToken) await client.revokeCurrentSession(refreshToken);
       await clearLocal();
+    },
+    async register(input) {
+      const { session, user } = await registerGatewayAccount(client, input);
+      await persist(session, user);
+      return user;
     },
     async refresh() {
       const stored = await persistence.read();
