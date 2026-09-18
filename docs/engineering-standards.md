@@ -119,15 +119,27 @@ function limit. Additional exceptions must be narrow and enforced consistently.
   helpers. Decision-bearing code includes security, transactions, ownership,
   concurrency, idempotency, retries, failure handling, and deliberately limited
   guarantees.
-- Use a multi-paragraph teaching docstring when needed: start with responsibility,
-  then explain **why** the design exists, its invariants and consequences, and any
-  relevant ownership, sensitive data, lifecycle, concurrency, retry, failure, or
-  non-guarantee. Explain the concrete risk prevented by a non-obvious design.
-- Follow the `RecoveryPublication` pattern: “stores recovery data” is insufficient;
-  explain why the row is locked, why the payload is encrypted, what exposure permits,
-  and why broker confirmation does not mean email delivery.
+- A decision-rich docstring answers the relevant questions below. Use multiple
+  paragraphs or a short list when that is what the explanation needs; brevity does
+  not outrank teaching the decision.
+  - What responsibility does the symbol own, and where is the adjacent boundary?
+  - Why does this design exist, and what concrete risk makes an apparently simpler
+    design unsafe or insufficient?
+  - Where do ownership, lifecycle, and transaction boundaries begin and end?
+  - What security, privacy, or trust assumptions apply, and what would exposure of
+    sensitive data permit?
+  - Which invariants, idempotency, concurrency, ordering, retry, and failure semantics
+    must callers or maintainers preserve?
+  - Which tempting guarantees does the implementation intentionally not provide?
+- For example, `"""Store recovery publication data."""` is weak. A strong
+  `RecoveryPublication` docstring explains that the database row stays locked because
+  the schema has no lease, the payload remains encrypted because disclosure permits an
+  account reset until expiry, broker confirmation does not prove email delivery, and
+  the confirm-before-commit window requires stable IDs and consumer deduplication. The
+  maintained source and recovery-publication ADR remain authoritative for those claims.
 - One line is appropriate only for genuinely obvious symbols. Do not add filler,
-  narrate syntax, duplicate issue history or ADRs, or invent guarantees.
+  narrate syntax, duplicate issue history or ADRs, make unexplained guarantees, or add
+  mechanical verbosity.
 - Keep claims synchronized with source and canonical docs. Infrastructure adapters
   must explain external I/O, resource ownership, timeouts or confirmations, retries,
   and credential handling where relevant.
