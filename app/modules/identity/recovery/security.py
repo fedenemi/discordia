@@ -59,7 +59,14 @@ class Sha256RecoveryTokenLookupKeyDeriver:
 
 
 class AesGcmRecoveryEnvelopeSealer:
-    """Produce the exact version-one protected envelope consumed by Notifications."""
+    """Produce the version-one protected envelope consumed by Notifications.
+
+    Notifications must recover the recipient and reset bearer to build the email, so a
+    one-way hash is insufficient; plaintext storage would expose personal data and a
+    temporary password to database and broker tooling. AES-256-GCM encrypts both values
+    and authenticates immutable routing metadata, preventing ciphertext from being
+    transplanted to a different event, user, reset, or expiry.
+    """
 
     def __init__(self, *, key_id: str, key: bytes) -> None:
         """Retain validated dedicated key material for process-local encryption only."""

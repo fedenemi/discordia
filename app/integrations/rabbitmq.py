@@ -28,6 +28,13 @@ class RabbitMqRecoveryEventPublisher:
     """
 
     def __init__(self, settings: RabbitMqSettings) -> None:
+        """Validate broker settings and retain one reconnectable broker session.
+
+        Connection parameters expose the secret only at this adapter boundary. No
+        socket is opened during construction; the first publish connects, and any
+        ambiguous broker failure clears the cached resources so a durable retry starts
+        with a fresh channel.
+        """
         self._connection_parameters = settings.connection_parameters
         self._publish_timeout_seconds = settings.publish_timeout_seconds
         self._connection: AbstractConnection | None = None
@@ -35,7 +42,13 @@ class RabbitMqRecoveryEventPublisher:
         self._exchange: AbstractExchange | None = None
 
     async def publish(self, event: SerializedRecoveryEvent) -> None:
-        """Publish one protected event and fail on nack, timeout, or missing route."""
+        """Publish one protected event and fail on nack, timeout, or missing route.
+
+        Persistent delivery, publisher confirms, and mandatory routing establish only
+        that RabbitMQ accepted and routed the event. They do not prove Notifications
+        consumed it or SMTP delivered mail; the outbox worker records this narrower
+        boundary and retries every non-confirmed outcome.
+        """
         try:
             exchange = await self._get_exchange()
             confirmation = await exchange.publish(

@@ -63,7 +63,14 @@ class HealthSettings(BaseModel):
 
 
 class AuthenticationSettings(BaseModel):
-    """Constrain token lifetimes, hashing pressure, cookies, and Users' signing authority."""
+    """Constrain token lifetimes, hashing pressure, and Users' signing authority.
+
+    Access tokens remain short lived and sessions have a fixed upper bound. The private
+    key path belongs only to Users, while Gateway receives public verification material.
+    Cookie origin configuration is kept beside the cookie policy because an empty list
+    must fail browser refresh and logout closed rather than silently disabling CSRF
+    protection.
+    """
 
     private_key_path: Path = Path("../discordia-infra/.secrets/auth/users/private.pem")
     key_id: Annotated[
@@ -111,7 +118,13 @@ class AuthenticationSettings(BaseModel):
 
 
 class RecoverySettings(BaseModel):
-    """Keep protected recovery work inert until matching key material is configured."""
+    """Keep recovery issuance inert until dedicated envelope material is valid.
+
+    Users and Notifications must share this AES-256-GCM key, but it must not be reused
+    as the access-token signing key. Validation happens only when issuance is enabled
+    and outside Pydantic's input-bearing error rendering so invalid secret material is
+    neither required by unrelated deployments nor reflected in startup diagnostics.
+    """
 
     enabled: bool = False
     envelope_key_id: str = ""
@@ -160,7 +173,13 @@ class RabbitMqSettings(BaseModel):
 
 
 class RecoveryPublisherSettings(BaseModel):
-    """Bound recovery publication work without coupling it to request acceptance."""
+    """Bound recovery publication without coupling it to request acceptance.
+
+    Issuance and publication use separate switches so operators can stop creating new
+    recovery work while allowing already committed outbox rows to drain. Batch size and
+    polling cadence bound one process's background work; retry timing remains a durable
+    outbox policy rather than a configuration-controlled guarantee.
+    """
 
     enabled: bool = False
     poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)

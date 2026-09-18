@@ -128,7 +128,15 @@ class AccessTokenIssuer(Protocol):
 
 
 class LoginService:
-    """Enforce credential, race-check, and issuance ordering for one login attempt."""
+    """Enforce resource-safe and race-safe ordering for one login attempt.
+
+    The first account snapshot is detached before Argon2id starts, so deliberately
+    expensive password work holds neither a pooled connection nor a row lock. A fresh
+    transaction then locks and rechecks password hash, status, and security version;
+    suspension or credential changes that raced with verification therefore cannot
+    create a session from stale state. Credentials are returned only after insertion
+    commits, and every rejected credential or account state uses one public failure.
+    """
 
     def __init__(
         self,

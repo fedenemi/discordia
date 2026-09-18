@@ -92,7 +92,14 @@ class RefreshTokenLookupKeyDeriver(Protocol):
 
 
 class SessionLifecycleService:
-    """Apply the authoritative validity, single-use refresh, and logout rules."""
+    """Apply authoritative validation, single-use refresh, and idempotent logout.
+
+    Gateway has already authenticated immutable JWT claims, but only Users can decide
+    whether their account and database session remain current. Refresh rotates the
+    stored lookup key before returning its replacement and caps access-token expiry at
+    the session's fixed deadline. Logout deliberately treats absent, malformed, unknown,
+    and previously revoked credentials as success so retries cannot enumerate sessions.
+    """
 
     def __init__(
         self,
@@ -121,7 +128,13 @@ class SessionLifecycleService:
         return current_identity
 
     async def refresh(self, presented_refresh_token: str) -> RefreshedSession:
-        """Rotate one refresh credential and mint identity only after the atomic win."""
+        """Rotate one refresh credential and mint identity only after the atomic win.
+
+        Persistence conditionally replaces the lookup key under account-then-session
+        locks. Concurrent requests presenting the same bearer can start, but only the
+        winner still finds that key. There is no grace copy: losing the response after
+        commit requires login again rather than weakening the single-use guarantee.
+        """
         presented_lookup_key = self._refresh_token_lookup_key_deriver.derive(
             presented_refresh_token
         )
