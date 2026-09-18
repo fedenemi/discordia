@@ -24,7 +24,7 @@ _DEFAULT_ROLE_PERMISSIONS = (
 )
 
 _DEFAULT_TEXT_CHANNEL_NAME = "general"
-_DEFAULT_VOICE_CHANNEL_NAME = "general"
+_DEFAULT_VOICE_CHANNEL_NAME = "general-voice"
 
 
 class ServerBootstrapResult:
@@ -124,6 +124,11 @@ async def create_server_atomically(
     )
     session.add(server)
 
+    # Insert the parent row before its dependants. Its owner/default-role
+    # references are deferred until commit, which is what allows the remaining
+    # bootstrap rows to satisfy the circular ownership graph atomically.
+    await session.flush([server])
+
     # 2. Owner membership.
     membership = Membership(
         id=membership_id,
@@ -140,6 +145,11 @@ async def create_server_atomically(
         hierarchy_position=0,
     )
     session.add(role)
+
+    # Materialize the parent membership and role before their permission and
+    # assignment rows, because these models intentionally have no ORM
+    # relationships that would otherwise communicate the dependency order.
+    await session.flush([membership, role])
 
     # 4. Baseline permissions for the default role.
     for permission in _DEFAULT_ROLE_PERMISSIONS:
