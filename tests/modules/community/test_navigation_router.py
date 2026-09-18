@@ -62,7 +62,7 @@ class TestGetServerNavigation:
 
         response = await client.get(
             f"/api/v1/servers/{server_id}",
-            headers={"X-User-Id": str(user_id)},
+            headers={"X-Discordia-User-Id": str(user_id)},
         )
 
         assert response.status_code == 200
@@ -80,7 +80,7 @@ class TestGetServerNavigation:
     ) -> None:
         response = await client.get(
             "/api/v1/servers/not-a-uuid",
-            headers={"X-User-Id": str(uuid4())},
+            headers={"X-Discordia-User-Id": str(uuid4())},
         )
 
         assert response.status_code == 422

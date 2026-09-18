@@ -86,7 +86,7 @@ class TestCreateServerSuccess:
         response = await client.post(
             "/api/v1/servers",
             json={"name": "My Server", "request_id": str(uuid4())},
-            headers={"X-User-Id": USER_ID},
+            headers={"X-Discordia-User-Id": USER_ID},
         )
 
         assert response.status_code == 201
@@ -106,7 +106,7 @@ class TestCreateServerSuccess:
         response = await client.post(
             "/api/v1/servers",
             json={"name": "Channel Test", "request_id": str(uuid4())},
-            headers={"X-User-Id": USER_ID},
+            headers={"X-Discordia-User-Id": USER_ID},
         )
 
         data = response.json()
@@ -122,7 +122,7 @@ class TestCreateServerSuccess:
         response = await client.post(
             "/api/v1/servers",
             json={"name": "Owner Test", "request_id": str(uuid4())},
-            headers={"X-User-Id": USER_ID},
+            headers={"X-Discordia-User-Id": USER_ID},
         )
 
         data = response.json()
@@ -147,7 +147,7 @@ class TestCreateServerIdempotency:
         response = await client.post(
             "/api/v1/servers",
             json={"name": "Idempotent", "request_id": str(uuid4())},
-            headers={"X-User-Id": USER_ID},
+            headers={"X-Discordia-User-Id": USER_ID},
         )
 
         assert response.status_code == 200
@@ -172,15 +172,23 @@ class TestCreateServerValidation:
         response = await client.post(
             "/api/v1/servers",
             json={"name": "Bad Auth", "request_id": str(uuid4())},
-            headers={"X-User-Id": "not-a-uuid"},
+            headers={"X-Discordia-User-Id": "not-a-uuid"},
         )
         assert response.status_code == 401
+
+    async def test_rejects_legacy_user_id_header(self, client: AsyncClient) -> None:
+        response = await client.post(
+            "/api/v1/servers",
+            json={"name": "Forged identity", "request_id": str(uuid4())},
+            headers={"X-User-Id": USER_ID},
+        )
+        assert response.status_code == 422
 
     async def test_empty_name_returns_422(self, client: AsyncClient) -> None:
         response = await client.post(
             "/api/v1/servers",
             json={"name": "", "request_id": str(uuid4())},
-            headers={"X-User-Id": USER_ID},
+            headers={"X-Discordia-User-Id": USER_ID},
         )
         assert response.status_code == 422
 
@@ -188,7 +196,7 @@ class TestCreateServerValidation:
         response = await client.post(
             "/api/v1/servers",
             json={"name": "   ", "request_id": str(uuid4())},
-            headers={"X-User-Id": USER_ID},
+            headers={"X-Discordia-User-Id": USER_ID},
         )
         assert response.status_code == 422
 
@@ -196,7 +204,7 @@ class TestCreateServerValidation:
         response = await client.post(
             "/api/v1/servers",
             json={"name": "a" * 101, "request_id": str(uuid4())},
-            headers={"X-User-Id": USER_ID},
+            headers={"X-Discordia-User-Id": USER_ID},
         )
         assert response.status_code == 422
 
@@ -208,7 +216,7 @@ class TestCreateServerValidation:
                 "icon_url": "ftp://bad.example.com/icon.png",
                 "request_id": str(uuid4()),
             },
-            headers={"X-User-Id": USER_ID},
+            headers={"X-Discordia-User-Id": USER_ID},
         )
         assert response.status_code == 422
 
@@ -216,6 +224,6 @@ class TestCreateServerValidation:
         response = await client.post(
             "/api/v1/servers",
             json={"name": "No RID"},
-            headers={"X-User-Id": USER_ID},
+            headers={"X-Discordia-User-Id": USER_ID},
         )
         assert response.status_code == 422
