@@ -5,7 +5,11 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
-import { clearActiveSession, mockAuthAdapter } from '@discordia/shared';
+import {
+  clearActiveSession,
+  mockAuthAdapter,
+  type ServersAdapter,
+} from '@discordia/shared';
 import { vi } from 'vitest';
 
 import { App } from './App';
@@ -113,6 +117,32 @@ describe('Web authentication journey', () => {
       await screen.findByRole('heading', { name: 'Mis servidores' }),
     ).toBeInTheDocument();
     expect(screen.getByText('new@example.test')).toBeInTheDocument();
+  });
+
+  it('uses the server adapter provided by the composition root', async () => {
+    const serversAdapter: ServersAdapter = {
+      list: vi
+        .fn()
+        .mockResolvedValue([
+          { id: 'server-from-gateway', name: 'Servidor integrado' },
+        ]),
+      create: vi.fn(),
+      open: vi.fn(),
+    };
+    render(
+      <App
+        login={mockAuthAdapter.login}
+        register={mockAuthAdapter.register}
+        logout={() => Promise.resolve()}
+        refreshSession={() => Promise.resolve()}
+        serversAdapter={serversAdapter}
+      />,
+    );
+
+    click('Iniciar sesión');
+
+    expect(await screen.findByText('Servidor integrado')).toBeInTheDocument();
+    expect(serversAdapter.list).toHaveBeenCalledOnce();
   });
 
   it('shows duplicate registration feedback and returns to login', async () => {

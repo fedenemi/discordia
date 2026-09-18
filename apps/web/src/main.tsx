@@ -15,6 +15,7 @@ import {
 
 import { App } from './App';
 import { loadWebConfig } from './core/config';
+import { createWebServersAdapter } from './core/webServersAdapter';
 import {
   forgetSessionUser,
   rememberSessionUser,
@@ -31,6 +32,7 @@ const gatewayLogin = createGatewayLogin(apiBaseUrl, 'cookie');
 const gatewayRegister = createGatewayRegistration(apiBaseUrl, 'cookie');
 const gatewayLogout = createGatewayLogout(apiBaseUrl);
 const gatewayRefreshSession = createGatewayRefresh(apiBaseUrl);
+const gatewayServersAdapter = createWebServersAdapter(apiBaseUrl);
 
 const login: LoginHandler = async (input) => {
   const user = await gatewayLogin(input);
@@ -70,6 +72,7 @@ async function start(rootElement: HTMLElement) {
         register={register}
         logout={logout}
         refreshSession={refreshSession}
+        serversAdapter={gatewayServersAdapter}
       />
     </StrictMode>,
   );
