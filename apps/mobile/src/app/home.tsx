@@ -1,4 +1,4 @@
-import { Redirect } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useAuthSession } from '@discordia/shared';
 import { useMobileSessionLifecycle } from '../core/useMobileSessionLifecycle';
 import { ServersScreen } from '../features/servers/ServersScreen';
@@ -10,6 +10,7 @@ export default function AuthenticatedHomeRoute() {
   return (
     <ServersScreen
       user={user}
+      profile={() => router.push('/profile')}
       logout={() => void logout()}
       logoutBusy={logoutBusy}
       logoutError={logoutError}
