@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('expo-secure-store', () => ({}));
-
 import { createMobileSessionStorage } from './mobileSessionStorage';
+
+vi.mock('expo-secure-store', () => ({}));
 
 const storedSession = {
   user: { email: 'user@example.test', displayName: 'User' },
