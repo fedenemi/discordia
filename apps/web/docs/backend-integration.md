@@ -46,6 +46,7 @@ service code.
 | ----------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------ |
 | Sign in or register                                                     | Versioned HTTP through the gateway                            | Login and registration wired in Web        |
 | Create or open a server                                                 | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter   |
+| Create text or voice channel metadata                                   | Versioned HTTP through the gateway                            | Client ready; DIS-121 merge pending        |
 | Save a profile, change a role, load a remote list or history            | Versioned HTTP through the gateway                            | Frontend integration pending               |
 | Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                           |
 | Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending  |
