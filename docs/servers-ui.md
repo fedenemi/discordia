@@ -3,11 +3,10 @@
 DIS-119 (Web) and DIS-120 (Android) deliver the presentation slice of DIS-23.
 Screens list, create and open servers through `ServersAdapter` in the shared
 package. The adapter is a screen-facing interface, not a public HTTP contract.
-Mobile now uses the Gateway adapter for creation and detail navigation. The Web
-screen still uses the mock adapter.
+Web and Mobile now use the Gateway adapter for creation and detail navigation.
 
-Both clients preserve their real Gateway login lifecycle. Mobile server creation
-and navigation call Servers only through the Gateway.
+Both clients preserve their real Gateway login lifecycle. Server creation and
+navigation call Servers only through the Gateway.
 Initials are example icons; file picking, upload and file validation are pending
 DIS-105 and are not evidence that the complete DIS-23 criteria are satisfied.
 Chat and voice controls are not implemented in this slice.
@@ -15,9 +14,9 @@ Chat and voice controls are not implemented in this slice.
 ## Integration boundary
 
 DIS-118 owns creation, owner access and default channels; DIS-149 owns
-accessible-server navigation. The Mobile adapter consumes both contracts. Its
-list represents this session's created servers because an actual membership-list
-API must be agreed before remote listing is connected.
+accessible-server navigation. The Gateway adapter consumes both contracts. Each
+client list represents that application's session-created servers because an
+actual membership-list API must be agreed before remote listing is connected.
 Keep request IDs/idempotency and transport error mapping in that adapter;
 screens must not invent endpoints or enforce domain authorization.
 Name validation follows the current Servers schema (nonblank printable text,
@@ -40,9 +39,24 @@ the voice channel is named `general-voice`.
 - The Servers Gateway-contract correction is merged. A local authenticated HTTP
   run verified `Gateway → Servers → PostgreSQL`: creation returned `201`, detail
   returned `200`, and both default channels were persisted and returned.
-- The remaining runtime evidence is the same flow initiated from Mobile on the
-  connected Android device; bundle exports do not replace that check.
+- A physical Android run verified login, explicit creation, navigation to the
+  created server and both default channels.
 - Icon selection/upload remains out of scope while DIS-105 is unresolved.
+
+## Web Gateway integration — 2026-09-18
+
+- The production composition root creates the shared Gateway adapter with
+  `VITE_API_BASE_URL` and the active browser access token.
+- `ServersScreen` still accepts an injected adapter, so its UI tests remain
+  isolated from transport and continue to cover loading, errors and navigation.
+- Web uses the same protected create/detail contracts and safe error mapping as
+  Mobile. It never calls Servers directly or sends the reserved identity header.
+- A local Chrome run verified the real authenticated flow through the Gateway:
+  create returned the new server detail, both `general` and `general-voice` were
+  rendered, and returning to the list kept the created server in the session.
+- The server list remains scoped to servers created during the current browser
+  session until Servers exposes an accessible-server listing contract.
+- Icon selection/upload remains pending DIS-105.
 
 ## Local review
 
@@ -63,7 +77,7 @@ at 320px and desktop widths and run the native flow on an Android device.
 Bundle exports do not prove on-device behavior. Keep DIS-119/120 open until
 the integration owner completes the remaining end-to-end acceptance evidence.
 
-## Verification — 2026-09-16
+## Historical mock verification — 2026-09-16
 
 - Combined review: `npm run validate` passed (format, lint, types, 76 tests,
   coverage, Web build and Android/iOS bundle exports).
