@@ -46,7 +46,7 @@ def _channel_response(
 
 
 class TestCreateChannelEndpoint:
-    """Verify HTTP transport behavior for POST /servers/{server_id}/channels."""
+    """Verify HTTP transport behavior for POST /api/v1/servers/{server_id}/channels."""
 
     @patch(
         "app.modules.community.router.create_channel",
@@ -62,9 +62,9 @@ class TestCreateChannelEndpoint:
         mock_create.return_value = _channel_response(server_id)
 
         response = await client.post(
-            f"/servers/{server_id}/channels",
+            f"/api/v1/servers/{server_id}/channels",
             json={"name": "general", "kind": "text", "topic": "General discussion"},
-            headers={"X-User-Id": str(user_id)},
+            headers={"X-Discordia-User-Id": str(user_id)},
         )
 
         assert response.status_code == 201
@@ -78,7 +78,7 @@ class TestCreateChannelEndpoint:
         client: AsyncClient,
     ) -> None:
         response = await client.post(
-            f"/servers/{uuid4()}/channels",
+            f"/api/v1/servers/{uuid4()}/channels",
             json={"name": "general", "kind": "text"},
         )
 
@@ -92,9 +92,9 @@ class TestCreateChannelEndpoint:
         client: AsyncClient,
     ) -> None:
         response = await client.post(
-            f"/servers/{uuid4()}/channels",
+            f"/api/v1/servers/{uuid4()}/channels",
             json={"name": "general", "kind": "text"},
-            headers={"X-User-Id": "invalid-uuid"},
+            headers={"X-Discordia-User-Id": "invalid-uuid"},
         )
 
         assert response.status_code == 401
@@ -108,9 +108,9 @@ class TestCreateChannelEndpoint:
         client: AsyncClient,
     ) -> None:
         response = await client.post(
-            "/servers/not-a-uuid/channels",
+            "/api/v1/servers/not-a-uuid/channels",
             json={"name": "general", "kind": "text"},
-            headers={"X-User-Id": str(uuid4())},
+            headers={"X-Discordia-User-Id": str(uuid4())},
         )
 
         assert response.status_code == 422
@@ -123,9 +123,9 @@ class TestCreateChannelEndpoint:
         client: AsyncClient,
     ) -> None:
         response = await client.post(
-            f"/servers/{uuid4()}/channels",
+            f"/api/v1/servers/{uuid4()}/channels",
             json={"name": "general", "kind": "stage"},
-            headers={"X-User-Id": str(uuid4())},
+            headers={"X-Discordia-User-Id": str(uuid4())},
         )
 
         assert response.status_code == 422
@@ -140,9 +140,9 @@ class TestCreateChannelEndpoint:
         mock_create.side_effect = HTTPException(status_code=404, detail="Server not found")
 
         response = await client.post(
-            f"/servers/{uuid4()}/channels",
+            f"/api/v1/servers/{uuid4()}/channels",
             json={"name": "general", "kind": "text"},
-            headers={"X-User-Id": str(uuid4())},
+            headers={"X-Discordia-User-Id": str(uuid4())},
         )
 
         assert response.status_code == 404
@@ -159,9 +159,9 @@ class TestCreateChannelEndpoint:
         )
 
         response = await client.post(
-            f"/servers/{uuid4()}/channels",
+            f"/api/v1/servers/{uuid4()}/channels",
             json={"name": "general", "kind": "text"},
-            headers={"X-User-Id": str(uuid4())},
+            headers={"X-Discordia-User-Id": str(uuid4())},
         )
 
         assert response.status_code == 409
