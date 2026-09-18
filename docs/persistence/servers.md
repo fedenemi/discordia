@@ -82,6 +82,29 @@ members/channels/categories/invites, name-prefix search, role assignments, bans,
 pending transfers, deletion backlog and outbox cleanup. Fetch grants in a bounded
 join and exact member counts in one grouped query for the current server page.
 
+## Internal channel-access provider
+
+Servers exposes `POST /internal/v1/channel-access-decisions` as an authenticated,
+read-only contract for Communications and Notifications. A single-channel body
+contains `user_id`, `channel_id`, an optional `server_id`, and an optional
+`permission` (`view_channels` by default or `send_messages`). Communications
+subscription and history requests omit `server_id`; Servers derives the server
+through the channel and enforces a supplied server when present. A
+visibility-page body must contain `user_id`, `server_id`, `limit` (1–100), and
+an optional opaque keyset `cursor` ordered by `(created_at, id)`. The text-channel
+page is backed by the partial `ix_channels_server_text_created_at_id` index on
+`(server_id, created_at, id)`.
+
+Each query reads the current membership incarnation, ownership relation, role
+grants, requested server/channel scope, and positive `access_version` in one
+PostgreSQL statement. Owners are authorized through `owner_membership_id`;
+other members need the relevant assigned grant or `administrator`, and sending
+still requires a text channel. Visibility pages contain text channels only and
+recheck authorization for every page. Successful responses include the
+membership/version identity; every missing or denied case is the same
+non-discoverable `404 {"allowed": false}` response. Service credentials are
+validated before the database dependency and are never logged or cached.
+
 ## Events and deletion
 
 | Event | Contract |
@@ -103,7 +126,7 @@ transfers and revoked bans for 180 days, published events for seven days. Ban re
 deduplication lasts only while its record is retained. Keep deletion tombstones for
 the server lifetime; scrub requester after 180 days once both purges complete.
 
-Permission evaluation, business endpoints, publishers and purge coordination remain
+General permission-management endpoints, publishers and purge coordination remain
 to implement; transport envelopes and icon storage provider need contracts. Optional
 server editing/deletion/suspension, reordering, role deletion, channel overrides,
 kicks/timeouts/reports, audit UI, word filters and monetization remain deferred.
