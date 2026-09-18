@@ -25,6 +25,15 @@ beforeEach(clearActiveSession);
 afterEach(cleanup);
 
 describe('shared authentication forms', () => {
+  it('prefills the working local login example', () => {
+    const { result } = renderHook(() => useLoginForm(adapter().login, vi.fn()));
+
+    expect(result.current.values).toEqual({
+      email: 'nacho.local@example.com',
+      password: 'DiscordiaLocal123',
+    });
+  });
+
   it('validates login without sending invalid fields', async () => {
     const service = adapter();
     const { result } = renderHook(() => useLoginForm(service.login, vi.fn()));
