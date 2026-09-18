@@ -9,9 +9,9 @@ backend service publishes an approved, versioned contract.
 
 Discordia has persistence models, migrations, health checks, local Compose
 wiring, gateway routing infrastructure, and an approved Users session
-lifecycle. Mobile login, refresh, restoration, and logout now use that contract
-through the Gateway. Other product HTTP endpoints, public OpenAPI documents,
-and an authenticated realtime protocol are still pending.
+lifecycle. Mobile registration, login, refresh, restoration, and logout now use
+those contracts through the Gateway. Other product HTTP endpoints, public
+OpenAPI documents, and an authenticated realtime protocol are still pending.
 
 The existing Communications `/ws` endpoint is an unauthenticated development
 handshake. It cannot authenticate a user, send messages, replay history, or
@@ -40,7 +40,7 @@ service code.
 
 | Need                                                                    | Intended transport                                            | Current state                                   |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------- |
-| Sign in and manage the current session                                  | Versioned HTTP through the gateway                            | Integrated with the approved Users contract     |
+| Register, sign in and manage the current session                        | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts    |
 | Save a profile, create a server, change a role, load a list or history  | Versioned HTTP through the gateway                            | Contract pending                                |
 | Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                                |
 | Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending       |
@@ -114,4 +114,5 @@ The Mobile refresh token is returned in the response body and persisted only in
 the native secure store. The access token remains in memory. App startup restores
 the presentation identity only after a successful Gateway refresh; expiry renews
 the access token one minute early, and logout revokes the server session before
-clearing local state.
+clearing local state. Successful registration enters that same lifecycle instead
+of creating a separate client-side session path.
