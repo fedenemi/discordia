@@ -100,6 +100,16 @@ class OutboxSettings(BaseModel):
     max_attempts: int = Field(default=5, ge=1, le=20)
 
 
+class ServersSettings(BaseModel):
+    """Describe external Servers service communication settings."""
+
+    base_url: str = Field(default="http://servers:8000", min_length=1)
+    channel_access_path: str = Field(default="/internal/v1/channel-access-decisions", min_length=1)
+    service_auth_header: str = Field(default="X-Service-Authorization", min_length=1)
+    service_credential: str = Field(default="")
+    timeout_seconds: float = Field(default=2.0, gt=0, le=30)
+
+
 class Settings(BaseSettings):
     """Compose runtime application settings from nested environment variables."""
 
@@ -116,3 +126,4 @@ class Settings(BaseSettings):
     health: HealthSettings = Field(default_factory=HealthSettings)
     rabbitmq: RabbitMQSettings | None = None
     outbox: OutboxSettings = Field(default_factory=OutboxSettings)
+    servers: ServersSettings = Field(default_factory=ServersSettings)
