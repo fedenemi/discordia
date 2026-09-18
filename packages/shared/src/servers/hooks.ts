@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { mockServersAdapter } from './mockServersAdapter';
 import {
   serverErrorMessage,
+  validateChannelName,
   validateServerName,
+  type ChannelKind,
+  type ServerChannel,
   type ServerDetail,
   type ServersAdapter,
 } from './servers';
@@ -90,4 +93,54 @@ export function useCreateServer(
     }
   }
   return { name, setName, nameError, error, busy, submit };
+}
+
+export function useCreateChannel(
+  serverId: string,
+  onCreated: (channel: ServerChannel) => void,
+  adapter: ServersAdapter = mockServersAdapter,
+) {
+  const [name, setName] = useState('');
+  const [kind, setKind] = useState<ChannelKind>('text');
+  const [nameError, setNameError] = useState<string>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  async function submit() {
+    if (submitting.current) return;
+    const invalid = validateChannelName(name);
+    setNameError(invalid);
+    setError('');
+    if (invalid) return;
+    submitting.current = true;
+    setBusy(true);
+    try {
+      const channel = await adapter.createChannel(serverId, { name, kind });
+      if (mounted.current) onCreated(channel);
+    } catch (failure) {
+      if (mounted.current) setError(serverErrorMessage(failure));
+    } finally {
+      submitting.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  return {
+    name,
+    setName,
+    kind,
+    setKind,
+    nameError,
+    error,
+    busy,
+    submit,
+  };
 }

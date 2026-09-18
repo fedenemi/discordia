@@ -5,7 +5,12 @@ import {
   setAuthenticatedUser,
 } from '../auth/activeSession';
 import { mockServersAdapter } from './mockServersAdapter';
-import { useCreateServer, useServerDetail, useServerList } from './hooks';
+import {
+  useCreateChannel,
+  useCreateServer,
+  useServerDetail,
+  useServerList,
+} from './hooks';
 import {
   ServerError,
   serverInitials,
@@ -207,5 +212,53 @@ describe('Shared server screen behavior', () => {
       await pending;
     });
     expect(created).not.toHaveBeenCalled();
+  });
+  it('validates and submits channel creation once while retaining failed input', async () => {
+    const service = adapter();
+    const created = vi.fn();
+    const form = renderHook(() =>
+      useCreateChannel('server-1', created, service),
+    );
+    await act(async () => form.result.current.submit());
+    expect(service.createChannel).not.toHaveBeenCalled();
+
+    act(() => {
+      form.result.current.setName('Novedades');
+      form.result.current.setKind('voice');
+    });
+    vi.mocked(service.createChannel).mockRejectedValueOnce(
+      new ServerError('Ya existe un canal con ese nombre.'),
+    );
+    await act(async () => form.result.current.submit());
+    expect(form.result.current.name).toBe('Novedades');
+    expect(form.result.current.kind).toBe('voice');
+    expect(form.result.current.error).toContain('Ya existe');
+
+    let complete!: (channel: ServerDetail['channels'][number]) => void;
+    vi.mocked(service.createChannel).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    let pending!: Promise<void>;
+    act(() => {
+      pending = form.result.current.submit();
+      void form.result.current.submit();
+    });
+    expect(service.createChannel).toHaveBeenCalledTimes(2);
+    expect(service.createChannel).toHaveBeenLastCalledWith('server-1', {
+      name: 'Novedades',
+      kind: 'voice',
+    });
+    await act(async () => {
+      complete({ id: 'voice-2', name: 'novedades', kind: 'voice' });
+      await pending;
+    });
+    expect(created).toHaveBeenCalledExactlyOnceWith({
+      id: 'voice-2',
+      name: 'novedades',
+      kind: 'voice',
+    });
   });
 });
