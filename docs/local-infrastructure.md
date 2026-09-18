@@ -27,11 +27,19 @@ application. For example:
 
 ```text
 USERS_DATABASE_USER -> DATABASE_USER inside Users
+INTERNAL_SERVICE_CREDENTIAL -> Servers.INTERNAL_SERVICE_CREDENTIAL,
+  Communications.SERVERS_SERVICE_CREDENTIAL, and
+  Notifications.CHANNEL_READ_SERVICE_CREDENTIAL
 ```
 
 Containers use internal DNS names. Host processes use loopback ports. API and
 data bind addresses remain separate so exposing an API for mobile testing does
 not expose a database.
+
+The shared internal header name follows the same mapping. Compose requires the
+single-line runtime-only credential before starting Servers, Communications, or
+Notifications; the Notifications channel-read and unread switches remain off
+until their remaining identity and provider prerequisites are enabled.
 
 ## Startup and health
 
