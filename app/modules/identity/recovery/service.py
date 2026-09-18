@@ -129,7 +129,14 @@ class RecoveryUnitOfWork(Protocol):
 
 
 class RecoveryRequestService:
-    """Accept recovery requests without revealing account or throttle state."""
+    """Accept recovery requests without revealing account or throttle state.
+
+    Every syntactically valid email receives the same public result. For an eligible
+    account, the service evaluates the fixed per-account throttle while holding the
+    account lock, creates a one-hour bearer, seals recipient and bearer for
+    Notifications, and replaces prior outstanding work atomically. It performs no
+    broker or SMTP I/O; acceptance means durable intent, not email delivery.
+    """
 
     def __init__(
         self,

@@ -31,6 +31,7 @@ class SqlAlchemyRecoveryPublicationTransaction:
         row: IdentityOutbox,
         claimed_at: datetime,
     ) -> None:
+        """Bind state transitions to the session that still owns the claimed row lock."""
         self._session = session
         self._row = row
         self._attempt_started = False
@@ -107,9 +108,16 @@ class SqlAlchemyRecoveryPublicationTransaction:
 
 
 class SqlAlchemyRecoveryPublicationRepository:
-    """Select due recovery rows without making other publishers wait on their locks."""
+    """Claim due recovery rows while allowing multiple publishers to make progress.
+
+    ``FOR UPDATE SKIP LOCKED`` gives one worker exclusive ownership of a row without
+    making peers wait behind it. The transaction stays open for one timeout-bounded
+    broker call because the current schema has no lease; rollback after a process or
+    commit failure makes the same stable event eligible again.
+    """
 
     def __init__(self, session_factory: SessionFactory) -> None:
+        """Create an isolated transaction for every claimed publication row."""
         self._session_factory = session_factory
 
     @asynccontextmanager

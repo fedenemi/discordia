@@ -133,7 +133,15 @@ class PasswordResetUnitOfWork(Protocol):
 
 
 class PasswordResetService:
-    """Replace a password only through one currently valid recovery credential."""
+    """Consume one recovery bearer and invalidate every older credential class.
+
+    Confirmation and password policy run before bounded Argon2id hashing, and hashing
+    finishes before a database transaction opens. Inside the transaction, account-first
+    locking makes concurrent consumption single-winner. Token consumption, password
+    replacement, security-version advancement, session revocation, and one durable
+    event per changed session commit or roll back together. No replacement login is
+    created, and all unusable-link states share one public failure.
+    """
 
     def __init__(
         self,

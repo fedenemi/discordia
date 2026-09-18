@@ -41,15 +41,16 @@ class InvalidRecoveryPublicationError(ValueError):
 
 @dataclass(frozen=True)
 class RecoveryPublication:
-    """
-    Hold one locked outbox row and the database time at which it was claimed.
+    """Hold one locked outbox row and the database time used for its decision.
 
-    Encrypted because the event has two highly sensitive plaintext values:
-    - the recipient’s email address;
-    - the actual reset token placed in the email link.
+    The repository keeps the row lock across one timeout-bounded publish so a newer
+    recovery request cannot erase or supersede the protected bytes while they are in
+    flight. Those bytes encrypt both the recipient address and the reset bearer; bearer
+    exposure permits a password change until expiry. The worker never decrypts them.
 
-    That reset token is effectively a temporary password. Anyone who obtains it can
-    reset the account until it expires.
+    ``claimed_at`` comes from PostgreSQL and governs expiry and retry decisions across
+    instances. A broker confirmation is not final email delivery, and a crash before
+    the surrounding transaction commits may publish this stable event again.
     """
 
     event_id: UUID
@@ -142,6 +143,7 @@ class RecoveryPublisherWorker:
         batch_size: int,
         poll_interval_seconds: float,
     ) -> None:
+        """Retain bounded polling policy and one durable repository-to-broker path."""
         self._repository = repository
         self._event_publisher = event_publisher
         self._batch_size = batch_size

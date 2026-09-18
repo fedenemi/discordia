@@ -123,9 +123,17 @@ def _to_candidate(row) -> AuthenticationCandidate | None:
 
 
 class SqlAlchemySessionLifecycleRepository:
-    """Persist validation, refresh rotation, and logout in short database scopes."""
+    """Persist session validity, rotation, and revocation in short database scopes.
+
+    Validation joins the named session to its owning account and checks every mutable
+    condition directly. Mutations resolve the owner and lock the account before the
+    session, matching other account-security workflows and avoiding inverted lock
+    ordering. Refresh replacement and logout's revocation-plus-outbox insertion each
+    commit atomically inside the repository-owned transaction.
+    """
 
     def __init__(self, session_factory: SessionFactory) -> None:
+        """Create a fresh SQLAlchemy scope for each validation or lifecycle operation."""
         self._session_factory = session_factory
 
     async def find_current_identity(
