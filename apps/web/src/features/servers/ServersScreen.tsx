@@ -4,7 +4,12 @@ import {
   type ServersAdapter,
   mockServersAdapter,
 } from '@discordia/shared';
-import { ServerList, ServerDetails, CreateServer } from './ServerViews';
+import {
+  ServerList,
+  ServerDetails,
+  CreateServer,
+  CreateChannel,
+} from './ServerViews';
 import './servers.css';
 
 type Props = Readonly<{
@@ -68,12 +73,27 @@ export function ServersScreen({
             cancel={() => navigate('')}
             created={(server) => navigate(`server/${server.id}`, true)}
           />
+        ) : page.startsWith('create-channel/') ? (
+          <CreateChannel
+            key={page}
+            id={page.slice('create-channel/'.length)}
+            adapter={adapter}
+            cancel={() =>
+              navigate(`server/${page.slice('create-channel/'.length)}`)
+            }
+            created={() =>
+              navigate(`server/${page.slice('create-channel/'.length)}`, true)
+            }
+          />
         ) : page.startsWith('server/') ? (
           <ServerDetails
             key={page}
             id={page.slice(7)}
             adapter={adapter}
             back={() => navigate('')}
+            createChannel={() =>
+              navigate(`create-channel/${page.slice('server/'.length)}`)
+            }
           />
         ) : (
           <ServerList

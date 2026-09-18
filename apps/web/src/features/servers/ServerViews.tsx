@@ -1,4 +1,5 @@
 import {
+  useCreateChannel,
   useCreateServer,
   useServerList,
   useServerDetail,
@@ -129,7 +130,12 @@ export function ServerDetails({
   id,
   adapter,
   back,
-}: AdapterProps & { id: string; back: () => void }) {
+  createChannel,
+}: AdapterProps & {
+  id: string;
+  back: () => void;
+  createChannel: () => void;
+}) {
   const state = useServerDetail(id, adapter);
   return (
     <>
@@ -149,6 +155,26 @@ export function ServerDetails({
               {serverInitials(state.data.name)}
             </span>
           </header>
+          <div className="server-management">
+            <div>
+              <h2>Administrar canales</h2>
+              <p>
+                Creá canales de texto o voz para ordenar las conversaciones.
+              </p>
+            </div>
+            <button
+              className="servers-primary"
+              onClick={createChannel}
+              disabled={!state.data.canCreateChannels}
+            >
+              ＋ Crear canal
+            </button>
+          </div>
+          {!state.data.canCreateChannels && (
+            <p className="servers-permission-note" role="status">
+              No tenés permisos de administración para crear canales.
+            </p>
+          )}
           <ChannelGroups server={state.data} />
           <p className="servers-hint">
             El chat y las llamadas estarán disponibles próximamente.
@@ -156,6 +182,110 @@ export function ServerDetails({
         </section>
       )}
     </>
+  );
+}
+
+export function CreateChannel({
+  id,
+  adapter,
+  cancel,
+  created,
+}: AdapterProps & {
+  id: string;
+  cancel: () => void;
+  created: () => void;
+}) {
+  const server = useServerDetail(id, adapter);
+  const form = useCreateChannel(id, created, adapter);
+  return (
+    <section className="server-form-card">
+      <button className="servers-back" onClick={cancel} disabled={form.busy}>
+        ← Volver al servidor
+      </button>
+      <ReadFeedback {...server} />
+      {server.data && !server.data.canCreateChannels && (
+        <div className="servers-error" role="alert">
+          <h1>No podés crear canales</h1>
+          <p>No tenés permisos de administración en este servidor.</p>
+        </div>
+      )}
+      {server.data?.canCreateChannels && (
+        <>
+          <p className="servers-eyebrow">ORGANIZÁ TU COMUNIDAD</p>
+          <h1>Crear canal</h1>
+          <p>Sumá un espacio de texto o voz a {server.data.name}.</p>
+          <form
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              void form.submit();
+            }}
+          >
+            <fieldset disabled={form.busy}>
+              <legend>Tipo de canal</legend>
+              {(['text', 'voice'] as const).map((kind) => (
+                <label className="channel-kind-option" key={kind}>
+                  <input
+                    type="radio"
+                    name="channel-kind"
+                    value={kind}
+                    checked={form.kind === kind}
+                    onChange={() => form.setKind(kind)}
+                  />
+                  <span>
+                    <strong>{kind === 'text' ? '# Texto' : '◖◗ Voz'}</strong>
+                    <small>
+                      {kind === 'text'
+                        ? 'Mensajes escritos para un tema.'
+                        : 'Conversaciones de voz en vivo.'}
+                    </small>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            <label htmlFor="channel-name">Nombre del canal</label>
+            <input
+              id="channel-name"
+              autoFocus
+              autoComplete="off"
+              placeholder="Por ejemplo, novedades"
+              value={form.name}
+              disabled={form.busy}
+              aria-invalid={Boolean(form.nameError)}
+              aria-describedby="channel-name-hint channel-name-error"
+              onChange={(event) => form.setName(event.target.value)}
+            />
+            <p id="channel-name-hint" className="servers-hint">
+              Hasta 100 caracteres. El nombre se guardará en minúsculas.
+            </p>
+            <p
+              id="channel-name-error"
+              className="servers-field-error"
+              role="alert"
+            >
+              {form.nameError}
+            </p>
+            {form.error && (
+              <p className="servers-error" role="alert">
+                {form.error}
+              </p>
+            )}
+            <div className="server-form-actions">
+              <button type="button" onClick={cancel} disabled={form.busy}>
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="servers-primary"
+                disabled={form.busy}
+              >
+                {form.busy ? 'Creando…' : 'Crear canal'}
+              </button>
+            </div>
+          </form>
+        </>
+      )}
+    </section>
   );
 }
 
