@@ -48,7 +48,7 @@ async def test_get_history_invalid_auth_header_returns_401(client: AsyncClient) 
     channel_id = uuid4()
     response = await client.get(
         f"/api/v1/messages/channels/{channel_id}",
-        headers={"X-User-Id": "invalid-uuid"},
+        headers={"X-Discordia-User-Id": "invalid-uuid"},
     )
     assert response.status_code == 401
     assert response.json()["detail"] == "Invalid user identity"
@@ -65,7 +65,7 @@ async def test_get_history_access_denied_returns_403(
 
     response = await client.get(
         f"/api/v1/messages/channels/{channel_id}",
-        headers={"X-User-Id": str(user_id)},
+        headers={"X-Discordia-User-Id": str(user_id)},
     )
     assert response.status_code == 403
     assert response.json()["detail"] == "Access denied to channel"
@@ -87,7 +87,7 @@ async def test_get_history_empty_channel_returns_200(
 
     response = await client.get(
         f"/api/v1/messages/channels/{channel_id}",
-        headers={"X-User-Id": str(user_id)},
+        headers={"X-Discordia-User-Id": str(user_id)},
     )
     assert response.status_code == 200
     data = response.json()
@@ -116,7 +116,7 @@ async def test_get_history_forwards_before_and_limit(
 
     response = await client.get(
         f"/api/v1/messages/channels/{channel_id}?before=42&limit=25",
-        headers={"X-User-Id": str(user_id)},
+        headers={"X-Discordia-User-Id": str(user_id)},
     )
     assert response.status_code == 200
     mock_message_service.get_channel_history.assert_awaited_once_with(
@@ -165,7 +165,7 @@ async def test_get_history_returns_chronological_messages(
 
     response = await client.get(
         f"/api/v1/messages/channels/{channel_id}",
-        headers={"X-User-Id": str(user_id)},
+        headers={"X-Discordia-User-Id": str(user_id)},
     )
     assert response.status_code == 200
     items = response.json()["items"]
@@ -185,7 +185,7 @@ async def test_get_history_rejects_out_of_bounds_limit(
     channel_id = uuid4()
     response = await client.get(
         f"/api/v1/messages/channels/{channel_id}?limit={invalid_limit}",
-        headers={"X-User-Id": str(uuid4())},
+        headers={"X-Discordia-User-Id": str(uuid4())},
     )
     assert response.status_code == 422
 
@@ -199,7 +199,7 @@ async def test_get_history_rejects_out_of_bounds_before(
     channel_id = uuid4()
     response = await client.get(
         f"/api/v1/messages/channels/{channel_id}?before={invalid_before}",
-        headers={"X-User-Id": str(uuid4())},
+        headers={"X-Discordia-User-Id": str(uuid4())},
     )
     assert response.status_code == 422
 
@@ -214,7 +214,7 @@ async def test_get_history_fenced_channel_returns_404(
 
     response = await client.get(
         f"/api/v1/messages/channels/{channel_id}",
-        headers={"X-User-Id": str(uuid4())},
+        headers={"X-Discordia-User-Id": str(uuid4())},
     )
     assert response.status_code == 404
     assert response.json()["detail"] == "Channel not found or deleted"
@@ -235,7 +235,7 @@ async def test_get_history_alias_endpoint_works(
 
     response = await client.get(
         f"/api/v1/channels/{channel_id}/messages",
-        headers={"X-User-Id": str(user_id)},
+        headers={"X-Discordia-User-Id": str(user_id)},
     )
     assert response.status_code == 200
     assert response.json()["items"] == []

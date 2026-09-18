@@ -13,6 +13,8 @@ from app.modules.messages.deps import get_message_service
 from app.modules.messages.exceptions import ChannelStreamFencedError
 from app.modules.messages.schemas import MessageResult
 
+DEFAULT_AUTH_HEADERS = {"X-Discordia-User-Id": "00000000-0000-0000-0000-000000000001"}
+
 
 def create_mock_message_service(fake_msg_id: UUID | None = None) -> AsyncMock:
     """Create a mock MessageService returning realistic MessageResult instances."""
@@ -48,7 +50,7 @@ def override_message_service():
 def test_websocket_connect_and_receive_connected():
     """Verify standard WebSocket handshake produces connected event."""
     client = TestClient(app)
-    with client.websocket_connect("/ws") as ws:
+    with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
         msg = ws.receive_json()
         assert msg == {"type": "connected"}
 
@@ -63,7 +65,10 @@ def test_websocket_messaging_ack_and_broadcast():
     server_id = uuid4()
     channel_id = uuid4()
 
-    with client.websocket_connect("/ws") as ws1, client.websocket_connect("/ws") as ws2:
+    with (
+        client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws1,
+        client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws2,
+    ):
         assert ws1.receive_json() == {"type": "connected"}
         assert ws2.receive_json() == {"type": "connected"}
 
@@ -106,8 +111,8 @@ def test_websocket_channel_isolation():
     channel_b = uuid4()
 
     with (
-        client.websocket_connect("/ws") as ws_sender,
-        client.websocket_connect("/ws") as ws_other,
+        client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws_sender,
+        client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws_other,
     ):
         assert ws_sender.receive_json() == {"type": "connected"}
         assert ws_other.receive_json() == {"type": "connected"}
@@ -159,7 +164,7 @@ def test_websocket_validation_error_null_bytes_and_whitespace():
     server_id = uuid4()
     channel_id = uuid4()
 
-    with client.websocket_connect("/ws") as ws:
+    with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
         assert ws.receive_json() == {"type": "connected"}
 
         # Null bytes rejection
@@ -197,7 +202,7 @@ def test_websocket_invalid_json_and_payload_types():
     """Verify graceful error reporting when client sends non-JSON or non-object payloads."""
     client = TestClient(app)
 
-    with client.websocket_connect("/ws") as ws:
+    with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
         assert ws.receive_json() == {"type": "connected"}
 
         # Non-JSON plain text
@@ -223,7 +228,14 @@ def test_websocket_access_forbidden():
     """Verify denial when ChannelAccessVerifier rejects user admission."""
 
     class DenyingAccessVerifier(ChannelAccessVerifier):
-        async def can_view_channel(self, user_id: UUID, channel_id: UUID) -> bool:
+        async def can_view_channel(
+            self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
+        ) -> bool:
+            return False
+
+        async def can_send_message(
+            self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
+        ) -> bool:
             return False
 
     app.dependency_overrides[get_channel_access_verifier] = lambda: DenyingAccessVerifier()
@@ -231,7 +243,7 @@ def test_websocket_access_forbidden():
     channel_id = uuid4()
 
     try:
-        with client.websocket_connect("/ws") as ws:
+        with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
             assert ws.receive_json() == {"type": "connected"}
 
             # Subscribe denied
@@ -289,7 +301,7 @@ def test_websocket_subscribe_with_after_recovers_missed_messages():
     app.dependency_overrides[get_message_service] = lambda: mock_service
 
     client = TestClient(app)
-    with client.websocket_connect("/ws") as ws:
+    with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
         assert ws.receive_json() == {"type": "connected"}
 
         # Subscribe with after=1
@@ -318,7 +330,7 @@ def test_websocket_subscribe_with_after_fenced_channel():
     app.dependency_overrides[get_message_service] = lambda: mock_service
 
     client = TestClient(app)
-    with client.websocket_connect("/ws") as ws:
+    with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
         assert ws.receive_json() == {"type": "connected"}
 
         ws.send_json({"type": "subscribe", "channel_id": str(channel_id), "after": 1})
@@ -332,7 +344,7 @@ def test_websocket_subscribe_with_after_invalid_cursor():
     """Verify subscribe with after < 1 returns invalid_format error."""
     channel_id = uuid4()
     client = TestClient(app)
-    with client.websocket_connect("/ws") as ws:
+    with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
         assert ws.receive_json() == {"type": "connected"}
 
         ws.send_json({"type": "subscribe", "channel_id": str(channel_id), "after": 0})
@@ -370,7 +382,7 @@ def test_websocket_repeated_reconnects_with_after():
     client = TestClient(app)
 
     # First connection: client reconnects after sequence 10
-    with client.websocket_connect("/ws") as ws1:
+    with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws1:
         assert ws1.receive_json() == {"type": "connected"}
         ws1.send_json({"type": "subscribe", "channel_id": str(channel_id), "after": 10})
         e1 = ws1.receive_json()
@@ -379,10 +391,78 @@ def test_websocket_repeated_reconnects_with_after():
         assert e2["message"]["sequence"] == 12
 
     # Second connection: client reconnects after sequence 12
-    with client.websocket_connect("/ws") as ws2:
+    with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws2:
         assert ws2.receive_json() == {"type": "connected"}
         ws2.send_json({"type": "subscribe", "channel_id": str(channel_id), "after": 12})
         e3 = ws2.receive_json()
         assert e3["message"]["sequence"] == 13
         e4 = ws2.receive_json()
         assert e4["message"]["sequence"] == 14
+
+
+def test_websocket_missing_auth_header_rejected():
+    """Verify connecting without X-Discordia-User-Id is closed with code 1008."""
+    from starlette.websockets import WebSocketDisconnect
+
+    client = TestClient(app)
+    with pytest.raises(WebSocketDisconnect) as exc_info, client.websocket_connect("/ws"):
+        pass
+    assert exc_info.value.code == 1008
+
+
+def test_websocket_invalid_auth_header_rejected():
+    """Verify connecting with invalid UUID in X-Discordia-User-Id is closed with code 1008."""
+    from starlette.websockets import WebSocketDisconnect
+
+    client = TestClient(app)
+    with (
+        pytest.raises(WebSocketDisconnect) as exc_info,
+        client.websocket_connect("/ws", headers={"X-Discordia-User-Id": "invalid-uuid"}),
+    ):
+        pass
+    assert exc_info.value.code == 1008
+
+
+def test_websocket_send_message_forbidden_when_write_denied():
+    """Verify send_message is rejected with forbidden error when can_send_message returns False."""
+
+    class ReadOnlyAccessVerifier(ChannelAccessVerifier):
+        async def can_view_channel(
+            self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
+        ) -> bool:
+            return True
+
+        async def can_send_message(
+            self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
+        ) -> bool:
+            return False
+
+    app.dependency_overrides[get_channel_access_verifier] = lambda: ReadOnlyAccessVerifier()
+    client = TestClient(app)
+    channel_id = uuid4()
+    server_id = uuid4()
+
+    try:
+        with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
+            assert ws.receive_json() == {"type": "connected"}
+
+            # Subscribe is allowed
+            ws.send_json({"type": "subscribe", "channel_id": str(channel_id)})
+            time.sleep(0.05)
+
+            # Send message is denied
+            ws.send_json(
+                {
+                    "type": "send_message",
+                    "server_id": str(server_id),
+                    "channel_id": str(channel_id),
+                    "client_message_id": str(uuid4()),
+                    "content": "Hello",
+                }
+            )
+            err = ws.receive_json()
+            assert err["type"] == "error"
+            assert err["code"] == "forbidden"
+            assert err["message"] == "Access denied to channel"
+    finally:
+        app.dependency_overrides.pop(get_channel_access_verifier, None)

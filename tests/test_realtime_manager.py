@@ -107,3 +107,49 @@ async def test_connection_manager_drops_failing_websocket():
     assert failing_ws not in manager._subscriptions[channel_id]
     assert healthy_ws in manager._subscriptions[channel_id]
     healthy_ws.send_text.assert_awaited_once_with("hello")
+
+
+async def test_connection_manager_connect_disconnect_and_evict_user():
+    """Verify user socket tracking, normal disconnect, and forced revocation eviction."""
+    adapter = MemoryFanoutAdapter()
+    manager = ConnectionManager(adapter)
+
+    user1 = uuid4()
+    user2 = uuid4()
+    channel = uuid4()
+
+    ws1_user1 = AsyncMock()
+    ws2_user1 = AsyncMock()
+    ws_user2 = AsyncMock()
+
+    manager.connect(ws1_user1, user1)
+    manager.connect(ws2_user1, user1)
+    manager.connect(ws_user2, user2)
+
+    await manager.subscribe(ws1_user1, channel)
+    await manager.subscribe(ws2_user1, channel)
+    await manager.subscribe(ws_user2, channel)
+
+    assert len(manager._user_sockets[user1]) == 2
+    assert len(manager._user_sockets[user2]) == 1
+    assert len(manager._subscriptions[channel]) == 3
+
+    # Normal disconnect of ws1_user1
+    manager.disconnect(ws1_user1)
+    assert len(manager._user_sockets[user1]) == 1
+    assert ws1_user1 not in manager._subscriptions[channel]
+
+    # Eviction of user1 (via handle_revocation)
+    await manager.handle_revocation(user1)
+
+    assert user1 not in manager._user_sockets
+    assert ws2_user1 not in manager._subscriptions[channel]
+    ws2_user1.send_json.assert_awaited_once_with(
+        {"type": "error", "code": "forbidden", "message": "Access revoked"}
+    )
+    ws2_user1.close.assert_awaited_once_with(code=1008)
+
+    # User2 remains completely unaffected
+    assert len(manager._user_sockets[user2]) == 1
+    assert ws_user2 in manager._subscriptions[channel]
+    ws_user2.close.assert_not_awaited()

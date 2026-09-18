@@ -48,10 +48,10 @@ def _with_test_topology(settings: MongoSettings) -> MongoSettings:
         update={
             "replica_set": TEST_REPLICA_SET,
             "direct_connection": True,
-            "server_selection_timeout_seconds": 2.0,
-            "connect_timeout_seconds": 2.0,
-            "socket_timeout_seconds": 2.0,
-            "wait_queue_timeout_seconds": 2.0,
+            "server_selection_timeout_seconds": 5.0,
+            "connect_timeout_seconds": 5.0,
+            "socket_timeout_seconds": 5.0,
+            "wait_queue_timeout_seconds": 5.0,
         }
     )
 

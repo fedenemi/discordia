@@ -6,6 +6,7 @@ from app.core.config import (
     MongoSettings,
     OutboxSettings,
     RabbitMQSettings,
+    ServersSettings,
     Settings,
 )
 
@@ -168,3 +169,36 @@ def test_outbox_settings_defaults() -> None:
     assert settings.lease_duration_seconds == 30.0
     assert settings.batch_size == 50
     assert settings.max_attempts == 5
+
+
+def test_servers_settings_defaults() -> None:
+    settings = ServersSettings()
+    assert settings.base_url is None
+    assert settings.channel_access_path == "/internal/v1/channel-access-decisions"
+    assert settings.service_auth_header == "X-Service-Authorization"
+    assert settings.service_credential == ""
+    assert settings.timeout_seconds == 2.0
+
+
+def test_servers_settings_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    values = {
+        "MONGODB_HOST": "localhost",
+        "MONGODB_PORT": "27017",
+        "MONGODB_NAME": "test_db",
+        "MONGODB_USER": "test_user",
+        "MONGODB_PASSWORD": "test_password",
+        "SERVERS_BASE_URL": "http://custom-servers:9000",
+        "SERVERS_CHANNEL_ACCESS_PATH": "/v1/access",
+        "SERVERS_SERVICE_AUTH_HEADER": "X-Custom-Auth",
+        "SERVERS_SERVICE_CREDENTIAL": "secret-credential",
+        "SERVERS_TIMEOUT_SECONDS": "5.5",
+    }
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+
+    settings = Settings(_env_file=None)
+    assert settings.servers.base_url == "http://custom-servers:9000"
+    assert settings.servers.channel_access_path == "/v1/access"
+    assert settings.servers.service_auth_header == "X-Custom-Auth"
+    assert settings.servers.service_credential == "secret-credential"
+    assert settings.servers.timeout_seconds == 5.5
