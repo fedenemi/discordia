@@ -17,6 +17,19 @@ Source: [coursework statement](../../../../../Enunciado.md). The statement defin
 | Notifications  | View unread; mark read                                                     | Alerts                                              | Pending |
 | Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                 | Pending |
 
+## Channel creation UI
+
+DIS-122 provides the Web route and form for creating text or voice channels
+inside an open server. Shared validation, submission state and the fixture sit
+behind `ServersAdapter`; the screen covers successful creation, empty or
+duplicate names, retryable failures and missing administration permission.
+The result is session-only and is not end-to-end evidence.
+
+Gateway transport remains pending the approved DIS-121 contract and a
+client-facing permission decision coordinated with DIS-150. Servers must repeat
+all name, duplicate and authorization checks. Categories, editing, deleting,
+reordering, topics and live voice behavior are separate stories.
+
 The eight mockup screens visually cover authentication, servers, channels, chat, voice, and profile. They do not alone cover validation, DMs, roles, moderation, notifications, or administration.
 
 ## Full statement inventory

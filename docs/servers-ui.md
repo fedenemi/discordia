@@ -13,6 +13,14 @@ Initials are example icons; file picking, upload and file validation are pending
 DIS-105 and are not evidence that the complete DIS-23 criteria are satisfied.
 Chat and voice controls are not implemented in this slice.
 
+DIS-122 extends the Web server detail with channel creation. An administrator
+can choose text or voice, enter a channel name, submit once, and return to the
+refreshed channel list. Empty, non-printable and over-100-character names are
+rejected before the adapter call. The fixture normalizes names to lowercase and
+rejects duplicates in the current uncategorized scope. It also exposes an
+explicit `canCreateChannels` presentation decision so the route can explain a
+denial instead of showing an active form.
+
 ## Integration boundary
 
 Replace the shared mock adapter after agreeing the Gateway contracts. DIS-118
@@ -24,6 +32,13 @@ screens must not invent endpoints or enforce domain authorization.
 Name validation follows the current Servers schema (nonblank printable text,
 at most 100 Unicode code points). The initial text and voice channels are named
 `general` in the existing Servers implementation.
+
+The channel-creation HTTP implementation in DIS-121 is still under review and
+is not enabled by this UI branch. Servers remains authoritative for duplicate
+and authorization checks. The real `canCreateChannels` decision depends on the
+approved client-facing permission contract; DIS-150 currently owns the related
+Servers access-decision work. Categories, channel topics and actual voice calls
+remain outside DIS-122.
 
 ## Local review
 
