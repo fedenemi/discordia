@@ -5,8 +5,9 @@
 This milestone implements the Notifications V1 PostgreSQL schema, strict event
 contracts, bounded dependency probes, operational configuration, the
 message-created channel-activity workflow, the membership read-scope projection,
-and the authenticated per-channel read-progress boundary. The real Gateway,
-Servers, and Communications integrations remain cross-service completion gates.
+the authenticated per-channel and global read-progress boundaries, and the
+per-server unread snapshot boundary. The real Gateway, Servers, and
+Communications integrations remain cross-service completion gates.
 
 ## Implemented model
 
@@ -137,6 +138,52 @@ integrations are available. Servers and Communications implementations are
 provisional fixture contracts until those issues are complete; no Users private
 or public authentication key is mounted into Notifications.
 
+### Implemented per-server unread snapshot
+
+`GET /api/v1/notifications/servers/{server_id}/unread` returns `server_id`,
+`has_unread`, and sorted `unread_channel_ids`. When enabled, Notifications asks
+the provisional Servers access path for pages of at most 100 visible text-channel
+IDs using the trusted `user_id`, requested `server_id`, a fixed `limit`, and an
+optional opaque cursor. Every allowed page must echo the server, one positive
+access version, and one membership ID; mixed page identities, malformed IDs or
+cursors, repeated cursors, oversized pages, late denials, and unexpected provider
+responses fail safely.
+
+All Servers pages complete before Notifications opens one repeatable-read local
+transaction. The active local scope must match the returned user, server, and
+membership incarnation; the local access version may be newer or older because
+Servers' current visibility result is authoritative. The query joins only the
+supplied IDs to live same-server activity and compares
+`latest_message_sequence > COALESCE(read_sequence, 0)`. Missing activity,
+deleted rows, wrong-server rows, and channels omitted by Servers are excluded.
+The unread switch is independent from mark-read, defaults off, and uses the
+shared service credential plus a four-second complete-page deadline.
+
+### Implemented global mark-all read
+
+`POST /api/v1/notifications/read-all` takes no body fields and uses only the
+canonical trusted Gateway identity header `X-Discordia-User-Id`. It returns
+`204` after all currently projected active membership scopes are processed.
+Notifications traverses scopes with the existing `(user_id, server_id)` keyset
+index. For each server, the complete paged Servers visibility result is obtained
+before any local write; a complete denial skips that server.
+
+Allowed text-channel IDs are split into batches of at most 100. Each batch runs
+in its own transaction, locks and verifies the exact active membership ID and
+access version, locks live same-server activity rows, captures their positive
+sequences, and conditionally upserts `channel_reads`. Activity advances after
+the capture therefore remains unread. Conditional updates preserve the higher
+sequence and `read_at` on equal, older, and repeated retries; no activity
+placeholder is created.
+
+The provider call and each batch transaction are separate. A later unavailable,
+malformed, or projection-mismatch result returns sanitized `503` while earlier
+committed batches remain available to a safe retry. The route and its beans
+require both the channel-read and unread switches; they reuse the existing
+Servers visibility adapter, bounded client, and configured service credential.
+The Servers provider and final Gateway identity remain provisional fixture
+boundaries pending DIS-150 and DIS-99. Kong remains the sole CORS authority.
+
 Kong is the sole CORS authority. Notifications has no MVC CORS mapping and no
 `@CrossOrigin`; direct browser preflight is not approved by the service. Browser
 traffic uses the gateway’s explicit origin, method, header, and credential policy.
@@ -160,17 +207,12 @@ while published ports remain loopback-bound by default.
 
 The rules below are remaining planned workflows. The current milestone provides
 the schema, contracts, bootstrap permissions, probes, channel-activity and
-membership consumers, and per-channel mark-read persistence; other handlers,
-consumers, publishers, repositories, workers, and encryption/delivery adapters
-remain deferred.
+membership consumers, per-channel mark-read persistence, global mark-all read,
+and the unread snapshot boundary; other handlers, consumers, publishers,
+repositories, workers, and encryption/delivery adapters remain deferred.
 
-### Planned unread and deletion workflows
+### Planned deletion workflows
 
-- Unread will be `latest_sequence > COALESCE(read_sequence, 0)` for an authorized
-  live channel/current membership, then aggregated by server. Own sends will not
-  silently mark messages read; activity remains eventually consistent.
-- Mark-all will capture authorized cutoffs in batches of at most 100. Each batch
-  commits independently, preserves newer unread messages, and is safe to retry.
 - Channel deletion will persist its fence, remove reads in bounded batches, clear
   activity only after the purge, and publish `notifications.channel_state_deleted.v1`
   with a stable acknowledgement ID. The same fence rule applies to membership removal.
