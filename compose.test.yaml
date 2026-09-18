@@ -4,6 +4,10 @@ x-users-test-build: &users-test-build
   context: ../discordia-users
   dockerfile: Dockerfile
 
+x-notifications-test-build: &notifications-test-build
+  context: ../discordia-notifications
+  dockerfile: Dockerfile
+
 x-users-test-environment: &users-test-environment
   DATABASE_HOST: users-db-test
   DATABASE_PORT: 5432
@@ -21,6 +25,19 @@ x-users-test-environment: &users-test-environment
   AUTH_REFRESH_COOKIE_NAME: ${USERS_AUTH_REFRESH_COOKIE_NAME:-discordia_refresh}
   AUTH_REFRESH_COOKIE_SECURE: ${USERS_AUTH_REFRESH_COOKIE_SECURE:-false}
   AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS: '${USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS:-["http://127.0.0.1:18008"]}'
+  RECOVERY_ENABLED: ${USERS_RECOVERY_ENABLED:-false}
+  RECOVERY_ENVELOPE_KEY_ID: ${RECOVERY_ENVELOPE_KEY_ID:-}
+  RECOVERY_ENVELOPE_KEY: ${RECOVERY_ENVELOPE_KEY:-}
+  RECOVERY_PUBLISHER_ENABLED: ${USERS_RECOVERY_PUBLISHER_ENABLED:-false}
+  RECOVERY_PUBLISHER_BATCH_SIZE: ${USERS_RECOVERY_PUBLISHER_BATCH_SIZE:-10}
+  RECOVERY_PUBLISHER_POLL_INTERVAL_SECONDS: ${USERS_RECOVERY_PUBLISHER_POLL_INTERVAL_SECONDS:-1}
+  RABBITMQ_HOST: rabbitmq-test
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.test.example to .env.test}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?copy .env.test.example to .env.test}
+  RABBITMQ_VIRTUAL_HOST: /
+  RABBITMQ_CONNECTION_TIMEOUT_SECONDS: ${RABBITMQ_CONNECTION_TIMEOUT_SECONDS:-2}
+  RABBITMQ_PUBLISH_TIMEOUT_SECONDS: ${RABBITMQ_PUBLISH_TIMEOUT_SECONDS:-2}
   HEALTH_READINESS_TIMEOUT_SECONDS: 2
 
 x-users-test-migration-environment: &users-test-migration-environment
@@ -30,6 +47,52 @@ x-users-test-migration-environment: &users-test-migration-environment
   DATABASE_MIGRATION_USER: ${USERS_DATABASE_MIGRATION_USER:?copy .env.test.example to .env.test}
   DATABASE_MIGRATION_PASSWORD: ${USERS_DATABASE_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
   DATABASE_RUNTIME_ROLE: ${USERS_DATABASE_RUNTIME_ROLE:?copy .env.test.example to .env.test}
+
+x-notifications-test-environment: &notifications-test-environment
+  SERVER_ADDRESS: 0.0.0.0
+  SERVER_PORT: 8080
+  DATABASE_HOST: notifications-db-test
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${NOTIFICATIONS_DATABASE_NAME:?copy .env.test.example to .env.test}
+  DATABASE_USER: ${NOTIFICATIONS_DATABASE_USER:?copy .env.test.example to .env.test}
+  DATABASE_PASSWORD: ${NOTIFICATIONS_DATABASE_PASSWORD:?copy .env.test.example to .env.test}
+  DATABASE_CONNECT_TIMEOUT_SECONDS: ${NOTIFICATIONS_DATABASE_CONNECT_TIMEOUT_SECONDS:-2}
+  DATABASE_SOCKET_TIMEOUT_SECONDS: ${NOTIFICATIONS_DATABASE_SOCKET_TIMEOUT_SECONDS:-2}
+  DATABASE_POOL_CONNECTION_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_POOL_CONNECTION_TIMEOUT_MS:-2000}
+  DATABASE_POOL_VALIDATION_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_POOL_VALIDATION_TIMEOUT_MS:-1000}
+  DATABASE_POOL_MAX_SIZE: ${NOTIFICATIONS_DATABASE_POOL_MAX_SIZE:-10}
+  RABBITMQ_HOST: rabbitmq-test
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.test.example to .env.test}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?copy .env.test.example to .env.test}
+  RABBITMQ_VIRTUAL_HOST: /
+  RABBITMQ_CONNECTION_TIMEOUT_SECONDS: ${RABBITMQ_CONNECTION_TIMEOUT_SECONDS:-2}
+  RABBITMQ_HANDSHAKE_TIMEOUT_SECONDS: ${RABBITMQ_HANDSHAKE_TIMEOUT_SECONDS:-2}
+  SMTP_HOST: mailpit-test
+  SMTP_PORT: 1025
+  SMTP_CONNECTION_TIMEOUT_MS: ${SMTP_CONNECTION_TIMEOUT_MS:-2000}
+  SMTP_READ_TIMEOUT_MS: ${SMTP_READ_TIMEOUT_MS:-2000}
+  SMTP_WRITE_TIMEOUT_MS: ${SMTP_WRITE_TIMEOUT_MS:-2000}
+  RECOVERY_EMAIL_ENABLED: ${NOTIFICATIONS_RECOVERY_EMAIL_ENABLED:-false}
+  RECOVERY_EMAIL_FROM: ${NOTIFICATIONS_RECOVERY_EMAIL_FROM:-}
+  RECOVERY_EMAIL_LINK_BASE_URL: ${NOTIFICATIONS_RECOVERY_EMAIL_LINK_BASE_URL:-http://127.0.0.1:18008/password-recovery}
+  RECOVERY_ENVELOPE_KEY_ID: ${RECOVERY_ENVELOPE_KEY_ID:-}
+  RECOVERY_ENVELOPE_KEY: ${RECOVERY_ENVELOPE_KEY:-}
+  RECOVERY_EMAIL_LEASE_SECONDS: ${NOTIFICATIONS_RECOVERY_EMAIL_LEASE_SECONDS:-30}
+  HEALTH_READINESS_TIMEOUT_SECONDS: ${NOTIFICATIONS_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
+
+x-notifications-test-migration-environment: &notifications-test-migration-environment
+  DATABASE_HOST: notifications-db-test
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${NOTIFICATIONS_DATABASE_NAME:?copy .env.test.example to .env.test}
+  DATABASE_MIGRATION_USER: ${NOTIFICATIONS_DATABASE_MIGRATION_USER:?copy .env.test.example to .env.test}
+  DATABASE_MIGRATION_PASSWORD: ${NOTIFICATIONS_DATABASE_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+  DATABASE_RUNTIME_ROLE: ${NOTIFICATIONS_DATABASE_RUNTIME_ROLE:?copy .env.test.example to .env.test}
+  DATABASE_CONNECT_TIMEOUT_SECONDS: ${NOTIFICATIONS_DATABASE_CONNECT_TIMEOUT_SECONDS:-2}
+  DATABASE_SOCKET_TIMEOUT_SECONDS: ${NOTIFICATIONS_DATABASE_SOCKET_TIMEOUT_SECONDS:-2}
+  DATABASE_POOL_CONNECTION_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_POOL_CONNECTION_TIMEOUT_MS:-2000}
+  DATABASE_POOL_VALIDATION_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_POOL_VALIDATION_TIMEOUT_MS:-1000}
+  DATABASE_POOL_MAX_SIZE: ${NOTIFICATIONS_DATABASE_POOL_MAX_SIZE:-10}
 
 x-test-healthcheck: &test-healthcheck
   test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
@@ -98,6 +161,8 @@ services:
     entrypoint: ["/bin/sh", "/opt/discordia/run-users-with-private-key.sh"]
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment: *users-test-environment
+    ports:
+      - "${TEST_API_BIND_ADDRESS:-127.0.0.1}:${USERS_TEST_HOST_PORT:-18010}:8000"
     depends_on:
       users-migrations:
         condition: service_completed_successfully
@@ -243,6 +308,40 @@ services:
       notifications-db-test:
         condition: service_healthy
 
+  notifications-migrations:
+    image: discordia-notifications:test
+    build: *notifications-test-build
+    environment: *notifications-test-migration-environment
+    command: ["--spring.profiles.active=migration"]
+    depends_on:
+      notifications-db-bootstrap-test:
+        condition: service_completed_successfully
+
+  notifications:
+    image: discordia-notifications:test
+    build: *notifications-test-build
+    environment: *notifications-test-environment
+    ports:
+      - "${TEST_API_BIND_ADDRESS:-127.0.0.1}:${NOTIFICATIONS_TEST_HOST_PORT:-18015}:8080"
+    depends_on:
+      notifications-migrations:
+        condition: service_completed_successfully
+      rabbitmq-test:
+        condition: service_healthy
+      mailpit-test:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          curl --fail --silent --max-time
+          "$$(($${HEALTH_READINESS_TIMEOUT_SECONDS:-2} + 1))"
+          http://127.0.0.1:8080/readyz >/dev/null
+      interval: 2s
+      timeout: 4s
+      retries: 15
+      start_period: 5s
+
   rabbitmq-test:
     image: rabbitmq:4.3.5-alpine
     hostname: ${RABBITMQ_NODE_HOSTNAME:-rabbitmq-test}
@@ -262,6 +361,9 @@ services:
 
   mailpit-test:
     image: axllent/mailpit:v1.31.0
+    environment:
+      MP_ENABLE_CHAOS: ${MAILPIT_ENABLE_CHAOS:-false}
+      MP_CHAOS_TRIGGERS: ${MAILPIT_CHAOS_TRIGGERS:-}
     ports:
       - "${TEST_DATA_BIND_ADDRESS:-127.0.0.1}:${SMTP_PORT:-1026}:1025"
       - "${TEST_DATA_BIND_ADDRESS:-127.0.0.1}:${MAILPIT_UI_PORT:-8026}:8025"
