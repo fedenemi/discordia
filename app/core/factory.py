@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from app.core.config import Settings
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
+from app.modules.community.internal_router import router as internal_community_router
 from app.modules.community.router import router as community_router
 
 
@@ -40,5 +41,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(health_router)
     application.include_router(community_router, prefix="/servers", tags=["servers"])
+    application.include_router(internal_community_router, tags=["internal"])
 
     return application
