@@ -167,6 +167,13 @@ class Channel(Base):
             "created_at",
             "id",
         ),
+        Index(
+            "ix_channels_server_text_created_at_id",
+            "server_id",
+            "created_at",
+            "id",
+            postgresql_where=text("kind = 'text'"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
