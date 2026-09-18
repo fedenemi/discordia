@@ -16,6 +16,14 @@ import {
 import { ServersScreen } from './ServersScreen';
 
 const user = { displayName: 'Demo', email: 'demo@example.test' };
+const serverDetail = {
+  id: 'server-1',
+  name: 'La Taberna',
+  channels: [
+    { id: 'text-1', name: 'general', kind: 'text' as const },
+    { id: 'voice-1', name: 'general-voice', kind: 'voice' as const },
+  ],
+};
 beforeEach(() => {
   clearActiveSession();
   setAuthenticatedUser(user);
@@ -60,7 +68,8 @@ describe('Server UI journey', () => {
     expect(
       screen.getByRole('heading', { name: 'Canales de voz' }),
     ).toBeInTheDocument();
-    expect(screen.getAllByText('general')).toHaveLength(2);
+    expect(screen.getByText('general')).toBeInTheDocument();
+    expect(screen.getByText('general-voice')).toBeInTheDocument();
     click('← Mis servidores');
     click(
       await screen
@@ -126,5 +135,68 @@ describe('Server UI journey', () => {
         screen.getByRole('heading', { name: 'Mis servidores' }),
       ).toBeInTheDocument(),
     );
+  });
+  it('creates text or voice channels and refreshes the visible list', async () => {
+    show();
+    await screen.findByText('Tu comunidad empieza acá');
+    click('＋ Crear servidor');
+    fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
+      target: { value: 'La Taberna' },
+    });
+    click('Crear servidor');
+    await screen.findByRole('heading', { name: 'La Taberna' });
+
+    click('＋ Crear canal');
+    click('Crear canal');
+    expect(
+      screen.getByText('Ingresá un nombre para el canal.'),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Nombre del canal'), {
+      target: { value: ' Noticias ' },
+    });
+    fireEvent.change(screen.getByLabelText('Tipo de canal'), {
+      target: { value: 'voice' },
+    });
+    fireEvent.change(screen.getByLabelText('Tema (opcional)'), {
+      target: { value: ' Novedades de la comunidad ' },
+    });
+    click('Crear canal');
+    expect(
+      screen.getByRole('button', { name: 'Creando canal…' }),
+    ).toBeDisabled();
+    expect(
+      await screen.findByText('Canal noticias creado.'),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('noticias')).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Canales de voz' }),
+    ).toBeInTheDocument();
+  });
+  it('retains channel input after a safe remote failure and allows canceling', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi.fn().mockResolvedValue(serverDetail),
+      createChannel: vi
+        .fn()
+        .mockRejectedValue(
+          new ServerError('Ya existe un canal con ese nombre.'),
+        ),
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    click('＋ Crear canal');
+    fireEvent.change(screen.getByLabelText('Nombre del canal'), {
+      target: { value: 'noticias' },
+    });
+    click('Crear canal');
+    expect(
+      await screen.findByText('Ya existe un canal con ese nombre.'),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Nombre del canal')).toHaveValue('noticias');
+    click('Cancelar');
+    expect(
+      screen.queryByRole('heading', { name: 'Crear un canal' }),
+    ).toBeNull();
   });
 });
