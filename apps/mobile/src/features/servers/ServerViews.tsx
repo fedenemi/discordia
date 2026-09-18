@@ -190,7 +190,7 @@ function ServerNameField({ form }: { form: ReturnType<typeof useCreateServer> })
         placeholderTextColor="#A6A6B8"
         style={[styles.input, Boolean(form.nameError) && styles.invalid]}
         returnKeyType="done"
-        onSubmitEditing={() => void form.submit()}
+        submitBehavior="blurAndSubmit"
       />
       <Text style={styles.hint}>Hasta 100 caracteres.</Text>
       {Boolean(form.nameError) && (
