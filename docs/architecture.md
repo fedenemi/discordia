@@ -35,6 +35,22 @@ Durable message state belongs in MongoDB. WebRTC signaling is transient and
 must not be stored as message history. Media must never pass through FastAPI,
 MongoDB, RabbitMQ, or the API gateway.
 
+### Realtime authentication and channel authorization
+
+A WebSocket connection requires trusted identity forwarded by the API Gateway via the `X-Discordia-User-Id` header during the HTTP handshake. Missing or malformed identities are rejected with WebSocket close code `1008` (Policy Violation) prior to accepting the connection.
+
+Channel operations are verified via the `ChannelAccessVerifier` port:
+- `can_view_channel(user_id, channel_id)`: gates the `subscribe` command.
+- `can_send_message(user_id, channel_id)`: gates the `send_message` command.
+
+In integrated environments, `HttpServersChannelAccessVerifier` checks permissions against Servers at `POST /internal/v1/channel-access-decisions`. Standalone development uses `DefaultChannelAccessVerifier`.
+
+### Access loss and revocation enforcement
+
+Active connections are registered in `ConnectionManager` indexed by `user_id`. When a user's membership is revoked or their session expires:
+- An asynchronous consumer (`RabbitMQRevocationConsumer`) listens to `servers.membership_changed.v1` (with `present: false`) and `users.session_revoked.v1` events on the topic exchange `discordia.events`.
+- When an eviction event is received, `ConnectionManager.evict_user` emits a `forbidden` error event, unsubscribes the client from all channels, and closes all associated sockets with code `1008`.
+
 Local active connections are tracked by `ConnectionManager`. Multi-instance event distribution is abstracted behind the `FanoutAdapter` protocol; local standalone development uses `MemoryFanoutAdapter`. Production distributed fan-out (e.g. Redis/RabbitMQ) will be wired in DIS-134. Media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
 
 ## Health and lifecycle
