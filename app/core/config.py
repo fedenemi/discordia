@@ -103,7 +103,7 @@ class OutboxSettings(BaseModel):
 class ServersSettings(BaseModel):
     """Describe external Servers service communication settings."""
 
-    base_url: str = Field(default="http://servers:8000", min_length=1)
+    base_url: str | None = None
     channel_access_path: str = Field(default="/internal/v1/channel-access-decisions", min_length=1)
     service_auth_header: str = Field(default="X-Service-Authorization", min_length=1)
     service_credential: str = Field(default="")
