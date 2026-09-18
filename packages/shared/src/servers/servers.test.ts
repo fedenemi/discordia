@@ -9,6 +9,7 @@ import { useCreateServer, useServerDetail, useServerList } from './hooks';
 import {
   ServerError,
   serverInitials,
+  validateChannelName,
   validateServerName,
   type ServersAdapter,
   type ServerDetail,
@@ -52,6 +53,20 @@ describe('Server fixtures and validation', () => {
     for (const valid of [' Comunidad ', 'a'.repeat(100), '🎮'.repeat(100)])
       expect(validateServerName(valid)).toBeUndefined();
     expect(serverInitials(' 🎮 Comunidad ')).toBe('🎮 ');
+  });
+  it('matches the published channel-name boundaries', () => {
+    for (const invalid of [
+      '',
+      '   ',
+      'a'.repeat(101),
+      'a\nb',
+      'a\tb',
+      'a\u0000b',
+      'a\u00a0b',
+    ])
+      expect(validateChannelName(invalid)).toBeTruthy();
+    for (const valid of [' novedades ', 'a'.repeat(100), '🎮'.repeat(100)])
+      expect(validateChannelName(valid)).toBeUndefined();
   });
   it('creates once, opens both channels and clears data across logout', async () => {
     expect(await mockServersAdapter.list()).toEqual([]);
