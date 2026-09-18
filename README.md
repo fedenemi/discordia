@@ -38,6 +38,21 @@ user; Gateway receives only the public file. Configure
 exact JSON list of browser origins allowed to refresh or revoke cookie sessions. Keep
 `RABBITMQ_NODE_HOSTNAME` stable when reusing existing data volumes.
 
+Password recovery remains disabled in a newly copied `.env`. To enable the complete
+local email path, generate a dedicated envelope key:
+
+```bash
+python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+```
+
+Copy that 43-character value into `RECOVERY_ENVELOPE_KEY` in the ignored `.env`, then
+set `USERS_RECOVERY_ENABLED`, `USERS_RECOVERY_PUBLISHER_ENABLED`, and
+`NOTIFICATIONS_RECOVERY_EMAIL_ENABLED` to `true`. Users and Notifications must receive
+the same `RECOVERY_ENVELOPE_KEY_ID` and key. This AES key protects recovery delivery
+data and must never be reused as the Users RSA signing key. The local stack reuses its
+single RabbitMQ development credential for both services; production should provision
+separate least-privileged producer and consumer identities.
+
 Published ports bind to `127.0.0.1` by default. Containers use Compose DNS names
 such as `users-db:5432`; host processes use the published ports below.
 
@@ -73,6 +88,12 @@ docker compose up -d --build gateway web
 RabbitMQ is published on `127.0.0.1:5672`. Mailpit accepts SMTP on
 `127.0.0.1:1025` and exposes its UI at `http://127.0.0.1:8025`.
 The native mobile client runs outside Compose.
+
+With recovery enabled, submit requests directly to Users at
+`POST http://127.0.0.1:18000/api/v1/users/password-recovery-requests` and inspect the
+resulting message in Mailpit. The public Gateway route and recovery-specific edge rate
+limit are separate work; application clients must not treat this diagnostic URL as the
+final public contract.
 
 Profiles and Voice are no longer deployments. Their existing Docker volumes are
 not referenced or deleted by this configuration. The previous Messaging volume
@@ -114,8 +135,19 @@ HTTP/WebSocket upstreams:
 bash scripts/assert-gateway-session-contract.sh .env.test.example compose.test.yaml
 ```
 
-This assertion creates its own keypair and temporary Compose project, verifies
-login through immediate logout/revocation, and removes the isolated stack.
+That assertion creates its own keypair and temporary Compose project, verifies login
+through immediate logout/revocation, and removes the isolated stack.
+
+Verify the complete protected recovery path with ephemeral credentials and ports:
+
+```bash
+bash scripts/assert-password-recovery-flow.sh .env.test.example compose.test.yaml
+```
+
+This assertion builds and starts real Users and Notifications processes, then proves
+Mailpit delivery, duplicate-event deduplication, SMTP retry after interruption, and
+outbox recovery after a RabbitMQ interruption. It owns a temporary Compose project and
+removes that project's containers and temporary volumes on exit.
 
 Stop test dependencies with:
 
@@ -136,7 +168,8 @@ request, and CI rules; [engineering standards](docs/engineering-standards.md)
 define the shared architecture guardrails. [System architecture](docs/system-architecture.md)
 records service ownership and communication boundaries. Architecture decisions
 are recorded under `docs/adr`, including the
-[local Users signing-key handoff](docs/adr/0003-local-users-signing-key-handoff.md).
+[local Users signing-key handoff](docs/adr/0003-local-users-signing-key-handoff.md) and
+[local password-recovery wiring](docs/adr/0004-local-password-recovery-wiring.md).
 [Work templates](docs/templates.md) provide the
 minimum structure for Linear issues and pull-request descriptions.
 
