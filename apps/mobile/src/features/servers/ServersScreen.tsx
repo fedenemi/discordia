@@ -52,9 +52,6 @@ export function ServersScreen({
           <ServerList create={create} open={open} />
         )}
       </View>
-      <View style={styles.bottom}>
-        <ServerButton title="▦ Mis servidores" onPress={back} />
-      </View>
     </SafeAreaView>
   );
 }
