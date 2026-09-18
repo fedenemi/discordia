@@ -9,9 +9,10 @@ from pydantic import BaseModel, Field, field_validator
 class CreateServerRequest(BaseModel):
     """Client payload for creating a new community server.
 
-    The ``request_id`` is a client-generated UUID that guarantees idempotency:
-    a second request with the same ``request_id`` from the same user returns the
-    previously created server instead of creating a duplicate.
+    The ``request_id`` is a client-generated UUID used for retry idempotency. A later
+    retry by the same user returns the previously created server, and database
+    uniqueness prevents duplicate roots. The current service does not translate a
+    simultaneous insert conflict into that replay response.
     """
 
     name: str = Field(min_length=1, max_length=100)
@@ -21,6 +22,7 @@ class CreateServerRequest(BaseModel):
     @field_validator("name")
     @classmethod
     def name_must_be_non_blank_after_strip(cls, value: str) -> str:
+        """Store one printable trimmed name that also satisfies the database invariant."""
         if "\x00" in value:
             raise ValueError("Server name must not contain null bytes")
         stripped = value.strip()
@@ -35,6 +37,7 @@ class CreateServerRequest(BaseModel):
     @field_validator("icon_url")
     @classmethod
     def icon_url_must_look_like_a_url(cls, value: str | None) -> str | None:
+        """Normalize absence and reject values outside the supported HTTP(S) shape."""
         if value is None:
             return None
         if "\x00" in value:
