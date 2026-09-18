@@ -49,6 +49,21 @@ test "$(value '.services.users.volumes[] | select(.target == "/opt/discordia/run
 test "$(value '.services.gateway.healthcheck.test | join(" ")')" = 'CMD kong health'
 test "$(value '.services.gateway.secrets[0].source')" = 'users_auth_public_key'
 
+test "$(value '.services.servers.environment.INTERNAL_SERVICE_AUTH_HEADER')" = \
+  'X-Service-Authorization'
+test "$(value '.services.servers.environment.INTERNAL_SERVICE_CREDENTIAL')" = \
+  'replace-with-a-runtime-only-internal-credential'
+
+test "$(value '.services.communications.environment.SERVERS_BASE_URL')" = \
+  'http://servers:8000'
+test "$(value '.services.communications.environment.SERVERS_CHANNEL_ACCESS_PATH')" = \
+  '/internal/v1/channel-access-decisions'
+test "$(value '.services.communications.environment.SERVERS_SERVICE_AUTH_HEADER')" = \
+  'X-Service-Authorization'
+test "$(value '.services.communications.environment.SERVERS_SERVICE_CREDENTIAL')" = \
+  'replace-with-a-runtime-only-internal-credential'
+test "$(value '.services.communications.environment.SERVERS_TIMEOUT_SECONDS')" = '2'
+
 test "$(value '.services.notifications.environment.SERVER_ADDRESS')" = '0.0.0.0'
 test "$(value '.services.notifications.environment.SERVER_PORT')" = '8080'
 test "$(value '.services.notifications.environment.DATABASE_HOST')" = 'notifications-db'
@@ -77,6 +92,13 @@ test "$(value '.services.notifications.environment.RECOVERY_ENVELOPE_KEY_ID')" =
 test "$(value '.services.notifications.environment.RECOVERY_ENVELOPE_KEY')" = ''
 test "$(value '.services.notifications.environment.RECOVERY_EMAIL_LEASE_SECONDS')" = '30'
 test "$(value '.services.notifications.environment.HEALTH_READINESS_TIMEOUT_SECONDS')" = '2'
+test "$(value '.services.notifications.environment.SERVERS_BASE_URL')" = 'http://servers:8000'
+test "$(value '.services.notifications.environment.SERVERS_CHANNEL_ACCESS_PATH')" = \
+  '/internal/v1/channel-access-decisions'
+test "$(value '.services.notifications.environment.CHANNEL_READ_SERVICE_AUTH_HEADER')" = \
+  'X-Service-Authorization'
+test "$(value '.services.notifications.environment.CHANNEL_READ_SERVICE_CREDENTIAL')" = \
+  'replace-with-a-runtime-only-internal-credential'
 
 test "$(value '.services["notifications-migrations"].environment.DATABASE_HOST')" = 'notifications-db'
 test "$(value '.services["notifications-migrations"].environment.DATABASE_PORT')" = '5432'
