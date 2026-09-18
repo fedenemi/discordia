@@ -30,8 +30,7 @@ export function useChannelMessages(
   const [draft, setDraftValue] = useState('');
   const [draftError, setDraftError] = useState('');
   const [error, setError] = useState('');
-  const [status, setStatus] =
-    useState<ChannelConnectionStatus>('connecting');
+  const [status, setStatus] = useState<ChannelConnectionStatus>('connecting');
   const [sending, setSending] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const connection = useRef<ChannelMessagesConnection | undefined>(undefined);

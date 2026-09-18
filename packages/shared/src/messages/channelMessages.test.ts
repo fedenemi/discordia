@@ -52,15 +52,18 @@ describe('channel message contract', () => {
     const ordered = mergeChannelMessage([second], first);
     expect(ordered.map(({ sequence }) => sequence)).toEqual([1, 2]);
     expect(mergeChannelMessage(ordered, { ...first })).toBe(ordered);
-    expect(
-      mergeChannelMessage(ordered, message(1, { id: 'another-id' })),
-    ).toBe(ordered);
+    expect(mergeChannelMessage(ordered, message(1, { id: 'another-id' }))).toBe(
+      ordered,
+    );
   });
 
   it('keeps transport details private unless they are already safe client errors', () => {
     expect(
       channelMessagesErrorMessage(
-        new ChannelMessagesError('No tenés permiso para escribir acá.', 'forbidden'),
+        new ChannelMessagesError(
+          'No tenés permiso para escribir acá.',
+          'forbidden',
+        ),
       ),
     ).toBe('No tenés permiso para escribir acá.');
     expect(channelMessagesErrorMessage(new Error('socket secret'))).toBe(

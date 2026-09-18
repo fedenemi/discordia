@@ -20,10 +20,7 @@ export type SendChannelMessage = Readonly<{
 }>;
 
 export type ChannelConnectionStatus =
-  | 'connecting'
-  | 'connected'
-  | 'error'
-  | 'closed';
+  'connecting' | 'connected' | 'error' | 'closed';
 
 export type ChannelMessagesListener = Readonly<{
   onStatus(status: ChannelConnectionStatus): void;
@@ -47,10 +44,7 @@ export class ChannelMessagesError extends Error {
   constructor(
     message: string,
     readonly code:
-      | 'connection'
-      | 'forbidden'
-      | 'validation'
-      | 'unavailable' = 'unavailable',
+      'connection' | 'forbidden' | 'validation' | 'unavailable' = 'unavailable',
   ) {
     super(message);
   }
