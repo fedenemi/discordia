@@ -128,6 +128,45 @@ class RecoverySettings(BaseModel):
         return self.envelope_key_id, key
 
 
+class RabbitMqSettings(BaseModel):
+    """Configure the bounded AMQP connection used by background publishers."""
+
+    host: str = "127.0.0.1"
+    port: int = Field(default=5672, ge=1, le=65535)
+    user: str = ""
+    password: SecretStr = SecretStr("")
+    virtual_host: str = "/"
+    connection_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
+    publish_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
+
+    @property
+    def connection_parameters(self) -> dict[str, object]:
+        """Return credential fields only at the adapter boundary after safe validation."""
+        if not self.host.strip() or not self.user.strip():
+            raise ValueError("enabled RabbitMQ publication requires a host and user")
+        password = self.password.get_secret_value()
+        if not password:
+            raise ValueError("enabled RabbitMQ publication requires a password")
+        if not self.virtual_host:
+            raise ValueError("enabled RabbitMQ publication requires a virtual host")
+        return {
+            "host": self.host,
+            "port": self.port,
+            "login": self.user,
+            "password": password,
+            "virtualhost": self.virtual_host,
+            "timeout": self.connection_timeout_seconds,
+        }
+
+
+class RecoveryPublisherSettings(BaseModel):
+    """Bound recovery publication work without coupling it to request acceptance."""
+
+    enabled: bool = False
+    poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
+    batch_size: int = Field(default=10, ge=1, le=100)
+
+
 def _decode_recovery_envelope_key(value: str) -> bytes:
     """Decode one canonical unpadded Base64URL AES-256 key without reflecting it."""
     try:
@@ -188,4 +227,6 @@ class Settings(BaseSettings):
     database: DatabaseSettings
     auth: AuthenticationSettings = Field(default_factory=AuthenticationSettings)
     recovery: RecoverySettings = Field(default_factory=RecoverySettings)
+    rabbitmq: RabbitMqSettings = Field(default_factory=RabbitMqSettings)
+    recovery_publisher: RecoveryPublisherSettings = Field(default_factory=RecoveryPublisherSettings)
     health: HealthSettings = Field(default_factory=HealthSettings)

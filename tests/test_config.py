@@ -5,6 +5,8 @@ from app.core.config import (
     AuthenticationSettings,
     DatabaseMigrationSettings,
     DatabaseSettings,
+    RabbitMqSettings,
+    RecoveryPublisherSettings,
     RecoverySettings,
     Settings,
 )
@@ -24,6 +26,10 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
         '["https://web.example.test"]',
     )
     monkeypatch.setenv("HEALTH_READINESS_TIMEOUT_SECONDS", "1.5")
+    monkeypatch.setenv("RABBITMQ_HOST", "rabbitmq")
+    monkeypatch.setenv("RABBITMQ_USER", "users")
+    monkeypatch.setenv("RABBITMQ_PASSWORD", "not-a-real-secret")
+    monkeypatch.setenv("RECOVERY_PUBLISHER_ENABLED", "true")
 
     settings = Settings(_env_file=None)
 
@@ -41,6 +47,9 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
         {"https://web.example.test"}
     )
     assert settings.health.readiness_timeout_seconds == 1.5
+    assert settings.rabbitmq.host == "rabbitmq"
+    assert settings.rabbitmq.user == "users"
+    assert settings.recovery_publisher.enabled is True
 
 
 def test_example_key_path_matches_the_documented_generator(
@@ -65,6 +74,49 @@ def test_recovery_is_disabled_without_key_material() -> None:
     recovery = RecoverySettings()
 
     assert recovery.enabled is False
+
+
+def test_recovery_publisher_is_independently_disabled_by_default() -> None:
+    assert RecoveryPublisherSettings().enabled is False
+
+
+def test_enabled_rabbitmq_parameters_release_secret_only_at_adapter_boundary() -> None:
+    rabbitmq = RabbitMqSettings(
+        host="rabbitmq",
+        user="users",
+        password="not-a-real-secret",
+    )
+
+    assert rabbitmq.connection_parameters == {
+        "host": "rabbitmq",
+        "port": 5672,
+        "login": "users",
+        "password": "not-a-real-secret",
+        "virtualhost": "/",
+        "timeout": 2.0,
+    }
+    assert "not-a-real-secret" not in repr(rabbitmq)
+
+
+@pytest.mark.parametrize(
+    "rabbitmq",
+    [
+        RabbitMqSettings(host="", user="users", password="secret"),
+        RabbitMqSettings(host="rabbitmq", password="secret"),
+        RabbitMqSettings(host="rabbitmq", user="users"),
+        RabbitMqSettings(
+            host="rabbitmq",
+            user="users",
+            password="secret",
+            virtual_host="",
+        ),
+    ],
+)
+def test_enabled_rabbitmq_requires_complete_connection_parameters(
+    rabbitmq: RabbitMqSettings,
+) -> None:
+    with pytest.raises(ValueError):
+        _ = rabbitmq.connection_parameters
 
 
 def test_enabled_recovery_decodes_canonical_aes_256_key() -> None:

@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -67,5 +68,12 @@ def test_recovery_envelope_matches_notifications_aes_gcm_contract(monkeypatch) -
     assert envelope.version == 1
     assert envelope.key_id == "recovery-key-v1"
     assert envelope.nonce == "AQIDBAUGBwgJCgsM"
+    fixture = json.loads(
+        (Path(__file__).parent / "fixtures/password_recovery_requested_v1.json").read_text()
+    )
+    assert (
+        base64.urlsafe_b64encode(envelope.ciphertext).rstrip(b"=").decode()
+        == fixture["event"]["payload"]["protected_envelope"]["ciphertext"]
+    )
     assert b"learner@example.com" not in envelope.ciphertext
     assert command.reset_token.encode() not in envelope.ciphertext

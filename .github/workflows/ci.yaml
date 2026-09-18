@@ -41,6 +41,12 @@ jobs:
       USERS_AUTH_PRIVATE_KEY_PATH: /tmp/discordia-users-auth-private.pem
       USERS_AUTH_KEY_ID: discordia-ci-1
       RUN_POSTGRES_INTEGRATION_TESTS: "1"
+      RABBITMQ_HOST: 127.0.0.1
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: discordia_users_ci
+      RABBITMQ_PASSWORD: rabbitmq-ci-only-password
+      RABBITMQ_VIRTUAL_HOST: /
+      RUN_RABBITMQ_INTEGRATION_TESTS: "1"
 
     services:
       postgres:
@@ -53,6 +59,18 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U discordia_users_ci_admin -d discordia_users_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      rabbitmq:
+        image: rabbitmq:4.3.5-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: discordia_users_ci
+          RABBITMQ_DEFAULT_PASS: rabbitmq-ci-only-password
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
