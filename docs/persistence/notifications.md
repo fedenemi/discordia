@@ -110,10 +110,16 @@ provisional trusted Gateway fixture header `X-Discordia-User-Id`; Notifications
 accepts only that trusted UUID, rejecting missing, malformed, or noncanonical
 values with `401`. DIS-99 finalizes the exact internal identity contract.
 
-The provisional fixture contract sequence is fixed: Servers receives `POST
-/internal/v1/channel-access-decisions` with the user/server/channel IDs and
-returns the current `membership_id` and `access_version`; Communications
-receives `POST /internal/v1/channel-sequence-validations` and confirms the exact
+The finalized Servers provider contract is consumer-to-Servers: Communications
+subscription and history requests send `POST /internal/v1/channel-access-decisions`
+with `{"user_id":"<user>","channel_id":"<channel>","permission":"view_channels"}`
+and omit `server_id`. Message admission may add `server_id` and
+`"permission":"send_messages"`.
+Notifications sends the same endpoint a page body with `user_id`, `server_id`,
+`limit` (1–100), and an optional opaque cursor. Servers returns the current
+`membership_id` and positive `access_version`; missing or denied resources share
+`404 {"allowed": false}`. Communications separately calls
+`POST /internal/v1/channel-sequence-validations` and confirms the exact
 requested sequence; only then does Notifications mutate its projection. Both
 outbound checks are bounded, read-only, authenticated with the configured
 service credential, and outside the database transaction. No client bearer,
@@ -133,16 +139,15 @@ failures return `503` as safe Problem Details.
 
 Channel read is disabled by default in application and Compose configuration and
 requires a nonblank, CR/LF-free service credential when enabled. It remains
-disabled until the DIS-99 identity contract, Gateway, DIS-150, and DIS-137
-integrations are available. Servers and Communications implementations are
-provisional fixture contracts until those issues are complete; no Users private
+disabled until the DIS-99 identity contract, Gateway, and DIS-137 integrations
+are available. The Servers access provider is implemented, but no Users private
 or public authentication key is mounted into Notifications.
 
 ### Implemented per-server unread snapshot
 
 `GET /api/v1/notifications/servers/{server_id}/unread` returns `server_id`,
 `has_unread`, and sorted `unread_channel_ids`. When enabled, Notifications asks
-the provisional Servers access path for pages of at most 100 visible text-channel
+the Servers access path for pages of at most 100 visible text-channel
 IDs using the trusted `user_id`, requested `server_id`, a fixed `limit`, and an
 optional opaque cursor. Every allowed page must echo the server, one positive
 access version, and one membership ID; mixed page identities, malformed IDs or
@@ -181,8 +186,8 @@ malformed, or projection-mismatch result returns sanitized `503` while earlier
 committed batches remain available to a safe retry. The route and its beans
 require both the channel-read and unread switches; they reuse the existing
 Servers visibility adapter, bounded client, and configured service credential.
-The Servers provider and final Gateway identity remain provisional fixture
-boundaries pending DIS-150 and DIS-99. Kong remains the sole CORS authority.
+The Servers provider is an implemented read-only boundary; the final Gateway
+identity remains pending DIS-99. Kong remains the sole CORS authority.
 
 Kong is the sole CORS authority. Notifications has no MVC CORS mapping and no
 `@CrossOrigin`; direct browser preflight is not approved by the service. Browser
