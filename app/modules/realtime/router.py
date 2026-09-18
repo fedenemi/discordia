@@ -46,11 +46,19 @@ async def websocket_connection(
     manager: Annotated[ConnectionManager, Depends(get_connection_manager)],
 ) -> None:
     """Accept a connection, announce readiness, and handle realtime commands."""
-    # Note: In DIS-152, session authentication and X-User-Id extraction will be integrated.
-    # We maintain a deterministic mock author_id for standalone development.
-    current_user_id = UUID("00000000-0000-0000-0000-000000000001")
+    user_id_raw = websocket.headers.get("x-discordia-user-id")
+    if not user_id_raw:
+        await websocket.close(code=1008)
+        return
+
+    try:
+        current_user_id = UUID(user_id_raw)
+    except (ValueError, TypeError):
+        await websocket.close(code=1008)
+        return
 
     await websocket.accept()
+    manager.connect(websocket, current_user_id)
     await websocket.send_json(ConnectedEvent().model_dump(mode="json"))
 
     try:
@@ -106,9 +114,9 @@ async def websocket_connection(
                     await websocket.send_json(err.model_dump(mode="json"))
                     continue
 
-                # Note: ChannelAccessVerifier will be extended with explicit write
-                # permissions in DIS-152. For now, can_view_channel gates both.
-                if not await access_verifier.can_view_channel(current_user_id, cmd.channel_id):
+                if not await access_verifier.can_send_message(
+                    current_user_id, cmd.channel_id, server_id=cmd.server_id
+                ):
                     err = ErrorEvent(code="forbidden", message="Access denied to channel")
                     await websocket.send_json(err.model_dump(mode="json"))
                     continue
@@ -149,4 +157,4 @@ async def websocket_connection(
     except WebSocketDisconnect:
         pass
     finally:
-        manager.unsubscribe_all(websocket)
+        manager.disconnect(websocket)
