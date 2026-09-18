@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI
 from pymongo import ReadPreference
 from pymongo.read_concern import ReadConcern
@@ -54,12 +55,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.mongo_database = database
 
         verifier: ChannelAccessVerifier
+        http_client = httpx.AsyncClient()
         if resolved_settings.servers.base_url:
-            verifier = HttpServersChannelAccessVerifier(resolved_settings.servers)
+            verifier = HttpServersChannelAccessVerifier(
+                resolved_settings.servers,
+                client=http_client,
+            )
         else:
             verifier = DefaultChannelAccessVerifier()
         set_channel_access_verifier(verifier)
         application.state.channel_access_verifier = verifier
+        application.state.http_client = http_client
 
         publisher: EventPublisher
         if resolved_settings.rabbitmq is not None:
@@ -104,6 +110,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await revocation_consumer.stop()
             await outbox_processor.stop()
             await publisher.close()
+            await http_client.aclose()
             await client.close()
 
     application = FastAPI(
