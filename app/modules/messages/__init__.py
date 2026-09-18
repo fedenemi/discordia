@@ -19,6 +19,7 @@ from app.modules.messages.exceptions import (
     SequenceAllocationError,
 )
 from app.modules.messages.outbox import OutboxProcessor, serialize_outbox_event
+from app.modules.messages.repository import MessageRepository
 from app.modules.messages.schemas import (
     ChannelHistoryResponse,
     MessageResult,
@@ -36,6 +37,7 @@ __all__ = [
     "MessageError",
     "MessageEventType",
     "MessageOutboxDocument",
+    "MessageRepository",
     "MessageResult",
     "MessageService",
     "MessageValidationError",
