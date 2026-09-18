@@ -3,24 +3,45 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI
 from pymongo import ReadPreference
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
 from app.core.config import Settings
+from app.core.errors import channel_stream_fenced_handler, message_validation_handler
 from app.core.health import router as health_router
 from app.db.client import create_mongo_client
+from app.integrations.channel_access import (
+    ChannelAccessVerifier,
+    DefaultChannelAccessVerifier,
+    HttpServersChannelAccessVerifier,
+    set_channel_access_verifier,
+)
+from app.integrations.rabbitmq import (
+    EventPublisher,
+    MemoryEventPublisher,
+    MemoryRevocationConsumer,
+    RabbitMQEventPublisher,
+    RabbitMQRevocationConsumer,
+)
+from app.modules.messages.exceptions import (
+    ChannelStreamFencedError,
+    MessageValidationError,
+)
+from app.modules.messages.outbox import OutboxProcessor
 from app.modules.messages.router import router as messages_router
+from app.modules.realtime.router import get_connection_manager
 from app.modules.realtime.router import router as realtime_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the FastAPI application without connecting during module import.
 
-    The lazy MongoDB client is created when the application lifespan starts and
-    closed when it ends. An explicit settings object may be supplied by tests or
-    alternate process entrypoints.
+    The lazy MongoDB client and RabbitMQ publisher are created when the application
+    lifespan starts and closed when it ends. An explicit settings object may be
+    supplied by tests or alternate process entrypoints.
     """
 
     @asynccontextmanager
@@ -28,18 +49,73 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         resolved_settings = settings or Settings()
         client = create_mongo_client(resolved_settings.mongodb)
 
-        application.state.settings = resolved_settings
-        application.state.mongo_client = client
-        application.state.mongo_database = client.get_database(
+        database = client.get_database(
             resolved_settings.mongodb.name,
             read_preference=ReadPreference.PRIMARY,
             read_concern=ReadConcern("majority"),
             write_concern=WriteConcern("majority"),
         )
+        application.state.settings = resolved_settings
+        application.state.mongo_client = client
+        application.state.mongo_database = database
+
+        verifier: ChannelAccessVerifier
+        http_client = httpx.AsyncClient()
+        if resolved_settings.servers.base_url:
+            verifier = HttpServersChannelAccessVerifier(
+                resolved_settings.servers,
+                client=http_client,
+            )
+        else:
+            verifier = DefaultChannelAccessVerifier()
+        set_channel_access_verifier(verifier)
+        application.state.channel_access_verifier = verifier
+        application.state.http_client = http_client
+
+        publisher: EventPublisher
+        if resolved_settings.rabbitmq is not None:
+            publisher = RabbitMQEventPublisher(resolved_settings.rabbitmq)
+        else:
+            publisher = MemoryEventPublisher()
+
+        outbox_processor = OutboxProcessor(
+            database=database,
+            publisher=publisher,
+            events_exchange=(
+                resolved_settings.rabbitmq.events_exchange
+                if resolved_settings.rabbitmq is not None
+                else "discordia.events"
+            ),
+            poll_interval_seconds=resolved_settings.outbox.poll_interval_seconds,
+            lease_duration_seconds=resolved_settings.outbox.lease_duration_seconds,
+            batch_size=resolved_settings.outbox.batch_size,
+            max_attempts=resolved_settings.outbox.max_attempts,
+        )
+        application.state.event_publisher = publisher
+        application.state.outbox_processor = outbox_processor
+        outbox_processor.start()
+
+        connection_manager = get_connection_manager()
+        revocation_consumer: RabbitMQRevocationConsumer | MemoryRevocationConsumer
+        if resolved_settings.rabbitmq is not None:
+            revocation_consumer = RabbitMQRevocationConsumer(
+                resolved_settings.rabbitmq,
+                handler=connection_manager,
+            )
+        else:
+            revocation_consumer = MemoryRevocationConsumer(
+                handler=connection_manager,
+            )
+        application.state.revocation_consumer = revocation_consumer
+        await revocation_consumer.start()
 
         try:
             yield
         finally:
+            await revocation_consumer.stop()
+            await outbox_processor.stop()
+            await publisher.close()
+            await http_client.aclose()
             await client.close()
 
     application = FastAPI(
@@ -47,6 +123,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+    application.add_exception_handler(ChannelStreamFencedError, channel_stream_fenced_handler)
+    application.add_exception_handler(MessageValidationError, message_validation_handler)
     application.include_router(health_router)
     application.include_router(messages_router)
     application.include_router(realtime_router)

@@ -79,6 +79,37 @@ class MongoMigrationSettings(BaseSettings):
         )
 
 
+class RabbitMQSettings(BaseModel):
+    """Describe the RabbitMQ connection and publication settings."""
+
+    host: str = Field(min_length=1)
+    port: int = Field(default=5672, ge=1, le=65535)
+    user: str = Field(min_length=1)
+    password: SecretStr
+    virtual_host: str = Field(default="/")
+    connection_timeout_seconds: float = Field(default=2.0, gt=0, le=60)
+    events_exchange: str = Field(default="discordia.events", min_length=1)
+
+
+class OutboxSettings(BaseModel):
+    """Configure polling and leasing parameters for the transactional outbox worker."""
+
+    poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
+    lease_duration_seconds: float = Field(default=30.0, gt=0, le=300)
+    batch_size: int = Field(default=50, ge=1, le=500)
+    max_attempts: int = Field(default=5, ge=1, le=20)
+
+
+class ServersSettings(BaseModel):
+    """Describe external Servers service communication settings."""
+
+    base_url: str | None = None
+    channel_access_path: str = Field(default="/internal/v1/channel-access-decisions", min_length=1)
+    service_auth_header: str = Field(default="X-Service-Authorization", min_length=1)
+    service_credential: str = Field(default="")
+    timeout_seconds: float = Field(default=2.0, gt=0, le=30)
+
+
 class Settings(BaseSettings):
     """Compose runtime application settings from nested environment variables."""
 
@@ -93,3 +124,6 @@ class Settings(BaseSettings):
 
     mongodb: MongoSettings
     health: HealthSettings = Field(default_factory=HealthSettings)
+    rabbitmq: RabbitMQSettings | None = None
+    outbox: OutboxSettings = Field(default_factory=OutboxSettings)
+    servers: ServersSettings = Field(default_factory=ServersSettings)

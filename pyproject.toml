@@ -5,7 +5,9 @@ description = "Discordia real-time messaging and voice signaling service."
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "aio-pika>=9.5,<10",
     "fastapi[standard]>=0.141.1",
+    "httpx>=0.28,<1",
     "pydantic>=2,<3",
     "pydantic-settings>=2.15.0",
     "pymongo>=4.13,<5",

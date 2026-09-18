@@ -1,7 +1,14 @@
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import MongoMigrationSettings, MongoSettings, Settings
+from app.core.config import (
+    MongoMigrationSettings,
+    MongoSettings,
+    OutboxSettings,
+    RabbitMQSettings,
+    ServersSettings,
+    Settings,
+)
 
 
 def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -98,3 +105,100 @@ def test_migration_settings_do_not_require_runtime_credentials(
     assert migration.user == "migration_user"
     assert migration.password.get_secret_value() == "migration-password"
     assert migration.max_pool_size == 11
+
+
+def test_rabbitmq_settings_validation() -> None:
+    settings = RabbitMQSettings(
+        host="rabbitmq.local",
+        user="test_user",
+        password="test_password",
+    )
+    assert settings.host == "rabbitmq.local"
+    assert settings.port == 5672
+    assert settings.virtual_host == "/"
+    assert settings.connection_timeout_seconds == 2.0
+    assert settings.events_exchange == "discordia.events"
+    assert "test_password" not in repr(settings)
+
+    with pytest.raises(ValidationError):
+        RabbitMQSettings(host="rabbitmq.local", user="test_user")
+
+
+def test_settings_reads_rabbitmq_and_outbox_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    values = {
+        "MONGODB_HOST": "localhost",
+        "MONGODB_PORT": "27017",
+        "MONGODB_NAME": "test_db",
+        "MONGODB_USER": "test_user",
+        "MONGODB_PASSWORD": "test_password",
+        "RABBITMQ_HOST": "broker.local",
+        "RABBITMQ_PORT": "5673",
+        "RABBITMQ_USER": "rabbit_user",
+        "RABBITMQ_PASSWORD": "rabbit_password",
+        "RABBITMQ_VIRTUAL_HOST": "/vhost",
+        "RABBITMQ_CONNECTION_TIMEOUT_SECONDS": "3.5",
+        "RABBITMQ_EVENTS_EXCHANGE": "custom.events",
+        "OUTBOX_POLL_INTERVAL_SECONDS": "0.5",
+        "OUTBOX_LEASE_DURATION_SECONDS": "15",
+        "OUTBOX_BATCH_SIZE": "25",
+        "OUTBOX_MAX_ATTEMPTS": "3",
+    }
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+
+    settings = Settings(_env_file=None)
+
+    assert settings.rabbitmq is not None
+    assert settings.rabbitmq.host == "broker.local"
+    assert settings.rabbitmq.port == 5673
+    assert settings.rabbitmq.user == "rabbit_user"
+    assert settings.rabbitmq.password.get_secret_value() == "rabbit_password"
+    assert settings.rabbitmq.virtual_host == "/vhost"
+    assert settings.rabbitmq.connection_timeout_seconds == 3.5
+    assert settings.rabbitmq.events_exchange == "custom.events"
+
+    assert settings.outbox.poll_interval_seconds == 0.5
+    assert settings.outbox.lease_duration_seconds == 15
+    assert settings.outbox.batch_size == 25
+    assert settings.outbox.max_attempts == 3
+
+
+def test_outbox_settings_defaults() -> None:
+    settings = OutboxSettings()
+    assert settings.poll_interval_seconds == 1.0
+    assert settings.lease_duration_seconds == 30.0
+    assert settings.batch_size == 50
+    assert settings.max_attempts == 5
+
+
+def test_servers_settings_defaults() -> None:
+    settings = ServersSettings()
+    assert settings.base_url is None
+    assert settings.channel_access_path == "/internal/v1/channel-access-decisions"
+    assert settings.service_auth_header == "X-Service-Authorization"
+    assert settings.service_credential == ""
+    assert settings.timeout_seconds == 2.0
+
+
+def test_servers_settings_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    values = {
+        "MONGODB_HOST": "localhost",
+        "MONGODB_PORT": "27017",
+        "MONGODB_NAME": "test_db",
+        "MONGODB_USER": "test_user",
+        "MONGODB_PASSWORD": "test_password",
+        "SERVERS_BASE_URL": "http://custom-servers:9000",
+        "SERVERS_CHANNEL_ACCESS_PATH": "/v1/access",
+        "SERVERS_SERVICE_AUTH_HEADER": "X-Custom-Auth",
+        "SERVERS_SERVICE_CREDENTIAL": "secret-credential",
+        "SERVERS_TIMEOUT_SECONDS": "5.5",
+    }
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+
+    settings = Settings(_env_file=None)
+    assert settings.servers.base_url == "http://custom-servers:9000"
+    assert settings.servers.channel_access_path == "/v1/access"
+    assert settings.servers.service_auth_header == "X-Custom-Auth"
+    assert settings.servers.service_credential == "secret-credential"
+    assert settings.servers.timeout_seconds == 5.5

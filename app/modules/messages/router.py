@@ -10,10 +10,6 @@ from app.integrations.channel_access import (
     get_channel_access_verifier,
 )
 from app.modules.messages.deps import get_current_user_id, get_message_service
-from app.modules.messages.exceptions import (
-    ChannelStreamFencedError,
-    MessageValidationError,
-)
 from app.modules.messages.schemas import ChannelHistoryResponse
 from app.modules.messages.service import MessageService
 
@@ -60,15 +56,4 @@ async def get_channel_history(
             detail="Access denied to channel",
         )
 
-    try:
-        return await service.get_channel_history(channel_id, before=before, limit=limit)
-    except ChannelStreamFencedError:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Channel not found or deleted",
-        ) from None
-    except MessageValidationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
-        ) from exc
+    return await service.get_channel_history(channel_id, before=before, limit=limit)
