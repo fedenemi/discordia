@@ -13,6 +13,7 @@ export const styles = StyleSheet.create({
   },
   brand: { color: '#F4F4FA', fontSize: 21, fontWeight: '800' },
   identity: { flex: 1 },
+  headerActions: { gap: 8, maxWidth: 210 },
   body: { flex: 1 },
   content: { padding: 20, gap: 20, paddingBottom: 36 },
   title: { color: '#F5F5FA', fontSize: 30, fontWeight: '800' },
