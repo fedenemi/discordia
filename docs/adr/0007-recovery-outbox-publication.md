@@ -8,160 +8,89 @@
 
 ## Context
 
-ADR 0004 commits a reset-token hash and protected email-delivery intent in one Users
-PostgreSQL transaction. That prevents the request path from creating a usable token
-without durable delivery work, but a committed outbox row is not useful until its event
-reaches Notifications through RabbitMQ. A direct publish after the request commits would
-still lose work if the process crashes between those operations.
+ADR 0004 makes Users commit the reset-token hash and protected email work in one
+PostgreSQL transaction. The remaining problem is delivering that durable work to
+Notifications without losing it when RabbitMQ or either service is unavailable.
 
-Users must therefore recover from broker outages and process crashes without decrypting
-or regenerating the recipient/token envelope. Notifications already deduplicates the
-stable event/reset identity and owns SMTP delivery. Session invalidation remains part of
-successful token consumption in DIS-113, not publication.
+Publishing directly from the HTTP request would couple recovery availability to the
+broker and still leave a crash window after the database commit. Users must publish
+later from its outbox. Notifications owns SMTP delivery and deduplicates stable event
+IDs; password replacement and session invalidation remain in DIS-113.
 
 ```mermaid
-sequenceDiagram
-    participant API as Recovery request
-    participant DB as Users PostgreSQL
-    participant P as Recovery publisher
-    participant R as RabbitMQ
-    participant N as Notifications
-
-    API->>DB: Commit reset hash + protected outbox row
-    API-->>API: Return generic 202
-    P->>DB: Lock one due row (SKIP LOCKED)
-    P->>R: Persistent event, mandatory route
-    R-->>P: Publisher confirm
-    P->>DB: Mark published + erase protected bytes
-    R->>N: users.password_recovery_requested.v1
+flowchart LR
+    A[Recovery request] --> B[(Users outbox)]
+    B --> C[Publisher worker]
+    C --> D[RabbitMQ]
+    D --> E[Notifications]
+    E --> F[SMTP provider]
 ```
 
 ## Decision
 
-### Recovery-specific worker
+### Worker and ownership
 
-The Users application lifespan starts one publisher worker only when
-`RECOVERY_PUBLISHER_ENABLED` is true. Request acceptance and publication are configured
-independently: disabling new recovery requests must not strand work accepted earlier.
-The worker polls once per configured interval and processes at most a configured bounded
-batch before yielding.
+When `RECOVERY_PUBLISHER_ENABLED` is true, the Users process runs one bounded background
+worker. Request acceptance and publication have separate switches so disabling new
+requests does not strand work already accepted. This worker handles only
+`users.password_recovery_requested.v1`; it is not a generic event framework.
 
-This is a recovery capability, not a generic event framework. It selects only
-`users.password_recovery_requested.v1`; session and account-security events keep their
-separate unimplemented publication ownership.
+Users owns the outbox and broker publication. RabbitMQ only stores and routes the event.
+Notifications consumes it and owns email composition, SMTP, and final delivery.
 
-### Claim and transaction boundary
+### Claim and delivery guarantee
 
-Each iteration selects one due or expired row using `FOR UPDATE SKIP LOCKED`. The row lock
-remains held while one RabbitMQ operation waits for its strict connection/publish timeout.
-The same transaction then records confirmation, retry, or terminal failure.
+The worker claims one due row with `FOR UPDATE SKIP LOCKED`, publishes it with a strict
+timeout, then records success, retry, or terminal failure in the same transaction. The
+lock crosses one bounded network call because the existing schema has no lease fields;
+this prevents a replacement request from erasing protected bytes during publication.
 
-Holding a database lock across network I/O is normally avoided. It is bounded and chosen
-here because the existing outbox has no lease columns, and it gives replacement a clear
-ordering: a newer recovery request cannot erase/supersede protected bytes while the older
-event is halfway through publication. One row and one connection are held, never a batch.
-Multiple service instances skip rows another instance owns.
+Publication is **at least once**. A crash after RabbitMQ confirms but before PostgreSQL
+commits can publish the same row again. Stable event/reset IDs and immutable ciphertext
+make that duplicate safe for Notifications to deduplicate; exactly-once delivery is not
+claimed.
 
-A process crash rolls the transaction back. If the broker had confirmed just before the
-crash, the unchanged row is published again. This at-least-once duplicate is preferable
-to silent loss and is safe because the event ID, reset ID, nonce, and ciphertext remain
-stable and Notifications deduplicates immutable work.
+### Broker and protected payload
 
-### Broker contract and confirmation
+The adapter sends persistent JSON to the durable `discordia.events` topic exchange with
+the event type as routing key. Publisher confirms and mandatory routing are required: a
+timeout, nack, missing route, or connection failure is not success.
 
-The adapter uses the durable `discordia.events` topic exchange and
-`users.password_recovery_requested.v1` routing key. It publishes persistent JSON with
-publisher confirms and mandatory routing. A nack, timeout, connection failure, missing
-exchange, or unroutable message is a failed attempt; an accepted socket write alone is
-not success.
-
-The publisher reconstructs the exact DIS-115 envelope from stored state:
-
-- outbox `id` becomes event `id` and AMQP `message_id`;
-- outbox `created_at` becomes `occurred_at`;
-- typed `user_id` and `expires_at` are checked against JSONB reset/envelope metadata;
-- stored ciphertext/tag is encoded as canonical unpadded Base64URL; and
-- stored nonce, ciphertext, and key ID are reused byte-for-byte across retries.
-
-The worker never opens the AES-GCM envelope and never handles recipient/token plaintext.
-Malformed durable state becomes an explicit terminal `invalid_recovery_event` outcome
-without logging the payload.
+The worker reconstructs DIS-115's event from stored state and reuses the same event ID,
+nonce, ciphertext, and key ID on every attempt. It never decrypts the AES-GCM envelope
+or handles the recipient/token plaintext. Invalid stored state fails terminally without
+logging the payload.
 
 ### Retry, expiry, and erasure
 
-Only broker-bound calls increment `attempt_count`. Transient failures use code-owned
-delays of 1s, 2s, 4s, 8s, 16s, 30s, then 60s for later attempts. Retries continue only
-while the next due time is strictly before reset expiry. Reset expiry is the natural
-attempt bound; a second arbitrary maximum could discard recoverable work early during a
-short broker outage.
+Broker attempts use delays of 1s, 2s, 4s, 8s, 16s, 30s, then 60s. Retry continues only
+while another attempt can occur before reset expiry; expiry is the natural attempt bound.
+PostgreSQL time decides due and expired work.
 
-Confirmed rows set `published_at` and erase `encrypted_payload` plus
-`encryption_key_id`. Expired and invalid rows set `failed_at`, retain a safe error code,
-and erase the same protected fields. Failed attempts retain protected bytes only for the
-next due retry. PostgreSQL wall-clock time decides due work and retry-versus-expiry.
+Confirmed, expired, and invalid rows erase `encrypted_payload` and `encryption_key_id`.
+Transient failures retain them only for the next retry. Broker unavailability does not
+fail Users readiness because PostgreSQL still owns the accepted work; invalid enabled
+broker configuration does fail startup.
 
-### Availability and configuration
-
-Invalid enabled broker configuration fails startup before database resources are created.
-Broker unavailability after startup does not fail Users readiness or user-facing APIs:
-PostgreSQL already owns the durable work, and the background loop keeps retrying. This
-avoids turning an asynchronous dependency outage into an authentication/session outage.
-
-DIS-114 owns deployment wiring, matching RabbitMQ credentials, consumer enablement, and
-the complete Users-to-Notifications-to-Mailpit integration. A later production SMTP
-provider remains entirely behind Notifications; changing providers does not change this
-producer contract.
+DIS-114 owns deployed credentials, queue bindings, consumer enablement, and the complete
+Users-to-Notifications integration. Changing SMTP providers remains internal to
+Notifications and does not change this producer contract.
 
 ## Alternatives rejected
 
-- **Send SMTP from Users:** mixes identity authority with email presentation/provider
-  behavior and makes SMTP failure part of the recovery request.
-- **Call Notifications synchronously:** couples request availability to another service
-  and still needs durable handoff/retry semantics around process crashes.
-- **Publish directly after committing without an outbox worker:** can silently lose the
-  email between database commit and broker publication.
-- **Mark published before broker confirmation:** turns a broker failure into permanent
-  silent loss.
-- **Use an in-memory queue:** loses accepted work on restart and cannot coordinate
-  multiple instances.
-- **Re-encrypt each retry:** changes immutable work and can make duplicate event IDs carry
-  conflicting ciphertext.
-- **Hold a whole batch transaction during publication:** increases lock and connection
-  pressure without improving the one-row guarantee.
-- **Fail readiness while RabbitMQ is unavailable:** stops unrelated Users operations even
-  though the outbox safely buffers recovery work.
+- **Send SMTP from Users:** mixes identity authority with email/provider behavior.
+- **Call Notifications synchronously:** couples the request to another service and does
+  not remove the crash window.
+- **Publish without the outbox worker:** can lose committed recovery work.
+- **Mark success before broker confirmation:** converts broker failure into silent loss.
+- **Use an in-memory queue:** loses work on restart and cannot coordinate instances.
+- **Re-encrypt retries:** lets one stable event ID represent different protected content.
+- **Fail readiness on RabbitMQ outage:** blocks unrelated authentication/session work.
 
 ## Consequences
 
-- Publication is at-least-once, not exactly-once; stable IDs and consumer deduplication
-  are required.
-- A replacement request can wait up to the bounded RabbitMQ timeout for a predecessor's
-  row lock, producing deterministic publish-before-replace or replace-before-claim order.
-- No schema migration is required; existing `available_at`, `attempt_count`, terminal
-  timestamps, protected fields, and pending index are sufficient.
-- `aio-pika` is a new runtime dependency and RabbitMQ/publisher settings are
-  configuration-sensitive.
-- The public HTTP, authentication, access-token, refresh-token, and session contracts do
-  not change.
-
-## Code walkthrough
-
-- [`publisher.py`](../../app/modules/identity/recovery/publisher.py) validates/serializes
-  the event and makes retry, expiry, and process-loop policy visible.
-- [`publisher_repository.py`](../../app/modules/identity/recovery/publisher_repository.py)
-  owns `SKIP LOCKED`, attempt state, PostgreSQL time, erasure, and transaction ordering.
-- [`rabbitmq.py`](../../app/integrations/rabbitmq.py) owns the AMQP connection, persistent
-  message metadata, mandatory route, and publisher confirmation.
-- [`factory.py`](../../app/core/factory.py) starts and stops the optional worker with the
-  application lifespan.
-- [`password_recovery_requested_v1.json`](../../tests/fixtures/password_recovery_requested_v1.json)
-  is the non-secret cross-language event/encryption vector for producer/consumer checks.
-
-## Verification
-
-Unit tests cover exact serialization, the shared encryption vector, confirmation,
-mandatory persistent message metadata, retry delay, expiry, invalid state, and safe
-configuration. PostgreSQL tests prove terminal erasure, retained retry state, expiry
-independent of future retry time, and concurrent `SKIP LOCKED` behavior. A real
-PostgreSQL/RabbitMQ integration publishes an outbox row, consumes the routed event, and
-verifies the producer's terminal state.
+- Delivery is at least once and requires consumer deduplication.
+- A replacement request may wait for one bounded broker call holding the predecessor row.
+- No migration is needed; the existing outbox fields and pending index are sufficient.
+- `aio-pika` and opt-in RabbitMQ/publisher settings become runtime concerns.
+- Public HTTP, access-token, refresh-token, and session contracts do not change.
