@@ -97,6 +97,7 @@ def test_enabled_recovery_publisher_requires_broker_credentials_before_database_
     monkeypatch.setattr(factory, "create_database_engine", create_engine)
     publisher_settings = settings.model_copy(
         update={
+            "rabbitmq": RabbitMqSettings(),
             "recovery_publisher": RecoveryPublisherSettings(enabled=True),
         }
     )
