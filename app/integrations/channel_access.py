@@ -5,6 +5,7 @@ from uuid import UUID
 import httpx
 
 from app.core.config import ServersSettings
+from app.integrations.schemas import ChannelAccessDecisionRequest, ChannelAccessDecisionResponse
 
 logger = logging.getLogger(__name__)
 
@@ -59,20 +60,26 @@ class HttpServersChannelAccessVerifier:
         )
 
     async def _check_access(
-        self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
+        self,
+        user_id: UUID,
+        channel_id: UUID,
+        server_id: UUID | None = None,
+        permission: str | None = None,
     ) -> bool:
-        payload: dict[str, str | None] = {
-            "user_id": str(user_id),
-            "channel_id": str(channel_id),
-        }
-        if server_id is not None:
-            payload["server_id"] = str(server_id)
+        request_dto = ChannelAccessDecisionRequest(
+            user_id=user_id,
+            channel_id=channel_id,
+            server_id=server_id,
+            permission=permission,
+        )
 
         headers: dict[str, str] = {
             "Content-Type": "application/json",
         }
         if self._settings.service_credential:
             headers[self._settings.service_auth_header] = self._settings.service_credential
+
+        payload = request_dto.model_dump(mode="json", exclude_none=True)
 
         try:
             if self._client is not None:
@@ -92,8 +99,8 @@ class HttpServersChannelAccessVerifier:
                     )
 
             if response.status_code == 200:
-                data = response.json()
-                return bool(data.get("allowed", False))
+                decision = ChannelAccessDecisionResponse.model_validate(response.json())
+                return decision.allowed
             if response.status_code in (403, 404):
                 return False
 
@@ -110,13 +117,17 @@ class HttpServersChannelAccessVerifier:
         self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
     ) -> bool:
         """Return True if user can read messages in the channel."""
-        return await self._check_access(user_id, channel_id, server_id)
+        return await self._check_access(
+            user_id, channel_id, server_id=server_id, permission="view_channels"
+        )
 
     async def can_send_message(
         self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
     ) -> bool:
         """Return True if user can send messages in the channel."""
-        return await self._check_access(user_id, channel_id, server_id)
+        return await self._check_access(
+            user_id, channel_id, server_id=server_id, permission="send_messages"
+        )
 
 
 _global_verifier: ChannelAccessVerifier = DefaultChannelAccessVerifier()
