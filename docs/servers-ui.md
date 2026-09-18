@@ -51,6 +51,9 @@ the voice channel is named `general-voice`.
   isolated from transport and continue to cover loading, errors and navigation.
 - Web uses the same protected create/detail contracts and safe error mapping as
   Mobile. It never calls Servers directly or sends the reserved identity header.
+- A local Chrome run verified the real authenticated flow through the Gateway:
+  create returned the new server detail, both `general` and `general-voice` were
+  rendered, and returning to the list kept the created server in the session.
 - The server list remains scoped to servers created during the current browser
   session until Servers exposes an accessible-server listing contract.
 - Icon selection/upload remains pending DIS-105.
@@ -74,7 +77,7 @@ at 320px and desktop widths and run the native flow on an Android device.
 Bundle exports do not prove on-device behavior. Keep DIS-119/120 open until
 the integration owner completes the remaining end-to-end acceptance evidence.
 
-## Verification — 2026-09-16
+## Historical mock verification — 2026-09-16
 
 - Combined review: `npm run validate` passed (format, lint, types, 76 tests,
   coverage, Web build and Android/iOS bundle exports).
