@@ -10,7 +10,7 @@ Source: [coursework statement](../../../../../Enunciado.md). The statement defin
 | Profile        | Edit profile; own profile view                                             | Own profile UI with simulated data; editing pending | Pending |
 | Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations           | Pending |
 | Channels       | Create; edit; delete; organize in categories                               | Server management                                   | Pending |
-| Messaging      | Send channel message; history and reconnection                             | Chat and composer                                   | Pending |
+| Messaging      | Send channel message; history and reconnection                             | Mock channel conversation; live transport pending   | Pending |
 | Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                             | Pending |
 | Roles          | Create; edit permissions; assign; default role                             | Server management                                   | Pending |
 | Moderation     | Ban; revoke ban                                                            | Member actions                                      | Pending |
@@ -33,6 +33,22 @@ session lifecycle used by login and navigates to Home. The client retains form
 values after failures and translates the stable `email_in_use`, `invalid_email`,
 `weak_password`, `invalid_display_name`, and `invalid_request` outcomes without
 displaying backend internals. Password recovery remains simulated separately.
+
+## Channel-message UI
+
+DIS-135 provides a Web text-channel route and accessible composer behind the
+shared `ChannelMessagesAdapter`. The shared contract mirrors the approved
+Communications command/event fields, validates the 2000-character content
+limit, assigns a stable client message ID, preserves channel sequence ordering,
+and deduplicates the acknowledgement plus realtime broadcast of one persisted
+message. The fixture supports connection, sending, safe failure, retry and two
+local subscribers without calling a backend.
+
+This is not E2E messaging evidence. The production adapter is intentionally
+absent until DIS-134 wires the multi-instance path, DIS-150 supplies real
+Servers access decisions, and Gateway/Communications agree on a browser-safe
+WebSocket credential transport. History, pagination and reconnect catch-up stay
+in DIS-138; Mobile stays in DIS-136.
 
 ## Own-profile UI
 
