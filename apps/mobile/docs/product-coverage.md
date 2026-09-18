@@ -1,6 +1,6 @@
 # Product Coverage - Mobile
 
-Source: [coursework statement](../../../../../Enunciado.md). The statement defines 90 user stories: 32 mandatory and 58 optional. Every mandatory story requires UI and acceptance evidence in both Mobile and Web, plus the owning backend flow. The table tracks complete product delivery. Authentication screens and a simulated flow exist, but backend-integrated completion is still pending.
+Source: [coursework statement](../../../../../Enunciado.md). The statement defines 90 user stories: 32 mandatory and 58 optional. Every mandatory story requires UI and acceptance evidence in both Mobile and Web, plus the owning backend flow. The table tracks complete product delivery. Mobile login and its session lifecycle are connected to the Gateway; registration and recovery remain simulated, so complete authentication delivery is still pending.
 
 ## Mandatory-story traceability
 

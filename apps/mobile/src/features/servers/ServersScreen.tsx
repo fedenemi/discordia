@@ -9,9 +9,13 @@ import { styles } from './styles';
 export function ServersScreen({
   user,
   logout,
+  logoutBusy,
+  logoutError,
 }: {
   user: AuthenticatedUser;
   logout: () => void;
+  logoutBusy: boolean;
+  logoutError: string;
 }) {
   const { view, server } = useLocalSearchParams<{ view?: string; server?: string }>();
   const back = () => router.replace('/home');
@@ -26,7 +30,18 @@ export function ServersScreen({
           <Text style={styles.brand}>Discordia</Text>
           <Text style={styles.hint}>{user.displayName}</Text>
         </View>
-        <ServerButton title="Cerrar sesión" onPress={logout} />
+        <View style={styles.headerActions}>
+          <ServerButton
+            disabled={logoutBusy}
+            title={logoutBusy ? 'Cerrando sesión…' : 'Cerrar sesión'}
+            onPress={logout}
+          />
+          {logoutError ? (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {logoutError}
+            </Text>
+          ) : null}
+        </View>
       </View>
       <View style={styles.body}>
         {view === 'create' ? (

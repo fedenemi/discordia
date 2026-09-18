@@ -4,6 +4,7 @@ export * from './auth/authError';
 export * from './auth/mockAuthAdapter';
 export * from './auth/activeSession';
 export * from './auth/gatewaySessionClient';
+export * from './auth/persistentGatewaySession';
 export * from './auth/gatewayLogin';
 export * from './auth/gatewayRegistration';
 export * from './auth/hooks';
