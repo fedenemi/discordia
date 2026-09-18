@@ -15,12 +15,19 @@ export type CreateChannelInput = Readonly<{
   kind: ChannelKind;
 }>;
 export type ServerDetail = ServerSummary &
-  Readonly<{ channels: readonly ServerChannel[] }>;
+  Readonly<{
+    channels: readonly ServerChannel[];
+    canCreateChannels: boolean;
+  }>;
 
 export type ServersAdapter = Readonly<{
   list(): Promise<readonly ServerSummary[]>;
   open(id: string): Promise<ServerDetail>;
   create(name: string): Promise<ServerDetail>;
+  createChannel(
+    serverId: string,
+    input: CreateChannelInput,
+  ): Promise<ServerChannel>;
 }>;
 
 export class ServerError extends Error {}

@@ -18,6 +18,7 @@ import {
 const fixture: ServerDetail = {
   id: 'server-1',
   name: 'La Taberna',
+  canCreateChannels: true,
   channels: [
     { id: 'text-1', name: 'general', kind: 'text' },
     { id: 'voice-1', name: 'general', kind: 'voice' },
@@ -27,6 +28,11 @@ const adapter = (): ServersAdapter => ({
   list: vi.fn().mockResolvedValue([fixture]),
   open: vi.fn().mockResolvedValue(fixture),
   create: vi.fn().mockResolvedValue(fixture),
+  createChannel: vi.fn().mockResolvedValue({
+    id: 'channel-1',
+    name: 'novedades',
+    kind: 'text',
+  }),
 });
 beforeEach(() => {
   clearActiveSession();
@@ -87,6 +93,26 @@ describe('Server fixtures and validation', () => {
     await expect(mockServersAdapter.create('')).rejects.toThrow(
       'Ingresá un nombre',
     );
+  });
+  it('creates normalized channels and rejects invalid or duplicate names', async () => {
+    const server = await mockServersAdapter.create('Comunidad');
+    const channel = await mockServersAdapter.createChannel(server.id, {
+      name: ' Novedades ',
+      kind: 'text',
+    });
+    expect(channel).toMatchObject({ name: 'novedades', kind: 'text' });
+    expect((await mockServersAdapter.open(server.id)).channels).toContainEqual(
+      channel,
+    );
+    await expect(
+      mockServersAdapter.createChannel(server.id, {
+        name: 'NOVEDADES',
+        kind: 'voice',
+      }),
+    ).rejects.toThrow('Ya existe');
+    await expect(
+      mockServersAdapter.createChannel(server.id, { name: '', kind: 'text' }),
+    ).rejects.toThrow('Ingresá un nombre');
   });
   it('prevents pending writes from crossing a session boundary', async () => {
     const pending = mockServersAdapter.create('Too late');

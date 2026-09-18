@@ -1,7 +1,9 @@
 import { getSessionState, subscribeToSession } from '../auth/activeSession';
 import {
   ServerError,
+  validateChannelName,
   validateServerName,
+  type CreateChannelInput,
   type ServerDetail,
   type ServersAdapter,
 } from './servers';
@@ -48,6 +50,7 @@ export const mockServersAdapter: ServersAdapter = {
     const server: ServerDetail = {
       id,
       name: name.trim(),
+      canCreateChannels: true,
       channels: [
         { id: `${id}-text`, name: 'general', kind: 'text' },
         { id: `${id}-voice`, name: 'general', kind: 'voice' },
@@ -55,5 +58,30 @@ export const mockServersAdapter: ServersAdapter = {
     };
     servers = [...servers, server];
     return server;
+  },
+  async createChannel(serverId, input: CreateChannelInput) {
+    const error = validateChannelName(input.name);
+    if (error) throw new ServerError(error);
+    await waitForSession();
+    const server = servers.find((item) => item.id === serverId);
+    if (!server) throw new ServerError('Este servidor no está disponible.');
+    if (!server.canCreateChannels) {
+      throw new ServerError('No tenés permisos para crear canales.');
+    }
+    const name = input.name.trim().toLocaleLowerCase('es-AR');
+    if (server.channels.some((channel) => channel.name === name)) {
+      throw new ServerError('Ya existe un canal con ese nombre.');
+    }
+    const channel = {
+      id: `${serverId}-channel-${++nextId}`,
+      name,
+      kind: input.kind,
+    } as const;
+    servers = servers.map((item) =>
+      item.id === serverId
+        ? { ...item, channels: [...item.channels, channel] }
+        : item,
+    );
+    return channel;
   },
 };
