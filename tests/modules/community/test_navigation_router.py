@@ -61,7 +61,7 @@ class TestGetServerNavigation:
         mock_get_navigation.return_value = _navigation_response(server_id)
 
         response = await client.get(
-            f"/servers/{server_id}",
+            f"/api/v1/servers/{server_id}",
             headers={"X-User-Id": str(user_id)},
         )
 
@@ -79,7 +79,7 @@ class TestGetServerNavigation:
         client: AsyncClient,
     ) -> None:
         response = await client.get(
-            "/servers/not-a-uuid",
+            "/api/v1/servers/not-a-uuid",
             headers={"X-User-Id": str(uuid4())},
         )
 
@@ -95,7 +95,7 @@ class TestGetServerNavigation:
         mock_get_navigation: AsyncMock,
         client: AsyncClient,
     ) -> None:
-        response = await client.get(f"/servers/{uuid4()}")
+        response = await client.get(f"/api/v1/servers/{uuid4()}")
 
         assert response.status_code == 422
         mock_get_navigation.assert_not_awaited()

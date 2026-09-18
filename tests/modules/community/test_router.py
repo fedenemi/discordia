@@ -1,4 +1,4 @@
-"""Tests for the POST /servers endpoint.
+"""Tests for the public POST /api/v1/servers endpoint.
 
 Validation tests mock the service layer since they only exercise transport
 concerns (header parsing, schema validation).  Full-stack creation tests are
@@ -84,7 +84,7 @@ class TestCreateServerSuccess:
     )
     async def test_creates_server_with_201(self, mock_svc, client: AsyncClient) -> None:
         response = await client.post(
-            "/servers",
+            "/api/v1/servers",
             json={"name": "My Server", "request_id": str(uuid4())},
             headers={"X-User-Id": USER_ID},
         )
@@ -104,7 +104,7 @@ class TestCreateServerSuccess:
         self, mock_svc, client: AsyncClient
     ) -> None:
         response = await client.post(
-            "/servers",
+            "/api/v1/servers",
             json={"name": "Channel Test", "request_id": str(uuid4())},
             headers={"X-User-Id": USER_ID},
         )
@@ -120,7 +120,7 @@ class TestCreateServerSuccess:
     )
     async def test_server_has_owner_and_default_role(self, mock_svc, client: AsyncClient) -> None:
         response = await client.post(
-            "/servers",
+            "/api/v1/servers",
             json={"name": "Owner Test", "request_id": str(uuid4())},
             headers={"X-User-Id": USER_ID},
         )
@@ -145,7 +145,7 @@ class TestCreateServerIdempotency:
     )
     async def test_duplicate_request_returns_200(self, mock_svc, client: AsyncClient) -> None:
         response = await client.post(
-            "/servers",
+            "/api/v1/servers",
             json={"name": "Idempotent", "request_id": str(uuid4())},
             headers={"X-User-Id": USER_ID},
         )
@@ -163,14 +163,14 @@ class TestCreateServerValidation:
 
     async def test_missing_user_id_header_returns_422(self, client: AsyncClient) -> None:
         response = await client.post(
-            "/servers",
+            "/api/v1/servers",
             json={"name": "No Auth", "request_id": str(uuid4())},
         )
         assert response.status_code == 422
 
     async def test_invalid_user_id_header_returns_401(self, client: AsyncClient) -> None:
         response = await client.post(
-            "/servers",
+            "/api/v1/servers",
             json={"name": "Bad Auth", "request_id": str(uuid4())},
             headers={"X-User-Id": "not-a-uuid"},
         )
@@ -178,7 +178,7 @@ class TestCreateServerValidation:
 
     async def test_empty_name_returns_422(self, client: AsyncClient) -> None:
         response = await client.post(
-            "/servers",
+            "/api/v1/servers",
             json={"name": "", "request_id": str(uuid4())},
             headers={"X-User-Id": USER_ID},
         )
@@ -186,7 +186,7 @@ class TestCreateServerValidation:
 
     async def test_blank_name_returns_422(self, client: AsyncClient) -> None:
         response = await client.post(
-            "/servers",
+            "/api/v1/servers",
             json={"name": "   ", "request_id": str(uuid4())},
             headers={"X-User-Id": USER_ID},
         )
@@ -194,7 +194,7 @@ class TestCreateServerValidation:
 
     async def test_name_too_long_returns_422(self, client: AsyncClient) -> None:
         response = await client.post(
-            "/servers",
+            "/api/v1/servers",
             json={"name": "a" * 101, "request_id": str(uuid4())},
             headers={"X-User-Id": USER_ID},
         )
@@ -202,7 +202,7 @@ class TestCreateServerValidation:
 
     async def test_invalid_icon_url_returns_422(self, client: AsyncClient) -> None:
         response = await client.post(
-            "/servers",
+            "/api/v1/servers",
             json={
                 "name": "Bad Icon",
                 "icon_url": "ftp://bad.example.com/icon.png",
@@ -214,7 +214,7 @@ class TestCreateServerValidation:
 
     async def test_missing_request_id_returns_422(self, client: AsyncClient) -> None:
         response = await client.post(
-            "/servers",
+            "/api/v1/servers",
             json={"name": "No RID"},
             headers={"X-User-Id": USER_ID},
         )

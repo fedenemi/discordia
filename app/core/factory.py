@@ -39,6 +39,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     application.include_router(health_router)
-    application.include_router(community_router, prefix="/servers", tags=["servers"])
+    application.include_router(
+        community_router,
+        prefix="/api/v1/servers",
+        tags=["servers"],
+    )
 
     return application
