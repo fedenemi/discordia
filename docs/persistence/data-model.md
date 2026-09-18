@@ -104,9 +104,9 @@ flowchart LR
 IDs are immutable UUIDs. Tombstones and historical references survive removal of
 the source record; an arrow does not imply that record still exists. Outbox storage
 and the Notifications channel-activity and membership consumers are implemented;
-trusted-header per-channel read-progress persistence is implemented against
-provisional fixture contracts, while Gateway, DIS-150, DIS-137, and other
-cross-service effects remain pending.
+trusted-header per-channel read-progress persistence is implemented against the
+Servers access provider and provisional Communications sequence contract, while
+Gateway, DIS-137, and other cross-service effects remain pending.
 
 Exact fields, uniqueness, defaults and retention are linked from the owning pages:
 [Users](users.md), [Servers](servers.md), [Communications](communications.md),
