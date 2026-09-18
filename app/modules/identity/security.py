@@ -32,7 +32,14 @@ _REFRESH_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 
 class Argon2PasswordProcessor:
-    """Bound all memory-hard password work and keep login timing indistinguishable."""
+    """Bound memory-hard password work shared by registration, login, and reset.
+
+    Argon2id runs on worker threads so it cannot block the async event loop. One
+    process-wide limiter covers both hashing and verification; separate per-endpoint
+    limits would multiply the memory budget under mixed traffic. Unknown-account login
+    still performs a dummy verification so the fast path does not become an obvious
+    account-existence signal, although exact response-time equality is not promised.
+    """
 
     def __init__(self, max_concurrency: int) -> None:
         """Share one limiter across requests so concurrent hashes cannot grow unbounded."""
@@ -66,7 +73,13 @@ class Argon2PasswordProcessor:
 
 
 class RandomRefreshCredentialIssuer:
-    """Create high-entropy bearer credentials whose database form is not directly usable."""
+    """Create a high-entropy bearer and a non-bearer database lookup key.
+
+    The client receives 256 random bits as canonical unpadded Base64URL. Users stores
+    only SHA-256 of those bytes, which permits indexed lookup and rotation without
+    retaining a credential that can authenticate a session. A fast deterministic hash
+    is appropriate here because the input is uniformly random, unlike a human password.
+    """
 
     def issue(self) -> RefreshCredential:
         """Encode raw entropy for the client and hash those same bytes for indexed lookup."""
@@ -99,7 +112,14 @@ class Sha256RefreshTokenLookupKeyDeriver:
 
 
 class RsaAccessTokenIssuer:
-    """Preserve the asymmetric boundary: Users can mint tokens; public-key holders cannot."""
+    """Keep access-token minting authority inside Users through asymmetric signing.
+
+    RS256 lets Gateway verify with a public key without gaining the ability to create
+    identities, which a shared-secret algorithm would grant every verifier. Tokens carry
+    only stable identity and session claims; mutable account state and authorization are
+    deliberately checked elsewhere. The optional expiry cap prevents a refreshed access
+    token from outliving its absolute database session.
+    """
 
     def __init__(
         self,

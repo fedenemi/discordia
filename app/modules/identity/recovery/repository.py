@@ -26,9 +26,17 @@ from app.modules.identity.sessions.revocation import new_session_revocation_even
 
 
 class SqlAlchemyRecoveryTransaction:
-    """Apply ordered recovery writes within a caller-owned database transaction."""
+    """Apply issuance writes after taking the account security serialization lock.
+
+    The application owns eligibility and throttle policy; this adapter keeps the
+    account lock while it revokes a predecessor, erases unpublished protected work,
+    and stages the replacement token plus outbox row. The unit of work commits those
+    changes together, so failure restores the predecessor rather than stranding either
+    a usable token or an unmatched delivery intent.
+    """
 
     def __init__(self, session: AsyncSession) -> None:
+        """Use the caller-owned session without independently committing or closing it."""
         self._session = session
 
     async def lock_account(self, email: str) -> RecoveryAccount | None:
@@ -118,6 +126,7 @@ class SqlAlchemyRecoveryUnitOfWork:
     """Create isolated sessions and commit only completed recovery workflows."""
 
     def __init__(self, session_factory: SessionFactory) -> None:
+        """Create a separate short transaction for each accepted recovery attempt."""
         self._session_factory = session_factory
 
     @asynccontextmanager
@@ -128,9 +137,16 @@ class SqlAlchemyRecoveryUnitOfWork:
 
 
 class SqlAlchemyPasswordResetTransaction(PasswordResetTransaction):
-    """Implement password-reset persistence operations inside a caller-owned transaction."""
+    """Expose reset writes without hiding their security order in persistence.
+
+    The application first discovers the candidate owner, then locks the account before
+    this adapter locks the token. It explicitly requests token consumption, password
+    replacement, security-version advancement, session revocation, and outbox events;
+    the transaction keeps every one of those effects atomic without deciding policy.
+    """
 
     def __init__(self, session: AsyncSession) -> None:
+        """Retain the active reset transaction while the application directs its writes."""
         self._session = session
 
     async def find_account_id(
@@ -257,6 +273,7 @@ class SqlAlchemyPasswordResetUnitOfWork:
     """Create password-reset transactions and commit only successful orchestration."""
 
     def __init__(self, session_factory: SessionFactory) -> None:
+        """Create one atomic database scope for the complete password-security change."""
         self._session_factory = session_factory
 
     @asynccontextmanager
