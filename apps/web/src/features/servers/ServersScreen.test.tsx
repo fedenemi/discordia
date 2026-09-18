@@ -127,4 +127,71 @@ describe('Server UI journey', () => {
       ).toBeInTheDocument(),
     );
   });
+  it('creates a voice channel and reloads the visible channel list', async () => {
+    show();
+    await screen.findByText('Tu comunidad empieza acá');
+    click('Crear mi primer servidor');
+    fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
+      target: { value: 'La Taberna' },
+    });
+    click('Crear servidor');
+    await screen.findByRole('heading', { name: 'La Taberna' });
+
+    click('＋ Crear canal');
+    await screen.findByRole('heading', { name: 'Crear canal' });
+    click('Crear canal');
+    expect(
+      screen.getByText('Ingresá un nombre para el canal.'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: /Voz/ }));
+    fireEvent.change(screen.getByLabelText('Nombre del canal'), {
+      target: { value: ' Novedades ' },
+    });
+    click('Crear canal');
+    expect(screen.getByRole('button', { name: 'Creando…' })).toBeDisabled();
+
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    expect(screen.getByText('novedades')).toBeInTheDocument();
+  });
+  it('retains channel input after a duplicate-name rejection', async () => {
+    show();
+    await screen.findByText('Tu comunidad empieza acá');
+    click('Crear mi primer servidor');
+    fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
+      target: { value: 'Comunidad' },
+    });
+    click('Crear servidor');
+    await screen.findByRole('heading', { name: 'Comunidad' });
+    click('＋ Crear canal');
+    await screen.findByRole('heading', { name: 'Crear canal' });
+    fireEvent.change(screen.getByLabelText('Nombre del canal'), {
+      target: { value: 'GENERAL' },
+    });
+    click('Crear canal');
+    await screen.findByText('Ya existe un canal con ese nombre.');
+    expect(screen.getByLabelText('Nombre del canal')).toHaveValue('GENERAL');
+  });
+  it('blocks the creation form when the adapter reports missing permission', async () => {
+    const restrictedServer = {
+      id: 'restricted',
+      name: 'Solo lectura',
+      canCreateChannels: false,
+      channels: [{ id: 'general', name: 'general', kind: 'text' as const }],
+    };
+    const adapter: ServersAdapter = {
+      list: vi.fn().mockResolvedValue([restrictedServer]),
+      open: vi.fn().mockResolvedValue(restrictedServer),
+      create: vi.fn().mockResolvedValue(restrictedServer),
+      createChannel: vi.fn(),
+    };
+    window.history.replaceState(null, '', '/home#create-channel/restricted');
+    show(adapter);
+
+    await screen.findByRole('heading', { name: 'No podés crear canales' });
+    expect(
+      screen.getByText('No tenés permisos de administración en este servidor.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Nombre del canal')).not.toBeInTheDocument();
+    expect(adapter.createChannel).not.toHaveBeenCalled();
+  });
 });
