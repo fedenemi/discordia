@@ -15,3 +15,4 @@ export * from './servers/gatewayServersAdapter';
 export * from './servers/hooks';
 export * from './profile/profile';
 export * from './profile/useOwnProfile';
+export * from './messages/channelMessages';
