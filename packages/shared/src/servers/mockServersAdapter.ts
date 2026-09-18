@@ -1,7 +1,11 @@
 import { getSessionState, subscribeToSession } from '../auth/activeSession';
 import {
   ServerError,
+  normalizeChannelInput,
+  validateChannelName,
+  validateChannelTopic,
   validateServerName,
+  type CreateChannelInput,
   type ServerDetail,
   type ServersAdapter,
 } from './servers';
@@ -10,6 +14,7 @@ let servers: readonly ServerDetail[] = [];
 let owner = getSessionState().user;
 let generation = 0;
 let nextId = 0;
+let nextChannelId = 0;
 
 // A logout or user switch also invalidates work still waiting on the mock delay.
 subscribeToSession(() => {
@@ -50,10 +55,39 @@ export const mockServersAdapter: ServersAdapter = {
       name: name.trim(),
       channels: [
         { id: `${id}-text`, name: 'general', kind: 'text' },
-        { id: `${id}-voice`, name: 'general', kind: 'voice' },
+        { id: `${id}-voice`, name: 'general-voice', kind: 'voice' },
       ],
     };
     servers = [...servers, server];
     return server;
+  },
+  async createChannel(serverId, input: CreateChannelInput) {
+    const nameError = validateChannelName(input.name);
+    if (nameError) throw new ServerError(nameError);
+    const topicError = validateChannelTopic(input.topic ?? '');
+    if (topicError) throw new ServerError(topicError);
+    await waitForSession();
+    const server = servers.find((item) => item.id === serverId);
+    if (!server) throw new ServerError('Este servidor no está disponible.');
+    const normalized = normalizeChannelInput(input);
+    const duplicate = server.channels.some(
+      (channel) =>
+        channel.name.toLowerCase() === normalized.name &&
+        channel.categoryId === normalized.categoryId,
+    );
+    if (duplicate) throw new ServerError('Ya existe un canal con ese nombre.');
+    const channel = {
+      id: `demo-channel-${++nextChannelId}`,
+      name: normalized.name,
+      kind: normalized.kind,
+      ...(normalized.topic ? { topic: normalized.topic } : {}),
+      ...(normalized.categoryId ? { categoryId: normalized.categoryId } : {}),
+    };
+    servers = servers.map((item) =>
+      item.id === serverId
+        ? { ...item, channels: [...item.channels, channel] }
+        : item,
+    );
+    return channel;
   },
 };

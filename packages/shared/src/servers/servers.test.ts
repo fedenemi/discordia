@@ -29,6 +29,7 @@ const adapter = (): ServersAdapter => ({
   list: vi.fn().mockResolvedValue([fixture]),
   open: vi.fn().mockResolvedValue(fixture),
   create: vi.fn().mockResolvedValue(fixture),
+  createChannel: vi.fn().mockResolvedValue(fixture.channels[0]),
 });
 beforeEach(() => {
   clearActiveSession();
@@ -86,7 +87,30 @@ describe('Server fixtures and validation', () => {
       'text',
       'voice',
     ]);
+    expect(created.channels.map((channel) => channel.name)).toEqual([
+      'general',
+      'general-voice',
+    ]);
     expect(await mockServersAdapter.open(created.id)).toEqual(created);
+    const channel = await mockServersAdapter.createChannel(created.id, {
+      name: ' Noticias ',
+      kind: 'text',
+      topic: ' Novedades ',
+    });
+    expect(channel).toMatchObject({
+      name: 'noticias',
+      kind: 'text',
+      topic: 'Novedades',
+    });
+    expect((await mockServersAdapter.open(created.id)).channels).toContainEqual(
+      channel,
+    );
+    await expect(
+      mockServersAdapter.createChannel(created.id, {
+        name: 'NOTICIAS',
+        kind: 'voice',
+      }),
+    ).rejects.toThrow('Ya existe un canal');
     expect(await mockServersAdapter.list()).toHaveLength(1);
     clearActiveSession();
     setAuthenticatedUser({ displayName: 'Other', email: 'other@example.test' });

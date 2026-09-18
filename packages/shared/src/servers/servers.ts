@@ -26,6 +26,10 @@ export type ServersAdapter = Readonly<{
   list(): Promise<readonly ServerSummary[]>;
   open(id: string): Promise<ServerDetail>;
   create(name: string): Promise<ServerDetail>;
+  createChannel(
+    serverId: string,
+    input: CreateChannelInput,
+  ): Promise<ServerChannel>;
 }>;
 
 export class ServerError extends Error {}
