@@ -5,6 +5,7 @@ implementations, assembles the application services, and owns process-wide start
 and shutdown resources.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -15,6 +16,7 @@ from app.core.config import Settings
 from app.core.errors import InvalidRequestError, invalid_request_handler
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
+from app.integrations.rabbitmq import RabbitMqRecoveryEventPublisher
 from app.modules.identity.accounts.registration import (
     EmailAlreadyRegisteredError,
     InvalidDisplayNameError,
@@ -30,6 +32,10 @@ from app.modules.identity.accounts.router import (
 )
 from app.modules.identity.accounts.router import router as identity_registration_router
 from app.modules.identity.passwords import WeakPasswordError
+from app.modules.identity.recovery.publisher import RecoveryPublisherWorker
+from app.modules.identity.recovery.publisher_repository import (
+    SqlAlchemyRecoveryPublicationRepository,
+)
 from app.modules.identity.recovery.repository import (
     SqlAlchemyPasswordResetUnitOfWork,
     SqlAlchemyRecoveryUnitOfWork,
@@ -107,6 +113,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if resolved_settings.recovery.enabled
             else None
         )
+        recovery_event_publisher = (
+            RabbitMqRecoveryEventPublisher(resolved_settings.rabbitmq)
+            if resolved_settings.recovery_publisher.enabled
+            else None
+        )
         engine = create_database_engine(resolved_settings)
 
         application.state.settings = resolved_settings
@@ -155,9 +166,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
             )
 
+        recovery_publisher_worker = None
+        recovery_publisher_task = None
+        if recovery_event_publisher is not None:
+            recovery_publisher_worker = RecoveryPublisherWorker(
+                repository=SqlAlchemyRecoveryPublicationRepository(session_factory),
+                event_publisher=recovery_event_publisher,
+                batch_size=resolved_settings.recovery_publisher.batch_size,
+                poll_interval_seconds=(resolved_settings.recovery_publisher.poll_interval_seconds),
+            )
+            recovery_publisher_task = asyncio.create_task(
+                recovery_publisher_worker.run(),
+                name="recovery-outbox-publisher",
+            )
+        application.state.recovery_publisher_worker = recovery_publisher_worker
+
         try:
             yield
         finally:
+            if recovery_publisher_worker is not None:
+                recovery_publisher_worker.stop()
+            if recovery_publisher_task is not None:
+                await recovery_publisher_task
+            if recovery_event_publisher is not None:
+                await recovery_event_publisher.close()
             await engine.dispose()
 
     application = FastAPI(

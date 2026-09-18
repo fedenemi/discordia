@@ -24,8 +24,8 @@ capability packages are:
 capability repositories. `identity/security.py` contains concrete password, refresh,
 and access-token adapters reused when registration and login establish sessions. New
 business behavior belongs in a capability package rather than another prefixed file at
-the identity root. Profile handlers, outbox publishers, and cleanup workers remain
-pending.
+the identity root. The recovery capability owns its recovery-only outbox publisher;
+publishers for other identity events, profile handlers, and cleanup workers remain pending.
 
 - `app/main.py` is the process entrypoint and exposes the application created by
   the factory.
@@ -99,8 +99,13 @@ associated-data contract maintained in Notifications
 [`ADR 0001`](../../discordia-notifications/docs/adr/0001-recovery-email-delivery.md).
 The stable outbox ID becomes the event ID; JSONB contains only reset ID, expiry,
 envelope version, and nonce, while existing typed columns retain ciphertext and key ID.
-DIS-147 owns RabbitMQ publication and retry state. DIS-113 owns atomic token consumption,
-password replacement, session revocation, and security-version advancement.
+The recovery publisher locks one due row, publishes the stored protected content with
+RabbitMQ confirmation, and atomically records success or a bounded retry. Confirmed,
+expired, and invalid rows lose their protected bytes. Publication is at-least-once:
+confirmation followed by a database rollback can duplicate the stable event, which
+Notifications deduplicates. The rationale and failure timeline are maintained in
+[ADR 0007](adr/0007-recovery-outbox-publication.md). DIS-113 owns atomic token
+consumption, password replacement, session revocation, and security-version advancement.
 The request-acceptance rationale, concurrency rules, and rejected alternatives are
 maintained in [ADR 0004](adr/0004-password-recovery-request-acceptance.md).
 
