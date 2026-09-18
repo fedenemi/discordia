@@ -24,10 +24,10 @@ flowchart TB
   backoffice -. "HTTP integration" .-> gateway
 
   subgraph services["Business services · persistence and health implemented"]
-    users["Users<br/>Session issuance/lifecycle implemented;<br/>other identity flows pending"]
+    users["Users<br/>Sessions and password recovery implemented;<br/>other identity flows pending"]
     servers["Servers<br/>Communities and access"]
     communications["Communications<br/>Messages and signaling"]
-    notifications["Notifications<br/>Channel activity, membership projections, per-channel and global trusted-header read progress implemented;<br/>provisional provider integration pending"]
+    notifications["Notifications<br/>Channel activity, membership projections, read progress,<br/>and recovery email delivery implemented"]
     usersDb[("Users PostgreSQL<br/>6 tables")]
     serversDb[("Servers PostgreSQL<br/>12 tables")]
     communicationsDb[("Communications MongoDB<br/>3 collections")]
@@ -44,13 +44,15 @@ flowchart TB
   gateway -->|HTTP routes| notifications
 
   broker["RabbitMQ · provisioned"]
-  users -. "Security / recovery events" .-> broker
+  users -->|Password-recovery email work| broker
+  users -. "Other security events" .-> broker
   servers -. "Membership / access / deletion events" .-> broker
   communications -. "Message activity / purge acknowledgement" .-> broker
   notifications -. "Purge acknowledgement" .-> broker
   broker -->|Message-created channel activity| notifications
   broker -->|Membership access projection| notifications
-  broker -. "Recovery / deletion event consumption pending" .-> notifications
+  broker -->|Password-recovery email work| notifications
+  broker -. "Deletion event consumption pending" .-> notifications
   broker -. "Security / access / deletion" .-> communications
   broker -. "Purge acknowledgements" .-> servers
 
@@ -62,7 +64,7 @@ flowchart TB
     voice["WebRTC audio between client peers<br/>Up to 7 participants; no backend media"]
     traversal["STUN / TURN if required<br/>Provider TBD"]
   end
-  notifications -. "Recovery email delivery" .-> smtp
+  notifications -->|Local recovery email delivery| smtp
   servers -. "Provisional channel-access fixture contract; DIS-150 pending" .-> notifications
   communications -. "Provisional exact-sequence fixture contract; DIS-137 pending" .-> notifications
   users -. "Avatar integration" .-> objects

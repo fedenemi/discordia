@@ -59,6 +59,32 @@ bounded synchronous call to Users for current session state. Gateway readiness
 does not perform this call; an unavailable Users service affects protected
 requests with a 503 but does not remove unrelated public routes from rotation.
 
+## Password recovery delivery
+
+The local recovery path is Users → RabbitMQ → Notifications → Mailpit. Users owns
+request eligibility, reset-token state, and the durable publication outbox.
+Notifications owns durable email jobs, retries, message construction, and SMTP. RabbitMQ
+only transports the versioned event, and Mailpit is only the local SMTP destination.
+Neither dependency becomes an identity authority.
+
+Recovery is opt-in even though every mapping exists. Enabling it requires three
+independent switches and one matching dedicated AES-256-GCM key in Users and
+Notifications. Separate acceptance and publication switches allow operators to stop
+creating reset tokens while still draining accepted outbox work. Notifications has one
+delivery switch because its listener and PostgreSQL retry worker are one lifecycle.
+
+Users deliberately has no Compose startup dependency on RabbitMQ. A broker outage must
+not block login, session validation, or a truthful recovery `202`; accepted work remains
+in the Users outbox until publication succeeds. Notifications does depend on RabbitMQ
+and Mailpit health at initial local startup because consuming and delivering email are
+its enabled responsibility. Its retry worker runs inside the existing process, so no
+additional worker container exists.
+
+The local broker has one development credential that both producer and consumer reuse.
+That is a local-environment simplification, not a production authorization model.
+Production should give Users publish-only and Notifications consume/topology permissions
+appropriate to their ownership.
+
 ## Data and tests
 
 Development databases and RabbitMQ use external named volumes and survive
@@ -75,3 +101,6 @@ validated before explicit bootstrap reconciles scoped identities.
 See the [persistence index](persistence-design.md) for service models and migration constraints.
 The isolated `scripts/assert-gateway-session-contract.sh` test proves the complete
 login, validation, header, refresh/logout, revocation, and WebSocket-upgrade path.
+The isolated `scripts/assert-password-recovery-flow.sh` test proves the real encrypted
+event, durable queue, consumer database, and SMTP composition. It also demonstrates the
+at-least-once duplicate boundary and recovery from broker and SMTP interruption.
