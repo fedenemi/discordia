@@ -1,0 +1,81 @@
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+  clearActiveSession,
+  createGatewayLogin,
+  createGatewayLogout,
+  createGatewayRefresh,
+  createGatewayRegistration,
+  setAuthenticatedUser,
+  type LoginHandler,
+  type LogoutHandler,
+  type RefreshSessionHandler,
+  type RegisterHandler,
+} from '@discordia/shared';
+
+import { App } from './App';
+import { loadWebConfig } from './core/config';
+import { createWebServersAdapter } from './core/webServersAdapter';
+import {
+  forgetSessionUser,
+  rememberSessionUser,
+  restoreSessionUser,
+} from './core/sessionUserStorage';
+
+const root = document.getElementById('root');
+if (!root) {
+  throw new Error('Root element was not found');
+}
+
+const { apiBaseUrl } = loadWebConfig();
+const gatewayLogin = createGatewayLogin(apiBaseUrl, 'cookie');
+const gatewayRegister = createGatewayRegistration(apiBaseUrl, 'cookie');
+const gatewayLogout = createGatewayLogout(apiBaseUrl);
+const gatewayRefreshSession = createGatewayRefresh(apiBaseUrl);
+const gatewayServersAdapter = createWebServersAdapter(apiBaseUrl);
+
+const login: LoginHandler = async (input) => {
+  const user = await gatewayLogin(input);
+  rememberSessionUser(user);
+  return user;
+};
+
+const register: RegisterHandler = async (input) => {
+  const user = await gatewayRegister(input);
+  rememberSessionUser(user);
+  return user;
+};
+
+const logout: LogoutHandler = async () => {
+  await gatewayLogout();
+  forgetSessionUser();
+};
+
+const refreshSession: RefreshSessionHandler = async () => {
+  try {
+    await gatewayRefreshSession();
+  } catch (error) {
+    forgetSessionUser();
+    throw error;
+  }
+};
+
+async function start(rootElement: HTMLElement) {
+  const restoredUser = await restoreSessionUser(refreshSession);
+  if (restoredUser) setAuthenticatedUser(restoredUser);
+  else clearActiveSession();
+
+  createRoot(rootElement).render(
+    <StrictMode>
+      <App
+        login={login}
+        register={register}
+        logout={logout}
+        refreshSession={refreshSession}
+        serversAdapter={gatewayServersAdapter}
+      />
+    </StrictMode>,
+  );
+}
+
+void start(root);

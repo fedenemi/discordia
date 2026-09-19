@@ -1,0 +1,63 @@
+# Discordia
+
+One frontend repository with two platform-specific interfaces and shared TypeScript behavior.
+
+| Directory         | Responsibility                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------------ |
+| `apps/web`        | React/Vite browser UI, CSS, browser navigation and public environment configuration              |
+| `apps/mobile`     | React Native/Expo UI, native styles, Expo Router navigation and public environment configuration |
+| `packages/shared` | Authentication types, validation, form hooks, session state, mock services and Gateway client    |
+
+## Run locally
+
+Use Node **22.22.3** and npm **11.19.0** for dependency resolution (npm 10.9.8 also supports installing the committed lockfile). From this directory:
+
+```sh
+nvm use
+npx --yes npm@11.19.0 ci
+npm run dev:web
+```
+
+In another terminal, run `npm run dev:mobile` for Expo or `npm run android` to open Android. Install dependencies only at the repository root. Each application imports `@discordia/shared` directly; it does not need a separate shared-package build.
+
+Web login and registration call their approved Users contracts through the configured Gateway and request browser refresh-token delivery through an HttpOnly cookie. Mobile login and registration request response-body delivery, keep the refresh token in the native secure store, restore and renew the session through the Gateway, and revoke it before local logout. Both clients' recovery and password-reset flows remain simulated. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
+
+Web and Mobile server creation and server-detail navigation use the protected
+Servers contracts through the Gateway. Until Servers publishes an
+accessible-server list, each client list contains only servers created during
+the current authenticated application session. Server icon upload remains
+pending its Infra dependency.
+
+## Shared logic and platform UI
+
+Add business rules, services, types and stateful form behavior to `packages/shared/src`. Both UIs use the same login, registration, recovery and reset hooks. They only bind fields, display feedback and navigate. Home reads the shared session store; logout clears both user and any Gateway tokens.
+
+Keep DOM events, browser history, native controls, permissions, styles and routing inside the relevant application. Shared source must not import React DOM, React Native, Expo Router or read platform environment variables. Expo animation dependencies are pinned to the versions included in its SDK to avoid incompatible native modules. React is a peer dependency of the shared package; both apps use the Expo-compatible React 19.2.3 version.
+
+`createGatewaySessionClient`, `createGatewayLogin`, and `createGatewayRegistration` require an explicit delivery choice: `cookie` for Web, `body` for Mobile. Cookie responses must not expose a refresh token; body responses must include one. Mobile login and registration use the body contract and never persist the short-lived access token. Platform configuration reads `VITE_API_BASE_URL` or `EXPO_PUBLIC_API_BASE_URL`; these are public values, never secrets.
+
+## Checks and builds
+
+```sh
+npm run validate
+npm run build:web
+npm run build:mobile
+```
+
+`validate` runs formatting, lint, TypeScript, tests with coverage, Web build and Android/iOS bundle exports. Shared and Web coverage thresholds are 70%. Native bundle export is not an APK build or an on-device test; Android is the required delivery target and iOS remains optional.
+
+To build the Web container, use this repository root as its context:
+
+```sh
+docker build -f apps/web/Dockerfile --build-arg VITE_API_BASE_URL=http://localhost:18006 -t discordia-web .
+```
+
+Web and Mobile remain separate build outputs and can be delivered independently. See each application's `docs` directory for design references and the Gateway integration constraints. Existing backend integration gaps are not resolved by this reorganization.
+
+## Migration origin
+
+Copied from the local `demo/DIS-21-web-mock` and `demo/DIS-21-mobile-mock` working trees. The original repositories and their Git history remain separate and unchanged. This repository contains no nested source repositories.
+
+See [migration history](docs/migration-history.md) for the existing issue branches, their dependencies and the source revisions.
+
+Dependency resolution uses npm 11.19.0 because npm 10 can crash when resolving Vitest optional peers ([npm issue](https://github.com/npm/cli/issues/9960)). To add or update dependencies without changing the globally installed npm, use `npx --yes npm@11.19.0 install`.

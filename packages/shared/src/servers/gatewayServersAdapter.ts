@@ -1,0 +1,197 @@
+import { ServerError, type ServerDetail, type ServersAdapter } from './servers';
+
+const SERVERS_PATH = '/api/v1/servers';
+
+type GatewayAuthorization = Readonly<{
+  accessToken: string;
+  userId: string;
+}>;
+
+type GatewayServersAdapterOptions = Readonly<{
+  apiBaseUrl: string;
+  createRequestId?: () => string;
+  fetch?: typeof fetch;
+  getAuthorization: () => GatewayAuthorization | undefined;
+}>;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function randomRequestId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+
+  const hex = (length: number) =>
+    Array.from({ length }, () =>
+      Math.floor(Math.random() * 16).toString(16),
+    ).join('');
+  return `${hex(8)}-${hex(4)}-4${hex(3)}-${(
+    8 + Math.floor(Math.random() * 4)
+  ).toString(16)}${hex(3)}-${hex(12)}`;
+}
+
+function unexpectedResponse(): ServerError {
+  return new ServerError('El servidor devolvió una respuesta inesperada.');
+}
+
+function responseError(status: number): ServerError {
+  if (status === 401) {
+    return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+  }
+  if (status === 403) {
+    return new ServerError('No tenés permiso para acceder a este servidor.');
+  }
+  if (status === 404) {
+    return new ServerError('Este servidor no está disponible.');
+  }
+  if (status === 422) {
+    return new ServerError(
+      'Revisá los datos del servidor e intentá nuevamente.',
+    );
+  }
+  return new ServerError(
+    'No pudimos completar la operación. Intentá nuevamente.',
+  );
+}
+
+function parseChannel(value: unknown): ServerDetail['channels'][number] {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'string' ||
+    typeof value.name !== 'string' ||
+    (value.kind !== 'text' && value.kind !== 'voice')
+  ) {
+    throw unexpectedResponse();
+  }
+  return { id: value.id, name: value.name, kind: value.kind };
+}
+
+function parseDetail(value: unknown): ServerDetail {
+  if (
+    !isRecord(value) ||
+    !isRecord(value.server) ||
+    !Array.isArray(value.channels)
+  ) {
+    throw unexpectedResponse();
+  }
+  const { server } = value;
+  if (
+    typeof server.id !== 'string' ||
+    typeof server.name !== 'string' ||
+    (server.icon_url !== null &&
+      server.icon_url !== undefined &&
+      typeof server.icon_url !== 'string')
+  ) {
+    throw unexpectedResponse();
+  }
+  return {
+    id: server.id,
+    name: server.name,
+    ...(typeof server.icon_url === 'string'
+      ? { iconUrl: server.icon_url }
+      : {}),
+    channels: value.channels.map(parseChannel),
+  };
+}
+
+async function readDetail(
+  response: Response,
+  expectedStatuses: readonly number[],
+) {
+  if (!expectedStatuses.includes(response.status)) {
+    throw responseError(response.status);
+  }
+  try {
+    return parseDetail(await response.json());
+  } catch (error) {
+    if (error instanceof ServerError) throw error;
+    throw unexpectedResponse();
+  }
+}
+
+export function createGatewayServersAdapter({
+  apiBaseUrl,
+  createRequestId = randomRequestId,
+  fetch: fetchImplementation = globalThis.fetch,
+  getAuthorization,
+}: GatewayServersAdapterOptions): ServersAdapter {
+  const serversUrl = `${apiBaseUrl.replace(/\/$/, '')}${SERVERS_PATH}`;
+  let sessionUserId: string | undefined;
+  let createdServers: readonly ServerDetail[] = [];
+
+  function authorization(): GatewayAuthorization {
+    const current = getAuthorization();
+    if (!current) {
+      sessionUserId = undefined;
+      createdServers = [];
+      throw new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+    }
+    if (current.userId !== sessionUserId) {
+      sessionUserId = current.userId;
+      createdServers = [];
+    }
+    return current;
+  }
+
+  async function request(
+    url: string,
+    init: RequestInit,
+    expectedStatuses: readonly number[],
+  ): Promise<ServerDetail> {
+    const { accessToken } = authorization();
+    let response: Response;
+    try {
+      response = await fetchImplementation(url, {
+        ...init,
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+          ...init.headers,
+        },
+      });
+    } catch {
+      throw new ServerError('No pudimos comunicarnos con el servidor.');
+    }
+    return readDetail(response, expectedStatuses);
+  }
+
+  return {
+    async list() {
+      authorization();
+      return createdServers.map(({ id, name, iconUrl }) => ({
+        id,
+        name,
+        ...(iconUrl ? { iconUrl } : {}),
+      }));
+    },
+    async open(id) {
+      return request(
+        `${serversUrl}/${encodeURIComponent(id)}`,
+        { method: 'GET' },
+        [200],
+      );
+    },
+    async create(name) {
+      const server = await request(
+        serversUrl,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name,
+            icon_url: null,
+            request_id: createRequestId(),
+          }),
+        },
+        [200, 201],
+      );
+      createdServers = [
+        ...createdServers.filter((candidate) => candidate.id !== server.id),
+        server,
+      ];
+      return server;
+    },
+  };
+}
