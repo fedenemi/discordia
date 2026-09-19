@@ -146,7 +146,7 @@ def test_edit_my_profile_requires_authentication(settings: Settings) -> None:
             data={"name": "New Name"},
         )
 
-    assert response.status_code == 500  # tracked as a known gap, see PR notes
+    assert response.status_code == 401
 
 
 def test_edit_my_profile_returns_404_when_profile_missing(settings: Settings) -> None:
