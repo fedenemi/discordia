@@ -1,10 +1,10 @@
 """Define and validate the Users service's runtime configuration.
 
 The settings classes in this module read environment variables for PostgreSQL,
-connection pooling, and authentication. Validation happens during application
-startup so a missing secret, unsafe duration, or invalid resource limit stops the
-service before it accepts requests. Other modules receive these typed settings
-instead of reading environment variables themselves.
+connection pooling, authentication, and avatar storage. Validation happens during
+application startup so a missing secret, unsafe duration, or invalid resource limit
+stops the service before it accepts requests. Other modules receive these typed
+settings instead of reading environment variables themselves.
 """
 
 from pathlib import Path
@@ -100,6 +100,24 @@ class AuthenticationSettings(BaseModel):
         )
 
 
+class CloudinarySettings(BaseModel):
+    """Constrain the avatar storage provider's credentials and upload policy.
+
+    Formats and size mirror the platform-wide media Requisitos No Funcionales
+    (JPEG/PNG/WebP, 5 MB) so the limit lives in one validated place instead of
+    being repeated as a magic number where uploads are handled.
+    """
+
+    cloud_name: str = Field(min_length=1)
+    api_key: str = Field(min_length=1)
+    api_secret: SecretStr
+    avatars_folder: str = Field(default="avatars", min_length=1, max_length=100)
+    max_avatar_size_bytes: int = Field(default=5 * 1024 * 1024, gt=0, le=25 * 1024 * 1024)
+    allowed_avatar_content_types: frozenset[str] = frozenset(
+        {"image/jpeg", "image/png", "image/webp"}
+    )
+
+
 class DatabaseMigrationSettings(BaseSettings):
     """Keep elevated Alembic credentials separate from the API's runtime identity."""
 
@@ -148,3 +166,4 @@ class Settings(BaseSettings):
     database: DatabaseSettings
     auth: AuthenticationSettings = Field(default_factory=AuthenticationSettings)
     health: HealthSettings = Field(default_factory=HealthSettings)
+    cloudinary: CloudinarySettings

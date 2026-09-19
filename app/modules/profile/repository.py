@@ -22,7 +22,7 @@ class ProfileRecord:
 
 
 class ProfileRepository:
-    """Load profile information from the Users database."""
+    """Load and update profile information in the Users database."""
 
     def __init__(self, session_factory: SessionFactory) -> None:
         """Keep the session factory without owning its lifecycle."""
@@ -55,3 +55,30 @@ class ProfileRepository:
             description=row.bio,
             registered_at=row.created_at,
         )
+
+    async def update(
+        self,
+        user_id: UUID,
+        *,
+        display_name: str | None,
+        bio: str | None,
+        avatar_url: str | None,
+    ) -> ProfileRecord | None:
+        """Apply only the provided fields and return the resulting profile."""
+
+        async with self._session_factory() as session:
+            async with session.begin():
+                profile = await session.get(Profile, user_id, with_for_update=True)
+
+                if profile is None:
+                    return None
+
+                if display_name is not None:
+                    profile.display_name = display_name
+                if bio is not None:
+                    profile.bio = bio
+                if avatar_url is not None:
+                    profile.avatar_url = avatar_url
+                profile.version += 1
+
+        return await self.find_by_user_id(user_id)

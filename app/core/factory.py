@@ -15,6 +15,8 @@ from app.core.config import Settings
 from app.core.errors import InvalidRequestError, invalid_request_handler
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
+from app.integrations.object_storage.ports import AvatarUploadError
+from app.integrations.object_storage.cloudinary_storage import CloudinaryAvatarStorage
 from app.modules.identity.authentication import InvalidCredentialsError, LoginService
 from app.modules.identity.registration import (
     EmailAlreadyRegisteredError,
@@ -51,8 +53,13 @@ from app.modules.identity.security import (
 )
 from app.modules.identity.sessions import InvalidSessionError, SessionLifecycleService
 from app.modules.profile.repository import ProfileRepository
+from app.modules.profile.router import (
+    avatar_upload_error_handler,
+    profile_not_found_handler,
+    profile_validation_error_handler,
+)
 from app.modules.profile.router import router as profile_router
-from app.modules.profile.service import ProfileService
+from app.modules.profile.service import ProfileNotFoundError, ProfileService, ProfileValidationError
 
 
 def _create_access_token_issuer(settings: Settings) -> RsaAccessTokenIssuer:
@@ -85,7 +92,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.engine = engine
         session_factory = create_session_factory(engine)
         application.state.session_factory = session_factory
-        application.state.profile_service = ProfileService(ProfileRepository(session_factory))
+        application.state.profile_service = ProfileService(
+            ProfileRepository(session_factory),
+            CloudinaryAvatarStorage(resolved_settings.cloudinary),
+        )
         refresh_credential_issuer = RandomRefreshCredentialIssuer()
         password_processor = Argon2PasswordProcessor(
             resolved_settings.auth.password_verify_concurrency
@@ -144,5 +154,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.add_exception_handler(RequestValidationError, invalid_request_handler)
     application.add_exception_handler(InvalidRequestError, invalid_request_handler)
+    application.add_exception_handler(ProfileNotFoundError, profile_not_found_handler)
+    application.add_exception_handler(ProfileValidationError, profile_validation_error_handler)
+    application.add_exception_handler(AvatarUploadError, avatar_upload_error_handler)
 
     return application
