@@ -48,6 +48,18 @@ def test_channel_names_use_null_aware_scoped_uniqueness() -> None:
     assert constraint.dialect_options["postgresql"]["nulls_not_distinct"] is True
 
 
+def test_text_channel_visibility_index_matches_keyset_query() -> None:
+    index = next(
+        index
+        for index in Channel.__table__.indexes
+        if index.name == "ix_channels_server_text_created_at_id"
+    )
+
+    assert [column.name for column in index.columns] == ["server_id", "created_at", "id"]
+    assert index.unique is False
+    assert str(index.dialect_options["postgresql"]["where"]) == "kind = 'text'"
+
+
 def test_all_server_id_columns_have_direct_ownership_foreign_keys() -> None:
     tables_with_server_id = [
         table for table in Base.metadata.tables.values() if "server_id" in table.c
