@@ -25,6 +25,21 @@ The application and readiness probe use the runtime identity configured through
 database port published by `discordia-infra`; Compose injects its internal address.
 `HEALTH_READINESS_TIMEOUT_SECONDS` only controls the dependency probe deadline.
 
+The internal channel-access provider uses `INTERNAL_SERVICE_AUTH_HEADER` for the
+HTTP header name and the required, single-line `INTERNAL_SERVICE_CREDENTIAL`
+for service authentication. The credential is shared only by approved runtime
+services through `discordia-infra`; replace the example placeholder and never
+commit the real value.
+
+`POST /internal/v1/channel-access-decisions` is a separately mounted,
+read-only endpoint for Communications and Notifications. It accepts either a
+single-channel request (`user_id`, `channel_id`, optional `server_id`, and
+optional `permission`) or a visibility page (`user_id`, required `server_id`,
+`limit`, optional `cursor`). Communications subscription and history requests
+omit `server_id`; Servers derives it from the channel and, when supplied,
+enforces that it matches. Servers evaluates current membership, ownership,
+role grants, and channel scope for every request.
+
 ## Migrations
 
 Apply migrations before starting the service:
