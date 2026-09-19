@@ -66,19 +66,18 @@ class ProfileRepository:
     ) -> ProfileRecord | None:
         """Apply only the provided fields and return the resulting profile."""
 
-        async with self._session_factory() as session:
-            async with session.begin():
-                profile = await session.get(Profile, user_id, with_for_update=True)
+        async with self._session_factory() as session, session.begin():
+            profile = await session.get(Profile, user_id, with_for_update=True)
 
-                if profile is None:
-                    return None
+            if profile is None:
+                return None
 
-                if display_name is not None:
-                    profile.display_name = display_name
-                if bio is not None:
-                    profile.bio = bio
-                if avatar_url is not None:
-                    profile.avatar_url = avatar_url
-                profile.version += 1
+            if display_name is not None:
+                profile.display_name = display_name
+            if bio is not None:
+                profile.bio = bio
+            if avatar_url is not None:
+                profile.avatar_url = avatar_url
+            profile.version += 1
 
         return await self.find_by_user_id(user_id)

@@ -15,8 +15,8 @@ from app.core.config import Settings
 from app.core.errors import InvalidRequestError, invalid_request_handler
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
-from app.integrations.object_storage.ports import AvatarUploadError
 from app.integrations.object_storage.cloudinary_storage import CloudinaryAvatarStorage
+from app.integrations.object_storage.ports import AvatarUploadError
 from app.modules.identity.authentication import InvalidCredentialsError, LoginService
 from app.modules.identity.registration import (
     EmailAlreadyRegisteredError,
