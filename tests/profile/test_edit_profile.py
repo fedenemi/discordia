@@ -1,7 +1,7 @@
+import dataclasses
 from datetime import UTC, datetime
 from uuid import UUID
 
-import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
@@ -158,3 +158,188 @@ def test_edit_my_profile_returns_404_when_profile_missing(settings: Settings) ->
         )
 
     assert response.status_code == 404
+
+
+def get_real_service() -> ProfileService:
+    """Helper that injects in-memory dependencies into the real service
+    to test validation rules and partial persistence.
+    """
+
+    class InMemoryProfileRepository:
+        def __init__(self, profile: ProfileRecord):
+            self.profile = profile
+
+        async def find_by_user_id(self, user_id: UUID) -> ProfileRecord | None:
+            return self.profile
+
+        async def update(
+            self, user_id: UUID, display_name=None, bio=None, avatar_url=None
+        ) -> ProfileRecord | None:
+            new_name = display_name if display_name is not None else self.profile.name
+            new_desc = bio if bio is not None else self.profile.description
+            new_avatar = avatar_url if avatar_url is not None else self.profile.avatar
+
+            # Replace the immutable instance by creating a new ProfileRecord
+            self.profile = dataclasses.replace(
+                self.profile,
+                name=new_name,
+                description=new_desc,
+                avatar=new_avatar,
+            )
+            return self.profile
+
+    class StatefulFakeAvatarStorage:
+        async def upload(self, file_bytes: bytes, user_id: UUID) -> UploadedAvatar:
+            return UploadedAvatar(
+                url="https://res.cloudinary.com/demo/image/upload/avatars/NEW.png"
+            )
+
+    repo = InMemoryProfileRepository(
+        ProfileRecord(
+            user_id=STORED_PROFILE.user_id,
+            name=STORED_PROFILE.name,
+            avatar=STORED_PROFILE.avatar,
+            description=STORED_PROFILE.description,
+            registered_at=STORED_PROFILE.registered_at,
+        )
+    )
+    return ProfileService(repository=repo, avatar_storage=StatefulFakeAvatarStorage())
+
+
+def test_edit_my_profile_rejects_empty_name(settings: Settings) -> None:
+    service = get_real_service()
+    with client(settings, service=service) as test_client:
+        response = test_client.patch("/api/v1/users/me/profile", data={"name": "   "})
+    assert response.status_code == 422
+    assert "empty" in response.json()["detail"].lower()
+
+
+def test_edit_my_profile_rejects_oversized_name(settings: Settings) -> None:
+    service = get_real_service()
+    with client(settings, service=service) as test_client:
+        response = test_client.patch("/api/v1/users/me/profile", data={"name": "A" * 101})
+    assert response.status_code == 422
+
+
+def test_edit_my_profile_accepts_max_name(settings: Settings) -> None:
+    service = get_real_service()
+    with client(settings, service=service) as test_client:
+        response = test_client.patch("/api/v1/users/me/profile", data={"name": "A" * 100})
+    assert response.status_code == 200
+
+
+def test_edit_my_profile_rejects_oversized_description(settings: Settings) -> None:
+    service = get_real_service()
+    with client(settings, service=service) as test_client:
+        response = test_client.patch("/api/v1/users/me/profile", data={"description": "A" * 501})
+    assert response.status_code == 422
+
+
+def test_edit_my_profile_accepts_max_avatar_size(settings: Settings) -> None:
+    service = get_real_service()
+    max_bytes = settings.cloudinary.max_avatar_size_bytes
+    valid_size_bytes = b"0" * max_bytes
+
+    with client(settings, service=service) as test_client:
+        response = test_client.patch(
+            "/api/v1/users/me/profile",
+            files={"avatar": ("avatar.png", valid_size_bytes, "image/png")},
+        )
+    assert response.status_code == 200
+
+
+def test_edit_my_profile_rejects_avatar_over_max_size(settings: Settings) -> None:
+    service = get_real_service()
+    max_bytes = settings.cloudinary.max_avatar_size_bytes
+    oversized_bytes = b"0" * (max_bytes + 1)
+
+    with client(settings, service=service) as test_client:
+        response = test_client.patch(
+            "/api/v1/users/me/profile",
+            files={"avatar": ("avatar.png", oversized_bytes, "image/png")},
+        )
+    assert response.status_code == 422
+
+
+def test_edit_my_profile_updates_only_name(settings: Settings) -> None:
+    service = get_real_service()
+    with client(settings, service=service) as test_client:
+        response = test_client.patch("/api/v1/users/me/profile", data={"name": "Name Only"})
+
+    data = response.json()
+    assert response.status_code == 200
+    assert data["name"] == "Name Only"
+    assert data["description"] == STORED_PROFILE.description
+    assert data["avatar"] == STORED_PROFILE.avatar
+
+
+def test_edit_my_profile_updates_only_description(settings: Settings) -> None:
+    service = get_real_service()
+    with client(settings, service=service) as test_client:
+        response = test_client.patch(
+            "/api/v1/users/me/profile", data={"description": "Only Description"}
+        )
+
+    data = response.json()
+    assert response.status_code == 200
+    assert data["name"] == STORED_PROFILE.name
+    assert data["description"] == "Only Description"
+    assert data["avatar"] == STORED_PROFILE.avatar
+
+
+def test_edit_my_profile_updates_only_avatar(settings: Settings) -> None:
+    service = get_real_service()
+    with client(settings, service=service) as test_client:
+        response = test_client.patch(
+            "/api/v1/users/me/profile",
+            files={"avatar": ("avatar.png", b"\x89PNG fake", "image/png")},
+        )
+
+    data = response.json()
+    assert response.status_code == 200
+    assert data["name"] == STORED_PROFILE.name
+    assert data["description"] == STORED_PROFILE.description
+    assert data["avatar"] == "https://res.cloudinary.com/demo/image/upload/avatars/NEW.png"
+
+
+def test_edit_my_profile_empty_payload_keeps_existing_data(settings: Settings) -> None:
+    service = get_real_service()
+    with client(settings, service=service) as test_client:
+        # Request with no form-data fields or files
+        response = test_client.patch("/api/v1/users/me/profile")
+
+    data = response.json()
+    assert response.status_code == 200
+    assert data["name"] == STORED_PROFILE.name
+    assert data["description"] == STORED_PROFILE.description
+    assert data["avatar"] == STORED_PROFILE.avatar
+
+
+# --- 3. Autentication and Token Handling ---
+
+
+def test_edit_my_profile_rejects_malformed_token(settings: Settings) -> None:
+    # authenticated=False disables the dependency override, forcing validation of the real header
+    with client(settings, authenticated=False) as test_client:
+        response = test_client.patch(
+            "/api/v1/users/me/profile",
+            headers={"Authorization": "Bearer fake_token"},
+            data={"name": "New Name"},
+        )
+    assert response.status_code == 401
+
+
+def test_edit_my_profile_rejects_missing_bearer_prefix(settings: Settings) -> None:
+    with client(settings, authenticated=False) as test_client:
+        response = test_client.patch(
+            "/api/v1/users/me/profile",
+            headers={"Authorization": "Basic xyz"},
+            data={"name": "New Name"},
+        )
+    assert response.status_code == 401
+
+
+def test_edit_my_profile_rejects_missing_auth_header(settings: Settings) -> None:
+    with client(settings, authenticated=False) as test_client:
+        response = test_client.patch("/api/v1/users/me/profile", data={"name": "New Name"})
+    assert response.status_code == 401

@@ -153,7 +153,7 @@ async def edit_my_profile(
 async def _read_validated_avatar(avatar: UploadFile, *, settings: CloudinarySettings) -> bytes:
     """Read the upload while enforcing the configured format and size limits."""
     if avatar.content_type not in settings.allowed_avatar_content_types:
-        raise ProfileValidationError("Formato de imagen no soportado. Usá JPEG, PNG o WebP.")
+        raise ProfileValidationError("Invalid image format; only JPG, WebP and PNG are allowed.")
 
     max_bytes = settings.max_avatar_size_bytes
     chunks: list[bytes] = []
@@ -162,7 +162,8 @@ async def _read_validated_avatar(avatar: UploadFile, *, settings: CloudinarySett
         total += len(chunk)
         if total > max_bytes:
             raise ProfileValidationError(
-                f"La imagen supera el tamaño máximo permitido ({max_bytes // (1024 * 1024)} MB)."
+                f"The image is too large; the maximum allowed size is {max_bytes} bytes "
+                f"({max_bytes // (1024 * 1024)} MB)."
             )
         chunks.append(chunk)
 
