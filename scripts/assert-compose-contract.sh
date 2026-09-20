@@ -33,9 +33,11 @@ test "$(value '.services.users.environment.RECOVERY_ENVELOPE_KEY')" = ''
 test "$(value '.services.users.environment.RECOVERY_PUBLISHER_ENABLED')" = 'false'
 test "$(value '.services.users.environment.RECOVERY_PUBLISHER_BATCH_SIZE')" = '10'
 test "$(value '.services.users.environment.RECOVERY_PUBLISHER_POLL_INTERVAL_SECONDS')" = '1'
+test "$(value '.services.users.environment.SESSION_REVOCATION_PUBLISHER_ENABLED')" = 'true'
 test "$(value '.services.users.environment.RABBITMQ_HOST')" = 'rabbitmq'
 test "$(value '.services.users.environment.RABBITMQ_PORT')" = '5672'
 test "$(value '.services.users.environment.RABBITMQ_VIRTUAL_HOST')" = '/'
+test "$(value '.services.users.environment.RABBITMQ_EVENTS_EXCHANGE')" = 'discordia.events'
 test "$(value '.services.users.environment.RABBITMQ_CONNECTION_TIMEOUT_SECONDS')" = '2'
 test "$(value '.services.users.environment.RABBITMQ_PUBLISH_TIMEOUT_SECONDS')" = '2'
 test "$(value '.services.users.secrets[0].source')" = 'users_auth_private_key'
@@ -48,6 +50,30 @@ test "$(value '.services.users.volumes[] | select(.target == "/opt/discordia/run
 
 test "$(value '.services.gateway.healthcheck.test | join(" ")')" = 'CMD kong health'
 test "$(value '.services.gateway.secrets[0].source')" = 'users_auth_public_key'
+
+test "$(value '.services.communications.environment.SERVERS_BASE_URL')" = 'http://servers:8000'
+test "$(value '.services.communications.environment.SERVERS_SERVICE_AUTH_HEADER')" = \
+  'X-Service-Authorization'
+test "$(value '.services.communications.environment.SERVERS_SERVICE_CREDENTIAL')" = \
+  'replace-with-a-shared-internal-service-credential'
+test "$(value '.services.communications.environment.RABBITMQ_HOST')" = 'rabbitmq'
+test "$(value '.services.communications.environment.RABBITMQ_EVENTS_EXCHANGE')" = \
+  'discordia.events'
+test "$(value '.services.communications.environment.RABBITMQ_FANOUT_EXCHANGE')" = \
+  'discordia.realtime'
+test "$(value '.services.communications.environment.RABBITMQ_FANOUT_PUBLISH_TIMEOUT_SECONDS')" = \
+  '2'
+test "$(value '.services.communications.depends_on["communications-migrations"].condition')" = \
+  'service_completed_successfully'
+test "$(value '.services.communications.depends_on.rabbitmq.condition')" = 'service_healthy'
+test "$(value '.services["communications-replica"].environment.RABBITMQ_FANOUT_EXCHANGE')" = \
+  'discordia.realtime'
+test "$(value '.services["communications-replica"].ports == null')" = 'true'
+
+test "$(value '.services.servers.environment.INTERNAL_SERVICE_AUTH_HEADER')" = \
+  'X-Service-Authorization'
+test "$(value '.services.servers.environment.INTERNAL_SERVICE_CREDENTIAL')" = \
+  'replace-with-a-shared-internal-service-credential'
 
 test "$(value '.services.notifications.environment.SERVER_ADDRESS')" = '0.0.0.0'
 test "$(value '.services.notifications.environment.SERVER_PORT')" = '8080'
