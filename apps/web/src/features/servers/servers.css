@@ -212,6 +212,55 @@
 .server-form-card input[aria-invalid='true'] {
   border-color: #ff939f;
 }
+.channel-form-card {
+  margin-bottom: 28px;
+  padding: 24px;
+  border: 1px solid #3f3f59;
+  border-radius: 16px;
+  background: #191925;
+}
+.channel-form-card h2 {
+  margin-bottom: 8px;
+}
+.channel-form-card form {
+  display: grid;
+  margin-top: 20px;
+}
+.channel-form-card label {
+  margin: 18px 0 8px;
+  font-weight: 600;
+}
+.channel-form-card input,
+.channel-form-card select,
+.channel-form-card textarea {
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid #505068;
+  border-radius: 10px;
+  background: #10101a;
+  color: #f5f5fa;
+  padding: 12px;
+  font: inherit;
+}
+.channel-form-card textarea {
+  resize: vertical;
+}
+.channel-form-card [aria-invalid='true'] {
+  border-color: #ff939f;
+}
+.server-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.servers-shell .servers-success {
+  margin: 0 0 24px;
+  padding: 14px 16px;
+  border: 1px solid #4f7d68;
+  border-radius: 10px;
+  background: #18342b;
+  color: #baf4d7;
+}
 .server-icon-preview {
   display: inline-grid;
   place-items: center;
@@ -332,5 +381,9 @@
   }
   .server-form-card form {
     padding: 20px;
+  }
+  .server-detail-actions {
+    width: 100%;
+    justify-content: space-between;
   }
 }

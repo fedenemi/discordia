@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   useCreateServer,
   useServerList,
@@ -8,6 +9,7 @@ import {
   type ChannelMessagesAdapter,
 } from '@discordia/shared';
 import { ChannelConversation } from '../messages/ChannelConversation';
+import { CreateChannelForm } from './CreateChannelForm';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -138,6 +140,8 @@ export function ServerDetails({
   openChannel: (channelId: string) => void;
 }) {
   const state = useServerDetail(id, adapter);
+  const [creatingChannel, setCreatingChannel] = useState(false);
+  const [confirmation, setConfirmation] = useState('');
   return (
     <>
       <button className="servers-back" onClick={back}>
@@ -152,13 +156,41 @@ export function ServerDetails({
               <h1>{state.data.name}</h1>
               <p>Estos son los canales de tu comunidad.</p>
             </div>
-            <span className="server-icon-preview" aria-hidden="true">
-              {serverInitials(state.data.name)}
-            </span>
+            <div className="server-detail-actions">
+              <span className="server-icon-preview" aria-hidden="true">
+                {serverInitials(state.data.name)}
+              </span>
+              <button
+                className="servers-primary"
+                onClick={() => {
+                  setConfirmation('');
+                  setCreatingChannel(true);
+                }}
+              >
+                ＋ Crear canal
+              </button>
+            </div>
           </header>
+          {confirmation && (
+            <p className="servers-success" role="status">
+              {confirmation}
+            </p>
+          )}
+          {creatingChannel && (
+            <CreateChannelForm
+              serverId={state.data.id}
+              adapter={adapter}
+              cancel={() => setCreatingChannel(false)}
+              created={(channel) => {
+                setCreatingChannel(false);
+                setConfirmation(`Canal ${channel.name} creado.`);
+                state.retry();
+              }}
+            />
+          )}
           <ChannelGroups server={state.data} openChannel={openChannel} />
           <p className="servers-hint">
-            El chat y las llamadas estarán disponibles próximamente.
+            Las llamadas de voz estarán disponibles próximamente.
           </p>
         </section>
       )}

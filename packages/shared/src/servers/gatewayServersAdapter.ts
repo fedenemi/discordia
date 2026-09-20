@@ -1,4 +1,11 @@
-import { ServerError, type ServerDetail, type ServersAdapter } from './servers';
+import {
+  ServerError,
+  normalizeChannelInput,
+  type CreateChannelInput,
+  type ServerChannel,
+  type ServerDetail,
+  type ServersAdapter,
+} from './servers';
 
 const SERVERS_PATH = '/api/v1/servers';
 
@@ -56,6 +63,25 @@ function responseError(status: number): ServerError {
   );
 }
 
+function channelResponseError(status: number): ServerError {
+  if (status === 401) {
+    return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+  }
+  if (status === 403) {
+    return new ServerError('No tenés permiso para crear canales acá.');
+  }
+  if (status === 404) {
+    return new ServerError('Este servidor no está disponible.');
+  }
+  if (status === 409) {
+    return new ServerError('Ya existe un canal con ese nombre.');
+  }
+  if (status === 422) {
+    return new ServerError('Revisá los datos del canal e intentá nuevamente.');
+  }
+  return new ServerError('No pudimos crear el canal. Intentá nuevamente.');
+}
+
 function parseChannel(value: unknown): ServerDetail['channels'][number] {
   if (
     !isRecord(value) ||
@@ -96,6 +122,30 @@ function parseDetail(value: unknown): ServerDetail {
   };
 }
 
+function parseCreatedChannel(value: unknown): ServerChannel {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'string' ||
+    typeof value.name !== 'string' ||
+    (value.kind !== 'text' && value.kind !== 'voice') ||
+    typeof value.topic !== 'string' ||
+    (value.category_id !== null &&
+      value.category_id !== undefined &&
+      typeof value.category_id !== 'string')
+  ) {
+    throw unexpectedResponse();
+  }
+  return {
+    id: value.id,
+    name: value.name,
+    kind: value.kind,
+    ...(value.topic ? { topic: value.topic } : {}),
+    ...(typeof value.category_id === 'string'
+      ? { categoryId: value.category_id }
+      : {}),
+  };
+}
+
 async function readDetail(
   response: Response,
   expectedStatuses: readonly number[],
@@ -105,6 +155,18 @@ async function readDetail(
   }
   try {
     return parseDetail(await response.json());
+  } catch (error) {
+    if (error instanceof ServerError) throw error;
+    throw unexpectedResponse();
+  }
+}
+
+async function readCreatedChannel(response: Response) {
+  if (response.status !== 201) {
+    throw channelResponseError(response.status);
+  }
+  try {
+    return parseCreatedChannel(await response.json());
   } catch (error) {
     if (error instanceof ServerError) throw error;
     throw unexpectedResponse();
@@ -135,15 +197,10 @@ export function createGatewayServersAdapter({
     return current;
   }
 
-  async function request(
-    url: string,
-    init: RequestInit,
-    expectedStatuses: readonly number[],
-  ): Promise<ServerDetail> {
+  async function authorizedFetch(url: string, init: RequestInit) {
     const { accessToken } = authorization();
-    let response: Response;
     try {
-      response = await fetchImplementation(url, {
+      return await fetchImplementation(url, {
         ...init,
         headers: {
           Accept: 'application/json',
@@ -154,6 +211,14 @@ export function createGatewayServersAdapter({
     } catch {
       throw new ServerError('No pudimos comunicarnos con el servidor.');
     }
+  }
+
+  async function request(
+    url: string,
+    init: RequestInit,
+    expectedStatuses: readonly number[],
+  ): Promise<ServerDetail> {
+    const response = await authorizedFetch(url, init);
     return readDetail(response, expectedStatuses);
   }
 
@@ -192,6 +257,23 @@ export function createGatewayServersAdapter({
         server,
       ];
       return server;
+    },
+    async createChannel(serverId, input: CreateChannelInput) {
+      const channel = normalizeChannelInput(input);
+      const response = await authorizedFetch(
+        `${serversUrl}/${encodeURIComponent(serverId)}/channels`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: channel.name,
+            kind: channel.kind,
+            topic: channel.topic ?? '',
+            category_id: channel.categoryId ?? null,
+          }),
+        },
+      );
+      return readCreatedChannel(response);
     },
   };
 }

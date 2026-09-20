@@ -5,10 +5,18 @@ import {
   setAuthenticatedUser,
 } from '../auth/activeSession';
 import { mockServersAdapter } from './mockServersAdapter';
-import { useCreateServer, useServerDetail, useServerList } from './hooks';
+import {
+  useCreateChannel,
+  useCreateServer,
+  useServerDetail,
+  useServerList,
+} from './hooks';
 import {
   ServerError,
+  normalizeChannelInput,
   serverInitials,
+  validateChannelName,
+  validateChannelTopic,
   validateServerName,
   type ServersAdapter,
   type ServerDetail,
@@ -26,6 +34,7 @@ const adapter = (): ServersAdapter => ({
   list: vi.fn().mockResolvedValue([fixture]),
   open: vi.fn().mockResolvedValue(fixture),
   create: vi.fn().mockResolvedValue(fixture),
+  createChannel: vi.fn().mockResolvedValue(fixture.channels[0]),
 });
 beforeEach(() => {
   clearActiveSession();
@@ -53,6 +62,28 @@ describe('Server fixtures and validation', () => {
       expect(validateServerName(valid)).toBeUndefined();
     expect(serverInitials(' 🎮 Comunidad ')).toBe('🎮 ');
   });
+  it('matches the channel metadata validation and normalization contract', () => {
+    for (const invalid of ['', '   ', 'a'.repeat(101), 'a\nb', 'a\tb']) {
+      expect(validateChannelName(invalid)).toBeTruthy();
+    }
+    for (const valid of [' General ', 'sala de rol', '🎮'.repeat(100)]) {
+      expect(validateChannelName(valid)).toBeUndefined();
+    }
+    expect(validateChannelTopic('línea uno\nlínea dos')).toBeUndefined();
+    expect(validateChannelTopic('tema\tprivado')).toBeTruthy();
+    expect(validateChannelTopic('a'.repeat(1025))).toBeTruthy();
+    expect(
+      normalizeChannelInput({
+        name: ' General ',
+        kind: 'text',
+        topic: '  Charlas generales  ',
+      }),
+    ).toEqual({
+      name: 'general',
+      kind: 'text',
+      topic: 'Charlas generales',
+    });
+  });
   it('creates once, opens both channels and clears data across logout', async () => {
     expect(await mockServersAdapter.list()).toEqual([]);
     const created = await mockServersAdapter.create(' Mi comunidad ');
@@ -61,7 +92,30 @@ describe('Server fixtures and validation', () => {
       'text',
       'voice',
     ]);
+    expect(created.channels.map((channel) => channel.name)).toEqual([
+      'general',
+      'general-voice',
+    ]);
     expect(await mockServersAdapter.open(created.id)).toEqual(created);
+    const channel = await mockServersAdapter.createChannel(created.id, {
+      name: ' Noticias ',
+      kind: 'text',
+      topic: ' Novedades ',
+    });
+    expect(channel).toMatchObject({
+      name: 'noticias',
+      kind: 'text',
+      topic: 'Novedades',
+    });
+    expect((await mockServersAdapter.open(created.id)).channels).toContainEqual(
+      channel,
+    );
+    await expect(
+      mockServersAdapter.createChannel(created.id, {
+        name: 'NOTICIAS',
+        kind: 'voice',
+      }),
+    ).rejects.toThrow('Ya existe un canal');
     expect(await mockServersAdapter.list()).toHaveLength(1);
     clearActiveSession();
     setAuthenticatedUser({ displayName: 'Other', email: 'other@example.test' });
@@ -166,5 +220,50 @@ describe('Shared server screen behavior', () => {
       await pending;
     });
     expect(created).not.toHaveBeenCalled();
+  });
+  it('validates channel metadata and prevents duplicate submissions', async () => {
+    const service = adapter();
+    const created = vi.fn();
+    const form = renderHook(() =>
+      useCreateChannel('server-1', created, service),
+    );
+    await act(async () => form.result.current.submit());
+    expect(service.createChannel).not.toHaveBeenCalled();
+
+    act(() => {
+      form.result.current.setName('Noticias');
+      form.result.current.setKind('voice');
+      form.result.current.setTopic('Anuncios importantes');
+    });
+    vi.mocked(service.createChannel).mockRejectedValueOnce(
+      new ServerError('Ya existe un canal con ese nombre.'),
+    );
+    await act(async () => form.result.current.submit());
+    expect(form.result.current.error).toContain('Ya existe');
+    expect(form.result.current.name).toBe('Noticias');
+
+    let complete!: (channel: ServerDetail['channels'][number]) => void;
+    vi.mocked(service.createChannel).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    let pending!: Promise<void>;
+    act(() => {
+      pending = form.result.current.submit();
+      void form.result.current.submit();
+    });
+    expect(service.createChannel).toHaveBeenCalledTimes(2);
+    expect(service.createChannel).toHaveBeenLastCalledWith('server-1', {
+      name: 'Noticias',
+      kind: 'voice',
+      topic: 'Anuncios importantes',
+    });
+    await act(async () => {
+      complete(fixture.channels[1]);
+      await pending;
+    });
+    expect(created).toHaveBeenCalledExactlyOnceWith(fixture.channels[1]);
   });
 });

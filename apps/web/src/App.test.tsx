@@ -128,6 +128,7 @@ describe('Web authentication journey', () => {
         ]),
       create: vi.fn(),
       open: vi.fn(),
+      createChannel: vi.fn(),
     };
     render(
       <App
