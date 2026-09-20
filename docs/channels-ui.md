@@ -38,8 +38,8 @@ provide the reserved Gateway identity header.
   loading, validation and safe remote errors.
 - A successful request closes the form, announces the created channel and
   reloads server navigation so the new channel appears in its group.
-- Physical-device acceptance remains pending and must use a Gateway address
-  reachable from the phone; a bundle export is not native runtime evidence.
+- Physical Android acceptance uses a Gateway address reachable from the phone;
+  a bundle export alone is not native runtime evidence.
 
 ## Integrated verification — 2026-09-20
 
@@ -51,6 +51,6 @@ server creation returned `201`, channel creation returned `201`, reopening the
 server returned `200`, and the created text channel appeared exactly once in the
 refreshed navigation list. The same HTTP flow was also checked independently
 through the Gateway before the browser journey. Mobile uses that same shared
-Gateway adapter and contract, but its native screen has not yet been accepted on
-a physical device; this verification therefore closes the transport uncertainty
-without claiming Mobile end-to-end completion.
+Gateway adapter and contract. Physical Android acceptance then confirmed that an
+authenticated user could open a server, create a channel and see the successful
+result through the integrated local stack.

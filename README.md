@@ -30,9 +30,8 @@ pending its Infra dependency.
 
 Web and Mobile channel creation use the merged DIS-121 contract through the
 same protected Gateway adapter. Both clients support text/voice metadata and
-refresh server navigation after creation. Web has local integrated evidence
-through Gateway and Servers; Mobile still requires physical-device acceptance.
-See `docs/channels-ui.md`.
+refresh server navigation after creation. Web and physical Android have local
+integrated evidence through Gateway and Servers. See `docs/channels-ui.md`.
 
 ## Shared logic and platform UI
 
