@@ -12,11 +12,12 @@ wiring, gateway routing infrastructure, and an approved Users session
 lifecycle. Mobile registration, login, refresh, restoration, and logout now use
 those contracts through the Gateway. Mobile server creation and navigation now
 use the versioned Servers contracts through the Gateway; an accessible-server
-list and icon upload are still pending. Mobile channel creation is prepared
-against the reviewed DIS-121 contract with shared validation and transport; its
-live integrated evidence remains pending the backend merge. Other product HTTP
-endpoints, public OpenAPI documents, and an authenticated realtime protocol are
-still pending.
+list and icon upload are still pending. Mobile channel creation uses the merged
+DIS-121 contract with shared validation and the production Gateway transport.
+That transport was verified against the local integrated stack; physical-device
+acceptance of the native screen remains pending. Other product HTTP endpoints,
+public OpenAPI documents, and an authenticated realtime protocol are still
+pending.
 
 The existing Communications `/ws` endpoint is an unauthenticated development
 handshake. It cannot authenticate a user, send messages, replay history, or
@@ -47,7 +48,7 @@ service code.
 | ----------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------- |
 | Register, sign in and manage the current session                        | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts    |
 | Create and open a server                                                | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending       |
-| Create text and voice channel metadata                                  | Versioned HTTP through the gateway                            | Client prepared; DIS-121 merge pending          |
+| Create text and voice channel metadata                                  | Versioned HTTP through the gateway                            | Gateway transport verified; device UI pending   |
 | Save a profile, change a role, load a list or history                   | Versioned HTTP through the gateway                            | Contract pending                                |
 | Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                                |
 | Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending       |
