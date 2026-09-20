@@ -7,7 +7,7 @@ form, feedback and refreshed presentation.
 
 ## Reviewed contract
 
-The implementation follows the in-review DIS-121 Servers contract:
+The implementation follows the merged DIS-121 Servers contract:
 
 - `POST /api/v1/servers/{server_id}/channels` through the Gateway;
 - `name`: required, normalized to lowercase, at most 100 Unicode code points;
@@ -30,10 +30,13 @@ provide the reserved Gateway identity header.
   reloads server navigation so the new channel appears in its group.
 - Category management, text messaging and voice calls are separate issues.
 
-## Verification boundary — 2026-09-18
+## Integrated verification — 2026-09-20
 
 Shared contract, mock, Gateway adapter, hook and Web UI tests cover success,
 invalid input, duplicate submission, duplicate names, transport errors and list
-refresh. Live `Web → Gateway → Servers → PostgreSQL` evidence remains pending
-until DIS-121 is merged and available in the local Infra stack. Do not move
-DIS-122 to Done based only on fixture or client tests.
+refresh. The local stack was rebuilt from the current Servers `dev` branch and
+verified through the production Web composition root: login returned `201`,
+server creation returned `201`, channel creation returned `201`, reopening the
+server returned `200`, and the created text channel appeared exactly once in the
+refreshed navigation list. The same HTTP flow was also checked independently
+through the Gateway before the browser journey.
