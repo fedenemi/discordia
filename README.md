@@ -40,6 +40,12 @@ landing URL. Joining remains a separate feature. Read
 [the decisions and walkthrough](docs/invitations-decisions.md) for the auth/session
 boundary, secret handling, retry choices, and current limitations.
 
+Web and Mobile also expose text-channel conversation screens using the shared
+message validation, ordering and deduplication contract. Both currently use
+injectable local fixtures; neither client is integrated with production
+realtime delivery through Gateway and Communications. A successful build or
+Expo export is not live messaging evidence.
+
 ## Shared logic and platform UI
 
 Add business rules, services, types and stateful form behavior to `packages/shared/src`. Both UIs use the same login, registration, recovery and reset hooks. They only bind fields, display feedback and navigate. Home reads the shared session store; logout clears both user and any Gateway tokens.

@@ -24,3 +24,15 @@ The eight mockup screens visually cover authentication, servers, channels, chat,
 Users: registration, login, recovery, federated login, PIN registration, 2FA. Profile: edit, own/public view, activity, custom status. Servers: create, invitation, join, configure, leave, delete, transfer ownership. Channels: create, edit, delete, categories, reorder. Messaging: channel message, DM, block, edit/delete, history, mentions, attachments, reactions, search. Voice: join/leave/mute/participants, private call, speaker indicator, local mute, screen share, video. Roles: create, permissions, assign, default, delete, reorder, channel overrides, members. Moderation: kick, ban, revoke, temporary mute, audit log, report, filter. Notifications: unread, mark read, mute, preferences, push, history. Administration: suspend/reactivate, server list/delete, user filters, suspend server, case file. Metrics: server/global activity, growth, CSV, incidents. Monetization: custom emoji, Premium, cancel, points, boost, benefits.
 
 A story is done only when its frontend and owning backend flow jointly satisfy the statement criteria, relevant loading/empty/error states exist, and Android evidence or automated tests cover the flow. Theme and locale are verified when internationalization is included. Gateway integration requires an approved contract.
+
+## Channel-message UI
+
+DIS-136 provides a Mobile text-channel route and composer behind the shared
+`ChannelMessagesAdapter`. Text channels open from server detail; voice channels
+remain non-interactive. The screen presents connection, empty, validation,
+sending and safe failure states and keeps the draft after a failed send.
+
+The default adapter is a local fixture shared with the Web behavior. This does
+not prove Mobile → Gateway → Communications → MongoDB delivery or
+cross-client broadcast. Mobile production-client integration and physical-device
+acceptance remain pending; history and reconnect catch-up remain in DIS-139.
