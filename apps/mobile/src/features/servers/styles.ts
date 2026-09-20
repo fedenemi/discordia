@@ -119,14 +119,20 @@ export const styles = StyleSheet.create({
     backgroundColor: '#36314F',
   },
   channelGroup: { gap: 14, padding: 20, backgroundColor: '#1B1B29', borderRadius: 16 },
-  channel: {
+  channelButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     padding: 14,
     backgroundColor: '#292640',
     borderRadius: 10,
+  },
+  channelText: {
     color: '#F5F5FA',
     fontSize: 17,
     fontWeight: '600',
   },
+  channelArrow: { color: '#ABA8FF', fontSize: 19, fontWeight: '800' },
   messageHeading: {
     gap: 14,
     paddingBottom: 18,
