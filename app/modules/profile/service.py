@@ -74,17 +74,15 @@ class ProfileService:
     def _normalize_name(name: str) -> str:
         trimmed = name.strip()
         if not trimmed:
-            raise ProfileValidationError("El nombre no puede estar vacío.")
+            raise ProfileValidationError("Name cannot be empty.")
         if len(trimmed) > MAX_NAME_LENGTH:
-            raise ProfileValidationError(
-                f"El nombre no puede superar {MAX_NAME_LENGTH} caracteres."
-            )
+            raise ProfileValidationError(f"Name cannot exceed {MAX_NAME_LENGTH} characters.")
         return trimmed
 
     @staticmethod
     def _normalize_description(description: str) -> str:
         if len(description) > MAX_DESCRIPTION_LENGTH:
             raise ProfileValidationError(
-                f"La descripción no puede superar {MAX_DESCRIPTION_LENGTH} caracteres."
+                f"Description cannot exceed {MAX_DESCRIPTION_LENGTH} characters."
             )
         return description

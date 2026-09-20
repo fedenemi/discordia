@@ -116,6 +116,7 @@ class AuthenticationSettings(BaseModel):
             str(origin).removesuffix("/") for origin in self.refresh_cookie_allowed_origins
         )
 
+
 class CloudinarySettings(BaseModel):
     """Constrain the avatar storage provider's credentials and upload policy.
 
@@ -132,6 +133,88 @@ class CloudinarySettings(BaseModel):
     allowed_avatar_content_types: frozenset[str] = frozenset(
         {"image/jpeg", "image/png", "image/webp"}
     )
+
+
+class RecoverySettings(BaseModel):
+    """Keep recovery issuance inert until dedicated envelope material is valid.
+
+    Users and Notifications must share this AES-256-GCM key, but it must not be reused
+    as the access-token signing key. Validation happens only when issuance is enabled
+    and outside Pydantic's input-bearing error rendering so invalid secret material is
+    neither required by unrelated deployments nor reflected in startup diagnostics.
+    """
+
+    enabled: bool = False
+    envelope_key_id: str = ""
+    envelope_key: SecretStr = SecretStr("")
+
+    @property
+    def envelope_material(self) -> tuple[str, bytes]:
+        """Validate enabled key material outside Pydantic's input-bearing error path."""
+        if not self.enabled:
+            raise ValueError("recovery envelope material is unavailable while recovery is disabled")
+        if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", self.envelope_key_id) is None:
+            raise ValueError("enabled recovery requires a safe envelope key ID")
+        key = _decode_recovery_envelope_key(self.envelope_key.get_secret_value())
+        return self.envelope_key_id, key
+
+
+class RabbitMqSettings(BaseModel):
+    """Configure the bounded AMQP connection used by background publishers."""
+
+    host: str = "127.0.0.1"
+    port: int = Field(default=5672, ge=1, le=65535)
+    user: str = ""
+    password: SecretStr = SecretStr("")
+    virtual_host: str = "/"
+    connection_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
+    publish_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
+
+    @property
+    def connection_parameters(self) -> dict[str, object]:
+        """Return credential fields only at the adapter boundary after safe validation."""
+        if not self.host.strip() or not self.user.strip():
+            raise ValueError("enabled RabbitMQ publication requires a host and user")
+        password = self.password.get_secret_value()
+        if not password:
+            raise ValueError("enabled RabbitMQ publication requires a password")
+        if not self.virtual_host:
+            raise ValueError("enabled RabbitMQ publication requires a virtual host")
+        return {
+            "host": self.host,
+            "port": self.port,
+            "login": self.user,
+            "password": password,
+            "virtualhost": self.virtual_host,
+            "timeout": self.connection_timeout_seconds,
+        }
+
+
+class RecoveryPublisherSettings(BaseModel):
+    """Bound recovery publication without coupling it to request acceptance.
+
+    Issuance and publication use separate switches so operators can stop creating new
+    recovery work while allowing already committed outbox rows to drain. Batch size and
+    polling cadence bound one process's background work; retry timing remains a durable
+    outbox policy rather than a configuration-controlled guarantee.
+    """
+
+    enabled: bool = False
+    poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
+    batch_size: int = Field(default=10, ge=1, le=100)
+
+
+def _decode_recovery_envelope_key(value: str) -> bytes:
+    """Decode one canonical unpadded Base64URL AES-256 key without reflecting it."""
+    try:
+        decoded = base64.b64decode(value + "=", altchars=b"-_", validate=True)
+    except (ValueError, binascii.Error):
+        raise ValueError("recovery envelope key must be canonical unpadded Base64URL") from None
+    canonical = base64.urlsafe_b64encode(decoded).rstrip(b"=").decode("ascii")
+    if len(decoded) != 32 or canonical != value:
+        raise ValueError("recovery envelope key must encode exactly 32 bytes")
+    return decoded
+
 
 class DatabaseMigrationSettings(BaseSettings):
     """Keep elevated Alembic credentials separate from the API's runtime identity."""
