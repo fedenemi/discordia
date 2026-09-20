@@ -5,7 +5,7 @@
 !.env.test.example
 
 # Local MongoDB replica-set internal authentication
-/.secrets/mongodb/*.key
+/.secrets/mongodb/
 
 # Local Users access-token signing keys
 /.secrets/auth/
