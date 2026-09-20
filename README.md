@@ -28,10 +28,10 @@ accessible-server list, each client list contains only servers created during
 the current authenticated application session. Server icon upload remains
 pending its Infra dependency.
 
-Web channel creation is prepared against the reviewed DIS-121 contract through
-the same protected Gateway adapter. The client supports text/voice metadata and
-refreshes server navigation after creation; live integrated evidence remains
-pending the backend merge. See `docs/channels-ui.md`.
+Web channel creation uses the merged DIS-121 contract through the same
+protected Gateway adapter. The client supports text/voice metadata, refreshes
+server navigation after creation, and has local integrated evidence through
+Gateway and Servers. See `docs/channels-ui.md`.
 
 ## Shared logic and platform UI
 
