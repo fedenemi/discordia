@@ -33,7 +33,13 @@ from app.db.base import Base
 
 
 class User(Base):
-    """Own credentials/status and the version that invalidates stale identity."""
+    """Own global account credentials, status, and stale-identity invalidation.
+
+    ``security_version`` is copied into access tokens and compared on every current
+    session validation. Advancing it invalidates all older access-token identity at
+    once, while explicit session revocation independently blocks refresh credentials.
+    Community membership and permissions do not belong to this table or service.
+    """
 
     __tablename__ = "users"
     __table_args__ = (
@@ -84,7 +90,13 @@ class Profile(Base):
 
 
 class Session(Base):
-    """Make login identity revocable without persisting a usable refresh credential."""
+    """Make one login independently revocable without storing its bearer credential.
+
+    The row retains only a 32-byte SHA-256 refresh lookup key and an absolute expiry of
+    at most seven days. Refresh replaces that key but never slides the deadline; logout,
+    suspension, password reset, and staff changes can record why the session ended.
+    Access-token validity still also depends on the owning account's security version.
+    """
 
     __tablename__ = "sessions"
     __table_args__ = (
@@ -177,7 +189,14 @@ class AccountAction(Base):
 
 
 class IdentityOutbox(Base):
-    """Commit identity deliveries with state changes for reliable later publication."""
+    """Commit identity delivery intent atomically with the state that requires it.
+
+    Logout and password reset use the outbox so a crash after database commit cannot
+    silently lose the revocation fact. Recovery additionally stores ciphertext and a
+    key reference because Notifications must later recover the recipient and reset
+    bearer; terminal publication, expiry, or invalidity erases those protected bytes.
+    Outbox state supports at-least-once processing and does not promise exactly once.
+    """
 
     __tablename__ = "identity_outbox"
     __table_args__ = (

@@ -1,16 +1,26 @@
 """Define and validate the Users service's runtime configuration.
 
 The settings classes in this module read environment variables for PostgreSQL,
-connection pooling, authentication, and avatar storage. Validation happens during
-application startup so a missing secret, unsafe duration, or invalid resource limit
-stops the service before it accepts requests. Other modules receive these typed
+connection pooling, authentication, protected recovery work and avatar storage. Validation happens
+during application startup so a missing secret, unsafe duration, or invalid resource
+limit stops the service before it accepts requests. Other modules receive these typed
 settings instead of reading environment variables themselves.
 """
 
+import base64
+import binascii
+import re
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import AnyHttpUrl, BaseModel, Field, SecretStr, StringConstraints, field_validator
+from pydantic import (
+    AnyHttpUrl,
+    BaseModel,
+    Field,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -53,7 +63,14 @@ class HealthSettings(BaseModel):
 
 
 class AuthenticationSettings(BaseModel):
-    """Constrain token lifetimes, hashing pressure, cookies, and Users' signing authority."""
+    """Constrain token lifetimes, hashing pressure, and Users' signing authority.
+
+    Access tokens remain short lived and sessions have a fixed upper bound. The private
+    key path belongs only to Users, while Gateway receives public verification material.
+    Cookie origin configuration is kept beside the cookie policy because an empty list
+    must fail browser refresh and logout closed rather than silently disabling CSRF
+    protection.
+    """
 
     private_key_path: Path = Path("../discordia-infra/.secrets/auth/users/private.pem")
     key_id: Annotated[
@@ -99,7 +116,6 @@ class AuthenticationSettings(BaseModel):
             str(origin).removesuffix("/") for origin in self.refresh_cookie_allowed_origins
         )
 
-
 class CloudinarySettings(BaseModel):
     """Constrain the avatar storage provider's credentials and upload policy.
 
@@ -116,7 +132,6 @@ class CloudinarySettings(BaseModel):
     allowed_avatar_content_types: frozenset[str] = frozenset(
         {"image/jpeg", "image/png", "image/webp"}
     )
-
 
 class DatabaseMigrationSettings(BaseSettings):
     """Keep elevated Alembic credentials separate from the API's runtime identity."""
@@ -165,5 +180,8 @@ class Settings(BaseSettings):
 
     database: DatabaseSettings
     auth: AuthenticationSettings = Field(default_factory=AuthenticationSettings)
+    recovery: RecoverySettings = Field(default_factory=RecoverySettings)
+    rabbitmq: RabbitMqSettings = Field(default_factory=RabbitMqSettings)
+    recovery_publisher: RecoveryPublisherSettings = Field(default_factory=RecoveryPublisherSettings)
     health: HealthSettings = Field(default_factory=HealthSettings)
     cloudinary: CloudinarySettings

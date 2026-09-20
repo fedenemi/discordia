@@ -2,8 +2,8 @@
 
 This transport adapter bounds untrusted input, delegates account policy and atomic
 persistence to ``RegistrationService``, and translates its expected failures into
-stable value-free responses. Successful registration reuses the session transport
-contract owned by the session router rather than duplicating cookie or token delivery.
+stable value-free responses. Successful registration reuses the credential-delivery
+policy owned by the sessions capability rather than duplicating cookie or token rules.
 """
 
 from typing import Annotated
@@ -13,23 +13,23 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.core.errors import InvalidRequestErrorResponse
-from app.modules.identity.registration import (
+from app.modules.identity.accounts.registration import (
     EmailAlreadyRegisteredError,
     InvalidDisplayNameError,
     InvalidRegistrationEmailError,
     RegistrationCommand,
     RegistrationService,
-    WeakPasswordError,
 )
-from app.modules.identity.router import deliver_established_session
-from app.modules.identity.schemas import (
-    CreateSessionResponse,
+from app.modules.identity.accounts.schemas import (
     EmailInUseErrorResponse,
     InvalidDisplayNameErrorResponse,
     InvalidEmailErrorResponse,
     RegisterAccountRequest,
     WeakPasswordErrorResponse,
 )
+from app.modules.identity.passwords import WeakPasswordError
+from app.modules.identity.sessions.delivery import deliver_established_session
+from app.modules.identity.sessions.schemas import CreateSessionResponse
 
 router = APIRouter(prefix="/api/v1/users", tags=["users"])
 

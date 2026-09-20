@@ -12,20 +12,20 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.core.factory import create_app
-from app.modules.identity import repository as identity_repository
 from app.modules.identity.models import IdentityOutbox, User
 from app.modules.identity.models import Session as LoginSession
-from app.modules.identity.repository import SqlAlchemySessionLifecycleRepository
 from app.modules.identity.security import (
     RandomRefreshCredentialIssuer,
     RsaAccessTokenIssuer,
     Sha256RefreshTokenLookupKeyDeriver,
 )
-from app.modules.identity.sessions import (
+from app.modules.identity.sessions import repository as identity_repository
+from app.modules.identity.sessions.lifecycle import (
     InvalidSessionError,
     SessionLifecycleService,
     SessionValidationClaims,
 )
+from app.modules.identity.sessions.repository import SqlAlchemySessionLifecycleRepository
 from tests.conftest import IntegrationDatabase
 
 
@@ -311,7 +311,7 @@ async def test_logout_rolls_back_revocation_when_outbox_insert_fails(
             )
         )
     monkeypatch.setattr(
-        "app.modules.identity.repository.uuid4",
+        "app.modules.identity.sessions.revocation.uuid4",
         lambda: duplicate_event_id,
     )
     session_lifecycle = _build_session_lifecycle(runtime_engine, rsa_private_key_path, now)

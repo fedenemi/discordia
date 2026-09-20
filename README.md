@@ -15,6 +15,7 @@ contracts.
 - Python 3.13
 - `uv` 0.12.5 or compatible
 - PostgreSQL 17
+- RabbitMQ 4 when recovery publication is enabled
 
 ## Setup
 
@@ -42,6 +43,16 @@ Users performs Argon2id password hashes and checks in worker threads without hol
 database resources. `AUTH_PASSWORD_VERIFY_CONCURRENCY` bounds their combined
 memory-hard work per process; it protects local resources but does not replace Gateway
 account/IP limits. The established variable name is retained for deployment compatibility.
+
+Password-recovery request handling is disabled by default. Enabling
+`RECOVERY_ENABLED` requires `RECOVERY_ENVELOPE_KEY_ID` and an unpadded-Base64URL
+`RECOVERY_ENVELOPE_KEY` that decodes to exactly 32 bytes. Infra must provide the same
+dedicated key to Notifications; never commit it or reuse an access-token signing key.
+Enabled requests are limited to one accepted issuance per account per minute, create a
+one-hour token, and return the same generic response for known, unknown, suspended, and
+throttled accounts. Gateway/IP recovery rate limiting remains a separate edge policy.
+See the [recovery request decision record](docs/adr/0004-password-recovery-request-acceptance.md)
+for the token, concurrency, transaction, and cross-service rationale.
 
 The application and readiness probe use the runtime identity configured through
 `DATABASE_USER` and `DATABASE_PASSWORD`. Alembic uses the separate
@@ -81,6 +92,8 @@ Application clients must use the gateway.
 | Readiness | `http://127.0.0.1:8000/readyz` | `http://127.0.0.1:18000/readyz` |
 | OpenAPI | `http://127.0.0.1:8000/docs` | `http://127.0.0.1:18000/docs` |
 | Registration | `http://127.0.0.1:8000/api/v1/users` | `http://127.0.0.1:18000/api/v1/users` |
+| Recovery request | `http://127.0.0.1:8000/api/v1/users/password-recovery-requests` | `http://127.0.0.1:18000/api/v1/users/password-recovery-requests` |
+| Password reset | `http://127.0.0.1:8000/api/v1/users/password-resets` | `http://127.0.0.1:18000/api/v1/users/password-resets` |
 | Login | `http://127.0.0.1:8000/api/v1/users/sessions` | `http://127.0.0.1:18000/api/v1/users/sessions` |
 | Refresh | `http://127.0.0.1:8000/api/v1/users/sessions/refresh` | `http://127.0.0.1:18000/api/v1/users/sessions/refresh` |
 | Logout | `http://127.0.0.1:8000/api/v1/users/sessions/current` | `http://127.0.0.1:18000/api/v1/users/sessions/current` |
@@ -89,6 +102,36 @@ Application clients must use the gateway.
 be published as a client route. Cookie refresh/logout requires
 `AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS`;
 native body-token operations do not use browser ambient authority.
+
+An enabled recovery request accepts `{"email":"learner@example.com"}` and always
+returns HTTP `202` with a generic message for valid input. Users stores only the
+SHA-256 token hash. Recipient and bearer plaintext are sealed in memory using the
+version-one AES-256-GCM contract maintained by Notifications, and the reset row plus
+protected outbox intent commit atomically. When `RECOVERY_PUBLISHER_ENABLED` is true,
+a bounded background worker publishes that durable work to RabbitMQ with mandatory
+routing and publisher confirms. Broker failures are recorded and retried without
+failing the request API; confirmed or expired work has its protected bytes erased.
+Gateway does not yet expose this as an unauthenticated application route or apply its
+recovery-specific edge limit. The direct URLs above are therefore only for diagnostics
+and tests until that integration is completed.
+
+Request acceptance and publication are independent switches so already accepted work can
+drain while new recovery requests are disabled. RabbitMQ host, port, runtime credential,
+virtual host, connection timeout, and publish-confirm timeout use the documented
+`RABBITMQ_*` variables in `.env.example`. DIS-114 owns enabling and mapping them in the
+deployed Compose flow. The publication transaction, duplicate window, retry schedule,
+expiry behavior, and session boundary are explained in
+[ADR 0007](docs/adr/0007-recovery-outbox-publication.md).
+
+Password-reset consumption remains available independently of new-request issuance so an
+already-issued one-hour link is not invalidated by disabling delivery. The client submits
+the reset ID, 43-character bearer, new password, and confirmation to
+`POST /api/v1/users/password-resets`. A successful non-cacheable `204` consumes the link,
+changes the password, advances the account security version, and revokes every existing
+session without creating a replacement login. Expired, revoked, consumed, unknown, and
+mismatched links share one `400 invalid_recovery_link` result. See the
+[password-reset decision record](docs/adr/0006-password-reset-consumption.md) for the
+transaction, concurrency, error, and session-invalidation rationale.
 
 ## Tests
 
@@ -103,4 +146,14 @@ Run the PostgreSQL integration test after starting the test environment from
 
 ```bash
 RUN_POSTGRES_INTEGRATION_TESTS=1 uv run pytest tests/integration
+```
+
+With the isolated RabbitMQ test service running, verify the real producer route as well:
+
+```bash
+RUN_POSTGRES_INTEGRATION_TESTS=1 \
+RUN_RABBITMQ_INTEGRATION_TESTS=1 \
+TEST_DATABASE_ENV_FILE=../discordia-infra/.env.test \
+RABBITMQ_TEST_ENV_FILE=../discordia-infra/.env.test \
+uv run pytest tests/integration/test_recovery_rabbitmq.py
 ```

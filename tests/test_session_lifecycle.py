@@ -3,13 +3,13 @@ from uuid import UUID
 
 import pytest
 
-from app.modules.identity.authentication import RefreshCredential
-from app.modules.identity.sessions import (
+from app.modules.identity.sessions.lifecycle import (
     CurrentSessionIdentity,
     InvalidSessionError,
     SessionLifecycleService,
     SessionValidationClaims,
 )
+from app.modules.identity.sessions.login import RefreshCredential
 
 NOW = datetime(2026, 9, 14, 12, 0, tzinfo=UTC)
 USER_ID = UUID("00000000-0000-4000-8000-000000000001")

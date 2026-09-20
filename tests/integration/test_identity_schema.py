@@ -29,7 +29,6 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, async_sessionma
 from app.core import health
 from app.core.config import HealthSettings
 from app.core.factory import create_app
-from app.modules.identity.authentication import InvalidCredentialsError, LoginCommand, LoginService
 from app.modules.identity.models import (
     AccountAction,
     IdentityOutbox,
@@ -38,12 +37,13 @@ from app.modules.identity.models import (
     Session,
     User,
 )
-from app.modules.identity.repository import SqlAlchemyLoginUnitOfWork
 from app.modules.identity.security import (
     Argon2PasswordProcessor,
     RandomRefreshCredentialIssuer,
     RsaAccessTokenIssuer,
 )
+from app.modules.identity.sessions.login import InvalidCredentialsError, LoginCommand, LoginService
+from app.modules.identity.sessions.repository import SqlAlchemyLoginUnitOfWork
 
 if TYPE_CHECKING:
     from tests.conftest import IntegrationDatabase

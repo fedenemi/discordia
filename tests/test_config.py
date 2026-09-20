@@ -5,6 +5,9 @@ from app.core.config import (
     AuthenticationSettings,
     DatabaseMigrationSettings,
     DatabaseSettings,
+    RabbitMqSettings,
+    RecoveryPublisherSettings,
+    RecoverySettings,
     Settings,
 )
 
@@ -23,6 +26,10 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
         '["https://web.example.test"]',
     )
     monkeypatch.setenv("HEALTH_READINESS_TIMEOUT_SECONDS", "1.5")
+    monkeypatch.setenv("RABBITMQ_HOST", "rabbitmq")
+    monkeypatch.setenv("RABBITMQ_USER", "users")
+    monkeypatch.setenv("RABBITMQ_PASSWORD", "not-a-real-secret")
+    monkeypatch.setenv("RECOVERY_PUBLISHER_ENABLED", "true")
     monkeypatch.setenv("CLOUDINARY_CLOUD_NAME", "test-cloud")
     monkeypatch.setenv("CLOUDINARY_API_KEY", "test-key")
     monkeypatch.setenv("CLOUDINARY_API_SECRET", "test-secret")
@@ -43,6 +50,9 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
         {"https://web.example.test"}
     )
     assert settings.health.readiness_timeout_seconds == 1.5
+    assert settings.rabbitmq.host == "rabbitmq"
+    assert settings.rabbitmq.user == "users"
+    assert settings.recovery_publisher.enabled is True
 
 
 def test_example_key_path_matches_the_documented_generator(
@@ -61,6 +71,98 @@ def test_example_key_path_matches_the_documented_generator(
 def test_password_verification_concurrency_is_bounded(concurrency: int) -> None:
     with pytest.raises(ValidationError):
         AuthenticationSettings(password_verify_concurrency=concurrency)
+
+
+def test_recovery_is_disabled_without_key_material() -> None:
+    recovery = RecoverySettings()
+
+    assert recovery.enabled is False
+
+
+def test_recovery_publisher_is_independently_disabled_by_default() -> None:
+    assert RecoveryPublisherSettings().enabled is False
+
+
+def test_enabled_rabbitmq_parameters_release_secret_only_at_adapter_boundary() -> None:
+    rabbitmq = RabbitMqSettings(
+        host="rabbitmq",
+        user="users",
+        password="not-a-real-secret",
+    )
+
+    assert rabbitmq.connection_parameters == {
+        "host": "rabbitmq",
+        "port": 5672,
+        "login": "users",
+        "password": "not-a-real-secret",
+        "virtualhost": "/",
+        "timeout": 2.0,
+    }
+    assert "not-a-real-secret" not in repr(rabbitmq)
+
+
+@pytest.mark.parametrize(
+    "rabbitmq",
+    [
+        RabbitMqSettings(host="", user="users", password="secret"),
+        RabbitMqSettings(host="rabbitmq", password="secret"),
+        RabbitMqSettings(host="rabbitmq", user="users"),
+        RabbitMqSettings(
+            host="rabbitmq",
+            user="users",
+            password="secret",
+            virtual_host="",
+        ),
+    ],
+)
+def test_enabled_rabbitmq_requires_complete_connection_parameters(
+    rabbitmq: RabbitMqSettings,
+) -> None:
+    with pytest.raises(ValueError):
+        _ = rabbitmq.connection_parameters
+
+
+def test_enabled_recovery_decodes_canonical_aes_256_key() -> None:
+    recovery = RecoverySettings(
+        enabled=True,
+        envelope_key_id="recovery-key-v1",
+        envelope_key="AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    )
+
+    assert recovery.envelope_material == ("recovery-key-v1", bytes(range(32)))
+
+
+@pytest.mark.parametrize(
+    ("key_id", "key"),
+    [
+        ("", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"),
+        ("unsafe key", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"),
+        ("recovery-key-v1", "short"),
+        ("recovery-key-v1", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
+    ],
+)
+def test_enabled_recovery_rejects_invalid_envelope_configuration(key_id: str, key: str) -> None:
+    recovery = RecoverySettings(enabled=True, envelope_key_id=key_id, envelope_key=key)
+
+    with pytest.raises(ValueError):
+        _ = recovery.envelope_material
+
+
+def test_invalid_recovery_key_is_absent_from_startup_error_surfaces() -> None:
+    submitted_key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    recovery = RecoverySettings(
+        enabled=True,
+        envelope_key_id="recovery-key-v1",
+        envelope_key=submitted_key,
+    )
+
+    with pytest.raises(ValueError) as caught:
+        _ = recovery.envelope_material
+
+    assert submitted_key not in str(caught.value)
+    assert submitted_key not in repr(caught.value)
+    assert submitted_key not in repr(recovery)
+    assert submitted_key not in repr(recovery.model_dump())
 
 
 @pytest.mark.parametrize(

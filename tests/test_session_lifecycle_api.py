@@ -6,12 +6,12 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.core.factory import create_app
-from app.modules.identity.router import get_session_lifecycle_service
-from app.modules.identity.sessions import (
+from app.modules.identity.sessions.lifecycle import (
     CurrentSessionIdentity,
     InvalidSessionError,
     RefreshedSession,
 )
+from app.modules.identity.sessions.router import get_session_lifecycle_service
 
 USER_ID = UUID("00000000-0000-4000-8000-000000000001")
 SESSION_ID = UUID("00000000-0000-4000-8000-000000000002")

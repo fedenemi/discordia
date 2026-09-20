@@ -5,6 +5,7 @@ implementations, assembles the application services, and owns process-wide start
 and shutdown resources.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -17,41 +18,69 @@ from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
 from app.integrations.object_storage.cloudinary_storage import CloudinaryAvatarStorage
 from app.integrations.object_storage.ports import AvatarUploadError
-from app.modules.identity.authentication import InvalidCredentialsError, LoginService
-from app.modules.identity.registration import (
+from app.integrations.rabbitmq import RabbitMqRecoveryEventPublisher
+from app.modules.identity.accounts.registration import (
     EmailAlreadyRegisteredError,
     InvalidDisplayNameError,
     InvalidRegistrationEmailError,
     RegistrationService,
-    WeakPasswordError,
 )
-from app.modules.identity.registration_repository import SqlAlchemyRegistrationRepository
-from app.modules.identity.registration_router import (
+from app.modules.identity.accounts.repository import SqlAlchemyRegistrationRepository
+from app.modules.identity.accounts.router import (
     email_already_registered_handler,
     invalid_display_name_handler,
     invalid_registration_email_handler,
     weak_password_handler,
 )
-from app.modules.identity.registration_router import router as identity_registration_router
-from app.modules.identity.repository import (
-    SqlAlchemyLoginUnitOfWork,
-    SqlAlchemySessionLifecycleRepository,
+from app.modules.identity.accounts.router import router as identity_registration_router
+from app.modules.identity.passwords import WeakPasswordError
+from app.modules.identity.recovery.publisher import RecoveryPublisherWorker
+from app.modules.identity.recovery.publisher_repository import (
+    SqlAlchemyRecoveryPublicationRepository,
 )
-from app.modules.identity.router import (
-    DisallowedRefreshCookieOriginError,
-    disallowed_refresh_cookie_origin_handler,
-    invalid_credentials_handler,
-    invalid_session_handler,
+from app.modules.identity.recovery.repository import (
+    SqlAlchemyPasswordResetUnitOfWork,
+    SqlAlchemyRecoveryUnitOfWork,
 )
-from app.modules.identity.router import internal_router as identity_internal_router
-from app.modules.identity.router import router as identity_router
+from app.modules.identity.recovery.reset import (
+    InvalidRecoveryLinkError,
+    PasswordConfirmationMismatchError,
+    PasswordResetService,
+)
+from app.modules.identity.recovery.router import (
+    RecoveryUnavailableError,
+    invalid_recovery_email_handler,
+    invalid_recovery_link_handler,
+    password_confirmation_mismatch_handler,
+    recovery_unavailable_handler,
+)
+from app.modules.identity.recovery.router import router as identity_recovery_router
+from app.modules.identity.recovery.security import (
+    AesGcmRecoveryEnvelopeSealer,
+    RandomRecoveryCredentialIssuer,
+    Sha256RecoveryTokenLookupKeyDeriver,
+)
+from app.modules.identity.recovery.service import InvalidRecoveryEmailError, RecoveryRequestService
 from app.modules.identity.security import (
     Argon2PasswordProcessor,
     RandomRefreshCredentialIssuer,
     RsaAccessTokenIssuer,
     Sha256RefreshTokenLookupKeyDeriver,
 )
-from app.modules.identity.sessions import InvalidSessionError, SessionLifecycleService
+from app.modules.identity.sessions.lifecycle import InvalidSessionError, SessionLifecycleService
+from app.modules.identity.sessions.login import InvalidCredentialsError, LoginService
+from app.modules.identity.sessions.repository import (
+    SqlAlchemyLoginUnitOfWork,
+    SqlAlchemySessionLifecycleRepository,
+)
+from app.modules.identity.sessions.router import (
+    DisallowedRefreshCookieOriginError,
+    disallowed_refresh_cookie_origin_handler,
+    invalid_credentials_handler,
+    invalid_session_handler,
+)
+from app.modules.identity.sessions.router import internal_router as identity_internal_router
+from app.modules.identity.sessions.router import router as identity_router
 from app.modules.profile.repository import ProfileRepository
 from app.modules.profile.router import (
     avatar_upload_error_handler,
@@ -86,6 +115,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Fail closed on key loading, wire shared adapters, and dispose the engine."""
         resolved_settings = settings or Settings()
         access_token_issuer = _create_access_token_issuer(resolved_settings)
+        recovery_material = (
+            resolved_settings.recovery.envelope_material
+            if resolved_settings.recovery.enabled
+            else None
+        )
+        recovery_event_publisher = (
+            RabbitMqRecoveryEventPublisher(resolved_settings.rabbitmq)
+            if resolved_settings.recovery_publisher.enabled
+            else None
+        )
         engine = create_database_engine(resolved_settings)
 
         application.state.settings = resolved_settings
@@ -120,10 +159,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             refresh_credential_issuer=refresh_credential_issuer,
             access_token_issuer=access_token_issuer,
         )
+        application.state.password_reset_service = PasswordResetService(
+            unit_of_work=SqlAlchemyPasswordResetUnitOfWork(session_factory),
+            token_lookup_key_deriver=Sha256RecoveryTokenLookupKeyDeriver(),
+            password_hasher=password_processor,
+        )
+        application.state.recovery_service = None
+        if recovery_material is not None:
+            envelope_key_id, envelope_key = recovery_material
+            application.state.recovery_service = RecoveryRequestService(
+                unit_of_work=SqlAlchemyRecoveryUnitOfWork(session_factory),
+                credential_issuer=RandomRecoveryCredentialIssuer(),
+                envelope_sealer=AesGcmRecoveryEnvelopeSealer(
+                    key_id=envelope_key_id,
+                    key=envelope_key,
+                ),
+            )
+
+        recovery_publisher_worker = None
+        recovery_publisher_task = None
+        if recovery_event_publisher is not None:
+            recovery_publisher_worker = RecoveryPublisherWorker(
+                repository=SqlAlchemyRecoveryPublicationRepository(session_factory),
+                event_publisher=recovery_event_publisher,
+                batch_size=resolved_settings.recovery_publisher.batch_size,
+                poll_interval_seconds=(resolved_settings.recovery_publisher.poll_interval_seconds),
+            )
+            recovery_publisher_task = asyncio.create_task(
+                recovery_publisher_worker.run(),
+                name="recovery-outbox-publisher",
+            )
+        application.state.recovery_publisher_worker = recovery_publisher_worker
 
         try:
             yield
         finally:
+            if recovery_publisher_worker is not None:
+                recovery_publisher_worker.stop()
+            if recovery_publisher_task is not None:
+                await recovery_publisher_task
+            if recovery_event_publisher is not None:
+                await recovery_event_publisher.close()
             await engine.dispose()
 
     application = FastAPI(
@@ -133,6 +209,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(health_router)
     application.include_router(identity_registration_router)
+    application.include_router(identity_recovery_router)
     application.include_router(identity_router)
     application.include_router(profile_router)
     application.include_router(identity_internal_router)
@@ -147,6 +224,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.add_exception_handler(WeakPasswordError, weak_password_handler)
     application.add_exception_handler(InvalidDisplayNameError, invalid_display_name_handler)
+    application.add_exception_handler(InvalidRecoveryEmailError, invalid_recovery_email_handler)
+    application.add_exception_handler(InvalidRecoveryLinkError, invalid_recovery_link_handler)
+    application.add_exception_handler(
+        PasswordConfirmationMismatchError,
+        password_confirmation_mismatch_handler,
+    )
+    application.add_exception_handler(RecoveryUnavailableError, recovery_unavailable_handler)
     application.add_exception_handler(InvalidSessionError, invalid_session_handler)
     application.add_exception_handler(
         DisallowedRefreshCookieOriginError,

@@ -9,9 +9,9 @@ adapter beside the registration use case makes that atomic boundary directly vis
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 
 from app.db.session import SessionFactory
+from app.modules.identity.accounts.registration import EmailAlreadyRegisteredError, NewRegistration
 from app.modules.identity.models import Profile, User
 from app.modules.identity.models import Session as LoginSession
-from app.modules.identity.registration import EmailAlreadyRegisteredError, NewRegistration
 
 
 class SqlAlchemyRegistrationRepository:

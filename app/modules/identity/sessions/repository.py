@@ -1,27 +1,28 @@
 """Implement identity and session database operations with SQLAlchemy.
 
 The application workflow asks for candidates and transactions through protocols
-defined in ``authentication.py``. This module supplies those operations and owns the
+defined in ``login.py``. This module supplies those operations and owns the
 actual SQLAlchemy sessions. Candidate lookup uses a short-lived session that closes
 before expensive password hashing begins; successful authentication then uses a new
 transaction to lock the user, recheck mutable security state, and insert the login
-session atomically. Session validation, refresh, and logout use the same module so
-the complete identity persistence boundary is easy to find in this small service.
+session atomically. Session validation, refresh, and logout use the same module because
+they share account-first locking and the same mutable session-state boundary.
 """
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import SessionFactory
-from app.modules.identity.authentication import AuthenticationCandidate, NewSession
-from app.modules.identity.models import IdentityOutbox, User
 from app.modules.identity.models import Session as LoginSession
-from app.modules.identity.sessions import CurrentSessionIdentity, SessionValidationClaims
+from app.modules.identity.models import User
+from app.modules.identity.sessions.lifecycle import CurrentSessionIdentity, SessionValidationClaims
+from app.modules.identity.sessions.login import AuthenticationCandidate, NewSession
+from app.modules.identity.sessions.revocation import new_session_revocation_event
 
 
 class SqlAlchemyLoginTransaction:
@@ -122,9 +123,17 @@ def _to_candidate(row) -> AuthenticationCandidate | None:
 
 
 class SqlAlchemySessionLifecycleRepository:
-    """Persist validation, refresh rotation, and logout in short database scopes."""
+    """Persist session validity, rotation, and revocation in short database scopes.
+
+    Validation joins the named session to its owning account and checks every mutable
+    condition directly. Mutations resolve the owner and lock the account before the
+    session, matching other account-security workflows and avoiding inverted lock
+    ordering. Refresh replacement and logout's revocation-plus-outbox insertion each
+    commit atomically inside the repository-owned transaction.
+    """
 
     def __init__(self, session_factory: SessionFactory) -> None:
+        """Create a fresh SQLAlchemy scope for each validation or lifecycle operation."""
         self._session_factory = session_factory
 
     async def find_current_identity(
@@ -228,15 +237,10 @@ class SqlAlchemySessionLifecycleRepository:
                 return False
 
             session.add(
-                IdentityOutbox(
-                    id=uuid4(),
+                new_session_revocation_event(
                     user_id=account_security_state.id,
-                    event_type="users.session_revoked.v1",
-                    payload={
-                        "user_id": str(account_security_state.id),
-                        "session_id": str(revoked_session_id),
-                        "revoked_at": revoked_at.isoformat(),
-                    },
+                    session_id=revoked_session_id,
+                    revoked_at=revoked_at,
                 )
             )
             return True

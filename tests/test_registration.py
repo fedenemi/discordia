@@ -2,15 +2,15 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.modules.identity.authentication import RefreshCredential
-from app.modules.identity.registration import (
+from app.modules.identity.accounts.registration import (
     EmailAlreadyRegisteredError,
     InvalidDisplayNameError,
     InvalidRegistrationEmailError,
     RegistrationCommand,
     RegistrationService,
-    WeakPasswordError,
 )
+from app.modules.identity.passwords import WeakPasswordError
+from app.modules.identity.sessions.login import RefreshCredential
 
 
 class RecordingRepository:
