@@ -1,9 +1,10 @@
 # Channel creation UI handoff
 
-DIS-122 adds Web channel creation on top of the authenticated server detail
-delivered by DIS-119. Shared code owns the screen-facing input, validation,
-duplicate-submit protection, mock behavior and Gateway transport; Web owns the
-form, feedback and refreshed presentation.
+DIS-122 and DIS-123 add Web and Mobile channel creation on top of the
+authenticated server detail delivered by DIS-119 and DIS-120. Shared code owns
+the screen-facing input, validation, duplicate-submit protection, mock behavior
+and Gateway transport; each client owns its form, feedback and refreshed
+presentation.
 
 ## Reviewed contract
 
@@ -30,6 +31,16 @@ provide the reserved Gateway identity header.
   reloads server navigation so the new channel appears in its group.
 - Category management, text messaging and voice calls are separate issues.
 
+## Mobile behavior
+
+- Channel creation starts from an available server detail.
+- The native form supports text and voice metadata, optional topic, cancel,
+  loading, validation and safe remote errors.
+- A successful request closes the form, announces the created channel and
+  reloads server navigation so the new channel appears in its group.
+- Physical Android acceptance uses a Gateway address reachable from the phone;
+  a bundle export alone is not native runtime evidence.
+
 ## Integrated verification — 2026-09-20
 
 Shared contract, mock, Gateway adapter, hook and Web UI tests cover success,
@@ -39,4 +50,7 @@ verified through the production Web composition root: login returned `201`,
 server creation returned `201`, channel creation returned `201`, reopening the
 server returned `200`, and the created text channel appeared exactly once in the
 refreshed navigation list. The same HTTP flow was also checked independently
-through the Gateway before the browser journey.
+through the Gateway before the browser journey. Mobile uses that same shared
+Gateway adapter and contract. Physical Android acceptance then confirmed that an
+authenticated user could open a server, create a channel and see the successful
+result through the integrated local stack.
