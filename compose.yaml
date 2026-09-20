@@ -39,11 +39,15 @@ x-users-environment: &users-environment
   RECOVERY_PUBLISHER_ENABLED: ${USERS_RECOVERY_PUBLISHER_ENABLED:-false}
   RECOVERY_PUBLISHER_BATCH_SIZE: ${USERS_RECOVERY_PUBLISHER_BATCH_SIZE:-10}
   RECOVERY_PUBLISHER_POLL_INTERVAL_SECONDS: ${USERS_RECOVERY_PUBLISHER_POLL_INTERVAL_SECONDS:-1}
+  SESSION_REVOCATION_PUBLISHER_ENABLED: "true"
+  SESSION_REVOCATION_PUBLISHER_BATCH_SIZE: 10
+  SESSION_REVOCATION_PUBLISHER_POLL_INTERVAL_SECONDS: 1
   RABBITMQ_HOST: rabbitmq
   RABBITMQ_PORT: 5672
   RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.example to .env}
   RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?copy .env.example to .env}
   RABBITMQ_VIRTUAL_HOST: /
+  RABBITMQ_EVENTS_EXCHANGE: ${USERS_EVENTS_EXCHANGE:-discordia.events}
   RABBITMQ_CONNECTION_TIMEOUT_SECONDS: ${RABBITMQ_CONNECTION_TIMEOUT_SECONDS:-2}
   RABBITMQ_PUBLISH_TIMEOUT_SECONDS: ${RABBITMQ_PUBLISH_TIMEOUT_SECONDS:-2}
   HEALTH_READINESS_TIMEOUT_SECONDS: ${USERS_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
@@ -79,6 +83,8 @@ x-servers-environment: &servers-environment
   DATABASE_NAME: ${SERVERS_DATABASE_NAME:?copy .env.example to .env}
   DATABASE_USER: ${SERVERS_DATABASE_USER:?copy .env.example to .env}
   DATABASE_PASSWORD: ${SERVERS_DATABASE_PASSWORD:?copy .env.example to .env}
+  INTERNAL_SERVICE_AUTH_HEADER: X-Service-Authorization
+  INTERNAL_SERVICE_CREDENTIAL: ${DISCORDIA_INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
   HEALTH_READINESS_TIMEOUT_SECONDS: ${SERVERS_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
 
 x-servers-migration-environment: &servers-migration-environment
@@ -193,6 +199,20 @@ x-communications-environment: &communications-environment
   MONGODB_SOCKET_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_SOCKET_TIMEOUT_SECONDS:-5}
   MONGODB_MAX_POOL_SIZE: ${COMMUNICATIONS_MONGODB_MAX_POOL_SIZE:-20}
   MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS:-5}
+  SERVERS_BASE_URL: ${COMMUNICATIONS_SERVERS_BASE_URL:-http://servers:8000}
+  SERVERS_CHANNEL_ACCESS_PATH: ${COMMUNICATIONS_SERVERS_CHANNEL_ACCESS_PATH:-/internal/v1/channel-access-decisions}
+  SERVERS_TIMEOUT_SECONDS: ${COMMUNICATIONS_SERVERS_TIMEOUT_SECONDS:-2}
+  SERVERS_SERVICE_AUTH_HEADER: X-Service-Authorization
+  SERVERS_SERVICE_CREDENTIAL: ${DISCORDIA_INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.example to .env}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?copy .env.example to .env}
+  RABBITMQ_VIRTUAL_HOST: /
+  RABBITMQ_CONNECTION_TIMEOUT_SECONDS: ${RABBITMQ_CONNECTION_TIMEOUT_SECONDS:-2}
+  RABBITMQ_EVENTS_EXCHANGE: ${COMMUNICATIONS_EVENTS_EXCHANGE:-discordia.events}
+  RABBITMQ_FANOUT_EXCHANGE: ${COMMUNICATIONS_FANOUT_EXCHANGE:-discordia.realtime}
+  RABBITMQ_FANOUT_PUBLISH_TIMEOUT_SECONDS: ${COMMUNICATIONS_FANOUT_PUBLISH_TIMEOUT_SECONDS:-2}
   HEALTH_READINESS_TIMEOUT_SECONDS: ${COMMUNICATIONS_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
 
 x-communications-migration-environment: &communications-migration-environment
@@ -225,6 +245,30 @@ x-communications-bootstrap-environment: &communications-bootstrap-environment
   MONGODB_REPLICA_SET_NAME: ${COMMUNICATIONS_MONGODB_REPLICA_SET:?copy .env.example to .env}
   MONGODB_REPLICA_SET_MEMBER_HOST: ${COMMUNICATIONS_MONGODB_REPLICA_SET_MEMBER_HOST:-communications-db:27017}
   MONGODB_BOOTSTRAP_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_BOOTSTRAP_TIMEOUT_SECONDS:-30}
+
+x-communications-service: &communications-service
+  image: discordia-communications:local
+  build: *communications-build
+  environment: *communications-environment
+  depends_on:
+    communications-migrations:
+      condition: service_completed_successfully
+    rabbitmq:
+      condition: service_healthy
+  healthcheck:
+    test:
+      - CMD
+      - python
+      - -c
+      - >-
+        import os, urllib.request;
+        timeout = float(os.environ.get("HEALTH_READINESS_TIMEOUT_SECONDS", "2")) + 1;
+        urllib.request.urlopen("http://127.0.0.1:8000/readyz", timeout=timeout).close()
+    interval: 10s
+    timeout: 12s
+    retries: 5
+    start_period: 5s
+  restart: unless-stopped
 
 services:
   users-db:
@@ -508,28 +552,12 @@ services:
     restart: unless-stopped
 
   communications:
-    image: discordia-communications:local
-    build: *communications-build
-    environment: *communications-environment
+    <<: *communications-service
     ports:
       - "${API_BIND_ADDRESS:-127.0.0.1}:${COMMUNICATIONS_HOST_PORT:-18003}:8000"
-    depends_on:
-      communications-migrations:
-        condition: service_completed_successfully
-    healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - >-
-          import os, urllib.request;
-          timeout = float(os.environ.get("HEALTH_READINESS_TIMEOUT_SECONDS", "2")) + 1;
-          urllib.request.urlopen("http://127.0.0.1:8000/readyz", timeout=timeout).close()
-      interval: 10s
-      timeout: 12s
-      retries: 5
-      start_period: 5s
-    restart: unless-stopped
+
+  communications-replica:
+    <<: *communications-service
 
   communications-migrations:
     image: discordia-communications:local

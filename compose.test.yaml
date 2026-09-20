@@ -8,6 +8,10 @@ x-notifications-test-build: &notifications-test-build
   context: ../discordia-notifications
   dockerfile: Dockerfile
 
+x-communications-test-build: &communications-test-build
+  context: ../discordia-communications
+  dockerfile: Dockerfile
+
 x-users-test-environment: &users-test-environment
   DATABASE_HOST: users-db-test
   DATABASE_PORT: 5432
@@ -31,11 +35,15 @@ x-users-test-environment: &users-test-environment
   RECOVERY_PUBLISHER_ENABLED: ${USERS_RECOVERY_PUBLISHER_ENABLED:-false}
   RECOVERY_PUBLISHER_BATCH_SIZE: ${USERS_RECOVERY_PUBLISHER_BATCH_SIZE:-10}
   RECOVERY_PUBLISHER_POLL_INTERVAL_SECONDS: ${USERS_RECOVERY_PUBLISHER_POLL_INTERVAL_SECONDS:-1}
+  SESSION_REVOCATION_PUBLISHER_ENABLED: "true"
+  SESSION_REVOCATION_PUBLISHER_BATCH_SIZE: 10
+  SESSION_REVOCATION_PUBLISHER_POLL_INTERVAL_SECONDS: 0.1
   RABBITMQ_HOST: rabbitmq-test
   RABBITMQ_PORT: 5672
   RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.test.example to .env.test}
   RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?copy .env.test.example to .env.test}
   RABBITMQ_VIRTUAL_HOST: /
+  RABBITMQ_EVENTS_EXCHANGE: discordia.events.test
   RABBITMQ_CONNECTION_TIMEOUT_SECONDS: ${RABBITMQ_CONNECTION_TIMEOUT_SECONDS:-2}
   RABBITMQ_PUBLISH_TIMEOUT_SECONDS: ${RABBITMQ_PUBLISH_TIMEOUT_SECONDS:-2}
   HEALTH_READINESS_TIMEOUT_SECONDS: 2
@@ -93,6 +101,77 @@ x-notifications-test-migration-environment: &notifications-test-migration-enviro
   DATABASE_POOL_CONNECTION_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_POOL_CONNECTION_TIMEOUT_MS:-2000}
   DATABASE_POOL_VALIDATION_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_POOL_VALIDATION_TIMEOUT_MS:-1000}
   DATABASE_POOL_MAX_SIZE: ${NOTIFICATIONS_DATABASE_POOL_MAX_SIZE:-10}
+
+x-communications-test-environment: &communications-test-environment
+  MONGODB_HOST: communications-db-test
+  MONGODB_PORT: 27017
+  MONGODB_NAME: ${COMMUNICATIONS_MONGODB_NAME:?copy .env.test.example to .env.test}
+  MONGODB_USER: ${COMMUNICATIONS_MONGODB_USER:?copy .env.test.example to .env.test}
+  MONGODB_PASSWORD: ${COMMUNICATIONS_MONGODB_PASSWORD:?copy .env.test.example to .env.test}
+  MONGODB_AUTH_SOURCE: ${COMMUNICATIONS_MONGODB_NAME:?copy .env.test.example to .env.test}
+  MONGODB_REPLICA_SET: ${COMMUNICATIONS_MONGODB_REPLICA_SET:?copy .env.test.example to .env.test}
+  MONGODB_DIRECT_CONNECTION: ${COMMUNICATIONS_MONGODB_DIRECT_CONNECTION:-true}
+  MONGODB_TLS: ${COMMUNICATIONS_MONGODB_TLS:-false}
+  MONGODB_SERVER_SELECTION_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_SERVER_SELECTION_TIMEOUT_SECONDS:-5}
+  MONGODB_CONNECT_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_CONNECT_TIMEOUT_SECONDS:-5}
+  MONGODB_SOCKET_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_SOCKET_TIMEOUT_SECONDS:-5}
+  MONGODB_MAX_POOL_SIZE: ${COMMUNICATIONS_MONGODB_MAX_POOL_SIZE:-20}
+  MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS:-5}
+  SERVERS_BASE_URL: http://channel-access-test:8000
+  SERVERS_CHANNEL_ACCESS_PATH: /internal/v1/channel-access-decisions
+  SERVERS_TIMEOUT_SECONDS: 2
+  SERVERS_SERVICE_AUTH_HEADER: X-Service-Authorization
+  SERVERS_SERVICE_CREDENTIAL: ${DISCORDIA_INTERNAL_SERVICE_CREDENTIAL:-test-only-internal-service-credential}
+  RABBITMQ_HOST: rabbitmq-test
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.test.example to .env.test}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?copy .env.test.example to .env.test}
+  RABBITMQ_VIRTUAL_HOST: /
+  RABBITMQ_CONNECTION_TIMEOUT_SECONDS: ${RABBITMQ_CONNECTION_TIMEOUT_SECONDS:-2}
+  RABBITMQ_EVENTS_EXCHANGE: discordia.events.test
+  RABBITMQ_FANOUT_EXCHANGE: discordia.realtime.test
+  RABBITMQ_FANOUT_PUBLISH_TIMEOUT_SECONDS: 2
+  HEALTH_READINESS_TIMEOUT_SECONDS: 2
+
+x-communications-test-migration-environment: &communications-test-migration-environment
+  MONGODB_HOST: communications-db-test
+  MONGODB_PORT: 27017
+  MONGODB_NAME: ${COMMUNICATIONS_MONGODB_NAME:?copy .env.test.example to .env.test}
+  MONGODB_AUTH_SOURCE: ${COMMUNICATIONS_MONGODB_NAME:?copy .env.test.example to .env.test}
+  MONGODB_MIGRATION_USER: ${COMMUNICATIONS_MONGODB_MIGRATION_USER:?copy .env.test.example to .env.test}
+  MONGODB_MIGRATION_PASSWORD: ${COMMUNICATIONS_MONGODB_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+  MONGODB_REPLICA_SET: ${COMMUNICATIONS_MONGODB_REPLICA_SET:?copy .env.test.example to .env.test}
+  MONGODB_DIRECT_CONNECTION: ${COMMUNICATIONS_MONGODB_DIRECT_CONNECTION:-true}
+  MONGODB_TLS: ${COMMUNICATIONS_MONGODB_TLS:-false}
+  MONGODB_SERVER_SELECTION_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_SERVER_SELECTION_TIMEOUT_SECONDS:-5}
+  MONGODB_CONNECT_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_CONNECT_TIMEOUT_SECONDS:-5}
+  MONGODB_SOCKET_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_SOCKET_TIMEOUT_SECONDS:-5}
+  MONGODB_MAX_POOL_SIZE: ${COMMUNICATIONS_MONGODB_MAX_POOL_SIZE:-20}
+  MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS:-5}
+
+x-communications-test-service: &communications-test-service
+  image: discordia-communications:test
+  build: *communications-test-build
+  environment: *communications-test-environment
+  depends_on:
+    communications-migrations-test:
+      condition: service_completed_successfully
+    rabbitmq-test:
+      condition: service_healthy
+    channel-access-test:
+      condition: service_healthy
+  healthcheck:
+    test:
+      - CMD
+      - python
+      - -c
+      - >-
+        import urllib.request;
+        urllib.request.urlopen("http://127.0.0.1:8000/readyz", timeout=3).close()
+    interval: 2s
+    timeout: 4s
+    retries: 15
+    start_period: 3s
 
 x-test-healthcheck: &test-healthcheck
   test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
@@ -188,6 +267,9 @@ services:
     build:
       context: ../discordia-gateway
       dockerfile: Dockerfile
+    environment:
+      # One worker makes two sequential handshakes exercise both round-robin targets.
+      KONG_NGINX_WORKER_PROCESSES: "1"
     ports:
       - "${TEST_API_BIND_ADDRESS:-127.0.0.1}:${GATEWAY_TEST_HOST_PORT:-18016}:8000"
     secrets:
@@ -209,6 +291,7 @@ services:
         aliases:
           - servers
           - communications
+          - communications-replica
     healthcheck:
       test:
         - CMD
@@ -221,6 +304,47 @@ services:
       timeout: 4s
       retries: 15
       start_period: 3s
+
+  channel-access-test:
+    image: discordia-users:test
+    entrypoint: ["python", "/test-support/channel-access.py"]
+    environment:
+      TEST_ALLOWED_USER_ID: 00000000-0000-4000-8000-000000000001
+      TEST_ALLOWED_SERVER_ID: 00000000-0000-4000-8000-000000000010
+      TEST_ALLOWED_CHANNEL_ID: 00000000-0000-4000-8000-000000000020
+      TEST_SERVICE_CREDENTIAL: ${DISCORDIA_INTERNAL_SERVICE_CREDENTIAL:-test-only-internal-service-credential}
+    volumes:
+      - ./scripts/support:/test-support:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=3).close()
+      interval: 2s
+      timeout: 4s
+      retries: 15
+      start_period: 3s
+
+  communications:
+    <<: *communications-test-service
+
+  communications-replica:
+    <<: *communications-test-service
+
+  messaging-probe:
+    image: discordia-communications:test
+    entrypoint: ["python", "/test-support/multi-instance-messaging.py"]
+    environment:
+      TEST_GATEWAY_WEBSOCKET_URL: ws://gateway:8000/ws
+      TEST_ACCESS_TOKEN: ${TEST_ACCESS_TOKEN:-}
+      TEST_SERVER_ID: 00000000-0000-4000-8000-000000000010
+      TEST_CHANNEL_ID: 00000000-0000-4000-8000-000000000020
+      TEST_DENIED_CHANNEL_ID: 00000000-0000-4000-8000-000000000099
+    volumes:
+      - ./scripts/support:/test-support:ro
 
   servers-db-test:
     image: postgres:17.9-bookworm
@@ -431,6 +555,15 @@ services:
     depends_on:
       communications-db-test:
         condition: service_healthy
+
+  communications-migrations-test:
+    image: discordia-communications:test
+    build: *communications-test-build
+    environment: *communications-test-migration-environment
+    command: ["python", "-m", "app.db.migrations"]
+    depends_on:
+      communications-db-bootstrap-test:
+        condition: service_completed_successfully
 
 secrets:
   users_auth_private_key:
