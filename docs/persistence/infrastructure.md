@@ -14,14 +14,18 @@ flowchart LR
     bootstrap --> migrations[Owning service migration job]
     migrations --> api[Owning service API]
     dependencies[RabbitMQ and Mailpit healthy] --> notifications[Notifications API]
+    rabbit[RabbitMQ healthy] --> communications[Two Communications APIs]
     migrations --> notifications
+    migrations --> communications
 ```
 
 Each API waits for its successful migration job. Jobs are finite and fail closed;
 a failed prerequisite blocks its owner. Rerun owning bootstrap/migration jobs when
 schema or migration images change. Imports and API startup never create schemas.
 MongoDB reachability allows bootstrap before primary election; bootstrap then waits
-for a writable primary. Only Notifications currently requires broker/SMTP readiness.
+for a writable primary. Notifications requires broker/SMTP readiness. Both
+Communications instances require RabbitMQ readiness for transient realtime fan-out;
+their durable history remains available in MongoDB during a broker outage.
 
 Each service has its own database and administrator/migration/runtime credentials.
 Default names follow `discordia_<service>_{admin,migration,app}`; tests use
@@ -56,7 +60,8 @@ credentials/ownership before reconciling scoped grants; unexpected state stops i
 and checks the expected migration version and required tables/collections within a
 deadline. It is not a complete schema or privilege audit. MongoDB also needs a writable primary. Notifications
 checks PostgreSQL, RabbitMQ and SMTP; its broker probe uses a fresh bounded AMQP
-handshake so a cached connection cannot hide an outage. Checks never repair schema.
+handshake so a cached connection cannot hide an outage. Communications checks its
+MongoDB schema/topology and current fan-out connection. Checks never repair schema.
 
 Migration-sensitive changes include schemas, indexes, validators and grants.
 Configuration-sensitive changes include identity mappings, keyfiles, topology,
