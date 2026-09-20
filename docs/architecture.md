@@ -24,8 +24,9 @@ capability packages are:
 capability repositories. `identity/security.py` contains concrete password, refresh,
 and access-token adapters reused when registration and login establish sessions. New
 business behavior belongs in a capability package rather than another prefixed file at
-the identity root. The recovery capability owns its recovery-only outbox publisher;
-publishers for other identity events, profile handlers, and cleanup workers remain pending.
+the identity root. Recovery and session capabilities own separate outbox claim policies
+while sharing one serialized RabbitMQ adapter. Profile handlers and cleanup workers
+remain pending.
 
 - `app/main.py` is the process entrypoint and exposes the application created by
   the factory.
@@ -71,6 +72,13 @@ claims against current account status, security version, expiry, and revocation.
 Refresh conditionally rotates the hash without extending the seven-day session, and
 logout commits revocation with one outbox event. Cookie mutations require an exact
 allowed browser origin.
+
+The session-revocation publisher claims only committed `users.session_revoked.v1`
+rows. Broker failure reschedules the stable event with bounded backoff; confirmation
+marks it published. Delivery is at-least-once, so Communications treats repeated
+revocations as idempotent socket eviction. This event path is asynchronous and exists
+for already-upgraded connections; Gateway's per-request Users validation remains the
+synchronous authority for new traffic.
 
 The issuance/key rationale is maintained in [ADR 0001](adr/0001-authentication-and-session-identity.md);
 validation, rotation, revocation, origin, and concurrency decisions are maintained in
