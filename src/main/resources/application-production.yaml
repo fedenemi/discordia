@@ -1,0 +1,9 @@
+server:
+  address: ${SERVER_ADDRESS:0.0.0.0}
+
+discordia:
+  channel-read:
+    servers-base-url: ${SERVERS_BASE_URL}
+    communications-base-url: ${COMMUNICATIONS_BASE_URL}
+  recovery-email:
+    recovery-link-base-url: ${RECOVERY_EMAIL_LINK_BASE_URL}

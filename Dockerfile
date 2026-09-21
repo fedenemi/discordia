@@ -23,9 +23,15 @@ RUN apk add --no-cache curl \
     && adduser -S spring -G spring
 
 COPY --from=builder --chown=spring:spring /workspace/application.jar /app/application.jar
+COPY --chown=spring:spring scripts/render-migrate.sh /app/scripts/render-migrate.sh
+COPY --chown=spring:spring scripts/entrypoint.sh /app/entrypoint.sh
+
+RUN chmod 0755 /app/scripts/render-migrate.sh /app/entrypoint.sh
 
 USER spring:spring
 
+ENV PORT=8080
+
 EXPOSE 8080
 
-ENTRYPOINT ["java", "-jar", "/app/application.jar"]
+ENTRYPOINT ["/app/entrypoint.sh"]
