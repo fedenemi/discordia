@@ -63,7 +63,7 @@ scoped bootstrap job, and migration job before its API; Notifications also waits
 for RabbitMQ and Mailpit:
 
 ```bash
-docker compose up -d --build users servers communications notifications
+docker compose up -d --build users servers communications communications-replica notifications
 docker compose ps
 ```
 
@@ -137,6 +137,20 @@ bash scripts/assert-gateway-session-contract.sh .env.test.example compose.test.y
 
 That assertion creates its own keypair and temporary Compose project, verifies login
 through immediate logout/revocation, and removes the isolated stack.
+
+Verify authenticated persisted delivery through Kong and two Communications
+processes:
+
+```bash
+bash scripts/assert-multi-instance-channel-messaging.sh .env.test.example compose.test.yaml
+```
+
+The assertion uses temporary Users/MongoDB keys and storage, proves both processes
+own a RabbitMQ channel binding, checks durable writes and delivery to both clients,
+then covers authorization denial, genuinely missed-message recovery, new-handshake
+rejection, established-socket eviction, and broker readiness failure. See the
+[channel messaging walkthrough](docs/channel-messaging-walkthrough.md)
+and [multi-instance decision](docs/adr/0005-local-multi-instance-channel-messaging.md).
 
 Verify the complete protected recovery path with ephemeral credentials and ports:
 

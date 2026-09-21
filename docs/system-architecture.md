@@ -26,7 +26,7 @@ flowchart TB
   subgraph services["Business services · persistence and health implemented"]
     users["Users<br/>Sessions and password recovery implemented;<br/>other identity flows pending"]
     servers["Servers<br/>Communities and access"]
-    communications["Communications<br/>Messages and signaling"]
+    communications["Communications · 2 local instances<br/>Messages and signaling"]
     notifications["Notifications<br/>Channel activity, membership projections, per-channel and global trusted-header read progress,<br/>and recovery email delivery implemented;<br/>provider switch disabled until prerequisites"]
     usersDb[("Users PostgreSQL<br/>6 tables")]
     serversDb[("Servers PostgreSQL<br/>12 tables")]
@@ -50,6 +50,7 @@ flowchart TB
   communications -. "Message activity / purge acknowledgement" .-> broker
   notifications -. "Purge acknowledgement" .-> broker
   broker -->|Message-created channel activity| notifications
+  communications <-->|Transient per-channel realtime fan-out| broker
   broker -->|Membership access projection| notifications
   broker -->|Password-recovery email work| notifications
   broker -. "Deletion event consumption pending" .-> notifications
@@ -60,7 +61,6 @@ flowchart TB
     smtp["Email delivery<br/>Mailpit provisioned locally; production provider TBD"]
     objects["Object storage<br/>Avatar / icon provider TBD"]
     observability["Datadog<br/>Instrumentation pending"]
-    fanout["Multi-instance realtime fan-out<br/>Protocol / adapter TBD"]
     voice["WebRTC audio between client peers<br/>Up to 7 participants; no backend media"]
     traversal["STUN / TURN if required<br/>Provider TBD"]
   end
@@ -72,7 +72,6 @@ flowchart TB
   servers -. "Icon integration" .-> objects
   services -. "Logs / metrics / traces" .-> observability
   gateway -. "Operational telemetry" .-> observability
-  communications -. "Realtime distribution" .-> fanout
   web -. "Peer media" .-> voice
   mobile -. "Peer media" .-> voice
   voice -. "Connectivity support" .-> traversal
@@ -82,13 +81,18 @@ flowchart TB
   classDef planned fill:#fff4d6,stroke:#b7791f,color:#553c13;
   class gateway,users,servers,communications,notifications,broker foundation;
   class usersDb,serversDb,communicationsDb,notificationsDb database;
-  class web,mobile,backoffice,smtp,objects,observability,fanout,voice,traversal planned;
+  class web,mobile,backoffice,smtp,objects,observability,voice,traversal planned;
 ```
 
 Solid edges show implemented routing/database wiring; dotted edges show planned
 business integrations. A provisioned dependency does not mean its business flow
 exists. Database counts exclude migration history. Peer media is a client activity,
 not a server; object-storage links indicate ownership, not a selected upload protocol.
+
+Kong round-robins new Communications HTTP requests and WebSocket handshakes across
+two local targets. An established WebSocket stays on its selected process. RabbitMQ
+copies already-persisted live channel events to processes with active recipients;
+its transient queues are not message history, and reconnect recovery reads MongoDB.
 
 Gateway verifies immutable access-token facts with the Users public key, then
 calls the Users current-session validation endpoint without caching before each
@@ -163,8 +167,9 @@ Backoffice business indicators come from Discordia services through the gateway.
 An approved operational Datadog dashboard may be linked or embedded as an
 external read-only surface; Datadog credentials never belong in a client build.
 
-Production deployment, object storage, realtime pub/sub, and any required STUN/TURN
-provider remain explicit deferred decisions. The Users
+Production deployment and broker topology/credentials, object storage, and any
+required STUN/TURN provider remain explicit deferred decisions. Local RabbitMQ
+realtime fan-out is implemented. The Users
 [authentication](../../discordia-users/docs/adr/0001-authentication-and-session-identity.md)
 and [session-lifecycle](../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md)
 contracts are implemented on the owning service; Gateway enforces them at the edge.
