@@ -1,6 +1,6 @@
 """Load typed application, MongoDB, migration, and health configuration."""
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import AliasChoices, BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -122,8 +122,37 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    environment: str = Field(
+        default="development",
+        min_length=1,
+        validation_alias=AliasChoices("DISCORDIA_ENVIRONMENT", "ENVIRONMENT"),
+    )
     mongodb: MongoSettings
     health: HealthSettings = Field(default_factory=HealthSettings)
     rabbitmq: RabbitMQSettings | None = None
     outbox: OutboxSettings = Field(default_factory=OutboxSettings)
     servers: ServersSettings = Field(default_factory=ServersSettings)
+
+    @model_validator(mode="after")
+    def validate_production_dependencies(self) -> "Settings":
+        """Reject local dependency fallbacks in a production process."""
+        if self.environment.casefold() not in {"production", "render"}:
+            return self
+
+        missing: list[str] = []
+        if self.mongodb.replica_set is None:
+            missing.append("MONGODB_REPLICA_SET")
+        if self.mongodb.direct_connection:
+            missing.append("MONGODB_DIRECT_CONNECTION=false")
+        if self.rabbitmq is None:
+            missing.append("RABBITMQ_HOST/RABBITMQ_USER/RABBITMQ_PASSWORD")
+        if not self.servers.base_url:
+            missing.append("SERVERS_BASE_URL")
+        if not self.servers.service_credential:
+            missing.append("SERVERS_SERVICE_CREDENTIAL")
+
+        if missing:
+            raise ValueError(
+                "Production Communications configuration is incomplete: " + ", ".join(missing)
+            )
+        return self

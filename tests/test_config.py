@@ -163,6 +163,48 @@ def test_settings_reads_rabbitmq_and_outbox_environment(monkeypatch: pytest.Monk
     assert settings.outbox.max_attempts == 3
 
 
+def test_production_settings_reject_local_dependency_fallbacks() -> None:
+    with pytest.raises(ValidationError, match="Production Communications configuration"):
+        Settings(
+            _env_file=None,
+            environment="production",
+            mongodb=MongoSettings(
+                host="mongo",
+                port=27017,
+                name="discordia_communications",
+                user="runtime",
+                password="runtime-password",
+            ),
+        )
+
+
+def test_production_settings_require_external_dependencies() -> None:
+    settings = Settings(
+        _env_file=None,
+        environment="production",
+        mongodb=MongoSettings(
+            host="mongo",
+            port=27017,
+            name="discordia_communications",
+            user="runtime",
+            password="runtime-password",
+            replica_set="communications-rs",
+            direct_connection=False,
+        ),
+        rabbitmq=RabbitMQSettings(
+            host="rabbitmq",
+            user="communications",
+            password="rabbit-password",
+        ),
+        servers=ServersSettings(
+            base_url="https://servers.internal",
+            service_credential="service-token",
+        ),
+    )
+
+    assert settings.environment == "production"
+
+
 def test_outbox_settings_defaults() -> None:
     settings = OutboxSettings()
     assert settings.poll_interval_seconds == 1.0

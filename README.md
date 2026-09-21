@@ -29,6 +29,14 @@ internal database address. Set `MONGODB_REPLICA_SET` to the expected set name.
 If omitted, the driver may discover a replica set, but standalone MongoDB will
 never pass readiness. Local Compose supplies the explicit name and direct connection settings.
 
+Render must set `DISCORDIA_ENVIRONMENT=production`. In that mode startup rejects
+the local dependency fallbacks: MongoDB must provide a replica-set name with
+direct connections disabled, RabbitMQ must be configured for the outbox and
+revocation consumer, and Servers must be reached through `SERVERS_BASE_URL` with
+a service credential. Communications still uses its in-process WebSocket
+fan-out adapter; run one instance until the distributed fan-out work in DIS-134
+is complete.
+
 ## Data migrations
 
 Apply versioned MongoDB migrations before starting the service:
