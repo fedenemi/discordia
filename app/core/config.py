@@ -1,6 +1,6 @@
 """Load typed application, MongoDB, migration, and health configuration."""
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import AliasChoices, BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -32,6 +32,18 @@ class HealthSettings(BaseModel):
     """Configure bounded checks of external readiness dependencies."""
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+
+
+class GatewayIngressSettings(BaseSettings):
+    """Protect public Render backends from requests that bypass Kong."""
+
+    model_config = SettingsConfigDict(env_prefix="GATEWAY_", extra="ignore")
+
+    header_name: str = Field(
+        default="X-Discordia-Gateway-Authorization",
+        pattern=r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$",
+    )
+    service_credential: SecretStr = SecretStr("")
 
 
 class MongoMigrationSettings(BaseSettings):
@@ -136,8 +148,40 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    environment: str = Field(
+        default="development",
+        min_length=1,
+        validation_alias=AliasChoices("DISCORDIA_ENVIRONMENT", "ENVIRONMENT"),
+    )
     mongodb: MongoSettings
+    gateway: GatewayIngressSettings = Field(default_factory=GatewayIngressSettings)
     health: HealthSettings = Field(default_factory=HealthSettings)
     rabbitmq: RabbitMQSettings | None = None
     outbox: OutboxSettings = Field(default_factory=OutboxSettings)
     servers: ServersSettings = Field(default_factory=ServersSettings)
+
+    @model_validator(mode="after")
+    def validate_production_dependencies(self) -> "Settings":
+        """Reject local dependency fallbacks in a production process."""
+        if self.environment.casefold() not in {"production", "render"}:
+            return self
+
+        missing: list[str] = []
+        if self.mongodb.replica_set is None:
+            missing.append("MONGODB_REPLICA_SET")
+        if self.mongodb.direct_connection:
+            missing.append("MONGODB_DIRECT_CONNECTION=false")
+        if self.rabbitmq is None:
+            missing.append("RABBITMQ_HOST/RABBITMQ_USER/RABBITMQ_PASSWORD")
+        if not self.servers.base_url:
+            missing.append("SERVERS_BASE_URL")
+        if not self.servers.service_credential:
+            missing.append("SERVERS_SERVICE_CREDENTIAL")
+        if not self.gateway.service_credential.get_secret_value():
+            missing.append("GATEWAY_SERVICE_CREDENTIAL")
+
+        if missing:
+            raise ValueError(
+                "Production Communications configuration is incomplete: " + ", ".join(missing)
+            )
+        return self
