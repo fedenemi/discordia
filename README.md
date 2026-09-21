@@ -26,6 +26,7 @@ load `.env` files automatically. Start from [.env.example](.env.example).
 | `DATABASE_POOL_MAX_SIZE` | `10` | Hikari maximum pool size |
 | `RABBITMQ_CONNECTION_TIMEOUT_SECONDS` | `2` | RabbitMQ TCP connection bound |
 | `RABBITMQ_HANDSHAKE_TIMEOUT_SECONDS` | `2` | Fresh readiness handshake bound |
+| `SPRING_RABBITMQ_SSL_ENABLED` | `false` | Enables broker TLS for runtime listeners and the readiness probe |
 | `SMTP_CONNECTION_TIMEOUT_MS` | `2000` | SMTP connection bound |
 | `SMTP_READ_TIMEOUT_MS` | `2000` | SMTP greeting/response bound |
 | `SMTP_WRITE_TIMEOUT_MS` | `2000` | SMTP command bound |
