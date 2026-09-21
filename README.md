@@ -10,7 +10,7 @@ password-recovery email delivery with durable bounded retries.
 - Java 25
 - PostgreSQL 18
 - RabbitMQ 4
-- An SMTP server for readiness checks
+- An SMTP server when recovery-email delivery is enabled
 
 ## Configuration
 
@@ -265,7 +265,8 @@ DIS-150 and DIS-99.
 only when the process is live, Flyway version 1 succeeded, all six V1 tables are
 present, PostgreSQL responds, a fresh bounded RabbitMQ handshake succeeds, the
 channel-activity and membership listeners have active consumers, an enabled recovery
-listener is consuming, and the SMTP greeting/quit exchange succeeds. Dependency,
+listener is consuming, and—when recovery email is enabled—the SMTP greeting/quit
+exchange succeeds. Dependency,
 schema, listener, and deadline failures return `503 {"status":"unavailable"}`.
 Probe resources close on every outcome.
 

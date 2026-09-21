@@ -13,12 +13,25 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.discordia.notifications.config.RecoveryEmailProperties
 import org.discordia.notifications.config.SmtpProbeProperties
 import org.junit.jupiter.api.Test
 import org.springframework.boot.health.contributor.Status
 import org.springframework.boot.mail.autoconfigure.MailProperties
 
 class SmtpHealthIndicatorTests {
+
+    @Test
+    fun reportsUpWithoutConnectingWhenRecoveryEmailIsDisabled() {
+        val unavailablePort = ServerSocket(0).use { it.localPort }
+        val indicator = indicator(unavailablePort, recoveryEmailEnabled = false)
+
+        try {
+            assertEquals(Status.UP, indicator.health().status)
+        } finally {
+            indicator.shutdownProbeExecutor()
+        }
+    }
 
     @Test
     fun reportsUpForACompleteSmtpProbe() {
@@ -148,13 +161,18 @@ class SmtpHealthIndicatorTests {
                 readTimeout = Duration.ofMillis(500),
                 writeTimeout = Duration.ofMillis(500),
             ),
+        recoveryEmailEnabled: Boolean = true,
     ): SmtpHealthIndicator {
         val mailProperties =
             MailProperties().also {
                 it.host = "127.0.0.1"
                 it.port = port
             }
-        return SmtpHealthIndicator(mailProperties, properties)
+        return SmtpHealthIndicator(
+            mailProperties,
+            properties,
+            RecoveryEmailProperties(enabled = recoveryEmailEnabled),
+        )
     }
 
     private class SmtpServer(
