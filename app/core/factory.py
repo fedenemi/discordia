@@ -9,8 +9,9 @@ from pymongo import ReadPreference
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
-from app.core.config import Settings
+from app.core.config import GatewayIngressSettings, Settings
 from app.core.errors import channel_stream_fenced_handler, message_validation_handler
+from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.db.client import create_mongo_client
 from app.integrations.channel_access import (
@@ -122,6 +123,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="Discordia Communications",
         version="0.1.0",
         lifespan=lifespan,
+    )
+    application.add_middleware(
+        GatewayServiceAuthMiddleware,
+        settings=settings.gateway if settings is not None else GatewayIngressSettings(),
+        protected_prefixes=("/api/v1/", "/ws"),
     )
     application.add_exception_handler(ChannelStreamFencedError, channel_stream_fenced_handler)
     application.add_exception_handler(MessageValidationError, message_validation_handler)

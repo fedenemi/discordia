@@ -200,6 +200,7 @@ def test_production_settings_require_external_dependencies() -> None:
             base_url="https://servers.internal",
             service_credential="service-token",
         ),
+        gateway={"service_credential": "gateway-token"},
     )
 
     assert settings.environment == "production"

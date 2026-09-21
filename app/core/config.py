@@ -34,6 +34,18 @@ class HealthSettings(BaseModel):
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
 
 
+class GatewayIngressSettings(BaseSettings):
+    """Protect public Render backends from requests that bypass Kong."""
+
+    model_config = SettingsConfigDict(env_prefix="GATEWAY_", extra="ignore")
+
+    header_name: str = Field(
+        default="X-Discordia-Gateway-Authorization",
+        pattern=r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$",
+    )
+    service_credential: SecretStr = SecretStr("")
+
+
 class MongoMigrationSettings(BaseSettings):
     """Load topology plus the elevated identity used only by migrations."""
 
@@ -128,6 +140,7 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("DISCORDIA_ENVIRONMENT", "ENVIRONMENT"),
     )
     mongodb: MongoSettings
+    gateway: GatewayIngressSettings = Field(default_factory=GatewayIngressSettings)
     health: HealthSettings = Field(default_factory=HealthSettings)
     rabbitmq: RabbitMQSettings | None = None
     outbox: OutboxSettings = Field(default_factory=OutboxSettings)
@@ -150,6 +163,8 @@ class Settings(BaseSettings):
             missing.append("SERVERS_BASE_URL")
         if not self.servers.service_credential:
             missing.append("SERVERS_SERVICE_CREDENTIAL")
+        if not self.gateway.service_credential.get_secret_value():
+            missing.append("GATEWAY_SERVICE_CREDENTIAL")
 
         if missing:
             raise ValueError(
