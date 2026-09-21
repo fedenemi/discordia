@@ -4,7 +4,14 @@ set -euo pipefail
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 gateway_image=${1:-discordia-gateway:local}
 temporary_directory="$(mktemp -d /tmp/discordia-gateway-unit.XXXXXX)"
-trap 'rm -rf -- "$temporary_directory"' EXIT
+render_container=""
+cleanup() {
+  if [[ -n "$render_container" ]]; then
+    docker rm --force "$render_container" >/dev/null 2>&1 || true
+  fi
+  rm -rf -- "$temporary_directory"
+}
+trap cleanup EXIT
 
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
   -out "$temporary_directory/private.pem" >/dev/null 2>&1
@@ -25,6 +32,37 @@ if [[ ! -S /var/run/docker.sock ]] && command -v wslpath >/dev/null 2>&1; then
   tests_mount=$(wslpath -w "$tests_mount")
   keys_mount=$(wslpath -w "$keys_mount")
 fi
+
+render_container=$(docker run --detach \
+  --env DISCORDIA_ENVIRONMENT=production \
+  --env DISCORDIA_USERS_BASE_URL=https://users.example.test \
+  --env DISCORDIA_SERVERS_BASE_URL=https://servers.example.test \
+  --env DISCORDIA_COMMUNICATIONS_BASE_URL=https://communications.example.test \
+  --env DISCORDIA_NOTIFICATIONS_BASE_URL=https://notifications.example.test \
+  --env DISCORDIA_AUTH_PUBLIC_KEY_PATH=/run/secrets/users_auth_public_key \
+  --env DISCORDIA_AUTH_KEY_ID=render-test-key \
+  --env DISCORDIA_CORS_ORIGINS=https://app.example.test \
+  --env DISCORDIA_BACKEND_SERVICE_CREDENTIAL=render-test-credential \
+  --volume "$keys_mount/public.pem:/run/secrets/users_auth_public_key:ro" \
+  "$gateway_image")
+
+for _ in {1..30}; do
+  if docker exec "$render_container" test -s /tmp/discordia-kong.yaml; then
+    break
+  fi
+  sleep 1
+done
+
+docker exec "$render_container" \
+  grep -F 'url: https://communications.example.test' /tmp/discordia-kong.yaml >/dev/null
+if docker exec "$render_container" \
+  grep -E 'communications(-replica)?:8000|http://communications-upstream' \
+  /tmp/discordia-kong.yaml >/dev/null; then
+  echo "Render configuration retained a Compose-only Communications upstream" >&2
+  exit 1
+fi
+docker rm --force "$render_container" >/dev/null
+render_container=""
 
 docker run --rm \
   --volume "$tests_mount:/workspace/tests:ro" \

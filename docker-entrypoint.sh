@@ -40,6 +40,12 @@ notifications_base_url=$(normalize_url "${DISCORDIA_NOTIFICATIONS_BASE_URL:-http
 public_key_path=${DISCORDIA_AUTH_PUBLIC_KEY_PATH:-/run/secrets/users_auth_public_key}
 auth_key_id=${DISCORDIA_AUTH_KEY_ID:-discordia-local-1}
 cors_origins=${DISCORDIA_CORS_ORIGINS:-http://localhost:8081,http://127.0.0.1:8081,http://localhost:5173,http://127.0.0.1:5173,http://localhost:18007,http://127.0.0.1:18007,http://localhost:18008,http://127.0.0.1:18008}
+communications_service_url=http://communications-upstream
+strip_communications_upstream=false
+if [ "$communications_base_url" != "http://communications:8000" ]; then
+    communications_service_url=$communications_base_url
+    strip_communications_upstream=true
+fi
 
 cors_file=$(mktemp /tmp/discordia-cors.XXXXXX)
 trap 'rm -f "$cors_file" "$config_rendered" "${config_rendered}.tmp"' EXIT
@@ -60,10 +66,24 @@ sed \
     -e "s|http://users:8000|$users_base_url|g" \
     -e "s|http://servers:8000|$servers_base_url|g" \
     -e "s|http://communications:8000|$communications_base_url|g" \
+    -e "s|http://communications-upstream|$communications_service_url|g" \
     -e "s|http://notifications:8080|$notifications_base_url|g" \
     -e "s|/run/secrets/users_auth_public_key|$public_key_path|g" \
     -e "s|discordia-local-1|$auth_key_id|g" \
     "$config_source" > "$config_rendered"
+
+if [ "$strip_communications_upstream" = true ]; then
+    awk '
+/^upstreams:$/ { in_communications_upstreams=1; next }
+in_communications_upstreams && /^services:$/ {
+    in_communications_upstreams=0
+    print
+    next
+}
+!in_communications_upstreams { print }
+' "$config_rendered" > "${config_rendered}.tmp"
+    mv "${config_rendered}.tmp" "$config_rendered"
+fi
 
 awk -v cors_file="$cors_file" '
 /        # DISCORDIA_CORS_ORIGINS_START/ {
