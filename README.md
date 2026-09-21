@@ -35,6 +35,8 @@ direct connections disabled, RabbitMQ must be configured for the outbox and
 revocation consumer, and Servers must be reached through `SERVERS_BASE_URL` with
 a service credential. `GATEWAY_SERVICE_CREDENTIAL` is also required so the
 public Render origin rejects API and WebSocket traffic that bypasses Kong.
+Set `RABBITMQ_TLS=true` when the broker requires AMQPS, such as CloudAMQP's TLS
+port; certificate verification uses the platform trust store.
 Health probes remain public. Distributed fan-out is provided by the RabbitMQ
 transport introduced in DIS-134.
 
