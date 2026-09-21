@@ -64,6 +64,7 @@ class RabbitMQEventPublisher:
                 login=self._settings.user,
                 password=self._settings.password.get_secret_value(),
                 virtualhost=self._settings.virtual_host,
+                ssl=self._settings.tls,
                 timeout=self._settings.connection_timeout_seconds,
             )
             self._channel = await self._connection.channel()
@@ -182,6 +183,7 @@ class RabbitMQRevocationConsumer:
                 login=self._settings.user,
                 password=self._settings.password.get_secret_value(),
                 virtualhost=self._settings.virtual_host,
+                ssl=self._settings.tls,
                 timeout=self._settings.connection_timeout_seconds,
                 client_properties={
                     "connection_name": (

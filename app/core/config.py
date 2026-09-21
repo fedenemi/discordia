@@ -107,6 +107,7 @@ class RabbitMQSettings(BaseModel):
     user: str = Field(min_length=1)
     password: SecretStr
     virtual_host: str = Field(default="/")
+    tls: bool = False
     connection_timeout_seconds: float = Field(default=2.0, gt=0, le=60)
     events_exchange: str = Field(default="discordia.events", min_length=1)
     revocation_queue_name: str = Field(

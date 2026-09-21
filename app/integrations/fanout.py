@@ -66,6 +66,7 @@ class RabbitMQFanoutAdapter:
             login=self._settings.user,
             password=self._settings.password.get_secret_value(),
             virtualhost=self._settings.virtual_host,
+            ssl=self._settings.tls,
             timeout=self._settings.connection_timeout_seconds,
         )
         self._publish_channel = await self._connection.channel(publisher_confirms=True)

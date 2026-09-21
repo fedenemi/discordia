@@ -258,6 +258,7 @@ async def test_rabbitmq_event_publisher_lifecycle(monkeypatch: pytest.MonkeyPatc
         host="rabbitmq.local",
         user="test_user",
         password="test_password",
+        tls=True,
     )
     mock_exchange = AsyncMock()
     mock_channel = AsyncMock()
@@ -268,16 +269,15 @@ async def test_rabbitmq_event_publisher_lifecycle(monkeypatch: pytest.MonkeyPatc
     mock_connection.channel = AsyncMock(return_value=mock_channel)
     mock_connection.is_closed = False
 
-    monkeypatch.setattr(
-        "aio_pika.connect_robust",
-        AsyncMock(return_value=mock_connection),
-    )
+    connect = AsyncMock(return_value=mock_connection)
+    monkeypatch.setattr("aio_pika.connect_robust", connect)
 
     publisher = RabbitMQEventPublisher(settings)
     await publisher.publish("discordia.events", "test.key", b"test_payload")
 
     mock_channel.declare_exchange.assert_awaited_once()
     mock_exchange.publish.assert_awaited_once()
+    assert connect.await_args.kwargs["ssl"] is True
 
     await publisher.close()
     mock_channel.close.assert_awaited_once()

@@ -119,7 +119,9 @@ async def test_memory_revocation_consumer_dispatch() -> None:
 
 
 @pytest.mark.asyncio
-async def test_rabbitmq_revocation_consumer_declares_durable_instance_queue() -> None:
+async def test_rabbitmq_revocation_consumer_declares_durable_instance_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Retain revocations while one configured Communications instance is offline."""
     from unittest.mock import AsyncMock, MagicMock
 
@@ -131,6 +133,7 @@ async def test_rabbitmq_revocation_consumer_declares_durable_instance_queue() ->
         user="test",
         password="pwd",  # type: ignore[arg-type]
         revocation_queue_name="discordia.communications.revocations.blue",
+        tls=True,
     )
     connection = MagicMock()
     connection.is_closed = False
@@ -141,8 +144,12 @@ async def test_rabbitmq_revocation_consumer_declares_durable_instance_queue() ->
     channel.declare_exchange.return_value = exchange
     channel.declare_queue.return_value = queue
 
-    consumer = RabbitMQRevocationConsumer(settings, AsyncMock(), connection=connection)
+    connect = AsyncMock(return_value=connection)
+    monkeypatch.setattr("aio_pika.connect_robust", connect)
+    consumer = RabbitMQRevocationConsumer(settings, AsyncMock())
     await consumer.start()
+
+    assert connect.await_args.kwargs["ssl"] is True
 
     channel.declare_queue.assert_awaited_once_with(
         name="discordia.communications.revocations.blue",

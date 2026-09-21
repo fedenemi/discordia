@@ -17,6 +17,7 @@ def rabbitmq_settings() -> RabbitMQSettings:
         host="rabbitmq.test",
         user="fanout-test",
         password="fanout-test-password",
+        tls=True,
     )
 
 
@@ -33,7 +34,8 @@ async def test_publish_uses_transient_message_and_channel_routing_key(
     connection = AsyncMock()
     connection.is_closed = False
     connection.channel.return_value = channel
-    monkeypatch.setattr("aio_pika.connect_robust", AsyncMock(return_value=connection))
+    connect = AsyncMock(return_value=connection)
+    monkeypatch.setattr("aio_pika.connect_robust", connect)
 
     adapter = RabbitMQFanoutAdapter(rabbitmq_settings)
     channel_id = uuid4()
@@ -44,6 +46,7 @@ async def test_publish_uses_transient_message_and_channel_routing_key(
     assert published_message.delivery_mode.value == 1
     assert exchange.publish.await_args.kwargs["routing_key"] == f"channel.{channel_id}"
     assert exchange.publish.await_args.kwargs["timeout"] == 2.0
+    assert connect.await_args.kwargs["ssl"] is True
 
     await adapter.close()
     channel.close.assert_awaited_once()
