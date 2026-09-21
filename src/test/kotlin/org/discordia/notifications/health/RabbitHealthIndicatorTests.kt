@@ -11,10 +11,12 @@ import java.util.ArrayDeque
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.discordia.notifications.config.RabbitProbeProperties
 import org.junit.jupiter.api.Test
+import org.mockito.ArgumentMatchers.any
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
@@ -106,6 +108,23 @@ class RabbitHealthIndicatorTests {
 
         assertEquals(Status.DOWN, indicator.health().status)
         assertEquals(Status.UP, indicator.health().status)
+        verify(connection).close()
+    }
+
+    @Test
+    fun appliesRuntimeTlsAndHostnameVerificationToTheProbe() {
+        val factory = mock(ConnectionFactory::class.java)
+        val connection = mock(Connection::class.java)
+        given(factory.newConnection()).willReturn(connection)
+        given(connection.isOpen).willReturn(true)
+        val rabbitProperties =
+            RabbitProperties().also { properties -> properties.ssl.enabled = true }
+        val indicator = RabbitHealthIndicator(rabbitProperties, probeProperties()) { factory }
+
+        assertEquals(Status.UP, indicator.health().status)
+
+        verify(factory).useSslProtocol(any(SSLContext::class.java))
+        verify(factory).enableHostnameVerification()
         verify(connection).close()
     }
 
