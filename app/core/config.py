@@ -3,7 +3,15 @@
 import re
 from typing import Annotated
 
-from pydantic import BaseModel, Field, SecretStr, StringConstraints, field_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    Field,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -80,6 +88,18 @@ class InternalServiceSettings(BaseModel):
         return value
 
 
+class GatewayIngressSettings(BaseSettings):
+    """Protect public Render backends from requests that bypass Kong."""
+
+    model_config = SettingsConfigDict(env_prefix="GATEWAY_", extra="ignore")
+
+    header_name: str = Field(
+        default="X-Discordia-Gateway-Authorization",
+        pattern=r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$",
+    )
+    service_credential: SecretStr = SecretStr("")
+
+
 class DatabaseMigrationSettings(BaseSettings):
     """Load only the address and elevated identity required by Alembic."""
 
@@ -131,6 +151,22 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    environment: str = Field(
+        default="development",
+        min_length=1,
+        validation_alias=AliasChoices("DISCORDIA_ENVIRONMENT", "ENVIRONMENT"),
+    )
     database: DatabaseSettings
+    gateway: GatewayIngressSettings = Field(default_factory=GatewayIngressSettings)
     health: HealthSettings = Field(default_factory=HealthSettings)
     internal: InternalServiceSettings | None = None
+
+    @model_validator(mode="after")
+    def require_production_gateway_credential(self) -> "Settings":
+        """Fail closed when a public production backend cannot authenticate Kong."""
+        if (
+            self.environment.casefold() in {"production", "render"}
+            and not self.gateway.service_credential.get_secret_value()
+        ):
+            raise ValueError("Production Servers requires GATEWAY_SERVICE_CREDENTIAL")
+        return self
