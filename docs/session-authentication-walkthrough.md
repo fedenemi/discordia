@@ -27,6 +27,10 @@ timestamps but not email, profile data, account status, roles, or permissions.
 5. A browser receives the refresh token only as an HttpOnly SameSite=Lax cookie;
    a native client receives it in the body for platform secure storage.
 
+Account registration at `POST /api/v1/users` is public for the same bootstrap
+reason as login: a new account cannot already hold an access token. Users owns
+all registration validation and creates the initial session atomically.
+
 The access token is short-lived to limit theft. The refresh token exists so a
 client can renew access without resending the password.
 
@@ -103,7 +107,7 @@ everyone out and prevents authentication from swallowing domain authorization.
 
 - Browser-compatible WebSocket credential transport and connected-socket
   revocation.
-- Registration/recovery public routes and recovery-specific rate limits.
+- Recovery public routes and recovery-specific rate limits.
 - Shared rate-limit storage before horizontal Gateway scaling.
 - Production secret distribution and deployment topology.
 - MFA, device/session management, federation, and logout-all-devices.
