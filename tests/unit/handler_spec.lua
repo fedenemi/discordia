@@ -10,6 +10,15 @@ local authorization
 local cleared
 local injected
 local exited
+local backend_credential = "gateway-test-credential"
+
+local original_getenv = os.getenv
+os.getenv = function(name)
+  if name == "DISCORDIA_BACKEND_SERVICE_CREDENTIAL" then
+    return backend_credential
+  end
+  return original_getenv(name)
+end
 
 package.loaded["kong.plugins.discordia-session-auth.jwt"] = {
   verify = function(token)
@@ -50,10 +59,10 @@ rawset(_G, "kong", {
 
 local handler = require "kong.plugins.discordia-session-auth.handler"
 local conf = {
+  service_auth_header = "X-Discordia-Gateway-Authorization",
   public_routes = {
     { method = "POST", path = "/api/v1/users" },
     { method = "POST", path = "/api/v1/users/sessions" },
-    { method = "POST", path = "/api/v1/users" },
   },
 }
 
@@ -86,6 +95,8 @@ reset("POST", "/api/v1/users/sessions")
 handler:access(conf)
 assert_identity_was_cleared()
 assert(cleared.Authorization)
+assert(cleared[conf.service_auth_header])
+assert(injected[conf.service_auth_header] == backend_credential)
 assert(exited == nil and injected["X-Discordia-User-Id"] == nil)
 
 reset("POST", "/api/v1/users")

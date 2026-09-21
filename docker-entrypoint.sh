@@ -30,6 +30,7 @@ if [ "${DISCORDIA_ENVIRONMENT:-}" = "production" ] || [ "${RENDER:-}" = "true" ]
     require_production_value DISCORDIA_AUTH_PUBLIC_KEY_PATH "${DISCORDIA_AUTH_PUBLIC_KEY_PATH:-}"
     require_production_value DISCORDIA_AUTH_KEY_ID "${DISCORDIA_AUTH_KEY_ID:-}"
     require_production_value DISCORDIA_CORS_ORIGINS "${DISCORDIA_CORS_ORIGINS:-}"
+    require_production_value DISCORDIA_BACKEND_SERVICE_CREDENTIAL "${DISCORDIA_BACKEND_SERVICE_CREDENTIAL:-}"
 fi
 
 users_base_url=$(normalize_url "${DISCORDIA_USERS_BASE_URL:-http://users:8000}")
