@@ -1,4 +1,9 @@
-"""Multi-instance fan-out adapter interface and in-memory implementation."""
+"""Define the realtime fan-out boundary and its process-local implementation.
+
+The adapter distributes already-persisted events; it is deliberately not message
+history. Durable recovery remains in MongoDB and uses channel sequence cursors.
+External broker implementations live under :mod:`app.integrations`.
+"""
 
 import asyncio
 from collections.abc import AsyncIterator
@@ -7,22 +12,105 @@ from uuid import UUID
 
 
 class FanoutAdapter(Protocol):
-    """Contract for broadcasting and subscribing to realtime channel events."""
+    """Distribute persisted realtime events to every subscribed service process.
+
+    Implementations may deliver duplicates or lose a transient live event during an
+    outage. Callers preserve the persisted message identifier and sequence so clients
+    can deduplicate and recover gaps from MongoDB after reconnecting.
+    """
+
+    async def start(self) -> None:
+        """Acquire resources that readiness promises are usable.
+
+        Startup must finish before the process advertises readiness; otherwise a
+        client could subscribe successfully while cross-process delivery is absent.
+        The application lifespan owns the corresponding :meth:`close` call.
+        """
+        ...
 
     async def publish(self, channel_id: UUID, message_json: str) -> None:
-        """Publish a JSON payload to a specific channel's topic."""
+        """Attempt live distribution of an already-persisted channel event.
+
+        Success is only a live-delivery result, not a durability guarantee. The
+        caller has already committed the message and must preserve its acknowledgement
+        even when this operation raises :class:`FanoutPublishError`.
+        """
+        ...
+
+    async def prepare_subscription(self, channel_id: UUID) -> None:
+        """Make the process capable of receiving the channel before admission.
+
+        This ordering closes the gap where history could be queried before the broker
+        binding exists. Implementations must either finish the binding or raise without
+        leaving the manager with a usable-looking local subscription.
+        """
         ...
 
     async def subscribe(self, channel_id: UUID) -> AsyncIterator[str]:
-        """Subscribe to a specific channel's topic, yielding JSON payloads."""
+        """Yield transient events received for one prepared channel.
+
+        The iterator belongs to one process-level listener, not one WebSocket. Delivery
+        may be duplicated or interrupted, so consumers join it to durable history by
+        sequence instead of treating iteration as an exactly-once stream.
+        """
+        ...
+
+    async def release_subscription(self, channel_id: UUID) -> None:
+        """Release a channel after its final local subscriber leaves.
+
+        Cleanup is explicit because cancellation can occur before an async generator
+        enters its ``finally`` block. A failure must remain retryable; silently losing
+        the resource handle can leak a broker queue or make a later subscribe reuse it.
+        """
+        ...
+
+    async def is_ready(self) -> bool:
+        """Report whether new live-delivery work can currently be accepted.
+
+        This is a readiness signal only. It does not make persisted messaging data
+        unhealthy and does not guarantee that a later publish cannot race a broker
+        failure.
+        """
+        ...
+
+    async def close(self) -> None:
+        """Release all process-owned delivery resources during lifespan shutdown.
+
+        The connection manager stops listener tasks first so an implementation does
+        not close channels while application code is still consuming them.
+        """
         ...
 
 
+class FanoutPublishError(RuntimeError):
+    """Separate a live-delivery failure from durable message acceptance.
+
+    The WebSocket boundary uses this distinction to keep the persistence
+    acknowledgement and tell the client to recover missed live delivery by sequence.
+    """
+
+
+class FanoutSubscriptionError(RuntimeError):
+    """Reject admission when the process cannot establish live channel delivery.
+
+    Admitting the socket without a working binding would create an invisible gap
+    between history replay and future events, so this error fails subscription closed.
+    """
+
+
 class MemoryFanoutAdapter:
-    """In-memory fan-out adapter for standalone development."""
+    """Provide the same fan-out contract without an external broker.
+
+    This adapter deliberately models only process-local copies. It is suitable for
+    unit tests and standalone development, but it cannot demonstrate multi-instance
+    delivery, broker confirmations, or broker resource lifecycle behavior.
+    """
 
     def __init__(self) -> None:
         self._queues: dict[UUID, list[asyncio.Queue[str]]] = {}
+
+    async def start(self) -> None:
+        """Satisfy the lifecycle contract without acquiring external resources."""
 
     async def publish(self, channel_id: UUID, message_json: str) -> None:
         """Publish a message to all local subscribers of the channel."""
@@ -31,6 +119,9 @@ class MemoryFanoutAdapter:
 
         for queue in self._queues[channel_id]:
             await queue.put(message_json)
+
+    async def prepare_subscription(self, channel_id: UUID) -> None:
+        """Require no pre-binding because the iterator creates its local queue."""
 
     async def subscribe(self, channel_id: UUID) -> AsyncIterator[str]:
         """Subscribe to local messages for the channel."""
@@ -52,15 +143,17 @@ class MemoryFanoutAdapter:
                 except ValueError:
                     pass
 
+    async def release_subscription(self, channel_id: UUID) -> None:
+        """Leave cleanup to the iterator because no external resource is prepared."""
 
-def get_fanout_adapter() -> FanoutAdapter:
-    """FastAPI dependency provider for the fan-out adapter.
+    async def is_ready(self) -> bool:
+        """Remain ready because this implementation has no external dependency."""
+        return True
 
-    A real distributed provider (like Redis or RabbitMQ) will be injected here
-    during the multi-instance deployment (DIS-134).
-    """
-    # Use a module-level singleton for the memory adapter so it is shared across requests.
-    return _global_memory_adapter
+    async def close(self) -> None:
+        """Forget local queues after the manager has stopped their listeners.
 
-
-_global_memory_adapter = MemoryFanoutAdapter()
+        Clearing queues does not preserve pending events; that matches the transient
+        semantics of the production adapter rather than pretending to be history.
+        """
+        self._queues.clear()
