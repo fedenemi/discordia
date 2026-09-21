@@ -8,6 +8,7 @@ from app.core.config import (
     RabbitMqSettings,
     RecoveryPublisherSettings,
     RecoverySettings,
+    SessionRevocationPublisherSettings,
     Settings,
 )
 
@@ -80,6 +81,10 @@ def test_recovery_publisher_is_independently_disabled_by_default() -> None:
     assert RecoveryPublisherSettings().enabled is False
 
 
+def test_session_revocation_publisher_is_disabled_by_default() -> None:
+    assert SessionRevocationPublisherSettings().enabled is False
+
+
 def test_enabled_rabbitmq_parameters_release_secret_only_at_adapter_boundary() -> None:
     rabbitmq = RabbitMqSettings(
         host="rabbitmq",
@@ -95,6 +100,7 @@ def test_enabled_rabbitmq_parameters_release_secret_only_at_adapter_boundary() -
         "virtualhost": "/",
         "timeout": 2.0,
     }
+    assert rabbitmq.events_exchange == "discordia.events"
     assert "not-a-real-secret" not in repr(rabbitmq)
 
 

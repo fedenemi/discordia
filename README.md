@@ -15,7 +15,7 @@ contracts.
 - Python 3.13
 - `uv` 0.12.5 or compatible
 - PostgreSQL 17
-- RabbitMQ 4 when recovery publication is enabled
+- RabbitMQ 4 when recovery or session-revocation publication is enabled
 
 ## Setup
 
@@ -122,6 +122,11 @@ virtual host, connection timeout, and publish-confirm timeout use the documented
 deployed Compose flow. The publication transaction, duplicate window, retry schedule,
 expiry behavior, and session boundary are explained in
 [ADR 0007](docs/adr/0007-recovery-outbox-publication.md).
+
+When `SESSION_REVOCATION_PUBLISHER_ENABLED` is true, a separate bounded worker claims
+only `users.session_revoked.v1` rows and retries them until RabbitMQ confirms routing.
+This asynchronous path closes WebSockets that were authenticated before logout; new
+HTTP requests and handshakes are rejected synchronously by current-session validation.
 
 Password-reset consumption remains available independently of new-request issuance so an
 already-issued one-hour link is not invalidated by disabling delivery. The client submits
