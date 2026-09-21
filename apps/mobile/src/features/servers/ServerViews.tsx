@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import {
   FlatList,
@@ -16,6 +17,7 @@ import {
   type ServerDetail,
 } from '@discordia/shared';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
+import { CreateChannelForm } from './CreateChannelForm';
 import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
 
@@ -115,6 +117,8 @@ export function CreateServer({
 
 export function ServerDetails({ id, back }: { id: string; back: () => void }) {
   const state = useServerDetail(id, mobileServersAdapter);
+  const [creatingChannel, setCreatingChannel] = useState(false);
+  const [confirmation, setConfirmation] = useState('');
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <ServerButton title="Volver a mis servidores" onPress={back} />
@@ -126,6 +130,31 @@ export function ServerDetails({ id, back }: { id: string; back: () => void }) {
             {state.data.name}
           </Text>
           <Text style={styles.text}>Estos son los canales de tu comunidad.</Text>
+          <ServerButton
+            title="Crear canal"
+            primary
+            onPress={() => {
+              setConfirmation('');
+              setCreatingChannel(true);
+            }}
+          />
+          {Boolean(confirmation) && (
+            <Text accessibilityRole="alert" style={styles.success}>
+              {confirmation}
+            </Text>
+          )}
+          {creatingChannel && (
+            <CreateChannelForm
+              serverId={state.data.id}
+              adapter={mobileServersAdapter}
+              cancel={() => setCreatingChannel(false)}
+              created={channel => {
+                setCreatingChannel(false);
+                setConfirmation(`Canal ${channel.name} creado.`);
+                state.retry();
+              }}
+            />
+          )}
           {(['text', 'voice'] as const).map(kind => (
             <View key={kind} style={styles.channelGroup}>
               <Text accessibilityRole="header" style={styles.eyebrow}>

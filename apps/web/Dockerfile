@@ -14,7 +14,8 @@ ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 RUN npm run build:web
 
 FROM nginxinc/nginx-unprivileged:1.31.0-alpine3.23 AS runtime
-COPY apps/web/deploy/nginx.conf /etc/nginx/conf.d/default.conf
+ENV PORT=8080
+COPY apps/web/deploy/nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=builder --chown=101:101 /app/apps/web/dist /usr/share/nginx/html
 USER 101
 EXPOSE 8080

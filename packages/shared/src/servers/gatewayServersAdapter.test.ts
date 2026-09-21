@@ -37,6 +37,17 @@ const detail = {
   ],
 };
 
+const createdChannelResponse = {
+  id: '66666666-6666-4666-8666-666666666666',
+  server_id: creationResponse.server.id,
+  category_id: null,
+  name: 'noticias',
+  kind: 'text',
+  topic: 'Novedades del servidor',
+  version: 1,
+  created_at: '2026-09-18T19:00:00Z',
+};
+
 const jsonResponse = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -114,6 +125,57 @@ describe('Gateway Servers adapter', () => {
       },
     );
   });
+
+  it('creates normalized channel metadata through the protected Gateway route', async () => {
+    const { adapter, fetch } = setup(jsonResponse(createdChannelResponse, 201));
+
+    await expect(
+      adapter.createChannel(creationResponse.server.id, {
+        name: ' Noticias ',
+        kind: 'text',
+        topic: ' Novedades del servidor ',
+      }),
+    ).resolves.toEqual({
+      id: createdChannelResponse.id,
+      name: 'noticias',
+      kind: 'text',
+      topic: 'Novedades del servidor',
+    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `https://gateway.example.test/api/v1/servers/${creationResponse.server.id}/channels`,
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer access-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: 'noticias',
+          kind: 'text',
+          topic: 'Novedades del servidor',
+          category_id: null,
+        }),
+      },
+    );
+  });
+
+  it.each([
+    [401, 'La sesión terminó. Volvé a iniciar sesión.'],
+    [403, 'No tenés permiso para crear canales acá.'],
+    [404, 'Este servidor no está disponible.'],
+    [409, 'Ya existe un canal con ese nombre.'],
+    [422, 'Revisá los datos del canal e intentá nuevamente.'],
+    [500, 'No pudimos crear el canal. Intentá nuevamente.'],
+  ])(
+    'maps channel creation status %i to a safe message',
+    async (status, message) => {
+      const { adapter } = setup(jsonResponse({}, status));
+      await expect(
+        adapter.createChannel(detail.id, { name: 'noticias', kind: 'text' }),
+      ).rejects.toThrow(message);
+    },
+  );
 
   it.each([
     [401, 'La sesión terminó. Volvé a iniciar sesión.'],
