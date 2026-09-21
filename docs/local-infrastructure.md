@@ -10,7 +10,7 @@ the production deployment definition.
 | --- | --- |
 | Users | PostgreSQL |
 | Servers | PostgreSQL |
-| Communications | MongoDB |
+| Communications (two instances) | MongoDB, RabbitMQ, Servers access decisions |
 | Notifications | PostgreSQL, RabbitMQ, Mailpit |
 | Gateway | Backend services, Users public verification key; rate-limit counters stay in Kong memory |
 | Web | Gateway public URL embedded in the build |
@@ -67,6 +67,11 @@ bounded synchronous call to Users for current session state. Gateway readiness
 does not perform this call; an unavailable Users service affects protected
 requests with a 503 but does not remove unrelated public routes from rotation.
 
+Kong round-robins Communications handshakes across two local targets. Each target
+owns its established sockets, so RabbitMQ copies persisted live events between
+processes. Communications readiness includes that fan-out connection; MongoDB remains
+the only durable history and repairs gaps after reconnect.
+
 ## Password recovery delivery
 
 The local recovery path is Users → RabbitMQ → Notifications → Mailpit. Users owns
@@ -88,7 +93,8 @@ and Mailpit health at initial local startup because consuming and delivering ema
 its enabled responsibility. Its retry worker runs inside the existing process, so no
 additional worker container exists.
 
-The local broker has one development credential that both producer and consumer reuse.
+The local broker has one development credential that Users, Communications, and
+Notifications reuse for their respective publisher, consumer, and fan-out roles.
 That is a local-environment simplification, not a production authorization model.
 Production should give Users publish-only and Notifications consume/topology permissions
 appropriate to their ownership.
@@ -112,3 +118,6 @@ login, validation, header, refresh/logout, revocation, and WebSocket-upgrade pat
 The isolated `scripts/assert-password-recovery-flow.sh` test proves the real encrypted
 event, durable queue, consumer database, and SMTP composition. It also demonstrates the
 at-least-once duplicate boundary and recovery from broker and SMTP interruption.
+The isolated `scripts/assert-multi-instance-channel-messaging.sh` test proves the
+authenticated two-instance WebSocket, persistence, transient fan-out, reconnect, and
+broker-readiness boundaries.
