@@ -14,12 +14,14 @@ from pathlib import Path
 from typing import Annotated
 
 from pydantic import (
+    AliasChoices,
     AnyHttpUrl,
     BaseModel,
     Field,
     SecretStr,
     StringConstraints,
     field_validator,
+    model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
@@ -60,6 +62,18 @@ class HealthSettings(BaseModel):
     """Prevent an unavailable database from making readiness probes wait indefinitely."""
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+
+
+class GatewayIngressSettings(BaseSettings):
+    """Protect public Render backends from requests that bypass Kong."""
+
+    model_config = SettingsConfigDict(env_prefix="GATEWAY_", extra="ignore")
+
+    header_name: str = Field(
+        default="X-Discordia-Gateway-Authorization",
+        pattern=r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$",
+    )
+    service_credential: SecretStr = SecretStr("")
 
 
 class AuthenticationSettings(BaseModel):
@@ -243,9 +257,25 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    environment: str = Field(
+        default="development",
+        min_length=1,
+        validation_alias=AliasChoices("DISCORDIA_ENVIRONMENT", "ENVIRONMENT"),
+    )
     database: DatabaseSettings
+    gateway: GatewayIngressSettings = Field(default_factory=GatewayIngressSettings)
     auth: AuthenticationSettings = Field(default_factory=AuthenticationSettings)
     recovery: RecoverySettings = Field(default_factory=RecoverySettings)
     rabbitmq: RabbitMqSettings = Field(default_factory=RabbitMqSettings)
     recovery_publisher: RecoveryPublisherSettings = Field(default_factory=RecoveryPublisherSettings)
     health: HealthSettings = Field(default_factory=HealthSettings)
+
+    @model_validator(mode="after")
+    def require_production_gateway_credential(self) -> "Settings":
+        """Fail closed when a public production backend cannot authenticate Kong."""
+        if (
+            self.environment.casefold() in {"production", "render"}
+            and not self.gateway.service_credential.get_secret_value()
+        ):
+            raise ValueError("Production Users requires GATEWAY_SERVICE_CREDENTIAL")
+        return self

@@ -12,8 +12,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
-from app.core.config import Settings
+from app.core.config import GatewayIngressSettings, Settings
 from app.core.errors import InvalidRequestError, invalid_request_handler
+from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
 from app.integrations.rabbitmq import RabbitMqRecoveryEventPublisher
@@ -196,6 +197,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="Discordia Users",
         version="0.1.0",
         lifespan=lifespan,
+    )
+    application.add_middleware(
+        GatewayServiceAuthMiddleware,
+        settings=settings.gateway if settings is not None else GatewayIngressSettings(),
+        protected_prefixes=("/api/v1/", "/internal/v1/session-validations"),
     )
     application.include_router(health_router)
     application.include_router(identity_registration_router)
