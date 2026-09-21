@@ -35,7 +35,13 @@ RETRY_BACKOFF_SECONDS = 0.05
 
 
 class MessageRepository:
-    """MongoDB repository managing transactional persistence, sequences, and queries."""
+    """Own ordered channel streams, immutable messages, and their durable outbox rows.
+
+    A send transaction increments the channel-local sequence and commits the message
+    plus notification event together under majority write concern. Reads use the
+    primary with majority concern so acknowledgement, reconnect recovery, and deletion
+    fences observe one durable ordering authority: MongoDB.
+    """
 
     def __init__(
         self,
@@ -46,7 +52,13 @@ class MessageRepository:
         self._client = client or database.client
 
     async def save_message(self, command: SendMessageCommand) -> MessageResult:
-        """Persist a validated message within an atomic MongoDB transaction with retries."""
+        """Commit one idempotent message and event with bounded conflict retries.
+
+        ``(author_id, client_message_id)`` selects the same persisted result after a
+        client retry, but a reused identifier with different content or destination is
+        rejected. Only MongoDB-labelled transient transaction failures and sequence
+        conflicts retry; unrelated database failures remain visible to the caller.
+        """
         for attempt in range(1, MAX_TRANSACTION_ATTEMPTS + 1):
             try:
                 return await self._execute_send_transaction(command)
@@ -130,17 +142,25 @@ class MessageRepository:
         channel_id: UUID,
         *,
         after: int,
+        through: int | None = None,
         limit: int = 100,
     ) -> list[MessageResult]:
-        """Retrieve chronological channel messages strictly after sequence cursor."""
+        """Read an ordered, bounded recovery page after a client cursor.
+
+        ``through`` freezes the upper edge at the snapshot taken after live binding.
+        Without that bound, repeated pages could chase newly committed messages while
+        the listener buffers the same events, making the history-to-live handoff
+        unbounded and harder to deduplicate. Majority reads and ascending sequence
+        order preserve the durable channel ordering contract.
+        """
         stream = await self._database.channel_streams.find_one({"_id": channel_id})
         if stream is not None and stream.get("deleted_at") is not None:
             raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
 
-        query: dict[str, Any] = {
-            "channel_id": channel_id,
-            "sequence": {"$gt": Int64(after)},
-        }
+        sequence_query: dict[str, Int64] = {"$gt": Int64(after)}
+        if through is not None:
+            sequence_query["$lte"] = Int64(through)
+        query: dict[str, Any] = {"channel_id": channel_id, "sequence": sequence_query}
 
         collection = self._database.messages.with_options(
             read_preference=ReadPreference.PRIMARY,
@@ -150,6 +170,25 @@ class MessageRepository:
         docs = await cursor.to_list(length=limit)
 
         return [MessageResult.model_validate(doc) for doc in docs]
+
+    async def get_channel_recovery_high_water(self, channel_id: UUID) -> int:
+        """Snapshot the durable sequence that separates history from live buffering.
+
+        The caller binds live delivery before reading this value. Messages through the
+        returned sequence come from MongoDB; newer broker events remain buffered by the
+        connection manager. A missing stream has no durable messages and returns zero,
+        while a deletion fence fails recovery instead of exposing removed history.
+        """
+        collection = self._database.channel_streams.with_options(
+            read_preference=ReadPreference.PRIMARY,
+            read_concern=ReadConcern("majority"),
+        )
+        stream = await collection.find_one({"_id": channel_id})
+        if stream is None:
+            return 0
+        if stream.get("deleted_at") is not None:
+            raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
+        return int(stream["last_sequence"])
 
     async def _execute_send_transaction(self, command: SendMessageCommand) -> MessageResult:
         now = datetime.now(UTC)

@@ -16,7 +16,12 @@ from app.modules.messages.schemas import (
 
 
 class MessageService:
-    """Handle atomic message validation and delegate persistence to repository."""
+    """Expose message persistence and recovery without leaking MongoDB to transports.
+
+    The WebSocket and HTTP routers depend on this application boundary for pagination
+    validation and ordered durable results. Transactional sequence allocation,
+    idempotency, outbox writes, and majority-read details remain in the repository.
+    """
 
     def __init__(
         self,
@@ -36,7 +41,11 @@ class MessageService:
         self._client = getattr(self._repository, "_client", client)
 
     async def persist_channel_message(self, command: SendMessageCommand) -> MessageResult:
-        """Persist a validated channel message within an atomic repository transaction."""
+        """Return the durable message result produced by one atomic send operation.
+
+        Live distribution deliberately happens after this method returns so a broker
+        outage cannot make the router lie about whether MongoDB accepted the message.
+        """
         return await self._repository.save_message(command)
 
     async def get_channel_history(
@@ -62,17 +71,33 @@ class MessageService:
         channel_id: UUID,
         *,
         after: int,
+        through: int | None = None,
         limit: int = 100,
     ) -> list[MessageResult]:
         """Retrieve chronological channel messages strictly after a sequence cursor.
 
-        Used to recover missed messages after WebSocket reconnection without gaps.
+        The service validates that the cursor window is meaningful before delegating
+        the majority-read query. When ``through`` is present, callers may page only up
+        to the durable high-water captured for this recovery attempt; live arrivals
+        after that boundary are the connection manager's responsibility.
         """
         if limit < 1 or limit > 100:
             raise MessageValidationError("limit must be between 1 and 100")
         if after < 1:
             raise MessageValidationError("after cursor must be greater than or equal to 1")
+        if through is not None and through < after:
+            raise MessageValidationError("through cursor must be greater than or equal to after")
 
         return await self._repository.get_channel_messages_after(
-            channel_id, after=after, limit=limit
+            channel_id, after=after, through=through, limit=limit
         )
+
+    async def get_channel_recovery_high_water(self, channel_id: UUID) -> int:
+        """Return the durable boundary used for the history-to-live handoff.
+
+        This method deliberately exposes a sequence rather than messages. The router
+        binds and buffers live delivery first, snapshots this value, and then pages
+        history only through it, preventing both a query-to-subscribe gap and an
+        endlessly moving recovery target.
+        """
+        return await self._repository.get_channel_recovery_high_water(channel_id)
