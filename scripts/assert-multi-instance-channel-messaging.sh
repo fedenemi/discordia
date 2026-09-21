@@ -40,6 +40,12 @@ bash "$script_directory/../database-init/mongodb/prepare-keyfile.sh" \
 # Start Kong only after both static upstream target names resolve. This avoids
 # turning an orchestration race into a misleading single-instance verification.
 "${compose[@]}" up --detach --build --wait gateway
+stage=revocation-queues
+revocation_queue_count=$("${compose[@]}" exec -T rabbitmq-test \
+  rabbitmqctl -q list_queues name durable auto_delete | \
+  awk '$1 ~ /^discordia\.communications\.revocations\.(primary|replica)\.test$/ && \
+    $2 == "true" && $3 == "false" { count++ } END { print count + 0 }')
+test "$revocation_queue_count" = '2'
 stage=account-login
 
 password_hash=$("${compose[@]}" run --rm --no-deps --entrypoint python users -c \

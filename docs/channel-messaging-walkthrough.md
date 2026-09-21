@@ -51,14 +51,17 @@ Kong selects one of the two Communications targets when it processes the handsha
 That WebSocket remains attached to the selected process. Kong does not inspect later
 commands and cannot move the connection or revalidate every frame.
 
-Communications rejects a missing/malformed trusted user header before accepting the
-socket. Revocation events later close already-connected sockets; this complements,
-rather than replaces, Gateway's validation of new handshakes.
+Communications rejects missing or malformed trusted user/session headers before
+accepting the socket. Revocation events later close already-connected sockets; this
+complements, rather than replaces, Gateway's validation of new handshakes.
 
 Logout commits mutable session revocation and its outbox row together. Gateway observes
 the database state on the next handshake, while a Users background publisher retries
-the outbox event until RabbitMQ routes it to Communications. The two paths cover new
-and already-established connections without making logout wait for the broker.
+the outbox event until RabbitMQ routes it to each instance's durable revocation queue.
+If an instance consumer is temporarily offline, its queue retains the event. The event
+closes only sockets for the revoked session; membership loss remains user-wide. The two
+paths cover new and already-established connections without making logout wait for the
+broker.
 
 ## 4. Subscribe and send authorization
 
@@ -100,6 +103,9 @@ sequence, and buffers new live events while it sends persisted messages through 
 snapshot in order. It then drops buffered duplicates at or below the snapshot and
 releases newer events. This repairs a disconnect or transient broker failure without
 opening a query-to-subscribe gap or relying on a socket queue that may no longer exist.
+An `after` value ahead of MongoDB is rejected. If live events arrive with a sequence
+gap, Communications stops that subscription and tells the client to recover from its
+last sequence instead of silently skipping the missing message.
 
 `/livez` answers whether the process runs. `/readyz` additionally requires the MongoDB
 schema/topology and configured RabbitMQ fan-out connection. Broker failure therefore

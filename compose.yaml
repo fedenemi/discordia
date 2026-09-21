@@ -553,11 +553,17 @@ services:
 
   communications:
     <<: *communications-service
+    environment:
+      <<: *communications-environment
+      RABBITMQ_REVOCATION_QUEUE_NAME: ${COMMUNICATIONS_REVOCATION_QUEUE_PRIMARY:-discordia.communications.revocations.primary}
     ports:
       - "${API_BIND_ADDRESS:-127.0.0.1}:${COMMUNICATIONS_HOST_PORT:-18003}:8000"
 
   communications-replica:
     <<: *communications-service
+    environment:
+      <<: *communications-environment
+      RABBITMQ_REVOCATION_QUEUE_NAME: ${COMMUNICATIONS_REVOCATION_QUEUE_REPLICA:-discordia.communications.revocations.replica}
 
   communications-migrations:
     image: discordia-communications:local

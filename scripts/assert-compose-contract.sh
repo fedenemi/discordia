@@ -63,11 +63,17 @@ test "$(value '.services.communications.environment.RABBITMQ_FANOUT_EXCHANGE')" 
   'discordia.realtime'
 test "$(value '.services.communications.environment.RABBITMQ_FANOUT_PUBLISH_TIMEOUT_SECONDS')" = \
   '2'
+test "$(value '.services.communications.environment.RABBITMQ_REVOCATION_QUEUE_NAME')" = \
+  'discordia.communications.revocations.primary'
 test "$(value '.services.communications.depends_on["communications-migrations"].condition')" = \
   'service_completed_successfully'
 test "$(value '.services.communications.depends_on.rabbitmq.condition')" = 'service_healthy'
 test "$(value '.services["communications-replica"].environment.RABBITMQ_FANOUT_EXCHANGE')" = \
   'discordia.realtime'
+test "$(value '.services["communications-replica"].environment.RABBITMQ_REVOCATION_QUEUE_NAME')" = \
+  'discordia.communications.revocations.replica'
+test "$(value '.services.communications.environment.RABBITMQ_REVOCATION_QUEUE_NAME')" != \
+  "$(value '.services["communications-replica"].environment.RABBITMQ_REVOCATION_QUEUE_NAME')"
 test "$(value '.services["communications-replica"].ports == null')" = 'true'
 
 test "$(value '.services.servers.environment.INTERNAL_SERVICE_AUTH_HEADER')" = \

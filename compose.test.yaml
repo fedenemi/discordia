@@ -330,9 +330,15 @@ services:
 
   communications:
     <<: *communications-test-service
+    environment:
+      <<: *communications-test-environment
+      RABBITMQ_REVOCATION_QUEUE_NAME: discordia.communications.revocations.primary.test
 
   communications-replica:
     <<: *communications-test-service
+    environment:
+      <<: *communications-test-environment
+      RABBITMQ_REVOCATION_QUEUE_NAME: discordia.communications.revocations.replica.test
 
   messaging-probe:
     image: discordia-communications:test

@@ -61,7 +61,11 @@ only after the sending operation was authorized and persisted.
 Users publishes committed session-revocation outbox rows with at-least-once delivery.
 This is intentionally separate from synchronous logout correctness: Users' committed
 session state rejects new traffic immediately, while the event closes connections that
-were upgraded before that commit. Communications eviction is idempotent.
+were upgraded before that commit. Each Communications instance uses its own stable,
+durable revocation queue, so an event waits if that instance's consumer disconnects;
+sharing a queue would incorrectly load-balance enforcement. A session event closes only
+sockets carrying its `session_id`, while membership loss closes every session for the
+user. Communications eviction is idempotent.
 
 The isolated Infra verifier uses a deterministic Servers contract fixture because the
 real producer is delivered separately by DIS-150. The fixture is not a production
@@ -76,6 +80,8 @@ authorization substitute and is reachable only inside the temporary Compose proj
   while RabbitMQ already provides the required copy-to-each-subscriber semantics.
 - **Durable per-channel fan-out queues:** retain events without socket recipients and
   duplicate the recovery responsibility already owned by ordered MongoDB history.
+- **One shared revocation queue:** would send each event to only one competing
+  Communications consumer even though either process may own an affected socket.
 - **Gateway domain authorization:** Kong does not own membership or channel permissions
   and cannot inspect commands after WebSocket upgrade.
 - **JWT-only session checks:** logout or suspension would remain accepted until token
