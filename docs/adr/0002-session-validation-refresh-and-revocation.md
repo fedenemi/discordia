@@ -109,6 +109,13 @@ expires the refresh cookie. Because validation reads the committed revocation ro
 subsequent protected operations fail immediately; outbox publication is not on that
 synchronous correctness path.
 
+DIS-134 adds a bounded session-revocation publisher for the asynchronous side of this
+contract. It claims only committed `users.session_revoked.v1` rows, publishes their
+stable IDs with mandatory routing and broker confirmation, and retries transient
+failure. Communications consumes the event to close sockets that completed their
+Gateway handshake before logout. Duplicate delivery is safe because eviction is
+idempotent.
+
 ### Browser request integrity
 
 Cookie-authenticated refresh and logout require an `Origin` header that exactly
@@ -149,8 +156,7 @@ ambient cookie authority and therefore do not require the browser origin check.
 - The database schema from migration 0001 is sufficient; this change needs no migration.
 - Allowed browser origins are configuration-sensitive and must be mapped by each
   runtime environment.
-- Gateway integration, outbox publication, connected-socket closure, and client
-  redirection/pending-action behavior remain separate issues.
+- Client redirection and pending-action behavior remain separate issues.
 
 ## Verification
 

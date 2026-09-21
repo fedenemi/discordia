@@ -16,7 +16,7 @@ from app.core.config import Settings
 from app.core.errors import InvalidRequestError, invalid_request_handler
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
-from app.integrations.rabbitmq import RabbitMqRecoveryEventPublisher
+from app.integrations.rabbitmq import RabbitMqIdentityEventPublisher
 from app.modules.identity.accounts.registration import (
     EmailAlreadyRegisteredError,
     InvalidDisplayNameError,
@@ -67,6 +67,10 @@ from app.modules.identity.security import (
 )
 from app.modules.identity.sessions.lifecycle import InvalidSessionError, SessionLifecycleService
 from app.modules.identity.sessions.login import InvalidCredentialsError, LoginService
+from app.modules.identity.sessions.publisher import SessionRevocationPublisherWorker
+from app.modules.identity.sessions.publisher_repository import (
+    SqlAlchemySessionRevocationPublicationRepository,
+)
 from app.modules.identity.sessions.repository import (
     SqlAlchemyLoginUnitOfWork,
     SqlAlchemySessionLifecycleRepository,
@@ -105,7 +109,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-        """Fail closed on key loading, wire shared adapters, and dispose the engine."""
+        """Fail closed on secrets, start independent outbox workers, and own teardown.
+
+        Access-token key loading and recovery-key validation happen before serving.
+        Recovery and session-revocation workers share only the concurrency-safe AMQP
+        transport; each keeps its own repository, polling policy, and durable state.
+        Shutdown signals both workers, awaits them before closing RabbitMQ, and disposes
+        PostgreSQL last so an in-flight row can record its final outcome.
+        """
         resolved_settings = settings or Settings()
         access_token_issuer = _create_access_token_issuer(resolved_settings)
         recovery_material = (
@@ -113,9 +124,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if resolved_settings.recovery.enabled
             else None
         )
-        recovery_event_publisher = (
-            RabbitMqRecoveryEventPublisher(resolved_settings.rabbitmq)
-            if resolved_settings.recovery_publisher.enabled
+        identity_event_publisher = (
+            RabbitMqIdentityEventPublisher(resolved_settings.rabbitmq)
+            if (
+                resolved_settings.recovery_publisher.enabled
+                or resolved_settings.session_revocation_publisher.enabled
+            )
             else None
         )
         engine = create_database_engine(resolved_settings)
@@ -168,10 +182,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         recovery_publisher_worker = None
         recovery_publisher_task = None
-        if recovery_event_publisher is not None:
+        if resolved_settings.recovery_publisher.enabled and identity_event_publisher is not None:
             recovery_publisher_worker = RecoveryPublisherWorker(
                 repository=SqlAlchemyRecoveryPublicationRepository(session_factory),
-                event_publisher=recovery_event_publisher,
+                event_publisher=identity_event_publisher,
                 batch_size=resolved_settings.recovery_publisher.batch_size,
                 poll_interval_seconds=(resolved_settings.recovery_publisher.poll_interval_seconds),
             )
@@ -181,15 +195,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         application.state.recovery_publisher_worker = recovery_publisher_worker
 
+        revocation_publisher_worker = None
+        revocation_publisher_task = None
+        if (
+            resolved_settings.session_revocation_publisher.enabled
+            and identity_event_publisher is not None
+        ):
+            revocation_publisher_worker = SessionRevocationPublisherWorker(
+                repository=SqlAlchemySessionRevocationPublicationRepository(session_factory),
+                event_publisher=identity_event_publisher,
+                batch_size=resolved_settings.session_revocation_publisher.batch_size,
+                poll_interval_seconds=(
+                    resolved_settings.session_revocation_publisher.poll_interval_seconds
+                ),
+            )
+            revocation_publisher_task = asyncio.create_task(
+                revocation_publisher_worker.run(),
+                name="session-revocation-outbox-publisher",
+            )
+        application.state.revocation_publisher_worker = revocation_publisher_worker
+
         try:
             yield
         finally:
+            if revocation_publisher_worker is not None:
+                revocation_publisher_worker.stop()
             if recovery_publisher_worker is not None:
                 recovery_publisher_worker.stop()
+            if revocation_publisher_task is not None:
+                await revocation_publisher_task
             if recovery_publisher_task is not None:
                 await recovery_publisher_task
-            if recovery_event_publisher is not None:
-                await recovery_event_publisher.close()
+            if identity_event_publisher is not None:
+                await identity_event_publisher.close()
             await engine.dispose()
 
     application = FastAPI(
