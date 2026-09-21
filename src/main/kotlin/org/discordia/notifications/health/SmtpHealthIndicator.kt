@@ -16,6 +16,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import org.discordia.notifications.config.RecoveryEmailProperties
 import org.discordia.notifications.config.SmtpProbeProperties
 import org.springframework.boot.health.contributor.Health
 import org.springframework.boot.health.contributor.HealthIndicator
@@ -37,6 +38,7 @@ import org.springframework.stereotype.Component
 class SmtpHealthIndicator(
     private val mailProperties: MailProperties,
     private val probeProperties: SmtpProbeProperties,
+    private val recoveryEmailProperties: RecoveryEmailProperties,
 ) : HealthIndicator {
 
     /** Executor used to impose deadlines on otherwise blocking socket operations. */
@@ -52,10 +54,17 @@ class SmtpHealthIndicator(
         probeExecutor.shutdownNow()
     }
 
-    /** Returns `UP` after a valid SMTP greeting and quit response, otherwise `DOWN`. */
+    /**
+     * Returns `UP` when email delivery is disabled, or after a valid SMTP greeting and quit
+     * response when delivery is enabled.
+     */
     override fun health(): Health =
-        runCatching { probe() }
-            .fold(onSuccess = { Health.up().build() }, onFailure = { Health.down().build() })
+        if (!recoveryEmailProperties.enabled) {
+            Health.up().build()
+        } else {
+            runCatching { probe() }
+                .fold(onSuccess = { Health.up().build() }, onFailure = { Health.down().build() })
+        }
 
     /**
      * Opens the configured SMTP endpoint, verifies its `220` greeting, and completes a `QUIT`
