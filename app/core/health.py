@@ -1,4 +1,4 @@
-"""Expose process liveness and bounded MongoDB readiness checks."""
+"""Expose liveness and bounded checks of required runtime dependencies."""
 
 import asyncio
 from typing import Any
@@ -73,6 +73,21 @@ async def _mongodb_is_ready(request: Request) -> bool:
         return False
 
 
+async def _fanout_is_ready(request: Request) -> bool:
+    """Bound the broker readiness probe and translate dependency failure to false.
+
+    Realtime fan-out is required before admitting new live subscriptions, but its
+    outage does not make the process dead or invalidate persisted MongoDB history.
+    The timeout also covers reconnect attempts performed by the adapter.
+    """
+    settings: Settings = request.app.state.settings
+    try:
+        async with asyncio.timeout(settings.health.readiness_timeout_seconds):
+            return await request.app.state.fanout_adapter.is_ready()
+    except Exception:
+        return False
+
+
 @router.get("/livez")
 async def livez() -> dict[str, str]:
     """Report process liveness without consulting external dependencies."""
@@ -81,8 +96,18 @@ async def livez() -> dict[str, str]:
 
 @router.get("/readyz")
 async def readyz(request: Request) -> JSONResponse:
-    """Report whether the required MongoDB topology and schema are available."""
-    if await _mongodb_is_ready(request):
+    """Require both durable storage and live fan-out before advertising readiness.
+
+    The checks run concurrently under their own bounds. This endpoint is a deployment
+    signal only: the local static Kong configuration does not automatically remove an
+    unready target, and liveness remains independent so an orchestrator can distinguish
+    dependency failure from a dead process.
+    """
+    mongodb_ready, fanout_ready = await asyncio.gather(
+        _mongodb_is_ready(request),
+        _fanout_is_ready(request),
+    )
+    if mongodb_ready and fanout_ready:
         return JSONResponse(content={"status": "ok"})
 
     return JSONResponse(

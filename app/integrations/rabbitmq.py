@@ -1,3 +1,11 @@
+"""Own RabbitMQ transport for durable events and access-revocation consumption.
+
+The durable event publisher and revocation consumer use independent connections even
+though they share broker configuration. Publishing carries already-serialized domain
+events from the MongoDB outbox; consuming applies versioned Users and Servers events to
+process-local sockets. Neither path owns message history or channel authorization.
+"""
+
 import json
 import logging
 from typing import Protocol
@@ -12,7 +20,12 @@ logger = logging.getLogger(__name__)
 
 
 class EventPublisher(Protocol):
-    """Contract for publishing domain events to an external message broker."""
+    """Publish an owning module's serialized durable event at the broker boundary.
+
+    Callers retain the outbox row until this operation confirms. Implementations must
+    surface ambiguous outcomes so stable event identifiers and idempotent consumers can
+    make at-least-once retry safe.
+    """
 
     async def publish(self, exchange_name: str, routing_key: str, body: bytes) -> None:
         """Publish raw event payload bytes to the target exchange with a routing key."""
@@ -24,7 +37,12 @@ class EventPublisher(Protocol):
 
 
 class RabbitMQEventPublisher:
-    """Publish domain events to RabbitMQ over a robust asynchronous connection."""
+    """Publish durable outbox events over a reusable confirmed broker channel.
+
+    The adapter declares only the requested durable topic exchange and marks events
+    persistent. It does not delete or mutate MongoDB outbox state; confirmation is
+    returned to the outbox worker, which owns retry and terminal decisions.
+    """
 
     def __init__(self, settings: RabbitMQSettings) -> None:
         self._settings = settings
@@ -33,7 +51,12 @@ class RabbitMQEventPublisher:
         self._exchanges: dict[str, AbstractExchange] = {}
 
     async def connect(self) -> None:
-        """Establish the robust connection and open an internal channel."""
+        """Create or replace this publisher's process-owned connection and channel.
+
+        Exchange handles are cleared whenever a new channel is created because AMQP
+        objects belong to the channel that declared them and cannot safely be reused
+        after reconnect.
+        """
         if self._connection is None or self._connection.is_closed:
             self._connection = await aio_pika.connect_robust(
                 host=self._settings.host,
@@ -72,7 +95,11 @@ class RabbitMQEventPublisher:
         await exchange.publish(message, routing_key=routing_key)
 
     async def close(self) -> None:
-        """Close the channel and underlying RabbitMQ connection cleanly."""
+        """Release publication resources after the outbox worker has stopped.
+
+        Lifespan ordering prevents new work during teardown. Clearing cached exchanges
+        ensures no later accidental call sees handles tied to a closed channel.
+        """
         if self._channel is not None and not self._channel.is_closed:
             await self._channel.close()
             self._channel = None
@@ -83,7 +110,11 @@ class RabbitMQEventPublisher:
 
 
 class MemoryEventPublisher:
-    """In-memory event publisher for isolated testing and fallback development."""
+    """Record publications without claiming external broker guarantees.
+
+    This implementation helps isolated tests inspect exchange, route, and body, but it
+    does not model confirms, durability, competing failures, or cross-process delivery.
+    """
 
     def __init__(self) -> None:
         self.published_events: list[tuple[str, str, bytes]] = []
@@ -98,15 +129,31 @@ class MemoryEventPublisher:
 
 
 class RevocationHandler(Protocol):
-    """Callback contract for handling revoked user access."""
+    """Apply a user-level revocation to process-owned authenticated resources.
 
-    async def handle_revocation(self, user_id: UUID) -> None:
-        """Invoked when a user's access or session is revoked."""
+    The consumer validates the external event; the handler owns local enforcement.
+    Failures must remain visible so the consumer can requeue a valid revocation rather
+    than acknowledge access removal that was not fully applied.
+    """
+
+    async def handle_membership_revocation(self, user_id: UUID) -> None:
+        """Evict every local session after user-wide membership loss."""
+        ...
+
+    async def handle_session_revocation(self, user_id: UUID, session_id: UUID) -> None:
+        """Evict only resources authenticated by the revoked session."""
         ...
 
 
 class RabbitMQRevocationConsumer:
-    """Consume domain revocation events from RabbitMQ and dispatch to handler."""
+    """Turn durable identity and membership events into local socket eviction.
+
+    Each Communications process owns a uniquely named durable queue because every
+    process may own a socket for the affected identity. The queue retains revocations
+    across a temporary consumer disconnect; sharing its name between processes would
+    load-balance events and violate broadcast enforcement. New handshakes are rejected
+    independently through Gateway's synchronous session check.
+    """
 
     def __init__(
         self,
@@ -121,7 +168,13 @@ class RabbitMQRevocationConsumer:
         self._consumer_tag: str | None = None
 
     async def start(self) -> None:
-        """Connect to RabbitMQ, declare anonymous queue and start consuming."""
+        """Create this process's revocation queue and begin broker callbacks.
+
+        The durable queue name is the stable identity of this Communications process.
+        Binding both versioned routing keys ensures events published during a temporary
+        disconnect remain available after reconnect. Distinct process queue names make
+        this broadcast enforcement rather than competing-worker load balancing.
+        """
         if self._connection is None or self._connection.is_closed:
             self._connection = await aio_pika.connect_robust(
                 host=self._settings.host,
@@ -130,6 +183,12 @@ class RabbitMQRevocationConsumer:
                 password=self._settings.password.get_secret_value(),
                 virtualhost=self._settings.virtual_host,
                 timeout=self._settings.connection_timeout_seconds,
+                client_properties={
+                    "connection_name": (
+                        "discordia-communications-revocations:"
+                        f"{self._settings.revocation_queue_name}"
+                    )
+                },
             )
 
         self._channel = await self._connection.channel()
@@ -139,36 +198,77 @@ class RabbitMQRevocationConsumer:
             durable=True,
         )
 
-        queue = await self._channel.declare_queue(exclusive=True, auto_delete=True)
+        queue = await self._channel.declare_queue(
+            name=self._settings.revocation_queue_name,
+            durable=True,
+            exclusive=False,
+            auto_delete=False,
+        )
         await queue.bind(exchange, routing_key="servers.membership_changed.v1")
         await queue.bind(exchange, routing_key="users.session_revoked.v1")
 
         self._consumer_tag = await queue.consume(self._on_message)
 
     async def _on_message(self, message: aio_pika.abc.AbstractIncomingMessage) -> None:
-        """Process incoming revocation event message."""
-        async with message.process():
+        """Validate one untrusted event and choose acknowledgement versus retry.
+
+        Malformed envelopes are poison messages: they are logged without sensitive
+        payload data and consumed to avoid an infinite loop. Once a valid user UUID is
+        obtained, handler failures escape ``message.process(requeue=True)`` so RabbitMQ
+        rejects and redelivers the event. This distinction prevents both poison-event
+        storms and permanent survival of a socket after transient eviction failure.
+        """
+        async with message.process(requeue=True):
             try:
                 data = json.loads(message.body)
+                if not isinstance(data, dict):
+                    raise TypeError("event envelope must be an object")
                 routing_key = message.routing_key
 
                 user_id_raw: str | None = None
+                session_id_raw: str | None = None
                 if routing_key == "servers.membership_changed.v1":
                     payload = data.get("payload", {})
+                    if not isinstance(payload, dict):
+                        raise TypeError("event payload must be an object")
                     if payload.get("present") is False:
                         user_id_raw = payload.get("user_id")
                 elif routing_key == "users.session_revoked.v1":
                     payload = data.get("payload", {})
+                    if not isinstance(payload, dict):
+                        raise TypeError("event payload must be an object")
                     user_id_raw = payload.get("user_id")
+                    session_id_raw = payload.get("session_id")
 
                 if user_id_raw is not None:
+                    if not isinstance(user_id_raw, str):
+                        raise TypeError("event user_id must be a string")
                     user_id = UUID(user_id_raw)
-                    await self._handler.handle_revocation(user_id)
-            except Exception as exc:
-                logger.warning("Failed to process revocation event: %s", exc)
+                else:
+                    return
+                if routing_key == "users.session_revoked.v1":
+                    if not isinstance(session_id_raw, str):
+                        raise TypeError("event session_id must be a string")
+                    session_id = UUID(session_id_raw)
+            except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as exc:
+                logger.warning("Discarding malformed revocation event: %s", exc)
+                return
+
+            # Handler failures are transient from the consumer's point of view. Let
+            # them leave the process context so RabbitMQ rejects and requeues the
+            # delivery instead of permanently losing a valid revocation.
+            if routing_key == "users.session_revoked.v1":
+                await self._handler.handle_session_revocation(user_id, session_id)
+            else:
+                await self._handler.handle_membership_revocation(user_id)
 
     async def stop(self) -> None:
-        """Stop consumer and release channel resources."""
+        """Close the consumer channel and its process-owned broker connection.
+
+        Closing the consumer connection leaves its durable queue and unacknowledged
+        events intact. A restarted instance with the same unique queue name resumes
+        them; other instances retain independent durable queues and bindings.
+        """
         if self._channel is not None and not self._channel.is_closed:
             await self._channel.close()
             self._channel = None
@@ -178,14 +278,22 @@ class RabbitMQRevocationConsumer:
 
 
 class MemoryRevocationConsumer:
-    """In-memory revocation consumer for testing without external broker."""
+    """Exercise local eviction without claiming broker delivery semantics.
+
+    It is useful for isolated tests and broker-free startup, but it does not model
+    fan-out to several processes, acknowledgement, poison handling, or redelivery.
+    """
 
     def __init__(self, handler: RevocationHandler) -> None:
         self._handler = handler
 
-    async def simulate_revocation(self, user_id: UUID) -> None:
-        """Simulate incoming revocation event."""
-        await self._handler.handle_revocation(user_id)
+    async def simulate_membership_revocation(self, user_id: UUID) -> None:
+        """Simulate user-wide membership loss without an external broker."""
+        await self._handler.handle_membership_revocation(user_id)
+
+    async def simulate_session_revocation(self, user_id: UUID, session_id: UUID) -> None:
+        """Simulate revocation of one authenticated session."""
+        await self._handler.handle_session_revocation(user_id, session_id)
 
     async def start(self) -> None:
         """No-op start for memory consumer."""

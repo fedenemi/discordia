@@ -1,4 +1,11 @@
-"""Expose the WebSocket boundary for messaging and WebRTC signaling."""
+"""Enforce the authenticated WebSocket command boundary for channel messaging.
+
+Gateway authenticates only the HTTP upgrade and injects trusted identity. This module
+validates each command, asks Servers for current channel authorization, coordinates
+durable MongoDB recovery with transient fan-out, and delegates process-local socket
+ownership to :class:`ConnectionManager`. It never treats a valid session as channel
+permission and never treats RabbitMQ as message history.
+"""
 
 from typing import Annotated, Any
 from uuid import UUID
@@ -15,8 +22,8 @@ from app.modules.messages.exceptions import (
 )
 from app.modules.messages.schemas import SendMessageCommand as InternalSendMessageCommand
 from app.modules.messages.service import MessageService
-from app.modules.realtime.adapter import get_fanout_adapter
-from app.modules.realtime.manager import ConnectionManager
+from app.modules.realtime.adapter import FanoutPublishError, FanoutSubscriptionError
+from app.modules.realtime.manager import AlreadySubscribedError, ConnectionManager
 from app.modules.realtime.schemas import (
     ChannelMessageEvent,
     ConnectedEvent,
@@ -28,14 +35,15 @@ from app.modules.realtime.schemas import (
 
 router = APIRouter(tags=["realtime"])
 
-# Module-level manager instance wired to the fanout adapter
-_global_adapter = get_fanout_adapter()
-_connection_manager = ConnectionManager(_global_adapter)
 
+def get_connection_manager(websocket: WebSocket) -> ConnectionManager:
+    """Return the process manager whose resources share this app lifespan.
 
-def get_connection_manager() -> ConnectionManager:
-    """Provide the active ConnectionManager instance."""
-    return _connection_manager
+    Resolving it from application state is essential: constructing a manager per
+    socket would create duplicate broker queues and prevent revocation events from
+    finding all local connections for a user.
+    """
+    return websocket.app.state.connection_manager
 
 
 async def _handle_subscribe(
@@ -46,7 +54,17 @@ async def _handle_subscribe(
     message_service: MessageService,
     manager: ConnectionManager,
 ) -> bool:
-    """Handle a channel subscription command. Return False if connection must close."""
+    """Authorize admission and join durable recovery to live channel delivery.
+
+    Servers decides current view permission before any local subscription is recorded.
+    For reconnects, the manager binds and buffers live traffic first, MongoDB supplies
+    a majority-read high-water snapshot and ordered pages, and recovery completion
+    releases only buffered sequences newer than that snapshot. A fenced stream closes
+    the connection; transient recovery failure removes this subscription without
+    falsely revoking the authenticated session.
+
+    Return ``False`` only when the connection itself must stop processing commands.
+    """
     try:
         cmd = SubscribeCommand.model_validate(data)
     except ValidationError as e:
@@ -59,21 +77,71 @@ async def _handle_subscribe(
         await websocket.send_json(err.model_dump(mode="json"))
         return True
 
-    await manager.subscribe(websocket, cmd.channel_id)
+    try:
+        # Every subscription begins behind a durable high-water fence. With no
+        # cursor, history before that fence is intentionally not replayed; with a
+        # cursor, MongoDB fills the requested gap before buffered live events resume.
+        await manager.subscribe(websocket, cmd.channel_id, recovering=True)
+    except AlreadySubscribedError:
+        error = ErrorEvent(
+            code="already_subscribed",
+            message="Already subscribed to channel",
+        )
+        await websocket.send_json(error.model_dump(mode="json"))
+        return True
+    except FanoutSubscriptionError:
+        error = ErrorEvent(
+            code="delivery_unavailable",
+            message="Live channel subscription is temporarily unavailable",
+        )
+        await websocket.send_json(error.model_dump(mode="json"))
+        return True
 
-    if cmd.after is not None:
-        try:
-            missed = await message_service.get_channel_messages_after(
-                cmd.channel_id, after=cmd.after
+    try:
+        high_water = await message_service.get_channel_recovery_high_water(cmd.channel_id)
+        if cmd.after is not None and cmd.after > high_water:
+            await manager.unsubscribe(websocket, cmd.channel_id)
+            error = ErrorEvent(
+                code="invalid_cursor",
+                message="Recovery cursor is ahead of durable channel history",
             )
-            for msg in missed:
-                event = ChannelMessageEvent(channel_id=cmd.channel_id, message=msg)
-                await websocket.send_json(event.model_dump(mode="json"))
-        except ChannelStreamFencedError:
-            err = ErrorEvent(code="not_found", message="Channel not found or deleted")
-            await websocket.send_json(err.model_dump(mode="json"))
-            await websocket.close(code=1008)
-            return False
+            await websocket.send_json(error.model_dump(mode="json"))
+            return True
+
+        if cmd.after is not None:
+            cursor = cmd.after
+            while cursor < high_water:
+                missed = await message_service.get_channel_messages_after(
+                    cmd.channel_id,
+                    after=cursor,
+                    through=high_water,
+                )
+                if not missed:
+                    raise RuntimeError("durable channel history contains a sequence gap")
+                for msg in missed:
+                    event = ChannelMessageEvent(channel_id=cmd.channel_id, message=msg)
+                    await websocket.send_json(event.model_dump(mode="json"))
+                cursor = missed[-1].sequence
+
+        await manager.complete_recovery(
+            websocket,
+            cmd.channel_id,
+            through_sequence=high_water,
+        )
+    except ChannelStreamFencedError:
+        await manager.unsubscribe(websocket, cmd.channel_id)
+        err = ErrorEvent(code="not_found", message="Channel not found or deleted")
+        await websocket.send_json(err.model_dump(mode="json"))
+        await websocket.close(code=1008)
+        return False
+    except RuntimeError:
+        await manager.unsubscribe(websocket, cmd.channel_id)
+        err = ErrorEvent(
+            code="delivery_unavailable",
+            message="Channel recovery is temporarily unavailable",
+        )
+        await websocket.send_json(err.model_dump(mode="json"))
+        return True
 
     return True
 
@@ -86,7 +154,13 @@ async def _handle_send_message(
     message_service: MessageService,
     manager: ConnectionManager,
 ) -> None:
-    """Handle a send message command and fan out the resulting event."""
+    """Authorize, persist, acknowledge, and then attempt live distribution.
+
+    Servers owns send permission and the trusted Gateway user becomes the author;
+    client input cannot choose identity. MongoDB commits the message before the sender
+    receives ``message_ack``. RabbitMQ fan-out happens afterward, so its failure emits
+    ``delivery_unavailable`` without retracting the truthful persistence result.
+    """
     try:
         cmd = SendMessageCommand.model_validate(data)
     except ValidationError as e:
@@ -119,7 +193,14 @@ async def _handle_send_message(
         await websocket.send_json(ack.model_dump(mode="json"))
 
         event = ChannelMessageEvent(channel_id=cmd.channel_id, message=result)
-        await manager.adapter.publish(cmd.channel_id, event.model_dump_json())
+        try:
+            await manager.adapter.publish(cmd.channel_id, event.model_dump_json())
+        except FanoutPublishError:
+            error = ErrorEvent(
+                code="delivery_unavailable",
+                message="Message was saved but live delivery is temporarily unavailable",
+            )
+            await websocket.send_json(error.model_dump(mode="json"))
 
     except (MessageValidationError, SequenceAllocationError) as e:
         err = ErrorEvent(code="validation_error", message=str(e))
@@ -133,20 +214,29 @@ async def websocket_connection(
     message_service: Annotated[MessageService, Depends(get_message_service)],
     manager: Annotated[ConnectionManager, Depends(get_connection_manager)],
 ) -> None:
-    """Accept a connection, announce readiness, and handle realtime commands."""
+    """Own one authenticated socket from upgrade through final cleanup.
+
+    The route trusts only Gateway's stripped-and-injected UUID header and rejects a
+    direct or malformed identity before accepting the socket. Gateway cannot inspect
+    frames after upgrade, so command authorization remains here and asynchronous
+    revocation may close the socket through the shared manager. The ``finally`` block
+    always releases local and broker subscription ownership.
+    """
     user_id_raw = websocket.headers.get("x-discordia-user-id")
-    if not user_id_raw:
+    session_id_raw = websocket.headers.get("x-discordia-session-id")
+    if not user_id_raw or not session_id_raw:
         await websocket.close(code=1008)
         return
 
     try:
         current_user_id = UUID(user_id_raw)
+        current_session_id = UUID(session_id_raw)
     except (ValueError, TypeError):
         await websocket.close(code=1008)
         return
 
     await websocket.accept()
-    manager.connect(websocket, current_user_id)
+    manager.connect(websocket, current_user_id, current_session_id)
     await websocket.send_json(ConnectedEvent().model_dump(mode="json"))
 
     try:
@@ -185,4 +275,4 @@ async def websocket_connection(
     except WebSocketDisconnect:
         pass
     finally:
-        manager.disconnect(websocket)
+        await manager.disconnect(websocket)

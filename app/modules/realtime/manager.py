@@ -1,8 +1,18 @@
-"""WebSocket connection manager for realtime delivery."""
+"""Join process-local WebSockets to transient cross-process channel delivery.
+
+The manager owns socket identity indexes, one listener task per active channel, and
+the handoff from durable reconnect history to live events. The fan-out adapter owns
+broker resources, while the router owns authentication and channel authorization.
+Keeping those boundaries separate prevents broker delivery from becoming either a
+permission decision or a second message history.
+"""
 
 import asyncio
+import json
 import logging
 from collections import defaultdict
+from contextlib import suppress
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -13,92 +23,386 @@ from app.modules.realtime.schemas import ErrorEvent
 logger = logging.getLogger(__name__)
 
 
+class AlreadySubscribedError(RuntimeError):
+    """Reject a second recovery state machine for the same socket and channel.
+
+    Reusing the existing entry would let two high-water snapshots and replay loops
+    mutate one delivery cursor concurrently. The router converts this internal
+    invariant failure into an explicit client error instead of silently restarting or
+    interleaving recovery.
+    """
+
+
+class LiveSequenceGapError(RuntimeError):
+    """Stop transient delivery when the next durable sequence is missing.
+
+    RabbitMQ fan-out is not the history source and concurrent publishers may arrive
+    out of order. Advancing the cursor over a gap would permanently hide a message, so
+    the listener removes only this channel subscription and tells the client to replay
+    from MongoDB using its last confirmed sequence.
+    """
+
+
+@dataclass
+class _LocalSubscription:
+    """Hold the ordering state for one socket's channel subscription.
+
+    ``delivery_lock`` prevents history completion and the live listener from writing
+    concurrently. While ``recovering`` is true, live events are buffered; after the
+    MongoDB high-water snapshot is replayed, sequences at or below that snapshot are
+    discarded and only newer events are released.
+    """
+
+    websocket: WebSocket
+    recovering: bool
+    buffered_events: list[str] = field(default_factory=list)
+    last_sequence: int | None = None
+    delivery_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
 class ConnectionManager:
-    """Track active WebSocket connections and map them to channel subscriptions."""
+    """Track local sockets and bridge them to one fan-out subscription per channel.
+
+    The manager owns process-local indexes and listener tasks; the adapter owns
+    cross-process delivery. One listener per active channel avoids duplicate broker
+    subscriptions inside a process while every process still receives its own copy.
+
+    Subscription setup and teardown are serialized because the first and last socket
+    change broker ownership. Failed cleanup leaves an empty marker so later revocation
+    or subscription work retries release instead of losing the external resource.
+    """
 
     def __init__(self, adapter: FanoutAdapter) -> None:
         self.adapter = adapter
         # Map channel_id -> set of active WebSockets
-        self._subscriptions: defaultdict[UUID, set[WebSocket]] = defaultdict(set)
+        self._subscriptions: defaultdict[UUID, dict[WebSocket, _LocalSubscription]] = defaultdict(
+            dict
+        )
         # Map channel_id -> background listening task
         self._listener_tasks: dict[UUID, asyncio.Task[None]] = {}
-        # Map user_id -> set of active WebSockets
+        # Serialize first-subscriber setup so one process creates one broker queue.
+        self._subscription_lock = asyncio.Lock()
+        # Map authenticated identities to their process-local WebSockets.
         self._user_sockets: defaultdict[UUID, set[WebSocket]] = defaultdict(set)
-        # Map websocket -> user_id
-        self._socket_users: dict[WebSocket, UUID] = {}
+        self._session_sockets: defaultdict[tuple[UUID, UUID], set[WebSocket]] = defaultdict(set)
+        self._socket_identities: dict[WebSocket, tuple[UUID, UUID]] = {}
 
-    def connect(self, websocket: WebSocket, user_id: UUID) -> None:
-        """Register an accepted WebSocket connection with its authenticated user."""
+    def connect(self, websocket: WebSocket, user_id: UUID, session_id: UUID) -> None:
+        """Index an accepted socket under Gateway's trusted user and session identity.
+
+        The manager does not authenticate this value; the router accepts only the
+        headers injected by Gateway. User indexing supports membership removal, while
+        session indexing prevents logout on one device from evicting other valid
+        sessions belonging to the same account.
+        """
         self._user_sockets[user_id].add(websocket)
-        self._socket_users[websocket] = user_id
+        self._session_sockets[(user_id, session_id)].add(websocket)
+        self._socket_identities[websocket] = (user_id, session_id)
 
-    def disconnect(self, websocket: WebSocket) -> None:
-        """Unregister a WebSocket connection and remove from all subscriptions."""
-        user_id = self._socket_users.pop(websocket, None)
-        if user_id is not None and user_id in self._user_sockets:
-            self._user_sockets[user_id].discard(websocket)
-            if not self._user_sockets[user_id]:
-                del self._user_sockets[user_id]
-        self.unsubscribe_all(websocket)
+    def _forget_socket_identity(self, websocket: WebSocket) -> None:
+        """Remove one socket from both revocation indexes atomically in this task.
 
-    async def evict_user(self, user_id: UUID) -> None:
-        """Evict all active WebSocket connections for a user whose access was revoked."""
-        sockets = self._user_sockets.pop(user_id, set())
+        The reverse identity map is the source for both keys. Empty sets are deleted so
+        a later revocation is an idempotent no-op and cannot retain closed WebSocket
+        objects for the process lifetime.
+        """
+        identity = self._socket_identities.pop(websocket, None)
+        if identity is None:
+            return
+        user_id, session_id = identity
+        self._user_sockets[user_id].discard(websocket)
+        if not self._user_sockets[user_id]:
+            del self._user_sockets[user_id]
+        session_key = (user_id, session_id)
+        self._session_sockets[session_key].discard(websocket)
+        if not self._session_sockets[session_key]:
+            del self._session_sockets[session_key]
+
+    async def disconnect(self, websocket: WebSocket) -> None:
+        """Remove a closed socket from identity and channel indexes.
+
+        Channel cleanup may close a broker resource when this was the final local
+        subscriber. Such failures are allowed to propagate so callers do not mistake
+        an incomplete resource release for a clean disconnect.
+        """
+        self._forget_socket_identity(websocket)
+        await self.unsubscribe_all(websocket)
+
+    async def _evict_sockets(self, sockets: list[WebSocket]) -> None:
+        """Close selected sockets while keeping failed cleanup retryable.
+
+        Socket closure is attempted even when broker cleanup fails; authorization must
+        not remain active merely because queue teardown is unhealthy. A failed cleanup
+        keeps the identity indexes intact and is re-raised so RabbitMQ requeues the
+        revocation. On redelivery cleanup is retried for the already-closed socket.
+        """
+        cleanup_error: Exception | None = None
         for ws in sockets:
-            self._socket_users.pop(ws, None)
-            self.unsubscribe_all(ws)
+            cleanup_succeeded = False
+            try:
+                await self.unsubscribe_all(ws)
+                cleanup_succeeded = True
+            except Exception as exc:
+                cleanup_error = cleanup_error or exc
             try:
                 err = ErrorEvent(code="forbidden", message="Access revoked")
                 await ws.send_json(err.model_dump(mode="json"))
                 await ws.close(code=1008)
             except (WebSocketDisconnect, RuntimeError):
                 pass
+            if cleanup_succeeded:
+                self._forget_socket_identity(ws)
+        if cleanup_error is not None:
+            raise cleanup_error
 
-    async def handle_revocation(self, user_id: UUID) -> None:
-        """RevocationHandler protocol implementation to evict user on domain revocation."""
-        await self.evict_user(user_id)
+    async def handle_membership_revocation(self, user_id: UUID) -> None:
+        """Evict every local session after user-wide channel membership loss.
 
-    async def subscribe(self, websocket: WebSocket, channel_id: UUID) -> None:
-        """Subscribe a websocket to a channel."""
-        self._subscriptions[channel_id].add(websocket)
+        Exceptions intentionally cross this boundary. The RabbitMQ consumer uses them
+        to reject and requeue a valid event instead of acknowledging a revocation that
+        Communications has not fully applied.
+        """
+        await self._evict_sockets(list(self._user_sockets.get(user_id, set())))
 
-        # Start listening to the fanout adapter for this channel if not already listening
-        if channel_id not in self._listener_tasks:
-            task = asyncio.create_task(self._listen_to_adapter(channel_id))
-            self._listener_tasks[channel_id] = task
+    async def handle_session_revocation(self, user_id: UUID, session_id: UUID) -> None:
+        """Evict only sockets authenticated by the session that Users revoked.
 
-    def unsubscribe(self, websocket: WebSocket, channel_id: UUID) -> None:
-        """Remove a websocket from a channel subscription."""
-        if channel_id in self._subscriptions:
-            self._subscriptions[channel_id].discard(websocket)
-            if not self._subscriptions[channel_id]:
-                del self._subscriptions[channel_id]
-                # Cancel the listener task if no more local subscribers
-                if channel_id in self._listener_tasks:
-                    self._listener_tasks[channel_id].cancel()
-                    del self._listener_tasks[channel_id]
+        A user may be logged in on several devices. The event's stable session ID is
+        therefore part of the enforcement key; user-wide eviction would incorrectly
+        log out unrelated valid sessions.
+        """
+        await self._evict_sockets(list(self._session_sockets.get((user_id, session_id), set())))
 
-    def unsubscribe_all(self, websocket: WebSocket) -> None:
-        """Remove a websocket from all subscriptions (e.g. on disconnect)."""
+    async def subscribe(
+        self,
+        websocket: WebSocket,
+        channel_id: UUID,
+        *,
+        recovering: bool = False,
+    ) -> None:
+        """Attach a socket after making this process's live binding available.
+
+        The subscription lock gives first-subscriber setup a single owner. Broker
+        preparation happens before local admission, and a retained cleanup marker is
+        released before replacement, so callers never receive success for a stale or
+        missing process queue. ``recovering`` causes live arrivals to buffer until the
+        router completes its durable-history handoff.
+        """
+        async with self._subscription_lock:
+            if websocket in self._subscriptions.get(channel_id, {}):
+                raise AlreadySubscribedError(f"socket is already subscribed to {channel_id}")
+            if (
+                channel_id in self._subscriptions
+                and not self._subscriptions[channel_id]
+                and channel_id not in self._listener_tasks
+            ):
+                # A prior final-subscriber cleanup failed. Finish releasing that
+                # retained adapter resource before creating a replacement listener.
+                await self.adapter.release_subscription(channel_id)
+                self._subscriptions.pop(channel_id, None)
+            # Prepare before retaining the socket: a broker failure must not leave a
+            # local subscription that never receives cross-process events.
+            if channel_id not in self._listener_tasks:
+                await self.adapter.prepare_subscription(channel_id)
+            self._subscriptions[channel_id][websocket] = _LocalSubscription(
+                websocket=websocket,
+                recovering=recovering,
+            )
+            if channel_id not in self._listener_tasks:
+                self._listener_tasks[channel_id] = asyncio.create_task(
+                    self._listen_to_adapter(channel_id)
+                )
+
+    async def complete_recovery(
+        self,
+        websocket: WebSocket,
+        channel_id: UUID,
+        *,
+        through_sequence: int,
+    ) -> None:
+        """Atomically move one socket from durable replay to live delivery.
+
+        The router has already sent history through ``through_sequence``. Under the
+        per-socket delivery lock, buffered events are sorted, duplicates at or below
+        that high-water mark are dropped by :meth:`_deliver`, and newer events are sent
+        before normal live writes resume. This closes the query-to-listen race without
+        claiming exactly-once network delivery.
+        """
+        subscription = self._subscriptions.get(channel_id, {}).get(websocket)
+        if subscription is None:
+            return
+        async with subscription.delivery_lock:
+            subscription.last_sequence = through_sequence
+            buffered = sorted(
+                subscription.buffered_events,
+                key=lambda event: self._event_sequence(event) or 0,
+            )
+            subscription.buffered_events.clear()
+            for message_json in buffered:
+                await self._deliver(subscription, message_json)
+            subscription.recovering = False
+
+    async def unsubscribe(self, websocket: WebSocket, channel_id: UUID) -> None:
+        """Remove one socket and release the channel when it was the last local user.
+
+        Listener cancellation and adapter release occur while first/last-subscriber
+        transitions are serialized. If release fails, an empty subscription entry is
+        restored as a retry marker; dropping that marker could leak a broker channel
+        and let future admission reuse uncertain state.
+        """
+        async with self._subscription_lock:
+            subscriptions = self._subscriptions.get(channel_id)
+            if subscriptions is None:
+                return
+            subscriptions.pop(websocket, None)
+            if subscriptions:
+                return
+            del self._subscriptions[channel_id]
+            task = self._listener_tasks.pop(channel_id, None)
+            if task is not None and task is not asyncio.current_task():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            try:
+                await self.adapter.release_subscription(channel_id)
+            except Exception:
+                # Keep a cleanup marker so a retried disconnect/revocation can
+                # attempt to release the adapter resource again.
+                self._subscriptions[channel_id] = {}
+                raise
+
+    async def unsubscribe_all(self, websocket: WebSocket) -> None:
+        """Apply final-subscriber cleanup to every channel owned by one socket.
+
+        A snapshot of channel identifiers permits :meth:`unsubscribe` to mutate the
+        indexes safely. The first cleanup failure propagates so revocation delivery can
+        be retried rather than falsely acknowledged.
+        """
         channels = list(self._subscriptions.keys())
         for channel_id in channels:
-            self.unsubscribe(websocket, channel_id)
+            await self.unsubscribe(websocket, channel_id)
 
     async def _listen_to_adapter(self, channel_id: UUID) -> None:
-        """Background task that reads from the fanout adapter and broadcasts to local websockets."""
+        """Own the single process-level listener for an active channel.
+
+        Live events are either buffered for recovering sockets or delivered under each
+        socket's ordering lock. A socket write failure removes only that subscriber.
+        An adapter failure removes all affected local subscriptions, reports temporary
+        delivery loss, and retries adapter release under the subscription lock; failed
+        release leaves an empty marker for the next operation to finish.
+        """
         try:
             async for message_json in self.adapter.subscribe(channel_id):
-                websockets = self._subscriptions.get(channel_id, set()).copy()
-                for ws in websockets:
+                subscriptions = list(self._subscriptions.get(channel_id, {}).values())
+                for subscription in subscriptions:
                     try:
-                        await ws.send_text(message_json)
+                        async with subscription.delivery_lock:
+                            if subscription.recovering:
+                                subscription.buffered_events.append(message_json)
+                            else:
+                                await self._deliver(subscription, message_json)
+                    except LiveSequenceGapError as exc:
+                        logger.warning(
+                            "Live sequence gap for channel %s, removing subscriber: %s",
+                            channel_id,
+                            exc,
+                        )
+                        with suppress(WebSocketDisconnect, RuntimeError):
+                            error = ErrorEvent(
+                                code="delivery_unavailable",
+                                message=(
+                                    "Live delivery gap detected; recover from your last sequence"
+                                ),
+                            )
+                            await subscription.websocket.send_json(error.model_dump(mode="json"))
+                        await self.unsubscribe(subscription.websocket, channel_id)
                     except (WebSocketDisconnect, RuntimeError) as exc:
                         logger.warning(
                             "WebSocket send failed for channel %s, removing subscriber: %s",
                             channel_id,
                             exc,
                         )
-                        self.unsubscribe(ws, channel_id)
+                        await self.unsubscribe(subscription.websocket, channel_id)
         except asyncio.CancelledError:
-            # Task cancelled when last subscriber leaves
-            pass
+            raise
+        except Exception as exc:
+            logger.error("Fan-out listener failed for channel %s: %s", channel_id, exc)
+            async with self._subscription_lock:
+                subscriptions = list(self._subscriptions.pop(channel_id, {}).values())
+                self._listener_tasks.pop(channel_id, None)
+                try:
+                    await self.adapter.release_subscription(channel_id)
+                except Exception as cleanup_exc:
+                    # Any listener failure may leave an adapter channel retained by
+                    # its generator cleanup. Keep an explicit marker so the next
+                    # subscribe retries release before preparing a replacement.
+                    self._subscriptions[channel_id] = {}
+                    logger.error(
+                        "Fan-out cleanup failed for channel %s: %s",
+                        channel_id,
+                        cleanup_exc,
+                    )
+            error = ErrorEvent(
+                code="delivery_unavailable",
+                message="Live channel delivery is temporarily unavailable",
+            ).model_dump(mode="json")
+            for subscription in subscriptions:
+                with suppress(WebSocketDisconnect, RuntimeError):
+                    await subscription.websocket.send_json(error)
+        finally:
+            if self._listener_tasks.get(channel_id) is asyncio.current_task():
+                self._listener_tasks.pop(channel_id, None)
+
+    @staticmethod
+    def _event_sequence(message_json: str) -> int | None:
+        """Extract the ordering key without turning malformed live data into a crash.
+
+        The broker payload is still an external boundary. Missing or invalid sequence
+        data returns ``None`` and therefore cannot advance the deduplication cursor.
+        Schema validation at publication remains the primary contract enforcement.
+        """
+        try:
+            sequence = json.loads(message_json)["message"]["sequence"]
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+            return None
+        return sequence if isinstance(sequence, int) else None
+
+    async def _deliver(
+        self,
+        subscription: _LocalSubscription,
+        message_json: str,
+    ) -> None:
+        """Send a live event only when it is newer than the socket's known cursor.
+
+        The cursor advances only after the WebSocket write succeeds. This suppresses
+        overlap between history and the recovery buffer, but clients must still
+        deduplicate by persisted message identity across uncertain network outcomes.
+        """
+        sequence = self._event_sequence(message_json)
+        if sequence is None:
+            raise LiveSequenceGapError("live event has no valid channel sequence")
+        if subscription.last_sequence is not None and sequence <= subscription.last_sequence:
+            return
+        if subscription.last_sequence is not None and sequence != subscription.last_sequence + 1:
+            raise LiveSequenceGapError(
+                f"expected {subscription.last_sequence + 1}, received {sequence}"
+            )
+        await subscription.websocket.send_text(message_json)
+        subscription.last_sequence = sequence
+
+    async def close(self) -> None:
+        """Stop listener tasks before the application closes adapter resources.
+
+        Lifespan shutdown is the ownership boundary: tasks are cancelled and awaited,
+        then the factory closes the adapter connection. Awaiting cancellation prevents
+        listener finalizers from racing a connection that has already been destroyed.
+        """
+        tasks = list(self._listener_tasks.values())
+        self._listener_tasks.clear()
+        self._subscriptions.clear()
+        self._user_sockets.clear()
+        self._session_sockets.clear()
+        self._socket_identities.clear()
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)

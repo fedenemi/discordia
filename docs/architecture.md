@@ -37,7 +37,10 @@ MongoDB, RabbitMQ, or the API gateway.
 
 ### Realtime authentication and channel authorization
 
-A WebSocket connection requires trusted identity forwarded by the API Gateway via the `X-Discordia-User-Id` header during the HTTP handshake. Missing or malformed identities are rejected with WebSocket close code `1008` (Policy Violation) prior to accepting the connection.
+A WebSocket connection requires trusted identity forwarded by the API Gateway via the
+`X-Discordia-User-Id` and `X-Discordia-Session-Id` headers during the HTTP handshake.
+Missing or malformed identities are rejected with WebSocket close code `1008` (Policy
+Violation) prior to accepting the connection.
 
 Channel operations are verified via the `ChannelAccessVerifier` port:
 - `can_view_channel(user_id, channel_id)`: gates the `subscribe` command.
@@ -47,18 +50,47 @@ In integrated environments, `HttpServersChannelAccessVerifier` checks permission
 
 ### Access loss and revocation enforcement
 
-Active connections are registered in `ConnectionManager` indexed by `user_id`. When a user's membership is revoked or their session expires:
-- An asynchronous consumer (`RabbitMQRevocationConsumer`) listens to `servers.membership_changed.v1` (with `present: false`) and `users.session_revoked.v1` events on the topic exchange `discordia.events`.
-- When an eviction event is received, `ConnectionManager.evict_user` emits a `forbidden` error event, unsubscribes the client from all channels, and closes all associated sockets with code `1008`.
+Active connections are registered in `ConnectionManager` by both `user_id` and
+`session_id`:
 
-Local active connections are tracked by `ConnectionManager`. Multi-instance event distribution is abstracted behind the `FanoutAdapter` protocol; local standalone development uses `MemoryFanoutAdapter`. Production distributed fan-out (e.g. Redis/RabbitMQ) will be wired in DIS-134. Media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
+- An asynchronous consumer (`RabbitMQRevocationConsumer`) listens to `servers.membership_changed.v1` (with `present: false`) and `users.session_revoked.v1` events on the topic exchange `discordia.events`.
+- A session revocation closes only sockets carrying that session. Membership loss is
+  user-wide and closes every local session for that user.
+- Each Communications instance owns a uniquely named durable revocation queue. This
+  retains enforcement events while its consumer is temporarily offline and ensures
+  every instance gets a copy; sharing one queue would load-balance events incorrectly.
+
+Local active connections are tracked by `ConnectionManager`. Multi-instance event
+distribution is abstracted behind the `FanoutAdapter` protocol. Standalone execution
+without broker settings uses `MemoryFanoutAdapter`; integrated execution uses a
+`RabbitMQFanoutAdapter` with one exclusive, auto-delete queue per process and actively
+subscribed channel. A direct exchange copies each persisted event to every process
+that currently owns a recipient socket.
+
+Fan-out messages are non-persistent and acknowledged before local socket writes.
+RabbitMQ therefore does not become a second message history or retry an event into an
+unrelated socket. MongoDB remains authoritative, message identifiers/sequences allow
+deduplication, and `subscribe.after` repairs missed delivery after reconnect. A failed
+publish preserves the persistence acknowledgement and returns
+`delivery_unavailable`; readiness fails while the broker connection is unavailable.
+
+Reconnect first binds the transient live queue, then snapshots MongoDB's durable
+channel high-water sequence. Communications sends every persisted row through that
+snapshot before releasing buffered live events above it. This history-to-live handoff
+prevents an event committed during recovery from being missed, displayed before older
+history, or displayed twice. A cursor ahead of durable history is rejected. A gap in
+live sequence delivery stops that channel subscription and asks the client to recover
+from its last cursor instead of silently skipping the missing event.
+Media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
 
 ## Health and lifecycle
 
-`/livez` checks only the process. `/readyz` checks a writable replica-set primary,
-required collection names and the expected migration version within a deadline;
-it does not audit validators or indexes. An optional configured replica-set name
-pins its identity; omitting the name permits discovery, not standalone operation.
+`/livez` checks only the process. `/readyz` checks both the RabbitMQ fan-out connection
+and a writable replica-set primary, required collection names and the expected
+migration version within a deadline; it does not audit validators or indexes. An
+optional configured replica-set name pins its identity; omitting the name permits
+discovery, not standalone operation. The in-memory standalone adapter has no external
+readiness dependency.
 
 The application owns one lazy lifespan client and closes it on shutdown. Each
 readiness probe creates and closes a separate client with shorter timeout caps;
@@ -76,4 +108,3 @@ An asynchronous background worker (`OutboxProcessor`) runs continuously during t
 - Publishes the payload to the durable topic exchange `discordia.events` with routing key `communications.message_created.v1`.
 - On successful publication, marks the record as `published`, unsets `lease_id`, timestamps `published_at`, and computes `purge_after` for eventual TTL collection cleanup.
 - On transient failure, schedules exponential retry backoff and increments `attempt_count`. If `max_attempts` is exhausted, transitions the record to `failed` and records `last_error_code`.
-

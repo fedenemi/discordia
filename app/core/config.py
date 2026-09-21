@@ -80,7 +80,15 @@ class MongoMigrationSettings(BaseSettings):
 
 
 class RabbitMQSettings(BaseModel):
-    """Describe the RabbitMQ connection and publication settings."""
+    """Validate one broker identity used by three distinct runtime responsibilities.
+
+    Domain-event publication, revocation consumption, and realtime fan-out use separate
+    connections so failure or channel closure in one path cannot silently interrupt
+    another. Exchange names are configurable because every publisher and consumer must
+    agree on topology, while bounded connection and confirmation timeouts prevent
+    readiness or a WebSocket command from waiting indefinitely. The password remains a
+    ``SecretStr`` and is revealed only inside the RabbitMQ adapters.
+    """
 
     host: str = Field(min_length=1)
     port: int = Field(default=5672, ge=1, le=65535)
@@ -89,6 +97,12 @@ class RabbitMQSettings(BaseModel):
     virtual_host: str = Field(default="/")
     connection_timeout_seconds: float = Field(default=2.0, gt=0, le=60)
     events_exchange: str = Field(default="discordia.events", min_length=1)
+    revocation_queue_name: str = Field(
+        default="discordia.communications.revocations.local",
+        min_length=1,
+    )
+    fanout_exchange: str = Field(default="discordia.realtime", min_length=1)
+    fanout_publish_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
 
 class OutboxSettings(BaseModel):
