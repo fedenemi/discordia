@@ -116,6 +116,7 @@ def test_rabbitmq_settings_validation() -> None:
     assert settings.host == "rabbitmq.local"
     assert settings.port == 5672
     assert settings.virtual_host == "/"
+    assert settings.tls is False
     assert settings.connection_timeout_seconds == 2.0
     assert settings.events_exchange == "discordia.events"
     assert settings.revocation_queue_name == "discordia.communications.revocations.local"
@@ -137,6 +138,7 @@ def test_settings_reads_rabbitmq_and_outbox_environment(monkeypatch: pytest.Monk
         "RABBITMQ_USER": "rabbit_user",
         "RABBITMQ_PASSWORD": "rabbit_password",
         "RABBITMQ_VIRTUAL_HOST": "/vhost",
+        "RABBITMQ_TLS": "true",
         "RABBITMQ_CONNECTION_TIMEOUT_SECONDS": "3.5",
         "RABBITMQ_EVENTS_EXCHANGE": "custom.events",
         "RABBITMQ_REVOCATION_QUEUE_NAME": "communications.blue.revocations",
@@ -156,6 +158,7 @@ def test_settings_reads_rabbitmq_and_outbox_environment(monkeypatch: pytest.Monk
     assert settings.rabbitmq.user == "rabbit_user"
     assert settings.rabbitmq.password.get_secret_value() == "rabbit_password"
     assert settings.rabbitmq.virtual_host == "/vhost"
+    assert settings.rabbitmq.tls is True
     assert settings.rabbitmq.connection_timeout_seconds == 3.5
     assert settings.rabbitmq.events_exchange == "custom.events"
     assert settings.rabbitmq.revocation_queue_name == "communications.blue.revocations"
