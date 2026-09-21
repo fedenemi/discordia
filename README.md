@@ -60,6 +60,9 @@ set `SERVERS_BASE_URL`, `COMMUNICATIONS_BASE_URL`, and
 `RECOVERY_EMAIL_LINK_BASE_URL` explicitly. Keep `CHANNEL_READ_ENABLED` and
 `CHANNEL_UNREAD_ENABLED` disabled until Communications publishes the exact
 sequence-validation contract.
+The production profile also enables the gateway boundary, so set the runtime-only
+`GATEWAY_SERVICE_AUTH_CREDENTIAL` to the same value Kong uses. Public API traffic
+without that header is rejected; health probes remain public.
 
 ## Persistence and migration
 

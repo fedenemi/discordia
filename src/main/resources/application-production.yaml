@@ -2,6 +2,9 @@ server:
   address: ${SERVER_ADDRESS:0.0.0.0}
 
 discordia:
+  gateway-service-auth:
+    enabled: true
+    credential: ${GATEWAY_SERVICE_AUTH_CREDENTIAL}
   channel-read:
     servers-base-url: ${SERVERS_BASE_URL}
     communications-base-url: ${COMMUNICATIONS_BASE_URL}

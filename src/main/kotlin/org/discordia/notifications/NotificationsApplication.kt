@@ -3,6 +3,7 @@ package org.discordia.notifications
 import kotlin.system.exitProcess
 import org.discordia.notifications.config.ChannelReadProperties
 import org.discordia.notifications.config.DatabaseProperties
+import org.discordia.notifications.config.GatewayServiceAuthProperties
 import org.discordia.notifications.config.HealthReadinessProperties
 import org.discordia.notifications.config.RabbitProbeProperties
 import org.discordia.notifications.config.RecoveryEmailProperties
@@ -22,6 +23,7 @@ import org.springframework.core.env.Profiles
     RabbitProbeProperties::class,
     SmtpProbeProperties::class,
     HealthReadinessProperties::class,
+    GatewayServiceAuthProperties::class,
 )
 class NotificationsApplication
 
