@@ -45,9 +45,10 @@ Successful validation is deliberately not cached. Public keys are cached per
 Gateway worker because key material is immutable for that worker's configuration;
 rotation changes the declarative ring and restarts/reloads workers.
 
-The only access-token-public routes currently implemented are login, refresh,
-current-session logout, and health. CORS preflight is also exempt. Registration
-and recovery remain protected-by-default until their exact public routes exist.
+The access-token-public routes currently implemented are login, refresh,
+current-session logout, registration, and health. CORS preflight is also exempt.
+Recovery remains protected-by-default until DIS-164 defines its gateway
+contract; other Users paths remain protected-by-default.
 
 `401 invalid_session` covers every credential or current-state rejection.
 `503 session_validation_unavailable` covers missing configured key material,
