@@ -16,8 +16,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.discordia.notifications.config.RabbitProbeProperties
 import org.junit.jupiter.api.Test
-import org.mockito.BDDMockito.given
 import org.mockito.ArgumentMatchers.any
+import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.springframework.boot.amqp.autoconfigure.RabbitProperties
