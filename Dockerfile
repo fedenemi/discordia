@@ -17,6 +17,7 @@ ENV KONG_DATABASE=off \
     KONG_PROXY_ACCESS_LOG=/dev/stdout \
     KONG_PROXY_ERROR_LOG=/dev/stderr \
     KONG_STATUS_ACCESS_LOG=off \
+    KONG_NGINX_MAIN_ENV=DISCORDIA_BACKEND_SERVICE_CREDENTIAL \
     KONG_NGINX_WORKER_PROCESSES=auto
 
 ENTRYPOINT ["/usr/local/bin/discordia-gateway-entrypoint.sh"]

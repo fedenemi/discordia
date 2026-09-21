@@ -13,6 +13,11 @@ openssl pkey -in "$temporary_directory/private.pem" -pubout \
 chmod 755 "$temporary_directory"
 chmod 644 "$temporary_directory/private.pem" "$temporary_directory/public.pem"
 
+docker run --rm \
+  --entrypoint sh \
+  "$gateway_image" \
+  -c 'kong prepare -p /tmp/kong >/dev/null && grep -F "env DISCORDIA_BACKEND_SERVICE_CREDENTIAL;" /tmp/kong/nginx.conf >/dev/null'
+
 tests_mount="$repository_root/tests"
 keys_mount="$temporary_directory"
 if [[ ! -S /var/run/docker.sock ]] && command -v wslpath >/dev/null 2>&1; then
