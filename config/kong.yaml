@@ -28,6 +28,8 @@ plugins:
           path: /api/v1/users/sessions/refresh
         - method: DELETE
           path: /api/v1/users/sessions/current
+        - method: POST
+          path: /api/v1/users
   - name: correlation-id
     config:
       header_name: X-Request-ID
@@ -36,6 +38,7 @@ plugins:
   - name: cors
     config:
       origins:
+        # DISCORDIA_CORS_ORIGINS_START
         - http://localhost:8081
         - http://127.0.0.1:8081
         - http://localhost:5173
@@ -44,6 +47,7 @@ plugins:
         - http://127.0.0.1:18007
         - http://localhost:18008
         - http://127.0.0.1:18008
+        # DISCORDIA_CORS_ORIGINS_END
       methods:
         - GET
         - POST
@@ -117,6 +121,20 @@ services:
       - name: users-login
         paths:
           - ~/api/v1/users/sessions$
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 10
+              limit_by: ip
+              policy: local
+              fault_tolerant: false
+      - name: users-registration
+        paths:
+          - ~/api/v1/users$
+        regex_priority: 100
         methods:
           - POST
         strip_path: false
