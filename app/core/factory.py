@@ -19,6 +19,7 @@ from app.integrations.channel_access import (
     HttpServersChannelAccessVerifier,
     set_channel_access_verifier,
 )
+from app.integrations.fanout import RabbitMQFanoutAdapter
 from app.integrations.rabbitmq import (
     EventPublisher,
     MemoryEventPublisher,
@@ -32,7 +33,8 @@ from app.modules.messages.exceptions import (
 )
 from app.modules.messages.outbox import OutboxProcessor
 from app.modules.messages.router import router as messages_router
-from app.modules.realtime.router import get_connection_manager
+from app.modules.realtime.adapter import FanoutAdapter, MemoryFanoutAdapter
+from app.modules.realtime.manager import ConnectionManager
 from app.modules.realtime.router import router as realtime_router
 
 
@@ -46,6 +48,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        """Own startup ordering and teardown for every external boundary.
+
+        MongoDB, HTTP authorization, durable event publication, realtime fan-out, and
+        revocation consumption have separate resources even when they share a provider.
+        Startup occurs inside ``try`` so partial initialization still reaches cleanup.
+        Shutdown reverses active work before closing adapters: revocation callbacks and
+        socket listeners stop before broker connections, and database resources close
+        last after background publication has ended.
+        """
         resolved_settings = settings or Settings()
         client = create_mongo_client(resolved_settings.mongodb)
 
@@ -93,9 +104,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         application.state.event_publisher = publisher
         application.state.outbox_processor = outbox_processor
-        outbox_processor.start()
 
-        connection_manager = get_connection_manager()
+        fanout_adapter: FanoutAdapter
+        if resolved_settings.rabbitmq is not None:
+            fanout_adapter = RabbitMQFanoutAdapter(resolved_settings.rabbitmq)
+        else:
+            fanout_adapter = MemoryFanoutAdapter()
+        connection_manager = ConnectionManager(fanout_adapter)
+        application.state.fanout_adapter = fanout_adapter
+        application.state.connection_manager = connection_manager
         revocation_consumer: RabbitMQRevocationConsumer | MemoryRevocationConsumer
         if resolved_settings.rabbitmq is not None:
             revocation_consumer = RabbitMQRevocationConsumer(
@@ -107,12 +124,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 handler=connection_manager,
             )
         application.state.revocation_consumer = revocation_consumer
-        await revocation_consumer.start()
 
         try:
+            outbox_processor.start()
+            await fanout_adapter.start()
+            await revocation_consumer.start()
             yield
         finally:
             await revocation_consumer.stop()
+            await connection_manager.close()
+            await fanout_adapter.close()
             await outbox_processor.stop()
             await publisher.close()
             await http_client.aclose()
@@ -123,6 +144,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+    # Starlette permits test clients that do not enter the lifespan context. Keep
+    # those isolated transport tests process-local; a running application replaces
+    # this manager with its configured adapter before it accepts real traffic.
+    application.state.connection_manager = ConnectionManager(MemoryFanoutAdapter())
     application.add_exception_handler(ChannelStreamFencedError, channel_stream_fenced_handler)
     application.add_exception_handler(MessageValidationError, message_validation_handler)
     application.include_router(health_router)
