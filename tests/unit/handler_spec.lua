@@ -51,6 +51,7 @@ rawset(_G, "kong", {
 local handler = require "kong.plugins.discordia-session-auth.handler"
 local conf = {
   public_routes = {
+    { method = "POST", path = "/api/v1/users" },
     { method = "POST", path = "/api/v1/users/sessions" },
   },
 }
@@ -81,6 +82,12 @@ local function assert_identity_was_cleared()
 end
 
 reset("POST", "/api/v1/users/sessions")
+handler:access(conf)
+assert_identity_was_cleared()
+assert(cleared.Authorization)
+assert(exited == nil and injected["X-Discordia-User-Id"] == nil)
+
+reset("POST", "/api/v1/users")
 handler:access(conf)
 assert_identity_was_cleared()
 assert(cleared.Authorization)
