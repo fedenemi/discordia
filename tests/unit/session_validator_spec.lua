@@ -3,6 +3,13 @@
 local cjson = require "cjson.safe"
 local next_response
 local next_error
+local original_getenv = os.getenv
+os.getenv = function(name)
+  if name == "DISCORDIA_BACKEND_SERVICE_CREDENTIAL" then
+    return "gateway-test-credential"
+  end
+  return original_getenv(name)
+end
 
 package.loaded["resty.http"] = {
   new = function()
@@ -23,6 +30,7 @@ package.loaded["resty.http"] = {
       request = function(_, request)
         assert(request.method == "POST")
         assert(request.path == "/internal/v1/session-validations")
+        assert(request.headers["X-Discordia-Gateway-Authorization"] == "gateway-test-credential")
         local body = assert(cjson.decode(request.body))
         assert(body.user_id == "00000000-0000-4000-8000-000000000001")
         assert(body.session_id == "00000000-0000-4000-8000-000000000002")
@@ -55,6 +63,7 @@ local claims = {
   sv = 3,
 }
 local conf = {
+  service_auth_header = "X-Discordia-Gateway-Authorization",
   session_validation_url = "http://users:8000/internal/v1/session-validations",
   session_validation_timeout_ms = 2000,
   session_validation_max_response_bytes = 4096,

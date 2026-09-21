@@ -9,6 +9,7 @@ plugins:
       clock_tolerance_seconds: 30
       maximum_lifetime_seconds: 900
       maximum_token_length: 4096
+      service_auth_header: X-Discordia-Gateway-Authorization
       session_validation_url: http://users:8000/internal/v1/session-validations
       session_validation_timeout_ms: 2000
       session_validation_max_response_bytes: 4096
@@ -36,6 +37,7 @@ plugins:
   - name: cors
     config:
       origins:
+        # DISCORDIA_CORS_ORIGINS_START
         - http://localhost:8081
         - http://127.0.0.1:8081
         - http://localhost:5173
@@ -44,6 +46,7 @@ plugins:
         - http://127.0.0.1:18007
         - http://localhost:18008
         - http://127.0.0.1:18008
+        # DISCORDIA_CORS_ORIGINS_END
       methods:
         - GET
         - POST
@@ -117,6 +120,20 @@ services:
       - name: users-login
         paths:
           - ~/api/v1/users/sessions$
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 10
+              limit_by: ip
+              policy: local
+              fault_tolerant: false
+      - name: users-registration
+        paths:
+          - ~/api/v1/users$
+        regex_priority: 100
         methods:
           - POST
         strip_path: false

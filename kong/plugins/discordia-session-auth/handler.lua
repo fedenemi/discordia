@@ -22,6 +22,14 @@ local function clear_untrusted_identity()
   end
 end
 
+local function replace_backend_credential(conf)
+  kong.service.request.clear_header(conf.service_auth_header)
+  local credential = os.getenv("DISCORDIA_BACKEND_SERVICE_CREDENTIAL")
+  if credential and credential ~= "" then
+    kong.service.request.set_header(conf.service_auth_header, credential)
+  end
+end
+
 local function is_public_request(conf)
   if kong.request.get_method() == "OPTIONS" then
     return true
@@ -56,6 +64,7 @@ function SessionAuth:access(conf)
   local token = bearer_token()
   clear_untrusted_identity()
   kong.service.request.clear_header("Authorization")
+  replace_backend_credential(conf)
   if is_public_request(conf) then
     return
   end

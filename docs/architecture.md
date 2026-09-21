@@ -67,17 +67,18 @@ credentials, refresh tokens, cookie origins, and session state.
 | `POST /api/v1/users/sessions` | Exchanges email/password for a session; limited to 10 attempts/minute/IP in addition to the general limit |
 | `POST /api/v1/users/sessions/refresh` | Uses exactly one refresh credential source to rotate the session credential |
 | `DELETE /api/v1/users/sessions/current` | Uses the refresh credential and stays idempotent even when it is missing or invalid |
+| `POST /api/v1/users` | Creates an account; limited to 10 attempts/minute/IP |
 | `GET /livez`, `GET /readyz` | Gateway orchestration probes |
 
 All `OPTIONS` requests bypass session authentication so the CORS plugin can
-answer browser preflights. Recovery paths are not listed until their owning
-issues define exact contracts; an unlisted route is protected by default.
+answer browser preflights. Registration is public and recovery remains
+protected-by-default until DIS-164 defines the gateway contract.
 
 ## Routing boundary
 
 | Public path | Owner | Notes |
 | --- | --- | --- |
-| `/api/v1/users` | Users | Accounts, authentication, and sessions |
+| `/api/v1/users` | Users | Accounts, authentication, and sessions; registration is public and rate-limited |
 | `/api/v1/profiles` | Users | Public and private profile data |
 | `/api/v1/servers` | Servers | Servers, membership, channels, roles, and permissions |
 | `/api/v1/messages` | Communications | Durable messaging operations |
@@ -103,7 +104,7 @@ has a narrower 10 requests per minute per-IP limit. An account-keyed limiter was
 not added: Kong has no trusted account identity before credential verification,
 and parsing an email from the login body into a rate-limit key would add sensitive
 body handling at the edge. Users independently caps concurrent Argon2 work.
-Recovery limits remain pending the recovery contract.
+Recovery limits remain pending the recovery contract in DIS-164.
 
 The local deployment uses one gateway instance. Counters reset when that
 instance restarts and are not shared between replicas. Revisit counter
