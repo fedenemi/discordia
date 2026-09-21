@@ -9,6 +9,7 @@ plugins:
       clock_tolerance_seconds: 30
       maximum_lifetime_seconds: 900
       maximum_token_length: 4096
+      service_auth_header: X-Discordia-Gateway-Authorization
       session_validation_url: http://users:8000/internal/v1/session-validations
       session_validation_timeout_ms: 2000
       session_validation_max_response_bytes: 4096
@@ -28,8 +29,6 @@ plugins:
           path: /api/v1/users/sessions/refresh
         - method: DELETE
           path: /api/v1/users/sessions/current
-        - method: POST
-          path: /api/v1/users
   - name: correlation-id
     config:
       header_name: X-Request-ID
