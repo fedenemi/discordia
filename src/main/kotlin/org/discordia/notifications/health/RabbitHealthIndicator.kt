@@ -1,6 +1,7 @@
 package org.discordia.notifications.health
 
 import com.rabbitmq.client.ConnectionFactory
+import javax.net.ssl.SSLContext
 import org.discordia.notifications.config.RabbitProbeProperties
 import org.springframework.boot.amqp.autoconfigure.RabbitProperties
 import org.springframework.boot.health.contributor.Health
@@ -35,10 +36,22 @@ class RabbitHealthIndicator(
                         virtualHost = rabbitProperties.determineVirtualHost()
                         setConnectionTimeout(probeProperties.connectionTimeout.toIntMillis())
                         setHandshakeTimeout(probeProperties.handshakeTimeout.toIntMillis())
+                        configureTls(rabbitProperties)
                     }
                 factory.newConnection().use { connection -> check(connection.isOpen) }
             }
             .fold(onSuccess = { Health.up().build() }, onFailure = { Health.down().build() })
+}
+
+/** Applies the runtime client's default-trust-store TLS and hostname-verification policy. */
+private fun ConnectionFactory.configureTls(properties: RabbitProperties) {
+    val ssl = properties.ssl
+    if (!ssl.determineEnabled()) return
+
+    useSslProtocol(SSLContext.getDefault())
+    if (ssl.isVerifyHostname) {
+        enableHostnameVerification()
+    }
 }
 
 /** Converts a duration to the RabbitMQ client's positive, bounded millisecond representation. */
