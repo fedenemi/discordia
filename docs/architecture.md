@@ -88,6 +88,13 @@ issues define exact contracts; an unlisted route is protected by default.
 WebRTC media does not pass through Kong or Communications. Only signaling uses
 the proxied WebSocket connection.
 
+The local declarative configuration sends Communications HTTP requests and
+WebSocket handshakes through an explicit round-robin upstream with two targets.
+Kong chooses the process only when opening the connection; it does not migrate an
+established WebSocket. Communications therefore uses its RabbitMQ fan-out boundary
+to copy persisted live events to subscribers attached to either process, while
+MongoDB remains the durable recovery source.
+
 ## Rate limiting
 
 Kong uses the `local` policy with counters in node-local memory. The general

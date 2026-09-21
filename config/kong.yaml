@@ -71,6 +71,15 @@ plugins:
           - X-Frame-Options:DENY
           - Referrer-Policy:no-referrer
 
+upstreams:
+  - name: communications-upstream
+    algorithm: round-robin
+    targets:
+      - target: communications:8000
+        weight: 100
+      - target: communications-replica:8000
+        weight: 100
+
 services:
   - name: gateway-liveness
     url: http://127.0.0.1:8100
@@ -145,7 +154,7 @@ services:
     plugins: *standard-rate-limit
 
   - name: communications
-    url: http://communications:8000
+    url: http://communications-upstream
     connect_timeout: 5000
     read_timeout: 3600000
     write_timeout: 5000
