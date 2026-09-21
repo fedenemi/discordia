@@ -37,6 +37,30 @@ decisions for every requested resource.
 Direct service calls are limited to health, OpenAPI, isolated tests, and trusted
 local diagnostics. They are not an alternative client integration path.
 
+
+## Internal channel-access provider
+
+`POST /internal/v1/channel-access-decisions` is mounted separately from the
+public `/servers` router and is read-only. Communications uses the single-
+channel form for message and realtime admission; Notifications uses the
+visibility-page form for text-channel read scopes. Both callers authenticate
+with the configured `INTERNAL_SERVICE_AUTH_HEADER` and the runtime-only
+`INTERNAL_SERVICE_CREDENTIAL`.
+
+Single-channel requests may omit `server_id`—as Communications does for
+subscriptions and history—and Servers derives the server through `channel_id`;
+a supplied server remains an enforced constraint. Visibility-page requests
+must include `server_id`.
+
+The provider returns the current membership ID and positive `access_version`
+with each successful decision. It returns the same `404 {"allowed": false}`
+body for missing, cross-server, inaccessible, or permission-denied resources,
+so this service boundary cannot become a resource-discovery API. The page
+form uses an opaque `(created_at, id)` keyset cursor and rechecks authorization
+on every request; it returns text channels only and is backed by the partial
+`ix_channels_server_text_created_at_id` keyset index. No channel overrides,
+role management, caching, events, or mutations belong to this boundary.
+
 ## Persistence and lifecycle
 
 Servers owns the `discordia_servers` PostgreSQL database. API operations use the

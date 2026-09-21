@@ -4,12 +4,17 @@ from pydantic import ValidationError
 from app.core.config import DatabaseMigrationSettings, DatabaseSettings, Settings
 
 
-def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+def _set_runtime_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Provide the unrelated required database settings for config tests."""
     monkeypatch.setenv("DATABASE_HOST", "servers-db")
     monkeypatch.setenv("DATABASE_PORT", "5432")
     monkeypatch.setenv("DATABASE_NAME", "discordia_servers")
     monkeypatch.setenv("DATABASE_USER", "servers_service")
     monkeypatch.setenv("DATABASE_PASSWORD", "not-a-real-secret")
+
+
+def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_runtime_environment(monkeypatch)
     monkeypatch.setenv("HEALTH_READINESS_TIMEOUT_SECONDS", "1.5")
 
     settings = Settings(_env_file=None)
@@ -20,6 +25,52 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
     assert settings.database.user == "servers_service"
     assert settings.database.password.get_secret_value() == "not-a-real-secret"
     assert settings.health.readiness_timeout_seconds == 1.5
+
+
+def test_settings_loads_secret_internal_service_authentication(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_runtime_environment(monkeypatch)
+    monkeypatch.setenv("INTERNAL_SERVICE_AUTH_HEADER", "X-Discordia-Internal")
+    monkeypatch.setenv("INTERNAL_SERVICE_CREDENTIAL", "test-only-shared-credential")
+
+    settings = Settings(_env_file=None)
+    internal = settings.internal
+
+    assert internal.service_auth_header == "X-Discordia-Internal"
+    assert internal.service_credential.get_secret_value() == "test-only-shared-credential"
+    assert "test-only-shared-credential" not in repr(settings)
+
+
+@pytest.mark.parametrize(
+    "credential",
+    ["", "   ", "first\nsecond", "first\rsecond", "café"],
+)
+def test_internal_service_credential_must_be_nonblank_and_single_line(
+    monkeypatch: pytest.MonkeyPatch,
+    credential: str,
+) -> None:
+    _set_runtime_environment(monkeypatch)
+    monkeypatch.setenv("INTERNAL_SERVICE_CREDENTIAL", credential)
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["X Service Authorization", "X-Service-Authorization:", "X-Service\nAuthorization"],
+)
+def test_internal_service_auth_header_must_be_an_http_token(
+    monkeypatch: pytest.MonkeyPatch,
+    header: str,
+) -> None:
+    _set_runtime_environment(monkeypatch)
+    monkeypatch.setenv("INTERNAL_SERVICE_AUTH_HEADER", header)
+    monkeypatch.setenv("INTERNAL_SERVICE_CREDENTIAL", "test-only-shared-credential")
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
 
 
 def test_database_url_encodes_special_password_characters() -> None:
@@ -44,6 +95,21 @@ def test_database_password_is_required() -> None:
             name="discordia_servers",
             user="servers_service",
         )
+
+
+def test_production_requires_gateway_service_credential(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISCORDIA_ENVIRONMENT", "production")
+    monkeypatch.setenv("DATABASE_HOST", "database")
+    monkeypatch.setenv("DATABASE_PORT", "5432")
+    monkeypatch.setenv("DATABASE_NAME", "discordia_servers")
+    monkeypatch.setenv("DATABASE_USER", "runtime")
+    monkeypatch.setenv("DATABASE_PASSWORD", "not-a-real-secret")
+    monkeypatch.delenv("GATEWAY_SERVICE_CREDENTIAL", raising=False)
+
+    with pytest.raises(ValidationError, match="GATEWAY_SERVICE_CREDENTIAL"):
+        Settings(_env_file=None)
 
 
 def test_migration_settings_do_not_require_runtime_credentials(

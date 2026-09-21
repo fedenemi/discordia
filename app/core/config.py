@@ -1,8 +1,17 @@
-"""Load typed application, database, migration, and health configuration."""
+"""Load typed application, database, migration, health, and service configuration."""
 
+import re
 from typing import Annotated
 
-from pydantic import BaseModel, Field, SecretStr, StringConstraints
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    Field,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -10,6 +19,8 @@ PostgresRoleName = Annotated[
     str,
     StringConstraints(pattern=r"^[a-z_][a-z0-9_]{0,62}$"),
 ]
+
+_HTTP_TOKEN_PATTERN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 
 
 class DatabaseSettings(BaseModel):
@@ -42,6 +53,51 @@ class HealthSettings(BaseModel):
     """Configure bounded checks of external readiness dependencies."""
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+
+
+class InternalServiceSettings(BaseModel):
+    """Authenticate approved service callers of the internal read-only API.
+
+    The header name is constrained to the HTTP token grammar so it cannot
+    change the meaning of a request or create an invalid header. The
+    credential remains a ``SecretStr`` so normal model representations cannot
+    disclose it; callers compare it without logging either side.
+    """
+
+    service_auth_header: str = Field(default="X-Service-Authorization", min_length=1)
+    service_credential: SecretStr
+
+    @field_validator("service_auth_header")
+    @classmethod
+    def auth_header_must_be_an_http_token(cls, value: str) -> str:
+        if _HTTP_TOKEN_PATTERN.fullmatch(value) is None:
+            raise ValueError("Internal service auth header must be an HTTP token")
+        return value
+
+    @field_validator("service_credential")
+    @classmethod
+    def credential_must_be_nonblank_and_single_line(cls, value: SecretStr) -> SecretStr:
+        credential = value.get_secret_value()
+        if (
+            not credential.strip()
+            or not credential.isascii()
+            or "\r" in credential
+            or "\n" in credential
+        ):
+            raise ValueError("Internal service credential must be nonblank, ASCII, and CR/LF-free")
+        return value
+
+
+class GatewayIngressSettings(BaseSettings):
+    """Protect public Render backends from requests that bypass Kong."""
+
+    model_config = SettingsConfigDict(env_prefix="GATEWAY_", extra="ignore")
+
+    header_name: str = Field(
+        default="X-Discordia-Gateway-Authorization",
+        pattern=r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$",
+    )
+    service_credential: SecretStr = SecretStr("")
 
 
 class DatabaseMigrationSettings(BaseSettings):
@@ -78,7 +134,13 @@ class DatabaseMigrationSettings(BaseSettings):
 
 
 class Settings(BaseSettings):
-    """Compose application settings from nested environment variables."""
+    """Compose application settings from nested environment variables.
+
+    ``internal`` is optional only for programmatic callers that construct
+    database and health settings without running the internal provider. The
+    provider authentication dependency rejects an omitted configuration, and
+    the Compose contract requires the credential for the deployed API.
+    """
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -89,5 +151,22 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    environment: str = Field(
+        default="development",
+        min_length=1,
+        validation_alias=AliasChoices("DISCORDIA_ENVIRONMENT", "ENVIRONMENT"),
+    )
     database: DatabaseSettings
+    gateway: GatewayIngressSettings = Field(default_factory=GatewayIngressSettings)
     health: HealthSettings = Field(default_factory=HealthSettings)
+    internal: InternalServiceSettings | None = None
+
+    @model_validator(mode="after")
+    def require_production_gateway_credential(self) -> "Settings":
+        """Fail closed when a public production backend cannot authenticate Kong."""
+        if (
+            self.environment.casefold() in {"production", "render"}
+            and not self.gateway.service_credential.get_secret_value()
+        ):
+            raise ValueError("Production Servers requires GATEWAY_SERVICE_CREDENTIAL")
+        return self
