@@ -110,9 +110,48 @@ async def test_memory_revocation_consumer_dispatch() -> None:
     await consumer.start()
 
     user_id = uuid4()
-    await consumer.simulate_revocation(user_id)
-    handler.handle_revocation.assert_awaited_once_with(user_id)
+    session_id = uuid4()
+    await consumer.simulate_membership_revocation(user_id)
+    await consumer.simulate_session_revocation(user_id, session_id)
+    handler.handle_membership_revocation.assert_awaited_once_with(user_id)
+    handler.handle_session_revocation.assert_awaited_once_with(user_id, session_id)
     await consumer.stop()
+
+
+@pytest.mark.asyncio
+async def test_rabbitmq_revocation_consumer_declares_durable_instance_queue() -> None:
+    """Retain revocations while one configured Communications instance is offline."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.core.config import RabbitMQSettings
+    from app.integrations.rabbitmq import RabbitMQRevocationConsumer
+
+    settings = RabbitMQSettings(
+        host="localhost",
+        user="test",
+        password="pwd",  # type: ignore[arg-type]
+        revocation_queue_name="discordia.communications.revocations.blue",
+    )
+    connection = MagicMock()
+    connection.is_closed = False
+    channel = AsyncMock()
+    exchange = MagicMock()
+    queue = AsyncMock()
+    connection.channel = AsyncMock(return_value=channel)
+    channel.declare_exchange.return_value = exchange
+    channel.declare_queue.return_value = queue
+
+    consumer = RabbitMQRevocationConsumer(settings, AsyncMock(), connection=connection)
+    await consumer.start()
+
+    channel.declare_queue.assert_awaited_once_with(
+        name="discordia.communications.revocations.blue",
+        durable=True,
+        exclusive=False,
+        auto_delete=False,
+    )
+    assert queue.bind.await_count == 2
+    queue.consume.assert_awaited_once_with(consumer._on_message)
 
 
 @pytest.mark.asyncio
@@ -141,7 +180,7 @@ async def test_rabbitmq_revocation_consumer_on_message() -> None:
     msg1.process.return_value.__aexit__ = AsyncMock()
 
     await consumer._on_message(msg1)
-    handler.handle_revocation.assert_awaited_once_with(user_id)
+    handler.handle_membership_revocation.assert_awaited_once_with(user_id)
     handler.reset_mock()
 
     # 2. servers.membership_changed.v1 with present: True -> ignored
@@ -152,14 +191,133 @@ async def test_rabbitmq_revocation_consumer_on_message() -> None:
     msg2.process.return_value.__aexit__ = AsyncMock()
 
     await consumer._on_message(msg2)
-    handler.handle_revocation.assert_not_awaited()
+    handler.handle_membership_revocation.assert_not_awaited()
+    handler.handle_session_revocation.assert_not_awaited()
 
     # 3. users.session_revoked.v1 -> triggers revocation
     msg3 = MagicMock()
     msg3.routing_key = "users.session_revoked.v1"
-    msg3.body = json.dumps({"payload": {"user_id": str(user_id)}}).encode()
+    session_id = uuid4()
+    msg3.body = json.dumps(
+        {"payload": {"user_id": str(user_id), "session_id": str(session_id)}}
+    ).encode()
     msg3.process.return_value.__aenter__ = AsyncMock()
     msg3.process.return_value.__aexit__ = AsyncMock()
 
     await consumer._on_message(msg3)
-    handler.handle_revocation.assert_awaited_once_with(user_id)
+    handler.handle_session_revocation.assert_awaited_once_with(user_id, session_id)
+
+
+@pytest.mark.asyncio
+async def test_rabbitmq_revocation_consumer_requeues_handler_failure() -> None:
+    """A transient eviction failure must not acknowledge a valid revocation."""
+    import json
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.core.config import RabbitMQSettings
+    from app.integrations.rabbitmq import RabbitMQRevocationConsumer
+
+    settings = RabbitMQSettings(
+        host="localhost",
+        user="test",
+        password="pwd",  # type: ignore[arg-type]
+    )
+    handler = AsyncMock()
+    handler.handle_session_revocation.side_effect = RuntimeError("socket cleanup failed")
+    consumer = RabbitMQRevocationConsumer(settings, handler)
+    user_id = uuid4()
+    message = MagicMock()
+    message.routing_key = "users.session_revoked.v1"
+    session_id = uuid4()
+    message.body = json.dumps(
+        {"payload": {"user_id": str(user_id), "session_id": str(session_id)}}
+    ).encode()
+    message.process.return_value.__aenter__ = AsyncMock()
+    message.process.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    with pytest.raises(RuntimeError, match="socket cleanup failed"):
+        await consumer._on_message(message)
+
+    message.process.assert_called_once_with(requeue=True)
+    handler.handle_session_revocation.assert_awaited_once_with(user_id, session_id)
+
+
+@pytest.mark.asyncio
+async def test_rabbitmq_revocation_consumer_discards_malformed_event() -> None:
+    """A poison event is consumed so it cannot create an infinite retry loop."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.core.config import RabbitMQSettings
+    from app.integrations.rabbitmq import RabbitMQRevocationConsumer
+
+    settings = RabbitMQSettings(
+        host="localhost",
+        user="test",
+        password="pwd",  # type: ignore[arg-type]
+    )
+    handler = AsyncMock()
+    consumer = RabbitMQRevocationConsumer(settings, handler)
+    message = MagicMock()
+    message.routing_key = "users.session_revoked.v1"
+    message.body = b"not-json"
+    message.process.return_value.__aenter__ = AsyncMock()
+    message.process.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    await consumer._on_message(message)
+
+    message.process.assert_called_once_with(requeue=True)
+    handler.handle_session_revocation.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_rabbitmq_revocation_consumer_discards_non_string_user_id() -> None:
+    """A structurally invalid UUID field must not become an infinite retry."""
+    import json
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.core.config import RabbitMQSettings
+    from app.integrations.rabbitmq import RabbitMQRevocationConsumer
+
+    settings = RabbitMQSettings(
+        host="localhost",
+        user="test",
+        password="pwd",  # type: ignore[arg-type]
+    )
+    handler = AsyncMock()
+    consumer = RabbitMQRevocationConsumer(settings, handler)
+    message = MagicMock()
+    message.routing_key = "users.session_revoked.v1"
+    message.body = json.dumps({"payload": {"user_id": 123}}).encode()
+    message.process.return_value.__aenter__ = AsyncMock()
+    message.process.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    await consumer._on_message(message)
+
+    handler.handle_session_revocation.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_rabbitmq_revocation_consumer_discards_missing_session_id() -> None:
+    """A session event without its enforcement key is malformed and not applied."""
+    import json
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.core.config import RabbitMQSettings
+    from app.integrations.rabbitmq import RabbitMQRevocationConsumer
+
+    settings = RabbitMQSettings(
+        host="localhost",
+        user="test",
+        password="pwd",  # type: ignore[arg-type]
+    )
+    handler = AsyncMock()
+    consumer = RabbitMQRevocationConsumer(settings, handler)
+    message = MagicMock()
+    message.routing_key = "users.session_revoked.v1"
+    message.body = json.dumps({"payload": {"user_id": str(uuid4())}}).encode()
+    message.process.return_value.__aenter__ = AsyncMock()
+    message.process.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    await consumer._on_message(message)
+
+    handler.handle_session_revocation.assert_not_awaited()

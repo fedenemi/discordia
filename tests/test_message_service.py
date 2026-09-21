@@ -469,12 +469,17 @@ async def test_get_channel_messages_after_success() -> None:
     collection, cursor = _mock_messages_find(database, docs)
 
     service = MessageService(database=database)
-    results = await service.get_channel_messages_after(channel_id, after=5, limit=50)
+    results = await service.get_channel_messages_after(
+        channel_id,
+        after=5,
+        through=7,
+        limit=50,
+    )
 
     # Verify query filter included sequence > 5 and ascending sort
     find_filter = collection.find.call_args[0][0]
     assert find_filter["channel_id"] == channel_id
-    assert find_filter["sequence"] == {"$gt": Int64(5)}
+    assert find_filter["sequence"] == {"$gt": Int64(5), "$lte": Int64(7)}
     cursor.sort.assert_called_once_with("sequence", 1)
     cursor.limit.assert_called_once_with(50)
 
