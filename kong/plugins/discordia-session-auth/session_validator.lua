@@ -68,6 +68,11 @@ local function request_validation(claims, conf)
   if not client:connect({ scheme = scheme, host = host, port = port }) then
     return nil
   end
+  local headers = { ["Content-Type"] = "application/json", ["Accept"] = "application/json" }
+  local service_credential = os.getenv("DISCORDIA_BACKEND_SERVICE_CREDENTIAL")
+  if service_credential and service_credential ~= "" then
+    headers[conf.service_auth_header] = service_credential
+  end
   local response = client:request({
     method = "POST",
     path = path,
@@ -76,7 +81,7 @@ local function request_validation(claims, conf)
       session_id = claims.sid,
       security_version = claims.sv,
     })),
-    headers = { ["Content-Type"] = "application/json", ["Accept"] = "application/json" },
+    headers = headers,
   })
   if not response then
     client:close()

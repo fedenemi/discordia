@@ -39,6 +39,22 @@ bash scripts/assert-gateway-session-contract.sh .env.test.example compose.test.y
 The last command creates an isolated keypair and temporary databases, exercises
 the real Users and Gateway images, and removes the stack afterward.
 
+## Render configuration
+
+The container renders the Kong configuration at startup so local Compose host
+names never leak into a Render deployment. Set `DISCORDIA_ENVIRONMENT=production`
+and provide `DISCORDIA_USERS_BASE_URL`, `DISCORDIA_SERVERS_BASE_URL`,
+`DISCORDIA_COMMUNICATIONS_BASE_URL`, `DISCORDIA_NOTIFICATIONS_BASE_URL`,
+`DISCORDIA_AUTH_PUBLIC_KEY_PATH`, `DISCORDIA_AUTH_KEY_ID`,
+`DISCORDIA_BACKEND_SERVICE_CREDENTIAL`, and the comma-separated
+`DISCORDIA_CORS_ORIGINS`. Mount the Users verification key at the configured
+public-key path; the signing key must remain exclusive to Users. The proxy binds
+to Render's `$PORT` and keeps `/livez` and `/readyz` available.
+
+The backend credential is a runtime-only secret shared with Users, Servers,
+Communications, and Notifications. Kong always removes a client-supplied
+`X-Discordia-Gateway-Authorization` header before adding the trusted value.
+
 ## Run
 
 Use the central Compose project so Kong can resolve the backend service names:
