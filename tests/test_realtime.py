@@ -12,8 +12,14 @@ from app.main import app
 from app.modules.messages.deps import get_message_service
 from app.modules.messages.exceptions import ChannelStreamFencedError
 from app.modules.messages.schemas import MessageResult
+from app.modules.realtime.adapter import FanoutPublishError, MemoryFanoutAdapter
+from app.modules.realtime.manager import ConnectionManager
+from app.modules.realtime.router import get_connection_manager
 
-DEFAULT_AUTH_HEADERS = {"X-Discordia-User-Id": "00000000-0000-0000-0000-000000000001"}
+DEFAULT_AUTH_HEADERS = {
+    "X-Discordia-User-Id": "00000000-0000-0000-0000-000000000001",
+    "X-Discordia-Session-Id": "00000000-0000-0000-0000-000000000002",
+}
 
 
 def create_mock_message_service(fake_msg_id: UUID | None = None) -> AsyncMock:
@@ -35,6 +41,7 @@ def create_mock_message_service(fake_msg_id: UUID | None = None) -> AsyncMock:
 
     mock_service.persist_channel_message.side_effect = mock_persist
     mock_service.get_channel_messages_after.return_value = []
+    mock_service.get_channel_recovery_high_water.return_value = 0
     return mock_service
 
 
@@ -298,6 +305,7 @@ def test_websocket_subscribe_with_after_recovers_missed_messages():
 
     mock_service = create_mock_message_service()
     mock_service.get_channel_messages_after.return_value = [msg2, msg3]
+    mock_service.get_channel_recovery_high_water.return_value = 3
     app.dependency_overrides[get_message_service] = lambda: mock_service
 
     client = TestClient(app)
@@ -319,14 +327,18 @@ def test_websocket_subscribe_with_after_recovers_missed_messages():
         assert evt2["message"]["sequence"] == 3
         assert evt2["message"]["content"] == "Missed message 3"
 
-        mock_service.get_channel_messages_after.assert_awaited_once_with(channel_id, after=1)
+        mock_service.get_channel_messages_after.assert_awaited_once_with(
+            channel_id,
+            after=1,
+            through=3,
+        )
 
 
 def test_websocket_subscribe_with_after_fenced_channel():
     """Verify subscribe with after on a fenced/deleted channel returns not_found error."""
     channel_id = uuid4()
     mock_service = create_mock_message_service()
-    mock_service.get_channel_messages_after.side_effect = ChannelStreamFencedError("fenced")
+    mock_service.get_channel_recovery_high_water.side_effect = ChannelStreamFencedError("fenced")
     app.dependency_overrides[get_message_service] = lambda: mock_service
 
     client = TestClient(app)
@@ -353,6 +365,40 @@ def test_websocket_subscribe_with_after_invalid_cursor():
         assert err["code"] == "invalid_format"
 
 
+def test_websocket_rejects_cursor_ahead_of_durable_history():
+    """Prevent a client cursor from suppressing future legitimate live messages."""
+    channel_id = uuid4()
+    mock_service = create_mock_message_service()
+    mock_service.get_channel_recovery_high_water.return_value = 3
+    app.dependency_overrides[get_message_service] = lambda: mock_service
+
+    client = TestClient(app)
+    with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
+        assert ws.receive_json() == {"type": "connected"}
+        ws.send_json({"type": "subscribe", "channel_id": str(channel_id), "after": 4})
+        assert ws.receive_json() == {
+            "type": "error",
+            "code": "invalid_cursor",
+            "message": "Recovery cursor is ahead of durable channel history",
+        }
+
+
+def test_websocket_rejects_duplicate_channel_subscription():
+    """Keep one recovery state machine per socket and channel."""
+    channel_id = uuid4()
+    client = TestClient(app)
+    with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
+        assert ws.receive_json() == {"type": "connected"}
+        ws.send_json({"type": "subscribe", "channel_id": str(channel_id)})
+        time.sleep(0.05)
+        ws.send_json({"type": "subscribe", "channel_id": str(channel_id)})
+        assert ws.receive_json() == {
+            "type": "error",
+            "code": "already_subscribed",
+            "message": "Already subscribed to channel",
+        }
+
+
 def test_websocket_repeated_reconnects_with_after():
     """Verify repeated client reconnects cleanly resume from updated after sequence."""
     channel_id = uuid4()
@@ -361,7 +407,7 @@ def test_websocket_repeated_reconnects_with_after():
 
     mock_service = create_mock_message_service()
 
-    def get_messages_mock(cid, *, after):
+    def get_messages_mock(cid, *, after, through):
         return [
             MessageResult(
                 id=uuid4(),
@@ -373,9 +419,10 @@ def test_websocket_repeated_reconnects_with_after():
                 content=f"Message {s}",
                 created_at="2026-09-15T12:00:00Z",
             )
-            for s in range(after + 1, after + 3)
+            for s in range(after + 1, min(after + 3, through + 1))
         ]
 
+    mock_service.get_channel_recovery_high_water.side_effect = [12, 14]
     mock_service.get_channel_messages_after.side_effect = get_messages_mock
     app.dependency_overrides[get_message_service] = lambda: mock_service
 
@@ -417,7 +464,27 @@ def test_websocket_invalid_auth_header_rejected():
     client = TestClient(app)
     with (
         pytest.raises(WebSocketDisconnect) as exc_info,
-        client.websocket_connect("/ws", headers={"X-Discordia-User-Id": "invalid-uuid"}),
+        client.websocket_connect(
+            "/ws",
+            headers={
+                "X-Discordia-User-Id": "invalid-uuid",
+                "X-Discordia-Session-Id": str(uuid4()),
+            },
+        ),
+    ):
+        pass
+    assert exc_info.value.code == 1008
+
+
+def test_websocket_missing_session_header_rejected():
+    """Reject sockets that cannot be tied to the exact authenticated session."""
+    from starlette.websockets import WebSocketDisconnect
+
+    client = TestClient(app)
+    headers = {"X-Discordia-User-Id": str(uuid4())}
+    with (
+        pytest.raises(WebSocketDisconnect) as exc_info,
+        client.websocket_connect("/ws", headers=headers),
     ):
         pass
     assert exc_info.value.code == 1008
@@ -466,3 +533,40 @@ def test_websocket_send_message_forbidden_when_write_denied():
             assert err["message"] == "Access denied to channel"
     finally:
         app.dependency_overrides.pop(get_channel_access_verifier, None)
+
+
+def test_websocket_reports_live_delivery_failure_after_persistence() -> None:
+    """Keep the persistence acknowledgement when transient fan-out is unavailable."""
+
+    class FailingFanoutAdapter(MemoryFanoutAdapter):
+        async def publish(self, channel_id: UUID, message_json: str) -> None:
+            raise FanoutPublishError("broker unavailable")
+
+    manager = ConnectionManager(FailingFanoutAdapter())
+    app.dependency_overrides[get_connection_manager] = lambda: manager
+    client = TestClient(app)
+
+    try:
+        with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
+            assert ws.receive_json() == {"type": "connected"}
+            client_message_id = str(uuid4())
+            ws.send_json(
+                {
+                    "type": "send_message",
+                    "server_id": str(uuid4()),
+                    "channel_id": str(uuid4()),
+                    "client_message_id": client_message_id,
+                    "content": "Persist this even if live delivery is down",
+                }
+            )
+
+            acknowledgement = ws.receive_json()
+            assert acknowledgement["type"] == "message_ack"
+            assert acknowledgement["client_message_id"] == client_message_id
+            assert ws.receive_json() == {
+                "type": "error",
+                "code": "delivery_unavailable",
+                "message": "Message was saved but live delivery is temporarily unavailable",
+            }
+    finally:
+        app.dependency_overrides.pop(get_connection_manager, None)

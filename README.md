@@ -56,11 +56,21 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 | OpenAPI | `http://127.0.0.1:8000/docs` | `http://127.0.0.1:18003/docs` |
 | Development-only handshake | `ws://127.0.0.1:8000/ws` | `ws://127.0.0.1:18003/ws` |
 
-The `/ws` route is an unauthenticated local transport test: it accepts a connection
-and sends `connected`, without accessing messages or forwarding signaling. Do not
-expose this scaffold as a production endpoint. Authenticated admission must precede
-message commands, reconnection, pub/sub and WebRTC signaling implementation.
-The direct URLs above bypass Kong; application clients must use the gateway.
+The `/ws` route accepts only Gateway-injected identity, authorizes channel operations
+through Servers when `SERVERS_BASE_URL` is configured, persists messages in MongoDB,
+and distributes live events through RabbitMQ when `RABBITMQ_*` is configured. Direct
+URLs bypass Gateway authentication and are diagnostic only; application clients must
+use the gateway.
+
+RabbitMQ live queues are transient by design. A client reconnects with the last seen
+channel sequence in `subscribe.after`; Communications reads any missed persisted
+messages from MongoDB before continuing live delivery.
+
+Revocation queues are deliberately different: each configured Communications instance
+needs its own stable `RABBITMQ_REVOCATION_QUEUE_NAME`. Those queues are durable so a
+logout or membership-removal event waits through a temporary consumer restart. Never
+reuse one queue name for two running instances, because RabbitMQ would split events
+between them instead of giving both an enforcement copy.
 
 See `docs/architecture.md` and `docs/adr/0001-peer-to-peer-webrtc.md` before
 adding real-time behavior.
@@ -86,3 +96,6 @@ Then run:
 ```bash
 RUN_MONGODB_INTEGRATION_TESTS=1 uv run pytest tests/integration
 ```
+
+The Infra multi-instance assertion is the maintained end-to-end verification through
+real Users, Gateway, two Communications processes, MongoDB, and RabbitMQ.
