@@ -55,7 +55,10 @@ The backend credential is a runtime-only secret shared with Users, Servers,
 Communications, and Notifications. Kong always removes a client-supplied
 `X-Discordia-Gateway-Authorization` header before adding the trusted value. The
 container preserves `DISCORDIA_BACKEND_SERVICE_CREDENTIAL` explicitly in the
-Nginx worker environment so the custom plugin can read it at request time.
+Nginx worker environment so the custom plugin can read it at request time. A
+remote `DISCORDIA_COMMUNICATIONS_BASE_URL` also replaces the local two-instance
+Compose upstream entirely, preventing Compose-only DNS names from reaching a
+Render deployment.
 
 ## Run
 
