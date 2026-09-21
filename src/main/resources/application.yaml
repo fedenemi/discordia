@@ -42,6 +42,10 @@ server:
   shutdown: graceful
 
 discordia:
+  gateway-service-auth:
+    enabled: ${GATEWAY_SERVICE_AUTH_ENABLED:false}
+    header-name: ${GATEWAY_SERVICE_AUTH_HEADER:X-Discordia-Gateway-Authorization}
+    credential: ${GATEWAY_SERVICE_AUTH_CREDENTIAL:}
   database:
     connect-timeout: ${DATABASE_CONNECT_TIMEOUT_SECONDS:2}s
     socket-timeout: ${DATABASE_SOCKET_TIMEOUT_SECONDS:2}s

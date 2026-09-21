@@ -54,6 +54,16 @@ when the migration profile is active; the API receives only the runtime database
 credentials. `SERVER_ADDRESS` defaults to `127.0.0.1` locally and is set to
 `0.0.0.0` by the adjacent Compose environment.
 
+Render runs the API with `SPRING_PROFILES_ACTIVE=production`. That profile removes
+the local service URL fallbacks for Servers, Communications, and recovery links;
+set `SERVERS_BASE_URL`, `COMMUNICATIONS_BASE_URL`, and
+`RECOVERY_EMAIL_LINK_BASE_URL` explicitly. Keep `CHANNEL_READ_ENABLED` and
+`CHANNEL_UNREAD_ENABLED` disabled until Communications publishes the exact
+sequence-validation contract.
+The production profile also enables the gateway boundary, so set the runtime-only
+`GATEWAY_SERVICE_AUTH_CREDENTIAL` to the same value Kong uses. Public API traffic
+without that header is rejected; health probes remain public.
+
 ## Persistence and migration
 
 The six V1 tables and their named constraints, indexes, and runtime grants are
@@ -68,6 +78,9 @@ Run the migration before the API:
 DATABASE_RUNTIME_ROLE=discordia_notifications_app \
   ./gradlew bootRun --args='--spring.profiles.active=migration'
 ```
+
+The container migration command is `/app/scripts/render-migrate.sh` and must run
+as a separate Render pre-deploy or migration job before the API starts.
 
 The migration profile is non-HTTP, uses the migration identity, requires the
 runtime role name, and exits after Flyway completes. The API does not create or
