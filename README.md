@@ -102,6 +102,9 @@ Application clients must use the gateway.
 be published as a client route. Cookie refresh/logout requires
 `AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS`;
 native body-token operations do not use browser ambient authority.
+Render production requires the runtime-only `GATEWAY_SERVICE_CREDENTIAL` on both
+client and session-validation routes. Kong injects it after stripping any
+client-supplied value; liveness and readiness remain public.
 
 An enabled recovery request accepts `{"email":"learner@example.com"}` and always
 returns HTTP `202` with a generic message for valid input. Users stores only the
