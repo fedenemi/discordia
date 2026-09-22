@@ -44,11 +44,11 @@ and deduplicates the acknowledgement plus realtime broadcast of one persisted
 message. The fixture supports connection, sending, safe failure, retry and two
 local subscribers without calling a backend.
 
-This is not E2E messaging evidence. The production adapter is intentionally
-absent until DIS-134 wires the multi-instance path, DIS-150 supplies real
-Servers access decisions, and Gateway/Communications agree on a browser-safe
-WebSocket credential transport. History, pagination and reconnect catch-up stay
-in DIS-138; Mobile stays in DIS-136.
+This is not E2E messaging evidence. DIS-134 has wired the multi-instance path
+and DIS-150 supplies the real Servers access decision, so neither remains a
+blocker. The production adapter is intentionally absent until Gateway and
+Communications approve a browser-safe WebSocket credential transport. History,
+pagination and reconnect catch-up stay in DIS-138; Mobile stays in DIS-136.
 
 ## Own-profile UI
 

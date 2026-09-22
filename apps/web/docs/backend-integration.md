@@ -22,9 +22,9 @@ Communications now defines authenticated `/ws` commands and events for channel
 subscription, message persistence, acknowledgements, delivery, and reconnect
 catch-up. Gateway also routes `/ws`, but the standard browser `WebSocket`
 constructor cannot attach the `Authorization` header used by the verified test
-client. DIS-135 therefore keeps the Web conversation behind an injectable
-fixture until a non-leaking browser handshake contract, DIS-134 Infra wiring,
-and DIS-150 Servers access decisions are complete.
+client. DIS-134 Infra wiring and DIS-150 Servers access decisions are complete.
+DIS-135 therefore keeps the Web conversation behind an injectable fixture until
+a non-leaking browser handshake contract is approved.
 
 ## Backend boundary
 
@@ -45,16 +45,16 @@ service code.
 
 ## Transport decision
 
-| Need                                                         | Intended transport                                            | Current state                                         |
-| ------------------------------------------------------------ | ------------------------------------------------------------- | ----------------------------------------------------- |
-| Sign in or register                                          | Versioned HTTP through the gateway                            | Login and registration wired in Web                   |
-| Create or open a server                                      | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter              |
-| Create text or voice channel metadata                        | Versioned HTTP through the gateway                            | Integrated and verified locally                       |
-| Save a profile, change a role, load a remote list or history | Versioned HTTP through the gateway                            | Frontend integration pending                          |
-| Deliver a live channel message                               | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; browser handshake and Infra pending |
-| Deliver presence, room changes, or call signaling            | Authenticated WebSocket through the gateway to Communications | Protocol pending                                      |
-| Send audio, video, or screen frames                          | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending             |
-| Notify a user away from the app                              | Notification provider owned by Notifications                  | Push and browser delivery contract pending            |
+| Need                                                         | Intended transport                                            | Current state                               |
+| ------------------------------------------------------------ | ------------------------------------------------------------- | ------------------------------------------- |
+| Sign in or register                                          | Versioned HTTP through the gateway                            | Login and registration wired in Web         |
+| Create or open a server                                      | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter    |
+| Create text or voice channel metadata                        | Versioned HTTP through the gateway                            | Integrated and verified locally             |
+| Save a profile, change a role, load a remote list or history | Versioned HTTP through the gateway                            | Frontend integration pending                |
+| Deliver a live channel message                               | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; browser handshake pending |
+| Deliver presence, room changes, or call signaling            | Authenticated WebSocket through the gateway to Communications | Protocol pending                            |
+| Send audio, video, or screen frames                          | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending   |
+| Notify a user away from the app                              | Notification provider owned by Notifications                  | Push and browser delivery contract pending  |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
