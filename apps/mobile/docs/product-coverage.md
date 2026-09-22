@@ -34,5 +34,7 @@ sending and safe failure states and keeps the draft after a failed send.
 
 The default adapter is a local fixture shared with the Web behavior. This does
 not prove Mobile → Gateway → Communications → MongoDB delivery or
-cross-client broadcast. Mobile production-client integration and physical-device
-acceptance remain pending; history and reconnect catch-up remain in DIS-139.
+cross-client broadcast. Production transport and physical-device acceptance
+remain pending approval of the Mobile native WebSocket credential handshake.
+DIS-134 routing and DIS-150 access decisions are complete; history and reconnect
+catch-up remain in DIS-139.

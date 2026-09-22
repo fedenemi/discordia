@@ -24,11 +24,12 @@ text-channel conversation reuses the shared DIS-135 message contract behind an
 injectable fixture; production realtime integration from Mobile is still pending.
 
 Communications defines authenticated `/ws` commands and events for channel
-subscription, message persistence, acknowledgements and delivery. Gateway routes
-`/ws` to Communications, and the local multi-instance routing and fan-out are
-implemented. The Mobile conversation remains behind an injectable fixture until
-its production client integration is complete; do not infer transport behavior
-from database models or direct-service documentation.
+subscription, message persistence, acknowledgements and delivery. Gateway
+routes `/ws`; DIS-134 multi-instance wiring and DIS-150 Servers access decisions
+are complete. Approval of the Mobile credential handshake is the remaining
+production blocker. DIS-136 therefore keeps the Mobile conversation behind an
+injectable fixture; do not infer transport behavior from database models or
+direct-service documentation.
 
 ## Backend boundary
 
@@ -56,8 +57,8 @@ service code.
 | Create text and voice channel metadata               | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android        |
 | Create, list, share, and revoke server invitations   | Versioned HTTP through the gateway                            | Integrated; physical Android check pending         |
 | Save a profile, change a role, load a list or history | Versioned HTTP through the gateway                           | Contract pending                                   |
-| Deliver a live channel message                       | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; Mobile client integration pending |
-| Deliver presence, room changes, or call signaling    | Authenticated WebSocket through the gateway to Communications | Mobile client integration pending                  |
+| Deliver a live channel message                       | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; credential handshake pending     |
+| Deliver presence, room changes, or call signaling    | Authenticated WebSocket through the gateway to Communications | Protocol pending                                   |
 | Send audio, video, or screen frames                  | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending          |
 | Notify a user away from the app                      | Notification provider owned by Notifications                  | Push registration and delivery contract pending    |
 
@@ -91,10 +92,11 @@ and error states; validates empty, null-byte and over-2000-character content;
 blocks duplicate submission; preserves failed drafts; and renders one persisted
 message when acknowledgement and broadcast both arrive.
 
-This is not live messaging evidence. The default adapter remains an isolated
-fixture while Mobile production-client integration is pending. History,
-pagination and reconnect catch-up remain in DIS-139. Android/iOS exports prove
-bundling only; physical-device acceptance must be recorded separately.
+This is not live messaging evidence. DIS-134 routing and DIS-150 access
+decisions are complete; the default adapter remains an isolated fixture pending
+approval of the Mobile credential handshake. History, pagination and reconnect
+catch-up remain in DIS-139. Android/iOS exports prove bundling only;
+physical-device acceptance must be recorded separately.
 
 ## Contract checklist
 

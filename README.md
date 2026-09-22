@@ -41,10 +41,11 @@ landing URL. Joining remains a separate feature. Read
 boundary, secret handling, retry choices, and current limitations.
 
 Web and Mobile also expose text-channel conversation screens using the shared
-message validation, ordering and deduplication contract. Both currently use
-injectable local fixtures; neither client is integrated with production
-realtime delivery through Gateway and Communications. A successful build or
-Expo export is not live messaging evidence.
+message validation, ordering and deduplication contract. Both currently use an
+injectable local fixture: production realtime delivery through Gateway and
+Communications remains blocked pending approval of the Mobile WebSocket
+credential handshake. DIS-134 routing and DIS-150 access decisions are
+complete. A successful build or Expo export is not live messaging evidence.
 
 ## Shared logic and platform UI
 
