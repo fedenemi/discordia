@@ -37,8 +37,9 @@ class StubAdmin:
 
 
 class StubMigrationCursor:
-    def __init__(self, migrations: list[dict[str, str]]) -> None:
+    def __init__(self, migrations: list[dict[str, str]], error: Exception | None = None) -> None:
         self.migrations = migrations
+        self.error = error
         self.limit_value: int | None = None
 
     def limit(self, value: int) -> "StubMigrationCursor":
@@ -48,12 +49,15 @@ class StubMigrationCursor:
     async def to_list(self, *, length: int) -> list[dict[str, str]]:
         assert self.limit_value == 2
         assert length == 2
+        if self.error is not None:
+            raise self.error
         return self.migrations[:length]
 
 
 class StubMigrationCollection:
-    def __init__(self, migrations: list[dict[str, str]]) -> None:
+    def __init__(self, migrations: list[dict[str, str]], error: Exception | None = None) -> None:
         self.migrations = migrations
+        self.error = error
         self.calls = 0
 
     def find(
@@ -64,7 +68,7 @@ class StubMigrationCollection:
         self.calls += 1
         assert filter_document == {}
         assert projection == {"version": 1, "_id": 0}
-        return StubMigrationCursor(self.migrations)
+        return StubMigrationCursor(self.migrations, self.error)
 
 
 class StubDatabase:
@@ -72,10 +76,14 @@ class StubDatabase:
         self,
         collection_names: set[str],
         migration_versions: list[str],
+        *,
+        collection_error: Exception | None = None,
+        migration_error: Exception | None = None,
     ) -> None:
         self.collection_names = collection_names
+        self.collection_error = collection_error
         self.migrations = StubMigrationCollection(
-            [{"version": version} for version in migration_versions]
+            [{"version": version} for version in migration_versions], migration_error
         )
         self.commands: list[dict[str, Any]] = []
 
@@ -85,6 +93,8 @@ class StubDatabase:
         assert command["nameOnly"] is True
         assert command["authorizedCollections"] is True
         assert set(command["filter"]["name"]["$in"]) == REQUIRED_COLLECTIONS
+        if self.collection_error is not None:
+            raise self.collection_error
         return {
             "cursor": {"firstBatch": [{"name": name} for name in sorted(self.collection_names)]}
         }
@@ -103,6 +113,8 @@ class StubProbeClient:
         collection_names: set[str] | None = None,
         migration_versions: list[str] | None = None,
         error: Exception | None = None,
+        collection_error: Exception | None = None,
+        migration_error: Exception | None = None,
         delay: float = 0,
     ) -> None:
         self.admin = StubAdmin(
@@ -117,6 +129,8 @@ class StubProbeClient:
         self.database = StubDatabase(
             collection_names if collection_names is not None else set(REQUIRED_COLLECTIONS),
             (migration_versions if migration_versions is not None else [EXPECTED_SCHEMA_VERSION]),
+            collection_error=collection_error,
+            migration_error=migration_error,
         )
         self.closed = False
 
@@ -232,14 +246,19 @@ def test_readyz_returns_503_when_mongodb_fails(
     assert "private provider detail" not in caplog.text
 
 
-def test_readyz_logs_mongodb_command_code_without_provider_detail(
+@pytest.mark.parametrize("stage", ["hello", "list_collections", "migration_history"])
+def test_readyz_logs_mongodb_command_stage_without_provider_detail(
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    stage: str,
 ) -> None:
+    error = OperationFailure("private provider detail", code=8000)
     probe = StubProbeClient(
         settings,
-        error=OperationFailure("private provider detail", code=18),
+        error=error if stage == "hello" else None,
+        collection_error=error if stage == "list_collections" else None,
+        migration_error=error if stage == "migration_history" else None,
     )
     install_probe(monkeypatch, probe)
     application = factory.create_app(settings)
@@ -248,7 +267,10 @@ def test_readyz_logs_mongodb_command_code_without_provider_detail(
         response = client.get("/readyz")
 
     assert response.status_code == 503
-    assert "Readiness unavailable: mongodb=OperationFailure_18, rabbitmq=ready" in caplog.text
+    assert (
+        f"Readiness unavailable: mongodb={stage}_OperationFailure_8000, rabbitmq=ready"
+        in caplog.text
+    )
     assert "private provider detail" not in caplog.text
 
 

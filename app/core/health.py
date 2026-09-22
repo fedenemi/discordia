@@ -21,6 +21,17 @@ router = APIRouter(tags=["health"])
 logger = logging.getLogger(__name__)
 
 
+def _command_failure(stage: str, error: OperationFailure) -> str:
+    """Identify the failed probe command without logging Atlas response details.
+
+    Atlas uses the same numeric error code for different failures. The fixed stage
+    names distinguish ``hello`` from schema commands while
+    keeping provider messages, connection details, and credentials out of logs.
+    """
+    code = error.code if error.code is not None else "unknown"
+    return f"{stage}_OperationFailure_{code}"
+
+
 def _is_writable_replica_primary(
     hello: dict[str, Any],
     settings: MongoSettings,
@@ -30,26 +41,33 @@ def _is_writable_replica_primary(
     return settings.replica_set is None or hello["setName"] == settings.replica_set
 
 
-async def _has_required_schema(database: AsyncDatabase[dict[str, Any]]) -> bool:
-    response = await database.command(
-        {
-            "listCollections": 1,
-            "filter": {"name": {"$in": sorted(REQUIRED_COLLECTIONS)}},
-            "nameOnly": True,
-            "authorizedCollections": True,
-        }
-    )
+async def _schema_readiness_problem(database: AsyncDatabase[dict[str, Any]]) -> str | None:
+    """Check required schema and name a rejected command without provider text."""
+    try:
+        response = await database.command(
+            {
+                "listCollections": 1,
+                "filter": {"name": {"$in": sorted(REQUIRED_COLLECTIONS)}},
+                "nameOnly": True,
+                "authorizedCollections": True,
+            }
+        )
+    except OperationFailure as error:
+        return _command_failure("list_collections", error)
     collection_names = {item["name"] for item in response["cursor"]["firstBatch"]}
     if collection_names != REQUIRED_COLLECTIONS:
-        return False
+        return "schema"
 
-    migrations = await (
-        database[SCHEMA_MIGRATIONS_COLLECTION]
-        .find({}, {"version": 1, "_id": 0})
-        .limit(2)
-        .to_list(length=2)
-    )
-    return migrations == [{"version": EXPECTED_SCHEMA_VERSION}]
+    try:
+        migrations = await (
+            database[SCHEMA_MIGRATIONS_COLLECTION]
+            .find({}, {"version": 1, "_id": 0})
+            .limit(2)
+            .to_list(length=2)
+        )
+    except OperationFailure as error:
+        return _command_failure("migration_history", error)
+    return None if migrations == [{"version": EXPECTED_SCHEMA_VERSION}] else "schema"
 
 
 async def _probe_mongodb(settings: Settings) -> str | None:
@@ -63,12 +81,13 @@ async def _probe_mongodb(settings: Settings) -> str | None:
     client = create_mongo_client(settings.mongodb, timeout_cap_seconds=timeout)
 
     try:
-        hello = await client.admin.command({"hello": 1})
+        try:
+            hello = await client.admin.command({"hello": 1})
+        except OperationFailure as error:
+            return _command_failure("hello", error)
         if not _is_writable_replica_primary(hello, settings.mongodb):
             return "replica_primary"
-        if not await _has_required_schema(client[settings.mongodb.name]):
-            return "schema"
-        return None
+        return await _schema_readiness_problem(client[settings.mongodb.name])
     finally:
         await client.close()
 
