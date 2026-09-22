@@ -6,7 +6,9 @@ import {
   serverInitials,
   type ServerDetail,
   type ServersAdapter,
+  type ChannelMessagesAdapter,
 } from '@discordia/shared';
+import { ChannelConversation } from '../messages/ChannelConversation';
 import { CreateChannelForm } from './CreateChannelForm';
 
 type AdapterProps = { adapter: ServersAdapter };
@@ -131,7 +133,12 @@ export function ServerDetails({
   id,
   adapter,
   back,
-}: AdapterProps & { id: string; back: () => void }) {
+  openChannel,
+}: AdapterProps & {
+  id: string;
+  back: () => void;
+  openChannel: (channelId: string) => void;
+}) {
   const state = useServerDetail(id, adapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [confirmation, setConfirmation] = useState('');
@@ -181,11 +188,55 @@ export function ServerDetails({
               }}
             />
           )}
-          <ChannelGroups server={state.data} />
+          <ChannelGroups server={state.data} openChannel={openChannel} />
           <p className="servers-hint">
-            El chat y las llamadas estarán disponibles próximamente.
+            Las llamadas de voz estarán disponibles próximamente.
           </p>
         </section>
+      )}
+    </>
+  );
+}
+
+export function ChannelRoute({
+  serverId,
+  channelId,
+  serversAdapter,
+  messagesAdapter,
+  back,
+}: {
+  serverId: string;
+  channelId: string;
+  serversAdapter: ServersAdapter;
+  messagesAdapter: ChannelMessagesAdapter;
+  back: () => void;
+}) {
+  const state = useServerDetail(serverId, serversAdapter);
+  const channel = state.data?.channels.find(({ id }) => id === channelId);
+  return (
+    <>
+      <ReadFeedback {...state} />
+      {state.data && channel?.kind === 'text' && (
+        <ChannelConversation
+          serverName={state.data.name}
+          serverId={serverId}
+          channelName={channel.name}
+          channelId={channelId}
+          adapter={messagesAdapter}
+          back={back}
+        />
+      )}
+      {state.data && !channel && (
+        <div className="servers-error" role="alert">
+          <p>Este canal no está disponible.</p>
+          <button onClick={back}>Volver al servidor</button>
+        </div>
+      )}
+      {channel?.kind === 'voice' && (
+        <div className="servers-error" role="alert">
+          <p>Las llamadas de voz estarán disponibles próximamente.</p>
+          <button onClick={back}>Volver al servidor</button>
+        </div>
       )}
     </>
   );
@@ -253,7 +304,13 @@ function ServerNameField({
   );
 }
 
-function ChannelGroups({ server }: { server: ServerDetail }) {
+function ChannelGroups({
+  server,
+  openChannel,
+}: {
+  server: ServerDetail;
+  openChannel: (channelId: string) => void;
+}) {
   return (
     <div className="server-channel-groups">
       {(['text', 'voice'] as const).map((kind) => (
@@ -264,8 +321,22 @@ function ChannelGroups({ server }: { server: ServerDetail }) {
               .filter((channel) => channel.kind === kind)
               .map((channel) => (
                 <li key={channel.id}>
-                  <span aria-hidden="true">{kind === 'text' ? '#' : '◖◗'}</span>
-                  <strong>{channel.name}</strong>
+                  {kind === 'text' ? (
+                    <button
+                      className="server-channel-button"
+                      onClick={() => openChannel(channel.id)}
+                      aria-label={`Abrir canal ${channel.name}`}
+                    >
+                      <span aria-hidden="true">#</span>
+                      <strong>{channel.name}</strong>
+                      <span aria-hidden="true">→</span>
+                    </button>
+                  ) : (
+                    <>
+                      <span aria-hidden="true">◖◗</span>
+                      <strong>{channel.name}</strong>
+                    </>
+                  )}
                 </li>
               ))}
           </ul>

@@ -11,6 +11,7 @@ import {
   type RegisterHandler,
   type ProfileReader,
   type ServersAdapter,
+  type ChannelMessagesAdapter,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { RegisterScreen } from './features/auth/RegisterScreen';
@@ -26,6 +27,7 @@ type AppProps = Readonly<{
   refreshSession: RefreshSessionHandler;
   profileReader?: ProfileReader;
   serversAdapter?: ServersAdapter;
+  messagesAdapter?: ChannelMessagesAdapter;
 }>;
 
 function useNavigation() {
@@ -90,6 +92,7 @@ export function App({
   refreshSession,
   profileReader,
   serversAdapter,
+  messagesAdapter,
 }: AppProps) {
   const { route, navigate } = useNavigation();
   const auth = useSessionLifecycle(logout, refreshSession, navigate);
@@ -113,6 +116,7 @@ export function App({
         logoutBusy={auth.busy}
         logoutError={auth.error}
         adapter={serversAdapter}
+        messagesAdapter={messagesAdapter}
       />
     );
   }

@@ -3,8 +3,15 @@ import {
   type AuthenticatedUser,
   type ServersAdapter,
   mockServersAdapter,
+  type ChannelMessagesAdapter,
+  mockChannelMessagesAdapter,
 } from '@discordia/shared';
-import { ServerList, ServerDetails, CreateServer } from './ServerViews';
+import {
+  ServerList,
+  ServerDetails,
+  CreateServer,
+  ChannelRoute,
+} from './ServerViews';
 import './servers.css';
 
 type Props = Readonly<{
@@ -14,6 +21,7 @@ type Props = Readonly<{
   logoutBusy: boolean;
   logoutError: string;
   adapter?: ServersAdapter;
+  messagesAdapter?: ChannelMessagesAdapter;
 }>;
 
 function useServerNavigation() {
@@ -45,12 +53,14 @@ export function ServersScreen({
   logoutBusy,
   logoutError,
   adapter = mockServersAdapter,
+  messagesAdapter = mockChannelMessagesAdapter,
 }: Props) {
   const { page, navigate } = useServerNavigation();
   const content = useRef<HTMLElement>(null);
   useEffect(() => {
     content.current?.focus();
   }, [page]);
+  const channelMatch = page.match(/^server\/([^/]+)\/channel\/([^/]+)$/);
   return (
     <div className="servers-shell">
       <ServerSidebar
@@ -62,7 +72,16 @@ export function ServersScreen({
         profile={profile}
       />
       <main className="servers-content" ref={content} tabIndex={-1}>
-        {page === 'create' ? (
+        {channelMatch ? (
+          <ChannelRoute
+            key={page}
+            serverId={channelMatch[1]}
+            channelId={channelMatch[2]}
+            serversAdapter={adapter}
+            messagesAdapter={messagesAdapter}
+            back={() => navigate(`server/${channelMatch[1]}`)}
+          />
+        ) : page === 'create' ? (
           <CreateServer
             adapter={adapter}
             cancel={() => navigate('')}
@@ -74,6 +93,9 @@ export function ServersScreen({
             id={page.slice(7)}
             adapter={adapter}
             back={() => navigate('')}
+            openChannel={(channelId) =>
+              navigate(`${page}/channel/${channelId}`)
+            }
           />
         ) : (
           <ServerList
