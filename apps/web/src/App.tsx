@@ -10,6 +10,7 @@ import {
   type RefreshSessionHandler,
   type RegisterHandler,
   type ProfileReader,
+  type ProfileUpdater,
   type ServersAdapter,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
@@ -25,6 +26,7 @@ type AppProps = Readonly<{
   logout: LogoutHandler;
   refreshSession: RefreshSessionHandler;
   profileReader?: ProfileReader;
+  profileUpdater?: ProfileUpdater;
   serversAdapter?: ServersAdapter;
 }>;
 
@@ -89,6 +91,7 @@ export function App({
   logout,
   refreshSession,
   profileReader,
+  profileUpdater,
   serversAdapter,
 }: AppProps) {
   const { route, navigate } = useNavigation();
@@ -101,6 +104,7 @@ export function App({
         logoutBusy={auth.busy}
         logoutError={auth.error}
         reader={profileReader}
+        updater={profileUpdater}
       />
     );
   }
