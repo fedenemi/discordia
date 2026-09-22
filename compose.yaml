@@ -22,6 +22,9 @@ x-users-environment: &users-environment
   DATABASE_NAME: ${USERS_DATABASE_NAME:?copy .env.example to .env}
   DATABASE_USER: ${USERS_DATABASE_USER:?copy .env.example to .env}
   DATABASE_PASSWORD: ${USERS_DATABASE_PASSWORD:?copy .env.example to .env}
+  CLOUDINARY_CLOUD_NAME: ${USERS_CLOUDINARY_CLOUD_NAME:-}
+  CLOUDINARY_API_KEY: ${USERS_CLOUDINARY_API_KEY:-}
+  CLOUDINARY_API_SECRET: ${USERS_CLOUDINARY_API_SECRET:-}
   AUTH_PRIVATE_KEY_PATH: /run/discordia/users-auth-private-key.pem
   AUTH_KEY_ID: ${USERS_AUTH_KEY_ID:-discordia-local-1}
   AUTH_ISSUER: ${USERS_AUTH_ISSUER:-discordia-users}

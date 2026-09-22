@@ -60,6 +60,8 @@ VALUES (
   false,
   3
 );
+INSERT INTO profiles (user_id, display_name, bio)
+VALUES ('00000000-0000-4000-8000-000000000001', 'Original name', 'Original bio');
 SQL
 
 gateway_url="http://127.0.0.1:${GATEWAY_TEST_HOST_PORT:-18016}"
@@ -74,6 +76,23 @@ session_id=$(jq -er '.identity.session_id' <<<"$login_response")
 request_status() {
   curl --silent --output /dev/null --write-out '%{http_code}' "$@"
 }
+
+# Exercise the actual Users profile route after Kong strips the raw bearer and
+# replaces spoofed identity. No Cloudinary account is required for text edits.
+profile_url="$gateway_url/api/v1/users/me/profile"
+profile_response=$(curl --silent --show-error --fail-with-body \
+  --request PATCH "$profile_url" \
+  --header "Authorization: Bearer $access_token" \
+  --header 'X-Discordia-User-Id: 00000000-0000-4000-8000-000000000099' \
+  --form 'name=Gateway profile' --form 'description=')
+test "$(jq -er '.name' <<<"$profile_response")" = 'Gateway profile'
+test "$(jq -r '.description' <<<"$profile_response")" = ''
+test "$(request_status --request PATCH "$profile_url" \
+  --header "Authorization: Bearer $access_token" --form 'name=')" = '422'
+test "$(request_status --request PATCH "$profile_url" --form 'name=Unauthorized')" = '401'
+profile_response=$(curl --silent --show-error --fail-with-body "$profile_url" \
+  --header "Authorization: Bearer $access_token")
+test "$(jq -er '.name' <<<"$profile_response")" = 'Gateway profile'
 
 identity_response=$(curl --silent --show-error --fail-with-body \
   "$gateway_url/api/v1/servers/test" \
