@@ -17,7 +17,7 @@ import java.util.UUID
  * @property channelId deleted channel being acknowledged.
  * @property serverId server that owned the channel.
  * @property publicationStatus current publication lifecycle state.
- * @property receivedAt instant at which the deletion request was received.
+ * @property receivedAt instant at which cleanup finished and this acknowledgement became pending.
  * @property publishedAt instant at which the acknowledgement was published, if successful.
  * @property updatedAt instant of the most recent row update.
  */
