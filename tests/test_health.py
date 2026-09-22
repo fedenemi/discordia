@@ -85,19 +85,13 @@ class StubDatabase:
         self.migrations = StubMigrationCollection(
             [{"version": version} for version in migration_versions], migration_error
         )
-        self.commands: list[dict[str, Any]] = []
+        self.list_calls = 0
 
-    async def command(self, command: dict[str, Any]) -> dict[str, Any]:
-        self.commands.append(command)
-        assert command["listCollections"] == 1
-        assert command["nameOnly"] is True
-        assert command["authorizedCollections"] is True
-        assert set(command["filter"]["name"]["$in"]) == REQUIRED_COLLECTIONS
+    async def list_collection_names(self) -> list[str]:
+        self.list_calls += 1
         if self.collection_error is not None:
             raise self.collection_error
-        return {
-            "cursor": {"firstBatch": [{"name": name} for name in sorted(self.collection_names)]}
-        }
+        return sorted(self.collection_names)
 
     def __getitem__(self, name: str) -> StubMigrationCollection:
         assert name == SCHEMA_MIGRATIONS_COLLECTION
@@ -187,7 +181,23 @@ def test_readyz_checks_primary_collections_and_schema(
     assert response.json() == {"status": "ok"}
     assert timeout_caps == [settings.health.readiness_timeout_seconds]
     assert probe.closed is True
+    assert probe.database.list_calls == 1
     assert probe.database.migrations.calls == 1
+
+
+def test_readyz_allows_additional_collections(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    probe = StubProbeClient(settings, collection_names=set(REQUIRED_COLLECTIONS) | {"other"})
+    install_probe(monkeypatch, probe)
+    application = factory.create_app(settings)
+
+    with TestClient(application) as client:
+        response = client.get("/readyz")
+
+    assert response.status_code == 200
+    assert probe.closed is True
 
 
 @pytest.mark.parametrize(

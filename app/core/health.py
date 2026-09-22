@@ -42,20 +42,18 @@ def _is_writable_replica_primary(
 
 
 async def _schema_readiness_problem(database: AsyncDatabase[dict[str, Any]]) -> str | None:
-    """Check required schema and name a rejected command without provider text."""
+    """Check required schema using the driver's basic collection-list command.
+
+    The deployed Atlas tier rejected the previous raw command. The runtime role
+    has database-wide read access, so a plain driver listing avoids its optional
+    filter and authorization flags while handling cursor pages.
+    Keep failures categorized without exposing the provider's response text.
+    """
     try:
-        response = await database.command(
-            {
-                "listCollections": 1,
-                "filter": {"name": {"$in": sorted(REQUIRED_COLLECTIONS)}},
-                "nameOnly": True,
-                "authorizedCollections": True,
-            }
-        )
+        collection_names = set(await database.list_collection_names())
     except OperationFailure as error:
         return _command_failure("list_collections", error)
-    collection_names = {item["name"] for item in response["cursor"]["firstBatch"]}
-    if collection_names != REQUIRED_COLLECTIONS:
+    if not REQUIRED_COLLECTIONS.issubset(collection_names):
         return "schema"
 
     try:
