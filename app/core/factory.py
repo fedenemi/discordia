@@ -19,7 +19,7 @@ from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
 from app.integrations.object_storage.cloudinary_storage import CloudinaryAvatarStorage
 from app.integrations.object_storage.ports import AvatarUploadError
-from app.integrations.rabbitmq import RabbitMqRecoveryEventPublisher
+from app.integrations.rabbitmq import RabbitMqIdentityEventPublisher
 from app.modules.identity.accounts.registration import (
     EmailAlreadyRegisteredError,
     InvalidDisplayNameError,
