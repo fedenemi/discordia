@@ -153,8 +153,7 @@ export function ProfileScreen(props: ProfileScreenProps) {
         </div>
         <div className="profile-body">
           <p className="profile-demo">
-            Vista de demostración: el nombre corresponde a tu sesión; el avatar,
-            la descripción y la fecha son de ejemplo.
+            Esta vista muestra los datos guardados en tu perfil de Discordia.
           </p>
           <ProfileContent reader={props.reader} />
           <ProfileFooter

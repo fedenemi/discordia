@@ -14,4 +14,5 @@ export * from './servers/mockServersAdapter';
 export * from './servers/gatewayServersAdapter';
 export * from './servers/hooks';
 export * from './profile/profile';
+export * from './profile/gatewayProfile';
 export * from './profile/useOwnProfile';

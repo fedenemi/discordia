@@ -48,7 +48,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it('shows the profile, accessible focus, example disclosure and pending editing', async () => {
+it('shows the profile, accessible focus, data source and pending editing', async () => {
   openProfile();
   expect(screen.getByRole('status')).toHaveTextContent('Cargando tu perfil');
   expect(screen.getByRole('heading', { name: 'Mi perfil' })).toHaveFocus();
@@ -57,7 +57,9 @@ it('shows the profile, accessible focus, example disclosure and pending editing'
   ).toBeInTheDocument();
   expect(screen.getByText('Una comunidad para compartir.')).toBeInTheDocument();
   expect(screen.getByText('1 de septiembre de 2026')).toBeInTheDocument();
-  expect(screen.getByText(/Vista de demostración/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/datos guardados en tu perfil de Discordia/),
+  ).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Editar perfil' })).toBeDisabled();
   expect(
     screen.getByRole('button', { name: 'Editar perfil' }),
