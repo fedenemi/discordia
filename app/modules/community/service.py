@@ -8,11 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community import repository
 from app.modules.community.schemas import (
+    ChannelDeletionResponse,
     ChannelDetailResponse,
     ChannelResponse,
     CreateChannelRequest,
     CreateServerRequest,
     CreateServerResponse,
+    DeleteChannelRequest,
     NavigationChannelResponse,
     NavigationServerResponse,
     ServerNavigationResponse,
@@ -178,3 +180,85 @@ def _build_response(server, channels) -> CreateServerResponse:
             for ch in channels
         ],
     )
+
+
+_DELETION_PERMISSIONS = frozenset({"manage_channels", "administrator"})
+
+
+async def delete_channel(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+    channel_id: UUID,
+    request: DeleteChannelRequest,
+) -> ChannelDeletionResponse:
+    """Fence a channel for deletion after authorization and explicit confirmation.
+
+    Authorization requires the server owner, or a member holding
+    ``manage_channels`` or ``administrator``. The client must confirm by
+    sending the channel's current name.
+    """
+    server = await repository.find_server_for_member(session, user_id, server_id)
+    if server is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
+
+    is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
+    if not is_owner and not permissions & _DELETION_PERMISSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Missing required permission"
+        )
+
+    channel = await repository.find_channel_by_id(session, server_id, channel_id)
+    if channel is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Channel not found",
+        )
+
+    existing_tombstone = await repository.find_channel_deletion(session, channel_id)
+    if existing_tombstone is not None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Channel not found",
+        )
+
+    if request.confirm_channel_name != channel.name:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Channel name confirmation does not match",
+        )
+
+    try:
+        tombstone = await repository.delete_channel_with_tombstone(
+            session, channel=channel, server=server, user_id=user_id
+        )
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Channel is already being deleted"
+        ) from exc
+
+    return ChannelDeletionResponse(
+        channel_id=tombstone.channel_id,
+        server_id=tombstone.server_id,
+        requested_at=tombstone.requested_at,
+    )
+
+
+async def acknowledge_channel_purge(
+    session: AsyncSession,
+    channel_id: UUID,
+    service: str,
+) -> None:
+    """Record a purge acknowledgement from a downstream service.
+
+    Idempotent: duplicate acknowledgements for the same service are safe.
+    """
+    tombstone = await repository.record_purge_acknowledgement(session, channel_id, service)
+    if tombstone is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Channel deletion not found",
+        )
+    await session.commit()
