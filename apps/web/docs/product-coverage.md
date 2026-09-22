@@ -51,12 +51,14 @@ DIS-106 integration blocker is resolved. Native presentation remains DIS-108.
 The edit button is disabled and explained until DIS-110. Therefore the parent
 story's direct editing criterion is not complete. DIS-105 is integrated, but Web
 avatar editing remains part of DIS-110. Activity status remains optional and
-deferred. DIS-107 stays open until live acceptance completes.
+deferred. DIS-107 remains formally open until its pull request is reviewed and
+merged.
 
 ### Verification
 
 - Tests cover the Gateway URL, bearer header, contract mapping, missing session,
   unauthorized, malformed, backend and network outcomes, plus the existing screen
   loading, retry and stale-response behavior.
-- DIS-107 remains In Progress until live Gateway acceptance confirms authoritative
-  profile data against the integrated Users implementation.
+- Local live acceptance on 2026-09-22 covered registration, authenticated
+  navigation and the Web -> Gateway -> Users profile read. The rendered name and
+  membership date came from the authoritative Users implementation.

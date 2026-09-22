@@ -50,7 +50,7 @@ service code.
 | Need                                                                    | Intended transport                                            | Current state                              |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------ |
 | Sign in or register                                                     | Versioned HTTP through the gateway                            | Login and registration wired in Web        |
-| Read the current profile                                                | Versioned HTTP through the gateway                            | Wired through the shared profile reader    |
+| Read the current profile                                                | Versioned HTTP through the gateway                            | Integrated and verified locally            |
 | Create or open a server                                                 | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter   |
 | Create text or voice channel metadata                                   | Versioned HTTP through the gateway                            | Integrated and verified locally            |
 | Save a profile, change a role, load a remote list or history            | Versioned HTTP through the gateway                            | Frontend integration pending               |
