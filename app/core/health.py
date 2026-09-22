@@ -1,6 +1,7 @@
 """Expose liveness and bounded checks of required runtime dependencies."""
 
 import asyncio
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Request, status
@@ -16,6 +17,7 @@ from app.db.migrations.constants import (
 )
 
 router = APIRouter(tags=["health"])
+logger = logging.getLogger(__name__)
 
 
 def _is_writable_replica_primary(
@@ -49,28 +51,40 @@ async def _has_required_schema(database: AsyncDatabase[dict[str, Any]]) -> bool:
     return migrations == [{"version": EXPECTED_SCHEMA_VERSION}]
 
 
-async def _probe_mongodb(settings: Settings) -> bool:
+async def _probe_mongodb(settings: Settings) -> str | None:
+    """Name the failed MongoDB invariant without exposing provider error details.
+
+    The probe uses a fresh client and closes it even when discovery or schema reads
+    fail. Returning a short reason lets deployment logs distinguish topology from
+    migration failures while keeping credentials and server responses private.
+    """
     timeout = settings.health.readiness_timeout_seconds
     client = create_mongo_client(settings.mongodb, timeout_cap_seconds=timeout)
 
     try:
         hello = await client.admin.command({"hello": 1})
         if not _is_writable_replica_primary(hello, settings.mongodb):
-            return False
-        return await _has_required_schema(client[settings.mongodb.name])
+            return "replica_primary"
+        if not await _has_required_schema(client[settings.mongodb.name]):
+            return "schema"
+        return None
     finally:
         await client.close()
 
 
-async def _mongodb_is_ready(request: Request) -> bool:
-    """Return whether MongoDB and its expected schema pass a bounded probe."""
+async def _mongodb_readiness_problem(request: Request) -> str | None:
+    """Return a safe failure category for the bounded MongoDB probe.
+
+    Provider exception messages can contain connection details, so only the
+    exception class reaches deployment logs. The public response stays generic.
+    """
     settings: Settings = request.app.state.settings
 
     try:
         async with asyncio.timeout(settings.health.readiness_timeout_seconds):
             return await _probe_mongodb(settings)
-    except Exception:
-        return False
+    except Exception as exc:
+        return type(exc).__name__
 
 
 async def _fanout_is_ready(request: Request) -> bool:
@@ -101,13 +115,27 @@ async def readyz(request: Request) -> JSONResponse:
     The checks run concurrently under their own bounds. This endpoint is a deployment
     signal only: the local static Kong configuration does not automatically remove an
     unready target, and liveness remains independent so an orchestrator can distinguish
-    dependency failure from a dead process.
+    dependency failure from a dead process. Logs report a safe component failure
+    category only when readiness changes; clients never see provider details.
     """
-    mongodb_ready, fanout_ready = await asyncio.gather(
-        _mongodb_is_ready(request),
+    mongodb_problem, fanout_ready = await asyncio.gather(
+        _mongodb_readiness_problem(request),
         _fanout_is_ready(request),
     )
-    if mongodb_ready and fanout_ready:
+    diagnosis = (mongodb_problem, fanout_ready)
+    previous = getattr(request.app.state, "readiness_diagnosis", None)
+    if diagnosis != previous:
+        request.app.state.readiness_diagnosis = diagnosis
+        if mongodb_problem is not None or not fanout_ready:
+            logger.warning(
+                "Readiness unavailable: mongodb=%s, rabbitmq=%s",
+                mongodb_problem or "ready",
+                "ready" if fanout_ready else "unavailable",
+            )
+        elif previous is not None:
+            logger.info("Readiness restored")
+
+    if mongodb_problem is None and fanout_ready:
         return JSONResponse(content={"status": "ok"})
 
     return JSONResponse(
