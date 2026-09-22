@@ -1,13 +1,17 @@
 """Persistence operations for server creation and bootstrap queries."""
 
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community.models import (
     Category,
     Channel,
+    ChannelDeletion,
+    CommunityOutbox,
     Membership,
     MembershipRole,
     Role,
@@ -268,3 +272,154 @@ async def create_server_atomically(
         role=role,
         channels=[text_channel, voice_channel],
     )
+
+
+async def find_channel_by_id(
+    session: AsyncSession,
+    server_id: UUID,
+    channel_id: UUID,
+) -> Channel | None:
+    """Return a channel belonging to a server, or None if not found."""
+    statement = select(Channel).where(
+        Channel.id == channel_id,
+        Channel.server_id == server_id,
+    )
+    result = await session.execute(statement)
+    return result.scalar_one_or_none()
+
+
+async def get_effective_permissions(
+    session: AsyncSession,
+    server_id: UUID,
+    user_id: UUID,
+) -> tuple[bool, set[str]]:
+    """Return ownership status and the union of granted permissions for a member.
+
+    Joins membership, assigned roles, and role permissions to compute the
+    effective permission set.  Also checks whether the member holds the
+    server's owner membership.
+    """
+    # 1. Find the member's membership and check ownership.
+    membership_stmt = (
+        select(Membership.id, Server.owner_membership_id)
+        .join(Server, Server.id == Membership.server_id)
+        .where(Membership.server_id == server_id, Membership.user_id == user_id)
+    )
+    membership_row = (await session.execute(membership_stmt)).one_or_none()
+    if membership_row is None:
+        return False, set()
+
+    membership_id, owner_membership_id = membership_row
+    is_owner = membership_id == owner_membership_id
+
+    # 2. Collect all permissions from assigned roles.
+    perm_stmt = (
+        select(RolePermission.permission)
+        .join(MembershipRole, MembershipRole.role_id == RolePermission.role_id)
+        .where(
+            MembershipRole.membership_id == membership_id,
+            MembershipRole.server_id == server_id,
+        )
+    )
+    perm_rows = await session.execute(perm_stmt)
+    permissions = {row[0] for row in perm_rows}
+
+    return is_owner, permissions
+
+
+async def delete_channel_with_tombstone(
+    session: AsyncSession,
+    *,
+    channel: Channel,
+    server: Server,
+    user_id: UUID,
+) -> ChannelDeletion:
+    """Fence a channel and enqueue its deletion event atomically.
+
+    Within the caller's transaction this function:
+    1. Increments the server's ``access_version``.
+    2. Deletes the channel row (immediate fence).
+    3. Inserts a ``ChannelDeletion`` tombstone.
+    4. Inserts a ``CommunityOutbox`` event for downstream consumers.
+    """
+    # 1. Bump access version.
+    new_version_stmt = (
+        update(Server)
+        .where(Server.id == server.id)
+        .values(access_version=Server.access_version + 1)
+        .returning(Server.access_version)
+    )
+    new_version = (await session.execute(new_version_stmt)).scalar_one()
+
+    # 2. Delete the channel row.
+    await session.execute(sa_delete(Channel).where(Channel.id == channel.id))
+
+    # 3. Insert the deletion tombstone.
+    now = datetime.now(UTC)
+    tombstone = ChannelDeletion(
+        channel_id=channel.id,
+        server_id=server.id,
+        requested_by_user_id=user_id,
+        access_version=new_version,
+        requested_at=now,
+    )
+    session.add(tombstone)
+
+    # 4. Enqueue the outbox event.
+    event_id = uuid4()
+    outbox_entry = CommunityOutbox(
+        id=event_id,
+        server_id=server.id,
+        event_type="servers.channel_deleted.v1",
+        access_version=new_version,
+        payload={
+            "channel_id": str(channel.id),
+            "server_id": str(server.id),
+            "channel_name": channel.name,
+            "channel_kind": channel.kind,
+            "access_version": new_version,
+            "requested_by_user_id": str(user_id),
+            "requested_at": now.isoformat(),
+        },
+    )
+    session.add(outbox_entry)
+
+    await session.flush()
+    return tombstone
+
+
+async def find_channel_deletion(
+    session: AsyncSession,
+    channel_id: UUID,
+) -> ChannelDeletion | None:
+    """Return the deletion tombstone for a channel, or None."""
+    statement = select(ChannelDeletion).where(
+        ChannelDeletion.channel_id == channel_id,
+    )
+    result = await session.execute(statement)
+    return result.scalar_one_or_none()
+
+
+async def record_purge_acknowledgement(
+    session: AsyncSession,
+    channel_id: UUID,
+    service: str,
+) -> ChannelDeletion | None:
+    """Record a purge acknowledgement from Communications or Notifications.
+
+    Idempotent: if the acknowledgement timestamp is already set, the existing
+    value is preserved.  Returns the updated tombstone, or ``None`` when no
+    tombstone exists for the given channel.
+    """
+    tombstone = await find_channel_deletion(session, channel_id)
+    if tombstone is None:
+        return None
+
+    now = datetime.now(UTC)
+    if service == "communications" and tombstone.messages_purged_at is None:
+        tombstone.messages_purged_at = now
+    elif service == "notifications" and tombstone.notifications_purged_at is None:
+        tombstone.notifications_purged_at = now
+
+    await session.flush()
+    return tombstone
