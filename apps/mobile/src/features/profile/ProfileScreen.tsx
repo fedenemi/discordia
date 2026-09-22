@@ -1,14 +1,24 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
   Pressable,
   ScrollView,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useOwnProfile, type OwnProfile, type ProfileReader } from '@discordia/shared';
+import {
+  PROFILE_DESCRIPTION_MAX_LENGTH,
+  PROFILE_NAME_MAX_LENGTH,
+  useOwnProfile,
+  useProfileEditor,
+  type OwnProfile,
+  type ProfileAvatarUpload,
+  type ProfileReader,
+  type ProfileUpdater,
+} from '@discordia/shared';
 import {
   profileDescription,
   profileInitials,
@@ -22,6 +32,8 @@ type Props = Readonly<{
   logoutBusy: boolean;
   logoutError: string;
   reader?: ProfileReader;
+  updater?: ProfileUpdater;
+  pickAvatar?: () => Promise<ProfileAvatarUpload | undefined>;
 }>;
 
 function ProfileButton({
@@ -73,13 +85,158 @@ function ProfileAvatar({ profile }: { profile: OwnProfile }) {
   );
 }
 
-function ProfileDetails({ profile }: { profile: OwnProfile }) {
+function ProfileEditForm({
+  profile,
+  updater,
+  pickAvatar,
+  cancel,
+  updated,
+}: {
+  profile: OwnProfile;
+  updater: ProfileUpdater;
+  pickAvatar: () => Promise<ProfileAvatarUpload | undefined>;
+  cancel: () => void;
+  updated: (profile: OwnProfile) => void;
+}) {
+  const editor = useProfileEditor(profile, updater, updated);
+  const [pickerBusy, setPickerBusy] = useState(false);
+  const [pickerError, setPickerError] = useState('');
+
+  async function chooseAvatar() {
+    if (pickerBusy || editor.busy) return;
+    setPickerBusy(true);
+    setPickerError('');
+    try {
+      const avatar = await pickAvatar();
+      if (avatar) editor.setField('avatar', avatar);
+    } catch (error) {
+      setPickerError(
+        error instanceof Error
+          ? error.message
+          : 'No pudimos elegir la imagen. Intentá nuevamente.',
+      );
+    } finally {
+      setPickerBusy(false);
+    }
+  }
+
+  return (
+    <View style={styles.form} accessibilityLabel="Editar perfil">
+      <View style={styles.field}>
+        <Text style={styles.label}>Nombre</Text>
+        <TextInput
+          accessibilityLabel="Nombre"
+          autoCapitalize="words"
+          editable={!editor.busy}
+          maxLength={PROFILE_NAME_MAX_LENGTH + 1}
+          onChangeText={value => editor.setField('displayName', value)}
+          style={styles.input}
+          value={editor.values.displayName}
+        />
+        {editor.errors.displayName && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {editor.errors.displayName}
+          </Text>
+        )}
+      </View>
+      <View style={styles.field}>
+        <Text style={styles.label}>Descripción</Text>
+        <TextInput
+          accessibilityLabel="Descripción"
+          editable={!editor.busy}
+          maxLength={PROFILE_DESCRIPTION_MAX_LENGTH + 1}
+          multiline
+          onChangeText={value => editor.setField('description', value)}
+          style={[styles.input, styles.textarea]}
+          textAlignVertical="top"
+          value={editor.values.description}
+        />
+        <Text style={styles.hint}>
+          {editor.values.description.length}/{PROFILE_DESCRIPTION_MAX_LENGTH}
+        </Text>
+        {editor.errors.description && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {editor.errors.description}
+          </Text>
+        )}
+      </View>
+      <View style={styles.field}>
+        <Text style={styles.label}>Foto de perfil</Text>
+        <ProfileButton
+          title={pickerBusy ? 'Abriendo fotos…' : 'Elegir imagen'}
+          disabled={pickerBusy || editor.busy}
+          onPress={() => void chooseAvatar()}
+        />
+        <Text style={styles.hint}>JPG, PNG o WebP de hasta 5 MB.</Text>
+        {editor.values.avatar && (
+          <Text style={styles.selectedFile}>{editor.values.avatar.fileName}</Text>
+        )}
+        {(pickerError || editor.errors.avatar) && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {pickerError || editor.errors.avatar}
+          </Text>
+        )}
+      </View>
+      {editor.formError && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {editor.formError}
+        </Text>
+      )}
+      <View style={styles.formActions}>
+        <View style={styles.formAction}>
+          <ProfileButton
+            title="Cancelar"
+            disabled={editor.busy || pickerBusy}
+            onPress={cancel}
+          />
+        </View>
+        <View style={styles.formAction}>
+          <ProfileButton
+            title={editor.busy ? 'Guardando…' : 'Guardar cambios'}
+            disabled={editor.busy || pickerBusy}
+            primary
+            onPress={() => void editor.submit()}
+          />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function ProfileDetails({
+  profile,
+  updater,
+  pickAvatar,
+}: {
+  profile: OwnProfile;
+  updater?: ProfileUpdater;
+  pickAvatar?: () => Promise<ProfileAvatarUpload | undefined>;
+}) {
+  const [visibleProfile, setVisibleProfile] = useState(profile);
+  const [editing, setEditing] = useState(false);
+  const [notice, setNotice] = useState('');
+  const previousProfile = useRef(profile);
+
+  useEffect(() => {
+    if (previousProfile.current === profile) return;
+    previousProfile.current = profile;
+    setVisibleProfile(profile);
+    setEditing(false);
+    setNotice('');
+  }, [profile]);
+
+  function updated(next: OwnProfile) {
+    setVisibleProfile(next);
+    setEditing(false);
+    setNotice('Perfil actualizado correctamente.');
+  }
+
   return (
     <View style={styles.body}>
       <View style={styles.identity} accessibilityLabel="Identidad del perfil">
-        <ProfileAvatar profile={profile} />
+        <ProfileAvatar profile={visibleProfile} />
         <Text accessibilityRole="header" style={styles.name}>
-          {profile.displayName}
+          {visibleProfile.displayName}
         </Text>
         <Text style={styles.caption}>Tu espacio en Discordia</Text>
       </View>
@@ -87,21 +244,56 @@ function ProfileDetails({ profile }: { profile: OwnProfile }) {
         <Text accessibilityRole="header" style={styles.subtitle}>
           Acerca de mí
         </Text>
-        <Text style={styles.text}>{profileDescription(profile.description)}</Text>
-        <View style={styles.metadata}>
-          <Text style={styles.label}>Miembro desde</Text>
-          <Text style={styles.text}>{profileRegistrationDate(profile.registeredAt)}</Text>
-        </View>
-        <ProfileButton title="Editar perfil" disabled onPress={() => undefined} />
-        <Text style={styles.hint}>
-          La edición de perfil estará disponible próximamente.
-        </Text>
+        {editing && updater && pickAvatar ? (
+          <ProfileEditForm
+            profile={visibleProfile}
+            updater={updater}
+            pickAvatar={pickAvatar}
+            cancel={() => setEditing(false)}
+            updated={updated}
+          />
+        ) : (
+          <>
+            <Text style={styles.text}>
+              {profileDescription(visibleProfile.description)}
+            </Text>
+            <View style={styles.metadata}>
+              <Text style={styles.label}>Miembro desde</Text>
+              <Text style={styles.text}>
+                {profileRegistrationDate(visibleProfile.registeredAt)}
+              </Text>
+            </View>
+            <ProfileButton
+              title="Editar perfil"
+              disabled={!updater || !pickAvatar}
+              primary
+              onPress={() => {
+                setNotice('');
+                setEditing(true);
+              }}
+            />
+            {(!updater || !pickAvatar) && (
+              <Text style={styles.hint}>
+                La edición no está disponible en este entorno.
+              </Text>
+            )}
+            {Boolean(notice) && (
+              <Text accessibilityLiveRegion="polite" style={styles.success}>
+                {notice}
+              </Text>
+            )}
+          </>
+        )}
       </View>
     </View>
   );
 }
 
-function ProfileContent({ reader }: Pick<Props, 'reader'>) {
+function ProfileContent({
+  reader,
+  updater,
+  pickAvatar,
+}: Pick<Props, 'reader' | 'updater' | 'pickAvatar'>) {
   const { state, retry } = useOwnProfile(reader);
   if (state.status === 'loading') {
     return (
@@ -121,13 +313,25 @@ function ProfileContent({ reader }: Pick<Props, 'reader'>) {
       </View>
     );
   }
-  return <ProfileDetails profile={state.profile} />;
+  return (
+    <ProfileDetails profile={state.profile} updater={updater} pickAvatar={pickAvatar} />
+  );
 }
 
-export function ProfileScreen({ back, logout, logoutBusy, logoutError, reader }: Props) {
+export function ProfileScreen({
+  back,
+  logout,
+  logoutBusy,
+  logoutError,
+  reader,
+  updater,
+  pickAvatar,
+}: Props) {
   return (
     <SafeAreaView style={styles.safe}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
           <Text style={styles.brand}>Discordia / Perfil</Text>
           <ProfileButton title="Volver al inicio" onPress={back} />
@@ -139,7 +343,7 @@ export function ProfileScreen({ back, logout, logoutBusy, logoutError, reader }:
               Mi perfil
             </Text>
           </View>
-          <ProfileContent reader={reader} />
+          <ProfileContent reader={reader} updater={updater} pickAvatar={pickAvatar} />
         </View>
         <View style={styles.footer}>
           {Boolean(logoutError) && (

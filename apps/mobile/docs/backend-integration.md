@@ -15,10 +15,10 @@ use the versioned Servers contracts through the Gateway; an accessible-server
 list and icon upload are still pending. Mobile channel creation uses the merged
 DIS-121 contract with shared validation and the production Gateway transport.
 That transport and the native screen were verified on physical Android against
-the local integrated stack. The authenticated own-profile route now reads the
-approved Users profile contract through Gateway. Other product HTTP endpoints,
-public OpenAPI documents, and an authenticated realtime protocol are still
-pending.
+the local integrated stack. The authenticated own-profile route now reads and
+updates the approved Users profile contract through Gateway. Other product HTTP
+endpoints, public OpenAPI documents, and an authenticated realtime protocol are
+still pending.
 
 The existing Communications `/ws` endpoint is an unauthenticated development
 handshake. It cannot authenticate a user, send messages, replay history, or
@@ -51,7 +51,8 @@ service code.
 | Create and open a server                                                | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending       |
 | Create text and voice channel metadata                                  | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android     |
 | Read the current user's profile                                         | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending |
-| Save a profile, change a role, load a list or history                   | Versioned HTTP through the gateway                            | Contract pending                                |
+| Save the current user's profile                                         | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending |
+| Change a role or load a list or history                                 | Versioned HTTP through the gateway                            | Contract pending                                |
 | Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                                |
 | Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending       |
 | Notify a user away from the app                                         | Notification provider owned by Notifications                  | Push registration and delivery contract pending |
@@ -126,3 +127,10 @@ the presentation identity only after a successful Gateway refresh; expiry renews
 the access token one minute early, and logout revokes the server session before
 clearing local state. Successful registration enters that same lifecycle instead
 of creating a separate client-side session path.
+
+Profile editing requests photo-library permission only when image selection is
+initiated. The selected local asset is converted to the shared avatar upload
+model and sent with supplied text fields as multipart data. A successful response
+updates both the visible profile and the presentation identity stored with the
+native refresh session; storage failure never rewrites a successful server result
+as a failed save.
