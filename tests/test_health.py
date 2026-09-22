@@ -213,16 +213,22 @@ def test_readyz_rejects_wrong_topology_or_schema(
 def test_readyz_returns_503_when_mongodb_fails(
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    probe = StubProbeClient(settings, error=OSError("unavailable"))
+    probe = StubProbeClient(settings, error=OSError("private provider detail"))
     install_probe(monkeypatch, probe)
     application = factory.create_app(settings)
 
-    with TestClient(application) as client:
+    with caplog.at_level("WARNING", logger="app.core.health"), TestClient(application) as client:
         response = client.get("/readyz")
+        repeated_response = client.get("/readyz")
 
     assert response.status_code == 503
+    assert repeated_response.status_code == 503
     assert probe.closed is True
+    warnings = [record.message for record in caplog.records if record.name == "app.core.health"]
+    assert warnings == ["Readiness unavailable: mongodb=OSError, rabbitmq=ready"]
+    assert "private provider detail" not in caplog.text
 
 
 def test_readyz_times_out_and_closes_probe_client(
