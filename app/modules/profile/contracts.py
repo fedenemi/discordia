@@ -1,0 +1,38 @@
+"""Detached profile data and the persistence boundary used by application policy.
+
+The application coordinates uploads and partial updates without depending on a
+SQLAlchemy session. Persistence owns locking and atomic writes of supplied fields.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Protocol
+from uuid import UUID
+
+
+@dataclass(frozen=True)
+class ProfileRecord:
+    """A profile snapshot safe to return after its database session closes."""
+
+    user_id: UUID
+    name: str
+    avatar: str | None
+    description: str
+    registered_at: datetime
+
+
+class ProfileRepository(Protocol):
+    """Read owned profiles and atomically apply only supplied fields."""
+
+    async def find_by_user_id(self, user_id: UUID) -> ProfileRecord | None: ...
+
+    async def update(
+        self,
+        user_id: UUID,
+        *,
+        display_name: str | None,
+        bio: str | None,
+        avatar_url: str | None,
+    ) -> ProfileRecord | None:
+        """Commit a partial update and return its snapshot, or None if missing."""
+        ...

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.core.config import (
     AuthenticationSettings,
+    CloudinarySettings,
     DatabaseMigrationSettings,
     DatabaseSettings,
     HealthSettings,
@@ -80,6 +81,11 @@ def settings(rsa_private_key_path: Path) -> Iterator[Settings]:
             refresh_cookie_secure=False,
         ),
         health=HealthSettings(readiness_timeout_seconds=0.05),
+        cloudinary=CloudinarySettings(
+            cloud_name="test-cloud",
+            api_key="test-key",
+            api_secret="test-secret",
+        ),
     )
 
 
