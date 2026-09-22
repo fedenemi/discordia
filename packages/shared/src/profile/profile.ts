@@ -10,6 +10,19 @@ export type OwnProfile = Readonly<{
 
 export type ProfileReader = (user: AuthenticatedUser) => Promise<OwnProfile>;
 
+export type ProfileAvatarUpload = Readonly<{
+  data: Blob;
+  fileName: string;
+}>;
+
+export type ProfileUpdateInput = Readonly<{
+  displayName?: string;
+  description?: string;
+  avatar?: ProfileAvatarUpload;
+}>;
+
+export type ProfileUpdater = (input: ProfileUpdateInput) => Promise<OwnProfile>;
+
 /** Stateless fixture retained for isolated component and native UI work. */
 export const readMockProfile: ProfileReader = async (user) => {
   await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 250));

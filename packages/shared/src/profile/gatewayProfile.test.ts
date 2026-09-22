@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearActiveSession, setActiveSession } from '../auth/activeSession';
 import {
   createGatewayProfileReader,
+  createGatewayProfileUpdater,
   GatewayProfileError,
 } from './gatewayProfile';
 
@@ -106,5 +107,84 @@ describe('Gateway own-profile reader', () => {
         'No pudimos comunicarnos con el servidor.',
       ),
     );
+  });
+});
+
+describe('Gateway own-profile updater', () => {
+  it('sends only supplied fields as authenticated multipart data', async () => {
+    const fetchImplementation = vi.fn().mockResolvedValue(
+      response({
+        name: 'Alex Updated',
+        avatar: 'https://cdn.example.test/new.png',
+        description: 'Nueva descripción',
+        registered_at: '2026-09-01T12:00:00Z',
+      }),
+    );
+    const updateProfile = createGatewayProfileUpdater(
+      'https://gateway.example.test/',
+      { fetch: fetchImplementation },
+    );
+    const avatar = new Blob(['image'], { type: 'image/png' });
+
+    await expect(
+      updateProfile({
+        displayName: 'Alex Updated',
+        avatar: { data: avatar, fileName: 'avatar.png' },
+      }),
+    ).resolves.toMatchObject({
+      displayName: 'Alex Updated',
+      avatarUrl: 'https://cdn.example.test/new.png',
+    });
+
+    const [url, request] = fetchImplementation.mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe('https://gateway.example.test/api/v1/users/me/profile');
+    expect(request.method).toBe('PATCH');
+    expect(request.headers).toEqual({
+      Accept: 'application/json',
+      Authorization: 'Bearer access-token',
+    });
+    const body = request.body as FormData;
+    expect(body.get('name')).toBe('Alex Updated');
+    expect(body.has('description')).toBe(false);
+    expect(body.get('avatar')).toMatchObject({
+      name: 'avatar.png',
+      type: 'image/png',
+    });
+  });
+
+  it.each([
+    ['invalid profile data', response({}, 422), 'invalid_profile'],
+    ['an unavailable avatar provider', response({}, 502), 'avatar_unavailable'],
+    ['an unauthorized response', response({}, 401), 'unauthorized'],
+    ['an unexpected response', response({}, 500), 'unexpected_response'],
+    [
+      'a malformed success response',
+      response({ name: 'Alex' }),
+      'unexpected_response',
+    ],
+  ])('normalizes %s', async (_name, gatewayResponse, code) => {
+    const updateProfile = createGatewayProfileUpdater('https://gateway.test', {
+      fetch: vi.fn().mockResolvedValue(gatewayResponse),
+    });
+
+    await expect(updateProfile({ description: 'Bio' })).rejects.toMatchObject({
+      code,
+    });
+  });
+
+  it('does not call the Gateway without an active session', async () => {
+    clearActiveSession();
+    const fetchImplementation = vi.fn();
+    const updateProfile = createGatewayProfileUpdater('https://gateway.test', {
+      fetch: fetchImplementation,
+    });
+
+    await expect(updateProfile({ description: 'Bio' })).rejects.toMatchObject({
+      code: 'missing_session',
+    });
+    expect(fetchImplementation).not.toHaveBeenCalled();
   });
 });
