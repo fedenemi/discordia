@@ -7,7 +7,7 @@ Source: [coursework statement](../../../../../Enunciado.md). The statement defin
 | Capability     | Mandatory stories                                                          | Planned Mobile surface                    | Status  |
 | -------------- | -------------------------------------------------------------------------- | ----------------------------------------- | ------- |
 | Users          | Registration; email/password login; password recovery                      | Authentication forms                      | Pending |
-| Profile        | Edit profile; own profile view                                             | Profile and settings                      | Pending |
+| Profile        | Edit profile; own profile view                                             | Gateway-backed profile; editing pending   | Pending |
 | Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations | Pending |
 | Channels       | Create; edit; delete; organize in categories                               | Server management                         | Pending |
 | Messaging      | Send channel message; history and reconnection                             | Chat and composer                         | Pending |
@@ -24,3 +24,16 @@ The eight mockup screens visually cover authentication, servers, channels, chat,
 Users: registration, login, recovery, federated login, PIN registration, 2FA. Profile: edit, own/public view, activity, custom status. Servers: create, invitation, join, configure, leave, delete, transfer ownership. Channels: create, edit, delete, categories, reorder. Messaging: channel message, DM, block, edit/delete, history, mentions, attachments, reactions, search. Voice: join/leave/mute/participants, private call, speaker indicator, local mute, screen share, video. Roles: create, permissions, assign, default, delete, reorder, channel overrides, members. Moderation: kick, ban, revoke, temporary mute, audit log, report, filter. Notifications: unread, mark read, mute, preferences, push, history. Administration: suspend/reactivate, server list/delete, user filters, suspend server, case file. Metrics: server/global activity, growth, CSV, incidents. Monetization: custom emoji, Premium, cancel, points, boost, benefits.
 
 A story is done only when its frontend and owning backend flow jointly satisfy the statement criteria, relevant loading/empty/error states exist, and Android evidence or automated tests cover the flow. Theme and locale are verified when internationalization is included. Gateway integration requires an approved contract.
+
+## Own-profile Mobile UI
+
+DIS-108 adds an authenticated `/profile` route reachable from Home. It uses the
+shared `ProfileReader` and `useOwnProfile` lifecycle, presents loading and
+retryable error states, and renders name, avatar, description and registration
+date with explicit fallbacks. The edit entry remains visible but disabled until
+DIS-111. Production uses the shared Gateway reader; the fixture remains only for
+isolated presentation work and tests.
+
+DIS-106 is complete and no longer blocks the profile read. Type checking, tests
+and Expo export prove source and bundle compatibility only; they do not replace
+Mobile → Gateway → Users acceptance on a physical Android device.

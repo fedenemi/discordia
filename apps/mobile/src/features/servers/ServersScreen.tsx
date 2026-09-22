@@ -8,11 +8,13 @@ import { styles } from './styles';
 
 export function ServersScreen({
   user,
+  profile,
   logout,
   logoutBusy,
   logoutError,
 }: {
   user: AuthenticatedUser;
+  profile: () => void;
   logout: () => void;
   logoutBusy: boolean;
   logoutError: string;
@@ -31,6 +33,7 @@ export function ServersScreen({
           <Text style={styles.hint}>{user.displayName}</Text>
         </View>
         <View style={styles.headerActions}>
+          <ServerButton title="Mi perfil" onPress={profile} />
           <ServerButton
             disabled={logoutBusy}
             title={logoutBusy ? 'Cerrando sesión…' : 'Cerrar sesión'}
