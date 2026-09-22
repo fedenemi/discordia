@@ -141,6 +141,31 @@ mismatched links share one `400 invalid_recovery_link` result. See the
 [password-reset decision record](docs/adr/0006-password-reset-consumption.md) for the
 transaction, concurrency, error, and session-invalidation rationale.
 
+## Profiles and avatar uploads
+
+Gateway-authenticated `GET /api/v1/users/me/profile` returns `name`, `avatar`,
+`description`, and `registered_at`. `PATCH` at the same path accepts multipart
+fields `name`, `description`, and `avatar`. Omitted fields remain unchanged;
+empty descriptions clear the bio, and empty/whitespace names are rejected.
+Names are trimmed and limited to 100 characters; descriptions allow 500. Null
+characters are rejected. An empty PATCH returns the existing profile unchanged.
+
+Avatars must decode as JPEG, PNG, or WebP, match the declared MIME type, fit
+5 MiB, and contain at most 16 megapixels. Invalid input returns 422 without any
+profile write. Missing profiles return 404 and provider failures return a safe
+502. Responses are non-cacheable. This endpoint does not accept a target user ID.
+
+Set all three `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and
+`CLOUDINARY_API_SECRET` for a direct local Users process. For Compose, use the
+`USERS_CLOUDINARY_*` names in Infra's ignored `.env`. All blank disables uploads
+without disabling authentication or text editing; partial credentials fail startup.
+Never expose these secrets to clients. The SDK has a two-second socket timeout
+and two concurrent upload slots per process. No external upload is retried
+implicitly. Real provider access is not needed by CI.
+
+See [profile update decisions](docs/adr/0008-profile-updates-and-avatar-storage.md)
+for concurrent writes, immutable uploads, and retained provider assets.
+
 ## Tests
 
 ```bash

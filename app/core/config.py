@@ -1,10 +1,10 @@
 """Define and validate the Users service's runtime configuration.
 
 The settings classes in this module read environment variables for PostgreSQL,
-connection pooling, authentication, and protected recovery work. Validation happens
-during application startup so a missing secret, unsafe duration, or invalid resource
-limit stops the service before it accepts requests. Other modules receive these typed
-settings instead of reading environment variables themselves.
+connection pooling, authentication, protected recovery work, and avatar storage.
+Validation happens during application startup so missing secrets or invalid resource
+limits stop the service before it accepts requests. Other modules receive these
+typed settings instead of reading environment variables themselves.
 """
 
 import base64
@@ -129,6 +129,43 @@ class AuthenticationSettings(BaseModel):
         return frozenset(
             str(origin).removesuffix("/") for origin in self.refresh_cookie_allowed_origins
         )
+
+
+class CloudinarySettings(BaseModel):
+    """Constrain the avatar storage provider's credentials and upload policy.
+
+    Uploads accept JPEG/PNG/WebP up to 5 MiB. Credentials are optional together
+    so unrelated identity operations do not depend on external storage. Socket
+    deadlines stay below Gateway's five-second Users read timeout by default.
+    """
+
+    cloud_name: str = ""
+    api_key: str = Field(default="", repr=False)
+    api_secret: SecretStr = SecretStr("")
+    upload_timeout_seconds: float = Field(default=2.0, gt=0, le=4)
+    upload_concurrency: int = Field(default=2, ge=1, le=8)
+    avatars_folder: str = Field(default="avatars", min_length=1, max_length=100)
+    max_avatar_size_bytes: int = Field(default=5 * 1024 * 1024, gt=0, le=5 * 1024 * 1024)
+    allowed_avatar_content_types: frozenset[str] = frozenset(
+        {"image/jpeg", "image/png", "image/webp"}
+    )
+
+    @property
+    def configured(self) -> bool:
+        """Allow text profiles without storage; reject partially configured uploads.
+
+        Validation stays outside Pydantic's input-bearing error path so a missing
+        credential cannot cause a startup error to display another credential.
+        No credentials disables uploads, while a partial set is a setup mistake.
+        """
+        values = (self.cloud_name, self.api_key, self.api_secret.get_secret_value())
+        if not any(values):
+            return False
+        if not all(value.strip() for value in values):
+            raise ValueError("Cloudinary requires all three credentials or none")
+        if re.fullmatch(r"[A-Za-z0-9_-]+", self.cloud_name) is None:
+            raise ValueError("Cloudinary cloud name is invalid")
+        return True
 
 
 class RecoverySettings(BaseModel):
@@ -295,6 +332,7 @@ class Settings(BaseSettings):
         default_factory=SessionRevocationPublisherSettings
     )
     health: HealthSettings = Field(default_factory=HealthSettings)
+    cloudinary: CloudinarySettings = Field(default_factory=CloudinarySettings)
 
     @model_validator(mode="after")
     def require_production_gateway_credential(self) -> "Settings":

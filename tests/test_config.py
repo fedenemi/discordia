@@ -31,6 +31,9 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("RABBITMQ_USER", "users")
     monkeypatch.setenv("RABBITMQ_PASSWORD", "not-a-real-secret")
     monkeypatch.setenv("RECOVERY_PUBLISHER_ENABLED", "true")
+    monkeypatch.setenv("CLOUDINARY_CLOUD_NAME", "test-cloud")
+    monkeypatch.setenv("CLOUDINARY_API_KEY", "test-key")
+    monkeypatch.setenv("CLOUDINARY_API_SECRET", "test-secret")
 
     settings = Settings(_env_file=None)
 
@@ -39,7 +42,7 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
     assert settings.database.name == "discordia_users"
     assert settings.database.user == "users_service"
     assert settings.database.password.get_secret_value() == "not-a-real-secret"
-    assert str(settings.auth.private_key_path) == "/run/secrets/users-auth-private"
+    assert settings.auth.private_key_path.as_posix() == "/run/secrets/users-auth-private"
     assert settings.auth.key_id == "users-key-1"
     assert settings.auth.access_token_ttl_seconds == 900
     assert settings.auth.session_ttl_seconds == 604800
@@ -60,7 +63,7 @@ def test_example_key_path_matches_the_documented_generator(
 
     settings = Settings(_env_file=".env.example")
 
-    assert str(settings.auth.private_key_path) == (
+    assert settings.auth.private_key_path.as_posix() == (
         "../discordia-infra/.secrets/auth/users/private.pem"
     )
 

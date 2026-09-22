@@ -145,3 +145,18 @@ The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
 with a bounded timeout, checking the expected Alembic revision and required table
 presence. It does not audit every column, constraint, index or grant.
+
+## Own-profile updates
+
+`profile/router.py` consumes the Gateway-verified user header, never the stripped
+bearer token. The existing ingress middleware authenticates Gateway on public
+production deployments. Local deployments with no ingress credential rely on
+network isolation and must not expose the diagnostic backend port publicly.
+
+The profile service validates text, checks existence, then uploads an immutable
+avatar before one repository transaction locks and updates supplied fields.
+Repository contracts keep SQLAlchemy out of application policy. Responses capture
+that transaction's snapshot before releasing the lock; an empty PATCH is read-only.
+Cloudinary receives credentials per operation, with bounded worker concurrency
+and socket deadlines. Pillow validates uploaded content before external writes.
+See [ADR 0008](adr/0008-profile-updates-and-avatar-storage.md).

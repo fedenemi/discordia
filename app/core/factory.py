@@ -17,6 +17,8 @@ from app.core.errors import InvalidRequestError, invalid_request_handler
 from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
+from app.integrations.object_storage.cloudinary_storage import CloudinaryAvatarStorage
+from app.integrations.object_storage.ports import AvatarUploadError
 from app.integrations.rabbitmq import RabbitMqIdentityEventPublisher
 from app.modules.identity.accounts.registration import (
     EmailAlreadyRegisteredError,
@@ -85,8 +87,13 @@ from app.modules.identity.sessions.router import (
 from app.modules.identity.sessions.router import internal_router as identity_internal_router
 from app.modules.identity.sessions.router import router as identity_router
 from app.modules.profile.repository import ProfileRepository
+from app.modules.profile.router import (
+    avatar_upload_error_handler,
+    profile_not_found_handler,
+    profile_validation_error_handler,
+)
 from app.modules.profile.router import router as profile_router
-from app.modules.profile.service import ProfileService
+from app.modules.profile.service import ProfileNotFoundError, ProfileService, ProfileValidationError
 
 
 def _create_access_token_issuer(settings: Settings) -> RsaAccessTokenIssuer:
@@ -133,13 +140,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             else None
         )
+        avatar_storage = CloudinaryAvatarStorage(resolved_settings.cloudinary)
         engine = create_database_engine(resolved_settings)
 
         application.state.settings = resolved_settings
         application.state.engine = engine
         session_factory = create_session_factory(engine)
         application.state.session_factory = session_factory
-        application.state.profile_service = ProfileService(ProfileRepository(session_factory))
+        application.state.profile_service = ProfileService(
+            ProfileRepository(session_factory),
+            avatar_storage,
+        )
         refresh_credential_issuer = RandomRefreshCredentialIssuer()
         password_processor = Argon2PasswordProcessor(
             resolved_settings.auth.password_verify_concurrency
@@ -272,5 +283,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.add_exception_handler(RequestValidationError, invalid_request_handler)
     application.add_exception_handler(InvalidRequestError, invalid_request_handler)
+    application.add_exception_handler(ProfileNotFoundError, profile_not_found_handler)
+    application.add_exception_handler(ProfileValidationError, profile_validation_error_handler)
+    application.add_exception_handler(AvatarUploadError, avatar_upload_error_handler)
 
     return application
