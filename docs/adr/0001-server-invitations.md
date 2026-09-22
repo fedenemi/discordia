@@ -1,0 +1,101 @@
+# Server invitations: decisions and request flow
+
+Status: accepted. Servers owns these rules; Users and Gateway supply current identity.
+
+## Authentication is not permission
+
+Gateway verifies the access JWT and asks Users whether its login session is still
+valid. Servers checks the Gateway ingress credential before trusting its user header.
+Then Servers reads membership and role grants from its own database. Neither global
+staff status nor a user ID in a client payload grants invitation authority.
+
+A **login session** is a Users record lasting up to seven days. A **database session**
+is a short-lived transaction resource for one operation. An **invitation** is a
+shareable capability to attempt a join; it does not log anyone in.
+
+See the Users [authentication](../../../discordia-users/docs/adr/0001-authentication-and-session-identity.md)
+and [session lifecycle](../../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md)
+decisions for signing keys, refresh rotation, storage, and immediate logout checks.
+
+## Permission policy
+
+| Current caller | Create | List and revoke |
+| --- | --- | --- |
+| Server owner or member with `administrator` | Yes | All invitations in that server |
+| Member with `create_invites` | Yes | Their own invitations |
+| Anyone else | No | No |
+
+The default Member role already grants `create_invites`. Ownership follows the
+current owner membership, not the original creator. We avoid inventing a new
+`manage_invites` permission and prevent ordinary members from revoking each other's
+links. Every request rechecks authority; a creator who leaves loses management access.
+Existing invitations remain usable until their own expiry, exhaustion, or revocation;
+logout or the creator's departure does not itself revoke them.
+
+## Link and storage choices
+
+- Generate 32 cryptographically random bytes; encode them as 43 Base64URL characters.
+- Store only SHA-256 of the **decoded bytes**, protected by the existing unique constraint.
+  Random tokens resist guessing; passwords need a slower hash because humans choose them.
+- Return `INVITATIONS_LANDING_URL#token=<bearer>` once, after commit. No JWT is needed:
+  expiry, use counts, and revocation require current database state anyway.
+- Use configured HTTPS, never the request Host header. HTTP is allowed only for loopback
+  development. Credentials, query strings, and existing fragments are rejected.
+- A fragment is not sent in the initial frontend HTTP request. It is still a secret:
+  the future client must remove it from the address bar after capture, avoid analytics/logs,
+  retain it only as needed through login, and submit redemption in a request body.
+- Creation returns `Cache-Control: no-store`; lists expose metadata, never bearer/hash.
+  A lost response cannot be replayed from a hash. Retrying creates another link; list
+  and revoke the unused one. We accept that cost instead of storing recoverable secrets.
+
+## Public API
+
+All paths are below `/api/v1/servers/{server_id}/invitations` and require Gateway auth.
+
+| Method | Input | Success |
+| --- | --- | --- |
+| POST | `{ "expires_at": null, "max_uses": null }`; both fields optional | 201 with `invitation` metadata and one-time `invite_url` |
+| GET | `limit` 1–100, default 50; optional invitation UUID `cursor` | 200 with `invitations` and nullable `next_cursor` |
+| DELETE `/{invitation_id}` | No body | 204, including an already-revoked accessible row |
+
+Explicit expiry requires a timezone and must be later than the time checked after
+locking. At the exact deadline the link is expired. A use limit is a strict integer
+from 1 through 2,147,483,647. Null means unlimited; zero is invalid.
+
+Active means `revoked_at` is null, expiry is absent or in the future, and uses remain.
+Pagination orders by `(created_at, id)` using the existing index. The cursor's row may
+be expired/revoked but must still be manageable by the caller. Pages are current reads,
+not a frozen snapshot. Authorization is rechecked for each page; in-flight reads are
+not retroactively cancelled. Invalid input is 422; inaccessible resources/permissions
+share 404. Missing link configuration makes only POST return 503.
+
+## Transaction walkthrough
+
+```text
+create: Gateway identity → lock server → check current authority
+        → check expiry → generate secret → insert hash → commit → reveal link
+revoke: Gateway identity → lock server → check current authority
+        → lock invitation → set first revoked_at → commit → 204
+```
+
+The application service owns these steps and commit timing; its repository owns SQL.
+The request dependency closes the database session and rolls back unfinished work.
+Do not publish a link or acknowledge revocation before commit succeeds.
+
+Redemption must use the same **server, then invitation** lock order, check current
+validity after locking, and commit use count plus membership together. A join ordered
+first may succeed; revocation ordered first blocks the join. Revocation never removes
+existing members. Future role, ownership, membership and ban writers must cooperate
+with the server lock for mutation authorization to remain ordered.
+
+RabbitMQ adds no value to this synchronous, single-database decision. A queue could
+only delay revocation. Membership events belong to the future join workflow.
+
+## Verification and boundaries
+
+The policy and real PostgreSQL tests cover permission changes, scope isolation,
+expiry, limits, pagination, rollback, and both revocation/redemption orderings. The
+redemption probe in tests demonstrates the contract; it is not a production join API.
+Client landing screens, ban-aware joining, membership events, and notification delivery
+remain separate work. Invitation expiry/use limits are exercised here as state rules;
+complete joining must verify them again through the eventual redemption endpoint.

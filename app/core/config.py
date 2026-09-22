@@ -7,6 +7,7 @@ from pydantic import (
     AliasChoices,
     BaseModel,
     Field,
+    HttpUrl,
     SecretStr,
     StringConstraints,
     field_validator,
@@ -100,6 +101,33 @@ class GatewayIngressSettings(BaseSettings):
     service_credential: SecretStr = SecretStr("")
 
 
+class InvitationSettings(BaseModel):
+    """Select the client landing page without trusting request routing headers.
+
+    Omission disables only new link creation, preserving existing deployments and
+    metadata/revocation access. HTTPS protects shared links; HTTP is accepted only
+    for loopback development. A query or fragment would make bearer placement
+    ambiguous, and URL credentials must never become part of a shared invitation.
+    """
+
+    landing_url: HttpUrl | None = None
+
+    @field_validator("landing_url")
+    @classmethod
+    def validate_landing_url(cls, value: HttpUrl | None) -> HttpUrl | None:
+        if value is not None and (
+            value.username is not None
+            or value.password is not None
+            or value.query is not None
+            or value.fragment is not None
+            or (value.scheme != "https" and value.host not in {"localhost", "127.0.0.1", "[::1]"})
+        ):
+            raise ValueError(
+                "Invitation landing URL requires HTTPS and no credentials/query/fragment"
+            )
+        return value
+
+
 class DatabaseMigrationSettings(BaseSettings):
     """Load only the address and elevated identity required by Alembic."""
 
@@ -160,6 +188,7 @@ class Settings(BaseSettings):
     gateway: GatewayIngressSettings = Field(default_factory=GatewayIngressSettings)
     health: HealthSettings = Field(default_factory=HealthSettings)
     internal: InternalServiceSettings | None = None
+    invitations: InvitationSettings = Field(default_factory=InvitationSettings)
 
     @model_validator(mode="after")
     def require_production_gateway_credential(self) -> "Settings":

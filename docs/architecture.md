@@ -71,3 +71,17 @@ startup must not call `create_all()` or apply migrations.
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
 with a bounded timeout.
+
+## Invitation management
+
+`POST` and `GET /api/v1/servers/{server_id}/invitations` create links and list active
+manageable metadata. `DELETE /api/v1/servers/{server_id}/invitations/{invitation_id}`
+revokes an existing link. Current inviters manage their own links; current owners and
+administrators manage all. `community/invitations.py` keeps that policy independent of
+HTTP and SQLAlchemy, using the concrete adapter in `community/repository.py`.
+
+Only a token hash is stored. Mutations lock the server before the invitation and
+commit before success; later redemption must use the same order. These operations
+need no broker, schema migration, or new dependency. See the [invitation decision
+record and walkthrough](adr/0001-server-invitations.md) for the API, alternatives,
+configuration behavior, concurrency contract, and client integration limits.
