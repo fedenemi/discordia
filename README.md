@@ -3,7 +3,9 @@
 Notifications contains the V1 PostgreSQL persistence model, strict versioned event
 contracts, the bounded Spring Boot platform foundation, channel-activity and
 membership event projections, monotonic per-channel read progress, and protected
-password-recovery email delivery with durable bounded retries.
+password-recovery email delivery with durable bounded retries. Channel deletion
+requests fence activity and reads before bounded cleanup and a durable completion
+acknowledgement.
 
 ## Requirements
 
@@ -105,6 +107,30 @@ channel_activity only when the incoming sequence is greater than the live row's
 high-water mark; duplicate, older, and deleted-channel deliveries are no-ops.
 Malformed or conflicting deliveries go directly to the dead-letter queue, while
 transient processing failures receive three retries with 1s, 2s, and 4s delays.
+
+The channel-deletion consumer listens for `servers.channel_deleted.v1` on its
+durable queue with the same dead-letter route and bounded retry schedule. It
+validates the version-one envelope, positive `access_version`, canonical IDs,
+and UTC `Z` timestamps. Before acknowledging a delivery, it commits a terminal
+`channel_activity` tombstone containing the source event ID. An exact replay is
+a no-op; a different server or deletion event for that channel is dead-lettered.
+The tombstone blocks late message activity, per-channel read progress, and
+mark-all progress from restoring state.
+
+A scheduled worker deletes at most 100 `channel_reads` rows per transaction.
+It scans fenced channels in bounded pages, so one channel's transient cleanup
+failure remains retryable without holding up other channels or completed acks.
+Once none remain, the same transaction clears the activity sequence and message
+timestamp and inserts one pending `channel_deletion_acks` row. The existing
+`received_at` column records cleanup completion and becomes the acknowledgement's
+`completed_at`; it does not record initial request receipt. The publisher uses
+the stored acknowledgement event ID and source deletion event ID, and marks the
+row published only after a bounded RabbitMQ confirm with no unroutable return.
+Nacks, returns, timeouts, and transport uncertainty leave the row pending. A
+crash after broker confirmation but before the status update can republish the
+same event ID, so acknowledgement consumers deduplicate by that stable ID. The
+tombstone and acknowledgement remain stored for replay safety; this lifecycle
+uses the existing V1 schema and adds no migration or runtime setting.
 
 The implemented membership consumer listens for
 `servers.membership_changed.v1` on the durable `discordia.events` exchange
@@ -265,9 +291,9 @@ DIS-150 and DIS-99.
 `/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`
 only when the process is live, Flyway version 1 succeeded, all six V1 tables are
 present, PostgreSQL responds, a fresh bounded RabbitMQ handshake succeeds, the
-channel-activity and membership listeners have active consumers, an enabled recovery
-listener is consuming, and—when recovery email is enabled—the SMTP greeting/quit
-exchange succeeds. Dependency,
+channel-activity, channel-deletion, and membership listeners have active
+consumers, an enabled recovery listener is consuming, and—when recovery email is
+enabled—the SMTP greeting/quit exchange succeeds. Dependency,
 schema, listener, and deadline failures return `503 {"status":"unavailable"}`.
 Probe resources close on every outcome.
 
@@ -277,8 +303,8 @@ shutdown.
 
 ## Deferred work
 
-The remaining RabbitMQ consumers and publishers, preferences, push delivery, and
-notification-center history are intentionally outside this milestone.
+Preferences, push delivery, and notification-center history are intentionally
+outside this milestone.
 
 ## Tests
 
