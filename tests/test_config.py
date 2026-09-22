@@ -8,6 +8,7 @@ from app.core.config import (
     RabbitMqSettings,
     RecoveryPublisherSettings,
     RecoverySettings,
+    SessionRevocationPublisherSettings,
     Settings,
 )
 
@@ -67,6 +68,21 @@ def test_example_key_path_matches_the_documented_generator(
     )
 
 
+def test_production_requires_gateway_service_credential(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISCORDIA_ENVIRONMENT", "production")
+    monkeypatch.delenv("GATEWAY_SERVICE_CREDENTIAL", raising=False)
+    monkeypatch.setenv("DATABASE_HOST", "database")
+    monkeypatch.setenv("DATABASE_PORT", "5432")
+    monkeypatch.setenv("DATABASE_NAME", "discordia_users")
+    monkeypatch.setenv("DATABASE_USER", "runtime")
+    monkeypatch.setenv("DATABASE_PASSWORD", "not-a-real-secret")
+
+    with pytest.raises(ValidationError, match="GATEWAY_SERVICE_CREDENTIAL"):
+        Settings(_env_file=None)
+
+
 @pytest.mark.parametrize("concurrency", [0, 9])
 def test_password_verification_concurrency_is_bounded(concurrency: int) -> None:
     with pytest.raises(ValidationError):
@@ -81,6 +97,10 @@ def test_recovery_is_disabled_without_key_material() -> None:
 
 def test_recovery_publisher_is_independently_disabled_by_default() -> None:
     assert RecoveryPublisherSettings().enabled is False
+
+
+def test_session_revocation_publisher_is_disabled_by_default() -> None:
+    assert SessionRevocationPublisherSettings().enabled is False
 
 
 def test_enabled_rabbitmq_parameters_release_secret_only_at_adapter_boundary() -> None:
@@ -98,6 +118,7 @@ def test_enabled_rabbitmq_parameters_release_secret_only_at_adapter_boundary() -
         "virtualhost": "/",
         "timeout": 2.0,
     }
+    assert rabbitmq.events_exchange == "discordia.events"
     assert "not-a-real-secret" not in repr(rabbitmq)
 
 

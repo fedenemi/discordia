@@ -12,6 +12,7 @@ from app.core.config import (
     RabbitMqSettings,
     RecoveryPublisherSettings,
     RecoverySettings,
+    SessionRevocationPublisherSettings,
     Settings,
 )
 
@@ -120,7 +121,7 @@ def test_application_lifespan_starts_and_stops_enabled_recovery_publisher(
     worker.run = AsyncMock()
     monkeypatch.setattr(factory, "create_database_engine", lambda _: engine)
     monkeypatch.setattr(factory, "create_session_factory", lambda _: object())
-    monkeypatch.setattr(factory, "RabbitMqRecoveryEventPublisher", lambda _: event_publisher)
+    monkeypatch.setattr(factory, "RabbitMqIdentityEventPublisher", lambda _: event_publisher)
     monkeypatch.setattr(factory, "RecoveryPublisherWorker", Mock(return_value=worker))
     publisher_settings = settings.model_copy(
         update={
@@ -136,6 +137,44 @@ def test_application_lifespan_starts_and_stops_enabled_recovery_publisher(
 
     with TestClient(application):
         assert application.state.recovery_publisher_worker is worker
+
+    worker.run.assert_awaited_once_with()
+    worker.stop.assert_called_once_with()
+    event_publisher.close.assert_awaited_once_with()
+    engine.dispose.assert_awaited_once_with()
+
+
+def test_application_lifespan_starts_and_stops_session_revocation_publisher(
+    monkeypatch,
+    settings: Settings,
+) -> None:
+    engine = AsyncMock()
+    event_publisher = Mock()
+    event_publisher.close = AsyncMock()
+    worker = Mock()
+    worker.run = AsyncMock()
+    monkeypatch.setattr(factory, "create_database_engine", lambda _: engine)
+    monkeypatch.setattr(factory, "create_session_factory", lambda _: object())
+    monkeypatch.setattr(factory, "RabbitMqIdentityEventPublisher", lambda _: event_publisher)
+    monkeypatch.setattr(
+        factory,
+        "SessionRevocationPublisherWorker",
+        Mock(return_value=worker),
+    )
+    publisher_settings = settings.model_copy(
+        update={
+            "rabbitmq": RabbitMqSettings(
+                host="rabbitmq",
+                user="users",
+                password="not-a-real-secret",
+            ),
+            "session_revocation_publisher": SessionRevocationPublisherSettings(enabled=True),
+        }
+    )
+    application = factory.create_app(publisher_settings)
+
+    with TestClient(application):
+        assert application.state.revocation_publisher_worker is worker
 
     worker.run.assert_awaited_once_with()
     worker.stop.assert_called_once_with()

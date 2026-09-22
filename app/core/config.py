@@ -14,12 +14,14 @@ from pathlib import Path
 from typing import Annotated
 
 from pydantic import (
+    AliasChoices,
     AnyHttpUrl,
     BaseModel,
     Field,
     SecretStr,
     StringConstraints,
     field_validator,
+    model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
@@ -60,6 +62,18 @@ class HealthSettings(BaseModel):
     """Prevent an unavailable database from making readiness probes wait indefinitely."""
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+
+
+class GatewayIngressSettings(BaseSettings):
+    """Protect public Render backends from requests that bypass Kong."""
+
+    model_config = SettingsConfigDict(env_prefix="GATEWAY_", extra="ignore")
+
+    header_name: str = Field(
+        default="X-Discordia-Gateway-Authorization",
+        pattern=r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$",
+    )
+    service_credential: SecretStr = SecretStr("")
 
 
 class AuthenticationSettings(BaseModel):
@@ -160,13 +174,21 @@ class RecoverySettings(BaseModel):
 
 
 class RabbitMqSettings(BaseModel):
-    """Configure the bounded AMQP connection used by background publishers."""
+    """Validate the shared transport settings used by identity-event workers.
+
+    Recovery and session-revocation workers share one concurrency-safe publisher but
+    keep independent durable repositories and retry policy. The exchange must already
+    exist with compatible topology; bounded connection and publish timeouts keep one
+    broker outage from blocking worker shutdown indefinitely. Credentials remain
+    wrapped until the adapter opens the connection.
+    """
 
     host: str = "127.0.0.1"
     port: int = Field(default=5672, ge=1, le=65535)
     user: str = ""
     password: SecretStr = SecretStr("")
     virtual_host: str = "/"
+    events_exchange: str = Field(default="discordia.events", min_length=1)
     connection_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
     publish_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
@@ -197,6 +219,21 @@ class RecoveryPublisherSettings(BaseModel):
     recovery work while allowing already committed outbox rows to drain. Batch size and
     polling cadence bound one process's background work; retry timing remains a durable
     outbox policy rather than a configuration-controlled guarantee.
+    """
+
+    enabled: bool = False
+    poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
+    batch_size: int = Field(default=10, ge=1, le=100)
+
+
+class SessionRevocationPublisherSettings(BaseModel):
+    """Bound asynchronous publication without weakening synchronous logout.
+
+    Users commits session state and its outbox row in the logout transaction; Gateway
+    therefore rejects new traffic without waiting for RabbitMQ. This worker exists only
+    to evict connections established before that commit. Poll cadence and batch size
+    bound background work, while disabling the publisher leaves durable rows pending
+    rather than changing the session-validity decision.
     """
 
     enabled: bool = False
@@ -261,10 +298,29 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    environment: str = Field(
+        default="development",
+        min_length=1,
+        validation_alias=AliasChoices("DISCORDIA_ENVIRONMENT", "ENVIRONMENT"),
+    )
     database: DatabaseSettings
+    gateway: GatewayIngressSettings = Field(default_factory=GatewayIngressSettings)
     auth: AuthenticationSettings = Field(default_factory=AuthenticationSettings)
     recovery: RecoverySettings = Field(default_factory=RecoverySettings)
     rabbitmq: RabbitMqSettings = Field(default_factory=RabbitMqSettings)
     recovery_publisher: RecoveryPublisherSettings = Field(default_factory=RecoveryPublisherSettings)
+    session_revocation_publisher: SessionRevocationPublisherSettings = Field(
+        default_factory=SessionRevocationPublisherSettings
+    )
     health: HealthSettings = Field(default_factory=HealthSettings)
     cloudinary: CloudinarySettings
+
+    @model_validator(mode="after")
+    def require_production_gateway_credential(self) -> "Settings":
+        """Fail closed when a public production backend cannot authenticate Kong."""
+        if (
+            self.environment.casefold() in {"production", "render"}
+            and not self.gateway.service_credential.get_secret_value()
+        ):
+            raise ValueError("Production Users requires GATEWAY_SERVICE_CREDENTIAL")
+        return self
