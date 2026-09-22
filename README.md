@@ -56,6 +56,27 @@ separate least-privileged producer and consumer identities.
 Published ports bind to `127.0.0.1` by default. Containers use Compose DNS names
 such as `users-db:5432`; host processes use the published ports below.
 
+## Avatar storage
+
+Set `USERS_CLOUDINARY_CLOUD_NAME`, `USERS_CLOUDINARY_API_KEY`, and
+`USERS_CLOUDINARY_API_SECRET` together in the ignored `.env` for local avatar uploads.
+Use a dedicated development Cloudinary account. Compose passes them only to Users;
+never put them in Web/Mobile variables or commit the values. Leave all three blank
+for authentication and text-only profiles without uploads. Partial configuration
+fails Users startup with a safe setup error. Test Compose leaves uploads disabled.
+
+After updating credentials, recreate Users with the reviewed Users image. An upload
+check requires the DIS-109 implementation; the original DIS-105 placeholders alone
+do not provision a provider account. Requests go through Gateway to
+`PATCH /api/v1/users/me/profile` using multipart fields `name`, `description`, and
+`avatar`. Only Users writes avatar objects; server-icon integration is still pending.
+
+Rollback: restore the previous Users image/configuration or blank all three values
+and recreate Users. Existing public avatar URLs remain readable. Uploads use unique
+IDs to protect existing images when a database commit fails; replaced or orphaned
+objects are retained until a separate retention policy is agreed. Production
+provisioning and deletion of provider assets are outside this local setup.
+
 ## Start
 
 Build and start the approved business services. Compose runs each database,
