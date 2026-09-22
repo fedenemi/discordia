@@ -59,7 +59,7 @@ flowchart TB
 
   subgraph pending["External and realtime integrations · pending"]
     smtp["Email delivery<br/>Mailpit provisioned locally; production provider TBD"]
-    objects["Object storage<br/>Avatar / icon provider TBD"]
+    objects["Cloudinary<br/>Users avatar uploads; server icons pending"]
     observability["Datadog<br/>Instrumentation pending"]
     voice["WebRTC audio between client peers<br/>Up to 7 participants; no backend media"]
     traversal["STUN / TURN if required<br/>Provider TBD"]
@@ -68,7 +68,7 @@ flowchart TB
   communications -->|POST channel-access decisions| servers
   notifications -. "POST visibility-page decisions;<br/>feature switch disabled" .-> servers
   communications -. "Provisional exact-sequence fixture contract; DIS-137 pending" .-> notifications
-  users -. "Avatar integration" .-> objects
+  users -->|Immutable avatar uploads| objects
   servers -. "Icon integration" .-> objects
   services -. "Logs / metrics / traces" .-> observability
   gateway -. "Operational telemetry" .-> observability
@@ -173,3 +173,12 @@ realtime fan-out is implemented. The Users
 [authentication](../../discordia-users/docs/adr/0001-authentication-and-session-identity.md)
 and [session-lifecycle](../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md)
 contracts are implemented on the owning service; Gateway enforces them at the edge.
+
+Users profile/avatar changes under DIS-109 use Cloudinary for immutable image
+objects. Local Compose maps the three `USERS_CLOUDINARY_*` credentials only into
+Users. They are optional together; tests leave them blank and use an isolated
+provider stub. Users owns validation and profile-reference transactions. Failed
+commits may leave unreferenced objects, but cannot overwrite an existing avatar.
+Provider retention and Servers icon integration remain pending. See the Users
+[profile update decision](../../discordia-users/docs/adr/0008-profile-updates-and-avatar-storage.md)
+and [local configuration](../README.md#avatar-storage).

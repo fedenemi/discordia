@@ -8,7 +8,7 @@ the production deployment definition.
 
 | Component | Local dependency |
 | --- | --- |
-| Users | PostgreSQL |
+| Users | PostgreSQL; optional Cloudinary development account for avatars |
 | Servers | PostgreSQL |
 | Communications (two instances) | MongoDB, RabbitMQ, Servers access decisions |
 | Notifications | PostgreSQL, RabbitMQ, Mailpit |
@@ -121,3 +121,14 @@ at-least-once duplicate boundary and recovery from broker and SMTP interruption.
 The isolated `scripts/assert-multi-instance-channel-messaging.sh` test proves the
 authenticated two-instance WebSocket, persistence, transient fan-out, reconnect, and
 broker-readiness boundaries.
+
+## Avatar storage
+
+Cloudinary credentials are supplied only to the Users runtime using
+`USERS_CLOUDINARY_CLOUD_NAME`, `USERS_CLOUDINARY_API_KEY`, and
+`USERS_CLOUDINARY_API_SECRET` in the ignored local `.env`. Migration jobs,
+Gateway, clients, and other services receive none of these values. This is an
+external development account, not a newly provisioned Compose storage container.
+All blank disables avatar uploads while preserving authentication and text edits.
+See [setup and rollback](../README.md#avatar-storage). Servers icon integration,
+production provisioning, and provider retention remain separate work.
