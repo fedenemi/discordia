@@ -150,3 +150,45 @@ def test_migration_runtime_role_must_be_a_simple_postgresql_identifier(
 
     with pytest.raises(ValidationError):
         DatabaseMigrationSettings(_env_file=None)
+
+
+def test_invitation_landing_url_is_optional_and_loaded_from_environment(monkeypatch) -> None:
+    _set_runtime_environment(monkeypatch)
+    monkeypatch.delenv("INVITATIONS_LANDING_URL", raising=False)
+    assert Settings(_env_file=None).invitations.landing_url is None
+    monkeypatch.setenv("INVITATIONS_LANDING_URL", "https://discordia-app.onrender.com/invite")
+    assert str(Settings(_env_file=None).invitations.landing_url) == (
+        "https://discordia-app.onrender.com/invite"
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:5173/invite",
+        "http://127.0.0.1:5173/invite",
+        "https://discordia-app.onrender.com/invite",
+    ],
+)
+def test_invitation_landing_urls_accept_https_or_local_development(url) -> None:
+    from app.core.config import InvitationSettings
+
+    assert str(InvitationSettings(landing_url=url).landing_url) == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://public.example/invite",
+        "javascript:alert(1)",
+        "https://name:password@example.com/invite",
+        "https://example.com/invite?redirect=other",
+        "https://example.com/invite#old-fragment",
+        "not-a-url",
+    ],
+)
+def test_invitation_landing_urls_reject_unsafe_or_ambiguous_targets(url) -> None:
+    from app.core.config import InvitationSettings
+
+    with pytest.raises(ValidationError):
+        InvitationSettings(landing_url=url)

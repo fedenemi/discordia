@@ -4,12 +4,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, exists, or_, select, true
+from sqlalchemy import and_, exists, or_, select, true, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.community.invitations import InvitationActor, InvitationDetails
 from app.modules.community.models import (
     Category,
     Channel,
+    Invitation,
     Membership,
     MembershipRole,
     Role,
@@ -442,4 +444,158 @@ async def create_server_atomically(
         membership=membership,
         role=role,
         channels=[text_channel, voice_channel],
+    )
+
+
+class SqlAlchemyInvitationRepository:
+    """Persist invitations within the request's single SQLAlchemy transaction.
+
+    The service chooses policy and commit timing. This adapter owns SQL and row
+    locks; request cleanup releases the session and rolls back any unfinished work.
+    The server-first mutation order is shared with future joins, bans, membership,
+    ownership, and role writes; those writers must cooperate for that fence to work.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def lock_server(self, server_id: UUID) -> bool:
+        """Serialize community mutations without acquiring an invitation lock first."""
+        return (
+            await self._session.scalar(
+                select(Server.id).where(Server.id == server_id).with_for_update()
+            )
+            is not None
+        )
+
+    async def find_actor(self, server_id: UUID, user_id: UUID) -> InvitationActor | None:
+        """Read current membership and role facts in one server-scoped statement.
+
+        Ownership uses the current membership ID, not the server's creator. Role
+        grants must be assigned to that same membership and server. No membership
+        means no authority, even when the caller originally created an invitation.
+        """
+        result = await self._session.execute(
+            select(
+                (Membership.id == Server.owner_membership_id).label("is_owner"),
+                _permission_grant_exists(Membership.id, Server.id, "administrator").label(
+                    "is_administrator"
+                ),
+                _permission_grant_exists(Membership.id, Server.id, "create_invites").label(
+                    "can_create_invites"
+                ),
+            )
+            .select_from(Server)
+            .join(Membership, Membership.server_id == Server.id)
+            .where(Server.id == server_id, Membership.user_id == user_id)
+        )
+        row = result.one_or_none()
+        return InvitationActor(*row) if row is not None else None
+
+    async def find_invitation(
+        self,
+        server_id: UUID,
+        invitation_id: UUID,
+        *,
+        lock: bool = False,
+    ) -> InvitationDetails | None:
+        """Resolve only server-scoped metadata, including inactive cursor anchors.
+
+        Mutation callers already hold the server lock before requesting the row
+        lock. Reads retain inactive rows as stable page positions; inactivity does
+        not grant permission, which the application independently checks.
+        """
+        statement = select(Invitation).where(
+            Invitation.server_id == server_id,
+            Invitation.id == invitation_id,
+        )
+        if lock:
+            statement = statement.with_for_update()
+        row = await self._session.scalar(statement)
+        return _invitation_details(row) if row is not None else None
+
+    async def insert(
+        self,
+        *,
+        server_id: UUID,
+        user_id: UUID,
+        token_hash: bytes,
+        created_at: datetime,
+        expires_at: datetime | None,
+        max_uses: int | None,
+    ) -> InvitationDetails:
+        """Stage a hash-only invitation; flush populates defaults but does not commit.
+
+        The unique hash constraint is the final uniqueness fence. An insertion or
+        commit failure returns no usable link and request cleanup rolls back.
+        """
+        invitation = Invitation(
+            server_id=server_id,
+            created_by_user_id=user_id,
+            token_hash=token_hash,
+            created_at=created_at,
+            expires_at=expires_at,
+            max_uses=max_uses,
+        )
+        self._session.add(invitation)
+        await self._session.flush()
+        return _invitation_details(invitation)
+
+    async def list_active(
+        self,
+        *,
+        server_id: UUID,
+        creator_id: UUID | None,
+        at: datetime,
+        limit: int,
+        after: InvitationDetails | None,
+    ) -> list[InvitationDetails]:
+        """Filter before limiting so inactive or other creators' rows cannot fill a page.
+
+        This predicate implements InvitationDetails.is_active in SQL. The existing
+        server/created_at/id index supports stable keyset traversal; authorization
+        supplies the optional creator filter. Rows are bounded to one page plus a
+        look-ahead item, and neither raw tokens nor hashes leave the adapter.
+        """
+        statement = select(Invitation).where(
+            Invitation.server_id == server_id,
+            Invitation.revoked_at.is_(None),
+            or_(Invitation.expires_at.is_(None), Invitation.expires_at > at),
+            or_(Invitation.max_uses.is_(None), Invitation.use_count < Invitation.max_uses),
+        )
+        if creator_id is not None:
+            statement = statement.where(Invitation.created_by_user_id == creator_id)
+        if after is not None:
+            statement = statement.where(
+                tuple_(Invitation.created_at, Invitation.id) > (after.created_at, after.id)
+            )
+        rows = await self._session.scalars(
+            statement.order_by(Invitation.created_at, Invitation.id).limit(limit)
+        )
+        return [_invitation_details(row) for row in rows]
+
+    async def revoke(self, invitation_id: UUID, revoked_at: datetime) -> None:
+        """Set the first revocation timestamp while the caller holds both row locks."""
+        await self._session.execute(
+            update(Invitation)
+            .where(Invitation.id == invitation_id, Invitation.revoked_at.is_(None))
+            .values(revoked_at=revoked_at)
+        )
+
+    async def commit(self) -> None:
+        """Finish the operation and release locks before its response becomes observable."""
+        await self._session.commit()
+
+
+def _invitation_details(invitation: Invitation) -> InvitationDetails:
+    """Detach safe metadata and deliberately omit even the non-bearer lookup hash."""
+    return InvitationDetails(
+        id=invitation.id,
+        server_id=invitation.server_id,
+        created_by_user_id=invitation.created_by_user_id,
+        created_at=invitation.created_at,
+        expires_at=invitation.expires_at,
+        max_uses=invitation.max_uses,
+        use_count=invitation.use_count,
+        revoked_at=invitation.revoked_at,
     )
