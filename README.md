@@ -33,6 +33,12 @@ same protected Gateway adapter. Both clients support text/voice metadata and
 refresh server navigation after creation. Web and physical Android have local
 integrated evidence through Gateway and Servers. See `docs/channels-ui.md`.
 
+Web and Mobile also expose text-channel conversation screens using the shared
+message validation, ordering and deduplication contract. Both currently use an
+injectable local fixture: production realtime delivery through Gateway and
+Communications remains blocked by DIS-134 and the approved WebSocket credential
+handshake. A successful build or Expo export is not live messaging evidence.
+
 ## Shared logic and platform UI
 
 Add business rules, services, types and stateful form behavior to `packages/shared/src`. Both UIs use the same login, registration, recovery and reset hooks. They only bind fields, display feedback and navigate. Home reads the shared session store; logout clears both user and any Gateway tokens.
