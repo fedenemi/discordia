@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
 from pymongo.asynchronous.database import AsyncDatabase
+from pymongo.errors import OperationFailure
 
 from app.core.config import MongoSettings, Settings
 from app.db.client import create_mongo_client
@@ -75,14 +76,17 @@ async def _probe_mongodb(settings: Settings) -> str | None:
 async def _mongodb_readiness_problem(request: Request) -> str | None:
     """Return a safe failure category for the bounded MongoDB probe.
 
-    Provider exception messages can contain connection details, so only the
-    exception class reaches deployment logs. The public response stays generic.
+    Provider exception messages can contain connection details, so logs receive
+    only the exception class and, for MongoDB command failures, its numeric code.
+    The public response stays generic.
     """
     settings: Settings = request.app.state.settings
 
     try:
         async with asyncio.timeout(settings.health.readiness_timeout_seconds):
             return await _probe_mongodb(settings)
+    except OperationFailure as exc:
+        return f"OperationFailure_{exc.code if exc.code is not None else 'unknown'}"
     except Exception as exc:
         return type(exc).__name__
 

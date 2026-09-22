@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from pymongo.errors import OperationFailure
 
 from app.core import factory, health
 from app.core.config import Settings
@@ -228,6 +229,26 @@ def test_readyz_returns_503_when_mongodb_fails(
     assert probe.closed is True
     warnings = [record.message for record in caplog.records if record.name == "app.core.health"]
     assert warnings == ["Readiness unavailable: mongodb=OSError, rabbitmq=ready"]
+    assert "private provider detail" not in caplog.text
+
+
+def test_readyz_logs_mongodb_command_code_without_provider_detail(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    probe = StubProbeClient(
+        settings,
+        error=OperationFailure("private provider detail", code=18),
+    )
+    install_probe(monkeypatch, probe)
+    application = factory.create_app(settings)
+
+    with caplog.at_level("WARNING", logger="app.core.health"), TestClient(application) as client:
+        response = client.get("/readyz")
+
+    assert response.status_code == 503
+    assert "Readiness unavailable: mongodb=OperationFailure_18, rabbitmq=ready" in caplog.text
     assert "private provider detail" not in caplog.text
 
 
