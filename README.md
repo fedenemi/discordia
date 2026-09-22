@@ -36,8 +36,9 @@ integrated evidence through Gateway and Servers. See `docs/channels-ui.md`.
 Web and Mobile also expose text-channel conversation screens using the shared
 message validation, ordering and deduplication contract. Both currently use an
 injectable local fixture: production realtime delivery through Gateway and
-Communications remains blocked by DIS-134 and the approved WebSocket credential
-handshake. A successful build or Expo export is not live messaging evidence.
+Communications remains blocked only by an approved WebSocket credential
+handshake. DIS-134 routing and DIS-150 access decisions are complete. A
+successful build or Expo export is not live messaging evidence.
 
 ## Shared logic and platform UI
 

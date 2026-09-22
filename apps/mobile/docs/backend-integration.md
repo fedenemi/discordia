@@ -21,10 +21,11 @@ HTTP endpoints and production realtime integration are still pending.
 
 Communications defines authenticated `/ws` commands and events for channel
 subscription, message persistence, acknowledgements and delivery. Gateway also
-routes `/ws`, but DIS-134 multi-instance wiring and the approved native
-credential handshake are not complete. DIS-136 therefore keeps the Mobile
-conversation behind an injectable fixture; do not infer transport behavior from
-database models or direct-service documentation.
+routes `/ws`; DIS-134 multi-instance wiring and DIS-150 Servers access decisions
+are complete. The approved native credential handshake is the remaining
+production blocker. DIS-136 therefore keeps the Mobile conversation behind an
+injectable fixture; do not infer transport behavior from database models or
+direct-service documentation.
 
 ## Backend boundary
 
@@ -51,7 +52,7 @@ service code.
 | Create and open a server                              | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending       |
 | Create text and voice channel metadata                | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android     |
 | Save a profile, change a role, load a list or history | Versioned HTTP through the gateway                            | Contract pending                                |
-| Deliver a live channel message                        | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; DIS-134 and handshake pending |
+| Deliver a live channel message                        | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; credential handshake pending  |
 | Deliver presence, room changes, or call signaling     | Authenticated WebSocket through the gateway to Communications | Protocol pending                                |
 | Send audio, video, or screen frames                   | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending       |
 | Notify a user away from the app                       | Notification provider owned by Notifications                  | Push registration and delivery contract pending |
@@ -86,10 +87,11 @@ and error states; validates empty, null-byte and over-2000-character content;
 blocks duplicate submission; preserves failed drafts; and renders one persisted
 message when acknowledgement and broadcast both arrive.
 
-This is not live messaging evidence. The default adapter is an isolated fixture
-until DIS-134 and the native credential handshake are complete. History,
-pagination and reconnect catch-up remain in DIS-139. Android/iOS exports prove
-bundling only; physical-device acceptance must be recorded separately.
+This is not live messaging evidence. DIS-134 and DIS-150 are complete; the
+default adapter remains an isolated fixture until the native credential
+handshake is approved. History, pagination and reconnect catch-up remain in
+DIS-139. Android/iOS exports prove bundling only; physical-device acceptance
+must be recorded separately.
 
 ## Contract checklist
 
