@@ -96,6 +96,8 @@ The application owns one lazy lifespan client and closes it on shutdown. Each
 readiness probe creates and closes a separate client with shorter timeout caps;
 this isolates probe deadlines at the cost of extra connections. Future critical
 pub/sub dependencies belong in readiness once implemented.
+Only changes in readiness state or failure category are logged, without provider
+messages or credentials; the public endpoint retains its generic response.
 
 ## Transactional outbox publication
 
