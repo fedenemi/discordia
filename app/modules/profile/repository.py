@@ -1,24 +1,12 @@
 """Persisted profile queries."""
 
-from dataclasses import dataclass
-from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import select
 
 from app.db.session import SessionFactory
 from app.modules.identity.models import Profile, User
-
-
-@dataclass(frozen=True)
-class ProfileRecord:
-    """Detached profile data returned by the repository."""
-
-    user_id: UUID
-    name: str
-    avatar: str | None
-    description: str
-    registered_at: datetime
+from app.modules.profile.contracts import ProfileRecord as ProfileRecord
 
 
 class ProfileRepository:
@@ -64,7 +52,13 @@ class ProfileRepository:
         bio: str | None,
         avatar_url: str | None,
     ) -> ProfileRecord | None:
-        """Apply only the provided fields and return the resulting profile."""
+        """Serialize partial writes and return this transaction's committed snapshot.
+
+        The row lock prevents disjoint edits from losing each other's fields. The
+        version counts actual writes; it is not an optimistic compare-and-swap.
+        Build the response under the same lock, then return only after commit, so
+        another writer cannot replace this request's result during a second read.
+        """
 
         async with self._session_factory() as session, session.begin():
             profile = await session.get(Profile, user_id, with_for_update=True)
@@ -79,5 +73,13 @@ class ProfileRepository:
             if avatar_url is not None:
                 profile.avatar_url = avatar_url
             profile.version += 1
+            registered_at = await session.scalar(select(User.created_at).where(User.id == user_id))
+            result = ProfileRecord(
+                user_id=user_id,
+                name=profile.display_name,
+                avatar=profile.avatar_url,
+                description=profile.bio,
+                registered_at=registered_at,
+            )
 
-        return await self.find_by_user_id(user_id)
+        return result

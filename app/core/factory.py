@@ -140,6 +140,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             else None
         )
+        avatar_storage = CloudinaryAvatarStorage(resolved_settings.cloudinary)
         engine = create_database_engine(resolved_settings)
 
         application.state.settings = resolved_settings
@@ -148,7 +149,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.session_factory = session_factory
         application.state.profile_service = ProfileService(
             ProfileRepository(session_factory),
-            CloudinaryAvatarStorage(resolved_settings.cloudinary),
+            avatar_storage,
         )
         refresh_credential_issuer = RandomRefreshCredentialIssuer()
         password_processor = Argon2PasswordProcessor(

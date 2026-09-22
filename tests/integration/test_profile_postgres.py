@@ -199,7 +199,7 @@ async def test_avatar_upload_failure_rolls_back_profile_changes(
         await _cleanup_user_and_profile(runtime_engine, user_id)
 
 
-# --- 3. Concurrency and Optimistic Locking ---
+# --- 3. Concurrency and Row Locking ---
 
 
 @pytest.mark.integration
@@ -233,7 +233,8 @@ async def test_concurrent_profile_updates_handled_cleanly(runtime_engine: AsyncE
 
         # Must have applied one of the writes atomically while bumping the version column
         assert stored.display_name in ("Concurrent Name A", "Concurrent Name B")
-        assert stored.version > 1
+        assert stored.version == 3
+        assert {result.name for result in results} == {"Concurrent Name A", "Concurrent Name B"}
     finally:
         await _cleanup_user_and_profile(runtime_engine, user_id)
 
@@ -254,14 +255,10 @@ async def test_real_http_patch_profile_commits_to_postgres(
 
     try:
         with TestClient(application) as client:
-            # Override authentication dependency to use the test user_id directly
-            from app.modules.profile.router import get_authenticated_user_id
-
-            application.dependency_overrides[get_authenticated_user_id] = lambda: user_id
-
             response = client.patch(
                 "/api/v1/users/me/profile",
                 data={"name": "HTTP Updated Name", "description": "HTTP Updated Description"},
+                headers={"X-Discordia-User-Id": str(user_id)},
             )
 
         assert response.status_code == 200
@@ -278,5 +275,39 @@ async def test_real_http_patch_profile_commits_to_postgres(
 
         assert stored.display_name == "HTTP Updated Name"
         assert stored.bio == "HTTP Updated Description"
+    finally:
+        await _cleanup_user_and_profile(runtime_engine, user_id)
+
+
+@pytest.mark.integration
+async def test_noop_does_not_increment_version(runtime_engine):
+    user_id = uuid4()
+    await _seed_user_and_profile(runtime_engine, user_id)
+    try:
+        await _profile_service(runtime_engine).edit_my_profile(
+            user_id, name=None, description=None, avatar_bytes=None
+        )
+        async with runtime_engine.connect() as connection:
+            version = await connection.scalar(
+                select(Profile.version).where(Profile.user_id == user_id)
+            )
+        assert version == 1
+    finally:
+        await _cleanup_user_and_profile(runtime_engine, user_id)
+
+
+@pytest.mark.integration
+async def test_disjoint_concurrent_updates_preserve_both_fields(runtime_engine):
+    user_id = uuid4()
+    await _seed_user_and_profile(runtime_engine, user_id)
+    service = _profile_service(runtime_engine)
+    try:
+        await asyncio.gather(
+            service.edit_my_profile(user_id, name="New Name", description=None, avatar_bytes=None),
+            service.edit_my_profile(user_id, name=None, description="New Bio", avatar_bytes=None),
+        )
+        profile = await service.get_my_profile(user_id)
+        assert profile.name == "New Name"
+        assert profile.description == "New Bio"
     finally:
         await _cleanup_user_and_profile(runtime_engine, user_id)

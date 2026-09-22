@@ -1,0 +1,50 @@
+# ADR 0008: Partial profile updates and immutable avatar uploads
+
+- Status: Proposed with the reviewed profile implementation
+- Issue: DIS-109; local configuration: DIS-105
+
+## Decision
+
+Users owns profile data and avatar uploads. Clients send multipart PATCH requests
+through Gateway using the current session. Gateway strips bearer and spoofed
+identity headers, validates current session state, and supplies the confirmed user
+ID. The existing Users ingress credential protects that header on public production
+backends; a local diagnostic port remains a trusted-network boundary.
+
+Text is validated before provider work. MIME is checked against decoded JPEG,
+PNG, or WebP data; byte and pixel bounds control compressed and decoded sizes.
+Empty form values retain their meaning: a blank bio clears it, a blank name fails,
+and absence leaves the field unchanged. No fields means no write or version bump.
+
+Cloudinary uploads use unique, immutable public IDs and per-request credentials.
+Overwrite-in-place was rejected because a later database rollback would still
+change the currently displayed avatar, and simultaneous uploads could replace
+each other's content independently of the database order. The repository locks
+one profile row, changes only supplied fields, increments its version, and returns
+a snapshot constructed before releasing the lock. This is serialized partial
+writing, not client-side optimistic version matching.
+
+## Failure and resource boundaries
+
+Provider upload precedes the database transaction, so provider failures leave the
+profile untouched and no database lock is held during network I/O. Missing profiles
+are rejected before uploading and rechecked during persistence. A failed database
+commit preserves the previous reference and image, but can leave an unreferenced
+new asset. Replaced assets and orphans are retained; safe retention/deletion policy
+is deferred and no distributed transaction is claimed.
+
+The synchronous SDK runs in a bounded worker pool with a two-second socket timeout;
+cancellation does not release its capacity until that worker finishes. This is a
+socket deadline, not an exact end-to-end latency guarantee. There are no implicit
+application upload retries. Provider replies must contain an HTTPS delivery URL
+for the configured account; exceptions and credential-bearing details do not
+reach the caller. Credentials are optional as a complete group, so unrelated Users
+capabilities and CI do not depend on a paid external account.
+
+## Verification
+
+Tests cover actual image decoding, field presence, trusted identity, safe provider
+failures, real SDK multipart HTTP to a local stub, immutable IDs, and PostgreSQL
+persistence, failed uploads, disjoint concurrent writes, and per-request snapshots.
+Live provider-account verification remains separate from isolated CI. Server icons
+and client edit-screen integration are not implemented by this Users capability.

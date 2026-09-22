@@ -1,8 +1,7 @@
 """Contract the profile module depends on to store avatar images.
 
-Kept separate from any concrete provider so ``ProfileService`` can be tested with
-a fake and so swapping Cloudinary for another object-storage provider later stays
-a change confined to ``app/integrations``.
+The application depends on the external storage capability while adapters own
+provider credentials, network deadlines, and the immutable object lifecycle.
 """
 
 from dataclasses import dataclass
@@ -22,7 +21,7 @@ class AvatarUploadError(Exception):
 
 
 class AvatarStorage(Protocol):
-    """Store one avatar image per user, replacing any previous one."""
+    """Store an immutable image; the profile transaction chooses its current reference."""
 
     async def upload(self, file_bytes: bytes, user_id: UUID) -> UploadedAvatar:
         """Upload ``file_bytes`` as the avatar for ``user_id``."""

@@ -1,8 +1,11 @@
 import dataclasses
 from datetime import UTC, datetime
+from io import BytesIO
 from uuid import UUID
 
+import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app.core.config import Settings
 from app.core.factory import create_app
@@ -16,6 +19,13 @@ from app.modules.profile.router import (
 from app.modules.profile.service import ProfileNotFoundError, ProfileService
 
 USER_ID = UUID("00000000-0000-4000-8000-000000000001")
+
+
+def image_bytes(image_format="PNG") -> bytes:
+    output = BytesIO()
+    Image.new("RGB", (2, 2), "red").save(output, format=image_format)
+    return output.getvalue()
+
 
 STORED_PROFILE = ProfileRecord(
     user_id=USER_ID,
@@ -90,7 +100,7 @@ def test_edit_my_profile_uploads_a_valid_avatar(settings: Settings) -> None:
     with client(settings, service=service) as test_client:
         response = test_client.patch(
             "/api/v1/users/me/profile",
-            files={"avatar": ("avatar.png", b"\x89PNG fake bytes", "image/png")},
+            files={"avatar": ("avatar.png", image_bytes(), "image/png")},
         )
 
     assert response.status_code == 200
@@ -123,7 +133,7 @@ def test_edit_my_profile_rejects_oversized_avatar(settings: Settings) -> None:
 def test_edit_my_profile_returns_502_when_storage_provider_fails(settings: Settings) -> None:
     application = create_app(settings)
     application.dependency_overrides[get_profile_service] = lambda: ProfileService(
-        repository=None,  # type: ignore[arg-type]  # not reached: upload fails first
+        repository=get_real_service()._repository,
         avatar_storage=FailingAvatarStorage(),
     )
     application.dependency_overrides[get_avatar_settings] = lambda: settings.cloudinary
@@ -132,7 +142,7 @@ def test_edit_my_profile_returns_502_when_storage_provider_fails(settings: Setti
     with TestClient(application) as test_client:
         response = test_client.patch(
             "/api/v1/users/me/profile",
-            files={"avatar": ("avatar.png", b"\x89PNG fake bytes", "image/png")},
+            files={"avatar": ("avatar.png", image_bytes(), "image/png")},
         )
 
     assert response.status_code == 502
@@ -238,7 +248,7 @@ def test_edit_my_profile_rejects_oversized_description(settings: Settings) -> No
 def test_edit_my_profile_accepts_max_avatar_size(settings: Settings) -> None:
     service = get_real_service()
     max_bytes = settings.cloudinary.max_avatar_size_bytes
-    valid_size_bytes = b"0" * max_bytes
+    valid_size_bytes = image_bytes().ljust(max_bytes, b"\x00")
 
     with client(settings, service=service) as test_client:
         response = test_client.patch(
@@ -292,7 +302,7 @@ def test_edit_my_profile_updates_only_avatar(settings: Settings) -> None:
     with client(settings, service=service) as test_client:
         response = test_client.patch(
             "/api/v1/users/me/profile",
-            files={"avatar": ("avatar.png", b"\x89PNG fake", "image/png")},
+            files={"avatar": ("avatar.png", image_bytes(), "image/png")},
         )
 
     data = response.json()
@@ -342,4 +352,86 @@ def test_edit_my_profile_rejects_missing_bearer_prefix(settings: Settings) -> No
 def test_edit_my_profile_rejects_missing_auth_header(settings: Settings) -> None:
     with client(settings, authenticated=False) as test_client:
         response = test_client.patch("/api/v1/users/me/profile", data={"name": "New Name"})
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize(
+    "field,value", [("name", ""), ("name", "a\x00b"), ("description", "a\x00b")]
+)
+def test_invalid_text_does_not_mutate_profile(settings, field, value):
+    service = get_real_service()
+    with client(settings, service=service) as test_client:
+        response = test_client.patch("/api/v1/users/me/profile", data={field: value})
+    assert response.status_code == 422
+    assert service._repository.profile == STORED_PROFILE
+
+
+def test_empty_description_clears_existing_bio(settings):
+    service = get_real_service()
+    with client(settings, service=service) as test_client:
+        response = test_client.patch("/api/v1/users/me/profile", data={"description": ""})
+    assert response.status_code == 200
+    assert response.json()["description"] == ""
+    assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    "content,mime",
+    [
+        (b"", "image/png"),
+        (b"\x89PNG fake", "image/png"),
+        (image_bytes("JPEG"), "image/png"),
+        (image_bytes()[:-15], "image/png"),
+    ],
+)
+def test_invalid_image_contents_do_not_mutate_profile(settings, content, mime):
+    service = get_real_service()
+    with client(settings, service=service) as test_client:
+        response = test_client.patch(
+            "/api/v1/users/me/profile",
+            data={"name": "Must not save"},
+            files={"avatar": ("avatar.png", content, mime)},
+        )
+    assert response.status_code == 422
+    assert service._repository.profile == STORED_PROFILE
+
+
+@pytest.mark.parametrize(
+    "image_format,mime", [("JPEG", "image/jpeg"), ("PNG", "image/png"), ("WEBP", "image/webp")]
+)
+def test_supported_image_bytes_are_accepted(settings, image_format, mime):
+    with client(settings, service=get_real_service()) as test_client:
+        response = test_client.patch(
+            "/api/v1/users/me/profile",
+            files={"avatar": ("avatar", image_bytes(image_format), mime)},
+        )
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("method", ["get", "patch"])
+def test_gateway_identity_works_without_bearer(settings, method):
+    with client(settings, service=get_real_service(), authenticated=False) as test_client:
+        response = getattr(test_client, method)(
+            "/api/v1/users/me/profile", headers={"X-Discordia-User-Id": str(USER_ID)}
+        )
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "identity", ["", "not-a-uuid", USER_ID.hex, str(USER_ID) + "," + str(USER_ID)]
+)
+def test_invalid_gateway_identity_is_unauthorized(settings, identity):
+    with client(settings, service=get_real_service(), authenticated=False) as test_client:
+        response = test_client.get(
+            "/api/v1/users/me/profile", headers={"X-Discordia-User-Id": identity}
+        )
+    assert response.status_code == 401
+
+
+def test_duplicate_gateway_identity_is_unauthorized(settings):
+    with client(settings, service=get_real_service(), authenticated=False) as test_client:
+        response = test_client.get(
+            "/api/v1/users/me/profile",
+            headers=[("X-Discordia-User-Id", str(USER_ID)), ("X-Discordia-User-Id", str(USER_ID))],
+        )
     assert response.status_code == 401

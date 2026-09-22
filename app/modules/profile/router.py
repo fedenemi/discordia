@@ -1,18 +1,24 @@
 """HTTP routes for the authenticated user's profile."""
 
-from functools import lru_cache
-from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
-import jwt
-from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey, RSAPublicKey
-from cryptography.hazmat.primitives.serialization import load_pem_private_key
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.responses import JSONResponse
 
-from app.core.config import CloudinarySettings, Settings
+from app.core.config import CloudinarySettings
 from app.integrations.object_storage.ports import AvatarUploadError
+from app.modules.profile.images import validate_avatar
 from app.modules.profile.repository import ProfileRecord
 from app.modules.profile.schemas import ProfileResponse
 from app.modules.profile.service import (
@@ -37,62 +43,29 @@ def get_avatar_settings(request: Request) -> CloudinarySettings:
     return request.app.state.settings.cloudinary
 
 
-def get_settings(request: Request) -> Settings:
-    """Return the startup-wired settings."""
-    return request.app.state.settings
+def get_authenticated_user_id(request: Request) -> UUID:
+    """Consume the identity Gateway verified against the current Users session.
 
-
-@lru_cache(maxsize=4)
-def _load_verification_key(private_key_path: str) -> RSAPublicKey:
-    """Derive the public key from the private key so this module can verify
-    tokens on its own, without depending on a running Gateway.
-
-    Cached because parsing PEM key material on every request would be wasteful;
-    the key never changes while the process is running.
+    Gateway strips public identity headers and Authorization before injecting its
+    validated user ID. Public deployments also require the existing Gateway
+    ingress credential middleware;
+    checking a JWT here would both break proxied requests and omit revocation.
+    Missing, duplicated, and noncanonical identities fail closed.
     """
-    private_key = load_pem_private_key(Path(private_key_path).read_bytes(), password=None)
-    if not isinstance(private_key, RSAPrivateKey):
-        raise ValueError("access-token signing key must be an RSA private key")
-    return private_key.public_key()
-
-
-def get_authenticated_user_id(
-    request: Request,
-    settings: Annotated[Settings, Depends(get_settings)],
-) -> UUID:
-    """Verify the caller's access token directly and return its subject.
-
-    This intentionally bypasses the Gateway-trusted-header contract the rest
-    of the identity module expects (see docs/architecture.md): the profile
-    module can verify a Users-issued RS256 token by itself, since Users already
-    holds the signing key pair. This makes profile endpoints testable in
-    isolation, with no Gateway, middleware, or extra process required.
-    """
-    authorization = request.headers.get("Authorization", "")
-    if not authorization.startswith("Bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required.",
-        )
-
-    token = authorization.removeprefix("Bearer ")
-    public_key = _load_verification_key(str(settings.auth.private_key_path))
-
+    values = request.headers.getlist("X-Discordia-User-Id")
     try:
-        claims = jwt.decode(
-            token,
-            public_key,
-            algorithms=["RS256"],
-            issuer=settings.auth.issuer,
-            audience=settings.auth.audience,
-        )
-    except jwt.InvalidTokenError as exc:
+        if len(values) != 1:
+            raise ValueError
+        user_id = UUID(values[0])
+        if str(user_id) != values[0]:
+            raise ValueError
+        return user_id
+    except ValueError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required.",
-        ) from exc
-
-    return UUID(claims["sub"])
+            headers={"Cache-Control": "no-store"},
+        ) from None
 
 
 def _to_response(profile: ProfileRecord) -> ProfileResponse:
@@ -109,10 +82,12 @@ def _to_response(profile: ProfileRecord) -> ProfileResponse:
     status_code=status.HTTP_200_OK,
 )
 async def get_my_profile(
+    response: Response,
     user_id: Annotated[UUID, Depends(get_authenticated_user_id)],
     service: Annotated[ProfileService, Depends(get_profile_service)],
 ) -> ProfileResponse:
     """Return the authenticated user's own profile."""
+    response.headers["Cache-Control"] = "no-store"
     profile = await service.get_my_profile(user_id)
     return _to_response(profile)
 
@@ -122,6 +97,8 @@ async def get_my_profile(
     status_code=status.HTTP_200_OK,
 )
 async def edit_my_profile(
+    request: Request,
+    response: Response,
     user_id: Annotated[UUID, Depends(get_authenticated_user_id)],
     service: Annotated[ProfileService, Depends(get_profile_service)],
     avatar_settings: Annotated[CloudinarySettings, Depends(get_avatar_settings)],
@@ -129,12 +106,18 @@ async def edit_my_profile(
     description: Annotated[str | None, Form()] = None,
     avatar: Annotated[UploadFile | None, File()] = None,
 ) -> ProfileResponse:
-    """Edit the authenticated user's name, description, and/or avatar.
+    """Keep omitted fields unchanged while retaining explicitly empty form values.
 
-    Content-type and size are validated here, at the transport boundary, where
-    the declared MIME type and stream length are known — not inside the
-    service, which only receives raw bytes once this check has passed.
+    FastAPI maps empty optional form strings to None. Read presence from the
+    cached parsed form so an empty name is rejected and an empty bio clears it.
+    Image decoding checks the actual bytes before any external or database write.
     """
+    response.headers["Cache-Control"] = "no-store"
+    form = await request.form()
+    if name is None and "name" in form:
+        name = ""
+    if description is None and "description" in form:
+        description = ""
     avatar_bytes = (
         await _read_validated_avatar(avatar, settings=avatar_settings)
         if avatar is not None
@@ -167,13 +150,16 @@ async def _read_validated_avatar(avatar: UploadFile, *, settings: CloudinarySett
             )
         chunks.append(chunk)
 
-    return b"".join(chunks)
+    content = b"".join(chunks)
+    await validate_avatar(content, avatar.content_type)
+    return content
 
 
 async def profile_not_found_handler(_request: Request, _exc: ProfileNotFoundError) -> JSONResponse:
     """Translate a missing profile into a 404 instead of an unhandled 500."""
     return JSONResponse(
         status_code=status.HTTP_404_NOT_FOUND,
+        headers={"Cache-Control": "no-store"},
         content={"detail": "Profile not found."},
     )
 
@@ -183,7 +169,8 @@ async def profile_validation_error_handler(
 ) -> JSONResponse:
     """Translate invalid profile input into a 422 with the specific reason."""
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        headers={"Cache-Control": "no-store"},
         content={"detail": str(exc)},
     )
 
@@ -192,5 +179,6 @@ async def avatar_upload_error_handler(_request: Request, _exc: AvatarUploadError
     """Translate a storage-provider failure into a 502, not a leaked 500."""
     return JSONResponse(
         status_code=status.HTTP_502_BAD_GATEWAY,
+        headers={"Cache-Control": "no-store"},
         content={"detail": "Could not upload the image to the storage provider."},
     )

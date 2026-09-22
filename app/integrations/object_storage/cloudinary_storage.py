@@ -1,50 +1,79 @@
-"""Cloudinary adapter for avatar storage.
+"""Store immutable avatar uploads with bounded Cloudinary network work.
 
-Cloudinary's Python client performs synchronous network I/O. Uploads run in a
-worker thread so they do not block the event loop shared by other requests —
-the same pattern ``LoginService`` uses to keep Argon2 verification off the loop.
+Credentials are passed per request rather than written to the SDK's global
+configuration. Unique object IDs keep concurrent uploads and failed database
+commits from overwriting the avatar currently referenced by a profile.
 """
 
-import asyncio
-from uuid import UUID
+from functools import partial
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
 
-import cloudinary
+import anyio
 import cloudinary.uploader
+from cloudinary.exceptions import Error
 
 from app.core.config import CloudinarySettings
-from app.integrations.object_storage.ports import AvatarStorage, AvatarUploadError, UploadedAvatar
+from app.integrations.object_storage.ports import AvatarUploadError, UploadedAvatar
 
 
-class CloudinaryAvatarStorage(AvatarStorage):
-    """Upload avatar images through Cloudinary.
+class CloudinaryAvatarStorage:
+    """Publish immutable images; database persistence owns which URL is current.
 
-    Each user's avatar is stored under a deterministic ``public_id`` with
-    ``overwrite=True``: uploading a new avatar replaces the previous file at the
-    provider without the application tracking or deleting an old reference.
+    Old and unreferenced assets are retained. Removing them safely requires a
+    separate retention policy; attempting to undo an upload must never delete
+    an asset another successful profile transaction may reference.
     """
 
     def __init__(self, settings: CloudinarySettings) -> None:
-        """Configure the shared Cloudinary SDK client for this process."""
         self._settings = settings
-        cloudinary.config(
+        self._configured = settings.configured
+        self._limiter = anyio.CapacityLimiter(settings.upload_concurrency)
+
+    async def upload(self, file_bytes: bytes, user_id: UUID) -> UploadedAvatar:
+        """Bound worker concurrency and socket timeout without automatic retries.
+
+        Cancellation waits for the SDK worker to finish, retaining its capacity
+        slot. A failed/ambiguous request can leave an orphan, but never overwrites
+        an existing image. Provider details are not included in the public error.
+        """
+        if not self._configured:
+            raise AvatarUploadError("Avatar storage is unavailable.")
+        settings = self._settings
+        upload = partial(
+            cloudinary.uploader.upload,
+            file_bytes,
             cloud_name=settings.cloud_name,
             api_key=settings.api_key,
             api_secret=settings.api_secret.get_secret_value(),
             secure=True,
+            folder=settings.avatars_folder,
+            public_id=f"user-{user_id}-{uuid4()}",
+            overwrite=False,
+            resource_type="image",
+            allowed_formats=["jpg", "png", "webp"],
+            timeout=settings.upload_timeout_seconds,
         )
-
-    async def upload(self, file_bytes: bytes, user_id: UUID) -> UploadedAvatar:
-        """Upload ``file_bytes`` as ``user_id``'s avatar, replacing any previous one."""
         try:
-            result = await asyncio.to_thread(
-                cloudinary.uploader.upload,
-                file_bytes,
-                folder=self._settings.avatars_folder,
-                public_id=f"user-{user_id}",
-                overwrite=True,
-                resource_type="image",
-            )
-        except Exception as exc:  # the SDK does not expose a stable exception hierarchy
-            raise AvatarUploadError(str(exc)) from exc
+            result = await anyio.to_thread.run_sync(upload, limiter=self._limiter)
+        except Error:
+            raise AvatarUploadError("Avatar storage failed.") from None
+        url = result.get("secure_url") if isinstance(result, dict) else None
+        if not isinstance(url, str) or not self._valid_url(url):
+            raise AvatarUploadError("Avatar storage returned an invalid image reference.")
+        return UploadedAvatar(url=url)
 
-        return UploadedAvatar(url=result["secure_url"])
+    def _valid_url(self, url: str) -> bool:
+        """Persist only credential-free HTTPS URLs in this account's delivery path."""
+        try:
+            parsed = urlsplit(url)
+            return (
+                parsed.scheme == "https"
+                and parsed.netloc == "res.cloudinary.com"
+                and parsed.path.startswith(f"/{self._settings.cloud_name}/image/upload/")
+                and not parsed.query
+                and not parsed.fragment
+                and len(url) <= 2048
+            )
+        except ValueError:
+            return False

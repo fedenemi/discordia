@@ -3,7 +3,7 @@
 from uuid import UUID
 
 from app.integrations.object_storage.ports import AvatarStorage
-from app.modules.profile.repository import ProfileRecord, ProfileRepository
+from app.modules.profile.contracts import ProfileRecord, ProfileRepository
 
 MAX_NAME_LENGTH = 100
 MAX_DESCRIPTION_LENGTH = 500
@@ -44,14 +44,24 @@ class ProfileService:
     ) -> ProfileRecord:
         """Validate and apply only the fields the caller supplied.
 
-        ``avatar_bytes`` is expected to already be format/size-validated by the
-        caller (the transport layer knows the declared content type; this
-        service only knows bytes), so validation of it belongs one layer up.
+        Transport validates image bytes before this operation. Validate text and
+        existence before uploading; the repository then commits all supplied
+        fields together under its profile-row lock. Immutable upload IDs prevent
+        a failed commit or concurrent upload from changing the previous avatar.
+        A failed commit can leave an unreferenced provider asset, never a changed
+        existing asset; provider cleanup is not part of this transaction.
         """
         normalized_name = self._normalize_name(name) if name is not None else None
         normalized_description = (
             self._normalize_description(description) if description is not None else None
         )
+
+        # Do not spend provider resources for a missing local profile. The update
+        # still rechecks existence because deletion may race with the upload.
+        if await self._repository.find_by_user_id(user_id) is None:
+            raise ProfileNotFoundError
+        if name is None and description is None and avatar_bytes is None:
+            return await self.get_my_profile(user_id)
 
         avatar_url: str | None = None
         if avatar_bytes is not None:
@@ -75,12 +85,16 @@ class ProfileService:
         trimmed = name.strip()
         if not trimmed:
             raise ProfileValidationError("Name cannot be empty.")
+        if "\x00" in trimmed:
+            raise ProfileValidationError("Name cannot contain null characters.")
         if len(trimmed) > MAX_NAME_LENGTH:
             raise ProfileValidationError(f"Name cannot exceed {MAX_NAME_LENGTH} characters.")
         return trimmed
 
     @staticmethod
     def _normalize_description(description: str) -> str:
+        if "\x00" in description:
+            raise ProfileValidationError("Description cannot contain null characters.")
         if len(description) > MAX_DESCRIPTION_LENGTH:
             raise ProfileValidationError(
                 f"Description cannot exceed {MAX_DESCRIPTION_LENGTH} characters."
