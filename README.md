@@ -90,3 +90,22 @@ Run the PostgreSQL integration test after starting the test environment from
 ```bash
 RUN_POSTGRES_INTEGRATION_TESTS=1 uv run pytest tests/integration
 ```
+
+## Invitation links
+
+Set `INVITATIONS_LANDING_URL=https://discordia-app.onrender.com/invite` in the Servers
+runtime environment. It is a non-secret client URL, including the landing route;
+local web development may use `http://localhost:5173/invite`. Existing query strings,
+fragments, credentials, and non-loopback HTTP are invalid. The setting is read at
+startup, so restart the service after changing it.
+
+Omitting the variable keeps existing deployments compatible: invitation creation
+returns 503, while listing/revocation and other APIs remain available. The example
+file does not automatically configure Render or Compose; set this variable in the
+actual Servers runtime environment before enabling creation there. Rolling back or
+removing configuration does not delete or revoke previously issued links.
+
+The API returns a link only once, with its secret in the URL fragment. The `/invite`
+client screen and redemption API are separate work; configuring an address does not
+implement either. Read the [invitation flow and decisions](docs/adr/0001-server-invitations.md)
+for the exact routes, permissions, limits, retry behavior, and shared locking contract.

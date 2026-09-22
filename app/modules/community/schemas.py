@@ -8,7 +8,15 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
 AccessPermission = Literal["view_channels", "send_messages"]
 
@@ -290,3 +298,51 @@ class ChannelDetailResponse(BaseModel):
     topic: str
     version: int
     created_at: datetime
+
+
+class CreateInvitationRequest(BaseModel):
+    """Bound use counts to PostgreSQL integers and require an explicit timezone.
+
+    Null/omitted options mean unlimited; zero never stands for unlimited. The
+    service checks expiry against its clock after obtaining the mutation lock,
+    since validation before a lock wait could accept an already-expired link.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    expires_at: AwareDatetime | None = None
+    max_uses: StrictInt | None = Field(default=None, ge=1, le=2_147_483_647)
+
+
+class InvitationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    server_id: UUID
+    created_by_user_id: UUID
+    created_at: datetime
+    expires_at: datetime | None
+    max_uses: int | None
+    use_count: int
+    revoked_at: datetime | None
+
+
+class CreatedInvitationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    invitation: InvitationResponse
+    invite_url: str = Field(repr=False)
+
+
+class InvitationPageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=100)
+    cursor: UUID | None = None
+
+
+class InvitationPageResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    invitations: list[InvitationResponse]
+    next_cursor: UUID | None
