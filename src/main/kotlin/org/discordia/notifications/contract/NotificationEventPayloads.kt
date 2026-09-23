@@ -61,7 +61,7 @@ data class MembershipChangedPayload(
  *
  * @property serverId server that owns the channel.
  * @property channelId channel whose state must be deleted.
- * @property accessVersion server access-state version associated with the deletion.
+ * @property accessVersion positive server access-state version associated with the deletion.
  * @property requestedAt instant at which deletion was requested.
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
@@ -70,7 +70,11 @@ data class ChannelDeletedPayload(
     val channelId: UUID,
     val accessVersion: Long,
     val requestedAt: Instant,
-)
+) {
+    init {
+        require(accessVersion > 0) { "access_version must be positive" }
+    }
+}
 
 /**
  * Requests delivery of a password-recovery email without exposing the protected message content.

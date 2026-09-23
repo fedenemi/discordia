@@ -62,7 +62,8 @@ class ChannelActivityWorkflowIntegrationTests {
         stopListener()
         rabbitAdmin.purgeQueue(ChannelActivityTopology.QUEUE, false)
         rabbitAdmin.purgeQueue(ChannelActivityTopology.DEAD_LETTER_QUEUE, false)
-        jdbc.update("DELETE FROM channel_activity")
+        // Include the deletion outbox and reads so an older tombstone cannot block fixture reset.
+        jdbc.execute("TRUNCATE channel_deletion_acks, channel_reads, channel_activity")
         faultControl.reset()
         startListener()
     }
@@ -272,6 +273,7 @@ class ChannelActivityWorkflowIntegrationTests {
         assertNotNull(jdbc.queryForObject("SELECT count(*) FROM channel_activity", Int::class.java))
 
     private fun seedDeletedActivity() {
+        val deletionEventId = UUID.fromString("00000000-0000-0000-0000-000000000099")
         namedJdbc.update(
             """
             INSERT INTO channel_activity(
@@ -298,10 +300,23 @@ class ChannelActivityWorkflowIntegrationTests {
                     Instant.parse("2025-01-03T00:00:00Z").atOffset(ZoneOffset.UTC),
                     Types.TIMESTAMP_WITH_TIMEZONE,
                 )
-                .addValue(
-                    "deletionEventId",
-                    UUID.fromString("00000000-0000-0000-0000-000000000099"),
-                ),
+                .addValue("deletionEventId", deletionEventId),
+        )
+        // This test exercises delayed activity after a completed deletion, not the cleanup worker.
+        jdbc.update(
+            """
+            INSERT INTO channel_deletion_acks(
+                event_id, channel_id, server_id, publication_status,
+                received_at, published_at, updated_at
+            ) VALUES (?, ?, ?, 'published', ?, ?, ?)
+            """
+                .trimIndent(),
+            UUID.randomUUID(),
+            CHANNEL_ID,
+            SERVER_ID,
+            LATER_TIME.atOffset(ZoneOffset.UTC),
+            LATER_TIME.atOffset(ZoneOffset.UTC),
+            LATER_TIME.atOffset(ZoneOffset.UTC),
         )
     }
 
