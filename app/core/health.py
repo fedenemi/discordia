@@ -108,17 +108,29 @@ async def _mongodb_readiness_problem(request: Request) -> str | None:
         return type(exc).__name__
 
 
-async def _fanout_is_ready(request: Request) -> bool:
+async def _broker_is_ready(request: Request) -> bool:
     """Bound the broker readiness probe and translate dependency failure to false.
 
-    Realtime fan-out is required before admitting new live subscriptions, but its
-    outage does not make the process dead or invalidate persisted MongoDB history.
-    The timeout also covers reconnect attempts performed by the adapter.
+    Realtime fan-out and domain consumers are required before advertising readiness,
+    ensuring the process is ready to handle both live deliveries and external events.
     """
     settings: Settings = request.app.state.settings
     try:
         async with asyncio.timeout(settings.health.readiness_timeout_seconds):
-            return await request.app.state.fanout_adapter.is_ready()
+            if (
+                hasattr(request.app.state, "fanout_adapter")
+                and not await request.app.state.fanout_adapter.is_ready()
+            ):
+                return False
+            if (
+                hasattr(request.app.state, "revocation_consumer")
+                and not await request.app.state.revocation_consumer.is_ready()
+            ):
+                return False
+            return not (
+                hasattr(request.app.state, "event_consumer")
+                and not await request.app.state.event_consumer.is_ready()
+            )
     except Exception:
         return False
 
@@ -131,7 +143,7 @@ async def livez() -> dict[str, str]:
 
 @router.get("/readyz")
 async def readyz(request: Request) -> JSONResponse:
-    """Require both durable storage and live fan-out before advertising readiness.
+    """Require both durable storage and live broker readiness before advertising ready.
 
     The checks run concurrently under their own bounds. This endpoint is a deployment
     signal only: the local static Kong configuration does not automatically remove an
@@ -139,24 +151,24 @@ async def readyz(request: Request) -> JSONResponse:
     dependency failure from a dead process. Logs report a safe component failure
     category only when readiness changes; clients never see provider details.
     """
-    mongodb_problem, fanout_ready = await asyncio.gather(
+    mongodb_problem, broker_ready = await asyncio.gather(
         _mongodb_readiness_problem(request),
-        _fanout_is_ready(request),
+        _broker_is_ready(request),
     )
-    diagnosis = (mongodb_problem, fanout_ready)
+    diagnosis = (mongodb_problem, broker_ready)
     previous = getattr(request.app.state, "readiness_diagnosis", None)
     if diagnosis != previous:
         request.app.state.readiness_diagnosis = diagnosis
-        if mongodb_problem is not None or not fanout_ready:
+        if mongodb_problem is not None or not broker_ready:
             logger.warning(
                 "Readiness unavailable: mongodb=%s, rabbitmq=%s",
                 mongodb_problem or "ready",
-                "ready" if fanout_ready else "unavailable",
+                "ready" if broker_ready else "unavailable",
             )
         elif previous is not None:
             logger.info("Readiness restored")
 
-    if mongodb_problem is None and fanout_ready:
+    if mongodb_problem is None and broker_ready:
         return JSONResponse(content={"status": "ok"})
 
     return JSONResponse(

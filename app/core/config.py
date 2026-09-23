@@ -110,6 +110,10 @@ class RabbitMQSettings(BaseModel):
     tls: bool = False
     connection_timeout_seconds: float = Field(default=2.0, gt=0, le=60)
     events_exchange: str = Field(default="discordia.events", min_length=1)
+    events_queue_name: str = Field(
+        default="discordia.communications.events",
+        min_length=1,
+    )
     revocation_queue_name: str = Field(
         default="discordia.communications.revocations.local",
         min_length=1,

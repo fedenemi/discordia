@@ -69,3 +69,11 @@ class ErrorEvent(BaseModel):
     type: Literal["error"] = "error"
     code: str
     message: str
+
+
+class ChannelDeletedErrorEvent(ErrorEvent):
+    """Server event notifying connected sockets that a channel was deleted."""
+
+    code: Literal["channel_deleted"] = "channel_deleted"
+    message: str = "Channel deleted"
+    channel_id: UUID

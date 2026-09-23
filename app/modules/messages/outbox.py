@@ -129,7 +129,10 @@ class OutboxProcessor:
         try:
             body = serialize_outbox_event(doc)
             routing_key = doc["event_type"]
-            await self._publisher.publish(self._events_exchange, routing_key, body)
+            await asyncio.wait_for(
+                self._publisher.publish(self._events_exchange, routing_key, body),
+                timeout=self._lease_duration_seconds,
+            )
 
             published_now = datetime.now(UTC)
             await self._database.message_outbox.update_one(
@@ -156,7 +159,14 @@ class OutboxProcessor:
                 exc,
             )
 
-            if attempt_count >= self._max_attempts:
+            is_channel_deleted = (
+                doc.get("event_type") == "communications.channel_history_deleted.v1"
+            )
+            is_permanent_corruption = isinstance(exc, (ValueError, TypeError, KeyError))
+
+            if attempt_count >= self._max_attempts and (
+                not is_channel_deleted or is_permanent_corruption
+            ):
                 failed_now = datetime.now(UTC)
                 await self._database.message_outbox.update_one(
                     {"_id": outbox_id, "lease_id": lease_id},
@@ -171,7 +181,8 @@ class OutboxProcessor:
                     },
                 )
             else:
-                backoff_seconds = min(60.0, float(2 ** (attempt_count - 1)))
+                backoff_exp = max(0, min(attempt_count - 1, 16))
+                backoff_seconds = min(60.0, float(2**backoff_exp))
                 retry_available_at = datetime.now(UTC) + timedelta(seconds=backoff_seconds)
                 await self._database.message_outbox.update_one(
                     {"_id": outbox_id, "lease_id": lease_id},

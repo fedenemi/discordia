@@ -23,16 +23,20 @@ from app.integrations.channel_access import (
 from app.integrations.fanout import RabbitMQFanoutAdapter
 from app.integrations.rabbitmq import (
     EventPublisher,
+    MemoryEventConsumer,
     MemoryEventPublisher,
     MemoryRevocationConsumer,
+    RabbitMQEventConsumer,
     RabbitMQEventPublisher,
     RabbitMQRevocationConsumer,
 )
+from app.modules.messages.deletion import ChannelDeletionHandler
 from app.modules.messages.exceptions import (
     ChannelStreamFencedError,
     MessageValidationError,
 )
 from app.modules.messages.outbox import OutboxProcessor
+from app.modules.messages.repository import MessageRepository
 from app.modules.messages.router import router as messages_router
 from app.modules.realtime.adapter import FanoutAdapter, MemoryFanoutAdapter
 from app.modules.realtime.manager import ConnectionManager
@@ -106,12 +110,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.event_publisher = publisher
         application.state.outbox_processor = outbox_processor
 
+        repository = MessageRepository(database=database, client=client)
+        application.state.message_repository = repository
+
         fanout_adapter: FanoutAdapter
         if resolved_settings.rabbitmq is not None:
             fanout_adapter = RabbitMQFanoutAdapter(resolved_settings.rabbitmq)
         else:
             fanout_adapter = MemoryFanoutAdapter()
-        connection_manager = ConnectionManager(fanout_adapter)
+        connection_manager = ConnectionManager(fanout_adapter, repository=repository)
         application.state.fanout_adapter = fanout_adapter
         application.state.connection_manager = connection_manager
         revocation_consumer: RabbitMQRevocationConsumer | MemoryRevocationConsumer
@@ -126,12 +133,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         application.state.revocation_consumer = revocation_consumer
 
+        channel_deletion_handler = ChannelDeletionHandler(repository)
+        application.state.channel_deletion_handler = channel_deletion_handler
+
+        event_consumer: RabbitMQEventConsumer | MemoryEventConsumer
+        if resolved_settings.rabbitmq is not None:
+            event_consumer = RabbitMQEventConsumer(
+                resolved_settings.rabbitmq,
+                handler=channel_deletion_handler,
+            )
+        else:
+            event_consumer = MemoryEventConsumer(
+                handler=channel_deletion_handler,
+            )
+        application.state.event_consumer = event_consumer
+
         try:
             outbox_processor.start()
             await fanout_adapter.start()
             await revocation_consumer.start()
+            await event_consumer.start()
             yield
         finally:
+            await event_consumer.stop()
             await revocation_consumer.stop()
             await connection_manager.close()
             await fanout_adapter.close()
@@ -148,7 +172,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Starlette permits test clients that do not enter the lifespan context. Keep
     # those isolated transport tests process-local; a running application replaces
     # this manager with its configured adapter before it accepts real traffic.
-    application.state.connection_manager = ConnectionManager(MemoryFanoutAdapter())
+    dummy_manager = ConnectionManager(MemoryFanoutAdapter())
+    application.state.connection_manager = dummy_manager
+    application.state.fanout_adapter = dummy_manager.adapter
+    application.state.revocation_consumer = MemoryRevocationConsumer(dummy_manager)
+
+    class _DummyDeletionHandler:
+        async def handle_channel_deletion(self, envelope: object) -> None:
+            pass
+
+    application.state.event_consumer = MemoryEventConsumer(_DummyDeletionHandler())
     application.add_middleware(
         GatewayServiceAuthMiddleware,
         settings=settings.gateway if settings is not None else GatewayIngressSettings(),
