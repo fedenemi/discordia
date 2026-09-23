@@ -210,6 +210,10 @@ async def _handle_send_message(
     except (MessageValidationError, SequenceAllocationError) as e:
         err = ErrorEvent(code="validation_error", message=str(e))
         await websocket.send_json(err.model_dump(mode="json"))
+    except ChannelStreamFencedError:
+        err = ErrorEvent(code="not_found", message="Channel not found or deleted")
+        await websocket.send_json(err.model_dump(mode="json"))
+
 
 
 @router.websocket("/ws")
