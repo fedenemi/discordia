@@ -54,12 +54,14 @@ access-token lifetime plus clock tolerance, then removes it.
 
 See [ADR 0002](adr/0002-session-enforcement.md) for alternatives and the
 [session walkthrough](session-authentication-walkthrough.md) for the complete
-request path.
+request path. Password-recovery edge policy is recorded in
+[ADR 0003](adr/0003-password-recovery-edge-policy.md).
 
-## Public session routes
+## Public bootstrap routes
 
-"Public" means the route does not require an access token; Users still validates
-credentials, refresh tokens, cookie origins, and session state.
+"Public" means the route does not require an access token. Users still validates the
+route's own credential or recovery proof, request shape, origin policy, and current
+account state where applicable.
 
 | Method and path | Why public |
 | --- | --- |
@@ -67,18 +69,20 @@ credentials, refresh tokens, cookie origins, and session state.
 | `POST /api/v1/users/sessions` | Exchanges email/password for a session; limited to 10 attempts/minute/IP in addition to the general limit |
 | `POST /api/v1/users/sessions/refresh` | Uses exactly one refresh credential source to rotate the session credential |
 | `DELETE /api/v1/users/sessions/current` | Uses the refresh credential and stays idempotent even when it is missing or invalid |
-| `POST /api/v1/users` | Creates an account; limited to 10 attempts/minute/IP |
+| `POST /api/v1/users/password-recovery-requests` | Accepts a bounded recovery request without revealing account state; limited to 5 requests/minute/IP |
+| `POST /api/v1/users/password-resets` | Authenticates the recovery link in Users and replaces the password without creating a session |
 | `GET /livez`, `GET /readyz` | Gateway orchestration probes |
 
 All `OPTIONS` requests bypass session authentication so the CORS plugin can
-answer browser preflights. Registration is public and recovery remains
-protected-by-default until DIS-164 defines the gateway contract.
+answer browser preflights. Public routes still pass through trusted-header
+replacement: public means no access JWT is required, not that clients may bypass
+Gateway or provide identity themselves.
 
 ## Routing boundary
 
 | Public path | Owner | Notes |
 | --- | --- | --- |
-| `/api/v1/users` | Users | Accounts, authentication, and sessions; registration is public and rate-limited |
+| `/api/v1/users` | Users | Accounts, authentication, sessions, and recovery; only exact bootstrap routes are public |
 | `/api/v1/profiles` | Users | Public and private profile data |
 | `/api/v1/servers` | Servers | Servers, membership, channels, roles, and permissions |
 | `/api/v1/messages` | Communications | Durable messaging operations |
@@ -99,12 +103,13 @@ MongoDB remains the durable recovery source.
 ## Rate limiting
 
 Kong uses the `local` policy with counters in node-local memory. The general
-limit remains 120 requests per minute per client IP and backend service. Login
-has a narrower 10 requests per minute per-IP limit. An account-keyed limiter was
-not added: Kong has no trusted account identity before credential verification,
-and parsing an email from the login body into a rate-limit key would add sensitive
-body handling at the edge. Users independently caps concurrent Argon2 work.
-Recovery limits remain pending the recovery contract in DIS-164.
+limit remains 120 requests per minute per client IP and backend service. Login and
+registration have narrower 10 requests per minute per-IP limits. Recovery requests
+use 5 requests per minute per IP plus Users' separate one-accepted-issuance-per-minute
+account rule. An account-keyed edge limiter was not added: Kong has no trusted account
+identity before credential verification, and parsing an email into a rate-limit key
+would add sensitive body handling at the edge. Both recovery request bodies are capped
+at 8 KiB before Users applies its field-level schemas.
 
 The local deployment uses one gateway instance. Counters reset when that
 instance restarts and are not shared between replicas. Revisit counter

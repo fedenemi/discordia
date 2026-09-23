@@ -34,6 +34,19 @@ all registration validation and creates the initial session atomically.
 The access token is short-lived to limit theft. The refresh token exists so a
 client can renew access without resending the password.
 
+## Password recovery without a session
+
+Recovery request and reset routes are public for the same bootstrap reason: a person
+who cannot authenticate must be able to regain access. "Public" skips access-JWT and
+current-session validation only. Gateway still removes forged identity and public
+credentials, supplies its trusted backend credential, bounds the body, and applies a
+5/minute/IP limit to recovery requests. Users alone decides whether an account may
+receive recovery work and whether a reset link is valid.
+
+Gateway does not wait for RabbitMQ or email delivery. It returns the exact Users
+response; Users' durable recovery pipeline continues asynchronously after a generic
+`202`.
+
 ## A protected HTTP request
 
 ```text
@@ -107,7 +120,6 @@ everyone out and prevents authentication from swallowing domain authorization.
 
 - Browser-compatible WebSocket credential transport and connected-socket
   revocation.
-- Recovery public routes and recovery-specific rate limits.
 - Shared rate-limit storage before horizontal Gateway scaling.
 - Production secret distribution and deployment topology.
 - MFA, device/session management, federation, and logout-all-devices.

@@ -64,3 +64,9 @@ jobs:
       - name: Verify the real session lifecycle through Gateway
         working-directory: discordia/discordia-infra
         run: bash scripts/assert-gateway-session-contract.sh .env.test.example compose.test.yaml
+
+      - name: Verify password recovery through Gateway
+        run: >-
+          bash tests/assert-password-recovery-contract.sh
+          ../discordia-infra/.env.test.example
+          ../discordia-infra/compose.test.yaml
