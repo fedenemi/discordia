@@ -19,12 +19,15 @@ from app.modules.community.schemas import (
     CreateServerResponse,
     InvitationPageRequest,
     InvitationPageResponse,
+    ServerListQuery,
+    ServerListResponse,
     ServerNavigationResponse,
 )
 from app.modules.community.service import (
     create_channel,
     create_server,
     get_server_navigation,
+    list_member_servers,
 )
 
 router = APIRouter()
@@ -59,6 +62,24 @@ async def create_server_endpoint(
         )
 
     return response
+
+
+@router.get(
+    "",
+    response_model=ServerListResponse,
+    summary="List the authenticated user's servers",
+    description="Return one bounded page of servers with current membership.",
+)
+async def list_servers_endpoint(
+    query: Annotated[ServerListQuery, Query()],
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> ServerListResponse:
+    """Keep private navigation data out of shared HTTP caches."""
+    result = await list_member_servers(session, user_id, query.limit, query.cursor)
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @router.get(
