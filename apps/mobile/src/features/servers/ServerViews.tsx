@@ -60,6 +60,15 @@ export function ServerList({
         ) : null
       }
       renderItem={({ item }) => <ServerCard server={item} open={open} />}
+      ListFooterComponent={
+        state.nextCursor && !state.loading ? (
+          <ServerButton
+            title={state.loadingMore ? 'Cargando…' : 'Cargar más servidores'}
+            disabled={state.loadingMore}
+            onPress={() => void state.loadMore()}
+          />
+        ) : null
+      }
     />
   );
 }
