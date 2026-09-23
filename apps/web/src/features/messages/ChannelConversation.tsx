@@ -60,8 +60,38 @@ export function ChannelConversation({
         </div>
       )}
 
+      {conversation.recoveredMessages > 0 && (
+        <p className="messages-recovered" role="status">
+          {conversation.recoveredMessages === 1
+            ? 'Recuperamos 1 mensaje enviado mientras estabas desconectado.'
+            : `Recuperamos ${conversation.recoveredMessages} mensajes enviados mientras estabas desconectado.`}
+        </p>
+      )}
+
+      {conversation.historyError && (
+        <div className="servers-error messages-error" role="alert">
+          <p>{conversation.historyError}</p>
+          <button onClick={conversation.retry}>Reintentar historial</button>
+        </div>
+      )}
+
       <div className="messages-list" aria-label={`Mensajes de ${channelName}`}>
-        {conversation.messages.length === 0 ? (
+        {conversation.hasPrevious && (
+          <button
+            className="messages-load-previous"
+            disabled={conversation.loadingHistory}
+            onClick={() => void conversation.loadPrevious()}
+          >
+            {conversation.loadingHistory
+              ? 'Cargando mensajes anteriores…'
+              : 'Cargar mensajes anteriores'}
+          </button>
+        )}
+        {conversation.loadingHistory && conversation.messages.length === 0 ? (
+          <p className="messages-history-status" role="status">
+            Cargando historial…
+          </p>
+        ) : conversation.messages.length === 0 && !conversation.historyError ? (
           <div className="messages-empty">
             <span aria-hidden="true">#</span>
             <h2>Este canal recién empieza</h2>

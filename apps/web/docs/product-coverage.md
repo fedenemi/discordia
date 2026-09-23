@@ -44,11 +44,19 @@ and deduplicates the acknowledgement plus realtime broadcast of one persisted
 message. The fixture supports connection, sending, safe failure, retry and two
 local subscribers without calling a backend.
 
+DIS-138 extends that adapter boundary with an opaque history cursor, recent-page
+loading, accessible older-page loading and chronological deduplication. A
+reconnection supplies the last visible sequence and the fixture replays later
+messages before returning to the connected state, with visible recovery
+feedback. These behaviors cover the Web states without declaring a backend
+cursor format or transport.
+
 This is not E2E messaging evidence. DIS-134 has wired the multi-instance path
 and DIS-150 supplies the real Servers access decision, so neither remains a
 blocker. The production adapter is intentionally absent until Gateway and
-Communications approve a browser-safe WebSocket credential transport. History,
-pagination and reconnect catch-up stay in DIS-138; Mobile stays in DIS-136.
+Communications approve a browser-safe WebSocket credential transport plus the
+versioned history/catch-up contract. Mobile history and reconnection remain in
+DIS-139.
 
 ## Own-profile UI
 
