@@ -11,6 +11,7 @@ from app.db.session import get_session
 from app.modules.community.schemas import (
     NavigationChannelResponse,
     NavigationServerResponse,
+    ServerListResponse,
     ServerNavigationResponse,
 )
 
@@ -99,3 +100,37 @@ class TestGetServerNavigation:
 
         assert response.status_code == 422
         mock_get_navigation.assert_not_awaited()
+
+
+class TestListMemberServers:
+    """Keep list transport authenticated, bounded, and private to the caller."""
+
+    @patch("app.modules.community.router.list_member_servers", new_callable=AsyncMock)
+    async def test_returns_a_page_without_cache(
+        self, mock_list: AsyncMock, client: AsyncClient
+    ) -> None:
+        user_id = uuid4()
+        server = NavigationServerResponse(id=uuid4(), name="Study Group", icon_url=None)
+        mock_list.return_value = ServerListResponse(servers=[server], next_cursor=None)
+
+        response = await client.get(
+            "/api/v1/servers?limit=2", headers={"X-Discordia-User-Id": str(user_id)}
+        )
+
+        assert response.status_code == 200
+        assert response.headers["Cache-Control"] == "no-store"
+        assert response.json() == mock_list.return_value.model_dump(mode="json")
+        mock_list.assert_awaited_once_with(ANY, user_id, 2, None)
+
+    @patch("app.modules.community.router.list_member_servers", new_callable=AsyncMock)
+    async def test_rejects_missing_identity_or_invalid_limit(
+        self, mock_list: AsyncMock, client: AsyncClient
+    ) -> None:
+        assert (await client.get("/api/v1/servers")).status_code == 422
+        assert (
+            await client.get(
+                "/api/v1/servers?limit=101",
+                headers={"X-Discordia-User-Id": str(uuid4())},
+            )
+        ).status_code == 422
+        mock_list.assert_not_awaited()
