@@ -1,17 +1,24 @@
-"""Persistence operations for server creation and bootstrap queries."""
+"""Persistence operations for server creation and current access decisions."""
 
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import select, update
+from dataclasses import dataclass
+from datetime import datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import and_, exists, or_, select, true, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.community.invitations import InvitationActor, InvitationDetails
 from app.modules.community.models import (
     Category,
     Channel,
     ChannelDeletion,
     CommunityOutbox,
+    Invitation,
     Membership,
     MembershipRole,
     Role,
@@ -54,6 +61,26 @@ class ServerBootstrapResult:
         self.membership = membership
         self.role = role
         self.channels = channels
+
+
+@dataclass(frozen=True, slots=True)
+class InternalChannelAccessResult:
+    """Identity and channel facts returned by one access decision statement."""
+
+    server_id: UUID
+    membership_id: UUID
+    access_version: int
+    text_channel: bool
+
+
+@dataclass(frozen=True, slots=True)
+class VisibleTextChannelsResult:
+    """Identity and ordered text-channel rows returned by one visibility statement."""
+
+    server_id: UUID
+    membership_id: UUID
+    access_version: int
+    channels: list[tuple[UUID, datetime]]
 
 
 async def find_server_by_creation_request(
@@ -107,6 +134,45 @@ async def find_server_for_member(
     )
     result = await session.execute(statement)
     return result.scalar_one_or_none()
+
+
+async def find_list_cursor(
+    session: AsyncSession,
+    user_id: UUID,
+    cursor: UUID,
+) -> Membership | None:
+    """Resolve a page position only when it still belongs to the requesting member."""
+    result = await session.execute(
+        select(Membership).where(Membership.id == cursor, Membership.user_id == user_id)
+    )
+    return result.scalar_one_or_none()
+
+
+async def list_servers_for_member(
+    session: AsyncSession,
+    user_id: UUID,
+    limit: int,
+    cursor: Membership | None,
+) -> list[tuple[Server, Membership]]:
+    """Read one stable keyset page through current membership, never all servers.
+
+    The existing ``(user_id, joined_at, id)`` index supports reverse traversal.
+    A removed membership disappears on the next request; each page rechecks the
+    caller's current rows rather than trusting a client-held server ID.
+    """
+    statement = (
+        select(Server, Membership)
+        .join(Membership, Membership.server_id == Server.id)
+        .where(Membership.user_id == user_id)
+        .order_by(Membership.joined_at.desc(), Membership.id.desc())
+        .limit(limit + 1)
+    )
+    if cursor is not None:
+        statement = statement.where(
+            tuple_(Membership.joined_at, Membership.id) < tuple_(cursor.joined_at, cursor.id)
+        )
+    result = await session.execute(statement)
+    return list(result.tuples().all())
 
 
 async def find_category_by_id(
@@ -169,6 +235,159 @@ async def create_channel(
     session.add(channel)
     await session.flush()
     return channel
+
+
+def _permission_grant_exists(membership_id, server_id, permission: str):
+    """Build an existence check for one current membership role grant."""
+
+    return exists(
+        select(1)
+        .select_from(MembershipRole)
+        .join(RolePermission, RolePermission.role_id == MembershipRole.role_id)
+        .where(
+            MembershipRole.membership_id == membership_id,
+            MembershipRole.server_id == server_id,
+            RolePermission.permission == permission,
+        )
+    )
+
+
+def _channel_access_filter(permission: str):
+    """Build the owner-or-role authorization predicate for access queries.
+
+    Ownership is checked through the server's current membership ID rather
+    than the creator identity, so a completed transfer is reflected
+    immediately. Other members must have current role grants; ``administrator``
+    bypasses permission-specific grants, while sending still requires both
+    visibility and send authority in the ordinary role path.
+    """
+
+    owner = Membership.id == Server.owner_membership_id
+    administrator = _permission_grant_exists(Membership.id, Server.id, "administrator")
+    view_channels = _permission_grant_exists(Membership.id, Server.id, "view_channels")
+    if permission == "send_messages":
+        send_messages = _permission_grant_exists(Membership.id, Server.id, "send_messages")
+        return or_(owner, administrator, and_(view_channels, send_messages))
+    return or_(owner, administrator, view_channels)
+
+
+async def find_internal_channel_access(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    server_id: UUID | None,
+    channel_id: UUID,
+    permission: str,
+) -> InternalChannelAccessResult | None:
+    """Evaluate one current channel decision with one consistent SQL statement.
+
+    The channel join derives the server scope from the requested channel. When
+    a caller supplies a server ID, the same join also enforces that it matches
+    the channel's owning server. Role grants are correlated existence checks,
+    so duplicate role rows cannot duplicate the decision.
+    Returning no row for every missing or unauthorized case gives the service a
+    single non-discoverable 404 response while the database reads membership,
+    ownership, permission, channel kind, and access version together.
+    """
+
+    access_conditions = [_channel_access_filter(permission)]
+    if server_id is not None:
+        access_conditions.append(Server.id == server_id)
+    if permission == "send_messages":
+        access_conditions.append(Channel.kind == "text")
+
+    statement = (
+        select(
+            Server.id.label("server_id"),
+            Membership.id.label("membership_id"),
+            Server.access_version.label("access_version"),
+            Channel.kind.label("channel_kind"),
+        )
+        .join(
+            Membership,
+            and_(Membership.server_id == Server.id, Membership.user_id == user_id),
+        )
+        .join(
+            Channel,
+            and_(Channel.server_id == Server.id, Channel.id == channel_id),
+        )
+        .where(
+            *access_conditions,
+        )
+    )
+    result = await session.execute(statement)
+    row = result.one_or_none()
+    if row is None:
+        return None
+
+    return InternalChannelAccessResult(
+        server_id=row.server_id,
+        membership_id=row.membership_id,
+        access_version=row.access_version,
+        text_channel=row.channel_kind == "text",
+    )
+
+
+async def find_visible_text_channels(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    server_id: UUID,
+    limit: int,
+    cursor_created_at: datetime | None,
+    cursor_channel_id: UUID | None,
+) -> VisibleTextChannelsResult | None:
+    """Read current member identity and a bounded text-channel page together.
+
+    The outer join preserves an authorized identity row when a page is empty;
+    keyset ordering is `(created_at, id)`, with one extra row used to detect a
+    continuation without a count query.
+    """
+
+    cursor_position = true()
+    if cursor_created_at is not None and cursor_channel_id is not None:
+        cursor_position = or_(
+            Channel.created_at > cursor_created_at,
+            and_(
+                Channel.created_at == cursor_created_at,
+                Channel.id > cursor_channel_id,
+            ),
+        )
+
+    statement = (
+        select(
+            Server.id.label("server_id"),
+            Membership.id.label("membership_id"),
+            Server.access_version.label("access_version"),
+            Channel.id.label("channel_id"),
+            Channel.created_at.label("channel_created_at"),
+        )
+        .join(
+            Membership,
+            and_(Membership.server_id == Server.id, Membership.user_id == user_id),
+        )
+        .outerjoin(
+            Channel,
+            and_(Channel.server_id == Server.id, Channel.kind == "text", cursor_position),
+        )
+        .where(Server.id == server_id, _channel_access_filter("view_channels"))
+        .order_by(Channel.created_at.asc().nulls_last(), Channel.id.asc().nulls_last())
+        .limit(limit + 1)
+    )
+    result = await session.execute(statement)
+    rows = result.all()
+    if not rows:
+        return None
+
+    channels = [
+        (row.channel_id, row.channel_created_at) for row in rows if row.channel_id is not None
+    ]
+    return VisibleTextChannelsResult(
+        server_id=rows[0].server_id,
+        membership_id=rows[0].membership_id,
+        access_version=rows[0].access_version,
+        channels=channels,
+    )
 
 
 async def create_server_atomically(
@@ -423,3 +642,155 @@ async def record_purge_acknowledgement(
 
     await session.flush()
     return tombstone
+class SqlAlchemyInvitationRepository:
+    """Persist invitations within the request's single SQLAlchemy transaction.
+
+    The service chooses policy and commit timing. This adapter owns SQL and row
+    locks; request cleanup releases the session and rolls back any unfinished work.
+    The server-first mutation order is shared with future joins, bans, membership,
+    ownership, and role writes; those writers must cooperate for that fence to work.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def lock_server(self, server_id: UUID) -> bool:
+        """Serialize community mutations without acquiring an invitation lock first."""
+        return (
+            await self._session.scalar(
+                select(Server.id).where(Server.id == server_id).with_for_update()
+            )
+            is not None
+        )
+
+    async def find_actor(self, server_id: UUID, user_id: UUID) -> InvitationActor | None:
+        """Read current membership and role facts in one server-scoped statement.
+
+        Ownership uses the current membership ID, not the server's creator. Role
+        grants must be assigned to that same membership and server. No membership
+        means no authority, even when the caller originally created an invitation.
+        """
+        result = await self._session.execute(
+            select(
+                (Membership.id == Server.owner_membership_id).label("is_owner"),
+                _permission_grant_exists(Membership.id, Server.id, "administrator").label(
+                    "is_administrator"
+                ),
+                _permission_grant_exists(Membership.id, Server.id, "create_invites").label(
+                    "can_create_invites"
+                ),
+            )
+            .select_from(Server)
+            .join(Membership, Membership.server_id == Server.id)
+            .where(Server.id == server_id, Membership.user_id == user_id)
+        )
+        row = result.one_or_none()
+        return InvitationActor(*row) if row is not None else None
+
+    async def find_invitation(
+        self,
+        server_id: UUID,
+        invitation_id: UUID,
+        *,
+        lock: bool = False,
+    ) -> InvitationDetails | None:
+        """Resolve only server-scoped metadata, including inactive cursor anchors.
+
+        Mutation callers already hold the server lock before requesting the row
+        lock. Reads retain inactive rows as stable page positions; inactivity does
+        not grant permission, which the application independently checks.
+        """
+        statement = select(Invitation).where(
+            Invitation.server_id == server_id,
+            Invitation.id == invitation_id,
+        )
+        if lock:
+            statement = statement.with_for_update()
+        row = await self._session.scalar(statement)
+        return _invitation_details(row) if row is not None else None
+
+    async def insert(
+        self,
+        *,
+        server_id: UUID,
+        user_id: UUID,
+        token_hash: bytes,
+        created_at: datetime,
+        expires_at: datetime | None,
+        max_uses: int | None,
+    ) -> InvitationDetails:
+        """Stage a hash-only invitation; flush populates defaults but does not commit.
+
+        The unique hash constraint is the final uniqueness fence. An insertion or
+        commit failure returns no usable link and request cleanup rolls back.
+        """
+        invitation = Invitation(
+            server_id=server_id,
+            created_by_user_id=user_id,
+            token_hash=token_hash,
+            created_at=created_at,
+            expires_at=expires_at,
+            max_uses=max_uses,
+        )
+        self._session.add(invitation)
+        await self._session.flush()
+        return _invitation_details(invitation)
+
+    async def list_active(
+        self,
+        *,
+        server_id: UUID,
+        creator_id: UUID | None,
+        at: datetime,
+        limit: int,
+        after: InvitationDetails | None,
+    ) -> list[InvitationDetails]:
+        """Filter before limiting so inactive or other creators' rows cannot fill a page.
+
+        This predicate implements InvitationDetails.is_active in SQL. The existing
+        server/created_at/id index supports stable keyset traversal; authorization
+        supplies the optional creator filter. Rows are bounded to one page plus a
+        look-ahead item, and neither raw tokens nor hashes leave the adapter.
+        """
+        statement = select(Invitation).where(
+            Invitation.server_id == server_id,
+            Invitation.revoked_at.is_(None),
+            or_(Invitation.expires_at.is_(None), Invitation.expires_at > at),
+            or_(Invitation.max_uses.is_(None), Invitation.use_count < Invitation.max_uses),
+        )
+        if creator_id is not None:
+            statement = statement.where(Invitation.created_by_user_id == creator_id)
+        if after is not None:
+            statement = statement.where(
+                tuple_(Invitation.created_at, Invitation.id) > (after.created_at, after.id)
+            )
+        rows = await self._session.scalars(
+            statement.order_by(Invitation.created_at, Invitation.id).limit(limit)
+        )
+        return [_invitation_details(row) for row in rows]
+
+    async def revoke(self, invitation_id: UUID, revoked_at: datetime) -> None:
+        """Set the first revocation timestamp while the caller holds both row locks."""
+        await self._session.execute(
+            update(Invitation)
+            .where(Invitation.id == invitation_id, Invitation.revoked_at.is_(None))
+            .values(revoked_at=revoked_at)
+        )
+
+    async def commit(self) -> None:
+        """Finish the operation and release locks before its response becomes observable."""
+        await self._session.commit()
+
+
+def _invitation_details(invitation: Invitation) -> InvitationDetails:
+    """Detach safe metadata and deliberately omit even the non-bearer lookup hash."""
+    return InvitationDetails(
+        id=invitation.id,
+        server_id=invitation.server_id,
+        created_by_user_id=invitation.created_by_user_id,
+        created_at=invitation.created_at,
+        expires_at=invitation.expires_at,
+        max_uses=invitation.max_uses,
+        use_count=invitation.use_count,
+        revoked_at=invitation.revoked_at,
+    )

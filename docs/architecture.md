@@ -37,6 +37,35 @@ decisions for every requested resource.
 Direct service calls are limited to health, OpenAPI, isolated tests, and trusted
 local diagnostics. They are not an alternative client integration path.
 
+`GET /api/v1/servers` reads current membership rows to return bounded navigation
+summaries. It uses the existing `(user_id, joined_at, id)` index for keyset pages;
+the cursor is a position, not permission. Each page rechecks membership, so a
+removed member cannot keep discovering a server from an earlier list response.
+
+
+## Internal channel-access provider
+
+`POST /internal/v1/channel-access-decisions` is mounted separately from the
+public `/servers` router and is read-only. Communications uses the single-
+channel form for message and realtime admission; Notifications uses the
+visibility-page form for text-channel read scopes. Both callers authenticate
+with the configured `INTERNAL_SERVICE_AUTH_HEADER` and the runtime-only
+`INTERNAL_SERVICE_CREDENTIAL`.
+
+Single-channel requests may omit `server_id`—as Communications does for
+subscriptions and history—and Servers derives the server through `channel_id`;
+a supplied server remains an enforced constraint. Visibility-page requests
+must include `server_id`.
+
+The provider returns the current membership ID and positive `access_version`
+with each successful decision. It returns the same `404 {"allowed": false}`
+body for missing, cross-server, inaccessible, or permission-denied resources,
+so this service boundary cannot become a resource-discovery API. The page
+form uses an opaque `(created_at, id)` keyset cursor and rechecks authorization
+on every request; it returns text channels only and is backed by the partial
+`ix_channels_server_text_created_at_id` keyset index. No channel overrides,
+role management, caching, events, or mutations belong to this boundary.
+
 ## Persistence and lifecycle
 
 Servers owns the `discordia_servers` PostgreSQL database. API operations use the
@@ -47,3 +76,17 @@ startup must not call `create_all()` or apply migrations.
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
 with a bounded timeout.
+
+## Invitation management
+
+`POST` and `GET /api/v1/servers/{server_id}/invitations` create links and list active
+manageable metadata. `DELETE /api/v1/servers/{server_id}/invitations/{invitation_id}`
+revokes an existing link. Current inviters manage their own links; current owners and
+administrators manage all. `community/invitations.py` keeps that policy independent of
+HTTP and SQLAlchemy, using the concrete adapter in `community/repository.py`.
+
+Only a token hash is stored. Mutations lock the server before the invitation and
+commit before success; later redemption must use the same order. These operations
+need no broker, schema migration, or new dependency. See the [invitation decision
+record and walkthrough](adr/0001-server-invitations.md) for the API, alternatives,
+configuration behavior, concurrency contract, and client integration limits.

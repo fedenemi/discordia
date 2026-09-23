@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from app.modules.community.service import get_server_navigation
+from app.modules.community.service import get_server_navigation, list_member_servers
 
 
 class TestGetServerNavigation:
@@ -60,3 +60,42 @@ class TestGetServerNavigation:
         assert error.value.detail == "Server not found"
         mock_find_server.assert_awaited_once()
         mock_find_channels.assert_not_awaited()
+
+
+class TestListMemberServers:
+    """A list page is derived from current memberships, not client-held IDs."""
+
+    @patch("app.modules.community.repository.list_servers_for_member")
+    async def test_returns_only_the_bounded_page_and_next_position(
+        self, mock_list: AsyncMock
+    ) -> None:
+        session = AsyncMock()
+        user_id = uuid4()
+        rows = [
+            (
+                SimpleNamespace(id=uuid4(), name=f"Server {index}", icon_url=None),
+                SimpleNamespace(id=uuid4()),
+            )
+            for index in range(3)
+        ]
+        mock_list.return_value = rows
+
+        result = await list_member_servers(session, user_id, 2, None)
+
+        assert [server.id for server in result.servers] == [rows[0][0].id, rows[1][0].id]
+        assert result.next_cursor == rows[1][1].id
+        mock_list.assert_awaited_once_with(session, user_id, 2, None)
+
+    @patch("app.modules.community.repository.list_servers_for_member")
+    @patch("app.modules.community.repository.find_list_cursor", return_value=None)
+    async def test_rejects_a_foreign_or_removed_cursor(
+        self, mock_find: AsyncMock, mock_list: AsyncMock
+    ) -> None:
+        user_id, cursor = uuid4(), uuid4()
+
+        with pytest.raises(HTTPException) as error:
+            await list_member_servers(AsyncMock(), user_id, 2, cursor)
+
+        assert error.value.status_code == 422
+        mock_find.assert_awaited_once()
+        mock_list.assert_not_awaited()

@@ -1,8 +1,21 @@
 """Community module dependencies for FastAPI injection."""
 
+import hmac
+from collections.abc import AsyncIterator
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.session import get_session
+from app.modules.community.invitations import (
+    InvalidInvitationExpiryError,
+    InvitationLinksDisabledError,
+    InvitationService,
+    InvitationUnavailableError,
+)
+from app.modules.community.repository import SqlAlchemyInvitationRepository
 
 
 async def get_current_user_id(
@@ -25,3 +38,77 @@ async def get_current_user_id(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid user identity",
         ) from None
+
+
+def require_internal_service_credential(request: Request) -> None:
+    """Reject internal calls unless exactly one configured secret matches.
+
+    This check stays at the Servers transport boundary because the caller is a
+    service, not an end-user session. Reading all raw header values prevents a
+    proxy or framework from turning duplicate credentials into an ambiguous
+    authorization decision. Constant-time comparison limits the useful timing
+    signal when an approved service presents a wrong credential, and the
+    credential is never included in an exception or log message.
+    """
+
+    application_settings = getattr(request.app.state, "settings", None)
+    internal_settings = getattr(application_settings, "internal", None)
+    if internal_settings is None:
+        raise _unauthorized_internal_request()
+
+    values = request.headers.getlist(internal_settings.service_auth_header)
+    if len(values) != 1:
+        raise _unauthorized_internal_request()
+
+    supplied_credential = values[0].encode("utf-8")
+    configured_credential = internal_settings.service_credential.get_secret_value().encode("utf-8")
+    if not hmac.compare_digest(supplied_credential, configured_credential):
+        raise _unauthorized_internal_request()
+
+
+def _unauthorized_internal_request() -> HTTPException:
+    """Return the stable response used for every internal-authentication failure."""
+
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Unauthorized",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def get_invitation_service(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AsyncIterator[InvitationService]:
+    """Compose invitation policy and translate only its expected failures to HTTP.
+
+    The existing request dependency owns session cleanup and rollback. Keeping
+    this translation at the transport boundary lets policy remain independent of
+    FastAPI, while all invitation routes share non-discoverable, non-cacheable
+    failures. Unexpected database errors are not disguised as permission denials.
+    """
+    landing_url = request.app.state.settings.invitations.landing_url
+    service = InvitationService(
+        SqlAlchemyInvitationRepository(session),
+        str(landing_url) if landing_url else None,
+    )
+    try:
+        yield service
+    except InvitationUnavailableError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="Invitation unavailable",
+            headers={"Cache-Control": "no-store"},
+        ) from exc
+    except InvalidInvitationExpiryError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Invitation expiry must be in the future",
+            headers={"Cache-Control": "no-store"},
+        ) from exc
+    except InvitationLinksDisabledError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Invitation link creation is unavailable",
+            headers={"Cache-Control": "no-store"},
+        ) from exc

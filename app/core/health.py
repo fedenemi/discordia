@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0001_community_schema"
+EXPECTED_DATABASE_REVISION = "0002_visibility_channel_index"
 
 SCHEMA_READINESS_QUERY = """
     SELECT
@@ -27,7 +27,13 @@ SCHEMA_READINESS_QUERY = """
         AND to_regclass('public.server_bans') IS NOT NULL
         AND to_regclass('public.ownership_transfers') IS NOT NULL
         AND to_regclass('public.channel_deletions') IS NOT NULL
-        AND to_regclass('public.community_outbox') IS NOT NULL AS schema_ready
+        AND to_regclass('public.community_outbox') IS NOT NULL AS schema_ready,
+        EXISTS (
+            SELECT 1
+            FROM pg_class
+            WHERE oid = to_regclass('public.ix_channels_server_text_created_at_id')
+              AND relkind = 'i'
+        ) AS visibility_index_ready
     """
 
 
@@ -65,8 +71,8 @@ async def _database_is_ready(request: Request) -> bool:
 
     if result is None:
         return False
-    revision_ready, schema_ready = result
-    return bool(revision_ready and schema_ready)
+    revision_ready, schema_ready, visibility_index_ready = result
+    return bool(revision_ready and schema_ready and visibility_index_ready)
 
 
 @router.get("/livez")

@@ -25,6 +25,21 @@ The application and readiness probe use the runtime identity configured through
 database port published by `discordia-infra`; Compose injects its internal address.
 `HEALTH_READINESS_TIMEOUT_SECONDS` only controls the dependency probe deadline.
 
+The internal channel-access provider uses `INTERNAL_SERVICE_AUTH_HEADER` for the
+HTTP header name and the required, single-line `INTERNAL_SERVICE_CREDENTIAL`
+for service authentication. The credential is shared only by approved runtime
+services through `discordia-infra`; replace the example placeholder and never
+commit the real value.
+
+`POST /internal/v1/channel-access-decisions` is a separately mounted,
+read-only endpoint for Communications and Notifications. It accepts either a
+single-channel request (`user_id`, `channel_id`, optional `server_id`, and
+optional `permission`) or a visibility page (`user_id`, required `server_id`,
+`limit`, optional `cursor`). Communications subscription and history requests
+omit `server_id`; Servers derives it from the channel and, when supplied,
+enforces that it matches. Servers evaluates current membership, ownership,
+role grants, and channel scope for every request.
+
 ## Migrations
 
 Apply migrations before starting the service:
@@ -57,6 +72,13 @@ The Docker environment is managed by the `discordia-infra` repository.
 Clients use the protected public base path
 `http://127.0.0.1:18006/api/v1/servers` through the Gateway. They must not call
 the direct Servers port or provide trusted identity headers themselves.
+`GET /api/v1/servers` returns only the authenticated user's current servers,
+newest membership first, in pages of up to 100. Pass the returned `next_cursor`
+as `cursor` for the next page; a missing or foreign cursor is rejected. No
+server names or membership lists are cached in the client as authority.
+Render production also requires the runtime-only `GATEWAY_SERVICE_CREDENTIAL`;
+direct public API requests without Kong's matching header are rejected while
+health probes stay public.
 
 ## Tests
 
@@ -72,3 +94,22 @@ Run the PostgreSQL integration test after starting the test environment from
 ```bash
 RUN_POSTGRES_INTEGRATION_TESTS=1 uv run pytest tests/integration
 ```
+
+## Invitation links
+
+Set `INVITATIONS_LANDING_URL=https://discordia-app.onrender.com/invite` in the Servers
+runtime environment. It is a non-secret client URL, including the landing route;
+local web development may use `http://localhost:5173/invite`. Existing query strings,
+fragments, credentials, and non-loopback HTTP are invalid. The setting is read at
+startup, so restart the service after changing it.
+
+Omitting the variable keeps existing deployments compatible: invitation creation
+returns 503, while listing/revocation and other APIs remain available. The example
+file does not automatically configure Render or Compose; set this variable in the
+actual Servers runtime environment before enabling creation there. Rolling back or
+removing configuration does not delete or revoke previously issued links.
+
+The API returns a link only once, with its secret in the URL fragment. The `/invite`
+client screen and redemption API are separate work; configuring an address does not
+implement either. Read the [invitation flow and decisions](docs/adr/0001-server-invitations.md)
+for the exact routes, permissions, limits, retry behavior, and shared locking contract.

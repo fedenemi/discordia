@@ -1,5 +1,6 @@
 """PostgreSQL coverage for member-scoped server navigation reads."""
 
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -7,18 +8,24 @@ from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.modules.community.models import Channel, Membership, Role, Server
-from app.modules.community.repository import find_server_for_member
+from app.modules.community.repository import (
+    find_list_cursor,
+    find_server_for_member,
+    list_servers_for_member,
+)
 
 
 async def _seed_server_with_member(
     connection: AsyncConnection,
+    member_user_id: UUID | None = None,
+    member_joined_at: datetime | None = None,
 ) -> tuple[UUID, UUID, UUID, UUID]:
     """Create one server with an owner, a member, and a navigation channel."""
     server_id = uuid4()
     owner_user_id = uuid4()
     owner_membership_id = uuid4()
     default_role_id = uuid4()
-    member_user_id = uuid4()
+    member_user_id = member_user_id or uuid4()
     outsider_user_id = uuid4()
 
     await connection.execute(
@@ -51,6 +58,7 @@ async def _seed_server_with_member(
             id=uuid4(),
             server_id=server_id,
             user_id=member_user_id,
+            **({"joined_at": member_joined_at} if member_joined_at else {}),
         )
     )
     await connection.execute(
@@ -84,3 +92,32 @@ async def test_member_scoped_server_lookup_allows_members_and_hides_outsiders(
     assert member_server is not None
     assert member_server.id == server_id
     assert outsider_server is None
+
+
+@pytest.mark.integration
+async def test_member_list_uses_bounded_pages_and_never_includes_other_users_servers(
+    database_connection: AsyncConnection,
+) -> None:
+    user_id = uuid4()
+    joined = datetime(2026, 9, 1, tzinfo=UTC)
+    server_ids = []
+    for day in range(3):
+        server_id, _, _, _ = await _seed_server_with_member(
+            database_connection,
+            member_user_id=user_id,
+            member_joined_at=joined + timedelta(days=day),
+        )
+        server_ids.append(server_id)
+    outsider_server, _, outsider_user, _ = await _seed_server_with_member(database_connection)
+
+    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        first = await list_servers_for_member(session, user_id, 2, None)
+        position = await find_list_cursor(session, user_id, first[1][1].id)
+        second = await list_servers_for_member(session, user_id, 2, position)
+        outsider_page = await list_servers_for_member(session, outsider_user, 2, None)
+        foreign_cursor = await find_list_cursor(session, user_id, outsider_page[0][1].id)
+
+    assert [server.id for server, _ in first] == server_ids[::-1]
+    assert [server.id for server, _ in second] == [server_ids[0]]
+    assert [server.id for server, _ in outsider_page] == [outsider_server]
+    assert foreign_cursor is None

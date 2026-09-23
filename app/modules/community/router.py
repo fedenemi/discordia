@@ -3,19 +3,26 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_session
-from app.modules.community.deps import get_current_user_id
+from app.modules.community.deps import get_current_user_id, get_invitation_service
+from app.modules.community.invitations import InvitationService
 from app.modules.community.schemas import (
     ChannelDeletionResponse,
     ChannelDetailResponse,
     CreateChannelRequest,
+    CreatedInvitationResponse,
+    CreateInvitationRequest,
     CreateServerRequest,
     CreateServerResponse,
     DeleteChannelRequest,
+    InvitationPageRequest,
+    InvitationPageResponse,
+    ServerListQuery,
+    ServerListResponse,
     ServerNavigationResponse,
 )
 from app.modules.community.service import (
@@ -23,6 +30,7 @@ from app.modules.community.service import (
     create_server,
     delete_channel,
     get_server_navigation,
+    list_member_servers,
 )
 
 router = APIRouter()
@@ -57,6 +65,24 @@ async def create_server_endpoint(
         )
 
     return response
+
+
+@router.get(
+    "",
+    response_model=ServerListResponse,
+    summary="List the authenticated user's servers",
+    description="Return one bounded page of servers with current membership.",
+)
+async def list_servers_endpoint(
+    query: Annotated[ServerListQuery, Query()],
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> ServerListResponse:
+    """Keep private navigation data out of shared HTTP caches."""
+    result = await list_member_servers(session, user_id, query.limit, query.cursor)
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @router.get(
@@ -127,3 +153,67 @@ async def delete_channel_endpoint(
 ) -> ChannelDeletionResponse:
     """Delete a channel after authorization and explicit confirmation."""
     return await delete_channel(session, user_id, server_id, channel_id, body)
+Invitations = Annotated[InvitationService, Depends(get_invitation_service)]
+
+
+@router.post(
+    "/{server_id}/invitations",
+    response_model=CreatedInvitationResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create an invitation and reveal its link once",
+)
+async def create_invitation_endpoint(
+    server_id: UUID,
+    body: CreateInvitationRequest,
+    user_id: CurrentUserId,
+    invitations: Invitations,
+    response: Response,
+) -> CreatedInvitationResponse:
+    """Return the committed link without caching or deriving its origin from this request."""
+    result = await invitations.create(
+        server_id,
+        user_id,
+        expires_at=body.expires_at,
+        max_uses=body.max_uses,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return CreatedInvitationResponse.model_validate(result)
+
+
+@router.get(
+    "/{server_id}/invitations",
+    response_model=InvitationPageResponse,
+    summary="List active invitations the caller may revoke",
+)
+async def list_invitations_endpoint(
+    server_id: UUID,
+    query: Annotated[InvitationPageRequest, Query()],
+    user_id: CurrentUserId,
+    invitations: Invitations,
+    response: Response,
+) -> InvitationPageResponse:
+    """Expose a bounded metadata page, never a recoverable bearer or token hash."""
+    result = await invitations.list_active(
+        server_id,
+        user_id,
+        limit=query.limit,
+        cursor=query.cursor,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return InvitationPageResponse.model_validate(result)
+
+
+@router.delete(
+    "/{server_id}/invitations/{invitation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Revoke an invitation without removing existing members",
+)
+async def revoke_invitation_endpoint(
+    server_id: UUID,
+    invitation_id: UUID,
+    user_id: CurrentUserId,
+    invitations: Invitations,
+) -> Response:
+    """Acknowledge only a committed revocation, including authorized repeated calls."""
+    await invitations.revoke(server_id, user_id, invitation_id)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})

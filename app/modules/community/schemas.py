@@ -1,9 +1,160 @@
-"""Request and response schemas for server creation and related operations."""
+"""Request and response schemas for server creation and access decisions."""
 
+import base64
+import binascii
+import json
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
+
+AccessPermission = Literal["view_channels", "send_messages"]
+
+_CURSOR_PREFIX = "v1."
+_MAX_CURSOR_LENGTH = 512
+
+
+@dataclass(frozen=True, slots=True)
+class VisibilityCursor:
+    """Decoded position for the text-channel visibility keyset."""
+
+    created_at: datetime
+    channel_id: UUID
+
+
+def encode_visibility_cursor(created_at: datetime, channel_id: UUID) -> str:
+    """Encode only the ordered page position into a URL-safe opaque value.
+
+    The cursor is a position, not an authorization capability. Every request
+    still rechecks the current membership, roles, server, and channel scope;
+    therefore a caller who moves the position cannot bypass access control.
+    """
+
+    payload = json.dumps(
+        {"created_at": created_at.isoformat(), "id": str(channel_id)},
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    token = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+    return f"{_CURSOR_PREFIX}{token}"
+
+
+def decode_visibility_cursor(value: str) -> VisibilityCursor:
+    """Validate and decode an opaque text-channel visibility cursor."""
+
+    if len(value) > _MAX_CURSOR_LENGTH or not value.startswith(_CURSOR_PREFIX):
+        raise ValueError("Invalid visibility cursor")
+
+    encoded = value[len(_CURSOR_PREFIX) :]
+    allowed_characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    if not encoded or any(character not in allowed_characters for character in encoded):
+        raise ValueError("Invalid visibility cursor")
+
+    try:
+        padding = "=" * (-len(encoded) % 4)
+        payload = base64.b64decode(
+            encoded.encode("ascii") + padding.encode("ascii"),
+            altchars=b"-_",
+            validate=True,
+        )
+        decoded = json.loads(payload.decode("utf-8"))
+        if not isinstance(decoded, dict) or set(decoded) != {"created_at", "id"}:
+            raise ValueError
+        created_at = datetime.fromisoformat(decoded["created_at"])
+        if created_at.tzinfo is None or created_at.utcoffset() is None:
+            raise ValueError
+        channel_id = UUID(decoded["id"])
+    except (binascii.Error, KeyError, TypeError, UnicodeDecodeError, ValueError):
+        raise ValueError("Invalid visibility cursor") from None
+
+    return VisibilityCursor(created_at=created_at, channel_id=channel_id)
+
+
+class ChannelAccessDecisionRequest(BaseModel):
+    """Strict single-channel or visibility-page request for internal callers.
+
+    The endpoint deliberately uses one body type with an explicit shape check:
+    a page cannot accidentally be interpreted as a channel decision, and extra
+    fields cannot become an unreviewed future authorization input.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: UUID
+    server_id: UUID | None = None
+    channel_id: UUID | None = None
+    permission: AccessPermission = "view_channels"
+    limit: StrictInt | None = Field(default=None, ge=1, le=100)
+    cursor: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def require_one_request_shape(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+
+        keys = set(value)
+        single_fields = {"user_id", "server_id", "channel_id", "permission"}
+        page_fields = {"user_id", "server_id", "limit", "cursor"}
+        if "channel_id" in keys:
+            if not keys <= single_fields:
+                raise ValueError("Single-channel and page fields cannot be mixed")
+        elif "limit" in keys:
+            if not keys <= page_fields:
+                raise ValueError("Single-channel and page fields cannot be mixed")
+        else:
+            raise ValueError("Request must specify channel_id or limit")
+        return value
+
+    @field_validator("cursor")
+    @classmethod
+    def cursor_must_be_valid(cls, value: str | None) -> str | None:
+        if value is not None:
+            decode_visibility_cursor(value)
+        return value
+
+    @model_validator(mode="after")
+    def require_non_null_shape_marker(self) -> "ChannelAccessDecisionRequest":
+        if self.channel_id is None and self.limit is None:
+            raise ValueError("Request must specify a non-null channel_id or limit")
+        if self.limit is not None and self.server_id is None:
+            raise ValueError("Visibility request requires server_id")
+        return self
+
+
+class ChannelAccessDecisionResponse(BaseModel):
+    """Successful single-channel authorization decision."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    allowed: Literal[True] = True
+    server_id: UUID
+    membership_id: UUID
+    access_version: int = Field(gt=0)
+    text_channel: bool
+
+
+class ChannelVisibilityResponse(BaseModel):
+    """Successful page of text channels visible to one current member."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    allowed: Literal[True] = True
+    server_id: UUID
+    membership_id: UUID
+    access_version: int = Field(gt=0)
+    text_channel_ids: list[UUID]
+    next_cursor: str | None
 
 
 class CreateServerRequest(BaseModel):
@@ -101,6 +252,22 @@ class ServerNavigationResponse(BaseModel):
     channels: list[NavigationChannelResponse]
 
 
+class ServerListQuery(BaseModel):
+    """Bound each member's navigation list to one database-backed page."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=100)
+    cursor: UUID | None = None
+
+
+class ServerListResponse(BaseModel):
+    """Return only member-visible server summaries and an optional next position."""
+
+    servers: list[NavigationServerResponse]
+    next_cursor: UUID | None
+
+
 class CreateChannelRequest(BaseModel):
     """Client payload for creating a text or voice channel in a server."""
 
@@ -174,3 +341,49 @@ class ChannelDeletionResponse(BaseModel):
     channel_id: UUID
     server_id: UUID
     requested_at: datetime
+class CreateInvitationRequest(BaseModel):
+    """Bound use counts to PostgreSQL integers and require an explicit timezone.
+
+    Null/omitted options mean unlimited; zero never stands for unlimited. The
+    service checks expiry against its clock after obtaining the mutation lock,
+    since validation before a lock wait could accept an already-expired link.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    expires_at: AwareDatetime | None = None
+    max_uses: StrictInt | None = Field(default=None, ge=1, le=2_147_483_647)
+
+
+class InvitationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    server_id: UUID
+    created_by_user_id: UUID
+    created_at: datetime
+    expires_at: datetime | None
+    max_uses: int | None
+    use_count: int
+    revoked_at: datetime | None
+
+
+class CreatedInvitationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    invitation: InvitationResponse
+    invite_url: str = Field(repr=False)
+
+
+class InvitationPageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=100)
+    cursor: UUID | None = None
+
+
+class InvitationPageResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    invitations: list[InvitationResponse]
+    next_cursor: UUID | None

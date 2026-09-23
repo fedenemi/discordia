@@ -1,4 +1,4 @@
-"""Business logic for server creation and lifecycle operations."""
+"""Business logic for server creation and channel-access decisions."""
 
 from uuid import UUID
 
@@ -9,16 +9,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.community import repository
 from app.modules.community.schemas import (
     ChannelDeletionResponse,
+    ChannelAccessDecisionRequest,
+    ChannelAccessDecisionResponse,
     ChannelDetailResponse,
     ChannelResponse,
+    ChannelVisibilityResponse,
     CreateChannelRequest,
     CreateServerRequest,
     CreateServerResponse,
     DeleteChannelRequest,
     NavigationChannelResponse,
     NavigationServerResponse,
+    ServerListResponse,
     ServerNavigationResponse,
     ServerResponse,
+    decode_visibility_cursor,
+    encode_visibility_cursor,
 )
 
 
@@ -93,6 +99,35 @@ async def get_server_navigation(
     )
 
 
+async def list_member_servers(
+    session: AsyncSession,
+    user_id: UUID,
+    limit: int,
+    cursor: UUID | None,
+) -> ServerListResponse:
+    """List only current memberships, one bounded page at a time.
+
+    The cursor names a membership position, not authority. It must still belong
+    to the authenticated user; a stale or foreign position is invalid rather than
+    a way to discover another community. No application-side list is cached.
+    """
+    position = None
+    if cursor is not None:
+        position = await repository.find_list_cursor(session, user_id, cursor)
+        if position is None:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT)
+
+    rows = await repository.list_servers_for_member(session, user_id, limit, position)
+    page = rows[:limit]
+    return ServerListResponse(
+        servers=[
+            NavigationServerResponse(id=server.id, name=server.name, icon_url=server.icon_url)
+            for server, _ in page
+        ],
+        next_cursor=page[-1][1].id if len(rows) > limit else None,
+    )
+
+
 async def create_channel(
     session: AsyncSession,
     user_id: UUID,
@@ -155,6 +190,77 @@ async def create_channel(
         topic=channel.topic,
         version=channel.version,
         created_at=channel.created_at,
+    )
+
+
+async def get_channel_access_decision(
+    session: AsyncSession,
+    request: ChannelAccessDecisionRequest,
+) -> ChannelAccessDecisionResponse | None:
+    """Return one current channel decision or no row for a safe denial.
+
+    The repository performs membership, ownership, role, server, and channel
+    checks in one statement. Keeping the denial as ``None`` lets the transport
+    use the same 404 body for missing and unauthorized resources.
+    """
+
+    if request.channel_id is None:
+        raise ValueError("A single-channel request requires channel_id")
+
+    result = await repository.find_internal_channel_access(
+        session,
+        user_id=request.user_id,
+        server_id=request.server_id,
+        channel_id=request.channel_id,
+        permission=request.permission,
+    )
+    if result is None:
+        return None
+
+    return ChannelAccessDecisionResponse(
+        server_id=result.server_id,
+        membership_id=result.membership_id,
+        access_version=result.access_version,
+        text_channel=result.text_channel,
+    )
+
+
+async def get_channel_visibility(
+    session: AsyncSession,
+    request: ChannelAccessDecisionRequest,
+) -> ChannelVisibilityResponse | None:
+    """Return a current member's bounded, text-only visibility page.
+
+    The cursor only resumes `(created_at, id)` ordering; the repository
+    rechecks current authorization on every page. A membership deletion or
+    role change therefore affects the next request immediately rather than
+    being hidden by a cached page or a previously accepted cursor.
+    """
+
+    if request.limit is None:
+        raise ValueError("A visibility request requires limit")
+
+    cursor = decode_visibility_cursor(request.cursor) if request.cursor else None
+    result = await repository.find_visible_text_channels(
+        session,
+        user_id=request.user_id,
+        server_id=request.server_id,
+        limit=request.limit,
+        cursor_created_at=cursor.created_at if cursor else None,
+        cursor_channel_id=cursor.channel_id if cursor else None,
+    )
+    if result is None:
+        return None
+
+    page = result.channels[: request.limit]
+    has_more = len(result.channels) > request.limit
+    next_cursor = encode_visibility_cursor(page[-1][1], page[-1][0]) if has_more else None
+    return ChannelVisibilityResponse(
+        server_id=result.server_id,
+        membership_id=result.membership_id,
+        access_version=result.access_version,
+        text_channel_ids=[channel_id for channel_id, _ in page],
+        next_cursor=next_cursor,
     )
 
 
