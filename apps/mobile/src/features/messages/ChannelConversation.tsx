@@ -81,10 +81,42 @@ export function ChannelConversation({
           </View>
         )}
 
+        {conversation.recoveredMessages > 0 && (
+          <Text accessibilityLiveRegion="polite" style={styles.success}>
+            {conversation.recoveredMessages === 1
+              ? 'Recuperamos 1 mensaje enviado mientras estabas desconectado.'
+              : `Recuperamos ${conversation.recoveredMessages} mensajes enviados mientras estabas desconectado.`}
+          </Text>
+        )}
+
+        {Boolean(conversation.historyError) && (
+          <View style={styles.errorBox}>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {conversation.historyError}
+            </Text>
+            <ServerButton title="Reintentar historial" onPress={conversation.retry} />
+          </View>
+        )}
+
         <View
           accessibilityLabel={`Mensajes de ${channelName}`}
           style={styles.messageList}>
-          {conversation.messages.length === 0 ? (
+          {conversation.hasPrevious && (
+            <ServerButton
+              title={
+                conversation.loadingHistory
+                  ? 'Cargando mensajes anteriores…'
+                  : 'Cargar mensajes anteriores'
+              }
+              disabled={conversation.loadingHistory}
+              onPress={() => void conversation.loadPrevious()}
+            />
+          )}
+          {conversation.loadingHistory && conversation.messages.length === 0 ? (
+            <Text accessibilityLiveRegion="polite" style={styles.messageHistoryStatus}>
+              Cargando historial…
+            </Text>
+          ) : conversation.messages.length === 0 && !conversation.historyError ? (
             <View style={styles.messageEmpty}>
               <Text style={styles.messageEmptyIcon}>#</Text>
               <Text accessibilityRole="header" style={styles.subtitle}>
