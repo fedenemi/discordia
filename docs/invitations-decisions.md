@@ -1,0 +1,272 @@
+# Web invitations: decisions and guided walkthrough
+
+This document explains DIS-125's implementation and the existing authentication it
+uses. The goal is to make the reasons inspectable in current code. Servers remains
+the authority for the [invitation contract and policy](../../discordia-servers/docs/adr/0001-server-invitations.md).
+
+## Start with three different concepts
+
+| Concept                        | Owner               | What it means                                                                                                                            |
+| ------------------------------ | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Login session                  | Users               | A persisted relationship between an authenticated account and a login, with expiry and revocation.                                       |
+| Database session / transaction | A backend operation | A connection/work unit used to read or change data; commit makes its changes durable. It does not authenticate the browser.              |
+| Invitation                     | Servers             | A shareable bearer capability to attempt joining a particular community, subject to current validity and join policy. It is not a login. |
+
+Someone can be logged in without permission to manage this server. Someone can
+possess an invitation without being logged in. Revoking an invitation prevents
+future use; it does not log its creator out or remove existing members.
+
+## Existing authentication decisions this feature preserves
+
+### Access token and refresh credential have different jobs
+
+Users authenticates credentials and returns a short-lived signed access token.
+The default lifetime is 15 minutes. The browser sends it as `Authorization: Bearer`
+on protected Gateway requests. It stays in the shared in-memory session store.
+
+The browser's refresh credential arrives in an HttpOnly, SameSite=Lax cookie,
+scoped to `/api/v1/users/sessions`. JavaScript cannot read that cookie. Refresh and
+logout use `credentials: include`; invitation requests use the access token.
+Cookie mutations also require an allowed, exact browser origin. HTTPS deployments
+require Secure cookies; local HTTP verification is an explicit development exception.
+
+Mobile uses response-body refresh delivery and native secure storage instead. Sharing
+TypeScript source does not synchronize different devices' login sessions.
+
+This separates a frequently transmitted, short-lived credential from the credential
+that can renew it. HttpOnly limits direct script access to the refresh secret; it
+does not make malicious scripts harmless, because scripts can still initiate requests.
+
+Read the rationale and alternatives in Users
+[ADR 0001](../../discordia-users/docs/adr/0001-authentication-and-session-identity.md)
+and [ADR 0002](../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md).
+
+### Signed does not necessarily mean still valid
+
+Gateway checks the JWT signature and immutable claims using a public key. Only Users
+has the private signing key. Gateway then asks Users whether the account and login
+session are currently active, unexpired, unrevoked, and at the expected security version.
+It does this for every protected operation without caching a successful decision.
+
+The benefit is that a request after committed logout cannot continue using an old
+access token. The cost is a synchronous Users dependency for protected requests.
+Gateway returns 401 for invalid sessions and 503 when validation is unavailable.
+It strips client identity headers before forwarding verified identity to Servers.
+Servers checks its trusted ingress and performs its own community authorization.
+
+### Refresh changes credentials, not the identity of the login
+
+Refresh replaces the stored hash of the opaque refresh credential under database
+locks. It keeps the login session ID and its fixed expiry, which defaults to seven
+days from creation. Refresh does not create an indefinitely sliding session.
+Two simultaneous uses of the same refresh credential cannot both win. A lost winning
+refresh response can require login again because the old credential is no longer usable.
+
+Web schedules refresh one minute before access expiry. On reload,
+`restoreSessionUser` requires a successful refresh before trusting the stored email/name
+as presentation data. That browser storage contains no access or refresh tokens.
+Logout waits for remote revocation before clearing the local authenticated state.
+
+The invitation adapter reads the latest token for each operation, but identifies the
+login by **user ID plus session ID**, not by the changing token string. A token refresh
+therefore preserves the panel; logout or a new login discards its state and late results.
+
+## Invitation decisions
+
+### Authorization is a Servers decision
+
+The default member role grants `create_invites`. Such a member may create links and
+list/revoke their own. Current owners and members with `administrator` may manage all
+invitations in the community. Global staff status is not community authority.
+
+The client does not reconstruct these rules from cached roles or guess that only an
+owner may invite. It displays the manageable rows returned by Servers. Missing resources,
+inaccessible servers, and denied permission share a 404, so the message intentionally
+says that invitations are unavailable or the caller lacks permission. It does not
+claim which hidden fact caused the rejection.
+
+### Store a hash, reveal a link once
+
+Servers generates 32 random bytes and stores only their SHA-256 hash. The creation
+response contains the link after commit. Later list responses contain only metadata.
+The client cannot reconstruct a token from its hash, and does not try to recover it
+through browser storage.
+
+The full link stays only in the mounted creation result. Closing the panel, leaving
+the screen, reloading, logging out, or changing login discards it. Successful revocation
+also removes the displayed link. The UI explicitly asks the user to save it immediately.
+Clipboard failures leave a selectable read-only field for manual copy. Copying is an
+explicit action; revocation cannot erase a recipient's copy or the clipboard.
+
+An alternative was persistent client storage of links. That would retain shareable
+secrets beyond the screen and still would not make links recoverable on another device.
+We keep the provider's one-time delivery rule instead.
+
+The backend supplies the entire landing URL. The client validates its shape and copies
+it unchanged, rather than guessing a host from `window.location`. The bearer is in a URL
+fragment, which is not sent with the initial HTTP page request. It is still sensitive.
+Opening that URL, removing the fragment, continuing through login, and redeeming the
+token belong to DIS-128/DIS-127; this implementation makes no successful-join claim.
+
+### Present a duration and send an exact deadline
+
+People choose how long the link lasts: 30 minutes, 1, 6, or 12 hours, 1, 7, or 30
+days, or never. Seven days is selected initially. On each explicit create, Web
+converts the duration to an exact UTC `expires_at`; never maps to `null`. Servers
+therefore keeps one unambiguous comparison instant without exposing a calendar
+picker in the UI.
+
+The use limit remains independent. Blank means unlimited uses; zero is not an
+unlimited-use sentinel. Finite limits must be whole numbers from 1 to 2,147,483,647,
+matching PostgreSQL and DIS-124. Returned deadlines are displayed in the device's
+timezone. Servers checks the deadline again after acquiring its mutation lock, and
+the invitation is expired at the exact deadline.
+
+### Treat uncertain creation differently from revocation
+
+Creation has no idempotency contract. If the server commits but the response is lost,
+retrying can create another invitation whose first link is unrecoverable. There is no
+automatic retry. The UI explains the uncertainty, offers a metadata refresh, and requires
+acknowledgement before another explicit creation attempt. Refreshing the list helps
+the user inspect and revoke unwanted rows; it cannot prove which concurrent request
+created a particular row.
+
+Malformed successful creation responses, network failures, and server-side failures
+are treated conservatively as uncertain. A POST 503 may mean link configuration or
+session validation is unavailable; the client does not assume that every 5xx proves
+no mutation occurred. GET 503 is a retryable availability message, not an instruction
+to discard a valid login.
+
+Revocation is idempotent for an authorized existing invitation. The UI asks for
+confirmation and waits for 204 before removing it. On failure the row remains for
+retry or refresh. Servers commits revocation before returning success. A join that
+committed first remains valid; later redemption must see the revocation under the
+same server-then-invitation lock order.
+
+### Bound remote work and discard stale results
+
+Each HTTP attempt has a 15-second deadline, includes no reserved identity header,
+and requests no browser caching. There is no automatic command replay. Closing the
+screen aborts its requests and prevents late results from updating another screen.
+Aborting a request only stops local waiting; it cannot roll back a committed mutation.
+
+Lists load 20 rows at a time, with an explicit Load more action and the server-provided
+cursor. Refresh replaces the snapshot. Transient failures preserve previously loaded
+metadata. If a cursor becomes unauthorized, Web clears the old rows and fetches the
+first page again: losing access to that cursor does not prove the member lost all
+invite permissions. A denied first page clears the list and hides creation. Refresh
+and later pages can reflect different moments, so the screen labels the list as the
+last queried state rather than claiming continuous validity. No polling, live
+countdown, or background refresh was added.
+
+### Keep the implementation proportional
+
+The existing server detail hosts the feature. A small invitation adapter is separate
+from the server adapter because it owns one-time secret responses, pagination, and
+different mutation-retry semantics. It reuses the existing session store and Gateway
+configuration. No generic transport framework or new state library was introduced.
+
+Types, form validation, request state, and HTTP mapping live in `packages/shared`.
+Web owns layout, the duration selector, clipboard access, and focus. Mobile can consume
+the shared capability in its own issue; this change adds no Mobile invitation screen.
+Confirmation focuses the cancel action, cancellation restores the revoke button, and
+successful removal focuses the list heading so keyboard navigation has a stable target.
+
+## Follow one request through the code
+
+```mermaid
+sequenceDiagram
+    participant UI as Web invitation panel
+    participant Client as Shared invitation adapter
+    participant Gateway
+    participant Users
+    participant Servers
+    UI->>Client: Create with explicit limits
+    Client->>Gateway: POST with current access token
+    Gateway->>Gateway: Verify signature and claims
+    Gateway->>Users: Check current login session
+    Users-->>Gateway: Current identity
+    Gateway->>Servers: Forward trusted identity
+    Servers->>Servers: Lock, authorize, insert hash, commit
+    Servers-->>Client: 201 with metadata and one-time link
+    Client->>Client: Recheck login identity and validate response
+    Client-->>UI: Display link in memory
+```
+
+Use this reading order:
+
+1. [Web composition](../apps/web/src/main.tsx): creates real Gateway adapters from
+   the existing public API base URL and passes them into the app.
+2. [Current session store](../packages/shared/src/auth/activeSession.ts) and
+   [Web lifecycle](../apps/web/src/App.tsx): locate the token, refresh timer, and logout.
+3. [Input and data contract](../packages/shared/src/invitations/invitations.ts):
+   distinguish ordinary metadata from the secret-bearing creation result.
+4. [Gateway adapter](../packages/shared/src/invitations/gatewayInvitationsAdapter.ts):
+   follow `create` through `request`, session checks, and runtime parsing. Notice that
+   TypeScript alone cannot validate JSON received over a network.
+5. [State hooks](../packages/shared/src/invitations/hooks.ts): follow validation,
+   duplicate-submit prevention, uncertainty acknowledgement, and cancellation.
+6. [Web panel](../apps/web/src/features/servers/InvitationsPanel.tsx): follow the
+   session-keyed workspace, one-time copy surface, list, and confirmation.
+7. [Servers policy](../../discordia-servers/app/modules/community/invitations.py):
+   inspect who authorizes, when commit occurs, and why revocation is ordered with joins.
+
+Questions to check your understanding: Why is a signed JWT insufficient after logout?
+Why can refreshing the access token preserve a displayed invitation? Why can retrying
+creation make two links, while retrying revocation is safe? Why can a list show an
+invitation that becomes invalid immediately afterward?
+
+## Verification, deployment, and limitations
+
+Focused tests cover limits, dates, safe HTTP errors, one-time delivery, metadata parsing,
+pagination, uncertain creation, clipboard fallback, duplicate submits, cancellation,
+session replacement, token refresh, and confirmation focus. The complete workspace
+command is `npm run validate`: formatting, lint, types, coverage tests, Web build, and
+Android/iOS bundle exports. Bundle export is not an on-device Mobile acceptance test.
+
+Local browser evidence uses real Users, Kong, Servers, and disposable PostgreSQL
+databases. It covers login, server creation, finite/unlimited invitations, copy,
+cookie-backed reload with metadata-only listing, revocation, and logout. Responsive
+checks cover 320px and 1440px. No production data or deployment configuration is used.
+
+Deployment requires the DIS-124 Servers code and its existing
+`INVITATIONS_LANDING_URL` configuration. Omission disables new link creation; listing
+and revocation remain available. No client environment variable, dependency, schema,
+or migration was added. Reverting this client feature does not remove stored invitations;
+they retain their normal backend validity and can be managed by a compatible client.
+
+Existing auth limitations remain explicit: Web clears its local session on any refresh
+failure, including a temporary outage; restoring presentation identity also requires
+the tab's existing session-storage record. Server listing still contains only servers
+created in the current application session, though a known server URL can be opened.
+These are not changed by the invitation feature. Joining, bans at redemption, and
+post-join navigation still require DIS-127/DIS-128.
+
+### Local verification record — 2026-09-22
+
+- `npm run test --workspace=@discordia/shared -- src/invitations` — exit 0,
+  50 focused tests passed.
+- `npm run test --workspace=discordia-web -- src/features/servers/InvitationsPanel.test.tsx`
+  — exit 0, 11 focused tests passed, including the final confirmation/focus behavior.
+- `npm run validate` — exit 0 on the final source: 146 shared, 42 Web, and 13 Mobile
+  tests passed (201 total), with required coverage, formatting, lint, types, Web build,
+  and Android/iOS exports. An earlier Expo export emitted a NO_COLOR/FORCE_COLOR
+  environment warning; the final run completed without that warning.
+- `python3 /tmp/dis125-runtime-checks.py` — exit 0 against the disposable real stack:
+  finite/unlimited creation, 422 validation, 20-row pagination continuing from a revoked
+  cursor, secret-free lists, repeated authorized 204 revocation, outsider 404 responses
+  despite forged identity headers, and 401 after logout. The task-specific harness is
+  temporary verification evidence, not a new project dependency or service.
+- In-app browser: real login, server creation, copy, reload with cookie refresh and
+  metadata-only recovery, finite expiry/use limits with the earlier date form,
+  keyboard cancel/confirm/focus,
+  refreshed success feedback, and logout passed. Screenshots were inspected at 320px
+  and 1440px; settled DOM measurements showed no horizontal overflow. Those browser
+  checks preceded the duration selector change. Web tests cover the selector; displayed
+  stored deadlines use an explicit 24-hour clock.
+- `git diff --check`, relative documentation links, and the new invitation files'
+  1,000-line/50-line function limits passed. Temporary containers, databases, network,
+  credentials, browser tab, and development server were cleaned up.
+
+These checks establish management behavior locally. They do not establish invitation
+redemption, production deployment, or an on-device Mobile invitation interface.
