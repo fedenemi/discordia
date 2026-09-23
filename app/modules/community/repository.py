@@ -129,6 +129,45 @@ async def find_server_for_member(
     return result.scalar_one_or_none()
 
 
+async def find_list_cursor(
+    session: AsyncSession,
+    user_id: UUID,
+    cursor: UUID,
+) -> Membership | None:
+    """Resolve a page position only when it still belongs to the requesting member."""
+    result = await session.execute(
+        select(Membership).where(Membership.id == cursor, Membership.user_id == user_id)
+    )
+    return result.scalar_one_or_none()
+
+
+async def list_servers_for_member(
+    session: AsyncSession,
+    user_id: UUID,
+    limit: int,
+    cursor: Membership | None,
+) -> list[tuple[Server, Membership]]:
+    """Read one stable keyset page through current membership, never all servers.
+
+    The existing ``(user_id, joined_at, id)`` index supports reverse traversal.
+    A removed membership disappears on the next request; each page rechecks the
+    caller's current rows rather than trusting a client-held server ID.
+    """
+    statement = (
+        select(Server, Membership)
+        .join(Membership, Membership.server_id == Server.id)
+        .where(Membership.user_id == user_id)
+        .order_by(Membership.joined_at.desc(), Membership.id.desc())
+        .limit(limit + 1)
+    )
+    if cursor is not None:
+        statement = statement.where(
+            tuple_(Membership.joined_at, Membership.id) < tuple_(cursor.joined_at, cursor.id)
+        )
+    result = await session.execute(statement)
+    return list(result.tuples().all())
+
+
 async def find_category_by_id(
     session: AsyncSession,
     server_id: UUID,
