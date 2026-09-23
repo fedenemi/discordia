@@ -4,6 +4,7 @@ import {
   type CreateChannelInput,
   type ServerChannel,
   type ServerDetail,
+  type ServerPage,
   type ServersAdapter,
 } from './servers';
 
@@ -122,6 +123,36 @@ function parseDetail(value: unknown): ServerDetail {
   };
 }
 
+function parseServerPage(value: unknown): ServerPage {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.servers) ||
+    (value.next_cursor !== null && typeof value.next_cursor !== 'string')
+  ) {
+    throw unexpectedResponse();
+  }
+  return {
+    servers: value.servers.map((entry: unknown) => {
+      if (
+        !isRecord(entry) ||
+        typeof entry.id !== 'string' ||
+        typeof entry.name !== 'string' ||
+        (entry.icon_url !== null && typeof entry.icon_url !== 'string')
+      ) {
+        throw unexpectedResponse();
+      }
+      return {
+        id: entry.id,
+        name: entry.name,
+        ...(typeof entry.icon_url === 'string'
+          ? { iconUrl: entry.icon_url }
+          : {}),
+      };
+    }),
+    nextCursor: value.next_cursor,
+  };
+}
+
 function parseCreatedChannel(value: unknown): ServerChannel {
   if (
     !isRecord(value) ||
@@ -180,19 +211,11 @@ export function createGatewayServersAdapter({
   getAuthorization,
 }: GatewayServersAdapterOptions): ServersAdapter {
   const serversUrl = `${apiBaseUrl.replace(/\/$/, '')}${SERVERS_PATH}`;
-  let sessionUserId: string | undefined;
-  let createdServers: readonly ServerDetail[] = [];
 
   function authorization(): GatewayAuthorization {
     const current = getAuthorization();
     if (!current) {
-      sessionUserId = undefined;
-      createdServers = [];
       throw new ServerError('La sesión terminó. Volvé a iniciar sesión.');
-    }
-    if (current.userId !== sessionUserId) {
-      sessionUserId = current.userId;
-      createdServers = [];
     }
     return current;
   }
@@ -223,13 +246,18 @@ export function createGatewayServersAdapter({
   }
 
   return {
-    async list() {
-      authorization();
-      return createdServers.map(({ id, name, iconUrl }) => ({
-        id,
-        name,
-        ...(iconUrl ? { iconUrl } : {}),
-      }));
+    async list(cursor = null) {
+      const url = cursor
+        ? `${serversUrl}?limit=50&cursor=${encodeURIComponent(cursor)}`
+        : `${serversUrl}?limit=50`;
+      const response = await authorizedFetch(url, { method: 'GET' });
+      if (response.status !== 200) throw responseError(response.status);
+      try {
+        return parseServerPage(await response.json());
+      } catch (error) {
+        if (error instanceof ServerError) throw error;
+        throw unexpectedResponse();
+      }
     },
     async open(id) {
       return request(
@@ -252,10 +280,6 @@ export function createGatewayServersAdapter({
         },
         [200, 201],
       );
-      createdServers = [
-        ...createdServers.filter((candidate) => candidate.id !== server.id),
-        server,
-      ];
       return server;
     },
     async createChannel(serverId, input: CreateChannelInput) {
