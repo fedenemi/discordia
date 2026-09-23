@@ -119,9 +119,14 @@ async def _handle_subscribe(
                 if not missed:
                     raise RuntimeError("durable channel history contains a sequence gap")
                 for msg in missed:
+                    if not manager.is_subscribed(websocket, cmd.channel_id):
+                        return True
                     event = ChannelMessageEvent(channel_id=cmd.channel_id, message=msg)
                     await websocket.send_json(event.model_dump(mode="json"))
                 cursor = missed[-1].sequence
+
+        if not manager.is_subscribed(websocket, cmd.channel_id):
+            return True
 
         await manager.complete_recovery(
             websocket,
