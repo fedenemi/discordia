@@ -142,6 +142,6 @@ describe('useChannelMessages', () => {
       expect.objectContaining({ afterSequence: undefined }),
       expect.objectContaining({ afterSequence: 1 }),
     ]);
-    expect(result.current.recoveredMessages).toBe(1);
+    await waitFor(() => expect(result.current.recoveredMessages).toBe(1));
   });
 });
