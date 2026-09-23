@@ -4,6 +4,10 @@ export type ServerSummary = Readonly<{
   name: string;
   iconUrl?: string;
 }>;
+export type ServerPage = Readonly<{
+  servers: readonly ServerSummary[];
+  nextCursor: string | null;
+}>;
 export type ChannelKind = 'text' | 'voice';
 export type ServerChannel = Readonly<{
   id: string;
@@ -23,7 +27,7 @@ export type CreateChannelInput = Readonly<{
 }>;
 
 export type ServersAdapter = Readonly<{
-  list(): Promise<readonly ServerSummary[]>;
+  list(cursor?: string | null): Promise<ServerPage>;
   open(id: string): Promise<ServerDetail>;
   create(name: string): Promise<ServerDetail>;
   createChannel(

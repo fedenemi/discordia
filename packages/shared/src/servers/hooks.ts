@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { mockServersAdapter } from './mockServersAdapter';
 import {
   serverErrorMessage,
@@ -8,6 +8,8 @@ import {
   type ChannelKind,
   type ServerChannel,
   type ServerDetail,
+  type ServerPage,
+  type ServerSummary,
   type ServersAdapter,
 } from './servers';
 
@@ -47,8 +49,104 @@ function useServerResource<T>(read: () => Promise<T>) {
   };
 }
 
+type ServerListState = Readonly<{
+  data: readonly ServerSummary[];
+  nextCursor: string | null;
+  loading: boolean;
+  loadingMore: boolean;
+  error: string;
+}>;
+type ServerListAction =
+  | { type: 'begin' | 'moreBegin' }
+  | { type: 'replace' | 'append'; page: ServerPage }
+  | { type: 'failed' | 'moreFailed'; error: string };
+
+const initialServerList: ServerListState = {
+  data: [],
+  nextCursor: null,
+  loading: true,
+  loadingMore: false,
+  error: '',
+};
+
+function reduceServerList(
+  state: ServerListState,
+  action: ServerListAction,
+): ServerListState {
+  switch (action.type) {
+    case 'begin':
+      return { ...state, loading: true, loadingMore: false, error: '' };
+    case 'moreBegin':
+      return { ...state, loadingMore: true, error: '' };
+    case 'replace':
+      return {
+        ...state,
+        data: action.page.servers,
+        nextCursor: action.page.nextCursor,
+        loading: false,
+      };
+    case 'append':
+      return {
+        ...state,
+        data: [...state.data, ...action.page.servers],
+        nextCursor: action.page.nextCursor,
+        loadingMore: false,
+      };
+    case 'failed':
+      return { ...state, loading: false, error: action.error };
+    case 'moreFailed':
+      return { ...state, loadingMore: false, error: action.error };
+  }
+}
+
 export function useServerList(adapter: ServersAdapter = mockServersAdapter) {
-  return useServerResource(useCallback(() => adapter.list(), [adapter]));
+  const [state, dispatch] = useReducer(reduceServerList, initialServerList);
+  const [attempt, setAttempt] = useState(0);
+  const generation = useRef(0);
+  const morePending = useRef(false);
+  const moreRequest = useRef(0);
+
+  useEffect(() => {
+    const current = ++generation.current;
+    moreRequest.current += 1;
+    morePending.current = false;
+    dispatch({ type: 'begin' });
+    void adapter.list().then(
+      (page) => {
+        if (generation.current === current) dispatch({ type: 'replace', page });
+      },
+      (failure: unknown) => {
+        if (generation.current === current)
+          dispatch({ type: 'failed', error: serverErrorMessage(failure) });
+      },
+    );
+    return () => {
+      generation.current += 1;
+    };
+  }, [adapter, attempt]);
+
+  const loadMore = useCallback(async () => {
+    if (!state.nextCursor || morePending.current) return;
+    morePending.current = true;
+    const current = generation.current;
+    const request = ++moreRequest.current;
+    dispatch({ type: 'moreBegin' });
+    try {
+      const page = await adapter.list(state.nextCursor);
+      if (generation.current === current) dispatch({ type: 'append', page });
+    } catch (failure) {
+      if (generation.current === current)
+        dispatch({ type: 'moreFailed', error: serverErrorMessage(failure) });
+    } finally {
+      if (moreRequest.current === request) morePending.current = false;
+    }
+  }, [adapter, state.nextCursor]);
+
+  return {
+    ...state,
+    retry: useCallback(() => setAttempt((value) => value + 1), []),
+    loadMore,
+  };
 }
 
 export function useServerDetail(
