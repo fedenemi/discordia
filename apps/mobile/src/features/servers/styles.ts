@@ -171,6 +171,13 @@ export const styles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: '#151521',
   },
+  messageHistoryStatus: {
+    flex: 1,
+    alignSelf: 'center',
+    paddingVertical: 36,
+    color: '#BABACC',
+    fontSize: 15,
+  },
   messageEmpty: {
     flex: 1,
     alignItems: 'center',
