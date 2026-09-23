@@ -7,18 +7,24 @@ Keeping those boundaries separate prevents broker delivery from becoming either 
 permission decision or a second message history.
 """
 
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
 from collections import defaultdict
 from contextlib import suppress
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from fastapi import WebSocket, WebSocketDisconnect
 
 from app.modules.realtime.adapter import FanoutAdapter
-from app.modules.realtime.schemas import ErrorEvent
+from app.modules.realtime.schemas import ChannelDeletedErrorEvent, ErrorEvent
+
+if TYPE_CHECKING:
+    from app.modules.messages.repository import MessageRepository
 
 logger = logging.getLogger(__name__)
 
@@ -72,8 +78,13 @@ class ConnectionManager:
     or subscription work retries release instead of losing the external resource.
     """
 
-    def __init__(self, adapter: FanoutAdapter) -> None:
+    def __init__(
+        self,
+        adapter: FanoutAdapter,
+        repository: MessageRepository | None = None,
+    ) -> None:
         self.adapter = adapter
+        self._repository = repository
         # Map channel_id -> set of active WebSockets
         self._subscriptions: defaultdict[UUID, dict[WebSocket, _LocalSubscription]] = defaultdict(
             dict
@@ -172,6 +183,39 @@ class ConnectionManager:
         log out unrelated valid sessions.
         """
         await self._evict_sockets(list(self._session_sockets.get((user_id, session_id), set())))
+
+    async def handle_channel_deletion(
+        self, channel_id: UUID, server_id: UUID, deletion_event_id: UUID
+    ) -> None:
+        """Evict local subscriptions to a deleted channel, fence stream, and notify sockets."""
+        if self._repository is not None:
+            await self._repository.fence_channel_stream(
+                channel_id=channel_id,
+                server_id=server_id,
+                deletion_event_id=deletion_event_id,
+            )
+
+        async with self._subscription_lock:
+            channel_subs = self._subscriptions.pop(channel_id, None)
+            task = self._listener_tasks.pop(channel_id, None)
+            if task is not None and task is not asyncio.current_task():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            try:
+                await self.adapter.release_subscription(channel_id)
+            except Exception:
+                self._subscriptions[channel_id] = {}
+                raise
+
+        if channel_subs:
+            event = ChannelDeletedErrorEvent(channel_id=channel_id).model_dump(mode="json")
+            for sub in list(channel_subs.values()):
+                with suppress(WebSocketDisconnect, RuntimeError):
+                    await sub.websocket.send_json(event)
+
+    def is_subscribed(self, websocket: WebSocket, channel_id: UUID) -> bool:
+        """Probe whether one socket is currently actively subscribed to a channel."""
+        return websocket in self._subscriptions.get(channel_id, {})
 
     async def subscribe(
         self,
