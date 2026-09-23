@@ -132,9 +132,11 @@ describe('Web invitation management', () => {
     click('Revocar invitación 12345678');
     click('Confirmar revocación');
     await screen.findByText(/Invitación revocada/);
-    expect(
-      screen.getByRole('heading', { name: 'Invitaciones activas' }),
-    ).toHaveFocus();
+    await waitFor(() =>
+      expect(
+        screen.getByRole('heading', { name: 'Invitaciones activas' }),
+      ).toHaveFocus(),
+    );
     expect(
       screen.queryByLabelText('Enlace de invitación'),
     ).not.toBeInTheDocument();
