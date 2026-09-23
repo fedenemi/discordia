@@ -112,3 +112,14 @@ An asynchronous background worker (`OutboxProcessor`) runs continuously during t
 - Publishes the payload to the durable topic exchange `discordia.events` with routing key `communications.message_created.v1`.
 - On successful publication, marks the record as `published`, unsets `lease_id`, timestamps `published_at`, and computes `purge_after` for eventual TTL collection cleanup.
 - On transient failure, schedules exponential retry backoff and increments `attempt_count`. If `max_attempts` is exhausted, transitions the record to `failed` and records `last_error_code`.
+
+## Channel deletion, stream fencing, and history purge
+
+When `discordia-servers` deletes a channel, it publishes `servers.channel_deleted.v1` to `discordia.events`.
+Communications uses a hybrid RabbitMQ topology:
+- A shared durable work queue (`discordia.communications.events`) load-balances deletion work so only one process fences the stream and purges storage. Poison or conflicting messages route to `<queue>.failed`.
+- Process-local revocation queues also bind the event to evict active WebSockets in memory and emit a `channel_deleted` error event.
+
+`ChannelDeletionHandler` immediately sets a persistent fence (`deleted_at`, `deletion_event_id`) in `channel_streams` (creating a tombstone if no messages were ever sent), rejecting subsequent writes and replays with `ChannelStreamFencedError`. Owned messages and unleased `message_created` outbox events are deleted in bounded batches of 500 documents. Once empty, an atomic transaction transitions the stream tombstone with `history_purged_at` and enqueues a `communications.channel_history_deleted.v1` outbox acknowledgement. The outbox processor retries this acknowledgement indefinitely with bounded backoff, and duplicate requests safely rearm or reconstruct the acknowledgement from the stream tombstone.
+
+
