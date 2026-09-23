@@ -237,9 +237,9 @@ they retain their normal backend validity and can be managed by a compatible cli
 
 Existing auth limitations remain explicit: Web clears its local session on any refresh
 failure, including a temporary outage; restoring presentation identity also requires
-the tab's existing session-storage record. Server listing still contains only servers
-created in the current application session, though a known server URL can be opened.
-These are not changed by the invitation feature. Joining, bans at redemption, and
+the tab's existing session-storage record. Server listing now reloads current
+memberships from Servers; this was added after the invitation feature. Joining,
+bans at redemption, and
 post-join navigation still require DIS-127/DIS-128.
 
 ### Local verification record — 2026-09-22
