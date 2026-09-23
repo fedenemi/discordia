@@ -1,8 +1,9 @@
-# Web invitations: decisions and guided walkthrough
+# Client invitations: decisions and guided walkthrough
 
-This document explains DIS-125's implementation and the existing authentication it
-uses. The goal is to make the reasons inspectable in current code. Servers remains
-the authority for the [invitation contract and policy](../../discordia-servers/docs/adr/0001-server-invitations.md).
+This document explains the DIS-125 Web and DIS-126 Mobile implementations and the
+existing authentication they use. The goal is to make the reasons inspectable in
+current code. Servers remains the authority for the
+[invitation contract and policy](../../discordia-servers/docs/adr/0001-server-invitations.md).
 
 ## Start with three different concepts
 
@@ -62,10 +63,11 @@ days from creation. Refresh does not create an indefinitely sliding session.
 Two simultaneous uses of the same refresh credential cannot both win. A lost winning
 refresh response can require login again because the old credential is no longer usable.
 
-Web schedules refresh one minute before access expiry. On reload,
-`restoreSessionUser` requires a successful refresh before trusting the stored email/name
-as presentation data. That browser storage contains no access or refresh tokens.
-Logout waits for remote revocation before clearing the local authenticated state.
+Both clients schedule refresh one minute before access expiry. Web requires a successful
+cookie refresh before trusting its stored presentation identity. Mobile stores its
+refresh credential in native SecureStore and restores identity only after a successful
+body-token refresh. Neither client persists the access token. Logout waits for remote
+revocation before clearing the local authenticated state.
 
 The invitation adapter reads the latest token for each operation, but identifies the
 login by **user ID plus session ID**, not by the changing token string. A token refresh
@@ -95,8 +97,11 @@ through browser storage.
 The full link stays only in the mounted creation result. Closing the panel, leaving
 the screen, reloading, logging out, or changing login discards it. Successful revocation
 also removes the displayed link. The UI explicitly asks the user to save it immediately.
-Clipboard failures leave a selectable read-only field for manual copy. Copying is an
-explicit action; revocation cannot erase a recipient's copy or the clipboard.
+Web clipboard failures leave a selectable read-only field for manual copy. Mobile
+always renders selectable text and opens the native share sheet only after an explicit
+action. Discordia does not persist the bearer on Mobile, and opening a share dialog
+does not prove that another person received it. Revocation cannot erase copies already
+shared or retained by another application.
 
 An alternative was persistent client storage of links. That would retain shareable
 secrets beyond the screen and still would not make links recoverable on another device.
@@ -161,22 +166,24 @@ countdown, or background refresh was added.
 
 ### Keep the implementation proportional
 
-The existing server detail hosts the feature. A small invitation adapter is separate
+Each existing server detail hosts the feature. A small invitation adapter is separate
 from the server adapter because it owns one-time secret responses, pagination, and
 different mutation-retry semantics. It reuses the existing session store and Gateway
 configuration. No generic transport framework or new state library was introduced.
 
 Types, form validation, request state, and HTTP mapping live in `packages/shared`.
-Web owns layout, the duration selector, clipboard access, and focus. Mobile can consume
-the shared capability in its own issue; this change adds no Mobile invitation screen.
-Confirmation focuses the cancel action, cancellation restores the revoke button, and
-successful removal focuses the list heading so keyboard navigation has a stable target.
+Web owns browser layout, clipboard access, and keyboard focus. Mobile owns native layout,
+selectable text, the share sheet, and touch feedback. Both key the mounted workspace by
+server, user, and login session: refresh preserves it, while logout or a new login
+destroys any displayed secret. Mobile uses the built-in Share API, so the production
+bundle gains no sharing dependency. A small development-only renderer exercises the
+native composition because this environment has no Android target.
 
 ## Follow one request through the code
 
 ```mermaid
 sequenceDiagram
-    participant UI as Web invitation panel
+    participant UI as Web or Mobile invitation panel
     participant Client as Shared invitation adapter
     participant Gateway
     participant Users
@@ -195,10 +202,13 @@ sequenceDiagram
 
 Use this reading order:
 
-1. [Web composition](../apps/web/src/main.tsx): creates real Gateway adapters from
-   the existing public API base URL and passes them into the app.
-2. [Current session store](../packages/shared/src/auth/activeSession.ts) and
-   [Web lifecycle](../apps/web/src/App.tsx): locate the token, refresh timer, and logout.
+1. [Web composition](../apps/web/src/main.tsx) and
+   [Mobile invitation composition](../apps/mobile/src/core/mobileInvitationsAdapter.ts):
+   create the real adapter from each platform's public Gateway URL.
+2. [Current session store](../packages/shared/src/auth/activeSession.ts),
+   [Web lifecycle](../apps/web/src/App.tsx), and
+   [Mobile lifecycle](../apps/mobile/src/core/useMobileSessionLifecycle.ts): locate the
+   in-memory access token, refresh schedule, persistent refresh channel, and logout.
 3. [Input and data contract](../packages/shared/src/invitations/invitations.ts):
    distinguish ordinary metadata from the secret-bearing creation result.
 4. [Gateway adapter](../packages/shared/src/invitations/gatewayInvitationsAdapter.ts):
@@ -206,8 +216,9 @@ Use this reading order:
    TypeScript alone cannot validate JSON received over a network.
 5. [State hooks](../packages/shared/src/invitations/hooks.ts): follow validation,
    duplicate-submit prevention, uncertainty acknowledgement, and cancellation.
-6. [Web panel](../apps/web/src/features/servers/InvitationsPanel.tsx): follow the
-   session-keyed workspace, one-time copy surface, list, and confirmation.
+6. Compare the [Web panel](../apps/web/src/features/servers/InvitationsPanel.tsx) with
+   the [Mobile panel](../apps/mobile/src/features/servers/InvitationsPanel.tsx): the
+   state rules match, while copy/share, layout, focus, and touch remain platform-owned.
 7. [Servers policy](../../discordia-servers/app/modules/community/invitations.py):
    inspect who authorizes, when commit occurs, and why revocation is ordered with joins.
 
@@ -219,10 +230,11 @@ invitation that becomes invalid immediately afterward?
 ## Verification, deployment, and limitations
 
 Focused tests cover limits, dates, safe HTTP errors, one-time delivery, metadata parsing,
-pagination, uncertain creation, clipboard fallback, duplicate submits, cancellation,
-session replacement, token refresh, and confirmation focus. The complete workspace
-command is `npm run validate`: formatting, lint, types, coverage tests, Web build, and
-Android/iOS bundle exports. Bundle export is not an on-device Mobile acceptance test.
+pagination, uncertain creation, clipboard/share invocation, duplicate submits,
+cancellation, session replacement, token refresh, and confirmed revocation. The complete
+workspace command is `npm run validate`: formatting, lint, types, coverage tests, Web
+build, and Android/iOS bundle exports. Bundle export is not an on-device Mobile
+acceptance test.
 
 Local browser evidence uses real Users, Kong, Servers, and disposable PostgreSQL
 databases. It covers login, server creation, finite/unlimited invitations, copy,
@@ -231,9 +243,11 @@ checks cover 320px and 1440px. No production data or deployment configuration is
 
 Deployment requires the DIS-124 Servers code and its existing
 `INVITATIONS_LANDING_URL` configuration. Omission disables new link creation; listing
-and revocation remain available. No client environment variable, dependency, schema,
-or migration was added. Reverting this client feature does not remove stored invitations;
-they retain their normal backend validity and can be managed by a compatible client.
+and revocation remain available. No client environment variable, production dependency,
+schema, migration, or production sharing dependency was added. The Mobile component-test
+renderer is development-only. Reverting either client feature does not remove stored
+invitations; they retain their normal backend validity and can be managed by a compatible
+client.
 
 Existing auth limitations remain explicit: Web clears its local session on any refresh
 failure, including a temporary outage; restoring presentation identity also requires
@@ -270,3 +284,20 @@ post-join navigation still require DIS-127/DIS-128.
 
 These checks establish management behavior locally. They do not establish invitation
 redemption, production deployment, or an on-device Mobile invitation interface.
+
+### Mobile verification record — 2026-09-23
+
+- `npm run test --workspace=discordia-mobile -- src/features/servers/InvitationsPanel.test.tsx`
+  — exit 0: 2 tests prove the native composition creates the default invitation,
+  exposes its one-time link, invokes the share sheet, confirms revocation, removes the
+  secret, and hides creation after a non-discoverable permission failure.
+- `npm run validate` — exit 0: 150 Shared, 45 Web, and 15 Mobile tests passed (210
+  total); formatting, lint, TypeScript, coverage, Web build, and Android/iOS exports
+  passed.
+- `npm audit --json` — exit 1: npm reports 14 moderate findings in the existing Expo
+  toolchain and none in the new `test-renderer` development dependency. Resolving
+  unrelated Expo dependency findings is outside DIS-126.
+- No Android SDK or connected device is available in this workspace. The Android
+  bundle is valid and the Mobile interaction is component-tested, but the native share
+  sheet and integrated Gateway flow still require a physical Android check before a
+  production acceptance claim.
