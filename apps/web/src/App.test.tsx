@@ -121,11 +121,10 @@ describe('Web authentication journey', () => {
 
   it('uses the server adapter provided by the composition root', async () => {
     const serversAdapter: ServersAdapter = {
-      list: vi
-        .fn()
-        .mockResolvedValue([
-          { id: 'server-from-gateway', name: 'Servidor integrado' },
-        ]),
+      list: vi.fn().mockResolvedValue({
+        servers: [{ id: 'server-from-gateway', name: 'Servidor integrado' }],
+        nextCursor: null,
+      }),
       create: vi.fn(),
       open: vi.fn(),
       createChannel: vi.fn(),

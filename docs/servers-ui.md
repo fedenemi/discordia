@@ -3,7 +3,8 @@
 DIS-119 (Web) and DIS-120 (Android) deliver the presentation slice of DIS-23.
 Screens list, create and open servers through `ServersAdapter` in the shared
 package. The adapter is a screen-facing interface, not a public HTTP contract.
-Web and Mobile now use the Gateway adapter for creation and detail navigation.
+Web and Mobile now use the Gateway adapter for creation, detail navigation, and
+paginated member lists.
 
 Both clients preserve their real Gateway login lifecycle. Server creation and
 navigation call Servers only through the Gateway.
@@ -14,9 +15,12 @@ Chat and voice controls are not implemented in this slice.
 ## Integration boundary
 
 DIS-118 owns creation, owner access and default channels; DIS-149 owns
-accessible-server navigation. The Gateway adapter consumes both contracts. Each
-client list represents that application's session-created servers because an
-actual membership-list API must be agreed before remote listing is connected.
+accessible-server navigation. The Gateway adapter also consumes Servers' current
+membership list through `GET /api/v1/servers?limit=50&cursor=...`. A list page
+contains summaries and a next cursor, never channels or membership internals.
+Both clients load the first page when opening the list and request more on demand.
+The service rechecks membership on every page, so browser memory is not the
+source of truth after reload or a new login.
 Keep request IDs/idempotency and transport error mapping in that adapter;
 screens must not invent endpoints or enforce domain authorization.
 Name validation follows the current Servers schema (nonblank printable text,
@@ -33,9 +37,8 @@ the voice channel is named `general-voice`.
   authorization contract. Clients never send the reserved user identity header.
 - Safe UI messages cover expired sessions, forbidden or missing servers,
   invalid input, malformed responses and network failure.
-- The temporary created-server list is isolated by authenticated user and is
-  cleared when the active identity changes. It is not presented as a remote
-  membership list.
+- At the time of this integration, the list was limited to servers created in
+  the current app session. The current member-list contract above replaces it.
 - The Servers Gateway-contract correction is merged. A local authenticated HTTP
   run verified `Gateway → Servers → PostgreSQL`: creation returned `201`, detail
   returned `200`, and both default channels were persisted and returned.
@@ -54,8 +57,8 @@ the voice channel is named `general-voice`.
 - A local Chrome run verified the real authenticated flow through the Gateway:
   create returned the new server detail, both `general` and `general-voice` were
   rendered, and returning to the list kept the created server in the session.
-- The server list remains scoped to servers created during the current browser
-  session until Servers exposes an accessible-server listing contract.
+- At the time of this integration, the list was scoped to current-session
+  creations. The current member-list contract above replaces it.
 - Icon selection/upload remains pending DIS-105.
 
 ## Local review
