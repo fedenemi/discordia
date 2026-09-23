@@ -6,7 +6,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from bson.int64 import Int64
-from pymongo import AsyncMongoClient, ReadPreference
+from pymongo import AsyncMongoClient, ReadPreference, ReturnDocument
 from pymongo.asynchronous.client_session import AsyncClientSession
 from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import DuplicateKeyError, OperationFailure
@@ -14,12 +14,14 @@ from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
 from app.modules.messages.documents import (
+    ChannelHistoryDeletedPayload,
     ChannelStreamDocument,
     MessageCreatedPayload,
     MessageDocument,
     MessageOutboxDocument,
 )
 from app.modules.messages.exceptions import (
+    ChannelDeletionContractError,
     ChannelStreamFencedError,
     MessageValidationError,
     SequenceAllocationError,
@@ -331,6 +333,344 @@ class MessageRepository:
             "created_at": now,
             "status": "pending",
             "available_at": now,
+            "lease_id": None,
+            "attempt_count": 0,
+            "published_at": None,
+            "failed_at": None,
+            "last_error_code": None,
+            "purge_after": None,
+        }
+
+    async def fence_channel_stream(
+        self,
+        channel_id: UUID,
+        server_id: UUID,
+        deletion_event_id: UUID,
+    ) -> ChannelStreamDocument:
+        """Atomically set a deletion fence on a channel stream or insert a full tombstone.
+
+        Idempotent: repeating with the same deletion_event_id returns the existing fence.
+        Conflicting server_id or a differing deletion_event_id raises ChannelDeletionContractError.
+        """
+        for attempt in range(1, MAX_TRANSACTION_ATTEMPTS + 1):
+            try:
+                now = datetime.now(UTC)
+                stream = await self._database.channel_streams.find_one({"_id": channel_id})
+                if stream is None:
+                    tombstone: ChannelStreamDocument = {
+                        "_id": channel_id,
+                        "server_id": server_id,
+                        "last_sequence": Int64(0),
+                        "last_message_at": None,
+                        "created_at": now,
+                        "deleted_at": now,
+                        "deletion_event_id": deletion_event_id,
+                        "history_purged_at": None,
+                        "purge_event_id": None,
+                    }
+                    try:
+                        await self._database.channel_streams.insert_one(tombstone)
+                        return tombstone
+                    except DuplicateKeyError:
+                        stream = await self._database.channel_streams.find_one({"_id": channel_id})
+                        if stream is None:
+                            continue
+
+                if stream["server_id"] != server_id:
+                    raise ChannelDeletionContractError(
+                        f"Channel {channel_id} belongs to server "
+                        f"{stream['server_id']}, not {server_id}"
+                    )
+
+                if stream.get("deleted_at") is not None:
+                    if stream.get("deletion_event_id") == deletion_event_id:
+                        return stream
+                    raise ChannelDeletionContractError(
+                        f"Channel {channel_id} is already fenced with deletion "
+                        f"event {stream.get('deletion_event_id')}"
+                    )
+
+                updated = await self._database.channel_streams.find_one_and_update(
+                    {
+                        "_id": channel_id,
+                        "server_id": server_id,
+                        "deleted_at": None,
+                    },
+                    {
+                        "$set": {
+                            "deleted_at": now,
+                            "deletion_event_id": deletion_event_id,
+                        }
+                    },
+                    return_document=ReturnDocument.AFTER,
+                )
+                if updated is not None:
+                    return updated
+            except OperationFailure as exc:
+                if not exc.has_error_label("TransientTransactionError"):
+                    raise
+                if attempt >= MAX_TRANSACTION_ATTEMPTS:
+                    raise
+                await asyncio.sleep(RETRY_BACKOFF_SECONDS * attempt)
+
+        raise RuntimeError(
+            f"Failed to fence channel {channel_id} after {MAX_TRANSACTION_ATTEMPTS} attempts"
+        )
+
+    async def purge_channel_messages_batch(
+        self,
+        channel_id: UUID,
+        server_id: UUID,
+        batch_size: int = 500,
+    ) -> int:
+        """Purge up to batch_size messages belonging to the channel and server.
+
+        Returns the number of deleted documents (0 when empty).
+        """
+        cursor = self._database.messages.find(
+            {"channel_id": channel_id, "server_id": server_id},
+            projection={"_id": 1},
+        ).limit(batch_size)
+        docs = await cursor.to_list(length=batch_size)
+        if not docs:
+            return 0
+        ids = [doc["_id"] for doc in docs]
+        res = await self._database.messages.delete_many(
+            {
+                "_id": {"$in": ids},
+                "channel_id": channel_id,
+                "server_id": server_id,
+            }
+        )
+        return res.deleted_count
+
+    async def purge_channel_outbox_batch(
+        self,
+        channel_id: UUID,
+        server_id: UUID,
+        batch_size: int = 500,
+    ) -> int:
+        """Purge up to batch_size message_created outbox events for the channel and server.
+
+        Returns the number of deleted documents (0 when empty).
+        """
+        cursor = self._database.message_outbox.find(
+            {
+                "channel_id": channel_id,
+                "server_id": server_id,
+                "event_type": "communications.message_created.v1",
+            },
+            projection={"_id": 1},
+        ).limit(batch_size)
+        docs = await cursor.to_list(length=batch_size)
+        if not docs:
+            return 0
+        ids = [doc["_id"] for doc in docs]
+        res = await self._database.message_outbox.delete_many(
+            {
+                "_id": {"$in": ids},
+                "channel_id": channel_id,
+                "server_id": server_id,
+                "event_type": "communications.message_created.v1",
+            }
+        )
+        return res.deleted_count
+
+    async def finalize_channel_purge(
+        self,
+        channel_id: UUID,
+        server_id: UUID,
+        deletion_event_id: UUID,
+        candidate_purge_event_id: UUID,
+    ) -> tuple[ChannelStreamDocument, MessageOutboxDocument]:
+        """Atomically transition the fenced stream to purged and record outbox acknowledgement.
+
+        Ensures message and outbox collections are completely purged before transitioning.
+        Idempotent: repeating after completion returns existing tombstone and rearms outbox
+        if needed.
+        """
+        for attempt in range(1, MAX_TRANSACTION_ATTEMPTS + 1):
+            try:
+                async with (
+                    self._client.start_session() as session,
+                    await session.start_transaction(
+                        read_concern=ReadConcern("snapshot"),
+                        write_concern=WriteConcern("majority"),
+                        read_preference=ReadPreference.PRIMARY,
+                        max_commit_time_ms=3000,
+                    ),
+                ):
+                    stream = await self._database.channel_streams.find_one(
+                        {"_id": channel_id},
+                        session=session,
+                    )
+                    if stream is None:
+                        raise ChannelDeletionContractError(
+                            f"Channel stream {channel_id} not found during purge finalization"
+                        )
+                    if stream["server_id"] != server_id:
+                        raise ChannelDeletionContractError(
+                            f"Channel {channel_id} belongs to server "
+                            f"{stream['server_id']}, not {server_id}"
+                        )
+                    if (
+                        stream.get("deleted_at") is None
+                        or stream.get("deletion_event_id") != deletion_event_id
+                    ):
+                        raise ChannelDeletionContractError(
+                            f"Channel stream {channel_id} fence does not match "
+                            f"deletion event {deletion_event_id}"
+                        )
+
+                    remaining_msgs = await self._database.messages.count_documents(
+                        {"channel_id": channel_id, "server_id": server_id},
+                        session=session,
+                        limit=1,
+                    )
+                    if remaining_msgs > 0:
+                        raise RuntimeError(
+                            f"Channel {channel_id} still has remaining messages to purge"
+                        )
+
+                    remaining_outbox = await self._database.message_outbox.count_documents(
+                        {
+                            "channel_id": channel_id,
+                            "server_id": server_id,
+                            "event_type": "communications.message_created.v1",
+                        },
+                        session=session,
+                        limit=1,
+                    )
+                    if remaining_outbox > 0:
+                        raise RuntimeError(
+                            f"Channel {channel_id} still has remaining outbox events to purge"
+                        )
+
+                    now = datetime.now(UTC)
+                    if (
+                        stream.get("history_purged_at") is not None
+                        and stream.get("purge_event_id") is not None
+                    ):
+                        outbox_doc = await self._rearm_or_reconstruct_outbox_in_session(
+                            session=session,
+                            channel_id=channel_id,
+                            server_id=server_id,
+                            deletion_event_id=deletion_event_id,
+                            purge_event_id=stream["purge_event_id"],
+                            purged_at=stream["history_purged_at"],
+                        )
+                        return stream, outbox_doc
+
+                    purge_event_id = candidate_purge_event_id
+                    await self._database.channel_streams.update_one(
+                        {"_id": channel_id, "history_purged_at": None},
+                        {
+                            "$set": {
+                                "history_purged_at": now,
+                                "purge_event_id": purge_event_id,
+                            }
+                        },
+                        session=session,
+                    )
+                    outbox_doc = self._build_history_deleted_outbox_document(
+                        purge_event_id=purge_event_id,
+                        channel_id=channel_id,
+                        server_id=server_id,
+                        deletion_event_id=deletion_event_id,
+                        purged_at=now,
+                    )
+                    await self._database.message_outbox.insert_one(outbox_doc, session=session)
+                    stream["history_purged_at"] = now
+                    stream["purge_event_id"] = purge_event_id
+                    return stream, outbox_doc
+            except OperationFailure as exc:
+                if not exc.has_error_label("TransientTransactionError"):
+                    raise
+                if attempt >= MAX_TRANSACTION_ATTEMPTS:
+                    raise
+                await asyncio.sleep(RETRY_BACKOFF_SECONDS * attempt)
+
+        raise RuntimeError(
+            f"Failed to finalize purge for channel {channel_id} "
+            f"after {MAX_TRANSACTION_ATTEMPTS} attempts"
+        )
+
+    async def _rearm_or_reconstruct_outbox_in_session(
+        self,
+        session: AsyncClientSession,
+        channel_id: UUID,
+        server_id: UUID,
+        deletion_event_id: UUID,
+        purge_event_id: UUID,
+        purged_at: datetime,
+    ) -> MessageOutboxDocument:
+        """Rearm published/failed outbox acknowledgement or reconstruct if TTL expired."""
+        now = datetime.now(UTC)
+        outbox_doc = await self._database.message_outbox.find_one(
+            {"_id": purge_event_id},
+            session=session,
+        )
+        if outbox_doc is not None:
+            if outbox_doc["status"] == "pending":
+                return outbox_doc
+
+            await self._database.message_outbox.update_one(
+                {"_id": purge_event_id},
+                {
+                    "$set": {
+                        "status": "pending",
+                        "available_at": now,
+                        "lease_id": None,
+                        "published_at": None,
+                        "failed_at": None,
+                        "purge_after": None,
+                        "last_error_code": None,
+                    }
+                },
+                session=session,
+            )
+            outbox_doc["status"] = "pending"
+            outbox_doc["available_at"] = now
+            outbox_doc["lease_id"] = None
+            outbox_doc["published_at"] = None
+            outbox_doc["failed_at"] = None
+            outbox_doc["purge_after"] = None
+            outbox_doc["last_error_code"] = None
+            return outbox_doc
+
+        reconstructed = self._build_history_deleted_outbox_document(
+            purge_event_id=purge_event_id,
+            channel_id=channel_id,
+            server_id=server_id,
+            deletion_event_id=deletion_event_id,
+            purged_at=purged_at,
+        )
+        await self._database.message_outbox.insert_one(reconstructed, session=session)
+        return reconstructed
+
+    @staticmethod
+    def _build_history_deleted_outbox_document(
+        purge_event_id: UUID,
+        channel_id: UUID,
+        server_id: UUID,
+        deletion_event_id: UUID,
+        purged_at: datetime,
+    ) -> MessageOutboxDocument:
+        payload: ChannelHistoryDeletedPayload = {
+            "server_id": server_id,
+            "channel_id": channel_id,
+            "deletion_event_id": deletion_event_id,
+            "purged_at": purged_at,
+        }
+        return {
+            "_id": purge_event_id,
+            "server_id": server_id,
+            "channel_id": channel_id,
+            "event_type": "communications.channel_history_deleted.v1",
+            "payload": payload,
+            "created_at": purged_at,
+            "status": "pending",
+            "available_at": datetime.now(UTC),
             "lease_id": None,
             "attempt_count": 0,
             "published_at": None,
