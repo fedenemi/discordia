@@ -6,8 +6,10 @@ import {
   serverInitials,
   type ServerDetail,
   type ServersAdapter,
+  type InvitationsAdapter,
 } from '@discordia/shared';
 import { CreateChannelForm } from './CreateChannelForm';
+import { InvitationsPanel } from './InvitationsPanel';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -131,7 +133,12 @@ export function ServerDetails({
   id,
   adapter,
   back,
-}: AdapterProps & { id: string; back: () => void }) {
+  invitationsAdapter,
+}: AdapterProps & {
+  id: string;
+  back: () => void;
+  invitationsAdapter?: InvitationsAdapter;
+}) {
   const state = useServerDetail(id, adapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [confirmation, setConfirmation] = useState('');
@@ -179,6 +186,12 @@ export function ServerDetails({
                 setConfirmation(`Canal ${channel.name} creado.`);
                 state.retry();
               }}
+            />
+          )}
+          {invitationsAdapter && (
+            <InvitationsPanel
+              serverId={state.data.id}
+              adapter={invitationsAdapter}
             />
           )}
           <ChannelGroups server={state.data} />

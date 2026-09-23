@@ -7,6 +7,7 @@ import {
   createGatewayProfileReader,
   createGatewayRefresh,
   createGatewayRegistration,
+  createGatewayInvitationsAdapter,
   setAuthenticatedUser,
   type LoginHandler,
   type LogoutHandler,
@@ -37,6 +38,9 @@ const gatewayRefreshSession = createGatewayRefresh(apiBaseUrl);
 const gatewayServersAdapter = createWebServersAdapter(apiBaseUrl);
 const gatewayProfileReader = createGatewayProfileReader(apiBaseUrl);
 const gatewayProfileUpdater = createWebProfileUpdater(apiBaseUrl);
+const gatewayInvitationsAdapter = createGatewayInvitationsAdapter({
+  apiBaseUrl,
+});
 
 const login: LoginHandler = async (input) => {
   const user = await gatewayLogin(input);
@@ -79,6 +83,7 @@ async function start(rootElement: HTMLElement) {
         profileReader={gatewayProfileReader}
         profileUpdater={gatewayProfileUpdater}
         serversAdapter={gatewayServersAdapter}
+        invitationsAdapter={gatewayInvitationsAdapter}
       />
     </StrictMode>,
   );
