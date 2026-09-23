@@ -1,4 +1,4 @@
-"""HTTP transport for server creation and related operations."""
+"""HTTP transport for server and channel operations."""
 
 from typing import Annotated
 from uuid import UUID
@@ -10,15 +10,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_session
 from app.modules.community.deps import get_current_user_id
 from app.modules.community.schemas import (
+    ChannelDeletionResponse,
     ChannelDetailResponse,
     CreateChannelRequest,
     CreateServerRequest,
     CreateServerResponse,
+    DeleteChannelRequest,
     ServerNavigationResponse,
 )
 from app.modules.community.service import (
     create_channel,
     create_server,
+    delete_channel,
     get_server_navigation,
 )
 
@@ -98,3 +101,29 @@ async def create_channel_endpoint(
 ) -> ChannelDetailResponse:
     """Create a channel within the specified server."""
     return await create_channel(session, user_id, server_id, body)
+
+
+@router.delete(
+    "/{server_id}/channels/{channel_id}",
+    response_model=ChannelDeletionResponse,
+    summary="Delete a channel",
+    description=(
+        "Fence a channel for deletion after explicit name confirmation and "
+        "authorization.  The channel is removed immediately; asynchronous "
+        "cleanup by downstream services is tracked via a retained tombstone."
+    ),
+    responses={
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server or channel not found"},
+        409: {"description": "Channel name confirmation does not match"},
+    },
+)
+async def delete_channel_endpoint(
+    server_id: UUID,
+    channel_id: UUID,
+    body: DeleteChannelRequest,
+    user_id: CurrentUserId,
+    session: DbSession,
+) -> ChannelDeletionResponse:
+    """Delete a channel after authorization and explicit confirmation."""
+    return await delete_channel(session, user_id, server_id, channel_id, body)
