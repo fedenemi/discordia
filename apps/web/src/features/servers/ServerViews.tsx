@@ -3,10 +3,13 @@ import {
   useCreateServer,
   useServerList,
   useServerDetail,
+  useServerUnreadSnapshots,
   serverInitials,
   type ServerDetail,
   type ServersAdapter,
   type InvitationsAdapter,
+  type ServerUnreadSnapshot,
+  type UnreadAdapter,
 } from '@discordia/shared';
 import { CreateChannelForm } from './CreateChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
@@ -43,8 +46,17 @@ export function ServerList({
   adapter,
   create,
   open,
-}: AdapterProps & { create: () => void; open: (id: string) => void }) {
+  unreadAdapter,
+}: AdapterProps & {
+  create: () => void;
+  open: (id: string) => void;
+  unreadAdapter?: UnreadAdapter;
+}) {
   const state = useServerList(adapter);
+  const unread = useServerUnreadSnapshots(
+    state.data.map((server) => server.id),
+    unreadAdapter,
+  );
   return (
     <>
       <header className="servers-heading">
@@ -58,6 +70,7 @@ export function ServerList({
         </button>
       </header>
       <ReadFeedback {...state} />
+      <UnreadFeedback {...unread} />
       {state.data?.length === 0 && !state.loading && (
         <section className="servers-empty">
           <span className="servers-empty-icon" aria-hidden="true">
@@ -75,7 +88,12 @@ export function ServerList({
       )}
       <div className="servers-grid">
         {state.data?.map((server) => (
-          <ServerCard key={server.id} server={server} open={open} />
+          <ServerCard
+            key={server.id}
+            server={server}
+            open={open}
+            unread={unread.snapshots[server.id]}
+          />
         ))}
       </div>
       {state.nextCursor && !state.loading && (
@@ -143,12 +161,15 @@ export function ServerDetails({
   adapter,
   back,
   invitationsAdapter,
+  unreadAdapter,
 }: AdapterProps & {
   id: string;
   back: () => void;
   invitationsAdapter?: InvitationsAdapter;
+  unreadAdapter?: UnreadAdapter;
 }) {
   const state = useServerDetail(id, adapter);
+  const unread = useServerUnreadSnapshots([id], unreadAdapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [confirmation, setConfirmation] = useState('');
   return (
@@ -157,6 +178,7 @@ export function ServerDetails({
         ← Mis servidores
       </button>
       <ReadFeedback {...state} />
+      <UnreadFeedback {...unread} />
       {state.data && (
         <section className="server-detail">
           <header className="servers-heading">
@@ -164,6 +186,9 @@ export function ServerDetails({
               <p className="servers-eyebrow">TU SERVIDOR</p>
               <h1>{state.data.name}</h1>
               <p>Estos son los canales de tu comunidad.</p>
+              {unread.snapshots[id]?.hasUnread && (
+                <span className="server-unread-badge">Actividad sin leer</span>
+              )}
             </div>
             <div className="server-detail-actions">
               <span className="server-icon-preview" aria-hidden="true">
@@ -203,7 +228,7 @@ export function ServerDetails({
               adapter={invitationsAdapter}
             />
           )}
-          <ChannelGroups server={state.data} />
+          <ChannelGroups server={state.data} unread={unread.snapshots[id]} />
           <p className="servers-hint">
             El chat y las llamadas estarán disponibles próximamente.
           </p>
@@ -216,9 +241,11 @@ export function ServerDetails({
 function ServerCard({
   server,
   open,
+  unread,
 }: {
   server: ServerDetail | { id: string; name: string };
   open: (id: string) => void;
+  unread?: ServerUnreadSnapshot;
 }) {
   return (
     <article className="server-card">
@@ -227,6 +254,9 @@ function ServerCard({
       </div>
       <div className="server-card-body">
         <h2>{server.name}</h2>
+        {unread?.hasUnread && (
+          <span className="server-unread-badge">Actividad sin leer</span>
+        )}
         <p>Tu espacio de texto y voz</p>
         <button
           onClick={() => open(server.id)}
@@ -275,7 +305,14 @@ function ServerNameField({
   );
 }
 
-function ChannelGroups({ server }: { server: ServerDetail }) {
+function ChannelGroups({
+  server,
+  unread,
+}: {
+  server: ServerDetail;
+  unread?: ServerUnreadSnapshot;
+}) {
+  const unreadChannels = new Set(unread?.unreadChannelIds ?? []);
   return (
     <div className="server-channel-groups">
       {(['text', 'voice'] as const).map((kind) => (
@@ -288,11 +325,39 @@ function ChannelGroups({ server }: { server: ServerDetail }) {
                 <li key={channel.id}>
                   <span aria-hidden="true">{kind === 'text' ? '#' : '◖◗'}</span>
                   <strong>{channel.name}</strong>
+                  {kind === 'text' && unreadChannels.has(channel.id) && (
+                    <span className="channel-unread-badge">Sin leer</span>
+                  )}
                 </li>
               ))}
           </ul>
         </section>
       ))}
+    </div>
+  );
+}
+
+function UnreadFeedback({
+  loading,
+  error,
+  retry,
+}: {
+  loading: boolean;
+  error: string;
+  retry: () => void;
+}) {
+  if (loading) {
+    return (
+      <p className="unread-feedback" role="status">
+        Actualizando actividad sin leer…
+      </p>
+    );
+  }
+  if (!error) return null;
+  return (
+    <div className="unread-feedback unread-feedback-error" role="alert">
+      <span>{error}</span>
+      <button onClick={retry}>Reintentar indicadores</button>
     </div>
   );
 }

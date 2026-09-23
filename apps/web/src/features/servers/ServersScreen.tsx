@@ -3,6 +3,7 @@ import {
   type AuthenticatedUser,
   type ServersAdapter,
   type InvitationsAdapter,
+  type UnreadAdapter,
   mockServersAdapter,
 } from '@discordia/shared';
 import { ServerList, ServerDetails, CreateServer } from './ServerViews';
@@ -16,6 +17,7 @@ type Props = Readonly<{
   logoutError: string;
   adapter?: ServersAdapter;
   invitationsAdapter?: InvitationsAdapter;
+  unreadAdapter?: UnreadAdapter;
 }>;
 
 function useServerNavigation() {
@@ -48,6 +50,7 @@ export function ServersScreen({
   logoutError,
   adapter = mockServersAdapter,
   invitationsAdapter,
+  unreadAdapter,
 }: Props) {
   const { page, navigate } = useServerNavigation();
   const content = useRef<HTMLElement>(null);
@@ -78,12 +81,14 @@ export function ServersScreen({
             adapter={adapter}
             back={() => navigate('')}
             invitationsAdapter={invitationsAdapter}
+            unreadAdapter={unreadAdapter}
           />
         ) : (
           <ServerList
             adapter={adapter}
             create={() => navigate('create')}
             open={(id) => navigate(`server/${id}`)}
+            unreadAdapter={unreadAdapter}
           />
         )}
       </main>
