@@ -6,8 +6,10 @@ events from the MongoDB outbox; consuming applies versioned Users and Servers ev
 process-local sockets. Neither path owns message history or channel authorization.
 """
 
+import asyncio
 import json
 import logging
+from contextlib import suppress
 from typing import Protocol
 from uuid import UUID
 
@@ -15,6 +17,8 @@ import aio_pika
 from aio_pika.abc import AbstractExchange, AbstractRobustChannel, AbstractRobustConnection
 
 from app.core.config import RabbitMQSettings
+from app.modules.messages.exceptions import ChannelDeletionContractError
+from app.modules.messages.schemas import ChannelDeletedEventEnvelope
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +149,12 @@ class RevocationHandler(Protocol):
         """Evict only resources authenticated by the revoked session."""
         ...
 
+    async def handle_channel_deletion(
+        self, channel_id: UUID, server_id: UUID, deletion_event_id: UUID
+    ) -> None:
+        """Evict every local channel subscription after channel deletion."""
+        ...
+
 
 class RabbitMQRevocationConsumer:
     """Turn durable identity and membership events into local socket eviction.
@@ -208,8 +218,20 @@ class RabbitMQRevocationConsumer:
         )
         await queue.bind(exchange, routing_key="servers.membership_changed.v1")
         await queue.bind(exchange, routing_key="users.session_revoked.v1")
+        await queue.bind(exchange, routing_key="servers.channel_deleted.v1")
 
         self._consumer_tag = await queue.consume(self._on_message)
+
+    async def is_ready(self) -> bool:
+        """Probe whether this process revocation consumer is active and connected."""
+        return (
+            self._connection is not None
+            and not self._connection.is_closed
+            and self._connection.connected.is_set()
+            and self._channel is not None
+            and not self._channel.is_closed
+            and self._consumer_tag is not None
+        )
 
     async def _on_message(self, message: aio_pika.abc.AbstractIncomingMessage) -> None:
         """Validate one untrusted event and choose acknowledgement versus retry.
@@ -226,6 +248,15 @@ class RabbitMQRevocationConsumer:
                 if not isinstance(data, dict):
                     raise TypeError("event envelope must be an object")
                 routing_key = message.routing_key
+
+                if routing_key == "servers.channel_deleted.v1":
+                    envelope = ChannelDeletedEventEnvelope.model_validate(data)
+                    await self._handler.handle_channel_deletion(
+                        envelope.payload.channel_id,
+                        envelope.payload.server_id,
+                        envelope.id,
+                    )
+                    return
 
                 user_id_raw: str | None = None
                 session_id_raw: str | None = None
@@ -297,6 +328,12 @@ class MemoryRevocationConsumer:
         """Simulate revocation of one authenticated session."""
         await self._handler.handle_session_revocation(user_id, session_id)
 
+    async def simulate_channel_deletion(
+        self, channel_id: UUID, server_id: UUID, deletion_event_id: UUID
+    ) -> None:
+        """Simulate channel deletion on local sockets."""
+        await self._handler.handle_channel_deletion(channel_id, server_id, deletion_event_id)
+
     async def start(self) -> None:
         """No-op start for memory consumer."""
         pass
@@ -304,3 +341,210 @@ class MemoryRevocationConsumer:
     async def stop(self) -> None:
         """No-op stop for memory consumer."""
         pass
+
+    async def is_ready(self) -> bool:
+        """Always ready in memory mode."""
+        return True
+
+
+class EventConsumerHandler(Protocol):
+    """Handle dispatched domain events consumed from the shared events queue."""
+
+    async def handle_channel_deletion(self, envelope: ChannelDeletedEventEnvelope) -> None:
+        """Process an authorized servers.channel_deleted.v1 request."""
+        ...
+
+
+class RabbitMQEventConsumer:
+    """Consume durable cross-service domain events from a shared load-balanced work queue.
+
+    Unlike broadcast revocation consumption, every Communications process shares the same
+    durable queue name (by default `discordia.communications.events`), so RabbitMQ distributes
+    domain events among active workers without duplicating persistent work.
+    """
+
+    def __init__(
+        self,
+        settings: RabbitMQSettings,
+        handler: EventConsumerHandler,
+        connection: AbstractRobustConnection | None = None,
+    ) -> None:
+        self._settings = settings
+        self._handler = handler
+        self._connection = connection
+        self._channel: AbstractRobustChannel | None = None
+        self._consumer_tag: str | None = None
+        self._failed_queue_name = f"{settings.events_queue_name}.failed"
+
+    async def start(self) -> None:
+        """Create the shared durable events queue, dead-letter queue, and begin broker callbacks."""
+        if self._connection is None or self._connection.is_closed:
+            self._connection = await aio_pika.connect_robust(
+                host=self._settings.host,
+                port=self._settings.port,
+                login=self._settings.user,
+                password=self._settings.password.get_secret_value(),
+                virtualhost=self._settings.virtual_host,
+                ssl=self._settings.tls,
+                timeout=self._settings.connection_timeout_seconds,
+                client_properties={
+                    "connection_name": (
+                        f"discordia-communications-events:{self._settings.events_queue_name}"
+                    )
+                },
+            )
+
+        self._channel = await self._connection.channel()
+        await self._channel.set_qos(prefetch_count=1)
+
+        exchange = await self._channel.declare_exchange(
+            name=self._settings.events_exchange,
+            type=aio_pika.ExchangeType.TOPIC,
+            durable=True,
+        )
+
+        queue = await self._channel.declare_queue(
+            name=self._settings.events_queue_name,
+            durable=True,
+            exclusive=False,
+            auto_delete=False,
+        )
+        await queue.bind(exchange, routing_key="servers.channel_deleted.v1")
+
+        await self._channel.declare_queue(
+            name=self._failed_queue_name,
+            durable=True,
+            exclusive=False,
+            auto_delete=False,
+        )
+
+        self._consumer_tag = await queue.consume(self._on_message)
+
+    async def is_ready(self) -> bool:
+        """Probe whether this consumer is connected and actively consuming from the broker."""
+        return (
+            self._connection is not None
+            and not self._connection.is_closed
+            and self._connection.connected.is_set()
+            and self._channel is not None
+            and not self._channel.is_closed
+            and self._consumer_tag is not None
+        )
+
+    async def _publish_to_failed_queue(
+        self, message: aio_pika.abc.AbstractIncomingMessage, reason: str
+    ) -> None:
+        """Publish rejected messages to the durable .failed queue with persistent delivery."""
+        if self._channel is None or self._channel.is_closed:
+            raise RuntimeError("Cannot preserve failed message without open channel")
+
+        headers = dict(message.headers or {})
+        headers["x-rejection-reason"] = reason[:256]
+        failed_msg = aio_pika.Message(
+            body=message.body,
+            content_type=message.content_type or "application/json",
+            delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+            headers=headers,
+        )
+        await self._channel.default_exchange.publish(
+            failed_msg,
+            routing_key=self._failed_queue_name,
+            timeout=5.0,
+        )
+
+    async def _on_message(self, message: aio_pika.abc.AbstractIncomingMessage) -> None:
+        """Process one incoming domain event with explicit ACK / requeue / reject policy."""
+        routing_key = message.routing_key
+        try:
+            try:
+                raw_payload = json.loads(message.body)
+                if not isinstance(raw_payload, dict):
+                    raise TypeError("Envelope must be a JSON object")
+            except (json.JSONDecodeError, UnicodeDecodeError, TypeError) as exc:
+                logger.warning("Discarding malformed JSON to failed queue: %s", exc)
+                await self._publish_to_failed_queue(message, f"Malformed JSON: {exc}")
+                await message.ack()
+                return
+
+            event_type = raw_payload.get("type")
+            if event_type != routing_key:
+                logger.warning(
+                    "Routing key mismatch: routing_key=%s, type=%s; routing to failed queue",
+                    routing_key,
+                    event_type,
+                )
+                await self._publish_to_failed_queue(
+                    message, f"Routing key mismatch: {routing_key} vs {event_type}"
+                )
+                await message.ack()
+                return
+
+            if routing_key == "servers.channel_deleted.v1":
+                try:
+                    envelope = ChannelDeletedEventEnvelope.model_validate(raw_payload)
+                except Exception as exc:
+                    logger.warning("Invalid channel_deleted envelope: %s", exc)
+                    await self._publish_to_failed_queue(message, f"Invalid schema: {exc}")
+                    await message.ack()
+                    return
+
+                try:
+                    await asyncio.wait_for(
+                        self._handler.handle_channel_deletion(envelope),
+                        timeout=30.0,
+                    )
+                    await message.ack()
+                except ChannelDeletionContractError as exc:
+                    logger.error("Contract contradiction during channel deletion: %s", exc)
+                    await self._publish_to_failed_queue(message, f"Contract contradiction: {exc}")
+                    await message.ack()
+                except TimeoutError as exc:
+                    logger.warning("Channel deletion timed out after 30s; requeuing: %s", exc)
+                    await message.nack(requeue=True)
+                except Exception as exc:
+                    logger.warning("Transient failure during channel deletion; requeuing: %s", exc)
+                    await asyncio.sleep(1.0)
+                    await message.nack(requeue=True)
+            else:
+                logger.warning("Unknown routing key %s; routing to failed queue", routing_key)
+                await self._publish_to_failed_queue(message, f"Unknown event type: {routing_key}")
+                await message.ack()
+
+        except asyncio.CancelledError:
+            with suppress(Exception):
+                await message.nack(requeue=True)
+            raise
+        except Exception as exc:
+            logger.error("Unhandled error processing message %s: %s", message.delivery_tag, exc)
+            with suppress(Exception):
+                await message.nack(requeue=True)
+
+    async def stop(self) -> None:
+        """Close the consumer channel and connection."""
+        if self._channel is not None and not self._channel.is_closed:
+            await self._channel.close()
+            self._channel = None
+        if self._connection is not None and not self._connection.is_closed:
+            await self._connection.close()
+            self._connection = None
+
+
+class MemoryEventConsumer:
+    """Exercise domain event processing in tests and broker-free mode."""
+
+    def __init__(self, handler: EventConsumerHandler) -> None:
+        self._handler = handler
+        self._running = False
+
+    async def simulate_channel_deleted(self, envelope: ChannelDeletedEventEnvelope) -> None:
+        """Simulate delivery of a channel deletion event."""
+        await self._handler.handle_channel_deletion(envelope)
+
+    async def start(self) -> None:
+        self._running = True
+
+    async def stop(self) -> None:
+        self._running = False
+
+    async def is_ready(self) -> bool:
+        return self._running

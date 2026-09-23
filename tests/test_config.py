@@ -120,6 +120,7 @@ def test_rabbitmq_settings_validation() -> None:
     assert settings.connection_timeout_seconds == 2.0
     assert settings.events_exchange == "discordia.events"
     assert settings.revocation_queue_name == "discordia.communications.revocations.local"
+    assert settings.events_queue_name == "discordia.communications.events"
     assert "test_password" not in repr(settings)
 
     with pytest.raises(ValidationError):
@@ -142,6 +143,7 @@ def test_settings_reads_rabbitmq_and_outbox_environment(monkeypatch: pytest.Monk
         "RABBITMQ_CONNECTION_TIMEOUT_SECONDS": "3.5",
         "RABBITMQ_EVENTS_EXCHANGE": "custom.events",
         "RABBITMQ_REVOCATION_QUEUE_NAME": "communications.blue.revocations",
+        "RABBITMQ_EVENTS_QUEUE_NAME": "communications.blue.events",
         "OUTBOX_POLL_INTERVAL_SECONDS": "0.5",
         "OUTBOX_LEASE_DURATION_SECONDS": "15",
         "OUTBOX_BATCH_SIZE": "25",
@@ -162,6 +164,7 @@ def test_settings_reads_rabbitmq_and_outbox_environment(monkeypatch: pytest.Monk
     assert settings.rabbitmq.connection_timeout_seconds == 3.5
     assert settings.rabbitmq.events_exchange == "custom.events"
     assert settings.rabbitmq.revocation_queue_name == "communications.blue.revocations"
+    assert settings.rabbitmq.events_queue_name == "communications.blue.events"
 
     assert settings.outbox.poll_interval_seconds == 0.5
     assert settings.outbox.lease_duration_seconds == 15

@@ -1,5 +1,6 @@
 """Durable message document contracts, schemas, domain exceptions, and service."""
 
+from app.modules.messages.deletion import ChannelDeletionHandler
 from app.modules.messages.documents import (
     ChannelHistoryDeletedPayload,
     ChannelStreamDocument,
@@ -13,6 +14,7 @@ from app.modules.messages.documents import (
     require_standard_uuid,
 )
 from app.modules.messages.exceptions import (
+    ChannelDeletionContractError,
     ChannelStreamFencedError,
     MessageError,
     MessageValidationError,
@@ -21,6 +23,8 @@ from app.modules.messages.exceptions import (
 from app.modules.messages.outbox import OutboxProcessor, serialize_outbox_event
 from app.modules.messages.repository import MessageRepository
 from app.modules.messages.schemas import (
+    ChannelDeletedEventEnvelope,
+    ChannelDeletedNotificationPayload,
     ChannelHistoryResponse,
     MessageResult,
     SendMessageCommand,
@@ -28,6 +32,10 @@ from app.modules.messages.schemas import (
 from app.modules.messages.service import MessageService
 
 __all__ = [
+    "ChannelDeletedEventEnvelope",
+    "ChannelDeletedNotificationPayload",
+    "ChannelDeletionContractError",
+    "ChannelDeletionHandler",
     "ChannelHistoryDeletedPayload",
     "ChannelHistoryResponse",
     "ChannelStreamDocument",

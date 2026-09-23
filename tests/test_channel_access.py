@@ -157,7 +157,7 @@ async def test_rabbitmq_revocation_consumer_declares_durable_instance_queue(
         exclusive=False,
         auto_delete=False,
     )
-    assert queue.bind.await_count == 2
+    assert queue.bind.await_count == 3
     queue.consume.assert_awaited_once_with(consumer._on_message)
 
 
