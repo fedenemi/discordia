@@ -33,6 +33,12 @@ same protected Gateway adapter. Both clients support text/voice metadata and
 refresh server navigation after creation. Web and physical Android have local
 integrated evidence through Gateway and Servers. See `docs/channels-ui.md`.
 
+Web invitation management consumes DIS-124 through Gateway: duration and optional
+use limits, one-time link copy, paginated manageable metadata, and confirmed revocation.
+The backend must configure its invitation landing URL. Joining remains a separate
+feature. Read [the decisions and walkthrough](docs/invitations-decisions.md) for the
+auth/session boundary, secret handling, retry choices, and current limitations.
+
 ## Shared logic and platform UI
 
 Add business rules, services, types and stateful form behavior to `packages/shared/src`. Both UIs use the same login, registration, recovery and reset hooks. They only bind fields, display feedback and navigate. Home reads the shared session store; logout clears both user and any Gateway tokens.

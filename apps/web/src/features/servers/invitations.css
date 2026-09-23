@@ -1,0 +1,116 @@
+.invitation-management {
+  margin: 0 0 28px;
+}
+.invitation-workspace {
+  margin-top: 20px;
+  padding: clamp(16px, 3vw, 28px);
+  border: 1px solid #41415c;
+  border-radius: 16px;
+  background: #191925;
+}
+.invitation-workspace h2 {
+  margin-top: 0;
+}
+.invitation-workspace h3 {
+  font-size: 19px;
+}
+.invitation-create {
+  border-bottom: 1px solid #41415c;
+  padding-bottom: 24px;
+}
+.invitation-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+.invitation-workspace label {
+  display: block;
+  margin: 12px 0;
+  font-weight: 600;
+}
+.invitation-workspace input:not([type='checkbox']),
+.invitation-workspace select {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  border: 1px solid #62627b;
+  border-radius: 8px;
+  padding: 10px;
+  background: #10101a;
+  color: #f5f5fa;
+  font: inherit;
+  color-scheme: dark;
+}
+.invitation-workspace input[aria-invalid='true'],
+.invitation-workspace select[aria-invalid='true'] {
+  border-color: #ff939f;
+}
+.invitation-workspace .invitation-acknowledgement {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-weight: 400;
+}
+.invitation-acknowledgement input {
+  flex-shrink: 0;
+}
+.invitation-actions,
+.invitation-list-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.invitation-list-heading {
+  justify-content: space-between;
+  margin-top: 20px;
+}
+.invitation-list ul {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+.invitation-list li {
+  border: 1px solid #41415c;
+  border-radius: 12px;
+  padding: 18px;
+  background: #202030;
+}
+.invitation-list h4 {
+  margin: 0;
+}
+.invitation-metadata {
+  margin: 16px 0;
+  display: flex;
+  gap: 18px 32px;
+  flex-wrap: wrap;
+}
+.invitation-metadata dt {
+  font-size: 12px;
+  color: #b3b3c6;
+  margin-bottom: 5px;
+}
+.invitation-metadata dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.servers-shell .invitation-revoke {
+  color: #ffc0c6;
+  border-color: #89525c;
+}
+.invitation-confirm {
+  padding: 14px;
+  border-left: 3px solid #da9aa3;
+  background: #2e2330;
+}
+.invitation-workspace button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 800px) {
+  .invitation-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
