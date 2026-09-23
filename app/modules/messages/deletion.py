@@ -37,6 +37,24 @@ class ChannelDeletionHandler:
             deletion_event_id,
         )
 
+        await self.execute_purge(
+            channel_id=channel_id,
+            server_id=server_id,
+            deletion_event_id=deletion_event_id,
+        )
+
+        logger.info(
+            "Successfully completed channel deletion and recorded acknowledgement for channel %s",
+            channel_id,
+        )
+
+    async def execute_purge(
+        self,
+        channel_id: UUID,
+        server_id: UUID,
+        deletion_event_id: UUID,
+    ) -> None:
+        """Direct helper to execute the deletion workflow for known identifiers."""
         # 1. Establish or verify persistent fence
         await self._repository.fence_channel_stream(
             channel_id=channel_id,
@@ -65,47 +83,6 @@ class ChannelDeletionHandler:
                 break
 
         # 4. Finalize atomic tombstone update and outbox acknowledgement
-        candidate_purge_event_id = uuid4()
-        await self._repository.finalize_channel_purge(
-            channel_id=channel_id,
-            server_id=server_id,
-            deletion_event_id=deletion_event_id,
-            candidate_purge_event_id=candidate_purge_event_id,
-        )
-
-        logger.info(
-            "Successfully completed channel deletion and recorded acknowledgement for channel %s",
-            channel_id,
-        )
-
-    async def execute_purge(
-        self,
-        channel_id: UUID,
-        server_id: UUID,
-        deletion_event_id: UUID,
-    ) -> None:
-        """Direct helper to execute the deletion workflow for known identifiers."""
-        await self._repository.fence_channel_stream(
-            channel_id=channel_id,
-            server_id=server_id,
-            deletion_event_id=deletion_event_id,
-        )
-        while True:
-            purged = await self._repository.purge_channel_messages_batch(
-                channel_id=channel_id,
-                server_id=server_id,
-                batch_size=PURGE_BATCH_SIZE,
-            )
-            if purged == 0:
-                break
-        while True:
-            purged = await self._repository.purge_channel_outbox_batch(
-                channel_id=channel_id,
-                server_id=server_id,
-                batch_size=PURGE_BATCH_SIZE,
-            )
-            if purged == 0:
-                break
         await self._repository.finalize_channel_purge(
             channel_id=channel_id,
             server_id=server_id,
