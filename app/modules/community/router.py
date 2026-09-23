@@ -153,6 +153,8 @@ async def delete_channel_endpoint(
 ) -> ChannelDeletionResponse:
     """Delete a channel after authorization and explicit confirmation."""
     return await delete_channel(session, user_id, server_id, channel_id, body)
+
+
 Invitations = Annotated[InvitationService, Depends(get_invitation_service)]
 
 

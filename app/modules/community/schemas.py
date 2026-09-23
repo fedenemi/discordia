@@ -341,6 +341,8 @@ class ChannelDeletionResponse(BaseModel):
     channel_id: UUID
     server_id: UUID
     requested_at: datetime
+
+
 class CreateInvitationRequest(BaseModel):
     """Bound use counts to PostgreSQL integers and require an explicit timezone.
 

@@ -51,4 +51,3 @@ class TestChannelDeletionResponse:
         data = resp.model_dump(mode="json")
         assert data["channel_id"] == str(channel_id)
         assert data["server_id"] == str(server_id)
-

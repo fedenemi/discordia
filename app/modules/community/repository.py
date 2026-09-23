@@ -638,6 +638,8 @@ async def record_purge_acknowledgement(
 
     await session.flush()
     return tombstone
+
+
 class SqlAlchemyInvitationRepository:
     """Persist invitations within the request's single SQLAlchemy transaction.
 
