@@ -7,9 +7,11 @@ import {
   type ServerDetail,
   type ServersAdapter,
   type ChannelMessagesAdapter,
+  type InvitationsAdapter,
 } from '@discordia/shared';
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { CreateChannelForm } from './CreateChannelForm';
+import { InvitationsPanel } from './InvitationsPanel';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -78,6 +80,15 @@ export function ServerList({
           <ServerCard key={server.id} server={server} open={open} />
         ))}
       </div>
+      {state.nextCursor && !state.loading && (
+        <button
+          className="servers-primary"
+          disabled={state.loadingMore}
+          onClick={() => void state.loadMore()}
+        >
+          {state.loadingMore ? 'Cargando…' : 'Cargar más servidores'}
+        </button>
+      )}
     </>
   );
 }
@@ -134,10 +145,12 @@ export function ServerDetails({
   adapter,
   back,
   openChannel,
+  invitationsAdapter,
 }: AdapterProps & {
   id: string;
   back: () => void;
   openChannel: (channelId: string) => void;
+  invitationsAdapter?: InvitationsAdapter;
 }) {
   const state = useServerDetail(id, adapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
@@ -186,6 +199,12 @@ export function ServerDetails({
                 setConfirmation(`Canal ${channel.name} creado.`);
                 state.retry();
               }}
+            />
+          )}
+          {invitationsAdapter && (
+            <InvitationsPanel
+              serverId={state.data.id}
+              adapter={invitationsAdapter}
             />
           )}
           <ChannelGroups server={state.data} openChannel={openChannel} />

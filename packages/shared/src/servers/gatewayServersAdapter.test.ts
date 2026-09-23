@@ -72,14 +72,10 @@ function setup(response = jsonResponse(creationResponse, 201)) {
 }
 
 describe('Gateway Servers adapter', () => {
-  it('creates a server through the Gateway and remembers it for this session', async () => {
+  it('creates a server through the Gateway', async () => {
     const { adapter, fetch } = setup();
 
-    await expect(adapter.list()).resolves.toEqual([]);
     await expect(adapter.create('La Taberna')).resolves.toEqual(detail);
-    await expect(adapter.list()).resolves.toEqual([
-      { id: detail.id, name: detail.name },
-    ]);
 
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       'https://gateway.example.test/api/v1/servers',
@@ -96,6 +92,37 @@ describe('Gateway Servers adapter', () => {
           request_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
         }),
       },
+    );
+  });
+
+  it('loads bounded member pages from Servers, including after a new adapter instance', async () => {
+    const page = {
+      servers: [creationResponse.server],
+      next_cursor: '22222222-2222-4222-8222-222222222222',
+    };
+    const { adapter, fetch } = setup(jsonResponse(page));
+
+    await expect(adapter.list()).resolves.toEqual({
+      servers: [{ id: detail.id, name: detail.name }],
+      nextCursor: page.next_cursor,
+    });
+    fetch.mockResolvedValueOnce(jsonResponse(page));
+    await adapter.list(page.next_cursor);
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      'https://gateway.example.test/api/v1/servers?limit=50',
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer access-token',
+        },
+      },
+    );
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      `https://gateway.example.test/api/v1/servers?limit=50&cursor=${page.next_cursor}`,
+      expect.anything(),
     );
   });
 
@@ -203,16 +230,8 @@ describe('Gateway Servers adapter', () => {
     );
   });
 
-  it('clears cached summaries when the authenticated user changes', async () => {
+  it('requires an active session for each list read', async () => {
     const { adapter, getAuthorization } = setup();
-    await adapter.create('La Taberna');
-
-    getAuthorization.mockReturnValue({
-      accessToken: 'next-token',
-      userId: 'user-2',
-    });
-    await expect(adapter.list()).resolves.toEqual([]);
-
     getAuthorization.mockReturnValue(undefined);
     await expect(adapter.list()).rejects.toThrow(
       'La sesión terminó. Volvé a iniciar sesión.',

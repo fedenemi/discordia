@@ -22,16 +22,21 @@ In another terminal, run `npm run dev:mobile` for Expo or `npm run android` to o
 
 Web login and registration call their approved Users contracts through the configured Gateway and request browser refresh-token delivery through an HttpOnly cookie. Mobile login and registration request response-body delivery, keep the refresh token in the native secure store, restore and renew the session through the Gateway, and revoke it before local logout. Both clients' recovery and password-reset flows remain simulated. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
 
-Web and Mobile server creation and server-detail navigation use the protected
-Servers contracts through the Gateway. Until Servers publishes an
-accessible-server list, each client list contains only servers created during
-the current authenticated application session. Server icon upload remains
-pending its Infra dependency.
+Web and Mobile server creation, server-detail navigation, and paginated member
+server lists use protected Servers contracts through the Gateway. The list is
+loaded from current membership on each visit, including after a reload or a
+new login. Server icon upload remains pending its Infra dependency.
 
 Web and Mobile channel creation use the merged DIS-121 contract through the
 same protected Gateway adapter. Both clients support text/voice metadata and
 refresh server navigation after creation. Web and physical Android have local
 integrated evidence through Gateway and Servers. See `docs/channels-ui.md`.
+
+Web invitation management consumes DIS-124 through Gateway: duration and optional
+use limits, one-time link copy, paginated manageable metadata, and confirmed revocation.
+The backend must configure its invitation landing URL. Joining remains a separate
+feature. Read [the decisions and walkthrough](docs/invitations-decisions.md) for the
+auth/session boundary, secret handling, retry choices, and current limitations.
 
 ## Shared logic and platform UI
 
