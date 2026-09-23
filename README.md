@@ -34,10 +34,14 @@ bash tests/run-unit.sh discordia-gateway:local
 
 cd ../discordia-infra
 bash scripts/assert-gateway-session-contract.sh .env.test.example compose.test.yaml
+
+cd ../discordia-gateway
+bash tests/assert-password-recovery-contract.sh \
+  ../discordia-infra/.env.test.example ../discordia-infra/compose.test.yaml
 ```
 
-The last command creates an isolated keypair and temporary databases, exercises
-the real Users and Gateway images, and removes the stack afterward.
+The integration commands create isolated key material and temporary databases,
+exercise the real Users and Gateway images, and remove their stacks afterward.
 
 ## Render configuration
 
@@ -80,6 +84,24 @@ The Admin API is disabled. The status listener is internal to the container.
 Read [Gateway architecture](docs/architecture.md), [ADR 0002](docs/adr/0002-session-enforcement.md),
 and the [session walkthrough](docs/session-authentication-walkthrough.md) before
 changing the authentication boundary.
+
+## Password recovery through Gateway
+
+Clients use the same Gateway boundary for both recovery operations:
+
+```bash
+curl --request POST http://127.0.0.1:18006/api/v1/users/password-recovery-requests \
+  --header 'Content-Type: application/json' \
+  --data '{"email":"learner@example.com"}'
+
+curl --request POST http://127.0.0.1:18006/api/v1/users/password-resets \
+  --header 'Content-Type: application/json' \
+  --data '{"reset_id":"<reset-id>","token":"<recovery-token>","new_password":"<new-password>","new_password_confirmation":"<new-password>"}'
+```
+
+Neither route requires an access token. Gateway strips forged identity, applies the
+edge policy from [ADR 0003](docs/adr/0003-password-recovery-edge-policy.md), and
+preserves Users' response contract.
 
 ## Stop
 

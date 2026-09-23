@@ -29,6 +29,10 @@ plugins:
           path: /api/v1/users/sessions/refresh
         - method: DELETE
           path: /api/v1/users/sessions/current
+        - method: POST
+          path: /api/v1/users/password-recovery-requests
+        - method: POST
+          path: /api/v1/users/password-resets
   - name: correlation-id
     config:
       header_name: X-Request-ID
@@ -144,6 +148,37 @@ services:
               limit_by: ip
               policy: local
               fault_tolerant: false
+      - name: users-password-recovery-requests
+        paths:
+          - ~/api/v1/users/password-recovery-requests$
+        regex_priority: 100
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 5
+              limit_by: ip
+              policy: local
+              fault_tolerant: false
+              error_message: Too many password recovery requests. Try again later.
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 8
+              size_unit: kilobytes
+      - name: users-password-resets
+        paths:
+          - ~/api/v1/users/password-resets$
+        regex_priority: 100
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 8
+              size_unit: kilobytes
       - name: users-api
         paths:
           - /api/v1/users
