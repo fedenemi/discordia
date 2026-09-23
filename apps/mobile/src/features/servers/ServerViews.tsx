@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import {
+  ActivityIndicator,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -13,10 +14,14 @@ import {
   useCreateServer,
   useServerList,
   useServerDetail,
+  useServerUnreadSnapshots,
   serverInitials,
   type ServerDetail,
+  type ServerUnreadSnapshot,
+  type UnreadAdapter,
 } from '@discordia/shared';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
+import { mobileUnreadAdapter } from '../../core/mobileUnreadAdapter';
 import { CreateChannelForm } from './CreateChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
 import { ReadFeedback, ServerButton } from './ServerControls';
@@ -25,12 +30,19 @@ import { styles } from './styles';
 export function ServerList({
   create,
   open,
+  unreadAdapter = mobileUnreadAdapter,
 }: {
   create: () => void;
   open: (id: string) => void;
+  unreadAdapter?: UnreadAdapter;
 }) {
   const state = useServerList(mobileServersAdapter);
-  useFocusEffect(state.retry);
+  const unread = useServerUnreadSnapshots(
+    state.data.map(server => server.id),
+    unreadAdapter,
+  );
+  useRefreshAfterFirstFocus(state.retry);
+  useRefreshAfterFirstFocus(unread.retry);
   return (
     <FlatList
       contentContainerStyle={styles.content}
@@ -45,6 +57,7 @@ export function ServerList({
           <Text style={styles.text}>Un lugar para encontrarte con tu gente.</Text>
           <ServerButton title="Crear servidor" primary onPress={create} />
           <ReadFeedback {...state} />
+          <UnreadFeedback {...unread} />
         </View>
       }
       ListEmptyComponent={
@@ -60,7 +73,9 @@ export function ServerList({
           </View>
         ) : null
       }
-      renderItem={({ item }) => <ServerCard server={item} open={open} />}
+      renderItem={({ item }) => (
+        <ServerCard server={item} open={open} unread={unread.snapshots[item.id]} />
+      )}
       ListFooterComponent={
         state.nextCursor && !state.loading ? (
           <ServerButton
@@ -125,14 +140,26 @@ export function CreateServer({
   );
 }
 
-export function ServerDetails({ id, back }: { id: string; back: () => void }) {
+export function ServerDetails({
+  id,
+  back,
+  unreadAdapter = mobileUnreadAdapter,
+}: {
+  id: string;
+  back: () => void;
+  unreadAdapter?: UnreadAdapter;
+}) {
   const state = useServerDetail(id, mobileServersAdapter);
+  const unread = useServerUnreadSnapshots([id], unreadAdapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [confirmation, setConfirmation] = useState('');
+  useRefreshAfterFirstFocus(state.retry);
+  useRefreshAfterFirstFocus(unread.retry);
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <ServerButton title="Volver a mis servidores" onPress={back} />
       <ReadFeedback {...state} />
+      <UnreadFeedback {...unread} />
       {state.data && (
         <>
           <Text style={styles.eyebrow}>TU SERVIDOR</Text>
@@ -140,6 +167,9 @@ export function ServerDetails({ id, back }: { id: string; back: () => void }) {
             {state.data.name}
           </Text>
           <Text style={styles.text}>Estos son los canales de tu comunidad.</Text>
+          {unread.snapshots[id]?.hasUnread ? (
+            <UnreadBadge label="Actividad sin leer" />
+          ) : null}
           <InvitationsPanel serverId={state.data.id} />
           <ServerButton
             title="Crear canal"
@@ -174,9 +204,15 @@ export function ServerDetails({ id, back }: { id: string; back: () => void }) {
               {state.data?.channels
                 .filter(channel => channel.kind === kind)
                 .map(channel => (
-                  <Text key={channel.id} style={styles.channel}>
-                    {kind === 'text' ? '#' : '◖◗'} {channel.name}
-                  </Text>
+                  <View key={channel.id} style={styles.channel}>
+                    <Text style={styles.channelText}>
+                      {kind === 'text' ? '#' : '◖◗'} {channel.name}
+                    </Text>
+                    {kind === 'text' &&
+                    unread.snapshots[id]?.unreadChannelIds.includes(channel.id) ? (
+                      <UnreadBadge label="Sin leer" />
+                    ) : null}
+                  </View>
                 ))}
             </View>
           ))}
@@ -192,9 +228,11 @@ export function ServerDetails({ id, back }: { id: string; back: () => void }) {
 function ServerCard({
   server,
   open,
+  unread,
 }: {
   server: { id: string; name: string };
   open: (id: string) => void;
+  unread?: ServerUnreadSnapshot;
 }) {
   return (
     <View style={styles.card}>
@@ -205,10 +243,57 @@ function ServerCard({
         <Text accessibilityRole="header" style={styles.subtitle}>
           {server.name}
         </Text>
+        {unread?.hasUnread ? <UnreadBadge label="Actividad sin leer" /> : null}
         <Text style={styles.hint}>Tu espacio de texto y voz</Text>
         <ServerButton title={`Abrir ${server.name}`} onPress={() => open(server.id)} />
       </View>
     </View>
+  );
+}
+
+function UnreadBadge({ label }: { label: string }) {
+  return (
+    <View accessibilityLabel={label} style={styles.unreadBadge}>
+      <Text style={styles.unreadBadgeText}>{label}</Text>
+    </View>
+  );
+}
+
+function UnreadFeedback({
+  loading,
+  error,
+  retry,
+}: {
+  loading: boolean;
+  error: string;
+  retry: () => void;
+}) {
+  if (loading) {
+    return (
+      <View accessibilityLiveRegion="polite" style={styles.unreadFeedback}>
+        <ActivityIndicator color="#ABA8FF" />
+        <Text style={styles.text}>Actualizando actividad sin leer…</Text>
+      </View>
+    );
+  }
+  if (!error) return null;
+  return (
+    <View style={[styles.errorBox, styles.unreadFeedback]}>
+      <Text accessibilityRole="alert" style={styles.error}>
+        {error}
+      </Text>
+      <ServerButton title="Reintentar indicadores" onPress={retry} />
+    </View>
+  );
+}
+
+function useRefreshAfterFirstFocus(refresh: () => void) {
+  const focusedOnce = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (focusedOnce.current) refresh();
+      else focusedOnce.current = true;
+    }, [refresh]),
   );
 }
 

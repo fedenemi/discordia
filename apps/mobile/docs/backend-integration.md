@@ -22,6 +22,14 @@ bundle evidence but still needs an on-device integrated check. Other product HTT
 endpoints, public OpenAPI documents, and an authenticated realtime protocol are
 still pending.
 
+Mobile unread indicators consume
+`GET /api/v1/notifications/servers/{server_id}/unread` through Gateway. The
+shared reader supplies an aggregate server flag and visible unread text-channel
+IDs; Notifications remains authoritative. Mobile refreshes the snapshot when
+server navigation regains focus, retains navigation during partial failures,
+and exposes an independent retry. Component and bundle evidence is available;
+live integrated and physical Android acceptance remain pending.
+
 The existing Communications `/ws` endpoint is an unauthenticated development
 handshake. It cannot authenticate a user, send messages, replay history, or
 signal a call. Build mobile UI with fixtures until a production contract is
@@ -53,6 +61,7 @@ service code.
 | Create and open a server                                                | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending       |
 | Create text and voice channel metadata                                  | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android     |
 | Create, list, share, and revoke server invitations                      | Versioned HTTP through the gateway                            | Integrated; physical Android check pending      |
+| Load server and channel unread indicators                               | Versioned HTTP through the gateway                            | Mobile integrated; physical check pending       |
 | Save a profile, change a role, load a list or history                   | Versioned HTTP through the gateway                            | Contract pending                                |
 | Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                                |
 | Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending       |
