@@ -215,7 +215,6 @@ async def _handle_send_message(
         await websocket.send_json(err.model_dump(mode="json"))
 
 
-
 @router.websocket("/ws")
 async def websocket_connection(
     websocket: WebSocket,
