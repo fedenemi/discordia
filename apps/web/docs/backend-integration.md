@@ -26,6 +26,25 @@ client. DIS-134 Infra wiring and DIS-150 Servers access decisions are complete.
 DIS-135 therefore keeps the Web conversation behind an injectable fixture until
 a non-leaking browser handshake contract is approved.
 
+## Invitation management
+
+Web creates, lists, and revokes invitations through the DIS-124 Gateway contract:
+`POST`/`GET /api/v1/servers/{server_id}/invitations` and
+`DELETE /api/v1/servers/{server_id}/invitations/{invitation_id}`. The shared invitation
+adapter uses the existing in-memory access token. Servers owns permission filtering;
+denial and missing resources share 404. Creation returns a one-time link, while lists
+return only active manageable metadata with a cursor.
+
+The creation form presents a lifetime rather than asking for a calendar deadline.
+Web converts that choice to the exact UTC `expires_at` required by Servers; "Never"
+maps to `null`. Seven days is the initial choice. Use limits remain independent.
+
+The Servers deployment must include DIS-124 and configure its existing
+`INVITATIONS_LANDING_URL`. The client copies that complete URL unchanged. New-link
+creation has no automatic retry or idempotency guarantee. Joining and landing/login
+continuation remain DIS-127/DIS-128. See the [decisions and code walkthrough](../../../docs/invitations-decisions.md)
+for token handling, session isolation, limits, errors, and verification boundaries.
+
 ## Backend boundary
 
 | Concern                                                 | Owner          | Web client responsibility                                                                |

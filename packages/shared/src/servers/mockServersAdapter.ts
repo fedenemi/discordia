@@ -37,7 +37,10 @@ async function waitForSession(): Promise<void> {
 export const mockServersAdapter: ServersAdapter = {
   async list() {
     await waitForSession();
-    return servers.map(({ id, name }) => ({ id, name }));
+    return {
+      servers: servers.map(({ id, name }) => ({ id, name })),
+      nextCursor: null,
+    };
   },
   async open(id) {
     await waitForSession();

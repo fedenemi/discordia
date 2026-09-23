@@ -180,7 +180,10 @@ describe('Server UI journey', () => {
       channels: [{ id: 'channel-1', name: 'general', kind: 'text' as const }],
     };
     const serversAdapter: ServersAdapter = {
-      list: vi.fn().mockResolvedValue([server]),
+      list: vi.fn().mockResolvedValue({
+        servers: [server],
+        nextCursor: null,
+      }),
       open: vi.fn().mockResolvedValue(server),
       create: vi.fn(),
       createChannel: vi.fn(),
@@ -222,6 +225,28 @@ describe('Server UI journey', () => {
     );
   });
 
+  it('shows a next-page control until all member servers are loaded', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      list: vi
+        .fn()
+        .mockResolvedValueOnce({
+          servers: [{ id: 'server-1', name: 'La Taberna' }],
+          nextCursor: 'cursor-1',
+        })
+        .mockResolvedValueOnce({
+          servers: [{ id: 'server-2', name: 'Otra comunidad' }],
+          nextCursor: null,
+        }),
+    };
+    show(adapter);
+    await screen.findByRole('button', { name: 'Abrir La Taberna' });
+    click('Cargar más servidores');
+    await screen.findByRole('button', { name: 'Abrir Otra comunidad' });
+    expect(
+      screen.queryByRole('button', { name: 'Cargar más servidores' }),
+    ).toBeNull();
+  });
   it('creates text or voice channels and refreshes the visible list', async () => {
     show();
     await screen.findByText('Tu comunidad empieza acá');
