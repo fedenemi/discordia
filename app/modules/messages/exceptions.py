@@ -15,3 +15,7 @@ class ChannelStreamFencedError(MessageError):
 
 class SequenceAllocationError(MessageError):
     """Raised when sequence allocation fails due to concurrent modifications."""
+
+
+class ChannelDeletionContractError(MessageError):
+    """Raised when incoming channel deletion metadata violates the business contract."""

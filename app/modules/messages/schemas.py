@@ -1,7 +1,8 @@
 """Pydantic schemas for message commands and results."""
 
 import re
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
@@ -87,3 +88,42 @@ class EventEnvelope[PayloadT](BaseModel):
     type: str
     occurred_at: datetime
     payload: PayloadT
+
+
+class ChannelDeletedNotificationPayload(BaseModel):
+    """Describe the incoming channel deletion payload from Servers."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    channel_id: UUID
+    server_id: UUID
+    channel_name: str
+    channel_kind: Literal["text", "voice"]
+    access_version: int = Field(gt=0)
+    requested_by_user_id: UUID
+    requested_at: datetime
+
+    @field_validator("requested_at")
+    @classmethod
+    def validate_requested_at(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("requested_at must be timezone-aware")
+        return value.astimezone(UTC)
+
+
+class ChannelDeletedEventEnvelope(BaseModel):
+    """Event envelope for servers.channel_deleted.v1."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    id: UUID
+    type: Literal["servers.channel_deleted.v1"] = "servers.channel_deleted.v1"
+    occurred_at: datetime
+    payload: ChannelDeletedNotificationPayload
+
+    @field_validator("occurred_at")
+    @classmethod
+    def validate_occurred_at(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("occurred_at must be timezone-aware")
+        return value.astimezone(UTC)
