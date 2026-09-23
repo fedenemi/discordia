@@ -18,6 +18,7 @@ import {
 } from '@discordia/shared';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
 import { CreateChannelForm } from './CreateChannelForm';
+import { InvitationsPanel } from './InvitationsPanel';
 import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
 
@@ -139,6 +140,7 @@ export function ServerDetails({ id, back }: { id: string; back: () => void }) {
             {state.data.name}
           </Text>
           <Text style={styles.text}>Estos son los canales de tu comunidad.</Text>
+          <InvitationsPanel serverId={state.data.id} />
           <ServerButton
             title="Crear canal"
             primary
