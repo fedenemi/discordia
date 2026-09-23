@@ -252,6 +252,22 @@ class ServerNavigationResponse(BaseModel):
     channels: list[NavigationChannelResponse]
 
 
+class ServerListQuery(BaseModel):
+    """Bound each member's navigation list to one database-backed page."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=100)
+    cursor: UUID | None = None
+
+
+class ServerListResponse(BaseModel):
+    """Return only member-visible server summaries and an optional next position."""
+
+    servers: list[NavigationServerResponse]
+    next_cursor: UUID | None
+
+
 class CreateChannelRequest(BaseModel):
     """Client payload for creating a text or voice channel in a server."""
 
