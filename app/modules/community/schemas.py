@@ -174,12 +174,3 @@ class ChannelDeletionResponse(BaseModel):
     channel_id: UUID
     server_id: UUID
     requested_at: datetime
-
-
-class PurgeAcknowledgementRequest(BaseModel):
-    """Payload from Communications or Notifications confirming purge completion."""
-
-    channel_id: UUID
-    server_id: UUID
-    service: str = Field(pattern="^(communications|notifications)$")
-    event_id: UUID
