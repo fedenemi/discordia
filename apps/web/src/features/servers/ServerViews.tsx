@@ -78,6 +78,15 @@ export function ServerList({
           <ServerCard key={server.id} server={server} open={open} />
         ))}
       </div>
+      {state.nextCursor && !state.loading && (
+        <button
+          className="servers-primary"
+          disabled={state.loadingMore}
+          onClick={() => void state.loadMore()}
+        >
+          {state.loadingMore ? 'Cargando…' : 'Cargar más servidores'}
+        </button>
+      )}
     </>
   );
 }

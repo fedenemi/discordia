@@ -136,6 +136,28 @@ describe('Server UI journey', () => {
       ).toBeInTheDocument(),
     );
   });
+  it('shows a next-page control until all member servers are loaded', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      list: vi
+        .fn()
+        .mockResolvedValueOnce({
+          servers: [{ id: 'server-1', name: 'La Taberna' }],
+          nextCursor: 'cursor-1',
+        })
+        .mockResolvedValueOnce({
+          servers: [{ id: 'server-2', name: 'Otra comunidad' }],
+          nextCursor: null,
+        }),
+    };
+    show(adapter);
+    await screen.findByRole('button', { name: 'Abrir La Taberna' });
+    click('Cargar más servidores');
+    await screen.findByRole('button', { name: 'Abrir Otra comunidad' });
+    expect(
+      screen.queryByRole('button', { name: 'Cargar más servidores' }),
+    ).toBeNull();
+  });
   it('creates text or voice channels and refreshes the visible list', async () => {
     show();
     await screen.findByText('Tu comunidad empieza acá');
