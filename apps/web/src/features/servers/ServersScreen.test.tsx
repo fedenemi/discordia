@@ -173,6 +173,57 @@ describe('Server UI journey', () => {
     await screen.findByRole('heading', { name: 'Comunidad' });
   });
 
+  it('loads older channel history and renders it in chronological order', async () => {
+    const serversAdapter: ServersAdapter = {
+      list: vi.fn().mockResolvedValue([serverDetail]),
+      open: vi.fn().mockResolvedValue(serverDetail),
+      create: vi.fn(),
+      createChannel: vi.fn(),
+    };
+    const channelMessage = (sequence: number) => ({
+      id: `message-${sequence}`,
+      serverId: 'server-1',
+      channelId: 'text-1',
+      authorId: 'member-1',
+      clientMessageId: `client-${sequence}`,
+      sequence,
+      content: `Mensaje ${sequence}`,
+      createdAt: `2026-09-18T20:00:0${sequence}.000Z`,
+      own: false,
+    });
+    const loadHistory = vi
+      .fn()
+      .mockResolvedValueOnce({
+        messages: [channelMessage(2)],
+        nextCursor: 'older',
+      })
+      .mockResolvedValueOnce({ messages: [channelMessage(1)] });
+    const messagesAdapter: ChannelMessagesAdapter = {
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return {
+          loadHistory,
+          close: vi.fn(),
+          send: vi.fn().mockResolvedValue(channelMessage(3)),
+        };
+      },
+    };
+    window.history.replaceState(
+      null,
+      '',
+      '/home#server/server-1/channel/text-1',
+    );
+    show(serversAdapter, messagesAdapter);
+
+    expect(await screen.findByText('Mensaje 2')).toBeInTheDocument();
+    click('Cargar mensajes anteriores');
+    expect(await screen.findByText('Mensaje 1')).toBeInTheDocument();
+    expect(
+      screen.getAllByText(/^Mensaje \d$/).map(({ textContent }) => textContent),
+    ).toEqual(['Mensaje 1', 'Mensaje 2']);
+    expect(loadHistory).toHaveBeenNthCalledWith(2, { cursor: 'older' });
+  });
+
   it('keeps the draft when the channel denies sending', async () => {
     const server = {
       id: 'server-1',
@@ -189,6 +240,7 @@ describe('Server UI journey', () => {
       async connect(_context, listener) {
         listener.onStatus('connected');
         return {
+          loadHistory: vi.fn().mockResolvedValue({ messages: [] }),
           close: vi.fn(),
           send: vi
             .fn()

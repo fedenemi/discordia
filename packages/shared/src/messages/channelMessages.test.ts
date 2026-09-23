@@ -4,6 +4,7 @@ import {
   ChannelMessagesError,
   channelMessagesErrorMessage,
   mergeChannelMessage,
+  mergeChannelMessages,
   validateChannelMessage,
   type ChannelMessage,
 } from './channelMessages';
@@ -55,6 +56,14 @@ describe('channel message contract', () => {
     expect(mergeChannelMessage(ordered, message(1, { id: 'another-id' }))).toBe(
       ordered,
     );
+  });
+
+  it('merges paginated history in chronological order without duplicates', () => {
+    const merged = mergeChannelMessages(
+      [message(3)],
+      [message(2), message(1), message(3)],
+    );
+    expect(merged.map(({ sequence }) => sequence)).toEqual([1, 2, 3]);
   });
 
   it('keeps transport details private unless they are already safe client errors', () => {

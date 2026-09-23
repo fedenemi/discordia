@@ -24,7 +24,9 @@ catch-up. Gateway also routes `/ws`, but the standard browser `WebSocket`
 constructor cannot attach the `Authorization` header used by the verified test
 client. DIS-134 Infra wiring and DIS-150 Servers access decisions are complete.
 DIS-135 therefore keeps the Web conversation behind an injectable fixture until
-a non-leaking browser handshake contract is approved.
+a non-leaking browser handshake contract is approved. DIS-138 adds paginated
+history and sequence-based catch-up to that client-owned boundary without
+claiming that its opaque fixture cursor is a backend API contract.
 
 ## Backend boundary
 
@@ -50,7 +52,7 @@ service code.
 | Sign in or register                                          | Versioned HTTP through the gateway                            | Login and registration wired in Web         |
 | Create or open a server                                      | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter    |
 | Create text or voice channel metadata                        | Versioned HTTP through the gateway                            | Integrated and verified locally             |
-| Save a profile, change a role, load a remote list or history | Versioned HTTP through the gateway                            | Frontend integration pending                |
+| Save a profile, change a role, load a remote list or history | Versioned HTTP through the gateway                            | History UI ready; remote contract pending   |
 | Deliver a live channel message                               | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; browser handshake pending |
 | Deliver presence, room changes, or call signaling            | Authenticated WebSocket through the gateway to Communications | Protocol pending                            |
 | Send audio, video, or screen frames                          | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending   |

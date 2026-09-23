@@ -47,6 +47,14 @@
 .messages-error p {
   margin: 0;
 }
+.messages-recovered {
+  margin: 18px 0 0;
+  padding: 10px 14px;
+  border: 1px solid #37664c;
+  border-radius: 10px;
+  background: #183225;
+  color: #a9f5c4;
+}
 .messages-list {
   min-height: 340px;
   max-height: min(52dvh, 560px);
@@ -56,6 +64,14 @@
   flex-direction: column;
   justify-content: flex-end;
   gap: 8px;
+}
+.messages-load-previous {
+  align-self: center;
+  margin-bottom: 10px;
+}
+.messages-history-status {
+  margin: auto;
+  color: #c8c8d8;
 }
 .messages-empty {
   margin: auto;
