@@ -8,9 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community import repository
 from app.modules.community.schemas import (
-    ChannelDeletionResponse,
     ChannelAccessDecisionRequest,
     ChannelAccessDecisionResponse,
+    ChannelDeletionResponse,
     ChannelDetailResponse,
     ChannelResponse,
     ChannelVisibilityResponse,
