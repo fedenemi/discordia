@@ -18,6 +18,7 @@ from app.modules.community.schemas import (
     CreateServerResponse,
     NavigationChannelResponse,
     NavigationServerResponse,
+    ServerListResponse,
     ServerNavigationResponse,
     ServerResponse,
     decode_visibility_cursor,
@@ -93,6 +94,35 @@ async def get_server_navigation(
             )
             for channel in channels
         ],
+    )
+
+
+async def list_member_servers(
+    session: AsyncSession,
+    user_id: UUID,
+    limit: int,
+    cursor: UUID | None,
+) -> ServerListResponse:
+    """List only current memberships, one bounded page at a time.
+
+    The cursor names a membership position, not authority. It must still belong
+    to the authenticated user; a stale or foreign position is invalid rather than
+    a way to discover another community. No application-side list is cached.
+    """
+    position = None
+    if cursor is not None:
+        position = await repository.find_list_cursor(session, user_id, cursor)
+        if position is None:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT)
+
+    rows = await repository.list_servers_for_member(session, user_id, limit, position)
+    page = rows[:limit]
+    return ServerListResponse(
+        servers=[
+            NavigationServerResponse(id=server.id, name=server.name, icon_url=server.icon_url)
+            for server, _ in page
+        ],
+        next_cursor=page[-1][1].id if len(rows) > limit else None,
     )
 
 

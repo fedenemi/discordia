@@ -37,6 +37,11 @@ decisions for every requested resource.
 Direct service calls are limited to health, OpenAPI, isolated tests, and trusted
 local diagnostics. They are not an alternative client integration path.
 
+`GET /api/v1/servers` reads current membership rows to return bounded navigation
+summaries. It uses the existing `(user_id, joined_at, id)` index for keyset pages;
+the cursor is a position, not permission. Each page rechecks membership, so a
+removed member cannot keep discovering a server from an earlier list response.
+
 
 ## Internal channel-access provider
 
