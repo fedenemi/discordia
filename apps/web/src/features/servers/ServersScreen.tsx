@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   type AuthenticatedUser,
   type ServersAdapter,
+  type InvitationsAdapter,
   mockServersAdapter,
 } from '@discordia/shared';
 import { ServerList, ServerDetails, CreateServer } from './ServerViews';
@@ -14,6 +15,7 @@ type Props = Readonly<{
   logoutBusy: boolean;
   logoutError: string;
   adapter?: ServersAdapter;
+  invitationsAdapter?: InvitationsAdapter;
 }>;
 
 function useServerNavigation() {
@@ -45,6 +47,7 @@ export function ServersScreen({
   logoutBusy,
   logoutError,
   adapter = mockServersAdapter,
+  invitationsAdapter,
 }: Props) {
   const { page, navigate } = useServerNavigation();
   const content = useRef<HTMLElement>(null);
@@ -74,6 +77,7 @@ export function ServersScreen({
             id={page.slice(7)}
             adapter={adapter}
             back={() => navigate('')}
+            invitationsAdapter={invitationsAdapter}
           />
         ) : (
           <ServerList
