@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   channelMessagesErrorMessage,
   mergeChannelMessage,
+  mergeChannelMessages,
   validateChannelMessage,
   type ChannelConnectionStatus,
   type ChannelMessage,
@@ -32,26 +33,64 @@ export function useChannelMessages(
   const [error, setError] = useState('');
   const [status, setStatus] = useState<ChannelConnectionStatus>('connecting');
   const [sending, setSending] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(true);
+  const [historyError, setHistoryError] = useState('');
+  const [historyCursor, setHistoryCursor] = useState<string>();
+  const [recoveredMessages, setRecoveredMessages] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const connection = useRef<ChannelMessagesConnection | undefined>(undefined);
   const sendingRef = useRef(false);
+  const messagesRef = useRef<readonly ChannelMessage[]>([]);
+
+  const updateMessages = useCallback(
+    (
+      update: (current: readonly ChannelMessage[]) => readonly ChannelMessage[],
+    ) => {
+      setMessages((current) => {
+        const next = update(current);
+        messagesRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    messagesRef.current = [];
+    setMessages([]);
+    setHistoryCursor(undefined);
+    setHistoryError('');
+    setLoadingHistory(true);
+    setRecoveredMessages(0);
+  }, [channelId, serverId]);
 
   useEffect(() => {
     let active = true;
+    const afterSequence = messagesRef.current.at(-1)?.sequence;
+    let recovered = 0;
     connection.current?.close();
     connection.current = undefined;
     setStatus('connecting');
     setError('');
+    if (afterSequence === undefined) setLoadingHistory(true);
     void adapter
       .connect(
-        { serverId, channelId },
+        { serverId, channelId, afterSequence },
         {
           onStatus(next) {
             if (active) setStatus(next);
           },
           onMessage(message) {
             if (active) {
-              setMessages((current) => mergeChannelMessage(current, message));
+              if (
+                afterSequence !== undefined &&
+                message.sequence > afterSequence
+              ) {
+                recovered += 1;
+              }
+              updateMessages((current) =>
+                mergeChannelMessage(current, message),
+              );
             }
           },
           onError(failure) {
@@ -60,14 +99,36 @@ export function useChannelMessages(
         },
       )
       .then(
-        (opened) => {
-          if (active) connection.current = opened;
-          else opened.close();
+        async (opened) => {
+          if (!active) {
+            opened.close();
+            return;
+          }
+          connection.current = opened;
+          setRecoveredMessages(recovered);
+          if (afterSequence !== undefined) return;
+          setLoadingHistory(true);
+          setHistoryError('');
+          try {
+            const page = await opened.loadHistory();
+            if (!active) return;
+            updateMessages((current) =>
+              mergeChannelMessages(current, page.messages),
+            );
+            setHistoryCursor(page.nextCursor);
+          } catch (failure) {
+            if (active) {
+              setHistoryError(channelMessagesErrorMessage(failure));
+            }
+          } finally {
+            if (active) setLoadingHistory(false);
+          }
         },
         (failure: unknown) => {
           if (active) {
             setStatus('error');
             setError(channelMessagesErrorMessage(failure));
+            setLoadingHistory(false);
           }
         },
       );
@@ -76,7 +137,27 @@ export function useChannelMessages(
       connection.current?.close();
       connection.current = undefined;
     };
-  }, [adapter, attempt, channelId, serverId]);
+  }, [adapter, attempt, channelId, serverId, updateMessages]);
+
+  async function loadPrevious() {
+    if (loadingHistory || !historyCursor) return;
+    const opened = connection.current;
+    if (!opened) {
+      setHistoryError('Esperá a que termine de conectarse el canal.');
+      return;
+    }
+    setLoadingHistory(true);
+    setHistoryError('');
+    try {
+      const page = await opened.loadHistory({ cursor: historyCursor });
+      updateMessages((current) => mergeChannelMessages(current, page.messages));
+      setHistoryCursor(page.nextCursor);
+    } catch (failure) {
+      setHistoryError(channelMessagesErrorMessage(failure));
+    } finally {
+      setLoadingHistory(false);
+    }
+  }
 
   function setDraft(value: string) {
     setDraftValue(value);
@@ -104,7 +185,7 @@ export function useChannelMessages(
         clientMessageId: createClientMessageId(),
         content: draft,
       });
-      setMessages((current) => mergeChannelMessage(current, persisted));
+      updateMessages((current) => mergeChannelMessage(current, persisted));
       setDraftValue('');
     } catch (failure) {
       setError(channelMessagesErrorMessage(failure));
@@ -122,6 +203,11 @@ export function useChannelMessages(
     error,
     status,
     sending,
+    loadingHistory,
+    historyError,
+    hasPrevious: historyCursor !== undefined,
+    recoveredMessages,
+    loadPrevious,
     send,
     retry: useCallback(() => setAttempt((value) => value + 1), []),
   };

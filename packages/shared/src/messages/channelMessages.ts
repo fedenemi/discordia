@@ -22,6 +22,16 @@ export type SendChannelMessage = Readonly<{
 export type ChannelConnectionStatus =
   'connecting' | 'connected' | 'error' | 'closed';
 
+export type ChannelHistoryPage = Readonly<{
+  messages: readonly ChannelMessage[];
+  nextCursor?: string;
+}>;
+
+export type ChannelHistoryRequest = Readonly<{
+  cursor?: string;
+  limit?: number;
+}>;
+
 export type ChannelMessagesListener = Readonly<{
   onStatus(status: ChannelConnectionStatus): void;
   onMessage(message: ChannelMessage): void;
@@ -29,13 +39,18 @@ export type ChannelMessagesListener = Readonly<{
 }>;
 
 export type ChannelMessagesConnection = Readonly<{
+  loadHistory(request?: ChannelHistoryRequest): Promise<ChannelHistoryPage>;
   send(command: SendChannelMessage): Promise<ChannelMessage>;
   close(): void;
 }>;
 
 export type ChannelMessagesAdapter = Readonly<{
   connect(
-    context: Readonly<{ serverId: string; channelId: string }>,
+    context: Readonly<{
+      serverId: string;
+      channelId: string;
+      afterSequence?: number;
+    }>,
     listener: ChannelMessagesListener,
   ): Promise<ChannelMessagesConnection>;
 }>;
@@ -83,4 +98,11 @@ export function mergeChannelMessage(
       left.sequence - right.sequence ||
       left.createdAt.localeCompare(right.createdAt),
   );
+}
+
+export function mergeChannelMessages(
+  current: readonly ChannelMessage[],
+  incoming: readonly ChannelMessage[],
+): readonly ChannelMessage[] {
+  return incoming.reduce(mergeChannelMessage, current);
 }
