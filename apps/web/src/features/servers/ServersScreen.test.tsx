@@ -189,6 +189,7 @@ describe('Server UI journey', () => {
       async connect(_context, listener) {
         listener.onStatus('connected');
         return {
+          loadHistory: vi.fn().mockResolvedValue({ messages: [] }),
           close: vi.fn(),
           send: vi
             .fn()
