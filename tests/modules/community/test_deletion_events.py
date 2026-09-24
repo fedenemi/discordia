@@ -1,0 +1,142 @@
+"""Checks for the durable deletion publication and receipt boundaries."""
+
+import json
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
+
+import pytest
+
+from app.modules.community.deletion_events import (
+    HISTORY_ACK,
+    STATE_ACK,
+    ChannelDeletionAcknowledgementHandler,
+    ChannelDeletionPublisherWorker,
+)
+from app.modules.community.repository import record_purge_acknowledgement
+
+
+class FakeSession:
+    def __init__(self, row=None) -> None:
+        self.row = row
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return None
+
+    def begin(self):
+        return self
+
+    async def scalar(self, _statement):
+        return self.row
+
+
+async def test_outbox_keeps_same_event_for_retry_after_broker_failure() -> None:
+    event_id = uuid4()
+    row = SimpleNamespace(
+        id=event_id,
+        created_at=datetime.now(UTC),
+        payload={"channel_id": str(uuid4()), "requested_at": datetime.now(UTC).isoformat()},
+        attempt_count=0,
+        available_at=datetime.now(UTC),
+        published_at=None,
+        last_error_code=None,
+    )
+    publisher = AsyncMock()
+    publisher.publish.side_effect = [RuntimeError("broker unavailable"), None]
+    worker = ChannelDeletionPublisherWorker(lambda: FakeSession(row), publisher, 1)
+
+    assert await worker.run_once() is True
+    assert row.published_at is None
+    assert row.last_error_code == "rabbitmq_unavailable"
+    assert row.attempt_count == 1
+
+    assert await worker.run_once() is True
+    assert row.published_at is not None
+    assert row.attempt_count == 2
+    assert [call.args[0] for call in publisher.publish.call_args_list] == [event_id, event_id]
+    first_body = json.loads(publisher.publish.call_args_list[0].args[2])
+    assert first_body["id"] == str(event_id)
+    assert first_body["type"] == "servers.channel_deleted.v1"
+    assert first_body["occurred_at"].endswith("Z")
+    assert first_body["payload"]["requested_at"].endswith("Z")
+
+
+@pytest.mark.parametrize(
+    ("event_type", "source_field", "owner"),
+    [
+        (HISTORY_ACK, "deletion_event_id", "communications"),
+        (STATE_ACK, "source_event_id", "notifications"),
+    ],
+)
+async def test_receipts_pass_source_identity_to_repository(event_type, source_field, owner) -> None:
+    server_id, channel_id, source_id = uuid4(), uuid4(), uuid4()
+    body = json.dumps(
+        {
+            "id": str(uuid4()),
+            "type": event_type,
+            "occurred_at": datetime.now(UTC).isoformat(),
+            "payload": {
+                "server_id": str(server_id),
+                "channel_id": str(channel_id),
+                source_field: str(source_id),
+                "purged_at" if owner == "communications" else "completed_at": (
+                    datetime.now(UTC).isoformat()
+                ),
+            },
+        }
+    ).encode()
+    session = FakeSession()
+    handler = ChannelDeletionAcknowledgementHandler(lambda: session)
+    with patch(
+        "app.modules.community.deletion_events.record_purge_acknowledgement", new_callable=AsyncMock
+    ) as record:
+        await handler.handle(event_type, body)
+    record.assert_awaited_once_with(session, channel_id, server_id, source_id, owner)
+
+
+async def test_wrong_receipt_type_cannot_update_tombstone() -> None:
+    handler = ChannelDeletionAcknowledgementHandler(lambda: FakeSession())
+    with pytest.raises(ValueError):
+        await handler.handle("unexpected.event.v1", b"{}")
+    with pytest.raises(ValueError):
+        await handler.handle(HISTORY_ACK, b'{"type":"notifications.channel_state_deleted.v1"}')
+
+
+async def test_receipt_requires_original_event_and_preserves_first_completion() -> None:
+    channel_id, server_id, source_id = uuid4(), uuid4(), uuid4()
+    tombstone = SimpleNamespace(
+        channel_id=channel_id,
+        server_id=server_id,
+        messages_purged_at=None,
+        notifications_purged_at=None,
+    )
+    source = SimpleNamespace(
+        id=source_id,
+        server_id=server_id,
+        event_type="servers.channel_deleted.v1",
+        payload={"channel_id": str(channel_id)},
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=tombstone),
+        get=AsyncMock(
+            side_effect=lambda _model, event_id: source if event_id == source_id else None
+        ),
+        flush=AsyncMock(),
+    )
+
+    with pytest.raises(ValueError):
+        await record_purge_acknowledgement(
+            session, channel_id, server_id, uuid4(), "communications"
+        )
+    assert tombstone.messages_purged_at is None
+
+    await record_purge_acknowledgement(session, channel_id, server_id, source_id, "communications")
+    first_completion = tombstone.messages_purged_at
+    await record_purge_acknowledgement(session, channel_id, server_id, source_id, "communications")
+    assert tombstone.messages_purged_at == first_completion
+    await record_purge_acknowledgement(session, channel_id, server_id, source_id, "notifications")
+    assert tombstone.notifications_purged_at is not None

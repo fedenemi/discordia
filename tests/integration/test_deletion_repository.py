@@ -1,5 +1,7 @@
 """PostgreSQL integration tests for channel deletion repository operations."""
 
+from uuid import uuid4
+
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
@@ -143,10 +145,26 @@ async def test_purge_acknowledgement_is_idempotent(
             server=seed["server"],
             user_id=seed["user_id"],
         )
+        source_id = await session.scalar(
+            select(CommunityOutbox.id).where(
+                CommunityOutbox.event_type == "servers.channel_deleted.v1"
+            )
+        )
+        assert source_id is not None
 
-        first = await record_purge_acknowledgement(session, channel.id, "communications")
+        first = await record_purge_acknowledgement(
+            session, channel.id, seed["server"].id, source_id, "communications"
+        )
         assert first is not None
         first_time = first.messages_purged_at
 
-        second = await record_purge_acknowledgement(session, channel.id, "communications")
+        second = await record_purge_acknowledgement(
+            session, channel.id, seed["server"].id, source_id, "communications"
+        )
         assert second.messages_purged_at == first_time
+
+        with pytest.raises(ValueError):
+            await record_purge_acknowledgement(
+                session, channel.id, seed["server"].id, uuid4(), "notifications"
+            )
+        assert second.notifications_purged_at is None

@@ -1,0 +1,179 @@
+"""Move a committed channel deletion through its outbox and record owner receipts.
+
+The HTTP request commits the access fence and outbox row together. This worker sends
+the stable event later, so a broker outage cannot undo an accepted deletion. Broker
+confirmation precedes the database update; a crash between them can resend the same
+event, which the two data owners must handle idempotently.
+"""
+
+import asyncio
+import json
+import logging
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
+from typing import Literal, Protocol
+from uuid import UUID
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict
+from sqlalchemy import select
+
+from app.db.session import SessionFactory
+from app.modules.community.models import CommunityOutbox
+from app.modules.community.repository import record_purge_acknowledgement
+
+logger = logging.getLogger(__name__)
+DELETION_EVENT = "servers.channel_deleted.v1"
+HISTORY_ACK = "communications.channel_history_deleted.v1"
+STATE_ACK = "notifications.channel_state_deleted.v1"
+
+
+class DeletionEventPublisher(Protocol):
+    """Publish one persistent event and return only after broker confirmation."""
+
+    async def publish(self, event_id: UUID, occurred_at: datetime, body: bytes) -> None: ...
+
+
+class ChannelDeletionPublisherWorker:
+    """Claim due deletion rows with a lock held through each bounded broker call.
+
+    ``SKIP LOCKED`` lets another Servers process work without publishing the same
+    row concurrently. A rollback after a crash releases the row for retry. No retry
+    is terminal: an inaccessible broker must leave accepted deletion work visible.
+    """
+
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        publisher: DeletionEventPublisher,
+        poll_seconds: float,
+    ) -> None:
+        self._session_factory = session_factory
+        self._publisher = publisher
+        self._poll_seconds = poll_seconds
+        self._stopped = asyncio.Event()
+
+    async def run(self) -> None:
+        """Poll until shutdown, logging failures without losing the persisted work."""
+        while not self._stopped.is_set():
+            try:
+                processed = await self.run_once()
+            except Exception:
+                logger.exception("Channel deletion outbox poll failed")
+                processed = False
+            if not processed:
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(self._stopped.wait(), timeout=self._poll_seconds)
+
+    def stop(self) -> None:
+        """Wake the idle poll so application shutdown can await the worker."""
+        self._stopped.set()
+
+    async def run_once(self) -> bool:
+        """Publish at most one due row and record only the broker's confirmed outcome."""
+        async with self._session_factory() as session, session.begin():
+            now = datetime.now(UTC)
+            row = await session.scalar(
+                select(CommunityOutbox)
+                .where(
+                    CommunityOutbox.event_type == DELETION_EVENT,
+                    CommunityOutbox.published_at.is_(None),
+                    CommunityOutbox.failed_at.is_(None),
+                    CommunityOutbox.available_at <= now,
+                )
+                .order_by(CommunityOutbox.available_at, CommunityOutbox.id)
+                .limit(1)
+                .with_for_update(skip_locked=True)
+            )
+            if row is None:
+                return False
+            row.attempt_count += 1
+            payload = dict(row.payload)
+            # Notifications requires canonical UTC Z timestamps on the shared wire.
+            requested_at = datetime.fromisoformat(str(payload["requested_at"]))
+            payload["requested_at"] = (
+                requested_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+            )
+            body = json.dumps(
+                {
+                    "id": str(row.id),
+                    "type": DELETION_EVENT,
+                    "occurred_at": row.created_at.astimezone(UTC)
+                    .isoformat()
+                    .replace("+00:00", "Z"),
+                    "payload": payload,
+                }
+            ).encode("utf-8")
+            try:
+                await self._publisher.publish(row.id, row.created_at, body)
+            except Exception:
+                row.available_at = datetime.now(UTC) + timedelta(
+                    seconds=min(60, 2 ** min(row.attempt_count, 6))
+                )
+                row.last_error_code = "rabbitmq_unavailable"
+                logger.warning("Channel deletion publication remains pending for event %s", row.id)
+            else:
+                row.published_at = datetime.now(UTC)
+                row.last_error_code = None
+            return True
+
+
+class HistoryDeletedPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    server_id: UUID
+    channel_id: UUID
+    deletion_event_id: UUID
+    purged_at: AwareDatetime
+
+
+class StateDeletedPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    server_id: UUID
+    channel_id: UUID
+    source_event_id: UUID
+    completed_at: AwareDatetime
+
+
+class HistoryDeletedEnvelope(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: UUID
+    type: Literal["communications.channel_history_deleted.v1"]
+    occurred_at: AwareDatetime
+    payload: HistoryDeletedPayload
+
+
+class StateDeletedEnvelope(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: UUID
+    type: Literal["notifications.channel_state_deleted.v1"]
+    occurred_at: AwareDatetime
+    payload: StateDeletedPayload
+
+
+class ChannelDeletionAcknowledgementHandler:
+    """Accept only receipts for the exact committed deletion event.
+
+    A channel ID alone is insufficient: a mismatched source event or server would
+    falsely finalize another deletion. Row locking and nullable completion times
+    make duplicate deliveries harmless, including two competing Servers consumers.
+    """
+
+    def __init__(self, session_factory: SessionFactory) -> None:
+        self._session_factory = session_factory
+
+    async def handle(self, routing_key: str, body: bytes) -> None:
+        """Validate transport fields before changing the tombstone transactionally."""
+        if routing_key == HISTORY_ACK:
+            event = HistoryDeletedEnvelope.model_validate_json(body)
+            source_id = event.payload.deletion_event_id
+            service = "communications"
+        elif routing_key == STATE_ACK:
+            event = StateDeletedEnvelope.model_validate_json(body)
+            source_id = event.payload.source_event_id
+            service = "notifications"
+        else:
+            raise ValueError("Unexpected acknowledgement routing key")
+        payload = event.payload
+        async with self._session_factory() as session, session.begin():
+            await record_purge_acknowledgement(
+                session, payload.channel_id, payload.server_id, source_id, service
+            )

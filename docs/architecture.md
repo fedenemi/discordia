@@ -84,6 +84,17 @@ The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
 with a bounded timeout.
 
+## Channel deletion delivery
+
+The delete request removes the channel row and commits a tombstone plus one
+`servers.channel_deleted.v1` outbox event. When RabbitMQ is configured, the
+background worker retries publication until the broker confirms routing. The
+receipt consumer binds one durable queue to
+`communications.channel_history_deleted.v1` and
+`notifications.channel_state_deleted.v1`; it validates the original event ID
+against Servers' outbox before marking either owner complete. See the
+[deletion event decision](adr/0002-channel-deletion-events.md).
+
 ## Invitation management
 
 `POST` and `GET /api/v1/servers/{server_id}/invitations` create links and list active
