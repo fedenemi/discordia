@@ -184,6 +184,19 @@ Mailpit delivery, duplicate-event deduplication, SMTP retry after interruption, 
 outbox recovery after a RabbitMQ interruption. It owns a temporary Compose project and
 removes that project's containers and temporary volumes on exit.
 
+Verify channel deletion through real Servers, two Communications processes,
+Notifications, PostgreSQL, MongoDB, and RabbitMQ:
+
+```bash
+bash scripts/assert-channel-deletion-flow.sh .env.test.example compose.test.yaml
+```
+
+The isolated assertion checks permission and explicit confirmation, the immediate
+channel fence, both owned-data purges, broker topology, the two receipts on
+Servers' retained tombstone, and outbox recovery after a broker interruption.
+It uses a temporary Compose project and storage.
+See the [Servers deletion event decision](../../discordia-servers/docs/adr/0002-channel-deletion-events.md).
+
 Stop test dependencies with:
 
 ```bash

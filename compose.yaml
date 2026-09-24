@@ -89,6 +89,15 @@ x-servers-environment: &servers-environment
   HEALTH_READINESS_TIMEOUT_SECONDS: ${SERVERS_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
   INTERNAL_SERVICE_AUTH_HEADER: ${INTERNAL_SERVICE_AUTH_HEADER:-X-Service-Authorization}
   INTERNAL_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.example to .env}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?copy .env.example to .env}
+  RABBITMQ_VIRTUAL_HOST: /
+  RABBITMQ_EVENTS_EXCHANGE: discordia.events
+  RABBITMQ_CONNECTION_TIMEOUT_SECONDS: 2
+  RABBITMQ_PUBLISH_TIMEOUT_SECONDS: 2
+  RABBITMQ_POLL_INTERVAL_SECONDS: 1
 
 x-servers-migration-environment: &servers-migration-environment
   DATABASE_HOST: servers-db
@@ -382,6 +391,12 @@ services:
     depends_on:
       servers-migrations:
         condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      communications:
+        condition: service_healthy
+      notifications:
+        condition: service_healthy
     healthcheck:
       test:
         - CMD

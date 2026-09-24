@@ -55,6 +55,11 @@ test "$(value '.services.servers.environment.INTERNAL_SERVICE_AUTH_HEADER')" = \
   'X-Service-Authorization'
 test "$(value '.services.servers.environment.INTERNAL_SERVICE_CREDENTIAL')" = \
   'replace-with-a-runtime-only-internal-credential'
+test "$(value '.services.servers.environment.RABBITMQ_HOST')" = 'rabbitmq'
+test "$(value '.services.servers.environment.RABBITMQ_EVENTS_EXCHANGE')" = 'discordia.events'
+test "$(value '.services.servers.depends_on.rabbitmq.condition')" = 'service_healthy'
+test "$(value '.services.servers.depends_on.communications.condition')" = 'service_healthy'
+test "$(value '.services.servers.depends_on.notifications.condition')" = 'service_healthy'
 
 test "$(value '.services.communications.environment.SERVERS_BASE_URL')" = \
   'http://servers:8000'

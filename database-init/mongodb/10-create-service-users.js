@@ -42,6 +42,12 @@ runtimePrivileges.push({
   resource: { db: databaseName, collection: "_schema_migrations" },
   actions: ["find"],
 });
+const previousRuntimePrivileges = [...runtimePrivileges];
+// Communications readiness lists the required collections before accepting traffic.
+runtimePrivileges.push({
+  resource: { db: databaseName, collection: "" },
+  actions: ["listCollections"],
+});
 
 function normalizedRoles(roles) {
   return roles
@@ -95,9 +101,20 @@ function ensureRuntimeRole() {
     normalizedPrivileges(runtimePrivileges),
   );
   const inheritedRolesMatch = sameJson(normalizedRoles(existingRole.roles), []);
-  if (!privilegesMatch || !inheritedRolesMatch) {
+  if (privilegesMatch && inheritedRolesMatch) {
+    return;
+  }
+  if (
+    inheritedRolesMatch &&
+    sameJson(normalizedPrivileges(existingRole.privileges), normalizedPrivileges(previousRuntimePrivileges))
+  ) {
+    serviceDatabase.updateRole(runtimeRole, { privileges: runtimePrivileges, roles: [] });
+    return;
+  }
+  if (!privilegesMatch) {
     throw new Error("Configured MongoDB runtime role has unexpected privileges");
   }
+  throw new Error("Configured MongoDB runtime role has unexpected inherited roles");
 }
 
 function ensureUser(username, password, expectedRoles, legacyRoles = []) {
