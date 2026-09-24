@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react';
 import {
   clearActiveSession,
+  mockAuthAdapter,
   setAuthenticatedUser,
   setActiveSession,
   type OwnProfile,
@@ -41,6 +42,7 @@ function openProfile(
       register={vi.fn().mockResolvedValue(user)}
       logout={logout}
       refreshSession={vi.fn().mockResolvedValue(undefined)}
+      recoveryAdapter={mockAuthAdapter}
       profileReader={reader}
       profileUpdater={updater}
     />,
@@ -289,6 +291,7 @@ it('retains session refresh and returns to login on expiry', async () => {
       register={vi.fn()}
       logout={vi.fn()}
       refreshSession={refresh}
+      recoveryAdapter={mockAuthAdapter}
       profileReader={vi.fn().mockResolvedValue(profile)}
     />,
   );

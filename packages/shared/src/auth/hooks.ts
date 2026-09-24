@@ -7,7 +7,12 @@ import {
   setAuthenticatedUser,
   subscribeToSession,
 } from './activeSession';
-import type { AuthAdapter, LoginHandler, RegisterHandler } from './types';
+import type {
+  LoginHandler,
+  PasswordRecoveryAdapter,
+  RecoveryCredentials,
+  RegisterHandler,
+} from './types';
 import {
   validateEmail,
   validatePasswordConfirmation,
@@ -27,6 +32,7 @@ function useAuthForm<T extends Record<string, string>>(
   const [values, setValues] = useState(initialValues);
   const [errors, setErrors] = useState<Errors<T>>({});
   const [formError, setFormError] = useState('');
+  const [formErrorCode, setFormErrorCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [complete, setComplete] = useState(false);
   const submitting = useRef(false);
@@ -40,6 +46,7 @@ function useAuthForm<T extends Record<string, string>>(
     const nextErrors = validate(values);
     setErrors(nextErrors);
     setFormError('');
+    setFormErrorCode('');
     if (Object.values(nextErrors).some(Boolean)) return;
 
     submitting.current = true;
@@ -49,13 +56,23 @@ function useAuthForm<T extends Record<string, string>>(
       setComplete(true);
     } catch (error) {
       setFormError(error instanceof AuthError ? error.message : fallbackError);
+      setFormErrorCode(error instanceof AuthError ? error.code : '');
     } finally {
       submitting.current = false;
       setBusy(false);
     }
   }
 
-  return { values, setField, errors, formError, busy, complete, submit };
+  return {
+    values,
+    setField,
+    errors,
+    formError,
+    formErrorCode,
+    busy,
+    complete,
+    submit,
+  };
 }
 
 export function useLoginForm(
@@ -100,7 +117,7 @@ export function useRegisterForm(
   );
 }
 
-export function useRecoveryForm(adapter: AuthAdapter) {
+export function useRecoveryForm(adapter: PasswordRecoveryAdapter) {
   return useAuthForm(
     { email: '' },
     ({ email }) => ({ email: validateEmail(email) }),
@@ -109,14 +126,22 @@ export function useRecoveryForm(adapter: AuthAdapter) {
   );
 }
 
-export function useResetPasswordForm(adapter: AuthAdapter) {
+export function useResetPasswordForm(
+  adapter: PasswordRecoveryAdapter,
+  credentials: RecoveryCredentials,
+) {
   return useAuthForm(
     { password: '', confirmation: '' },
     ({ password, confirmation }) => ({
       password: validateSecurePassword(password),
       confirmation: validatePasswordConfirmation(password, confirmation),
     }),
-    ({ password }) => adapter.resetPassword(password),
+    ({ password, confirmation }) =>
+      adapter.resetPassword({
+        ...credentials,
+        newPassword: password,
+        newPasswordConfirmation: confirmation,
+      }),
     'No pudimos actualizar la contraseña. Intentá nuevamente.',
   );
 }
