@@ -2,6 +2,7 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
+  ScrollView,
   Text,
   TextInput,
   View,
@@ -44,45 +45,49 @@ export function DeleteChannelConfirmation(props: Props) {
       }}>
       <KeyboardAvoidingView
         style={styles.modalBackdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View accessibilityViewIsModal style={styles.modalContent}>
-          <Text accessibilityRole="header" style={styles.subtitle}>
-            {title}
-          </Text>
-          <Text style={styles.text}>
-            El canal dejará de aparecer enseguida. Su historial se borrará en segundo
-            plano y no se podrá recuperar.
-          </Text>
-          <Text nativeID="delete-channel-name-label" style={styles.fieldLabel}>
-            Escribí {channel.name} para confirmar
-          </Text>
-          <TextInput
-            accessibilityLabel="Nombre del canal para confirmar la eliminación"
-            accessibilityLabelledBy="delete-channel-name-label"
-            autoCapitalize="none"
-            autoCorrect={false}
-            editable={!form.busy}
-            value={form.confirmation}
-            onChangeText={form.setConfirmation}
-            style={styles.input}
-          />
-          {Boolean(form.error) && (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {form.error}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <View accessibilityViewIsModal style={styles.modalFrame}>
+          <ScrollView
+            contentContainerStyle={styles.modalContent}
+            keyboardShouldPersistTaps="handled">
+            <Text accessibilityRole="header" style={styles.subtitle}>
+              {title}
             </Text>
-          )}
-          <ServerButton title="Cancelar" disabled={form.busy} onPress={cancel} />
-          <ServerButton
-            title="Actualizar canales"
-            disabled={form.busy}
-            onPress={refresh}
-          />
-          <ServerButton
-            title={form.busy ? 'Eliminando canal…' : 'Eliminar canal'}
-            destructive
-            disabled={form.busy}
-            onPress={() => void form.submit()}
-          />
+            <Text style={styles.text}>
+              El canal dejará de aparecer enseguida. Su historial se borrará en segundo
+              plano y no se podrá recuperar.
+            </Text>
+            <Text nativeID="delete-channel-name-label" style={styles.fieldLabel}>
+              Escribí {channel.name} para confirmar
+            </Text>
+            <TextInput
+              accessibilityLabel="Nombre del canal para confirmar la eliminación"
+              accessibilityLabelledBy="delete-channel-name-label"
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!form.busy}
+              value={form.confirmation}
+              onChangeText={form.setConfirmation}
+              style={styles.input}
+            />
+            {Boolean(form.error) && (
+              <Text accessibilityRole="alert" style={styles.error}>
+                {form.error}
+              </Text>
+            )}
+            <ServerButton title="Cancelar" disabled={form.busy} onPress={cancel} />
+            <ServerButton
+              title="Actualizar canales"
+              disabled={form.busy}
+              onPress={refresh}
+            />
+            <ServerButton
+              title={form.busy ? 'Eliminando canal…' : 'Eliminar canal'}
+              destructive
+              disabled={form.busy}
+              onPress={() => void form.submit()}
+            />
+          </ScrollView>
         </View>
       </KeyboardAvoidingView>
     </Modal>

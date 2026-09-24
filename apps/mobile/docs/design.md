@@ -18,3 +18,8 @@ preserves the reading offset, and new messages follow the bottom only while
 the reader is already there. These are local presentation behaviors; shared
 message state, adapters and validation retain ownership of messaging. Android
 keyboard, safe-area and rotation acceptance requires a native runtime check.
+
+Profile keeps its header and sign-out control outside the scrolling card. Its
+editor avoids the keyboard and wraps actions on narrow screens. Channel deletion
+uses a scrollable keyboard-avoiding dialog. Unread badges preserve the existing
+Notifications snapshot semantics and wrap beside channel actions.

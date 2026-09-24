@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -329,35 +331,39 @@ export function ProfileScreen({
 }: Props) {
   return (
     <SafeAreaView style={styles.safe}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled">
-        <View style={styles.header}>
-          <Text style={styles.brand}>Discordia / Perfil</Text>
-          <ProfileButton title="Volver al inicio" onPress={back} />
-        </View>
-        <View style={styles.card}>
-          <View style={styles.cover}>
-            <Text style={styles.eyebrow}>TU CUENTA</Text>
-            <Text accessibilityRole="header" style={styles.title}>
-              Mi perfil
-            </Text>
+      <View style={styles.header}>
+        <Text style={styles.brand}>Discordia / Perfil</Text>
+        <ProfileButton title="Volver al inicio" onPress={back} />
+      </View>
+      <KeyboardAvoidingView
+        style={styles.scrollArea}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <ScrollView
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled">
+          <View style={styles.card}>
+            <View style={styles.cover}>
+              <Text style={styles.eyebrow}>TU CUENTA</Text>
+              <Text accessibilityRole="header" style={styles.title}>
+                Mi perfil
+              </Text>
+            </View>
+            <ProfileContent reader={reader} updater={updater} pickAvatar={pickAvatar} />
           </View>
-          <ProfileContent reader={reader} updater={updater} pickAvatar={pickAvatar} />
-        </View>
-        <View style={styles.footer}>
-          {Boolean(logoutError) && (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {logoutError}
-            </Text>
-          )}
-          <ProfileButton
-            title={logoutBusy ? 'Cerrando sesión…' : 'Cerrar sesión'}
-            disabled={logoutBusy}
-            onPress={logout}
-          />
-        </View>
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
+      <View style={styles.footer}>
+        {Boolean(logoutError) && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {logoutError}
+          </Text>
+        )}
+        <ProfileButton
+          title={logoutBusy ? 'Cerrando sesión…' : 'Cerrar sesión'}
+          disabled={logoutBusy}
+          onPress={logout}
+        />
+      </View>
     </SafeAreaView>
   );
 }
