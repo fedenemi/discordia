@@ -4,13 +4,17 @@ import { PrimaryButton, StatusMessage, TextLink } from './components/AuthControl
 import { AuthField } from './components/AuthField';
 import { AuthLayout } from './components/AuthLayout';
 import {
-  mockAuthAdapter,
   useRecoveryForm,
   useResetPasswordForm,
+  type PasswordRecoveryAdapter,
+  type RecoveryCredentials,
 } from '@discordia/shared';
-export function RecoveryScreen() {
+
+export function RecoveryScreen({
+  adapter,
+}: Readonly<{ adapter: PasswordRecoveryAdapter }>) {
   const { values, setField, errors, formError, busy, complete, submit } =
-    useRecoveryForm(mockAuthAdapter);
+    useRecoveryForm(adapter);
   const { email } = values;
 
   return (
@@ -21,9 +25,6 @@ export function RecoveryScreen() {
             Si existe una cuenta asociada, vas a recibir un enlace para recuperar el
             acceso.
           </StatusMessage>
-          <PrimaryButton onPress={() => router.push('/reset-password')}>
-            Probar enlace de recuperación
-          </PrimaryButton>
           <View style={styles.centerLink}>
             <TextLink onPress={() => router.replace('/')}>
               Volver al inicio de sesión
@@ -59,9 +60,42 @@ export function RecoveryScreen() {
   );
 }
 
-export function ResetPasswordScreen() {
-  const { values, setField, errors, formError, busy, complete, submit } =
-    useResetPasswordForm(mockAuthAdapter);
+export function ResetPasswordScreen({
+  adapter,
+  credentials,
+}: Readonly<{
+  adapter: PasswordRecoveryAdapter;
+  credentials?: RecoveryCredentials;
+}>) {
+  if (!credentials) {
+    return (
+      <AuthLayout subtitle="Solicitá un enlace nuevo" title="Enlace no válido">
+        <StatusMessage>
+          El enlace de recuperación está incompleto o ya no está disponible.
+        </StatusMessage>
+        <PrimaryButton onPress={() => router.replace('/recover')}>
+          Solicitar otro enlace
+        </PrimaryButton>
+        <View style={styles.centerLink}>
+          <TextLink onPress={() => router.replace('/')}>
+            Volver al inicio de sesión
+          </TextLink>
+        </View>
+      </AuthLayout>
+    );
+  }
+  return <PasswordResetForm adapter={adapter} credentials={credentials} />;
+}
+
+function PasswordResetForm({
+  adapter,
+  credentials,
+}: Readonly<{
+  adapter: PasswordRecoveryAdapter;
+  credentials: RecoveryCredentials;
+}>) {
+  const { values, setField, errors, formError, formErrorCode, busy, complete, submit } =
+    useResetPasswordForm(adapter, credentials);
   const { password, confirmation } = values;
 
   return (
@@ -94,6 +128,13 @@ export function ResetPasswordScreen() {
             value={confirmation}
           />
           <StatusMessage>{formError}</StatusMessage>
+          {formErrorCode === 'invalid_recovery_link' ? (
+            <View style={styles.retryLink}>
+              <TextLink onPress={() => router.replace('/recover')}>
+                Solicitar otro enlace
+              </TextLink>
+            </View>
+          ) : null}
           <PrimaryButton busy={busy} busyLabel="Actualizando…" onPress={submit}>
             Actualizar contraseña
           </PrimaryButton>
@@ -107,6 +148,10 @@ const styles = StyleSheet.create({
   centerLink: {
     alignSelf: 'center',
     marginTop: 24,
+  },
+  retryLink: {
+    alignSelf: 'center',
+    marginBottom: 18,
   },
   intro: {
     marginBottom: 22,
