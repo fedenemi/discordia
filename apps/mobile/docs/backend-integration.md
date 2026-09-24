@@ -26,6 +26,11 @@ bundle evidence but still needs an on-device integrated check. Other product HTT
 endpoints, public OpenAPI documents, and an authenticated realtime protocol are
 still pending.
 
+Mobile channel deletion uses the approved Servers DELETE through the Gateway. A
+native confirmation collects the exact channel name; an accepted response removes
+the channel from navigation while downstream history and read-state cleanup runs.
+Component and bundle checks do not establish physical Android integration evidence.
+
 The existing Communications `/ws` endpoint is an unauthenticated development
 handshake. It cannot authenticate a user, send messages, replay history, or
 signal a call. Build mobile UI with fixtures until a production contract is
@@ -58,6 +63,7 @@ service code.
 | Create text and voice channel metadata                                  | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android     |
 | Read the current user's profile                                         | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending |
 | Create, list, share, and revoke server invitations                      | Versioned HTTP through the gateway                            | Integrated; physical Android check pending      |
+| Confirm and initiate channel deletion                                   | Versioned HTTP through the gateway                            | Integrated; physical Android check pending      |
 | Save a profile, change a role, load a list or history                   | Versioned HTTP through the gateway                            | Contract pending                                |
 | Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                                |
 | Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending       |
