@@ -42,6 +42,7 @@ def _navigation_response(server_id: UUID) -> ServerNavigationResponse:
             NavigationChannelResponse(id=uuid4(), name="general", kind="text"),
             NavigationChannelResponse(id=uuid4(), name="lounge", kind="voice"),
         ],
+        can_delete_channels=True,
     )
 
 
@@ -67,6 +68,7 @@ class TestGetServerNavigation:
         )
 
         assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
         assert response.json() == mock_get_navigation.return_value.model_dump(mode="json")
         mock_get_navigation.assert_awaited_once_with(ANY, user_id, server_id)
 
