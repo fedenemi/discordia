@@ -20,3 +20,8 @@ Channel conversations have a contextual header, an independently scrollable
 history and a bottom composer. New messages follow the bottom only while the
 reader is already there; loading older history preserves the reading offset.
 The multiline input grows to four lines before scrolling internally.
+
+The integrated shell retains profile editing, recovery, invitations, channel
+creation/deletion, and unread indicators. Channel rows wrap management actions
+without squeezing names; the contextual channel panel also exposes accessible
+unread markers from Notifications without marking fixture messages as read.

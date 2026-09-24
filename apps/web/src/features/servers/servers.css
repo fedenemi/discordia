@@ -230,11 +230,12 @@
   margin-left: auto;
 }
 .unread-feedback {
-  margin: -20px 0 28px;
+  margin: 0 0 20px;
   color: #c8c7dc;
 }
 .unread-feedback-error {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -321,6 +322,7 @@
   display: flex;
   align-items: center;
   gap: 14px;
+  flex-wrap: wrap;
 }
 .servers-shell .servers-success {
   margin: 0 0 24px;
@@ -400,16 +402,24 @@
   border-radius: 8px;
 }
 .server-channel-groups .server-channel-button {
-  width: 100%;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  flex: 1 1 160px;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
   align-items: center;
   gap: 16px;
   border: 0;
   padding: 0;
   background: transparent;
   text-align: left;
+}
+.server-channel-button strong {
+  flex: 1;
+  min-width: 0;
+}
+.channel-unread-badge {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .server-channel-groups .server-channel-button:hover {
   background: transparent;

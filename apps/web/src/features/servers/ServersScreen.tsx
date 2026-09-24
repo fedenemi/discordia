@@ -90,6 +90,7 @@ export function ServersScreen({
             channelId={channelMatch[2]}
             serversAdapter={adapter}
             messagesAdapter={messagesAdapter}
+            unreadAdapter={unreadAdapter}
             openChannel={(channelId) =>
               navigate(`server/${channelMatch[1]}/channel/${channelId}`)
             }

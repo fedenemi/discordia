@@ -303,6 +303,7 @@ export function ChannelRoute({
   channelId,
   serversAdapter,
   messagesAdapter,
+  unreadAdapter,
   openChannel,
   back,
 }: {
@@ -310,10 +311,12 @@ export function ChannelRoute({
   channelId: string;
   serversAdapter: ServersAdapter;
   messagesAdapter: ChannelMessagesAdapter;
+  unreadAdapter?: UnreadAdapter;
   openChannel: (channelId: string) => void;
   back: () => void;
 }) {
   const state = useServerDetail(serverId, serversAdapter);
+  const unread = useServerUnreadSnapshots([serverId], unreadAdapter);
   const channel = state.data?.channels.find(({ id }) => id === channelId);
   return (
     <>
@@ -333,7 +336,17 @@ export function ChannelRoute({
                     aria-current={item.id === channelId ? 'page' : undefined}
                     onClick={() => openChannel(item.id)}
                   >
-                    <span aria-hidden="true">#</span> <span>{item.name}</span>
+                    <span aria-hidden="true">#</span>{' '}
+                    <span className="channel-context-name">{item.name}</span>
+                    {unread.snapshots[serverId]?.unreadChannelIds.includes(
+                      item.id,
+                    ) && (
+                      <span
+                        className="channel-context-unread"
+                        aria-label="Sin leer"
+                        title="Sin leer"
+                      />
+                    )}
                   </button>
                 ))}
             </nav>

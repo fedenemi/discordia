@@ -255,8 +255,17 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.channel-context button span:last-child {
+.channel-context-name {
   min-width: 0;
+  flex: 1;
+}
+.channel-context-unread {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: #b9b5ff;
 }
 .channel-context [aria-current='page'] {
   background: #292749;
