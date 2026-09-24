@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  PROFILE_AVATAR_TYPES,
+  PROFILE_DESCRIPTION_MAX_LENGTH,
+  PROFILE_NAME_MAX_LENGTH,
+  useProfileEditor,
   useOwnProfile,
   type OwnProfile,
   type ProfileReader,
+  type ProfileUpdater,
 } from '@discordia/shared';
 import './profile.css';
 
@@ -12,6 +17,7 @@ type ProfileScreenProps = Readonly<{
   logoutBusy: boolean;
   logoutError: string;
   reader?: ProfileReader;
+  updater?: ProfileUpdater;
 }>;
 
 function ProfileAvatar({ profile }: { profile: OwnProfile }) {
@@ -48,12 +54,149 @@ function registrationDate(value: string | null): string {
       }).format(date);
 }
 
-function ProfileDetails({ profile }: { profile: OwnProfile }) {
+function ProfileEditForm({
+  profile,
+  updater,
+  onCancel,
+  onUpdated,
+}: {
+  profile: OwnProfile;
+  updater: ProfileUpdater;
+  onCancel: () => void;
+  onUpdated: (profile: OwnProfile) => void;
+}) {
+  const editor = useProfileEditor(profile, updater, onUpdated);
+  return (
+    <form
+      className="profile-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void editor.submit();
+      }}
+    >
+      <div className="profile-field">
+        <label htmlFor="profile-name">Nombre</label>
+        <input
+          id="profile-name"
+          value={editor.values.displayName}
+          maxLength={PROFILE_NAME_MAX_LENGTH + 1}
+          aria-invalid={Boolean(editor.errors.displayName)}
+          aria-describedby={
+            editor.errors.displayName ? 'profile-name-error' : undefined
+          }
+          onChange={(event) =>
+            editor.setField('displayName', event.currentTarget.value)
+          }
+        />
+        {editor.errors.displayName && (
+          <p className="profile-field-error" id="profile-name-error">
+            {editor.errors.displayName}
+          </p>
+        )}
+      </div>
+      <div className="profile-field">
+        <label htmlFor="profile-description">Descripción</label>
+        <textarea
+          id="profile-description"
+          value={editor.values.description}
+          maxLength={PROFILE_DESCRIPTION_MAX_LENGTH + 1}
+          aria-invalid={Boolean(editor.errors.description)}
+          aria-describedby={`profile-description-help${
+            editor.errors.description ? ' profile-description-error' : ''
+          }`}
+          onChange={(event) =>
+            editor.setField('description', event.currentTarget.value)
+          }
+        />
+        <p id="profile-description-help" className="profile-field-help">
+          {editor.values.description.length}/{PROFILE_DESCRIPTION_MAX_LENGTH}
+        </p>
+        {editor.errors.description && (
+          <p className="profile-field-error" id="profile-description-error">
+            {editor.errors.description}
+          </p>
+        )}
+      </div>
+      <div className="profile-field">
+        <label htmlFor="profile-avatar">Foto de perfil</label>
+        <input
+          id="profile-avatar"
+          type="file"
+          accept={PROFILE_AVATAR_TYPES.join(',')}
+          aria-invalid={Boolean(editor.errors.avatar)}
+          aria-describedby={`profile-avatar-help${
+            editor.errors.avatar ? ' profile-avatar-error' : ''
+          }`}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            editor.setField(
+              'avatar',
+              file ? { data: file, fileName: file.name } : undefined,
+            );
+          }}
+        />
+        <p id="profile-avatar-help" className="profile-field-help">
+          JPG, PNG o WebP de hasta 5 MB.
+        </p>
+        {editor.errors.avatar && (
+          <p className="profile-field-error" id="profile-avatar-error">
+            {editor.errors.avatar}
+          </p>
+        )}
+      </div>
+      {editor.formError && (
+        <p className="profile-form-error" role="alert">
+          {editor.formError}
+        </p>
+      )}
+      <div className="profile-form-actions">
+        <button
+          className="secondary-button"
+          type="button"
+          disabled={editor.busy}
+          onClick={onCancel}
+        >
+          Cancelar
+        </button>
+        <button className="primary-button" disabled={editor.busy}>
+          {editor.busy ? 'Guardando…' : 'Guardar cambios'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function ProfileDetails({
+  profile,
+  updater,
+}: {
+  profile: OwnProfile;
+  updater?: ProfileUpdater;
+}) {
+  const [visibleProfile, setVisibleProfile] = useState(profile);
+  const [editing, setEditing] = useState(false);
+  const [notice, setNotice] = useState('');
+  const previousProfile = useRef(profile);
+
+  useEffect(() => {
+    if (previousProfile.current === profile) return;
+    previousProfile.current = profile;
+    setVisibleProfile(profile);
+    setEditing(false);
+    setNotice('');
+  }, [profile]);
+
+  function updated(next: OwnProfile) {
+    setVisibleProfile(next);
+    setEditing(false);
+    setNotice('Perfil actualizado correctamente.');
+  }
+
   return (
     <div className="profile-details">
       <section className="profile-identity" aria-label="Identidad">
-        <ProfileAvatar profile={profile} />
-        <h2>{profile.displayName}</h2>
+        <ProfileAvatar profile={visibleProfile} />
+        <h2>{visibleProfile.displayName}</h2>
         <p className="profile-caption">Tu espacio en Discordia</p>
       </section>
       <section
@@ -61,34 +204,59 @@ function ProfileDetails({ profile }: { profile: OwnProfile }) {
         aria-label="Información del perfil"
       >
         <h2>Acerca de mí</h2>
-        <p className="profile-description">
-          {profile.description?.trim() ||
-            'Todavía no agregaste una descripción.'}
-        </p>
-        <dl>
-          <div>
-            <dt>Miembro desde</dt>
-            <dd>{registrationDate(profile.registeredAt)}</dd>
-          </div>
-        </dl>
-        <div className="profile-edit">
-          <button
-            className="primary-button"
-            disabled
-            aria-describedby="profile-edit-note"
-          >
-            Editar perfil
-          </button>
-          <p id="profile-edit-note">
-            La edición de perfil estará disponible próximamente.
-          </p>
-        </div>
+        {editing && updater ? (
+          <ProfileEditForm
+            profile={visibleProfile}
+            updater={updater}
+            onCancel={() => setEditing(false)}
+            onUpdated={updated}
+          />
+        ) : (
+          <>
+            <p className="profile-description">
+              {visibleProfile.description?.trim() ||
+                'Todavía no agregaste una descripción.'}
+            </p>
+            <dl>
+              <div>
+                <dt>Miembro desde</dt>
+                <dd>{registrationDate(visibleProfile.registeredAt)}</dd>
+              </div>
+            </dl>
+            <div className="profile-edit">
+              <button
+                className="primary-button"
+                disabled={!updater}
+                aria-describedby={!updater ? 'profile-edit-note' : undefined}
+                onClick={() => {
+                  setNotice('');
+                  setEditing(true);
+                }}
+              >
+                Editar perfil
+              </button>
+              {!updater && (
+                <p id="profile-edit-note">
+                  La edición no está disponible en este entorno.
+                </p>
+              )}
+            </div>
+            {notice && (
+              <p className="profile-success" role="status">
+                {notice}
+              </p>
+            )}
+          </>
+        )}
       </section>
     </div>
   );
 }
 
-function ProfileContent({ reader }: Pick<ProfileScreenProps, 'reader'>) {
+function ProfileContent({
+  reader,
+  updater,
+}: Pick<ProfileScreenProps, 'reader' | 'updater'>) {
   const { state, retry } = useOwnProfile(reader);
   if (state.status === 'loading') {
     return (
@@ -107,7 +275,7 @@ function ProfileContent({ reader }: Pick<ProfileScreenProps, 'reader'>) {
       </div>
     );
   }
-  return <ProfileDetails profile={state.profile} />;
+  return <ProfileDetails profile={state.profile} updater={updater} />;
 }
 
 function ProfileFooter({
@@ -155,7 +323,7 @@ export function ProfileScreen(props: ProfileScreenProps) {
           <p className="profile-demo">
             Esta vista muestra los datos guardados en tu perfil de Discordia.
           </p>
-          <ProfileContent reader={props.reader} />
+          <ProfileContent reader={props.reader} updater={props.updater} />
           <ProfileFooter
             onLogout={props.onLogout}
             logoutBusy={props.logoutBusy}

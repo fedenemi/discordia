@@ -1,10 +1,15 @@
 import { getActiveSession } from '../auth/activeSession';
-import type { OwnProfile, ProfileReader } from './profile';
+import type { OwnProfile, ProfileReader, ProfileUpdater } from './profile';
 
 const OWN_PROFILE_PATH = '/api/v1/users/me/profile';
 
 export type GatewayProfileErrorCode =
-  'missing_session' | 'unauthorized' | 'unexpected_response' | 'network_error';
+  | 'missing_session'
+  | 'unauthorized'
+  | 'invalid_profile'
+  | 'avatar_unavailable'
+  | 'unexpected_response'
+  | 'network_error';
 
 export class GatewayProfileError extends Error {
   constructor(
@@ -86,6 +91,77 @@ export function createGatewayProfileReader(
       throw new GatewayProfileError(
         'unauthorized',
         'La sesión no permite consultar el perfil.',
+      );
+    }
+    if (response.status !== 200) throw unexpectedResponse();
+
+    try {
+      return parseProfile(await response.json());
+    } catch (error) {
+      if (error instanceof GatewayProfileError) throw error;
+      throw unexpectedResponse();
+    }
+  };
+}
+
+/** Persist supplied profile fields through the authenticated Gateway route. */
+export function createGatewayProfileUpdater(
+  apiBaseUrl: string,
+  { fetch: fetchImplementation = globalThis.fetch }: GatewayProfileOptions = {},
+): ProfileUpdater {
+  const profileUrl = `${apiBaseUrl.replace(/\/$/, '')}${OWN_PROFILE_PATH}`;
+
+  return async (input) => {
+    const accessToken = getActiveSession()?.accessToken;
+    if (!accessToken) {
+      throw new GatewayProfileError(
+        'missing_session',
+        'No hay una sesión activa para actualizar el perfil.',
+      );
+    }
+
+    const form = new FormData();
+    if (input.displayName !== undefined) form.append('name', input.displayName);
+    if (input.description !== undefined) {
+      form.append('description', input.description);
+    }
+    if (input.avatar) {
+      form.append('avatar', input.avatar.data, input.avatar.fileName);
+    }
+
+    let response: Response;
+    try {
+      response = await fetchImplementation(profileUrl, {
+        method: 'PATCH',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: form,
+      });
+    } catch {
+      throw new GatewayProfileError(
+        'network_error',
+        'No pudimos comunicarnos con el servidor.',
+      );
+    }
+
+    if (response.status === 401) {
+      throw new GatewayProfileError(
+        'unauthorized',
+        'La sesión no permite actualizar el perfil.',
+      );
+    }
+    if (response.status === 422) {
+      throw new GatewayProfileError(
+        'invalid_profile',
+        'El servidor rechazó los datos del perfil.',
+      );
+    }
+    if (response.status === 502) {
+      throw new GatewayProfileError(
+        'avatar_unavailable',
+        'No pudimos subir la imagen en este momento.',
       );
     }
     if (response.status !== 200) throw unexpectedResponse();

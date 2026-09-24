@@ -10,6 +10,7 @@ import {
   type RefreshSessionHandler,
   type RegisterHandler,
   type ProfileReader,
+  type ProfileUpdater,
   type ServersAdapter,
   type InvitationsAdapter,
 } from '@discordia/shared';
@@ -26,6 +27,7 @@ type AppProps = Readonly<{
   logout: LogoutHandler;
   refreshSession: RefreshSessionHandler;
   profileReader?: ProfileReader;
+  profileUpdater?: ProfileUpdater;
   serversAdapter?: ServersAdapter;
   invitationsAdapter?: InvitationsAdapter;
 }>;
@@ -99,6 +101,7 @@ export function App({
   logout,
   refreshSession,
   profileReader,
+  profileUpdater,
   serversAdapter,
   invitationsAdapter,
 }: AppProps) {
@@ -112,6 +115,7 @@ export function App({
         logoutBusy={auth.busy}
         logoutError={auth.error}
         reader={profileReader}
+        updater={profileUpdater}
       />
     );
   }

@@ -4,18 +4,18 @@ Source: [coursework statement](../../../../../Enunciado.md). The statement defin
 
 ## Mandatory-story traceability
 
-| Capability     | Mandatory stories                                                          | Planned Web surface                                | Status  |
-| -------------- | -------------------------------------------------------------------------- | -------------------------------------------------- | ------- |
-| Users          | Registration; email/password login; password recovery                      | Gateway-backed registration/login; recovery mocked | Pending |
-| Profile        | Edit profile; own profile view                                             | Gateway-backed own profile; editing pending        | Pending |
-| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations          | Pending |
-| Channels       | Create; edit; delete; organize in categories                               | Server management                                  | Pending |
-| Messaging      | Send channel message; history and reconnection                             | Chat and composer                                  | Pending |
-| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                            | Pending |
-| Roles          | Create; edit permissions; assign; default role                             | Server management                                  | Pending |
-| Moderation     | Ban; revoke ban                                                            | Member actions                                     | Pending |
-| Notifications  | View unread; mark read                                                     | Alerts                                             | Pending |
-| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                | Pending |
+| Capability     | Mandatory stories                                                          | Planned Web surface                                 | Status  |
+| -------------- | -------------------------------------------------------------------------- | --------------------------------------------------- | ------- |
+| Users          | Registration; email/password login; password recovery                      | Gateway-backed registration/login; recovery mocked  | Pending |
+| Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending | Pending |
+| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations           | Pending |
+| Channels       | Create; edit; delete; organize in categories                               | Server management                                   | Pending |
+| Messaging      | Send channel message; history and reconnection                             | Chat and composer                                   | Pending |
+| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                             | Pending |
+| Roles          | Create; edit permissions; assign; default role                             | Server management                                   | Pending |
+| Moderation     | Ban; revoke ban                                                            | Member actions                                      | Pending |
+| Notifications  | View unread; mark read                                                     | Alerts                                              | Pending |
+| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                 | Pending |
 
 The eight mockup screens visually cover authentication, servers, channels, chat, voice, and profile. They do not alone cover validation, DMs, roles, moderation, notifications, or administration.
 
@@ -41,18 +41,20 @@ calls `GET /api/v1/users/me/profile` through the Gateway with the current bearer
 and maps the authoritative Users response into the existing presentation model.
 Missing images/descriptions/dates have visible fallbacks. Loading failures offer
 retry; leaving the screen, ending the session, or changing identity invalidates
-unfinished reads. Nothing is persisted by the profile UI.
+unfinished reads.
 
 `packages/shared/src/profile` owns the presentation types, loading hook, isolated
-fixture and Gateway reader. The screen-facing model remains separate from the HTTP
-schema. Users now consumes Gateway's trusted `X-Discordia-User-Id`, so the former
-DIS-106 integration blocker is resolved. Native presentation remains DIS-108.
+fixture, Gateway reader and multipart updater. The screen-facing model remains
+separate from the HTTP schema. Users now consumes Gateway's trusted
+`X-Discordia-User-Id`, so the former DIS-106 integration blocker is resolved.
+Native presentation remains DIS-108.
 
-The edit button is disabled and explained until DIS-110. Therefore the parent
-story's direct editing criterion is not complete. DIS-105 is integrated, but Web
-avatar editing remains part of DIS-110. Activity status remains optional and
-deferred. DIS-107 remains formally open until its pull request is reviewed and
-merged.
+DIS-110 enables editing the name, description and avatar through the approved
+multipart `PATCH /api/v1/users/me/profile` contract. It validates the published
+text, MIME and size limits before transport, retains edits after safe failures,
+blocks duplicate saves and renders the authoritative response immediately. The
+updated display name also replaces the persisted Web presentation identity.
+Activity status remains optional and deferred.
 
 ### Verification
 
@@ -62,3 +64,7 @@ merged.
 - Local live acceptance on 2026-09-22 covered registration, authenticated
   navigation and the Web -> Gateway -> Users profile read. The rendered name and
   membership date came from the authoritative Users implementation.
+- Automated DIS-110 coverage includes partial multipart requests, name,
+  description and avatar validation, duplicate-submit protection, safe failures
+  and immediate rendering. Browser acceptance of editing is intentionally left
+  pending for the user's later manual review.

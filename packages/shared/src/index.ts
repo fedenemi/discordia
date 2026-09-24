@@ -15,6 +15,7 @@ export * from './servers/gatewayServersAdapter';
 export * from './servers/hooks';
 export * from './profile/profile';
 export * from './profile/gatewayProfile';
+export * from './profile/editProfile';
 export * from './profile/useOwnProfile';
 export * from './invitations/invitations';
 export * from './invitations/gatewayInvitationsAdapter';
