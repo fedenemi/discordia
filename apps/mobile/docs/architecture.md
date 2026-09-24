@@ -45,6 +45,10 @@ transport, contract, mock, and native-lifecycle rules.
 Android Studio and a physical Android device are the supported native validation
 targets for the required delivery.
 
+Profile avatar selection uses Expo Image Picker. Photo-library permission is
+requested only after the user chooses the edit action and explicitly asks to
+select an image; denial leaves text editing and the existing profile usable.
+
 ## Shared implementation
 
 Business types, validation, form state, mock adapters, Gateway transport and
