@@ -12,6 +12,7 @@ import {
   setActiveSession,
   type OwnProfile,
   type ProfileReader,
+  type ProfileUpdater,
 } from '@discordia/shared';
 import { vi } from 'vitest';
 import { App } from '../../App';
@@ -26,6 +27,13 @@ const profile: OwnProfile = {
 function openProfile(
   reader: ProfileReader = vi.fn().mockResolvedValue(profile),
   logout = vi.fn().mockResolvedValue(undefined),
+  updater: ProfileUpdater = vi.fn().mockImplementation(async (input) => ({
+    ...profile,
+    ...(input.displayName ? { displayName: input.displayName } : {}),
+    ...(input.description !== undefined
+      ? { description: input.description }
+      : {}),
+  })),
 ) {
   return render(
     <App
@@ -34,6 +42,7 @@ function openProfile(
       logout={logout}
       refreshSession={vi.fn().mockResolvedValue(undefined)}
       profileReader={reader}
+      profileUpdater={updater}
     />,
   );
 }
@@ -48,7 +57,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it('shows the profile, accessible focus, example disclosure and pending editing', async () => {
+it('shows the profile, accessible focus and authoritative data source', async () => {
   openProfile();
   expect(screen.getByRole('status')).toHaveTextContent('Cargando tu perfil');
   expect(screen.getByRole('heading', { name: 'Mi perfil' })).toHaveFocus();
@@ -57,15 +66,105 @@ it('shows the profile, accessible focus, example disclosure and pending editing'
   ).toBeInTheDocument();
   expect(screen.getByText('Una comunidad para compartir.')).toBeInTheDocument();
   expect(screen.getByText('1 de septiembre de 2026')).toBeInTheDocument();
-  expect(screen.getByText(/Vista de demostración/)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Editar perfil' })).toBeDisabled();
   expect(
-    screen.getByRole('button', { name: 'Editar perfil' }),
-  ).toHaveAccessibleDescription(/próximamente/);
+    screen.getByText(/datos guardados en tu perfil de Discordia/),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Editar perfil' })).toBeEnabled();
   fireEvent.error(screen.getByRole('img', { name: 'Foto de Alex' }));
   expect(
     screen.getByRole('img', { name: 'Avatar de ejemplo de Alex' }),
   ).toBeInTheDocument();
+});
+
+it('edits text and avatar and immediately renders the saved profile', async () => {
+  const updated = {
+    ...profile,
+    displayName: 'Alex Actualizado',
+    description: 'Nueva descripción',
+    avatarUrl: '/updated-avatar.png',
+  };
+  const updater = vi.fn().mockImplementation(async () => {
+    setAuthenticatedUser({ ...user, displayName: updated.displayName });
+    return updated;
+  });
+  openProfile(undefined, undefined, updater);
+  await screen.findByRole('heading', { name: 'Alex' });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Editar perfil' }));
+  fireEvent.change(screen.getByLabelText('Nombre'), {
+    target: { value: ' Alex Actualizado ' },
+  });
+  fireEvent.change(screen.getByLabelText('Descripción'), {
+    target: { value: 'Nueva descripción' },
+  });
+  const avatar = new File(['image'], 'avatar.png', { type: 'image/png' });
+  fireEvent.change(screen.getByLabelText('Foto de perfil'), {
+    target: { files: [avatar] },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+  expect(
+    await screen.findByText('Perfil actualizado correctamente.'),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('heading', { name: 'Alex Actualizado' }),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Nueva descripción')).toBeInTheDocument();
+  expect(
+    screen.getByRole('img', { name: 'Foto de Alex Actualizado' }),
+  ).toHaveAttribute('src', '/updated-avatar.png');
+  expect(updater).toHaveBeenCalledWith({
+    displayName: 'Alex Actualizado',
+    description: 'Nueva descripción',
+    avatar: { data: avatar, fileName: 'avatar.png' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: '← Volver al inicio' }));
+  expect(screen.getByText('Alex Actualizado')).toBeInTheDocument();
+});
+
+it('shows field validation without submitting invalid profile data', async () => {
+  const updater = vi.fn();
+  openProfile(undefined, undefined, updater);
+  await screen.findByRole('heading', { name: 'Alex' });
+  fireEvent.click(screen.getByRole('button', { name: 'Editar perfil' }));
+  fireEvent.change(screen.getByLabelText('Nombre'), {
+    target: { value: ' ' },
+  });
+  fireEvent.change(screen.getByLabelText('Descripción'), {
+    target: { value: 'x'.repeat(501) },
+  });
+  fireEvent.change(screen.getByLabelText('Foto de perfil'), {
+    target: {
+      files: [new File(['text'], 'avatar.txt', { type: 'text/plain' })],
+    },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+  expect(await screen.findByText('Ingresá un nombre.')).toBeInTheDocument();
+  expect(screen.getByText('Usá hasta 500 caracteres.')).toBeInTheDocument();
+  expect(
+    screen.getByText('Elegí una imagen JPG, PNG o WebP.'),
+  ).toBeInTheDocument();
+  expect(updater).not.toHaveBeenCalled();
+});
+
+it('retains edited values and hides private details after a save failure', async () => {
+  const updater = vi.fn().mockRejectedValue(new Error('private detail'));
+  openProfile(undefined, undefined, updater);
+  await screen.findByRole('heading', { name: 'Alex' });
+  fireEvent.click(screen.getByRole('button', { name: 'Editar perfil' }));
+  fireEvent.change(screen.getByLabelText('Descripción'), {
+    target: { value: 'Cambio pendiente' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+  expect(
+    await screen.findByText(
+      'No pudimos guardar el perfil. Intentá nuevamente.',
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByLabelText('Descripción')).toHaveValue('Cambio pendiente');
+  expect(screen.queryByText('private detail')).not.toBeInTheDocument();
 });
 
 it.each([null, 'invalid-date'])(

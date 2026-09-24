@@ -4,6 +4,7 @@ import {
   clearActiveSession,
   createGatewayLogin,
   createGatewayLogout,
+  createGatewayProfileReader,
   createGatewayRefresh,
   createGatewayRegistration,
   createGatewayInvitationsAdapter,
@@ -16,6 +17,7 @@ import {
 
 import { App } from './App';
 import { loadWebConfig } from './core/config';
+import { createWebProfileUpdater } from './core/webProfileUpdater';
 import { createWebServersAdapter } from './core/webServersAdapter';
 import {
   forgetSessionUser,
@@ -34,6 +36,8 @@ const gatewayRegister = createGatewayRegistration(apiBaseUrl, 'cookie');
 const gatewayLogout = createGatewayLogout(apiBaseUrl);
 const gatewayRefreshSession = createGatewayRefresh(apiBaseUrl);
 const gatewayServersAdapter = createWebServersAdapter(apiBaseUrl);
+const gatewayProfileReader = createGatewayProfileReader(apiBaseUrl);
+const gatewayProfileUpdater = createWebProfileUpdater(apiBaseUrl);
 const gatewayInvitationsAdapter = createGatewayInvitationsAdapter({
   apiBaseUrl,
 });
@@ -76,6 +80,8 @@ async function start(rootElement: HTMLElement) {
         register={register}
         logout={logout}
         refreshSession={refreshSession}
+        profileReader={gatewayProfileReader}
+        profileUpdater={gatewayProfileUpdater}
         serversAdapter={gatewayServersAdapter}
         invitationsAdapter={gatewayInvitationsAdapter}
       />
