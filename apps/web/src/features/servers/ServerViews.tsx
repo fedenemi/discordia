@@ -1,15 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   useCreateServer,
   useServerList,
   useServerDetail,
   serverInitials,
   type ServerDetail,
+  type ServerChannel,
   type ServersAdapter,
   type InvitationsAdapter,
 } from '@discordia/shared';
 import { CreateChannelForm } from './CreateChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
+import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -151,6 +153,29 @@ export function ServerDetails({
   const state = useServerDetail(id, adapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [confirmation, setConfirmation] = useState('');
+  const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(
+    null,
+  );
+  const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
+  useEffect(() => {
+    if (
+      deletingChannel &&
+      state.data &&
+      !state.loading &&
+      !state.error &&
+      (!state.data.canDeleteChannels ||
+        !state.data.channels.some(
+          (channel) => channel.id === deletingChannel.id,
+        ))
+    ) {
+      setDeletingChannel(null);
+      setConfirmation(
+        state.data.canDeleteChannels
+          ? 'El canal ya no aparece en este servidor.'
+          : 'Tus permisos cambiaron. Ya no podés eliminar canales acá.',
+      );
+    }
+  }, [deletingChannel, state.data, state.loading, state.error]);
   return (
     <>
       <button className="servers-back" onClick={back}>
@@ -197,13 +222,42 @@ export function ServerDetails({
               }}
             />
           )}
+          {deletingChannel && (
+            <DeleteChannelConfirmation
+              key={deletingChannel.id}
+              serverId={state.data.id}
+              channel={deletingChannel}
+              adapter={adapter}
+              cancel={() => setDeletingChannel(null)}
+              refresh={state.retry}
+              deleted={() => {
+                setDeletedIds((ids) => [...ids, deletingChannel.id]);
+                setDeletingChannel(null);
+                setConfirmation(
+                  `Canal ${deletingChannel.name} retirado. Su historial se está borrando.`,
+                );
+                state.retry();
+              }}
+            />
+          )}
           {invitationsAdapter && (
             <InvitationsPanel
               serverId={state.data.id}
               adapter={invitationsAdapter}
             />
           )}
-          <ChannelGroups server={state.data} />
+          <ChannelGroups
+            server={{
+              ...state.data,
+              channels: state.data.channels.filter(
+                (channel) => !deletedIds.includes(channel.id),
+              ),
+            }}
+            onDelete={(channel) => {
+              setConfirmation('');
+              setDeletingChannel(channel);
+            }}
+          />
           <p className="servers-hint">
             El chat y las llamadas estarán disponibles próximamente.
           </p>
@@ -275,7 +329,13 @@ function ServerNameField({
   );
 }
 
-function ChannelGroups({ server }: { server: ServerDetail }) {
+function ChannelGroups({
+  server,
+  onDelete,
+}: {
+  server: ServerDetail;
+  onDelete: (channel: ServerChannel) => void;
+}) {
   return (
     <div className="server-channel-groups">
       {(['text', 'voice'] as const).map((kind) => (
@@ -288,6 +348,15 @@ function ChannelGroups({ server }: { server: ServerDetail }) {
                 <li key={channel.id}>
                   <span aria-hidden="true">{kind === 'text' ? '#' : '◖◗'}</span>
                   <strong>{channel.name}</strong>
+                  {server.canDeleteChannels && (
+                    <button
+                      className="server-channel-delete"
+                      aria-label={`Eliminar canal de ${kind === 'text' ? 'texto' : 'voz'} ${channel.name}`}
+                      onClick={() => onDelete(channel)}
+                    >
+                      Eliminar
+                    </button>
+                  )}
                 </li>
               ))}
           </ul>

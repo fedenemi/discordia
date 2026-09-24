@@ -254,3 +254,49 @@ export function useCreateChannel(
     submit,
   };
 }
+
+/** Requires a typed channel name before sending one destructive request.
+ * The UI hint may be stale, so Servers still authorizes and compares the name.
+ * An uncertain network result is left for the user to inspect; no automatic
+ * retry can turn an accepted deletion into a confusing second 404 response.
+ */
+export function useDeleteChannel(
+  serverId: string,
+  channel: ServerChannel,
+  onDeleted: () => void,
+  adapter: ServersAdapter = mockServersAdapter,
+) {
+  const [confirmation, setConfirmation] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  async function submit() {
+    if (submitting.current) return;
+    if (confirmation !== channel.name) {
+      setError('Escribí el nombre exacto del canal para confirmar.');
+      return;
+    }
+    submitting.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await adapter.deleteChannel(serverId, channel.id, confirmation);
+      if (mounted.current) onDeleted();
+    } catch (failure) {
+      if (mounted.current) setError(serverErrorMessage(failure));
+    } finally {
+      submitting.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  return { confirmation, setConfirmation, error, busy, submit };
+}

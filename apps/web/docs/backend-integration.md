@@ -18,6 +18,14 @@ Gateway routes with the active access token. Web channel creation also uses the
 protected Servers route through that adapter. Other product HTTP integrations
 and the authenticated realtime protocol are still pending.
 
+Web channel deletion uses the protected Servers DELETE route through the same
+adapter. Server navigation includes `can_delete_channels`, a current presentation
+capability from Servers. Web requires the channel name in the confirmation,
+removes an acknowledged deletion from navigation, and leaves uncertain network
+results for the person to inspect by refreshing the server list. The response
+acknowledges the immediate access fence; Communications and Notifications purge
+their data asynchronously. See [the UI decision](../../../docs/adr/0001-channel-deletion-ui.md).
+
 The existing Communications `/ws` endpoint is an unauthenticated development
 handshake. It cannot authenticate a user, send messages, replay history, or
 signal a call. Keep browser features other than the approved login flow behind
