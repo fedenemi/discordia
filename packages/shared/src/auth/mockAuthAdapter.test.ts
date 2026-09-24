@@ -60,7 +60,12 @@ describe('existing simulated behavior', () => {
   it('simulates recovery and reset without changing credentials', async () => {
     const recovery =
       mockAuthAdapter.requestPasswordRecovery('user@example.test');
-    const reset = mockAuthAdapter.resetPassword('NewPassword2');
+    const reset = mockAuthAdapter.resetPassword({
+      resetId: 'reset-id',
+      token: 'recovery-token',
+      newPassword: 'NewPassword2',
+      newPasswordConfirmation: 'NewPassword2',
+    });
     await vi.runAllTimersAsync();
     await expect(recovery).resolves.toBeUndefined();
     await expect(reset).resolves.toBeUndefined();

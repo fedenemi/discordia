@@ -5,6 +5,8 @@ import {
 } from './features/auth/PasswordRecoveryScreen';
 import {
   useAuthSession,
+  type PasswordRecoveryAdapter,
+  type RecoveryCredentials,
   type LoginHandler,
   type LogoutHandler,
   type RefreshSessionHandler,
@@ -17,7 +19,11 @@ import {
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { RegisterScreen } from './features/auth/RegisterScreen';
-import { routeFromPathname, type AuthRoute } from './features/auth/routing';
+import {
+  consumeRecoveryCredentials,
+  routeFromPathname,
+  type AuthRoute,
+} from './features/auth/routing';
 import { ProfileScreen } from './features/profile/ProfileScreen';
 import { ServersScreen } from './features/servers/ServersScreen';
 import { AppSidebar } from './components/ui/AppSidebar';
@@ -28,6 +34,7 @@ type AppProps = Readonly<{
   register: RegisterHandler;
   logout: LogoutHandler;
   refreshSession: RefreshSessionHandler;
+  recoveryAdapter: PasswordRecoveryAdapter;
   profileReader?: ProfileReader;
   profileUpdater?: ProfileUpdater;
   serversAdapter?: ServersAdapter;
@@ -103,6 +110,7 @@ export function App({
   register,
   logout,
   refreshSession,
+  recoveryAdapter,
   profileReader,
   profileUpdater,
   serversAdapter,
@@ -110,6 +118,9 @@ export function App({
   invitationsAdapter,
 }: AppProps) {
   const { route, navigate } = useNavigation();
+  const [recoveryCredentials] = useState<RecoveryCredentials | undefined>(() =>
+    consumeRecoveryCredentials(),
+  );
   const auth = useSessionLifecycle(logout, refreshSession, navigate);
   if (route === '/profile' && auth.user) {
     return (
@@ -154,9 +165,17 @@ export function App({
   if (authRoute === '/register') {
     screen = <RegisterScreen navigate={navigate} register={register} />;
   }
-  if (authRoute === '/recover') screen = <RecoveryScreen navigate={navigate} />;
+  if (authRoute === '/recover') {
+    screen = <RecoveryScreen adapter={recoveryAdapter} navigate={navigate} />;
+  }
   if (authRoute === '/reset-password') {
-    screen = <ResetPasswordScreen navigate={navigate} />;
+    screen = (
+      <ResetPasswordScreen
+        adapter={recoveryAdapter}
+        credentials={recoveryCredentials}
+        navigate={navigate}
+      />
+    );
   }
   return (
     <main

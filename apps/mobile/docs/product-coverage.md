@@ -1,12 +1,12 @@
 # Product Coverage - Mobile
 
-Source: [coursework statement](../../../../../Enunciado.md). The statement defines 90 user stories: 32 mandatory and 58 optional. Every mandatory story requires UI and acceptance evidence in both Mobile and Web, plus the owning backend flow. The table tracks complete product delivery. Mobile registration, login and the session lifecycle are connected to the Gateway; recovery remains simulated, so complete authentication delivery is still pending.
+Source: [coursework statement](../../../../../Enunciado.md). The statement defines 90 user stories: 32 mandatory and 58 optional. Every mandatory story requires UI and acceptance evidence in both Mobile and Web, plus the owning backend flow. The table tracks complete product delivery. Mobile registration, login, recovery and the session lifecycle are connected to the Gateway; physical recovery-link acceptance remains pending.
 
 ## Mandatory-story traceability
 
 | Capability     | Mandatory stories                                                          | Planned Mobile surface                              | Status  |
 | -------------- | -------------------------------------------------------------------------- | --------------------------------------------------- | ------- |
-| Users          | Registration; email/password login; password recovery                      | Authentication forms                                | Pending |
+| Users          | Registration; email/password login; password recovery                      | Gateway-backed authentication forms                 | Pending |
 | Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending | Pending |
 | Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations           | Pending |
 | Channels       | Create; edit; delete; organize in categories                               | Server management                                   | Pending |
@@ -43,6 +43,20 @@ Mobile screen loads the recent page, offers accessible older-page loading,
 keeps chronological order and announces messages recovered after a brief
 disconnect. This remains fixture-backed and does not define a production cursor
 or prove native realtime behavior. Physical-device acceptance stays pending.
+
+## Password recovery integration
+
+The recovery form calls `POST /api/v1/users/password-recovery-requests` through
+Gateway and keeps the accepted result generic. Stable rate-limit, temporary
+unavailability, and network outcomes retain the entered email and allow a retry.
+
+Mobile handles `discordia://reset-password#reset_id=...&token=...`, copies the
+proof to memory, and replaces the visible route without the fragment. It calls
+`POST /api/v1/users/password-resets`, treats expired, used, revoked, and malformed
+links as one safe outcome, and offers a fresh request. Success returns to login;
+it never creates a session. Automated adapter, parser, hook, and component evidence
+is present. Physical-device link acceptance remains pending because the delivery
+environment must target the native scheme.
 
 ## Own-profile Mobile UI
 

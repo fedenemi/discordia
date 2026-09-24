@@ -7,8 +7,10 @@ import {
   waitFor,
 } from '@testing-library/react';
 import {
+  AuthError,
   clearActiveSession,
   mockAuthAdapter,
+  type PasswordRecoveryAdapter,
   setActiveSession,
   setAuthenticatedUser,
   type ServersAdapter,
@@ -39,6 +41,7 @@ function renderApp() {
       register={mockAuthAdapter.register}
       logout={() => Promise.resolve()}
       refreshSession={() => Promise.resolve()}
+      recoveryAdapter={mockAuthAdapter}
     />,
   );
 }
@@ -52,6 +55,7 @@ describe('Web authentication journey', () => {
         register={mockAuthAdapter.register}
         logout={logout}
         refreshSession={() => Promise.resolve()}
+        recoveryAdapter={mockAuthAdapter}
       />,
     );
     expect(
@@ -79,6 +83,7 @@ describe('Web authentication journey', () => {
         register={mockAuthAdapter.register}
         logout={() => Promise.resolve()}
         refreshSession={() => Promise.resolve()}
+        recoveryAdapter={mockAuthAdapter}
       />,
     );
     fill('Correo electrónico', 'invalid');
@@ -141,6 +146,7 @@ describe('Web authentication journey', () => {
         register={mockAuthAdapter.register}
         logout={() => Promise.resolve()}
         refreshSession={() => Promise.resolve()}
+        recoveryAdapter={mockAuthAdapter}
         serversAdapter={serversAdapter}
       />,
     );
@@ -188,6 +194,7 @@ describe('Web authentication journey', () => {
         register={mockAuthAdapter.register}
         logout={() => Promise.resolve()}
         refreshSession={() => Promise.resolve()}
+        recoveryAdapter={mockAuthAdapter}
         serversAdapter={serversAdapter}
       />,
     );
@@ -227,7 +234,7 @@ describe('Web authentication journey', () => {
     ).toBeInTheDocument();
   });
 
-  it('completes recovery and reset through their existing screens', async () => {
+  it('requests recovery with generic feedback and no simulated link', async () => {
     renderApp();
     click('¿Olvidé mi contraseña?');
     click('Enviar enlace');
@@ -237,17 +244,95 @@ describe('Web authentication journey', () => {
     fill('Correo electrónico', 'user@example.test');
     click('Enviar enlace');
     await screen.findByText(/Si existe una cuenta asociada/);
-    click('Probar enlace de recuperación');
+    expect(
+      screen.queryByRole('button', { name: 'Probar enlace de recuperación' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('consumes a recovery fragment and resets the password', async () => {
+    const recoveryAdapter: PasswordRecoveryAdapter = {
+      requestPasswordRecovery: vi.fn(),
+      resetPassword: vi.fn().mockResolvedValue(undefined),
+    };
+    window.history.replaceState(
+      null,
+      '',
+      '/password-recovery#reset_id=reset-1&token=secret-token',
+    );
+    render(
+      <App
+        login={mockAuthAdapter.login}
+        register={mockAuthAdapter.register}
+        logout={() => Promise.resolve()}
+        refreshSession={() => Promise.resolve()}
+        recoveryAdapter={recoveryAdapter}
+      />,
+    );
+
+    expect(window.location.hash).toBe('');
     click('Actualizar contraseña');
     expect(screen.getByText('Ingresá una contraseña.')).toBeInTheDocument();
     fill('Nueva contraseña', 'Password1');
     fill('Confirmar contraseña', 'Password1');
     click('Actualizar contraseña');
     await screen.findByText('Tu contraseña fue actualizada.');
+    expect(recoveryAdapter.resetPassword).toHaveBeenCalledWith({
+      resetId: 'reset-1',
+      token: 'secret-token',
+      newPassword: 'Password1',
+      newPasswordConfirmation: 'Password1',
+    });
     click('Iniciar sesión');
     expect(
       screen.getByRole('heading', { name: 'Discordia' }),
     ).toBeInTheDocument();
+  });
+
+  it('offers a fresh request for missing and expired recovery proof', async () => {
+    window.history.replaceState(null, '', '/reset-password');
+    renderApp();
+    expect(
+      screen.getByRole('heading', { name: 'Enlace no válido' }),
+    ).toBeInTheDocument();
+    click('Solicitar otro enlace');
+    expect(window.location.pathname).toBe('/recover');
+    cleanup();
+
+    const expired: PasswordRecoveryAdapter = {
+      requestPasswordRecovery: vi.fn(),
+      resetPassword: vi
+        .fn()
+        .mockRejectedValue(
+          new AuthError(
+            'invalid_recovery_link',
+            'El enlace de recuperación no es válido o ya venció.',
+          ),
+        ),
+    };
+    window.history.replaceState(
+      null,
+      '',
+      '/password-recovery#reset_id=expired&token=used',
+    );
+    render(
+      <App
+        login={mockAuthAdapter.login}
+        register={mockAuthAdapter.register}
+        logout={() => Promise.resolve()}
+        refreshSession={() => Promise.resolve()}
+        recoveryAdapter={expired}
+      />,
+    );
+    fill('Nueva contraseña', 'Password1');
+    fill('Confirmar contraseña', 'Password1');
+    click('Actualizar contraseña');
+    expect(
+      await screen.findByText(
+        'El enlace de recuperación no es válido o ya venció.',
+      ),
+    ).toBeInTheDocument();
+    click('Solicitar otro enlace');
+    expect(window.location.pathname).toBe('/recover');
   });
 
   it('supports returning from recovery before and after submitting', async () => {
@@ -277,6 +362,7 @@ describe('Web authentication journey', () => {
           register={mockAuthAdapter.register}
           logout={() => Promise.resolve()}
           refreshSession={() => Promise.resolve()}
+          recoveryAdapter={mockAuthAdapter}
         />,
       );
       expect(
