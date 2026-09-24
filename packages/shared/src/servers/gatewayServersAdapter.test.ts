@@ -135,12 +135,14 @@ describe('Gateway Servers adapter', () => {
     const navigationResponse = {
       server: creationResponse.server,
       channels: creationResponse.channels,
+      can_delete_channels: true,
     };
     const { adapter, fetch } = setup(jsonResponse(navigationResponse));
 
-    await expect(adapter.open(creationResponse.server.id)).resolves.toEqual(
-      detail,
-    );
+    await expect(adapter.open(creationResponse.server.id)).resolves.toEqual({
+      ...detail,
+      canDeleteChannels: true,
+    });
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       `https://gateway.example.test/api/v1/servers/${creationResponse.server.id}`,
       {
@@ -185,6 +187,78 @@ describe('Gateway Servers adapter', () => {
         }),
       },
     );
+  });
+
+  it('sends one confirmed deletion and checks the acknowledged channel', async () => {
+    const channelId = creationResponse.channels[0].id;
+    const { adapter, fetch } = setup(
+      jsonResponse({
+        channel_id: channelId,
+        server_id: detail.id,
+        requested_at: '2026-09-24T12:00:00Z',
+      }),
+    );
+    await adapter.deleteChannel(detail.id, channelId, 'general');
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `https://gateway.example.test/api/v1/servers/${detail.id}/channels/${channelId}`,
+      {
+        method: 'DELETE',
+        signal: expect.any(AbortSignal),
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer access-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ confirm_channel_name: 'general' }),
+      },
+    );
+  });
+
+  it.each([
+    [403, 'Ya no tenés permiso'],
+    [404, 'ya no está disponible'],
+    [409, 'nombre del canal cambió'],
+    [422, 'Revisá el nombre'],
+  ])('maps deletion status %i to a safe message', async (status, message) => {
+    const { adapter } = setup(jsonResponse({}, status));
+    await expect(
+      adapter.deleteChannel(detail.id, 'channel-1', 'general'),
+    ).rejects.toThrow(message);
+  });
+
+  it('rejects a deletion response for another channel', async () => {
+    const { adapter } = setup(
+      jsonResponse({
+        channel_id: 'other',
+        server_id: detail.id,
+        requested_at: '2026-09-24T12:00:00Z',
+      }),
+    );
+    await expect(
+      adapter.deleteChannel(detail.id, 'channel-1', 'general'),
+    ).rejects.toThrow('respuesta inesperada');
+  });
+
+  it('bounds an uncertain deletion without repeating the command', async () => {
+    vi.useFakeTimers();
+    try {
+      const { adapter, fetch } = setup();
+      fetch.mockImplementation(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () =>
+              reject(new Error('aborted')),
+            );
+          }),
+      );
+      const request = adapter.deleteChannel(detail.id, 'channel-1', 'general');
+      const result = expect(request).rejects.toThrow('tardó demasiado');
+      await vi.advanceTimersByTimeAsync(15_000);
+      await result;
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([

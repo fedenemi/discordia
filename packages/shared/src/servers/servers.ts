@@ -17,7 +17,11 @@ export type ServerChannel = Readonly<{
   categoryId?: string;
 }>;
 export type ServerDetail = ServerSummary &
-  Readonly<{ channels: readonly ServerChannel[] }>;
+  Readonly<{
+    channels: readonly ServerChannel[];
+    /** A current UI hint; Servers rechecks permission when deletion is requested. */
+    canDeleteChannels?: boolean;
+  }>;
 
 export type CreateChannelInput = Readonly<{
   name: string;
@@ -34,6 +38,11 @@ export type ServersAdapter = Readonly<{
     serverId: string,
     input: CreateChannelInput,
   ): Promise<ServerChannel>;
+  deleteChannel(
+    serverId: string,
+    channelId: string,
+    confirmName: string,
+  ): Promise<void>;
 }>;
 
 export class ServerError extends Error {}
