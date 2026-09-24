@@ -46,16 +46,18 @@ flowchart TB
   broker["RabbitMQ · provisioned"]
   users -->|Password-recovery email work| broker
   users -. "Other security events" .-> broker
-  servers -. "Membership / access / deletion events" .-> broker
-  communications -. "Message activity / purge acknowledgement" .-> broker
-  notifications -. "Purge acknowledgement" .-> broker
+  servers -. "Membership / access events" .-> broker
+  servers -->|Channel deletion request| broker
+  communications -->|Message activity / history-purge receipt| broker
+  notifications -->|Channel-state purge receipt| broker
   broker -->|Message-created channel activity| notifications
   communications <-->|Transient per-channel realtime fan-out| broker
   broker -->|Membership access projection| notifications
   broker -->|Password-recovery email work| notifications
-  broker -. "Deletion event consumption pending" .-> notifications
-  broker -. "Security / access / deletion" .-> communications
-  broker -. "Purge acknowledgements" .-> servers
+  broker -->|Channel deletion request| notifications
+  broker -->|Channel deletion request| communications
+  broker -->|Purge receipts| servers
+  broker -. "Other security / access events" .-> communications
 
   subgraph pending["External and realtime integrations · pending"]
     smtp["Email delivery<br/>Mailpit provisioned locally; production provider TBD"]
@@ -137,6 +139,12 @@ plus the
   are complete.
 - RabbitMQ carries asynchronous business events. Consumers must tolerate
   duplicates, retries, and out-of-order delivery.
+- Servers publishes committed channel deletions from its outbox. Communications
+  and Notifications consume separate durable request queues, purge their owned
+  data, and publish separate receipts. Servers accepts a receipt only for its
+  matching deletion event and retains the tombstone after both arrive. Local
+  Compose starts both consumers before Servers publishes; see the
+  [deletion event decision](../../discordia-servers/docs/adr/0002-channel-deletion-events.md).
 - Notifications consumes the Communications-owned
   `communications.message_created.v1` event with a monotonic channel-activity
   high-water mark and the Servers-owned `servers.membership_changed.v1` event
