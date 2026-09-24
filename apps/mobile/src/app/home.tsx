@@ -4,11 +4,14 @@ import { useMobileSessionLifecycle } from '../core/useMobileSessionLifecycle';
 import { ServersScreen } from '../features/servers/ServersScreen';
 
 export default function AuthenticatedHomeRoute() {
-  const { user } = useAuthSession();
+  const { user, session } = useAuthSession();
   const { logout, logoutBusy, logoutError } = useMobileSessionLifecycle();
   if (!user) return <Redirect href="/" />;
   return (
     <ServersScreen
+      key={
+        session ? `${session.identity.userId}:${session.identity.sessionId}` : user.email
+      }
       user={user}
       logout={() => void logout()}
       logoutBusy={logoutBusy}
