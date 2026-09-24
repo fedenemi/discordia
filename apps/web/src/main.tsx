@@ -4,6 +4,7 @@ import {
   clearActiveSession,
   createGatewayLogin,
   createGatewayLogout,
+  createGatewayProfileReader,
   createGatewayRefresh,
   createGatewayRegistration,
   createGatewayInvitationsAdapter,
@@ -34,6 +35,7 @@ const gatewayRegister = createGatewayRegistration(apiBaseUrl, 'cookie');
 const gatewayLogout = createGatewayLogout(apiBaseUrl);
 const gatewayRefreshSession = createGatewayRefresh(apiBaseUrl);
 const gatewayServersAdapter = createWebServersAdapter(apiBaseUrl);
+const gatewayProfileReader = createGatewayProfileReader(apiBaseUrl);
 const gatewayInvitationsAdapter = createGatewayInvitationsAdapter({
   apiBaseUrl,
 });
@@ -76,6 +78,7 @@ async function start(rootElement: HTMLElement) {
         register={register}
         logout={logout}
         refreshSession={refreshSession}
+        profileReader={gatewayProfileReader}
         serversAdapter={gatewayServersAdapter}
         invitationsAdapter={gatewayInvitationsAdapter}
       />
