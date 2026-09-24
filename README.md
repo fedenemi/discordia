@@ -20,7 +20,7 @@ npm run dev:web
 
 In another terminal, run `npm run dev:mobile` for Expo or `npm run android` to open Android. Install dependencies only at the repository root. Each application imports `@discordia/shared` directly; it does not need a separate shared-package build.
 
-Web login and registration call their approved Users contracts through the configured Gateway and request browser refresh-token delivery through an HttpOnly cookie. Mobile login and registration request response-body delivery, keep the refresh token in the native secure store, restore and renew the session through the Gateway, and revoke it before local logout. Both clients' recovery and password-reset flows remain simulated. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
+Web login, registration, password-recovery request, and password reset call their approved Users contracts through the configured Gateway. Recovery proof is read from the email-link fragment, removed from browser navigation, kept only in memory, and never creates a session after reset. Mobile login and registration request response-body refresh-token delivery, keep the refresh token in the native secure store, restore and renew the session through the Gateway, and revoke it before local logout; its recovery screens remain simulated pending DIS-117. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
 
 Web and Mobile server creation, server-detail navigation, and paginated member
 server lists use protected Servers contracts through the Gateway. The list is
