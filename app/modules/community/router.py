@@ -99,9 +99,12 @@ async def get_server_navigation_endpoint(
     server_id: UUID,
     user_id: CurrentUserId,
     session: DbSession,
+    response: Response,
 ) -> ServerNavigationResponse:
-    """Return a member-visible server without turning the endpoint into discovery."""
-    return await get_server_navigation(session, user_id, server_id)
+    """Keep member navigation and its current permission hint out of caches."""
+    result = await get_server_navigation(session, user_id, server_id)
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @router.post(
