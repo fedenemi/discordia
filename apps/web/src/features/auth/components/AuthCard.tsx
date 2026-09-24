@@ -11,7 +11,7 @@ export function AuthCard({
     <section aria-labelledby="auth-title" className="auth-card">
       <div className="auth-card__heading">
         <BrandMark />
-        <p className="brand-name">Discordia</p>
+        {title !== 'DISCORDIA' && <p className="brand-name">Discordia</p>}
         <h1
           aria-label={title === 'DISCORDIA' ? 'Discordia' : undefined}
           id="auth-title"

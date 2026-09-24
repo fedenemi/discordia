@@ -130,7 +130,9 @@ export function App({
     screen = <ResetPasswordScreen navigate={navigate} />;
   }
   return (
-    <main className="auth-shell">
+    <main
+      className={`auth-shell${authRoute !== '/login' ? ' auth-shell--single' : ''}`}
+    >
       <aside aria-label="Presentación de Discordia" className="auth-pitch">
         <p className="auth-pitch__eyebrow">Tu comunidad, en un solo lugar</p>
         <h2>Volvé a la conversación.</h2>

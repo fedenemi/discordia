@@ -20,7 +20,7 @@
 body {
   margin: 0;
   min-width: 320px;
-  min-height: 100vh;
+  min-height: 100dvh;
 }
 
 button,
@@ -36,12 +36,12 @@ input:focus-visible {
 
 .auth-shell {
   display: grid;
-  min-height: 100vh;
-  grid-template-columns: minmax(280px, 430px) minmax(400px, 590px);
+  min-height: 100dvh;
+  grid-template-columns: minmax(0, 300px) minmax(0, 410px);
   align-items: center;
   justify-content: center;
-  gap: clamp(48px, 8vw, 128px);
-  padding: 48px;
+  gap: clamp(32px, 6vw, 96px);
+  padding: 28px;
   background:
     radial-gradient(circle at 62% 48%, rgb(91 99 246 / 9%), transparent 30%),
     #0c0d16;
@@ -60,7 +60,7 @@ input:focus-visible {
 .auth-pitch h2 {
   max-width: 400px;
   margin: 0;
-  font-size: clamp(42px, 5vw, 64px);
+  font-size: clamp(32px, 4vw, 48px);
   line-height: 1.04;
 }
 
@@ -68,13 +68,13 @@ input:focus-visible {
   max-width: 390px;
   margin: 26px 0 0;
   color: #a9a9b8;
-  font-size: 20px;
+  font-size: 16px;
   line-height: 1.55;
 }
 
 .auth-card {
-  width: min(100%, 590px);
-  padding: clamp(32px, 4vw, 52px);
+  width: min(100%, 410px);
+  padding: clamp(24px, 3vw, 32px);
   border: 1px solid #24263a;
   border-radius: 20px;
   background: #191925;
@@ -84,7 +84,7 @@ input:focus-visible {
 }
 
 .auth-card__heading {
-  margin-bottom: 34px;
+  margin-bottom: 24px;
   text-align: center;
 }
 
@@ -119,7 +119,7 @@ input:focus-visible {
 }
 
 .brand-name {
-  margin: 14px 0 18px;
+  margin: 10px 0 12px;
   color: white;
   font-size: 20px;
   font-weight: 800;
@@ -129,18 +129,18 @@ input:focus-visible {
 .welcome-card h1 {
   margin: 0;
   color: white;
-  font-size: clamp(30px, 3vw, 38px);
+  font-size: clamp(26px, 3vw, 32px);
   line-height: 1.15;
 }
 
 .auth-card__heading > p:last-child {
   margin: 10px 0 0;
   color: #9b9baa;
-  font-size: 17px;
+  font-size: 15px;
 }
 
 .field {
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 
 .field label {
@@ -155,7 +155,7 @@ input:focus-visible {
 
 .field input {
   width: 100%;
-  min-height: 60px;
+  min-height: 48px;
   padding: 0 18px;
   border: 1px solid #303145;
   border-radius: 10px;
@@ -189,7 +189,7 @@ input:focus-visible {
 .primary-button,
 .secondary-button {
   display: inline-flex;
-  min-height: 58px;
+  min-height: 48px;
   align-items: center;
   justify-content: center;
   border: 0;
@@ -249,7 +249,7 @@ input:focus-visible {
 }
 
 .auth-card__switch {
-  margin: 24px 0 0;
+  margin: 18px 0 0;
   color: #a0a0ad;
   text-align: center;
 }
@@ -292,7 +292,7 @@ input:focus-visible {
 
 .authenticated-shell {
   display: grid;
-  min-height: 100vh;
+  min-height: 100dvh;
   place-items: center;
   padding: 28px;
   background:
@@ -359,7 +359,7 @@ input:focus-visible {
 
 @media (max-width: 850px) {
   .auth-shell {
-    grid-template-columns: minmax(0, 590px);
+    grid-template-columns: minmax(0, 410px);
     padding: 28px 20px;
   }
 
@@ -376,8 +376,8 @@ input:focus-visible {
   }
 
   .auth-card {
-    min-height: 100vh;
-    padding: 42px 24px;
+    min-height: 100dvh;
+    padding: 28px 20px;
     border: 0;
     border-radius: 0;
     background: #0f0f19;
@@ -405,4 +405,52 @@ input:focus-visible {
     scroll-behavior: auto !important;
     transition: none !important;
   }
+}
+
+.auth-card .brand-mark {
+  margin-bottom: 14px;
+}
+@media (max-height: 740px) and (min-width: 481px) {
+  .auth-shell {
+    padding: 16px;
+  }
+  .auth-card {
+    padding: 20px 28px;
+  }
+  .auth-card__heading {
+    margin-bottom: 18px;
+  }
+  .auth-card .brand-mark {
+    width: 42px;
+    height: 42px;
+    margin-bottom: 10px;
+  }
+  .auth-card .brand-name {
+    display: none;
+  }
+  .auth-card__heading h1 {
+    margin-top: 0;
+    font-size: 26px;
+  }
+  .auth-card__heading > p:last-child {
+    margin-top: 6px;
+    font-size: 14px;
+  }
+  .field {
+    margin-bottom: 12px;
+  }
+  .field label {
+    margin-bottom: 6px;
+  }
+  .auth-card__switch {
+    font-size: 14px;
+    margin-top: 16px;
+  }
+}
+
+.auth-shell--single {
+  grid-template-columns: minmax(0, 410px);
+}
+.auth-shell--single .auth-pitch {
+  display: none;
 }
