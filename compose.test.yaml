@@ -12,6 +12,10 @@ x-communications-test-build: &communications-test-build
   context: ../discordia-communications
   dockerfile: Dockerfile
 
+x-servers-test-build: &servers-test-build
+  context: ../discordia-servers
+  dockerfile: Dockerfile
+
 x-users-test-environment: &users-test-environment
   DATABASE_HOST: users-db-test
   DATABASE_PORT: 5432
@@ -46,7 +50,7 @@ x-users-test-environment: &users-test-environment
   RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.test.example to .env.test}
   RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?copy .env.test.example to .env.test}
   RABBITMQ_VIRTUAL_HOST: /
-  RABBITMQ_EVENTS_EXCHANGE: discordia.events.test
+  RABBITMQ_EVENTS_EXCHANGE: discordia.events
   RABBITMQ_CONNECTION_TIMEOUT_SECONDS: ${RABBITMQ_CONNECTION_TIMEOUT_SECONDS:-2}
   RABBITMQ_PUBLISH_TIMEOUT_SECONDS: ${RABBITMQ_PUBLISH_TIMEOUT_SECONDS:-2}
   HEALTH_READINESS_TIMEOUT_SECONDS: 2
@@ -58,6 +62,32 @@ x-users-test-migration-environment: &users-test-migration-environment
   DATABASE_MIGRATION_USER: ${USERS_DATABASE_MIGRATION_USER:?copy .env.test.example to .env.test}
   DATABASE_MIGRATION_PASSWORD: ${USERS_DATABASE_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
   DATABASE_RUNTIME_ROLE: ${USERS_DATABASE_RUNTIME_ROLE:?copy .env.test.example to .env.test}
+
+x-servers-test-environment: &servers-test-environment
+  DATABASE_HOST: servers-db-test
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${SERVERS_DATABASE_NAME:?copy .env.test.example to .env.test}
+  DATABASE_USER: ${SERVERS_DATABASE_USER:?copy .env.test.example to .env.test}
+  DATABASE_PASSWORD: ${SERVERS_DATABASE_PASSWORD:?copy .env.test.example to .env.test}
+  INTERNAL_SERVICE_AUTH_HEADER: ${INTERNAL_SERVICE_AUTH_HEADER:-X-Service-Authorization}
+  INTERNAL_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.test.example to .env.test}
+  RABBITMQ_HOST: rabbitmq-test
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.test.example to .env.test}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?copy .env.test.example to .env.test}
+  RABBITMQ_VIRTUAL_HOST: /
+  RABBITMQ_EVENTS_EXCHANGE: discordia.events
+  RABBITMQ_CONNECTION_TIMEOUT_SECONDS: 2
+  RABBITMQ_PUBLISH_TIMEOUT_SECONDS: 2
+  RABBITMQ_POLL_INTERVAL_SECONDS: 1
+
+x-servers-test-migration-environment: &servers-test-migration-environment
+  DATABASE_HOST: servers-db-test
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${SERVERS_DATABASE_NAME:?copy .env.test.example to .env.test}
+  DATABASE_MIGRATION_USER: ${SERVERS_DATABASE_MIGRATION_USER:?copy .env.test.example to .env.test}
+  DATABASE_MIGRATION_PASSWORD: ${SERVERS_DATABASE_MIGRATION_PASSWORD:?copy .env.test.example to .env.test}
+  DATABASE_RUNTIME_ROLE: ${SERVERS_DATABASE_RUNTIME_ROLE:?copy .env.test.example to .env.test}
 
 x-notifications-test-environment: &notifications-test-environment
   SERVER_ADDRESS: 0.0.0.0
@@ -120,7 +150,7 @@ x-communications-test-environment: &communications-test-environment
   MONGODB_SOCKET_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_SOCKET_TIMEOUT_SECONDS:-5}
   MONGODB_MAX_POOL_SIZE: ${COMMUNICATIONS_MONGODB_MAX_POOL_SIZE:-20}
   MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS:-5}
-  SERVERS_BASE_URL: http://channel-access-test:8000
+  SERVERS_BASE_URL: ${COMMUNICATIONS_TEST_SERVERS_BASE_URL:-http://channel-access-test:8000}
   SERVERS_CHANNEL_ACCESS_PATH: /internal/v1/channel-access-decisions
   SERVERS_TIMEOUT_SECONDS: 2
   SERVERS_SERVICE_AUTH_HEADER: ${INTERNAL_SERVICE_AUTH_HEADER:-X-Service-Authorization}
@@ -131,7 +161,7 @@ x-communications-test-environment: &communications-test-environment
   RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?copy .env.test.example to .env.test}
   RABBITMQ_VIRTUAL_HOST: /
   RABBITMQ_CONNECTION_TIMEOUT_SECONDS: ${RABBITMQ_CONNECTION_TIMEOUT_SECONDS:-2}
-  RABBITMQ_EVENTS_EXCHANGE: discordia.events.test
+  RABBITMQ_EVENTS_EXCHANGE: discordia.events
   RABBITMQ_FANOUT_EXCHANGE: discordia.realtime.test
   RABBITMQ_FANOUT_PUBLISH_TIMEOUT_SECONDS: 2
   HEALTH_READINESS_TIMEOUT_SECONDS: 2
@@ -156,6 +186,8 @@ x-communications-test-service: &communications-test-service
   image: discordia-communications:test
   build: *communications-test-build
   environment: *communications-test-environment
+  volumes:
+    - ./scripts/support:/test-support:ro
   depends_on:
     communications-migrations-test:
       condition: service_completed_successfully
@@ -397,6 +429,43 @@ services:
     depends_on:
       servers-db-test:
         condition: service_healthy
+
+  servers-migrations-test:
+    image: discordia-servers:test
+    build: *servers-test-build
+    environment: *servers-test-migration-environment
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      servers-db-bootstrap-test:
+        condition: service_completed_successfully
+
+  servers:
+    image: discordia-servers:test
+    build: *servers-test-build
+    environment: *servers-test-environment
+    volumes:
+      - ./scripts/support:/test-support:ro
+    depends_on:
+      servers-migrations-test:
+        condition: service_completed_successfully
+      rabbitmq-test:
+        condition: service_healthy
+      communications:
+        condition: service_healthy
+      notifications:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen("http://127.0.0.1:8000/readyz", timeout=3).close()
+      interval: 2s
+      timeout: 4s
+      retries: 15
+      start_period: 3s
 
   notifications-db-test:
     image: postgres:18.6-bookworm
