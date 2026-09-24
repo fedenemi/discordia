@@ -246,10 +246,11 @@ class NavigationChannelResponse(BaseModel):
 
 
 class ServerNavigationResponse(BaseModel):
-    """Accessible server and its channels for the navigation client."""
+    """Accessible server, channels, and current deletion affordance."""
 
     server: NavigationServerResponse
     channels: list[NavigationChannelResponse]
+    can_delete_channels: bool
 
 
 class ServerListQuery(BaseModel):

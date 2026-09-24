@@ -13,12 +13,14 @@ from app.modules.community.service import get_server_navigation, list_member_ser
 class TestGetServerNavigation:
     """Verify the service only returns navigation data to current members."""
 
+    @patch("app.modules.community.repository.get_effective_permissions")
     @patch("app.modules.community.repository.find_channels_by_server")
     @patch("app.modules.community.repository.find_server_for_member")
     async def test_returns_navigation_data_for_a_member(
         self,
         mock_find_server: AsyncMock,
         mock_find_channels: AsyncMock,
+        mock_permissions: AsyncMock,
     ) -> None:
         session = AsyncMock()
         user_id = uuid4()
@@ -32,6 +34,7 @@ class TestGetServerNavigation:
         mock_find_channels.return_value = [
             SimpleNamespace(id=channel_id, name="general", kind="text")
         ]
+        mock_permissions.return_value = (False, {"manage_channels"})
 
         navigation = await get_server_navigation(session, user_id, server_id)
 
@@ -41,15 +44,49 @@ class TestGetServerNavigation:
         assert navigation.channels[0].id == channel_id
         assert navigation.channels[0].name == "general"
         assert navigation.channels[0].kind == "text"
+        assert navigation.can_delete_channels is True
         mock_find_server.assert_awaited_once_with(session, user_id, server_id)
         mock_find_channels.assert_awaited_once_with(session, server_id)
+        mock_permissions.assert_awaited_once_with(session, server_id, user_id)
 
+    @pytest.mark.parametrize(
+        ("is_owner", "permissions", "expected"),
+        [
+            (True, set(), True),
+            (False, {"administrator"}, True),
+            (False, {"create_invites"}, False),
+        ],
+    )
+    @patch("app.modules.community.repository.get_effective_permissions")
+    @patch("app.modules.community.repository.find_channels_by_server", return_value=[])
+    @patch("app.modules.community.repository.find_server_for_member")
+    async def test_projects_the_current_delete_permission(
+        self,
+        mock_find_server: AsyncMock,
+        mock_find_channels: AsyncMock,
+        mock_permissions: AsyncMock,
+        is_owner: bool,
+        permissions: set[str],
+        expected: bool,
+    ) -> None:
+        server_id = uuid4()
+        mock_find_server.return_value = SimpleNamespace(
+            id=server_id, name="Study Group", icon_url=None
+        )
+        mock_permissions.return_value = (is_owner, permissions)
+
+        navigation = await get_server_navigation(AsyncMock(), uuid4(), server_id)
+
+        assert navigation.can_delete_channels is expected
+
+    @patch("app.modules.community.repository.get_effective_permissions")
     @patch("app.modules.community.repository.find_channels_by_server")
     @patch("app.modules.community.repository.find_server_for_member", return_value=None)
     async def test_hides_navigation_from_an_outsider(
         self,
         mock_find_server: AsyncMock,
         mock_find_channels: AsyncMock,
+        mock_permissions: AsyncMock,
     ) -> None:
         session = AsyncMock()
 
@@ -60,6 +97,7 @@ class TestGetServerNavigation:
         assert error.value.detail == "Server not found"
         mock_find_server.assert_awaited_once()
         mock_find_channels.assert_not_awaited()
+        mock_permissions.assert_not_awaited()
 
 
 class TestListMemberServers:

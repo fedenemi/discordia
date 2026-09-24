@@ -42,6 +42,13 @@ summaries. It uses the existing `(user_id, joined_at, id)` index for keyset page
 the cursor is a position, not permission. Each page rechecks membership, so a
 removed member cannot keep discovering a server from an earlier list response.
 
+`GET /api/v1/servers/{server_id}` also returns `can_delete_channels` for the
+current member. Servers derives this presentation capability from ownership,
+`manage_channels`, or `administrator`; DELETE checks the rule again because
+membership and roles may change after navigation is loaded. The response is
+`Cache-Control: no-store` because both channel visibility and this UI hint are
+specific to the current member.
+
 
 ## Internal channel-access provider
 
