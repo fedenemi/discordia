@@ -29,5 +29,7 @@ deletion with the `404` returned for an already fenced channel.
 The navigation response gains a boolean and is marked `Cache-Control: no-store`.
 Older responses leave the Web delete control hidden. The flag is only a
 presentation hint; the DELETE endpoint remains the security boundary. The
-current Web has no channel route, so its fallback is the same server detail
-with the removed channel absent.
+deletion control lives in server detail, which remains open with the removed
+channel absent. The integrated text-channel route reads fresh server navigation
+and offers a return to the server when its channel is missing. This does not
+claim live revocation handling for an already open fixture conversation.

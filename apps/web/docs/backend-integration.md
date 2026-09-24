@@ -100,9 +100,9 @@ service code.
 | Save the current profile                                                | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending      |
 | Create or open a server                                                 | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter   |
 | Create text or voice channel metadata                                   | Versioned HTTP through the gateway                            | Integrated and verified locally            |
-| Change a role or load a remote list or history                          | Versioned HTTP through the gateway                            | Frontend integration pending               |
+| Change a role                                                           | Versioned HTTP through the gateway                            | Frontend integration pending               |
 | Load server and channel unread indicators                               | Versioned HTTP through the gateway                            | Web integrated; live verification pending  |
-| Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                           |
+| Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Client handshake/signaling pending         |
 | Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending  |
 | Notify a user away from the app                                         | Notification provider owned by Notifications                  | Push and browser delivery contract pending |
 
@@ -127,6 +127,15 @@ state during UI work, but it must not become a second production protocol.
 
 For realtime stories, prove cross-client behavior: a Mobile action must appear
 in Web and a Web action must appear in Mobile.
+
+## Unified frontend branch
+
+The integrated UI preserves profile reading/editing, password recovery, paginated
+server navigation, channel creation/deletion, invitation management, and unread
+snapshots alongside fixture-based chat/history. Presentation changes do not
+replace Gateway adapters or introduce new backend contracts. Message history
+and sending remain fixture-only; an export or browser preview is not live
+transport or physical-device evidence.
 
 ## Contract checklist
 

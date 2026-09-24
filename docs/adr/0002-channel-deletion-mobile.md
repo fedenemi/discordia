@@ -9,8 +9,10 @@ hook sends one confirmed DELETE through the Gateway; Servers remains the authori
 for permission and name matching.
 
 On the matching success response, Mobile removes the channel from its visible
-server navigation and reloads it. The server detail remains open because Mobile
-has no channel route. If the result is uncertain, the dialog offers a navigation
+server navigation and reloads it. The server detail remains open because deletion is initiated there. The
+integrated text-channel route separately reads server navigation and offers a
+return when the channel is missing; it does not prove live revocation of an
+already open fixture conversation. If the result is uncertain, the dialog offers a navigation
 refresh and does not automatically repeat DELETE. A new login remounts the screen
 so an old confirmation or response cannot affect another session.
 

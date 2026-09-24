@@ -84,9 +84,9 @@ service code.
 | Save the current user's profile                                         | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending |
 | Create, list, share, and revoke server invitations                      | Versioned HTTP through the gateway                            | Integrated; physical Android check pending      |
 | Confirm and initiate channel deletion                                   | Versioned HTTP through the gateway                            | Integrated; physical Android check pending      |
-| Change a role or load a list or history                                 | Versioned HTTP through the gateway                            | Contract pending                                |
+| Change a role                                                           | Versioned HTTP through the gateway                            | Contract pending                                |
 | Load server and channel unread indicators                               | Versioned HTTP through the gateway                            | Mobile integrated; physical check pending       |
-| Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                                |
+| Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Client handshake/signaling pending              |
 | Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending       |
 | Notify a user away from the app                                         | Notification provider owned by Notifications                  | Push registration and delivery contract pending |
 
@@ -126,6 +126,15 @@ handshake is approved. DIS-139 presents paginated history and sequence-based
 catch-up through the shared adapter without claiming a backend cursor format.
 Android/iOS exports prove bundling only; physical-device acceptance must be
 recorded separately.
+
+## Unified frontend branch
+
+The integrated UI preserves profile reading/editing, password recovery, paginated
+server navigation, channel creation/deletion, invitation management, and unread
+snapshots alongside fixture-based chat/history. Presentation changes do not
+replace Gateway adapters or introduce new backend contracts. Message history
+and sending remain fixture-only; an export or browser preview is not live
+transport or physical-device evidence.
 
 ## Contract checklist
 
