@@ -121,7 +121,7 @@ it('edits text and avatar and immediately renders the saved profile', async () =
     avatar: { data: avatar, fileName: 'avatar.png' },
   });
   fireEvent.click(screen.getByRole('button', { name: '← Volver al inicio' }));
-  expect(screen.getByText('Alex Actualizado')).toBeInTheDocument();
+  expect(screen.getByLabelText('Alex Actualizado')).toBeInTheDocument();
 });
 
 it('shows field validation without submitting invalid profile data', async () => {

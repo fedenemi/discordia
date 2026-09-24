@@ -47,6 +47,14 @@ production blocker. DIS-136 therefore keeps the Mobile conversation behind an
 injectable fixture; do not infer transport behavior from database models or
 direct-service documentation.
 
+Mobile unread indicators consume
+`GET /api/v1/notifications/servers/{server_id}/unread` through Gateway. The
+shared reader supplies an aggregate server flag and visible unread text-channel
+IDs; Notifications remains authoritative. Mobile refreshes the snapshot when
+server navigation regains focus, retains navigation during partial failures,
+and exposes an independent retry. Component and bundle evidence is available;
+live integrated and physical Android acceptance remain pending.
+
 ## Backend boundary
 
 | Concern                                                 | Owner          | Mobile client responsibility                                                          |
@@ -77,6 +85,7 @@ service code.
 | Create, list, share, and revoke server invitations                      | Versioned HTTP through the gateway                            | Integrated; physical Android check pending      |
 | Confirm and initiate channel deletion                                   | Versioned HTTP through the gateway                            | Integrated; physical Android check pending      |
 | Change a role or load a list or history                                 | Versioned HTTP through the gateway                            | Contract pending                                |
+| Load server and channel unread indicators                               | Versioned HTTP through the gateway                            | Mobile integrated; physical check pending       |
 | Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                                |
 | Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending       |
 | Notify a user away from the app                                         | Notification provider owned by Notifications                  | Push registration and delivery contract pending |

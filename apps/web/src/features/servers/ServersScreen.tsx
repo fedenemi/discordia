@@ -3,6 +3,7 @@ import {
   type AuthenticatedUser,
   type ServersAdapter,
   type InvitationsAdapter,
+  type UnreadAdapter,
   mockServersAdapter,
   type ChannelMessagesAdapter,
   mockChannelMessagesAdapter,
@@ -25,6 +26,7 @@ type Props = Readonly<{
   adapter?: ServersAdapter;
   messagesAdapter?: ChannelMessagesAdapter;
   invitationsAdapter?: InvitationsAdapter;
+  unreadAdapter?: UnreadAdapter;
 }>;
 
 function useServerNavigation() {
@@ -58,6 +60,7 @@ export function ServersScreen({
   adapter = mockServersAdapter,
   messagesAdapter = mockChannelMessagesAdapter,
   invitationsAdapter,
+  unreadAdapter,
 }: Props) {
   const { page, navigate } = useServerNavigation();
   const content = useRef<HTMLElement>(null);
@@ -108,12 +111,14 @@ export function ServersScreen({
               navigate(`${page}/channel/${channelId}`)
             }
             invitationsAdapter={invitationsAdapter}
+            unreadAdapter={unreadAdapter}
           />
         ) : (
           <ServerList
             adapter={adapter}
             create={() => navigate('create')}
             open={(id) => navigate(`server/${id}`)}
+            unreadAdapter={unreadAdapter}
           />
         )}
       </main>

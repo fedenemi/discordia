@@ -210,6 +210,39 @@
   margin: 0;
   font-size: 17px;
 }
+.server-unread-badge,
+.channel-unread-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  border: 1px solid #817ff0;
+  border-radius: 999px;
+  padding: 4px 9px;
+  background: #302e62;
+  color: #efefff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.server-unread-badge {
+  margin-top: 10px;
+}
+.channel-unread-badge {
+  margin-left: auto;
+}
+.unread-feedback {
+  margin: -20px 0 28px;
+  color: #c8c7dc;
+}
+.unread-feedback-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #6d5560;
+  border-radius: 10px;
+  background: #2b2028;
+}
 .server-card p {
   font-size: 13px;
 }

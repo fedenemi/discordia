@@ -9,6 +9,7 @@ import {
   createGatewayRegistration,
   createGatewayPasswordRecovery,
   createGatewayInvitationsAdapter,
+  createGatewayUnreadAdapter,
   setAuthenticatedUser,
   type LoginHandler,
   type LogoutHandler,
@@ -43,6 +44,7 @@ const gatewayProfileUpdater = createWebProfileUpdater(apiBaseUrl);
 const gatewayInvitationsAdapter = createGatewayInvitationsAdapter({
   apiBaseUrl,
 });
+const gatewayUnreadAdapter = createGatewayUnreadAdapter({ apiBaseUrl });
 
 const login: LoginHandler = async (input) => {
   const user = await gatewayLogin(input);
@@ -87,6 +89,7 @@ async function start(rootElement: HTMLElement) {
         profileUpdater={gatewayProfileUpdater}
         serversAdapter={gatewayServersAdapter}
         invitationsAdapter={gatewayInvitationsAdapter}
+        unreadAdapter={gatewayUnreadAdapter}
       />
     </StrictMode>,
   );

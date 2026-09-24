@@ -189,6 +189,17 @@ export const styles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: '#1B1B29',
   },
+  unreadBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#817FF0',
+    borderRadius: 999,
+    backgroundColor: '#302E62',
+  },
+  unreadBadgeText: { color: '#EFEFFF', fontSize: 12, fontWeight: '700' },
+  unreadFeedback: { gap: 10 },
   invites: { gap: 14 },
   invitationWorkspace: {
     gap: 18,

@@ -63,6 +63,17 @@ creation has no automatic retry or idempotency guarantee. Joining and landing/lo
 continuation remain DIS-127/DIS-128. See the [decisions and code walkthrough](../../../docs/invitations-decisions.md)
 for token handling, session isolation, limits, errors, and verification boundaries.
 
+## Unread indicators
+
+Web consumes `GET /api/v1/notifications/servers/{server_id}/unread` through
+Gateway. The snapshot contains only the aggregate server flag and visible unread
+text-channel IDs. Notifications remains authoritative; Web does not calculate
+read state from message fixtures. A failed indicator request keeps server
+navigation available, retains successful partial snapshots, and offers an
+independent retry. The adapter and presentation have automated coverage, while
+live local verification still requires the Notifications unread feature and its
+providers to be enabled.
+
 ## Backend boundary
 
 | Concern                                                 | Owner          | Web client responsibility                                                                |
@@ -90,6 +101,7 @@ service code.
 | Create or open a server                                                 | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter   |
 | Create text or voice channel metadata                                   | Versioned HTTP through the gateway                            | Integrated and verified locally            |
 | Change a role or load a remote list or history                          | Versioned HTTP through the gateway                            | Frontend integration pending               |
+| Load server and channel unread indicators                               | Versioned HTTP through the gateway                            | Web integrated; live verification pending  |
 | Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                           |
 | Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending  |
 | Notify a user away from the app                                         | Notification provider owned by Notifications                  | Push and browser delivery contract pending |

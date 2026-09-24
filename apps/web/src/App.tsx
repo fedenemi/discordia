@@ -16,6 +16,7 @@ import {
   type ServersAdapter,
   type ChannelMessagesAdapter,
   type InvitationsAdapter,
+  type UnreadAdapter,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { RegisterScreen } from './features/auth/RegisterScreen';
@@ -40,6 +41,7 @@ type AppProps = Readonly<{
   serversAdapter?: ServersAdapter;
   messagesAdapter?: ChannelMessagesAdapter;
   invitationsAdapter?: InvitationsAdapter;
+  unreadAdapter?: UnreadAdapter;
 }>;
 
 function useNavigation() {
@@ -116,6 +118,7 @@ export function App({
   serversAdapter,
   messagesAdapter,
   invitationsAdapter,
+  unreadAdapter,
 }: AppProps) {
   const { route, navigate } = useNavigation();
   const [recoveryCredentials] = useState<RecoveryCredentials | undefined>(() =>
@@ -157,6 +160,7 @@ export function App({
         adapter={serversAdapter}
         messagesAdapter={messagesAdapter}
         invitationsAdapter={invitationsAdapter}
+        unreadAdapter={unreadAdapter}
       />
     );
   }

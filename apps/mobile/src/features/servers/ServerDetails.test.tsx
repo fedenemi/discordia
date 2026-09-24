@@ -12,6 +12,15 @@ const adapter = vi.hoisted(() => ({
 }));
 
 vi.mock('../../core/mobileServersAdapter', () => ({ mobileServersAdapter: adapter }));
+vi.mock('../../core/mobileUnreadAdapter', () => ({
+  mobileUnreadAdapter: {
+    readServer: vi.fn(async (serverId: string) => ({
+      serverId,
+      hasUnread: false,
+      unreadChannelIds: [],
+    })),
+  },
+}));
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
 vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
