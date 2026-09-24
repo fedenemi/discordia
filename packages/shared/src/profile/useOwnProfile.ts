@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { useAuthSession } from '../auth/hooks';
-import type { AuthenticatedUser } from '../auth/types';
 import {
   readMockProfile,
   type OwnProfile,
@@ -13,7 +12,7 @@ type ProfileState =
   | { status: 'ready'; profile: OwnProfile };
 
 type Result = {
-  user: AuthenticatedUser;
+  identityKey: string;
   sessionId: string | undefined;
   attempt: number;
   reader: ProfileReader;
@@ -24,17 +23,19 @@ type Result = {
 export function useOwnProfile(reader: ProfileReader = readMockProfile) {
   const { user, session } = useAuthSession();
   const sessionId = session?.identity.sessionId;
+  const identityKey = session?.identity.userId ?? user?.email;
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Result>();
 
   useEffect(() => {
     setResult(undefined);
-    if (!user) return;
+    if (!user || !identityKey) return;
+    const currentUser = user;
     let active = true;
-    const context = { user, sessionId, attempt, reader };
+    const context = { identityKey, sessionId, attempt, reader };
     async function load() {
       try {
-        const profile = await reader(context.user);
+        const profile = await reader(currentUser);
         if (active)
           setResult({ ...context, state: { status: 'ready', profile } });
       } catch {
@@ -45,11 +46,13 @@ export function useOwnProfile(reader: ProfileReader = readMockProfile) {
     return () => {
       active = false;
     };
-  }, [user, sessionId, reader, attempt]);
+  }, [user?.email, identityKey, sessionId, reader, attempt]);
 
   const state: ProfileState =
     user &&
-    result?.user === user &&
+    identityKey &&
+    result &&
+    result.identityKey === identityKey &&
     result.sessionId === sessionId &&
     result.attempt === attempt &&
     result.reader === reader

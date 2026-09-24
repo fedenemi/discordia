@@ -72,14 +72,10 @@ function setup(response = jsonResponse(creationResponse, 201)) {
 }
 
 describe('Gateway Servers adapter', () => {
-  it('creates a server through the Gateway and remembers it for this session', async () => {
+  it('creates a server through the Gateway', async () => {
     const { adapter, fetch } = setup();
 
-    await expect(adapter.list()).resolves.toEqual([]);
     await expect(adapter.create('La Taberna')).resolves.toEqual(detail);
-    await expect(adapter.list()).resolves.toEqual([
-      { id: detail.id, name: detail.name },
-    ]);
 
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       'https://gateway.example.test/api/v1/servers',
@@ -99,6 +95,37 @@ describe('Gateway Servers adapter', () => {
     );
   });
 
+  it('loads bounded member pages from Servers, including after a new adapter instance', async () => {
+    const page = {
+      servers: [creationResponse.server],
+      next_cursor: '22222222-2222-4222-8222-222222222222',
+    };
+    const { adapter, fetch } = setup(jsonResponse(page));
+
+    await expect(adapter.list()).resolves.toEqual({
+      servers: [{ id: detail.id, name: detail.name }],
+      nextCursor: page.next_cursor,
+    });
+    fetch.mockResolvedValueOnce(jsonResponse(page));
+    await adapter.list(page.next_cursor);
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      'https://gateway.example.test/api/v1/servers?limit=50',
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer access-token',
+        },
+      },
+    );
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      `https://gateway.example.test/api/v1/servers?limit=50&cursor=${page.next_cursor}`,
+      expect.anything(),
+    );
+  });
+
   it('accepts an idempotent creation response', async () => {
     const { adapter } = setup(jsonResponse(creationResponse, 200));
     await expect(adapter.create('La Taberna')).resolves.toEqual(detail);
@@ -108,12 +135,14 @@ describe('Gateway Servers adapter', () => {
     const navigationResponse = {
       server: creationResponse.server,
       channels: creationResponse.channels,
+      can_delete_channels: true,
     };
     const { adapter, fetch } = setup(jsonResponse(navigationResponse));
 
-    await expect(adapter.open(creationResponse.server.id)).resolves.toEqual(
-      detail,
-    );
+    await expect(adapter.open(creationResponse.server.id)).resolves.toEqual({
+      ...detail,
+      canDeleteChannels: true,
+    });
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       `https://gateway.example.test/api/v1/servers/${creationResponse.server.id}`,
       {
@@ -160,6 +189,78 @@ describe('Gateway Servers adapter', () => {
     );
   });
 
+  it('sends one confirmed deletion and checks the acknowledged channel', async () => {
+    const channelId = creationResponse.channels[0].id;
+    const { adapter, fetch } = setup(
+      jsonResponse({
+        channel_id: channelId,
+        server_id: detail.id,
+        requested_at: '2026-09-24T12:00:00Z',
+      }),
+    );
+    await adapter.deleteChannel(detail.id, channelId, 'general');
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `https://gateway.example.test/api/v1/servers/${detail.id}/channels/${channelId}`,
+      {
+        method: 'DELETE',
+        signal: expect.any(AbortSignal),
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer access-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ confirm_channel_name: 'general' }),
+      },
+    );
+  });
+
+  it.each([
+    [403, 'Ya no tenés permiso'],
+    [404, 'ya no está disponible'],
+    [409, 'nombre del canal cambió'],
+    [422, 'Revisá el nombre'],
+  ])('maps deletion status %i to a safe message', async (status, message) => {
+    const { adapter } = setup(jsonResponse({}, status));
+    await expect(
+      adapter.deleteChannel(detail.id, 'channel-1', 'general'),
+    ).rejects.toThrow(message);
+  });
+
+  it('rejects a deletion response for another channel', async () => {
+    const { adapter } = setup(
+      jsonResponse({
+        channel_id: 'other',
+        server_id: detail.id,
+        requested_at: '2026-09-24T12:00:00Z',
+      }),
+    );
+    await expect(
+      adapter.deleteChannel(detail.id, 'channel-1', 'general'),
+    ).rejects.toThrow('respuesta inesperada');
+  });
+
+  it('bounds an uncertain deletion without repeating the command', async () => {
+    vi.useFakeTimers();
+    try {
+      const { adapter, fetch } = setup();
+      fetch.mockImplementation(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () =>
+              reject(new Error('aborted')),
+            );
+          }),
+      );
+      const request = adapter.deleteChannel(detail.id, 'channel-1', 'general');
+      const result = expect(request).rejects.toThrow('tardó demasiado');
+      await vi.advanceTimersByTimeAsync(15_000);
+      await result;
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     [401, 'La sesión terminó. Volvé a iniciar sesión.'],
     [403, 'No tenés permiso para crear canales acá.'],
@@ -203,16 +304,8 @@ describe('Gateway Servers adapter', () => {
     );
   });
 
-  it('clears cached summaries when the authenticated user changes', async () => {
+  it('requires an active session for each list read', async () => {
     const { adapter, getAuthorization } = setup();
-    await adapter.create('La Taberna');
-
-    getAuthorization.mockReturnValue({
-      accessToken: 'next-token',
-      userId: 'user-2',
-    });
-    await expect(adapter.list()).resolves.toEqual([]);
-
     getAuthorization.mockReturnValue(undefined);
     await expect(adapter.list()).rejects.toThrow(
       'La sesión terminó. Volvé a iniciar sesión.',

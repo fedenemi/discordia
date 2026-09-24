@@ -75,6 +75,19 @@ describe('own profile lifecycle', () => {
     });
   });
 
+  it('keeps authoritative profile data when only presentation identity changes', async () => {
+    const reader = vi.fn().mockResolvedValue(profile);
+    const { result } = renderHook(() => useOwnProfile(reader));
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+
+    act(() =>
+      setAuthenticatedUser({ ...user, displayName: 'Updated presentation' }),
+    );
+
+    expect(result.current.state).toEqual({ status: 'ready', profile });
+    expect(reader).toHaveBeenCalledOnce();
+  });
+
   it('clears loaded data on logout and ignores a late error after logout', async () => {
     const late = deferred<OwnProfile>();
     const reader = vi

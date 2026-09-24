@@ -1,15 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   useCreateServer,
   useServerList,
   useServerDetail,
   serverInitials,
   type ServerDetail,
+  type ServerChannel,
   type ServersAdapter,
   type ChannelMessagesAdapter,
+  type InvitationsAdapter,
 } from '@discordia/shared';
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { CreateChannelForm } from './CreateChannelForm';
+import { InvitationsPanel } from './InvitationsPanel';
+import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -78,6 +82,15 @@ export function ServerList({
           <ServerCard key={server.id} server={server} open={open} />
         ))}
       </div>
+      {state.nextCursor && !state.loading && (
+        <button
+          className="servers-primary"
+          disabled={state.loadingMore}
+          onClick={() => void state.loadMore()}
+        >
+          {state.loadingMore ? 'Cargando…' : 'Cargar más servidores'}
+        </button>
+      )}
     </>
   );
 }
@@ -134,14 +147,39 @@ export function ServerDetails({
   adapter,
   back,
   openChannel,
+  invitationsAdapter,
 }: AdapterProps & {
   id: string;
+  invitationsAdapter?: InvitationsAdapter;
   back: () => void;
   openChannel: (channelId: string) => void;
 }) {
   const state = useServerDetail(id, adapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [confirmation, setConfirmation] = useState('');
+  const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(
+    null,
+  );
+  const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
+  useEffect(() => {
+    if (
+      deletingChannel &&
+      state.data &&
+      !state.loading &&
+      !state.error &&
+      (!state.data.canDeleteChannels ||
+        !state.data.channels.some(
+          (channel) => channel.id === deletingChannel.id,
+        ))
+    ) {
+      setDeletingChannel(null);
+      setConfirmation(
+        state.data.canDeleteChannels
+          ? 'El canal ya no aparece en este servidor.'
+          : 'Tus permisos cambiaron. Ya no podés eliminar canales acá.',
+      );
+    }
+  }, [deletingChannel, state.data, state.loading, state.error]);
   return (
     <>
       <button className="servers-back" onClick={back}>
@@ -188,7 +226,43 @@ export function ServerDetails({
               }}
             />
           )}
-          <ChannelGroups server={state.data} openChannel={openChannel} />
+          {deletingChannel && (
+            <DeleteChannelConfirmation
+              key={deletingChannel.id}
+              serverId={state.data.id}
+              channel={deletingChannel}
+              adapter={adapter}
+              cancel={() => setDeletingChannel(null)}
+              refresh={state.retry}
+              deleted={() => {
+                setDeletedIds((ids) => [...ids, deletingChannel.id]);
+                setDeletingChannel(null);
+                setConfirmation(
+                  `Canal ${deletingChannel.name} retirado. Su historial se está borrando.`,
+                );
+                state.retry();
+              }}
+            />
+          )}
+          {invitationsAdapter && (
+            <InvitationsPanel
+              serverId={state.data.id}
+              adapter={invitationsAdapter}
+            />
+          )}
+          <ChannelGroups
+            openChannel={openChannel}
+            server={{
+              ...state.data,
+              channels: state.data.channels.filter(
+                (channel) => !deletedIds.includes(channel.id),
+              ),
+            }}
+            onDelete={(channel) => {
+              setConfirmation('');
+              setDeletingChannel(channel);
+            }}
+          />
           <p className="servers-hint">
             Las llamadas de voz estarán disponibles próximamente.
           </p>
@@ -329,8 +403,10 @@ function ServerNameField({
 function ChannelGroups({
   server,
   openChannel,
+  onDelete,
 }: {
   server: ServerDetail;
+  onDelete: (channel: ServerChannel) => void;
   openChannel: (channelId: string) => void;
 }) {
   return (
@@ -358,6 +434,15 @@ function ChannelGroups({
                       <span aria-hidden="true">◖◗</span>
                       <strong>{channel.name}</strong>
                     </>
+                  )}
+                  {server.canDeleteChannels && (
+                    <button
+                      className="server-channel-delete"
+                      aria-label={`Eliminar canal de ${kind === 'text' ? 'texto' : 'voz'} ${channel.name}`}
+                      onClick={() => onDelete(channel)}
+                    >
+                      Eliminar
+                    </button>
                   )}
                 </li>
               ))}

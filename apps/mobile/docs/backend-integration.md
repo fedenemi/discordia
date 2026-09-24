@@ -10,14 +10,30 @@ backend service publishes an approved, versioned contract.
 Discordia has persistence models, migrations, health checks, local Compose
 wiring, gateway routing infrastructure, and an approved Users session
 lifecycle. Mobile registration, login, refresh, restoration, and logout now use
-those contracts through the Gateway. Mobile server creation and navigation now
-use the versioned Servers contracts through the Gateway; an accessible-server
-list and icon upload are still pending. Mobile channel creation uses the merged
-DIS-121 contract with shared validation and the production Gateway transport.
+those contracts through the Gateway. Mobile server creation, navigation, and the
+paginated membership list use the versioned Servers contracts through the
+Gateway; server icon upload is still pending. Mobile channel creation uses the
+merged DIS-121 contract with shared validation and the production Gateway
+transport.
 That transport and the native screen were verified on physical Android against
-the local integrated stack. The Mobile text-channel conversation now reuses the
-shared DIS-135 message contract behind an injectable fixture. Other product
-HTTP endpoints and production realtime integration are still pending.
+the local integrated stack. The authenticated own-profile route now reads and
+updates the approved Users profile contract through Gateway.
+
+Mobile invitation management uses the merged DIS-124 contract for creation,
+metadata listing, and revocation. It shares the Web state and transport rules but
+owns native presentation and sharing. The channel transport and screen were
+verified on physical Android; the invitation screen currently has component and
+bundle evidence but still needs an on-device integrated check. Other product HTTP
+endpoints, public OpenAPI documents, and an authenticated realtime protocol are
+still pending.
+
+Mobile channel deletion uses the approved Servers DELETE through the Gateway. A
+native confirmation collects the exact channel name; an accepted response removes
+the channel from navigation while downstream history and read-state cleanup runs.
+Component and bundle checks do not establish physical Android integration evidence.
+
+The Mobile text-channel conversation reuses the shared message contract behind
+an injectable fixture. Production realtime delivery remains pending.
 
 Communications defines authenticated `/ws` commands and events for channel
 subscription, message persistence, acknowledgements and delivery. Gateway also
@@ -46,16 +62,19 @@ service code.
 
 ## Transport decision
 
-| Need                                                  | Intended transport                                            | Current state                                   |
-| ----------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------- |
-| Register, sign in and manage the current session      | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts    |
-| Create and open a server                              | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending       |
-| Create text and voice channel metadata                | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android     |
-| Save a profile, change a role, load a list or history | Versioned HTTP through the gateway                            | Contract pending                                |
-| Deliver a live channel message                        | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; credential handshake pending  |
-| Deliver presence, room changes, or call signaling     | Authenticated WebSocket through the gateway to Communications | Protocol pending                                |
-| Send audio, video, or screen frames                   | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending       |
-| Notify a user away from the app                       | Notification provider owned by Notifications                  | Push registration and delivery contract pending |
+| Need                                                                    | Intended transport                                            | Current state                                   |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------- |
+| Register, sign in and manage the current session                        | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts    |
+| Create and open a server                                                | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending       |
+| Create text and voice channel metadata                                  | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android     |
+| Read the current user's profile                                         | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending |
+| Save the current user's profile                                         | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending |
+| Create, list, share, and revoke server invitations                      | Versioned HTTP through the gateway                            | Integrated; physical Android check pending      |
+| Confirm and initiate channel deletion                                   | Versioned HTTP through the gateway                            | Integrated; physical Android check pending      |
+| Change a role or load a list or history                                 | Versioned HTTP through the gateway                            | Contract pending                                |
+| Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                                |
+| Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending       |
+| Notify a user away from the app                                         | Notification provider owned by Notifications                  | Push registration and delivery contract pending |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
@@ -142,3 +161,10 @@ the presentation identity only after a successful Gateway refresh; expiry renews
 the access token one minute early, and logout revokes the server session before
 clearing local state. Successful registration enters that same lifecycle instead
 of creating a separate client-side session path.
+
+Profile editing requests photo-library permission only when image selection is
+initiated. The selected local asset is converted to the shared avatar upload
+model and sent with supplied text fields as multipart data. A successful response
+updates both the visible profile and the presentation identity stored with the
+native refresh session; storage failure never rewrites a successful server result
+as a failed save.

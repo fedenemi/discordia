@@ -4,18 +4,18 @@ Source: [coursework statement](../../../../../Enunciado.md). The statement defin
 
 ## Mandatory-story traceability
 
-| Capability     | Mandatory stories                                                          | Planned Mobile surface                    | Status  |
-| -------------- | -------------------------------------------------------------------------- | ----------------------------------------- | ------- |
-| Users          | Registration; email/password login; password recovery                      | Authentication forms                      | Pending |
-| Profile        | Edit profile; own profile view                                             | Profile and settings                      | Pending |
-| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations | Pending |
-| Channels       | Create; edit; delete; organize in categories                               | Server management                         | Pending |
-| Messaging      | Send channel message; history and reconnection                             | Chat and composer                         | Pending |
-| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                   | Pending |
-| Roles          | Create; edit permissions; assign; default role                             | Server management                         | Pending |
-| Moderation     | Ban; revoke ban                                                            | Member actions                            | Pending |
-| Notifications  | View unread; mark read                                                     | Alerts                                    | Pending |
-| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed       | Pending |
+| Capability     | Mandatory stories                                                          | Planned Mobile surface                              | Status  |
+| -------------- | -------------------------------------------------------------------------- | --------------------------------------------------- | ------- |
+| Users          | Registration; email/password login; password recovery                      | Authentication forms                                | Pending |
+| Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending | Pending |
+| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations           | Pending |
+| Channels       | Create; edit; delete; organize in categories                               | Server management                                   | Pending |
+| Messaging      | Send channel message; history and reconnection                             | Chat and composer                                   | Pending |
+| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                             | Pending |
+| Roles          | Create; edit permissions; assign; default role                             | Server management                                   | Pending |
+| Moderation     | Ban; revoke ban                                                            | Member actions                                      | Pending |
+| Notifications  | View unread; mark read                                                     | Alerts                                              | Pending |
+| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                 | Pending |
 
 The eight mockup screens visually cover authentication, servers, channels, chat, voice, and profile. They do not alone cover validation, DMs, roles, moderation, notifications, or administration.
 
@@ -43,3 +43,22 @@ Mobile screen loads the recent page, offers accessible older-page loading,
 keeps chronological order and announces messages recovered after a brief
 disconnect. This remains fixture-backed and does not define a production cursor
 or prove native realtime behavior. Physical-device acceptance stays pending.
+
+## Own-profile Mobile UI
+
+DIS-108 adds an authenticated `/profile` route reachable from Home. It uses the
+shared `ProfileReader` and `useOwnProfile` lifecycle, presents loading and
+retryable error states, and renders name, avatar, description and registration
+date with explicit fallbacks. Production uses the shared Gateway reader; the
+fixture remains only for isolated presentation work and tests.
+
+DIS-111 enables name, description and avatar editing through the approved
+multipart Gateway contract. It requests photo-library permission only when the
+user chooses an image, validates the published limits, preserves failed edits,
+blocks duplicate saves and renders the authoritative response immediately. The
+updated name is also retained with the native session identity.
+
+DIS-106 is complete and no longer blocks profile reads or writes. Automated
+tests and Expo exports cover source and bundle compatibility. Manual Mobile →
+Gateway → Users acceptance on a physical Android device remains intentionally
+pending for later user review.

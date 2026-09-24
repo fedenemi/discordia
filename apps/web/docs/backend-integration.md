@@ -8,15 +8,28 @@ publishes an approved, versioned contract.
 ## Current readiness
 
 Discordia already has persistence models, migrations, health checks, local
-Compose wiring, gateway routing and approved login, registration, and session
-contracts. Web calls `POST /api/v1/users/sessions` and `POST /api/v1/users`
+Compose wiring, gateway routing and approved login, registration, session, and
+own-profile contracts. Web calls `POST /api/v1/users/sessions` and
+`POST /api/v1/users`
 through the Gateway and asks Users to deliver the refresh token in an HttpOnly
 cookie. Web renews that session before access-token expiry, verifies the cookie
 before restoring presentation identity on reload, and remotely revokes the
 session on logout. Web also creates and opens servers through the protected
 Gateway routes with the active access token. Web channel creation also uses the
-protected Servers route through that adapter. Other product HTTP integrations
-and the authenticated realtime protocol are still pending.
+protected Servers route through that adapter. The authenticated profile screen
+calls `GET /api/v1/users/me/profile` through the Gateway with the current access
+token and saves supplied name, description or avatar fields with multipart
+`PATCH` at the same path. Users now consumes the trusted identity supplied by
+Gateway, so no direct-service workaround is needed. Other product HTTP
+integrations and the authenticated realtime protocol are still pending.
+
+Web channel deletion uses the protected Servers DELETE route through the same
+adapter. Server navigation includes `can_delete_channels`, a current presentation
+capability from Servers. Web requires the channel name in the confirmation,
+removes an acknowledged deletion from navigation, and leaves uncertain network
+results for the person to inspect by refreshing the server list. The response
+acknowledges the immediate access fence; Communications and Notifications purge
+their data asynchronously. See [the UI decision](../../../docs/adr/0001-channel-deletion-ui.md).
 
 Communications now defines authenticated `/ws` commands and events for channel
 subscription, message persistence, acknowledgements, delivery, and reconnect
@@ -27,6 +40,25 @@ DIS-135 therefore keeps the Web conversation behind an injectable fixture until
 a non-leaking browser handshake contract is approved. DIS-138 adds paginated
 history and sequence-based catch-up to that client-owned boundary without
 claiming that its opaque fixture cursor is a backend API contract.
+
+## Invitation management
+
+Web creates, lists, and revokes invitations through the DIS-124 Gateway contract:
+`POST`/`GET /api/v1/servers/{server_id}/invitations` and
+`DELETE /api/v1/servers/{server_id}/invitations/{invitation_id}`. The shared invitation
+adapter uses the existing in-memory access token. Servers owns permission filtering;
+denial and missing resources share 404. Creation returns a one-time link, while lists
+return only active manageable metadata with a cursor.
+
+The creation form presents a lifetime rather than asking for a calendar deadline.
+Web converts that choice to the exact UTC `expires_at` required by Servers; "Never"
+maps to `null`. Seven days is the initial choice. Use limits remain independent.
+
+The Servers deployment must include DIS-124 and configure its existing
+`INVITATIONS_LANDING_URL`. The client copies that complete URL unchanged. New-link
+creation has no automatic retry or idempotency guarantee. Joining and landing/login
+continuation remain DIS-127/DIS-128. See the [decisions and code walkthrough](../../../docs/invitations-decisions.md)
+for token handling, session isolation, limits, errors, and verification boundaries.
 
 ## Backend boundary
 
@@ -47,16 +79,17 @@ service code.
 
 ## Transport decision
 
-| Need                                                         | Intended transport                                            | Current state                               |
-| ------------------------------------------------------------ | ------------------------------------------------------------- | ------------------------------------------- |
-| Sign in or register                                          | Versioned HTTP through the gateway                            | Login and registration wired in Web         |
-| Create or open a server                                      | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter    |
-| Create text or voice channel metadata                        | Versioned HTTP through the gateway                            | Integrated and verified locally             |
-| Save a profile, change a role, load a remote list or history | Versioned HTTP through the gateway                            | History UI ready; remote contract pending   |
-| Deliver a live channel message                               | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; browser handshake pending |
-| Deliver presence, room changes, or call signaling            | Authenticated WebSocket through the gateway to Communications | Protocol pending                            |
-| Send audio, video, or screen frames                          | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending   |
-| Notify a user away from the app                              | Notification provider owned by Notifications                  | Push and browser delivery contract pending  |
+| Need                                                                    | Intended transport                                            | Current state                              |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------ |
+| Sign in or register                                                     | Versioned HTTP through the gateway                            | Login and registration wired in Web        |
+| Read the current profile                                                | Versioned HTTP through the gateway                            | Integrated and verified locally            |
+| Save the current profile                                                | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending      |
+| Create or open a server                                                 | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter   |
+| Create text or voice channel metadata                                   | Versioned HTTP through the gateway                            | Integrated and verified locally            |
+| Change a role or load a remote list or history                          | Versioned HTTP through the gateway                            | Frontend integration pending               |
+| Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                           |
+| Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending  |
+| Notify a user away from the app                                         | Notification provider owned by Notifications                  | Push and browser delivery contract pending |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.

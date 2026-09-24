@@ -7,6 +7,7 @@ import {
 import { mockServersAdapter } from './mockServersAdapter';
 import {
   useCreateChannel,
+  useDeleteChannel,
   useCreateServer,
   useServerDetail,
   useServerList,
@@ -31,10 +32,11 @@ const fixture: ServerDetail = {
   ],
 };
 const adapter = (): ServersAdapter => ({
-  list: vi.fn().mockResolvedValue([fixture]),
+  list: vi.fn().mockResolvedValue({ servers: [fixture], nextCursor: null }),
   open: vi.fn().mockResolvedValue(fixture),
   create: vi.fn().mockResolvedValue(fixture),
   createChannel: vi.fn().mockResolvedValue(fixture.channels[0]),
+  deleteChannel: vi.fn().mockResolvedValue(undefined),
 });
 beforeEach(() => {
   clearActiveSession();
@@ -85,7 +87,10 @@ describe('Server fixtures and validation', () => {
     });
   });
   it('creates once, opens both channels and clears data across logout', async () => {
-    expect(await mockServersAdapter.list()).toEqual([]);
+    expect(await mockServersAdapter.list()).toEqual({
+      servers: [],
+      nextCursor: null,
+    });
     const created = await mockServersAdapter.create(' Mi comunidad ');
     expect(created.name).toBe('Mi comunidad');
     expect(created.channels.map((channel) => channel.kind)).toEqual([
@@ -116,10 +121,24 @@ describe('Server fixtures and validation', () => {
         kind: 'voice',
       }),
     ).rejects.toThrow('Ya existe un canal');
-    expect(await mockServersAdapter.list()).toHaveLength(1);
+    await expect(
+      mockServersAdapter.deleteChannel(created.id, channel.id, 'wrong'),
+    ).rejects.toThrow('no coincide');
+    await mockServersAdapter.deleteChannel(
+      created.id,
+      channel.id,
+      channel.name,
+    );
+    expect(
+      (await mockServersAdapter.open(created.id)).channels,
+    ).not.toContainEqual(channel);
+    expect((await mockServersAdapter.list()).servers).toHaveLength(1);
     clearActiveSession();
     setAuthenticatedUser({ displayName: 'Other', email: 'other@example.test' });
-    expect(await mockServersAdapter.list()).toEqual([]);
+    expect(await mockServersAdapter.list()).toEqual({
+      servers: [],
+      nextCursor: null,
+    });
     await expect(mockServersAdapter.open(created.id)).rejects.toThrow(
       'no está disponible',
     );
@@ -132,7 +151,10 @@ describe('Server fixtures and validation', () => {
     clearActiveSession();
     await expect(pending).rejects.toThrow('La sesión terminó');
     setAuthenticatedUser({ displayName: 'Demo', email: 'demo@example.test' });
-    expect(await mockServersAdapter.list()).toEqual([]);
+    expect(await mockServersAdapter.list()).toEqual({
+      servers: [],
+      nextCursor: null,
+    });
   });
 });
 
@@ -153,7 +175,10 @@ describe('Shared server screen behavior', () => {
     expect(service.open).toHaveBeenCalledWith('server-1');
   });
   it('ignores a read completed after navigation away', async () => {
-    let complete!: (items: readonly ServerDetail[]) => void;
+    let complete!: (page: {
+      servers: readonly ServerDetail[];
+      nextCursor: null;
+    }) => void;
     const service = adapter();
     vi.mocked(service.list).mockImplementation(
       () =>
@@ -163,7 +188,59 @@ describe('Shared server screen behavior', () => {
     );
     const list = renderHook(() => useServerList(service));
     list.unmount();
-    await act(async () => complete([fixture]));
+    await act(async () => complete({ servers: [fixture], nextCursor: null }));
+  });
+  it('appends the next bounded page without losing the first', async () => {
+    const second = { ...fixture, id: 'server-2', name: 'Otra comunidad' };
+    const service = adapter();
+    vi.mocked(service.list)
+      .mockResolvedValueOnce({ servers: [fixture], nextCursor: 'cursor-1' })
+      .mockResolvedValueOnce({ servers: [second], nextCursor: null });
+
+    const list = renderHook(() => useServerList(service));
+    await waitFor(() =>
+      expect(list.result.current.nextCursor).toBe('cursor-1'),
+    );
+    await act(async () => list.result.current.loadMore());
+
+    expect(list.result.current.data).toEqual([fixture, second]);
+    expect(list.result.current.nextCursor).toBeNull();
+    expect(service.list).toHaveBeenLastCalledWith('cursor-1');
+  });
+  it('discards an old next page when the list is refreshed', async () => {
+    let completeMore!: (page: {
+      servers: readonly ServerDetail[];
+      nextCursor: null;
+    }) => void;
+    const first = { servers: [fixture], nextCursor: 'cursor-1' };
+    const service = adapter();
+    vi.mocked(service.list)
+      .mockResolvedValueOnce(first)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            completeMore = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(first);
+
+    const list = renderHook(() => useServerList(service));
+    await waitFor(() =>
+      expect(list.result.current.nextCursor).toBe('cursor-1'),
+    );
+    act(() => {
+      void list.result.current.loadMore();
+    });
+    await waitFor(() => expect(list.result.current.loadingMore).toBe(true));
+    act(() => list.result.current.retry());
+    await waitFor(() => expect(list.result.current.loadingMore).toBe(false));
+    await act(async () =>
+      completeMore({
+        servers: [{ ...fixture, id: 'stale' }],
+        nextCursor: null,
+      }),
+    );
+    expect(list.result.current.data).toEqual([fixture]);
   });
   it('validates before sending, retains failed input and blocks duplicate submits', async () => {
     const service = adapter();
@@ -265,5 +342,39 @@ describe('Shared server screen behavior', () => {
       await pending;
     });
     expect(created).toHaveBeenCalledExactlyOnceWith(fixture.channels[1]);
+  });
+  it('requires the typed name and sends only one deletion while pending', async () => {
+    const service = adapter();
+    const deleted = vi.fn();
+    const form = renderHook(() =>
+      useDeleteChannel('server-1', fixture.channels[0], deleted, service),
+    );
+    await act(async () => form.result.current.submit());
+    expect(service.deleteChannel).not.toHaveBeenCalled();
+    expect(form.result.current.error).toContain('nombre exacto');
+
+    act(() => form.result.current.setConfirmation('general'));
+    let complete!: () => void;
+    vi.mocked(service.deleteChannel).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          complete = resolve;
+        }),
+    );
+    let pending!: Promise<void>;
+    act(() => {
+      pending = form.result.current.submit();
+      void form.result.current.submit();
+    });
+    expect(service.deleteChannel).toHaveBeenCalledExactlyOnceWith(
+      'server-1',
+      'text-1',
+      'general',
+    );
+    await act(async () => {
+      complete();
+      await pending;
+    });
+    expect(deleted).toHaveBeenCalledOnce();
   });
 });

@@ -4,10 +4,12 @@ import {
   type CreateChannelInput,
   type ServerChannel,
   type ServerDetail,
+  type ServerPage,
   type ServersAdapter,
 } from './servers';
 
 const SERVERS_PATH = '/api/v1/servers';
+const DELETE_TIMEOUT_MS = 15_000;
 
 type GatewayAuthorization = Readonly<{
   accessToken: string;
@@ -82,6 +84,26 @@ function channelResponseError(status: number): ServerError {
   return new ServerError('No pudimos crear el canal. Intentá nuevamente.');
 }
 
+function deletionResponseError(status: number): ServerError {
+  if (status === 401)
+    return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+  if (status === 403)
+    return new ServerError('Ya no tenés permiso para eliminar canales acá.');
+  if (status === 404)
+    return new ServerError(
+      'El canal ya no está disponible. Actualizá la lista.',
+    );
+  if (status === 409)
+    return new ServerError(
+      'El nombre del canal cambió o no coincide. Actualizá la lista.',
+    );
+  if (status === 422)
+    return new ServerError('Revisá el nombre del canal e intentá nuevamente.');
+  return new ServerError(
+    'No pudimos confirmar la eliminación. Actualizá la lista antes de intentar de nuevo.',
+  );
+}
+
 function parseChannel(value: unknown): ServerDetail['channels'][number] {
   if (
     !isRecord(value) ||
@@ -108,7 +130,9 @@ function parseDetail(value: unknown): ServerDetail {
     typeof server.name !== 'string' ||
     (server.icon_url !== null &&
       server.icon_url !== undefined &&
-      typeof server.icon_url !== 'string')
+      typeof server.icon_url !== 'string') ||
+    (value.can_delete_channels !== undefined &&
+      typeof value.can_delete_channels !== 'boolean')
   ) {
     throw unexpectedResponse();
   }
@@ -119,6 +143,39 @@ function parseDetail(value: unknown): ServerDetail {
       ? { iconUrl: server.icon_url }
       : {}),
     channels: value.channels.map(parseChannel),
+    ...(typeof value.can_delete_channels === 'boolean'
+      ? { canDeleteChannels: value.can_delete_channels }
+      : {}),
+  };
+}
+
+function parseServerPage(value: unknown): ServerPage {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.servers) ||
+    (value.next_cursor !== null && typeof value.next_cursor !== 'string')
+  ) {
+    throw unexpectedResponse();
+  }
+  return {
+    servers: value.servers.map((entry: unknown) => {
+      if (
+        !isRecord(entry) ||
+        typeof entry.id !== 'string' ||
+        typeof entry.name !== 'string' ||
+        (entry.icon_url !== null && typeof entry.icon_url !== 'string')
+      ) {
+        throw unexpectedResponse();
+      }
+      return {
+        id: entry.id,
+        name: entry.name,
+        ...(typeof entry.icon_url === 'string'
+          ? { iconUrl: entry.icon_url }
+          : {}),
+      };
+    }),
+    nextCursor: value.next_cursor,
   };
 }
 
@@ -180,19 +237,11 @@ export function createGatewayServersAdapter({
   getAuthorization,
 }: GatewayServersAdapterOptions): ServersAdapter {
   const serversUrl = `${apiBaseUrl.replace(/\/$/, '')}${SERVERS_PATH}`;
-  let sessionUserId: string | undefined;
-  let createdServers: readonly ServerDetail[] = [];
 
   function authorization(): GatewayAuthorization {
     const current = getAuthorization();
     if (!current) {
-      sessionUserId = undefined;
-      createdServers = [];
       throw new ServerError('La sesión terminó. Volvé a iniciar sesión.');
-    }
-    if (current.userId !== sessionUserId) {
-      sessionUserId = current.userId;
-      createdServers = [];
     }
     return current;
   }
@@ -223,13 +272,18 @@ export function createGatewayServersAdapter({
   }
 
   return {
-    async list() {
-      authorization();
-      return createdServers.map(({ id, name, iconUrl }) => ({
-        id,
-        name,
-        ...(iconUrl ? { iconUrl } : {}),
-      }));
+    async list(cursor = null) {
+      const url = cursor
+        ? `${serversUrl}?limit=50&cursor=${encodeURIComponent(cursor)}`
+        : `${serversUrl}?limit=50`;
+      const response = await authorizedFetch(url, { method: 'GET' });
+      if (response.status !== 200) throw responseError(response.status);
+      try {
+        return parseServerPage(await response.json());
+      } catch (error) {
+        if (error instanceof ServerError) throw error;
+        throw unexpectedResponse();
+      }
     },
     async open(id) {
       return request(
@@ -252,10 +306,6 @@ export function createGatewayServersAdapter({
         },
         [200, 201],
       );
-      createdServers = [
-        ...createdServers.filter((candidate) => candidate.id !== server.id),
-        server,
-      ];
       return server;
     },
     async createChannel(serverId, input: CreateChannelInput) {
@@ -274,6 +324,45 @@ export function createGatewayServersAdapter({
         },
       );
       return readCreatedChannel(response);
+    },
+    /** Bound one destructive attempt; a timeout does not prove rollback. */
+    async deleteChannel(serverId, channelId, confirmName) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), DELETE_TIMEOUT_MS);
+      try {
+        const response = await authorizedFetch(
+          `${serversUrl}/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}`,
+          {
+            method: 'DELETE',
+            signal: controller.signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ confirm_channel_name: confirmName }),
+          },
+        );
+        if (response.status !== 200)
+          throw deletionResponseError(response.status);
+        const result: unknown = await response.json();
+        if (controller.signal.aborted)
+          throw new ServerError(
+            'La solicitud tardó demasiado. Actualizá los canales antes de intentar de nuevo.',
+          );
+        if (
+          !isRecord(result) ||
+          result.channel_id !== channelId ||
+          result.server_id !== serverId ||
+          typeof result.requested_at !== 'string'
+        )
+          throw unexpectedResponse();
+      } catch (error) {
+        if (controller.signal.aborted)
+          throw new ServerError(
+            'La solicitud tardó demasiado. Actualizá los canales antes de intentar de nuevo.',
+          );
+        if (error instanceof ServerError) throw error;
+        throw unexpectedResponse();
+      } finally {
+        clearTimeout(timeout);
+      }
     },
   };
 }

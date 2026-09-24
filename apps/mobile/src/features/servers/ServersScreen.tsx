@@ -12,12 +12,14 @@ import { styles } from './styles';
 
 export function ServersScreen({
   user,
+  profile,
   logout,
   logoutBusy,
   logoutError,
   messagesAdapter = mockChannelMessagesAdapter,
 }: {
   user: AuthenticatedUser;
+  profile: () => void;
   logout: () => void;
   logoutBusy: boolean;
   logoutError: string;
@@ -75,6 +77,14 @@ export function ServersScreen({
             style={styles.navItem}>
             <Text style={styles.navIcon}>▦</Text>
             <Text style={styles.navText}>Servidores</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Mi perfil"
+            onPress={profile}
+            style={styles.navItem}>
+            <Text style={styles.navIcon}>☺</Text>
+            <Text style={styles.navText}>Perfil</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"

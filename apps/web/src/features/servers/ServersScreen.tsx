@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   type AuthenticatedUser,
   type ServersAdapter,
+  type InvitationsAdapter,
   mockServersAdapter,
   type ChannelMessagesAdapter,
   mockChannelMessagesAdapter,
@@ -23,6 +24,7 @@ type Props = Readonly<{
   logoutError: string;
   adapter?: ServersAdapter;
   messagesAdapter?: ChannelMessagesAdapter;
+  invitationsAdapter?: InvitationsAdapter;
 }>;
 
 function useServerNavigation() {
@@ -55,6 +57,7 @@ export function ServersScreen({
   logoutError,
   adapter = mockServersAdapter,
   messagesAdapter = mockChannelMessagesAdapter,
+  invitationsAdapter,
 }: Props) {
   const { page, navigate } = useServerNavigation();
   const content = useRef<HTMLElement>(null);
@@ -104,6 +107,7 @@ export function ServersScreen({
             openChannel={(channelId) =>
               navigate(`${page}/channel/${channelId}`)
             }
+            invitationsAdapter={invitationsAdapter}
           />
         ) : (
           <ServerList

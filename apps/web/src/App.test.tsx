@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -8,6 +9,8 @@ import {
 import {
   clearActiveSession,
   mockAuthAdapter,
+  setActiveSession,
+  setAuthenticatedUser,
   type ServersAdapter,
 } from '@discordia/shared';
 import { vi } from 'vitest';
@@ -123,14 +126,14 @@ describe('Web authentication journey', () => {
 
   it('uses the server adapter provided by the composition root', async () => {
     const serversAdapter: ServersAdapter = {
-      list: vi
-        .fn()
-        .mockResolvedValue([
-          { id: 'server-from-gateway', name: 'Servidor integrado' },
-        ]),
+      list: vi.fn().mockResolvedValue({
+        servers: [{ id: 'server-from-gateway', name: 'Servidor integrado' }],
+        nextCursor: null,
+      }),
       create: vi.fn(),
       open: vi.fn(),
       createChannel: vi.fn(),
+      deleteChannel: vi.fn(),
     };
     render(
       <App
@@ -146,6 +149,65 @@ describe('Web authentication journey', () => {
 
     expect(await screen.findByText('Servidor integrado')).toBeInTheDocument();
     expect(serversAdapter.list).toHaveBeenCalledOnce();
+  });
+
+  it('discards a pending deletion when a different login session replaces the view', async () => {
+    const session = {
+      accessToken: 'access-1',
+      tokenType: 'Bearer' as const,
+      accessTokenExpiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      sessionExpiresAt: new Date(
+        Date.now() + 7 * 24 * 60 * 60_000,
+      ).toISOString(),
+      identity: { userId: 'user-1', sessionId: 'login-1', isStaff: false },
+    };
+    setAuthenticatedUser({ displayName: 'Demo', email: 'demo@example.test' });
+    setActiveSession(session);
+    window.history.replaceState(null, '', '/home#server/server-1');
+    let finish!: () => void;
+    const serversAdapter: ServersAdapter = {
+      list: vi.fn(),
+      open: vi.fn().mockResolvedValue({
+        id: 'server-1',
+        name: 'La Taberna',
+        canDeleteChannels: true,
+        channels: [{ id: 'channel-1', name: 'general', kind: 'text' }],
+      }),
+      create: vi.fn(),
+      createChannel: vi.fn(),
+      deleteChannel: vi.fn().mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      ),
+    };
+    render(
+      <App
+        login={mockAuthAdapter.login}
+        register={mockAuthAdapter.register}
+        logout={() => Promise.resolve()}
+        refreshSession={() => Promise.resolve()}
+        serversAdapter={serversAdapter}
+      />,
+    );
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    click('Eliminar canal de texto general');
+    fireEvent.change(screen.getByLabelText('Escribí general para confirmar'), {
+      target: { value: 'general' },
+    });
+    click('Eliminar canal');
+    act(() =>
+      setActiveSession({
+        ...session,
+        accessToken: 'access-2',
+        identity: { ...session.identity, sessionId: 'login-2' },
+      }),
+    );
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await act(async () => finish());
+    expect(screen.queryByText(/Canal general retirado/)).toBeNull();
   });
 
   it('shows duplicate registration feedback and returns to login', async () => {

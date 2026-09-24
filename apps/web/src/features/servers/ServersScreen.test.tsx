@@ -22,6 +22,7 @@ const user = { displayName: 'Demo', email: 'demo@example.test' };
 const serverDetail = {
   id: 'server-1',
   name: 'La Taberna',
+  canDeleteChannels: true,
   channels: [
     { id: 'text-1', name: 'general', kind: 'text' as const },
     { id: 'voice-1', name: 'general-voice', kind: 'voice' as const },
@@ -175,10 +176,13 @@ describe('Server UI journey', () => {
 
   it('loads older channel history and renders it in chronological order', async () => {
     const serversAdapter: ServersAdapter = {
-      list: vi.fn().mockResolvedValue([serverDetail]),
+      list: vi
+        .fn()
+        .mockResolvedValue({ servers: [serverDetail], nextCursor: null }),
       open: vi.fn().mockResolvedValue(serverDetail),
       create: vi.fn(),
       createChannel: vi.fn(),
+      deleteChannel: vi.fn(),
     };
     const channelMessage = (sequence: number) => ({
       id: `message-${sequence}`,
@@ -231,10 +235,11 @@ describe('Server UI journey', () => {
       channels: [{ id: 'channel-1', name: 'general', kind: 'text' as const }],
     };
     const serversAdapter: ServersAdapter = {
-      list: vi.fn().mockResolvedValue([server]),
+      list: vi.fn().mockResolvedValue({ servers: [server], nextCursor: null }),
       open: vi.fn().mockResolvedValue(server),
       create: vi.fn(),
       createChannel: vi.fn(),
+      deleteChannel: vi.fn(),
     };
     const messagesAdapter: ChannelMessagesAdapter = {
       async connect(_context, listener) {
@@ -274,6 +279,28 @@ describe('Server UI journey', () => {
     );
   });
 
+  it('shows a next-page control until all member servers are loaded', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      list: vi
+        .fn()
+        .mockResolvedValueOnce({
+          servers: [{ id: 'server-1', name: 'La Taberna' }],
+          nextCursor: 'cursor-1',
+        })
+        .mockResolvedValueOnce({
+          servers: [{ id: 'server-2', name: 'Otra comunidad' }],
+          nextCursor: null,
+        }),
+    };
+    show(adapter);
+    await screen.findByRole('button', { name: 'Abrir La Taberna' });
+    click('Cargar más servidores');
+    await screen.findByRole('button', { name: 'Abrir Otra comunidad' });
+    expect(
+      screen.queryByRole('button', { name: 'Cargar más servidores' }),
+    ).toBeNull();
+  });
   it('creates text or voice channels and refreshes the visible list', async () => {
     show();
     await screen.findByText('Tu comunidad empieza acá');
@@ -337,11 +364,117 @@ describe('Server UI journey', () => {
       screen.queryByRole('heading', { name: 'Crear un canal' }),
     ).toBeNull();
   });
+  it('shows deletion only when Servers grants the current capability', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi
+        .fn()
+        .mockResolvedValue({ ...serverDetail, canDeleteChannels: false }),
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    expect(
+      screen.queryByRole('button', { name: 'Eliminar canal de texto general' }),
+    ).toBeNull();
+  });
+  it('requires explicit confirmation and removes an accepted deletion from navigation', async () => {
+    let channels = [...serverDetail.channels];
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi
+        .fn()
+        .mockImplementation(async () => ({ ...serverDetail, channels })),
+      deleteChannel: vi
+        .fn()
+        .mockImplementation(async (_serverId, channelId) => {
+          channels = channels.filter((channel) => channel.id !== channelId);
+        }),
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    click('Eliminar canal de texto general');
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'historial se borrará en segundo plano',
+    );
+    click('Cancelar');
+    expect(adapter.deleteChannel).not.toHaveBeenCalled();
+
+    click('Eliminar canal de texto general');
+    click('Eliminar canal');
+    expect(
+      screen.getByText('Escribí el nombre exacto del canal para confirmar.'),
+    ).toBeInTheDocument();
+    expect(adapter.deleteChannel).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Escribí general para confirmar'), {
+      target: { value: 'general' },
+    });
+    click('Eliminar canal');
+    expect(
+      screen.getByRole('button', { name: 'Eliminando canal…' }),
+    ).toBeDisabled();
+    expect(
+      await screen.findByText(
+        'Canal general retirado. Su historial se está borrando.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('general')).toBeNull();
+    expect(
+      screen.getByRole('heading', { name: 'La Taberna' }),
+    ).toBeInTheDocument();
+    expect(adapter.deleteChannel).toHaveBeenCalledExactlyOnceWith(
+      'server-1',
+      'text-1',
+      'general',
+    );
+  });
+  it('keeps the channel visible and offers a refresh after deletion is denied', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi
+        .fn()
+        .mockResolvedValueOnce(serverDetail)
+        .mockResolvedValue({ ...serverDetail, canDeleteChannels: false }),
+      deleteChannel: vi
+        .fn()
+        .mockRejectedValue(
+          new ServerError('Ya no tenés permiso para eliminar canales acá.'),
+        ),
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    click('Eliminar canal de texto general');
+    fireEvent.change(screen.getByLabelText('Escribí general para confirmar'), {
+      target: { value: 'general' },
+    });
+    click('Eliminar canal');
+    expect(
+      await screen.findByText('Ya no tenés permiso para eliminar canales acá.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Eliminar canal de texto general' }),
+    ).toBeInTheDocument();
+    click('Actualizar canales');
+    await waitFor(() => expect(adapter.open).toHaveBeenCalledTimes(2));
+    expect(
+      await screen.findByText(
+        'Tus permisos cambiaron. Ya no podés eliminar canales acá.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Eliminar canal de texto general' }),
+    ).toBeNull();
+  });
 });
 
 it('switches text channels from contextual navigation using the existing route', async () => {
   const adapter: ServersAdapter = {
-    list: vi.fn().mockResolvedValue([serverDetail]),
+    list: vi
+      .fn()
+      .mockResolvedValue({ servers: [serverDetail], nextCursor: null }),
     open: vi.fn().mockResolvedValue({
       ...serverDetail,
       channels: [
@@ -351,6 +484,7 @@ it('switches text channels from contextual navigation using the existing route',
     }),
     create: vi.fn(),
     createChannel: vi.fn(),
+    deleteChannel: vi.fn(),
   };
   window.history.replaceState(null, '', '/home#server/server-1/channel/text-1');
   show(adapter);

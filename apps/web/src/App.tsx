@@ -10,8 +10,10 @@ import {
   type RefreshSessionHandler,
   type RegisterHandler,
   type ProfileReader,
+  type ProfileUpdater,
   type ServersAdapter,
   type ChannelMessagesAdapter,
+  type InvitationsAdapter,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { RegisterScreen } from './features/auth/RegisterScreen';
@@ -27,8 +29,10 @@ type AppProps = Readonly<{
   logout: LogoutHandler;
   refreshSession: RefreshSessionHandler;
   profileReader?: ProfileReader;
+  profileUpdater?: ProfileUpdater;
   serversAdapter?: ServersAdapter;
   messagesAdapter?: ChannelMessagesAdapter;
+  invitationsAdapter?: InvitationsAdapter;
 }>;
 
 function useNavigation() {
@@ -83,7 +87,15 @@ function useSessionLifecycle(
       setBusy(false);
     }
   }
-  return { user, busy, error, logOut };
+  return {
+    user,
+    sessionKey: session
+      ? `${session.identity.userId}:${session.identity.sessionId}`
+      : user?.email,
+    busy,
+    error,
+    logOut,
+  };
 }
 
 export function App({
@@ -92,8 +104,10 @@ export function App({
   logout,
   refreshSession,
   profileReader,
+  profileUpdater,
   serversAdapter,
   messagesAdapter,
+  invitationsAdapter,
 }: AppProps) {
   const { route, navigate } = useNavigation();
   const auth = useSessionLifecycle(logout, refreshSession, navigate);
@@ -115,6 +129,7 @@ export function App({
           logoutBusy={auth.busy}
           logoutError={auth.error}
           reader={profileReader}
+          updater={profileUpdater}
         />
       </div>
     );
@@ -122,6 +137,7 @@ export function App({
   if (route === '/home' && auth.user) {
     return (
       <ServersScreen
+        key={auth.sessionKey}
         user={auth.user}
         profile={() => navigate('/profile')}
         logout={() => void auth.logOut()}
@@ -129,6 +145,7 @@ export function App({
         logoutError={auth.error}
         adapter={serversAdapter}
         messagesAdapter={messagesAdapter}
+        invitationsAdapter={invitationsAdapter}
       />
     );
   }

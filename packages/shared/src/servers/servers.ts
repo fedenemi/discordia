@@ -4,6 +4,10 @@ export type ServerSummary = Readonly<{
   name: string;
   iconUrl?: string;
 }>;
+export type ServerPage = Readonly<{
+  servers: readonly ServerSummary[];
+  nextCursor: string | null;
+}>;
 export type ChannelKind = 'text' | 'voice';
 export type ServerChannel = Readonly<{
   id: string;
@@ -13,7 +17,11 @@ export type ServerChannel = Readonly<{
   categoryId?: string;
 }>;
 export type ServerDetail = ServerSummary &
-  Readonly<{ channels: readonly ServerChannel[] }>;
+  Readonly<{
+    channels: readonly ServerChannel[];
+    /** A current UI hint; Servers rechecks permission when deletion is requested. */
+    canDeleteChannels?: boolean;
+  }>;
 
 export type CreateChannelInput = Readonly<{
   name: string;
@@ -23,13 +31,18 @@ export type CreateChannelInput = Readonly<{
 }>;
 
 export type ServersAdapter = Readonly<{
-  list(): Promise<readonly ServerSummary[]>;
+  list(cursor?: string | null): Promise<ServerPage>;
   open(id: string): Promise<ServerDetail>;
   create(name: string): Promise<ServerDetail>;
   createChannel(
     serverId: string,
     input: CreateChannelInput,
   ): Promise<ServerChannel>;
+  deleteChannel(
+    serverId: string,
+    channelId: string,
+    confirmName: string,
+  ): Promise<void>;
 }>;
 
 export class ServerError extends Error {}

@@ -22,11 +22,10 @@ In another terminal, run `npm run dev:mobile` for Expo or `npm run android` to o
 
 Web login and registration call their approved Users contracts through the configured Gateway and request browser refresh-token delivery through an HttpOnly cookie. Mobile login and registration request response-body delivery, keep the refresh token in the native secure store, restore and renew the session through the Gateway, and revoke it before local logout. Both clients' recovery and password-reset flows remain simulated. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
 
-Web and Mobile server creation and server-detail navigation use the protected
-Servers contracts through the Gateway. Until Servers publishes an
-accessible-server list, each client list contains only servers created during
-the current authenticated application session. Server icon upload remains
-pending its Infra dependency.
+Web and Mobile server creation, server-detail navigation, and paginated member
+server lists use protected Servers contracts through the Gateway. The list is
+loaded from current membership on each visit, including after a reload or a
+new login. Server icon upload remains pending its Infra dependency.
 
 Web and Mobile channel creation use the merged DIS-121 contract through the
 same protected Gateway adapter. Both clients support text/voice metadata and
@@ -39,6 +38,20 @@ injectable local fixture: production realtime delivery through Gateway and
 Communications remains blocked only by an approved WebSocket credential
 handshake. DIS-134 routing and DIS-150 access decisions are complete. A
 successful build or Expo export is not live messaging evidence.
+
+Web and Mobile channel deletion use the Servers name-confirmation contract through
+the shared Gateway adapter. Both remove an acknowledged deletion from navigation;
+the downstream purge remains asynchronous. Mobile still needs physical Android
+verification for this flow. See `docs/adr/0001-channel-deletion-ui.md` and
+`docs/adr/0002-channel-deletion-mobile.md`.
+
+Web and Mobile invitation management consume DIS-124 through Gateway: duration and
+optional use limits, a one-time link, paginated manageable metadata, and confirmed
+revocation. Web copies the link; Mobile displays selectable text and opens the native
+share sheet without storing the bearer. The backend must configure its invitation
+landing URL. Joining remains a separate feature. Read
+[the decisions and walkthrough](docs/invitations-decisions.md) for the auth/session
+boundary, secret handling, retry choices, and current limitations.
 
 ## Shared logic and platform UI
 

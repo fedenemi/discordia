@@ -37,7 +37,10 @@ async function waitForSession(): Promise<void> {
 export const mockServersAdapter: ServersAdapter = {
   async list() {
     await waitForSession();
-    return servers.map(({ id, name }) => ({ id, name }));
+    return {
+      servers: servers.map(({ id, name }) => ({ id, name })),
+      nextCursor: null,
+    };
   },
   async open(id) {
     await waitForSession();
@@ -53,6 +56,7 @@ export const mockServersAdapter: ServersAdapter = {
     const server: ServerDetail = {
       id,
       name: name.trim(),
+      canDeleteChannels: true,
       channels: [
         { id: `${id}-text`, name: 'general', kind: 'text' },
         { id: `${id}-voice`, name: 'general-voice', kind: 'voice' },
@@ -89,5 +93,24 @@ export const mockServersAdapter: ServersAdapter = {
         : item,
     );
     return channel;
+  },
+  async deleteChannel(serverId, channelId, confirmName) {
+    await waitForSession();
+    const server = servers.find((item) => item.id === serverId);
+    const channel = server?.channels.find((item) => item.id === channelId);
+    if (!server || !channel)
+      throw new ServerError('El canal ya no está disponible.');
+    if (!server.canDeleteChannels)
+      throw new ServerError('Ya no tenés permiso para eliminar canales acá.');
+    if (confirmName !== channel.name)
+      throw new ServerError('El nombre del canal no coincide.');
+    servers = servers.map((item) =>
+      item.id === serverId
+        ? {
+            ...item,
+            channels: item.channels.filter((entry) => entry.id !== channelId),
+          }
+        : item,
+    );
   },
 };

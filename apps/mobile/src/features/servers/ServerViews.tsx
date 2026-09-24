@@ -16,11 +16,14 @@ import {
   useServerDetail,
   serverInitials,
   type ChannelMessagesAdapter,
+  type ServerChannel,
   type ServerDetail,
 } from '@discordia/shared';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { CreateChannelForm } from './CreateChannelForm';
+import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
+import { InvitationsPanel } from './InvitationsPanel';
 import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
 
@@ -61,6 +64,15 @@ export function ServerList({
           ) : null
         }
         renderItem={({ item }) => <ServerCard server={item} open={open} />}
+        ListFooterComponent={
+          state.nextCursor && !state.loading ? (
+            <ServerButton
+              title={state.loadingMore ? 'Cargando…' : 'Cargar más servidores'}
+              disabled={state.loadingMore}
+              onPress={() => void state.loadMore()}
+            />
+          ) : null
+        }
       />
       <Pressable
         accessibilityRole="button"
@@ -136,6 +148,8 @@ export function ServerDetails({
   const state = useServerDetail(id, mobileServersAdapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [confirmation, setConfirmation] = useState('');
+  const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(null);
+  const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <ServerButton title="Volver a mis servidores" onPress={back} />
@@ -147,6 +161,7 @@ export function ServerDetails({
             {state.data.name}
           </Text>
           <Text style={styles.text}>Estos son los canales de tu comunidad.</Text>
+          <InvitationsPanel serverId={state.data.id} />
           <ServerButton
             title="Crear canal"
             primary
@@ -172,35 +187,71 @@ export function ServerDetails({
               }}
             />
           )}
+          {deletingChannel && (
+            <DeleteChannelConfirmation
+              key={deletingChannel.id}
+              serverId={state.data.id}
+              channel={deletingChannel}
+              adapter={mobileServersAdapter}
+              cancel={() => setDeletingChannel(null)}
+              refresh={() => {
+                setDeletingChannel(null);
+                state.retry();
+              }}
+              deleted={() => {
+                setDeletedIds(ids => [...ids, deletingChannel.id]);
+                setDeletingChannel(null);
+                setConfirmation(
+                  `Canal ${deletingChannel.name} retirado. Su historial se está borrando.`,
+                );
+                state.retry();
+              }}
+            />
+          )}
           {(['text', 'voice'] as const).map(kind => (
             <View key={kind} style={styles.channelGroup}>
               <Text accessibilityRole="header" style={styles.eyebrow}>
                 {kind === 'text' ? 'CANALES DE TEXTO' : 'CANALES DE VOZ'}
               </Text>
               {state.data?.channels
-                .filter(channel => channel.kind === kind)
+                .filter(
+                  channel => channel.kind === kind && !deletedIds.includes(channel.id),
+                )
                 .map(channel => (
-                  <Pressable
-                    key={channel.id}
-                    accessibilityRole={kind === 'text' ? 'button' : undefined}
-                    accessibilityLabel={
-                      kind === 'text' ? `Abrir canal ${channel.name}` : undefined
-                    }
-                    disabled={kind !== 'text'}
-                    onPress={() => openChannel(channel.id)}
-                    style={({ pressed }) => [
-                      styles.channelButton,
-                      pressed && styles.pressed,
-                    ]}>
-                    <Text style={styles.channelText}>
-                      {kind === 'text' ? '#' : '◖◗'} {channel.name}
-                    </Text>
-                    {kind === 'text' && (
-                      <Text style={styles.channelArrow} accessibilityElementsHidden>
-                        →
+                  <View key={channel.id} style={styles.channelRow}>
+                    <Pressable
+                      accessibilityRole={kind === 'text' ? 'button' : undefined}
+                      accessibilityLabel={
+                        kind === 'text' ? `Abrir canal ${channel.name}` : undefined
+                      }
+                      disabled={kind !== 'text'}
+                      onPress={() => openChannel(channel.id)}
+                      style={({ pressed }) => [
+                        styles.channelButton,
+                        styles.channelName,
+                        pressed && styles.pressed,
+                      ]}>
+                      <Text style={styles.channelText}>
+                        {kind === 'text' ? '#' : '◖◗'} {channel.name}
                       </Text>
+                      {kind === 'text' && (
+                        <Text style={styles.channelArrow} accessibilityElementsHidden>
+                          →
+                        </Text>
+                      )}
+                    </Pressable>
+                    {state.data?.canDeleteChannels && (
+                      <ServerButton
+                        title="Eliminar"
+                        accessibilityLabel={`Eliminar canal de ${kind === 'text' ? 'texto' : 'voz'} ${channel.name}`}
+                        destructive
+                        onPress={() => {
+                          setConfirmation('');
+                          setDeletingChannel(channel);
+                        }}
+                      />
                     )}
-                  </Pressable>
+                  </View>
                 ))}
             </View>
           ))}
