@@ -354,21 +354,3 @@ async def delete_channel(
         server_id=tombstone.server_id,
         requested_at=tombstone.requested_at,
     )
-
-
-async def acknowledge_channel_purge(
-    session: AsyncSession,
-    channel_id: UUID,
-    service: str,
-) -> None:
-    """Record a purge acknowledgement from a downstream service.
-
-    Idempotent: duplicate acknowledgements for the same service are safe.
-    """
-    tombstone = await repository.record_purge_acknowledgement(session, channel_id, service)
-    if tombstone is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Channel deletion not found",
-        )
-    await session.commit()

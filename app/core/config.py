@@ -128,6 +128,25 @@ class InvitationSettings(BaseModel):
         return value
 
 
+class RabbitMqSettings(BaseModel):
+    """Configure the local durable channel-deletion transport.
+
+    An absent broker leaves deletion intent in PostgreSQL's outbox. Once configured,
+    the publisher retries that intent with its stable event ID; the consumer receives
+    independently committed acknowledgements from the two data owners.
+    """
+
+    host: str = Field(min_length=1)
+    port: int = Field(default=5672, ge=1, le=65535)
+    user: str = Field(min_length=1)
+    password: SecretStr
+    virtual_host: str = "/"
+    events_exchange: str = Field(default="discordia.events", min_length=1)
+    connection_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
+    publish_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
+    poll_interval_seconds: float = Field(default=1.0, gt=0, le=30)
+
+
 class DatabaseMigrationSettings(BaseSettings):
     """Load only the address and elevated identity required by Alembic."""
 
@@ -189,6 +208,7 @@ class Settings(BaseSettings):
     health: HealthSettings = Field(default_factory=HealthSettings)
     internal: InternalServiceSettings | None = None
     invitations: InvitationSettings = Field(default_factory=InvitationSettings)
+    rabbitmq: RabbitMqSettings | None = None
 
     @model_validator(mode="after")
     def require_production_gateway_credential(self) -> "Settings":

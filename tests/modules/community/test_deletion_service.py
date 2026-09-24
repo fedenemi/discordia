@@ -8,10 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.modules.community.schemas import DeleteChannelRequest
-from app.modules.community.service import (
-    acknowledge_channel_purge,
-    delete_channel,
-)
+from app.modules.community.service import delete_channel
 
 
 def _mock_server(server_id=None, owner_membership_id=None):
@@ -199,32 +196,3 @@ class TestDeleteChannel:
 
         assert exc_info.value.status_code == 409
         session.rollback.assert_awaited_once()
-
-
-class TestAcknowledgeChannelPurge:
-    """Verify purge acknowledgement recording logic."""
-
-    @patch("app.modules.community.service.repository")
-    async def test_records_purge_acknowledgement_successfully(self, mock_repo) -> None:
-        session = AsyncMock()
-        tombstone = _mock_tombstone()
-        mock_repo.record_purge_acknowledgement = AsyncMock(return_value=tombstone)
-
-        channel_id = uuid4()
-        await acknowledge_channel_purge(session, channel_id, "communications")
-
-        mock_repo.record_purge_acknowledgement.assert_awaited_once_with(
-            session, channel_id, "communications"
-        )
-        session.commit.assert_awaited_once()
-
-    @patch("app.modules.community.service.repository")
-    async def test_raises_404_when_tombstone_not_found(self, mock_repo) -> None:
-        session = AsyncMock()
-        mock_repo.record_purge_acknowledgement = AsyncMock(return_value=None)
-
-        with pytest.raises(HTTPException) as exc_info:
-            await acknowledge_channel_purge(session, uuid4(), "communications")
-
-        assert exc_info.value.status_code == 404
-        assert exc_info.value.detail == "Channel deletion not found"

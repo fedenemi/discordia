@@ -618,17 +618,31 @@ async def find_channel_deletion(
 async def record_purge_acknowledgement(
     session: AsyncSession,
     channel_id: UUID,
+    server_id: UUID,
+    source_event_id: UUID,
     service: str,
-) -> ChannelDeletion | None:
-    """Record a purge acknowledgement from Communications or Notifications.
+) -> ChannelDeletion:
+    """Record only a receipt for this server's exact committed deletion event.
 
-    Idempotent: if the acknowledgement timestamp is already set, the existing
-    value is preserved.  Returns the updated tombstone, or ``None`` when no
-    tombstone exists for the given channel.
+    The row lock serializes duplicate receipts. Correlating the source event and
+    owner before setting either timestamp prevents a stale or unrelated broker
+    message from falsely completing a deletion. The caller owns the transaction;
+    a broker consumer must ACK only after it commits.
     """
-    tombstone = await find_channel_deletion(session, channel_id)
-    if tombstone is None:
-        return None
+    tombstone = await session.scalar(
+        select(ChannelDeletion).where(ChannelDeletion.channel_id == channel_id).with_for_update()
+    )
+    source = await session.get(CommunityOutbox, source_event_id)
+    if (
+        tombstone is None
+        or source is None
+        or source.event_type != "servers.channel_deleted.v1"
+        or source.server_id != server_id
+        or tombstone.server_id != server_id
+        or source.payload.get("channel_id") != str(channel_id)
+        or service not in {"communications", "notifications"}
+    ):
+        raise ValueError("Acknowledgement does not match a committed deletion")
 
     now = datetime.now(UTC)
     if service == "communications" and tombstone.messages_purged_at is None:

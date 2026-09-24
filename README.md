@@ -63,6 +63,12 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8002
 
 The Docker environment is managed by the `discordia-infra` repository.
 
+Channel deletion commits an immediate access fence and a durable outbox row.
+Local Compose supplies `RABBITMQ_*` settings so the background publisher can
+send `servers.channel_deleted.v1` and Servers can consume the two owner receipts.
+Without broker settings the outbox remains pending; the HTTP response never
+means both remote purges are already complete. See the [deletion event decision](docs/adr/0002-channel-deletion-events.md).
+
 | Endpoint | Local process | Docker Compose |
 | --- | --- | --- |
 | Liveness | `http://127.0.0.1:8002/livez` | `http://127.0.0.1:18002/livez` |

@@ -473,8 +473,9 @@ class CommunityOutbox(Base):
     The stable row ID, event allowlist, payload object, and ``access_version`` provide
     the fence consumers need to reject stale membership, permission, or channel-deletion
     information. Pending, published, and failed fields record producer progress for a
-    later publisher; this schema does not itself send events or claim exactly-once
-    delivery, so consumers must tolerate a stable event being delivered again.
+    background publisher. A broker confirmation can precede the row's published
+    commit, so a crash can deliver the same stable event again. This row records
+    publication intent and progress, not exactly-once delivery or consumer completion.
     """
 
     __tablename__ = "community_outbox"
