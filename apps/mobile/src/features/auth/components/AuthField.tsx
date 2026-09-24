@@ -77,7 +77,7 @@ export function AuthField({
 
 const styles = StyleSheet.create({
   field: {
-    marginBottom: 20,
+    marginBottom: 16,
   },
   label: {
     marginBottom: 9,
@@ -88,14 +88,14 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   input: {
-    minHeight: 60,
+    minHeight: 48,
     paddingHorizontal: 16,
     borderWidth: 1,
     borderColor: '#303145',
     borderRadius: 10,
     color: '#F8F8FC',
     backgroundColor: '#151522',
-    fontSize: 17,
+    fontSize: 16,
   },
   inputError: {
     borderColor: '#F06D76',

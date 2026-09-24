@@ -53,7 +53,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     justifyContent: 'center',
     paddingHorizontal: 24,
-    paddingVertical: 36,
+    paddingVertical: 24,
   },
   content: {
     width: '100%',
@@ -62,19 +62,19 @@ const styles = StyleSheet.create({
   },
   heading: {
     alignItems: 'center',
-    marginBottom: 34,
+    marginBottom: 24,
   },
   title: {
-    marginTop: 22,
+    marginTop: 18,
     color: '#FFFFFF',
-    fontSize: 32,
+    fontSize: 28,
     fontWeight: '800',
     textAlign: 'center',
   },
   subtitle: {
     marginTop: 8,
     color: '#A3A3B2',
-    fontSize: 17,
+    fontSize: 15,
     textAlign: 'center',
   },
 });

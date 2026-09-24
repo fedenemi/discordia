@@ -64,7 +64,7 @@ export function StatusMessage({
 
 const styles = StyleSheet.create({
   primaryButton: {
-    minHeight: 58,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 6,
@@ -73,7 +73,7 @@ const styles = StyleSheet.create({
   },
   primaryButtonText: {
     color: '#FFFFFF',
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '800',
     textAlign: 'center',
   },
