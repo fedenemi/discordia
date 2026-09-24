@@ -316,6 +316,33 @@ class ChannelDetailResponse(BaseModel):
     created_at: datetime
 
 
+class DeleteChannelRequest(BaseModel):
+    """Explicit confirmation payload for channel deletion.
+
+    The client must send the channel's current name to prevent accidental
+    deletions.  The comparison is case-sensitive against the stored
+    (already-lowered) name.
+    """
+
+    confirm_channel_name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("confirm_channel_name")
+    @classmethod
+    def confirmation_must_be_non_blank(cls, value: str) -> str:
+        stripped = value.strip().lower()
+        if not stripped:
+            raise ValueError("Confirmation channel name must not be blank")
+        return stripped
+
+
+class ChannelDeletionResponse(BaseModel):
+    """Acknowledgement that a channel has been fenced and cleanup enqueued."""
+
+    channel_id: UUID
+    server_id: UUID
+    requested_at: datetime
+
+
 class CreateInvitationRequest(BaseModel):
     """Bound use counts to PostgreSQL integers and require an explicit timezone.
 
