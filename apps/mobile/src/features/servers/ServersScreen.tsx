@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   mockChannelMessagesAdapter,
@@ -8,7 +8,6 @@ import {
   type ServerDetail,
 } from '@discordia/shared';
 import { ChannelRoute, CreateServer, ServerDetails, ServerList } from './ServerViews';
-import { ServerButton } from './ServerControls';
 import { styles } from './styles';
 
 export function ServersScreen({
@@ -39,24 +38,16 @@ export function ServersScreen({
     router.replace({ pathname: '/home', params: { server: item.id } });
   return (
     <SafeAreaView style={styles.safe}>
-      <View style={styles.header}>
-        <View style={styles.identity}>
-          <Text style={styles.brand}>Discordia</Text>
-          <Text style={styles.hint}>{user.displayName}</Text>
-        </View>
-        <View style={styles.headerActions}>
-          <ServerButton
-            disabled={logoutBusy}
-            title={logoutBusy ? 'Cerrando sesión…' : 'Cerrar sesión'}
-            onPress={logout}
-          />
-          {logoutError ? (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {logoutError}
+      {!(server && channel) && (
+        <View style={styles.header}>
+          <View style={styles.identity}>
+            <Text style={styles.brand}>Discordia</Text>
+            <Text style={styles.hint} numberOfLines={1}>
+              {user.displayName}
             </Text>
-          ) : null}
+          </View>
         </View>
-      </View>
+      )}
       <View style={styles.body}>
         {server && channel ? (
           <ChannelRoute
@@ -74,6 +65,34 @@ export function ServersScreen({
           <ServerList create={create} open={open} />
         )}
       </View>
+      {!(server && channel) && (
+        <View style={styles.bottomNav}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Mis servidores"
+            accessibilityState={{ selected: !server && !view }}
+            onPress={back}
+            style={styles.navItem}>
+            <Text style={styles.navIcon}>▦</Text>
+            <Text style={styles.navText}>Servidores</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={logoutBusy ? 'Cerrando sesión…' : 'Cerrar sesión'}
+            accessibilityState={{ disabled: logoutBusy }}
+            disabled={logoutBusy}
+            onPress={logout}
+            style={styles.navItem}>
+            <Text style={styles.navIcon}>↪</Text>
+            <Text style={styles.navText}>{logoutBusy ? 'Cerrando…' : 'Salir'}</Text>
+          </Pressable>
+        </View>
+      )}
+      {logoutError && !(server && channel) ? (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {logoutError}
+        </Text>
+      ) : null}
     </SafeAreaView>
   );
 }

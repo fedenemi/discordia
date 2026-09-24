@@ -34,36 +34,42 @@ export function ServerList({
   const state = useServerList(mobileServersAdapter);
   useFocusEffect(state.retry);
   return (
-    <FlatList
-      contentContainerStyle={styles.content}
-      data={state.data ?? []}
-      keyExtractor={item => item.id}
-      ListHeaderComponent={
-        <View style={{ gap: 16 }}>
-          <Text style={styles.eyebrow}>TU COMUNIDAD</Text>
-          <Text accessibilityRole="header" style={styles.title}>
-            Mis servidores
-          </Text>
-          <Text style={styles.text}>Un lugar para encontrarte con tu gente.</Text>
-          <ServerButton title="Crear servidor" primary onPress={create} />
-          <ReadFeedback {...state} />
-        </View>
-      }
-      ListEmptyComponent={
-        !state.loading && !state.error ? (
-          <View style={styles.empty}>
-            <Text accessibilityRole="header" style={styles.subtitle}>
-              Tu comunidad empieza acá
+    <View style={styles.body}>
+      <FlatList
+        contentContainerStyle={styles.listContent}
+        data={state.data ?? []}
+        keyExtractor={item => item.id}
+        ListHeaderComponent={
+          <View style={{ gap: 8, marginBottom: 8 }}>
+            <Text accessibilityRole="header" style={styles.title}>
+              Mis servidores
             </Text>
-            <Text style={styles.text}>
-              Todavía no tenés servidores. Creá el primero y dale un lugar a tus
-              conversaciones.
-            </Text>
+            <ReadFeedback {...state} />
           </View>
-        ) : null
-      }
-      renderItem={({ item }) => <ServerCard server={item} open={open} />}
-    />
+        }
+        ListEmptyComponent={
+          !state.loading && !state.error ? (
+            <View style={styles.empty}>
+              <Text accessibilityRole="header" style={styles.subtitle}>
+                Tu comunidad empieza acá
+              </Text>
+              <Text style={styles.text}>
+                Todavía no tenés servidores. Creá el primero y dale un lugar a tus
+                conversaciones.
+              </Text>
+            </View>
+          ) : null
+        }
+        renderItem={({ item }) => <ServerCard server={item} open={open} />}
+      />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Crear servidor"
+        onPress={create}
+        style={({ pressed }) => [styles.floatingCreate, pressed && styles.pressed]}>
+        <Text style={styles.floatingIcon}>+</Text>
+      </Pressable>
+    </View>
   );
 }
 
@@ -234,13 +240,13 @@ export function ChannelRoute({
 
   return (
     <ScrollView contentContainerStyle={styles.content}>
+      <ServerButton title="Volver al servidor" onPress={back} />
       <ReadFeedback {...state} />
       {state.data && !channel && (
         <View style={styles.errorBox}>
           <Text accessibilityRole="alert" style={styles.error}>
             Este canal no está disponible.
           </Text>
-          <ServerButton title="Volver al servidor" onPress={back} />
         </View>
       )}
       {channel?.kind === 'voice' && (
@@ -248,7 +254,6 @@ export function ChannelRoute({
           <Text accessibilityRole="alert" style={styles.error}>
             Las llamadas de voz estarán disponibles próximamente.
           </Text>
-          <ServerButton title="Volver al servidor" onPress={back} />
         </View>
       )}
     </ScrollView>
@@ -263,18 +268,22 @@ function ServerCard({
   open: (id: string) => void;
 }) {
   return (
-    <View style={styles.card}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Abrir ${server.name}`}
+      onPress={() => open(server.id)}
+      style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
       <View style={styles.cover} accessible={false}>
-        <Text style={styles.initials}>{serverInitials(server.name)}</Text>
+        <Text style={styles.cardInitials}>{serverInitials(server.name)}</Text>
       </View>
       <View style={styles.cardBody}>
-        <Text accessibilityRole="header" style={styles.subtitle}>
-          {server.name}
-        </Text>
-        <Text style={styles.hint}>Tu espacio de texto y voz</Text>
-        <ServerButton title={`Abrir ${server.name}`} onPress={() => open(server.id)} />
+        <Text style={styles.cardName}>{server.name}</Text>
+        <Text style={styles.hint}>Texto y voz</Text>
       </View>
-    </View>
+      <Text style={styles.channelArrow} accessible={false}>
+        ›
+      </Text>
+    </Pressable>
   );
 }
 
