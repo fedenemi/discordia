@@ -19,6 +19,7 @@ const user = { displayName: 'Demo', email: 'demo@example.test' };
 const serverDetail = {
   id: 'server-1',
   name: 'La Taberna',
+  canDeleteChannels: true,
   channels: [
     { id: 'text-1', name: 'general', kind: 'text' as const },
     { id: 'voice-1', name: 'general-voice', kind: 'voice' as const },
@@ -219,6 +220,110 @@ describe('Server UI journey', () => {
     click('Cancelar');
     expect(
       screen.queryByRole('heading', { name: 'Crear un canal' }),
+    ).toBeNull();
+  });
+  it('shows deletion only when Servers grants the current capability', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi
+        .fn()
+        .mockResolvedValue({ ...serverDetail, canDeleteChannels: false }),
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    expect(
+      screen.queryByRole('button', { name: 'Eliminar canal de texto general' }),
+    ).toBeNull();
+  });
+  it('requires explicit confirmation and removes an accepted deletion from navigation', async () => {
+    let channels = [...serverDetail.channels];
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi
+        .fn()
+        .mockImplementation(async () => ({ ...serverDetail, channels })),
+      deleteChannel: vi
+        .fn()
+        .mockImplementation(async (_serverId, channelId) => {
+          channels = channels.filter((channel) => channel.id !== channelId);
+        }),
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    click('Eliminar canal de texto general');
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'historial se borrará en segundo plano',
+    );
+    click('Cancelar');
+    expect(adapter.deleteChannel).not.toHaveBeenCalled();
+
+    click('Eliminar canal de texto general');
+    click('Eliminar canal');
+    expect(
+      screen.getByText('Escribí el nombre exacto del canal para confirmar.'),
+    ).toBeInTheDocument();
+    expect(adapter.deleteChannel).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Escribí general para confirmar'), {
+      target: { value: 'general' },
+    });
+    click('Eliminar canal');
+    expect(
+      screen.getByRole('button', { name: 'Eliminando canal…' }),
+    ).toBeDisabled();
+    expect(
+      await screen.findByText(
+        'Canal general retirado. Su historial se está borrando.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('general')).toBeNull();
+    expect(
+      screen.getByRole('heading', { name: 'La Taberna' }),
+    ).toBeInTheDocument();
+    expect(adapter.deleteChannel).toHaveBeenCalledExactlyOnceWith(
+      'server-1',
+      'text-1',
+      'general',
+    );
+  });
+  it('keeps the channel visible and offers a refresh after deletion is denied', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi
+        .fn()
+        .mockResolvedValueOnce(serverDetail)
+        .mockResolvedValue({ ...serverDetail, canDeleteChannels: false }),
+      deleteChannel: vi
+        .fn()
+        .mockRejectedValue(
+          new ServerError('Ya no tenés permiso para eliminar canales acá.'),
+        ),
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    click('Eliminar canal de texto general');
+    fireEvent.change(screen.getByLabelText('Escribí general para confirmar'), {
+      target: { value: 'general' },
+    });
+    click('Eliminar canal');
+    expect(
+      await screen.findByText('Ya no tenés permiso para eliminar canales acá.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Eliminar canal de texto general' }),
+    ).toBeInTheDocument();
+    click('Actualizar canales');
+    await waitFor(() => expect(adapter.open).toHaveBeenCalledTimes(2));
+    expect(
+      await screen.findByText(
+        'Tus permisos cambiaron. Ya no podés eliminar canales acá.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Eliminar canal de texto general' }),
     ).toBeNull();
   });
 });

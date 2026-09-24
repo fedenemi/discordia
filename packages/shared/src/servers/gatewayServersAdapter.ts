@@ -9,6 +9,7 @@ import {
 } from './servers';
 
 const SERVERS_PATH = '/api/v1/servers';
+const DELETE_TIMEOUT_MS = 15_000;
 
 type GatewayAuthorization = Readonly<{
   accessToken: string;
@@ -83,6 +84,26 @@ function channelResponseError(status: number): ServerError {
   return new ServerError('No pudimos crear el canal. Intentá nuevamente.');
 }
 
+function deletionResponseError(status: number): ServerError {
+  if (status === 401)
+    return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+  if (status === 403)
+    return new ServerError('Ya no tenés permiso para eliminar canales acá.');
+  if (status === 404)
+    return new ServerError(
+      'El canal ya no está disponible. Actualizá la lista.',
+    );
+  if (status === 409)
+    return new ServerError(
+      'El nombre del canal cambió o no coincide. Actualizá la lista.',
+    );
+  if (status === 422)
+    return new ServerError('Revisá el nombre del canal e intentá nuevamente.');
+  return new ServerError(
+    'No pudimos confirmar la eliminación. Actualizá la lista antes de intentar de nuevo.',
+  );
+}
+
 function parseChannel(value: unknown): ServerDetail['channels'][number] {
   if (
     !isRecord(value) ||
@@ -109,7 +130,9 @@ function parseDetail(value: unknown): ServerDetail {
     typeof server.name !== 'string' ||
     (server.icon_url !== null &&
       server.icon_url !== undefined &&
-      typeof server.icon_url !== 'string')
+      typeof server.icon_url !== 'string') ||
+    (value.can_delete_channels !== undefined &&
+      typeof value.can_delete_channels !== 'boolean')
   ) {
     throw unexpectedResponse();
   }
@@ -120,6 +143,9 @@ function parseDetail(value: unknown): ServerDetail {
       ? { iconUrl: server.icon_url }
       : {}),
     channels: value.channels.map(parseChannel),
+    ...(typeof value.can_delete_channels === 'boolean'
+      ? { canDeleteChannels: value.can_delete_channels }
+      : {}),
   };
 }
 
@@ -298,6 +324,45 @@ export function createGatewayServersAdapter({
         },
       );
       return readCreatedChannel(response);
+    },
+    /** Bound one destructive attempt; a timeout does not prove rollback. */
+    async deleteChannel(serverId, channelId, confirmName) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), DELETE_TIMEOUT_MS);
+      try {
+        const response = await authorizedFetch(
+          `${serversUrl}/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}`,
+          {
+            method: 'DELETE',
+            signal: controller.signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ confirm_channel_name: confirmName }),
+          },
+        );
+        if (response.status !== 200)
+          throw deletionResponseError(response.status);
+        const result: unknown = await response.json();
+        if (controller.signal.aborted)
+          throw new ServerError(
+            'La solicitud tardó demasiado. Actualizá los canales antes de intentar de nuevo.',
+          );
+        if (
+          !isRecord(result) ||
+          result.channel_id !== channelId ||
+          result.server_id !== serverId ||
+          typeof result.requested_at !== 'string'
+        )
+          throw unexpectedResponse();
+      } catch (error) {
+        if (controller.signal.aborted)
+          throw new ServerError(
+            'La solicitud tardó demasiado. Actualizá los canales antes de intentar de nuevo.',
+          );
+        if (error instanceof ServerError) throw error;
+        throw unexpectedResponse();
+      } finally {
+        clearTimeout(timeout);
+      }
     },
   };
 }

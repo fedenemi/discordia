@@ -32,6 +32,12 @@ same protected Gateway adapter. Both clients support text/voice metadata and
 refresh server navigation after creation. Web and physical Android have local
 integrated evidence through Gateway and Servers. See `docs/channels-ui.md`.
 
+Web and Mobile channel deletion use the Servers name-confirmation contract through
+the shared Gateway adapter. Both remove an acknowledged deletion from navigation;
+the downstream purge remains asynchronous. Mobile still needs physical Android
+verification for this flow. See `docs/adr/0001-channel-deletion-ui.md` and
+`docs/adr/0002-channel-deletion-mobile.md`.
+
 Web and Mobile invitation management consume DIS-124 through Gateway: duration and
 optional use limits, a one-time link, paginated manageable metadata, and confirmed
 revocation. Web copies the link; Mobile displays selectable text and opens the native

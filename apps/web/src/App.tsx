@@ -84,7 +84,15 @@ function useSessionLifecycle(
       setBusy(false);
     }
   }
-  return { user, busy, error, logOut };
+  return {
+    user,
+    sessionKey: session
+      ? `${session.identity.userId}:${session.identity.sessionId}`
+      : user?.email,
+    busy,
+    error,
+    logOut,
+  };
 }
 
 export function App({
@@ -114,6 +122,7 @@ export function App({
   if (route === '/home' && auth.user) {
     return (
       <ServersScreen
+        key={auth.sessionKey}
         user={auth.user}
         profile={() => navigate('/profile')}
         logout={() => void auth.logOut()}

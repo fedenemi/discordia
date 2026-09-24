@@ -7,6 +7,7 @@ import {
 import { mockServersAdapter } from './mockServersAdapter';
 import {
   useCreateChannel,
+  useDeleteChannel,
   useCreateServer,
   useServerDetail,
   useServerList,
@@ -35,6 +36,7 @@ const adapter = (): ServersAdapter => ({
   open: vi.fn().mockResolvedValue(fixture),
   create: vi.fn().mockResolvedValue(fixture),
   createChannel: vi.fn().mockResolvedValue(fixture.channels[0]),
+  deleteChannel: vi.fn().mockResolvedValue(undefined),
 });
 beforeEach(() => {
   clearActiveSession();
@@ -119,6 +121,17 @@ describe('Server fixtures and validation', () => {
         kind: 'voice',
       }),
     ).rejects.toThrow('Ya existe un canal');
+    await expect(
+      mockServersAdapter.deleteChannel(created.id, channel.id, 'wrong'),
+    ).rejects.toThrow('no coincide');
+    await mockServersAdapter.deleteChannel(
+      created.id,
+      channel.id,
+      channel.name,
+    );
+    expect(
+      (await mockServersAdapter.open(created.id)).channels,
+    ).not.toContainEqual(channel);
     expect((await mockServersAdapter.list()).servers).toHaveLength(1);
     clearActiveSession();
     setAuthenticatedUser({ displayName: 'Other', email: 'other@example.test' });
@@ -329,5 +342,39 @@ describe('Shared server screen behavior', () => {
       await pending;
     });
     expect(created).toHaveBeenCalledExactlyOnceWith(fixture.channels[1]);
+  });
+  it('requires the typed name and sends only one deletion while pending', async () => {
+    const service = adapter();
+    const deleted = vi.fn();
+    const form = renderHook(() =>
+      useDeleteChannel('server-1', fixture.channels[0], deleted, service),
+    );
+    await act(async () => form.result.current.submit());
+    expect(service.deleteChannel).not.toHaveBeenCalled();
+    expect(form.result.current.error).toContain('nombre exacto');
+
+    act(() => form.result.current.setConfirmation('general'));
+    let complete!: () => void;
+    vi.mocked(service.deleteChannel).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          complete = resolve;
+        }),
+    );
+    let pending!: Promise<void>;
+    act(() => {
+      pending = form.result.current.submit();
+      void form.result.current.submit();
+    });
+    expect(service.deleteChannel).toHaveBeenCalledExactlyOnceWith(
+      'server-1',
+      'text-1',
+      'general',
+    );
+    await act(async () => {
+      complete();
+      await pending;
+    });
+    expect(deleted).toHaveBeenCalledOnce();
   });
 });
