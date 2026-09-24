@@ -65,8 +65,7 @@ class ServerUnreadWorkflowIntegrationTests {
     @BeforeEach
     fun resetState() {
         upstream.reset()
-        jdbc.update("DELETE FROM channel_reads")
-        jdbc.update("DELETE FROM channel_activity")
+        jdbc.execute("TRUNCATE channel_deletion_acks, channel_reads, channel_activity")
         jdbc.update("DELETE FROM membership_read_scopes")
         seedScope(MEMBERSHIP_ID, 7)
     }
@@ -337,6 +336,20 @@ class ServerUnreadWorkflowIntegrationTests {
             if (deleted) REMOVAL_TIME.atOffset(ZoneOffset.UTC) else null,
             if (deleted) UUID.randomUUID() else null,
         )
+        if (deleted) {
+            // This fixture represents an already completed deletion, outside the cleanup worker.
+            jdbc.update(
+                "INSERT INTO channel_deletion_acks " +
+                    "(event_id, channel_id, server_id, publication_status, received_at, " +
+                    "published_at, updated_at) VALUES (?, ?, ?, 'published', ?, ?, ?)",
+                UUID.randomUUID(),
+                channelId,
+                serverId,
+                REMOVAL_TIME.atOffset(ZoneOffset.UTC),
+                REMOVAL_TIME.atOffset(ZoneOffset.UTC),
+                REMOVAL_TIME.atOffset(ZoneOffset.UTC),
+            )
+        }
     }
 
     private fun seedRead(channelId: UUID, sequence: Long) {

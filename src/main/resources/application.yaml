@@ -30,6 +30,10 @@ spring:
     time-zone: UTC
   rabbitmq:
     connection-timeout: ${RABBITMQ_CONNECTION_TIMEOUT_SECONDS:2}s
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
   mail:
     properties:
       mail.smtp.connectiontimeout: ${SMTP_CONNECTION_TIMEOUT_MS:2000}
@@ -121,7 +125,7 @@ management:
         liveness:
           include: livenessState
         readiness:
-          include: readinessState,schema,rabbit,mail,channelActivityListener,membershipListener,recoveryEmailListener
+          include: readinessState,schema,rabbit,mail,channelActivityListener,channelDeletionListener,membershipListener,recoveryEmailListener
   health:
     db:
       enabled: false
