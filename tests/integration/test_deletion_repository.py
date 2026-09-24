@@ -2,7 +2,7 @@
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.modules.community.models import (
     Channel,
@@ -78,72 +78,75 @@ async def _seed_server_with_member(session: AsyncSession) -> dict:
 
 
 async def test_effective_permissions_returns_union(
-    database_connection: AsyncSession,
+    database_connection: AsyncConnection,
 ) -> None:
     """Verify that permission query returns the correct union of role grants."""
-    seed = await _seed_server_with_member(database_connection)
+    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        seed = await _seed_server_with_member(session)
 
-    is_owner, permissions = await get_effective_permissions(
-        database_connection, seed["server"].id, seed["user_id"]
-    )
+        is_owner, permissions = await get_effective_permissions(
+            session, seed["server"].id, seed["user_id"]
+        )
 
-    assert is_owner is True
-    assert "view_channels" in permissions
-    assert "manage_channels" in permissions
+        assert is_owner is True
+        assert "view_channels" in permissions
+        assert "manage_channels" in permissions
 
 
 async def test_delete_channel_creates_tombstone_and_outbox(
-    database_connection: AsyncSession,
+    database_connection: AsyncConnection,
 ) -> None:
     """Verify atomic delete creates tombstone and outbox event."""
-    seed = await _seed_server_with_member(database_connection)
-    channel = seed["channel"]
-    server = seed["server"]
+    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        seed = await _seed_server_with_member(session)
+        channel = seed["channel"]
+        server = seed["server"]
 
-    tombstone = await delete_channel_with_tombstone(
-        database_connection,
-        channel=channel,
-        server=server,
-        user_id=seed["user_id"],
-    )
-
-    assert tombstone.channel_id == channel.id
-    assert tombstone.server_id == server.id
-    assert tombstone.messages_purged_at is None
-    assert tombstone.notifications_purged_at is None
-
-    # Channel row should be gone.
-    found = await find_channel_by_id(database_connection, server.id, channel.id)
-    assert found is None
-
-    # Outbox event should exist.
-    outbox_result = await database_connection.execute(
-        select(CommunityOutbox).where(
-            CommunityOutbox.server_id == server.id,
-            CommunityOutbox.event_type == "servers.channel_deleted.v1",
+        tombstone = await delete_channel_with_tombstone(
+            session,
+            channel=channel,
+            server=server,
+            user_id=seed["user_id"],
         )
-    )
-    outbox = outbox_result.scalar_one()
-    assert outbox.payload["channel_id"] == str(channel.id)
+
+        assert tombstone.channel_id == channel.id
+        assert tombstone.server_id == server.id
+        assert tombstone.messages_purged_at is None
+        assert tombstone.notifications_purged_at is None
+
+        # Channel row should be gone.
+        found = await find_channel_by_id(session, server.id, channel.id)
+        assert found is None
+
+        # Outbox event should exist.
+        outbox_result = await session.execute(
+            select(CommunityOutbox).where(
+                CommunityOutbox.server_id == server.id,
+                CommunityOutbox.event_type == "servers.channel_deleted.v1",
+            )
+        )
+        outbox = outbox_result.scalar_one()
+        assert outbox.payload["channel_id"] == str(channel.id)
 
 
 async def test_purge_acknowledgement_is_idempotent(
-    database_connection: AsyncSession,
+    database_connection: AsyncConnection,
 ) -> None:
     """Verify that recording the same ack twice preserves the first timestamp."""
-    seed = await _seed_server_with_member(database_connection)
-    channel = seed["channel"]
+    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        seed = await _seed_server_with_member(session)
+        channel = seed["channel"]
 
-    await delete_channel_with_tombstone(
-        database_connection,
-        channel=channel,
-        server=seed["server"],
-        user_id=seed["user_id"],
-    )
+        await delete_channel_with_tombstone(
+            session,
+            channel=channel,
+            server=seed["server"],
+            user_id=seed["user_id"],
+        )
 
-    first = await record_purge_acknowledgement(database_connection, channel.id, "communications")
-    assert first is not None
-    first_time = first.messages_purged_at
+        first = await record_purge_acknowledgement(session, channel.id, "communications")
+        assert first is not None
+        first_time = first.messages_purged_at
 
-    second = await record_purge_acknowledgement(database_connection, channel.id, "communications")
-    assert second.messages_purged_at == first_time
+        second = await record_purge_acknowledgement(session, channel.id, "communications")
+        assert second.messages_purged_at == first_time
