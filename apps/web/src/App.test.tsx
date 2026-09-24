@@ -116,7 +116,9 @@ describe('Web authentication journey', () => {
     expect(
       await screen.findByRole('heading', { name: 'Mis servidores' }),
     ).toBeInTheDocument();
-    expect(screen.getByText('new@example.test')).toBeInTheDocument();
+    expect(
+      screen.getByTitle('Nueva persona · new@example.test'),
+    ).toHaveAccessibleName('Nueva persona');
   });
 
   it('uses the server adapter provided by the composition root', async () => {

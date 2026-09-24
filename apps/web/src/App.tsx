@@ -18,6 +18,7 @@ import { RegisterScreen } from './features/auth/RegisterScreen';
 import { routeFromPathname, type AuthRoute } from './features/auth/routing';
 import { ProfileScreen } from './features/profile/ProfileScreen';
 import { ServersScreen } from './features/servers/ServersScreen';
+import { AppSidebar } from './components/ui/AppSidebar';
 import './styles.css';
 
 type AppProps = Readonly<{
@@ -98,13 +99,24 @@ export function App({
   const auth = useSessionLifecycle(logout, refreshSession, navigate);
   if (route === '/profile' && auth.user) {
     return (
-      <ProfileScreen
-        onBack={() => navigate('/home')}
-        onLogout={() => void auth.logOut()}
-        logoutBusy={auth.busy}
-        logoutError={auth.error}
-        reader={profileReader}
-      />
+      <div className="servers-shell">
+        <AppSidebar
+          user={auth.user}
+          home={() => navigate('/home')}
+          profile={() => navigate('/profile')}
+          logout={() => void auth.logOut()}
+          logoutBusy={auth.busy}
+          logoutError={auth.error}
+          active="profile"
+        />
+        <ProfileScreen
+          onBack={() => navigate('/home')}
+          onLogout={() => void auth.logOut()}
+          logoutBusy={auth.busy}
+          logoutError={auth.error}
+          reader={profileReader}
+        />
+      </div>
     );
   }
   if (route === '/home' && auth.user) {

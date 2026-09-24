@@ -48,7 +48,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it('shows the profile, accessible focus, example disclosure and pending editing', async () => {
+it('shows the profile, accessible focus, example disclosure without unavailable editing', async () => {
   openProfile();
   expect(screen.getByRole('status')).toHaveTextContent('Cargando tu perfil');
   expect(screen.getByRole('heading', { name: 'Mi perfil' })).toHaveFocus();
@@ -58,10 +58,9 @@ it('shows the profile, accessible focus, example disclosure and pending editing'
   expect(screen.getByText('Una comunidad para compartir.')).toBeInTheDocument();
   expect(screen.getByText('1 de septiembre de 2026')).toBeInTheDocument();
   expect(screen.getByText(/Vista de demostración/)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Editar perfil' })).toBeDisabled();
   expect(
-    screen.getByRole('button', { name: 'Editar perfil' }),
-  ).toHaveAccessibleDescription(/próximamente/);
+    screen.queryByRole('button', { name: 'Editar perfil' }),
+  ).not.toBeInTheDocument();
   fireEvent.error(screen.getByRole('img', { name: 'Foto de Alex' }));
   expect(
     screen.getByRole('img', { name: 'Avatar de ejemplo de Alex' }),
@@ -108,6 +107,17 @@ it('navigates home, profile and browser history', async () => {
   openProfile();
   fireEvent.click(screen.getByRole('button', { name: 'Mi perfil' }));
   expect(window.location.pathname).toBe('/profile');
+  await screen.findByRole('heading', { name: 'Alex' });
+  expect(screen.getByRole('button', { name: 'Mi perfil' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Mis servidores' }));
+  expect(window.location.pathname).toBe('/home');
+  expect(
+    screen.getByRole('button', { name: 'Mis servidores' }),
+  ).toHaveAttribute('aria-current', 'page');
+  fireEvent.click(screen.getByRole('button', { name: 'Mi perfil' }));
   await screen.findByRole('heading', { name: 'Alex' });
   fireEvent.click(screen.getByRole('button', { name: '← Volver al inicio' }));
   expect(window.location.pathname).toBe('/home');

@@ -12,6 +12,7 @@ import {
   CreateServer,
   ChannelRoute,
 } from './ServerViews';
+import { AppSidebar } from '../../components/ui/AppSidebar';
 import './servers.css';
 
 type Props = Readonly<{
@@ -63,7 +64,7 @@ export function ServersScreen({
   const channelMatch = page.match(/^server\/([^/]+)\/channel\/([^/]+)$/);
   return (
     <div className="servers-shell">
-      <ServerSidebar
+      <AppSidebar
         user={user}
         logout={logout}
         logoutBusy={logoutBusy}
@@ -71,7 +72,11 @@ export function ServersScreen({
         home={() => navigate('')}
         profile={profile}
       />
-      <main className="servers-content" ref={content} tabIndex={-1}>
+      <main
+        className={`servers-content${channelMatch ? ' servers-content--chat' : ''}`}
+        ref={content}
+        tabIndex={-1}
+      >
         {channelMatch ? (
           <ChannelRoute
             key={page}
@@ -79,6 +84,9 @@ export function ServersScreen({
             channelId={channelMatch[2]}
             serversAdapter={adapter}
             messagesAdapter={messagesAdapter}
+            openChannel={(channelId) =>
+              navigate(`server/${channelMatch[1]}/channel/${channelId}`)
+            }
             back={() => navigate(`server/${channelMatch[1]}`)}
           />
         ) : page === 'create' ? (
@@ -106,42 +114,5 @@ export function ServersScreen({
         )}
       </main>
     </div>
-  );
-}
-
-function ServerSidebar({
-  user,
-  logout,
-  logoutBusy,
-  logoutError,
-  home,
-  profile,
-}: Omit<Props, 'adapter'> & { home: () => void }) {
-  return (
-    <aside className="servers-sidebar">
-      <div className="servers-brand">
-        <span aria-hidden="true">D</span> Discordia
-      </div>
-      <nav aria-label="Navegación principal">
-        <button
-          className="servers-nav-active"
-          onClick={home}
-          aria-current="page"
-        >
-          ▦ Mis servidores
-        </button>
-        <button onClick={profile}>
-          <span aria-hidden="true">☺</span> Mi perfil
-        </button>
-      </nav>
-      <div className="servers-account">
-        <strong>{user.displayName}</strong>
-        <span>{user.email}</span>
-        <button disabled={logoutBusy} onClick={logout}>
-          {logoutBusy ? 'Cerrando…' : 'Cerrar sesión'}
-        </button>
-        <p role="alert">{logoutError}</p>
-      </div>
-    </aside>
   );
 }

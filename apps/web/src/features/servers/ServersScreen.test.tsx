@@ -169,7 +169,7 @@ describe('Server UI journey', () => {
       expect(screen.getByLabelText('Mensaje para #general')).toHaveValue(''),
     );
     expect(screen.getAllByText('Hola desde Web')).toHaveLength(1);
-    click('← Comunidad');
+    click('Volver a Comunidad');
     await screen.findByRole('heading', { name: 'Comunidad' });
   });
 
@@ -337,4 +337,33 @@ describe('Server UI journey', () => {
       screen.queryByRole('heading', { name: 'Crear un canal' }),
     ).toBeNull();
   });
+});
+
+it('switches text channels from contextual navigation using the existing route', async () => {
+  const adapter: ServersAdapter = {
+    list: vi.fn().mockResolvedValue([serverDetail]),
+    open: vi.fn().mockResolvedValue({
+      ...serverDetail,
+      channels: [
+        ...serverDetail.channels,
+        { id: 'text-2', name: 'noticias', kind: 'text' },
+      ],
+    }),
+    create: vi.fn(),
+    createChannel: vi.fn(),
+  };
+  window.history.replaceState(null, '', '/home#server/server-1/channel/text-1');
+  show(adapter);
+  await screen.findByRole('heading', { name: '# general' });
+  expect(
+    screen.getByRole('button', { name: 'Ir al canal general' }),
+  ).toHaveAttribute('aria-current', 'page');
+  click('Ir al canal noticias');
+  await screen.findByRole('heading', { name: '# noticias' });
+  expect(window.location.hash).toBe('#server/server-1/channel/text-2');
+  expect(
+    screen.getByRole('button', { name: 'Ir al canal noticias' }),
+  ).toHaveAttribute('aria-current', 'page');
+  click('Volver a La Taberna');
+  await screen.findByRole('heading', { name: 'La Taberna' });
 });

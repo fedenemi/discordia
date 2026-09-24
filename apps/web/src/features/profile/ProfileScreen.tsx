@@ -71,18 +71,6 @@ function ProfileDetails({ profile }: { profile: OwnProfile }) {
             <dd>{registrationDate(profile.registeredAt)}</dd>
           </div>
         </dl>
-        <div className="profile-edit">
-          <button
-            className="primary-button"
-            disabled
-            aria-describedby="profile-edit-note"
-          >
-            Editar perfil
-          </button>
-          <p id="profile-edit-note">
-            La edición de perfil estará disponible próximamente.
-          </p>
-        </div>
       </section>
     </div>
   );

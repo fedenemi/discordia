@@ -203,12 +203,14 @@ export function ChannelRoute({
   channelId,
   serversAdapter,
   messagesAdapter,
+  openChannel,
   back,
 }: {
   serverId: string;
   channelId: string;
   serversAdapter: ServersAdapter;
   messagesAdapter: ChannelMessagesAdapter;
+  openChannel: (channelId: string) => void;
   back: () => void;
 }) {
   const state = useServerDetail(serverId, serversAdapter);
@@ -217,14 +219,34 @@ export function ChannelRoute({
     <>
       <ReadFeedback {...state} />
       {state.data && channel?.kind === 'text' && (
-        <ChannelConversation
-          serverName={state.data.name}
-          serverId={serverId}
-          channelName={channel.name}
-          channelId={channelId}
-          adapter={messagesAdapter}
-          back={back}
-        />
+        <div className="conversation-layout">
+          <aside className="channel-context" aria-label="Canales del servidor">
+            <h2>{state.data.name}</h2>
+            <p className="servers-eyebrow">CANALES DE TEXTO</p>
+            <nav aria-label="Canales de texto">
+              {state.data.channels
+                .filter((item) => item.kind === 'text')
+                .map((item) => (
+                  <button
+                    key={item.id}
+                    aria-label={`Ir al canal ${item.name}`}
+                    aria-current={item.id === channelId ? 'page' : undefined}
+                    onClick={() => openChannel(item.id)}
+                  >
+                    <span aria-hidden="true">#</span> <span>{item.name}</span>
+                  </button>
+                ))}
+            </nav>
+          </aside>
+          <ChannelConversation
+            serverName={state.data.name}
+            serverId={serverId}
+            channelName={channel.name}
+            channelId={channelId}
+            adapter={messagesAdapter}
+            back={back}
+          />
+        </div>
       )}
       {state.data && !channel && (
         <div className="servers-error" role="alert">
