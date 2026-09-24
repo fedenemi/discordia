@@ -11,9 +11,13 @@ Discordia has persistence models, migrations, health checks, local Compose
 wiring, gateway routing infrastructure, and an approved Users session
 lifecycle. Mobile registration, login, refresh, restoration, and logout now use
 those contracts through the Gateway. Mobile server creation, navigation, and the
-paginated membership list use the versioned Servers contracts through the Gateway;
-server icon upload is still pending. Mobile channel creation uses the merged
-DIS-121 contract with shared validation and the production Gateway transport.
+paginated membership list use the versioned Servers contracts through the
+Gateway; server icon upload is still pending. Mobile channel creation uses the
+merged DIS-121 contract with shared validation and the production Gateway transport.
+That transport and the native screen were verified on physical Android against
+the local integrated stack. The authenticated own-profile route now reads the
+approved Users profile contract through Gateway.
+
 Mobile invitation management uses the merged DIS-124 contract for creation,
 metadata listing, and revocation. It shares the Web state and transport rules but
 owns native presentation and sharing. The channel transport and screen were
@@ -52,6 +56,7 @@ service code.
 | Register, sign in and manage the current session                        | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts    |
 | Create and open a server                                                | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending       |
 | Create text and voice channel metadata                                  | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android     |
+| Read the current user's profile                                         | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending |
 | Create, list, share, and revoke server invitations                      | Versioned HTTP through the gateway                            | Integrated; physical Android check pending      |
 | Save a profile, change a role, load a list or history                   | Versioned HTTP through the gateway                            | Contract pending                                |
 | Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                                |
