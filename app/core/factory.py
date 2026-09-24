@@ -1,5 +1,6 @@
 """Construct the Servers application and own its process-scoped resources."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -9,6 +10,11 @@ from app.core.config import GatewayIngressSettings, Settings
 from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
+from app.integrations.rabbitmq import RabbitMqChannelDeletionTransport
+from app.modules.community.deletion_events import (
+    ChannelDeletionAcknowledgementHandler,
+    ChannelDeletionPublisherWorker,
+)
 from app.modules.community.internal_router import router as internal_community_router
 from app.modules.community.router import router as community_router
 
@@ -28,11 +34,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         application.state.settings = resolved_settings
         application.state.engine = engine
-        application.state.session_factory = create_session_factory(engine)
+        session_factory = create_session_factory(engine)
+        application.state.session_factory = session_factory
+        transport = None
+        worker = None
+        task = None
 
         try:
+            if resolved_settings.rabbitmq is not None:
+                handler = ChannelDeletionAcknowledgementHandler(session_factory)
+                transport = RabbitMqChannelDeletionTransport(resolved_settings.rabbitmq, handler)
+                await transport.start()
+                worker = ChannelDeletionPublisherWorker(
+                    session_factory,
+                    transport,
+                    resolved_settings.rabbitmq.poll_interval_seconds,
+                )
+                task = asyncio.create_task(worker.run())
+                application.state.channel_deletion_transport = transport
+                application.state.channel_deletion_worker = worker
             yield
         finally:
+            if worker is not None and task is not None:
+                worker.stop()
+                await task
+            if transport is not None:
+                await transport.close()
             await engine.dispose()
 
     application = FastAPI(
