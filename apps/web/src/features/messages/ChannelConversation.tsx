@@ -2,7 +2,9 @@ import {
   CHANNEL_MESSAGE_MAX_LENGTH,
   useChannelMessages,
   type ChannelMessagesWithHistoryAdapter,
+  type UnreadAdapter,
 } from '@discordia/shared';
+import { useViewedReadProgress } from './useViewedReadProgress';
 import './messages.css';
 
 type Props = Readonly<{
@@ -11,6 +13,7 @@ type Props = Readonly<{
   channelName: string;
   channelId: string;
   adapter: ChannelMessagesWithHistoryAdapter;
+  unreadAdapter?: UnreadAdapter;
   back: () => void;
 }>;
 
@@ -27,9 +30,17 @@ export function ChannelConversation({
   channelName,
   channelId,
   adapter,
+  unreadAdapter,
   back,
 }: Props) {
   const conversation = useChannelMessages(serverId, channelId, adapter);
+  const viewed = useViewedReadProgress({
+    serverId,
+    channelId,
+    messages: conversation.messages,
+    contiguousSequence: conversation.contiguousSequence,
+    adapter: unreadAdapter,
+  });
   const remaining = CHANNEL_MESSAGE_MAX_LENGTH - [...conversation.draft].length;
 
   return (
@@ -72,7 +83,20 @@ export function ChannelConversation({
         </div>
       )}
 
-      <div className="messages-list" aria-label={`Mensajes de ${channelName}`}>
+      {viewed.error && (
+        <div className="servers-error messages-error" role="alert">
+          <p>No pudimos marcar este canal como leído. {viewed.error}</p>
+          <button type="button" onClick={viewed.retry}>
+            Reintentar lectura
+          </button>
+        </div>
+      )}
+
+      <div
+        ref={viewed.listRef}
+        className="messages-list"
+        aria-label={`Mensajes de ${channelName}`}
+      >
         {conversation.hasPrevious && (
           <button
             type="button"
@@ -104,6 +128,7 @@ export function ChannelConversation({
             <article
               className={message.own ? 'message message--own' : 'message'}
               key={message.id}
+              data-sequence={message.sequence}
             >
               <div className="message-avatar" aria-hidden="true">
                 {message.own ? 'VO' : 'MI'}
