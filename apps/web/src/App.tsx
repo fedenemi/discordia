@@ -16,6 +16,7 @@ import {
   type ServersAdapter,
   type ChannelMessagesAdapter,
   type InvitationsAdapter,
+  type UnreadAdapter,
   type InvitationRedemption,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
@@ -45,6 +46,7 @@ type AppProps = Readonly<{
   serversAdapter?: ServersAdapter;
   messagesAdapter?: ChannelMessagesAdapter;
   invitationsAdapter?: InvitationsAdapter;
+  unreadAdapter?: UnreadAdapter;
   redeemInvitation?: InvitationRedemption;
   initialInviteToken?: string;
 }>;
@@ -131,6 +133,7 @@ export function App({
   serversAdapter,
   messagesAdapter,
   invitationsAdapter,
+  unreadAdapter,
   redeemInvitation,
   initialInviteToken,
 }: AppProps) {
@@ -234,6 +237,7 @@ export function App({
         adapter={serversAdapter}
         messagesAdapter={messagesAdapter}
         invitationsAdapter={invitationsAdapter}
+        unreadAdapter={unreadAdapter}
       />
     );
   }
