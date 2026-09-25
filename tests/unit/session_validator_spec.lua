@@ -3,6 +3,7 @@
 local cjson = require "cjson.safe"
 local next_response
 local next_error
+local last_connect_options
 local original_getenv = os.getenv
 os.getenv = function(name)
   if name == "DISCORDIA_BACKEND_SERVICE_CREDENTIAL" then
@@ -18,10 +19,18 @@ package.loaded["resty.http"] = {
         assert(timeout == 2000)
       end,
       parse_uri = function(_, url)
-        assert(url == "http://users:8000/internal/v1/session-validations")
-        return { "http", "users", 8000, "/internal/v1/session-validations" }
+        local parsed_urls = {
+          ["http://users:8000/internal/v1/session-validations"] = {
+            "http", "users", 8000, "/internal/v1/session-validations",
+          },
+          ["https://discordia-users.onrender.com/internal/v1/session-validations"] = {
+            "https", "discordia-users.onrender.com", 443, "/internal/v1/session-validations",
+          },
+        }
+        return parsed_urls[url]
       end,
-      connect = function()
+      connect = function(_, options)
+        last_connect_options = options
         if next_error then
           return nil, next_error
         end
@@ -82,6 +91,22 @@ set_response(200, {
 })
 local identity = assert(validator.validate(claims, conf))
 assert(identity.user_id == claims.sub and identity.is_staff == false)
+assert(last_connect_options.scheme == "http")
+assert(last_connect_options.host == "users")
+assert(last_connect_options.ssl_server_name == nil)
+
+set_response(200, {
+  user_id = claims.sub,
+  session_id = claims.sid,
+  security_version = claims.sv,
+  is_staff = false,
+})
+conf.session_validation_url = "https://discordia-users.onrender.com/internal/v1/session-validations"
+assert(validator.validate(claims, conf))
+assert(last_connect_options.scheme == "https")
+assert(last_connect_options.host == "discordia-users.onrender.com")
+assert(last_connect_options.ssl_server_name == "discordia-users.onrender.com")
+conf.session_validation_url = "http://users:8000/internal/v1/session-validations"
 
 set_response(401, { code = "invalid_session" })
 local rejected, status = validator.validate(claims, conf)
