@@ -13,13 +13,17 @@ const mocks = vi.hoisted(() => ({
     resetPassword: vi.fn(),
   },
   replace: vi.fn(),
+  clearInitialURL: vi.fn(() => {
+    mocks.url = null;
+  }),
   screen: vi.fn(() => null),
   url: 'discordia://reset-password#reset_id=reset-1&token=secret-token' as string | null,
 }));
 
 vi.mock('expo-router', () => ({ router: { replace: mocks.replace } }));
 vi.mock('expo-linking', () => ({
-  useURL: () => mocks.url,
+  useLinkingURL: () => mocks.url,
+  clearInitialURL: mocks.clearInitialURL,
 }));
 vi.mock('../src/core/mobilePasswordRecovery', () => ({
   mobilePasswordRecovery: mocks.adapter,
@@ -47,10 +51,10 @@ it('keeps native recovery proof in memory and clears the visible fragment', asyn
     undefined,
   );
   expect(mocks.replace).toHaveBeenCalledWith('/reset-password');
+  expect(mocks.clearInitialURL).toHaveBeenCalledOnce();
   await act(async () => view.unmount());
 
-  // React Navigation can remount the route after replacing the deep link.
-  mocks.url = null;
+  // The router remounts after replacement; Expo must no longer return the old URL.
   const sanitizedView = createRoot();
   await act(async () => sanitizedView.render(<ResetPasswordRoute />));
   expect(mocks.screen).toHaveBeenLastCalledWith(
@@ -61,5 +65,28 @@ it('keeps native recovery proof in memory and clears the visible fragment', asyn
     },
     undefined,
   );
+  expect(mocks.replace).toHaveBeenCalledTimes(1);
   await act(async () => sanitizedView.unmount());
+});
+
+it('accepts a fresh link after the previous proof was cleared', async () => {
+  const first = createRoot();
+  await act(async () => first.render(<ResetPasswordRoute />));
+  await act(async () => first.unmount());
+  clearNativeRecoveryProof();
+
+  mocks.url = 'discordia://reset-password#reset_id=reset-2&token=fresh-token';
+  const second = createRoot();
+  await act(async () => second.render(<ResetPasswordRoute />));
+
+  expect(mocks.screen).toHaveBeenLastCalledWith(
+    {
+      adapter: mocks.adapter,
+      credentials: { resetId: 'reset-2', token: 'fresh-token' },
+      onComplete: expect.any(Function),
+    },
+    undefined,
+  );
+  expect(mocks.replace).toHaveBeenCalledTimes(2);
+  await act(async () => second.unmount());
 });
