@@ -55,6 +55,10 @@ native confirmation collects the exact channel name; an accepted response remove
 the channel from navigation while downstream history and read-state cleanup runs.
 Component and bundle checks do not establish physical Android integration evidence.
 
+Mobile server cards and server details now read the existing DIS-156 Notifications
+unread snapshot through Gateway. See [Unread indicators](#unread-indicators) for the
+refresh, failure, and live-verification rules.
+
 Other product HTTP endpoints, public OpenAPI documents, and other authenticated
 realtime protocols remain pending. History, pagination, and reconnect catch-up
 remain in DIS-139.
@@ -67,7 +71,7 @@ remain in DIS-139.
 | Identity, sessions, recovery, profile                   | Users          | Render contract results; Users remains authoritative.                                 |
 | Servers, channels, roles, memberships, permissions      | Servers        | Hide unavailable actions when useful, but never treat a UI check as authorization.    |
 | Message history, presence, realtime and voice signaling | Communications | Connect only through its approved gateway contract.                                   |
-| Notification state, preferences and delivery            | Notifications  | Register or present device state only after its contract exists.                      |
+| Notification state, preferences and delivery            | Notifications  | Render the approved unread snapshot through Gateway; push delivery remains pending.   |
 | Audio, video and screen media                           | Client peers   | Use WebRTC once signaling is approved; media never travels through a backend service. |
 
 Backend implementation languages are not frontend dependencies. Users, Servers,
@@ -88,6 +92,7 @@ service code.
 | Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending        |
 | Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending             |
 | Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending             |
+| Read server and text-channel unread snapshots      | Versioned HTTP through the gateway                            | DIS-156 snapshot integrated; physical Android pending  |
 | Change a role or load a list or history            | Versioned HTTP through the gateway                            | Contract pending                                       |
 | Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending |
 | Deliver presence, room changes, or call signaling  | Authenticated WebSocket through the gateway to Communications | Protocol pending                                       |
@@ -164,6 +169,36 @@ automated checks and exports are not live delivery evidence. On 2026-09-25,
 Android delivery through Gateway to Communications and receipt by a second
 connected client, including empty, oversized, forbidden, and failed-send cases,
 remains pending.
+
+## Unread indicators
+
+Mobile reads the existing Notifications snapshot through the shared
+`createGatewayUnreadAdapter` and `useServerUnreadSnapshots` boundary. The server
+snapshot's `hasUnread` value drives aggregate server badges; `unreadChannelIds` drives
+badges on text channels only. Voice channels never receive unread badges. Message or
+chat activity does not infer or clear snapshot state. Mention-specific indicators and
+mark-read behavior remain outside DIS-142.
+
+The server list and each server detail request snapshots on entry. When server
+navigation regains focus, both server data and unread snapshots refresh; their initial
+hook reads satisfy the first focus, so that event does not start duplicate requests.
+The **Actualizar indicadores** control manually refreshes unread state without
+reloading the server list.
+
+Unread loading and errors have their own status and controls. A failed snapshot leaves
+server and text-channel navigation usable, while successful snapshots for other
+servers keep their indicators during partial failure. Retry or manual refresh updates
+the unread state independently of the Servers request.
+
+Live acceptance requires an enabled Notifications stack and a physical Android device.
+Verify unread and empty snapshots through Gateway, refresh after navigation returns,
+and recovery after a failed request. On 2026-09-25, WSL Docker showed local
+Notifications and Gateway containers running, but `adb devices -l` listed only
+`emulator-5554`, not a physical device. The local unread endpoint also remains disabled
+by default, so the acceptance gate is pending. The Mobile indicator suite (8 tests) and
+shared unread adapter/hook suites (19 tests) passed. `npm run validate` exited 0 with
+Node 22.22.3 and npm 11.19.0 (Shared 250 tests, Web 74, Mobile 68, and Android/iOS
+Expo exports). Component tests and exports do not establish live Gateway behavior.
 
 ## Contract checklist
 
