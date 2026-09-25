@@ -100,10 +100,15 @@ Domain authorization remains in Communications. Closing already-connected socket
 after revocation requires the later revocation-event consumer defined outside
 DIS-99.
 
-The current test client supplies `Authorization` during the handshake. Browser
-client work must choose and document a browser-compatible credential transport
-because the standard browser WebSocket constructor cannot set arbitrary headers;
-that choice is intentionally not invented in this gateway issue.
+Native clients may supply `Authorization` during the handshake. Browsers pass
+`["discordia.auth.v1", "discordia.jwt." + accessToken]` as the second argument to
+the standard `WebSocket` constructor. Gateway validates that token through the
+same JWT and Users checks, strips the entire subprotocol request before proxying,
+and returns only the fixed `discordia.auth.v1` protocol in a successful upgrade.
+The browser cannot read the HTTP body/status of a failed WebSocket handshake;
+it uses the regular HTTP session flow to distinguish expiry from a temporary
+validation outage. The complete decision is in
+[ADR 0004](adr/0004-browser-websocket-authentication.md).
 
 ## Failure meanings
 
@@ -118,8 +123,7 @@ everyone out and prevents authentication from swallowing domain authorization.
 
 ## Deliberately deferred decisions
 
-- Browser-compatible WebSocket credential transport and connected-socket
-  revocation.
+- Connected-socket revocation after a session changes.
 - Shared rate-limit storage before horizontal Gateway scaling.
 - Production secret distribution and deployment topology.
 - MFA, device/session management, federation, and logout-all-devices.
