@@ -65,6 +65,9 @@ export function ServerList({
             {...unread}
             active={Boolean(unreadAdapter && state.data.length)}
           />
+          {Boolean(unreadAdapter?.markAll) && Boolean(state.data.length) && (
+            <MarkAllRead {...unread} />
+          )}
         </View>
       }
       ListEmptyComponent={
@@ -171,6 +174,9 @@ export function ServerDetails({
       <ServerButton title="Volver a mis servidores" onPress={back} />
       <ReadFeedback {...state} />
       <UnreadFeedback {...unread} active={Boolean(unreadAdapter && state.data)} />
+      {Boolean(unreadAdapter?.markAll) && Boolean(state.data) && (
+        <MarkAllRead {...unread} />
+      )}
       {state.data && (
         <>
           <Text style={styles.eyebrow}>TU SERVIDOR</Text>
@@ -298,11 +304,13 @@ export function ChannelRoute({
   serverId,
   channelId,
   messagesAdapter,
+  unreadAdapter,
   back,
 }: {
   serverId: string;
   channelId: string;
   messagesAdapter: ChannelMessagesAdapter;
+  unreadAdapter?: UnreadAdapter;
   back: () => void;
 }) {
   const state = useServerDetail(serverId, mobileServersAdapter);
@@ -316,6 +324,7 @@ export function ChannelRoute({
         channelName={channel.name}
         channelId={channelId}
         adapter={messagesAdapter}
+        unreadAdapter={unreadAdapter}
         back={back}
       />
     );
@@ -441,6 +450,30 @@ function UnreadFeedback({
         disabled={loading}
         onPress={retry}
       />
+    </View>
+  );
+}
+
+function MarkAllRead({
+  markingAll,
+  markAllError,
+  markAll,
+}: Pick<
+  ReturnType<typeof useServerUnreadSnapshots>,
+  'markingAll' | 'markAllError' | 'markAll'
+>) {
+  return (
+    <View style={styles.unreadFeedback}>
+      <ServerButton
+        title={markingAll ? 'Marcando como leído…' : 'Marcar todo como leído'}
+        disabled={markingAll}
+        onPress={() => void markAll()}
+      />
+      {Boolean(markAllError) && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {markAllError}
+        </Text>
+      )}
     </View>
   );
 }

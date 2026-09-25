@@ -71,6 +71,7 @@ export function ServersScreen({
             serverId={server}
             channelId={channel}
             messagesAdapter={messagesAdapter}
+            unreadAdapter={unreadAdapter}
             back={backToServer}
           />
         ) : view === 'create' ? (
