@@ -301,10 +301,7 @@ describe('Mobile unread indicators', () => {
     const view = await renderList(unreadAdapter);
 
     expect(
-      text(
-        view.container,
-        'No pudimos consultar la actividad sin leer.',
-      ),
+      text(view.container, 'No pudimos consultar la actividad sin leer.'),
     ).toBeDefined();
     expect(text(view.container, 'Este servidor ya no está disponible.')).toBeUndefined();
     expect(button(view.container, 'Abrir La Taberna')).toBeDefined();
