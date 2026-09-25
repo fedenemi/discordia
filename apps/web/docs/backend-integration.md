@@ -93,18 +93,18 @@ service code.
 
 ## Transport decision
 
-| Need                                                         | Intended transport                                            | Current state                              |
-| ------------------------------------------------------------ | ------------------------------------------------------------- | ------------------------------------------ |
-| Sign in, register, or recover access                         | Versioned HTTP through the gateway                            | Integrated through Gateway                |
-| Read the current profile                                     | Versioned HTTP through the gateway                            | Integrated and verified locally            |
-| Save the current profile                                     | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending      |
-| Create or open a server                                      | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter   |
-| Create text or voice channel metadata                        | Versioned HTTP through the gateway                            | Integrated and verified locally            |
-| Change a role or load a remote list or history               | Versioned HTTP through the gateway                            | Frontend integration pending               |
-| Deliver a live channel message                               | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; browser handshake pending |
-| Deliver presence, room changes, or call signaling             | Authenticated WebSocket through the gateway to Communications | Protocol pending                           |
-| Send audio, video, or screen frames                          | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending  |
-| Notify a user away from the app                              | Notification provider owned by Notifications                  | Push and browser delivery contract pending |
+| Need                                              | Intended transport                                            | Current state                               |
+| ------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------- |
+| Sign in, register, or recover access              | Versioned HTTP through the gateway                            | Integrated through Gateway                  |
+| Read the current profile                          | Versioned HTTP through the gateway                            | Integrated and verified locally             |
+| Save the current profile                          | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending       |
+| Create or open a server                           | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter    |
+| Create text or voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and verified locally             |
+| Change a role or load a remote list or history    | Versioned HTTP through the gateway                            | Frontend integration pending                |
+| Deliver a live channel message                    | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; browser handshake pending |
+| Deliver presence, room changes, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                            |
+| Send audio, video, or screen frames               | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending   |
+| Notify a user away from the app                   | Notification provider owned by Notifications                  | Push and browser delivery contract pending  |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.

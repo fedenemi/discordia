@@ -188,6 +188,7 @@ describe('Server UI journey', () => {
       open: vi.fn().mockResolvedValue(server),
       create: vi.fn(),
       createChannel: vi.fn(),
+      deleteChannel: vi.fn().mockResolvedValue(undefined),
     };
     const messagesAdapter: ChannelMessagesAdapter = {
       async connect(_context, listener) {
