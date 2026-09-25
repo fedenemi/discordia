@@ -78,21 +78,21 @@ service code.
 
 ## Transport decision
 
-| Need                                                  | Intended transport                                            | Current state                                               |
-| ----------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------- |
-| Register, sign in and manage the current session      | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts                |
-| Recover access and replace a forgotten password       | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending                |
-| Create and open a server                              | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending                   |
-| Create text and voice channel metadata                | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android                 |
-| Read the current user's profile                       | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending             |
-| Save the current user's profile                       | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending             |
-| Create, list, share, and revoke server invitations    | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                  |
-| Confirm and initiate channel deletion                 | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                  |
-| Change a role or load a list or history               | Versioned HTTP through the gateway                            | Contract pending                                            |
-| Deliver a live channel message                        | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending     |
-| Deliver presence, room changes, or call signaling     | Authenticated WebSocket through the gateway to Communications | Protocol pending                                            |
-| Send audio, video, or screen frames                   | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending                   |
-| Notify a user away from the app                       | Notification provider owned by Notifications                  | Push registration and delivery contract pending             |
+| Need                                               | Intended transport                                            | Current state                                          |
+| -------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------ |
+| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts           |
+| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending           |
+| Create and open a server                           | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending              |
+| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android            |
+| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending        |
+| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending        |
+| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending             |
+| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending             |
+| Change a role or load a list or history            | Versioned HTTP through the gateway                            | Contract pending                                       |
+| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending |
+| Deliver presence, room changes, or call signaling  | Authenticated WebSocket through the gateway to Communications | Protocol pending                                       |
+| Send audio, video, or screen frames                | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending              |
+| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending        |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
