@@ -37,17 +37,29 @@ permission, and safe failure states, retains failed drafts, and disables
 composition after a forbidden result. Retrying an unchanged uncertain send
 reuses its `client_message_id`.
 
+Every socket attempt is aborted on unmount, channel change, retry, and terminal
+failure. Mobile generates command IDs through Expo Crypto's native
+`randomUUID()` while Web keeps the shared browser default. Validation responses
+reject only a pending send and leave the connection available for an edited
+draft; an uncorrelated validation response with no send pending is reported to
+the screen as terminal. Forbidden access is terminal. `delivery_unavailable`
+has no message ID and may report a subscription or stream failure, so Mobile
+closes the socket and shows neutral live-delivery feedback. Acknowledged
+messages remain visible; a send still awaiting acknowledgement keeps its draft
+and `client_message_id` as uncertain across reconnect. The UI does not infer
+which message, if any, was persisted from that error.
+
 The connected event establishes socket readiness; Communications sends no
 successful subscription acknowledgement and remains authoritative for channel
 access. History, pagination, and reconnect catch-up remain in DIS-139.
 
-**Evidence recorded 2026-09-25:** focused shared message tests passed (10 tests)
-and focused Mobile adapter/screen tests passed (9 tests); shared and Mobile
-typechecks passed. `npm run validate` exited 0: Shared 163 tests, Web 47,
-Mobile 24, formatting, lint, typechecks, Web build, and Android/iOS Expo exports
-passed. Expo exports prove bundling only. Physical Android delivery through
+**Evidence recorded 2026-09-25:** the focused shared message hook suite passed
+(21 tests), and the Mobile adapter/conversation suites passed (19 tests).
+`npm run validate` exited 0: Shared 186 tests, Web 56, Mobile 34, formatting,
+lint, typechecks, Web build, and Android/iOS Expo exports passed. Expo exports
+prove bundling only. Physical Android delivery through
 Gateway to Communications and receipt by a second connected client has not been
-verified on 2026-09-25: `docker info --format '{{.ServerVersion}}'` exited 1 because the
-Docker API pipe was unavailable, and `adb devices -l` exited 0 with no attached
-devices. Empty, oversized, forbidden, and failed-send runtime cases therefore
+verified on 2026-09-25: `docker info --format '{{.ServerVersion}}'` exited 0
+and reported Docker 29.7.2, while `adb devices -l` exited 0 and listed no
+attached devices. Empty, oversized, forbidden, and failed-send runtime cases therefore
 remain pending; automated tests do not satisfy this gate.
