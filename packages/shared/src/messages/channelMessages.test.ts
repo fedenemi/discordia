@@ -32,6 +32,12 @@ describe('channel message contract', () => {
     expect(
       validateChannelMessage('a'.repeat(CHANNEL_MESSAGE_MAX_LENGTH)),
     ).toBeUndefined();
+    expect(
+      validateChannelMessage('😀'.repeat(CHANNEL_MESSAGE_MAX_LENGTH)),
+    ).toBeUndefined();
+    expect(
+      validateChannelMessage('😀'.repeat(CHANNEL_MESSAGE_MAX_LENGTH + 1)),
+    ).toBe('El mensaje puede tener hasta 2000 caracteres.');
   });
 
   it.each([
@@ -57,6 +63,24 @@ describe('channel message contract', () => {
     );
   });
 
+  it('deduplicates a client id for one author while retaining another author', () => {
+    const first = message(1);
+    const repeated = message(2, {
+      clientMessageId: first.clientMessageId,
+      content: first.content,
+    });
+    expect(mergeChannelMessage([first], repeated)).toEqual([first]);
+
+    const otherAuthor = message(2, {
+      authorId: 'author-2',
+      clientMessageId: first.clientMessageId,
+    });
+    expect(mergeChannelMessage([first], otherAuthor)).toEqual([
+      first,
+      otherAuthor,
+    ]);
+  });
+
   it('keeps transport details private unless they are already safe client errors', () => {
     expect(
       channelMessagesErrorMessage(
@@ -69,5 +93,13 @@ describe('channel message contract', () => {
     expect(channelMessagesErrorMessage(new Error('socket secret'))).toBe(
       'No pudimos completar la operación. Intentá nuevamente.',
     );
+  });
+
+  it('does not display raw details carried by a typed adapter error', () => {
+    expect(
+      channelMessagesErrorMessage(
+        new ChannelMessagesError('private upstream response', 'forbidden'),
+      ),
+    ).toBe('No tenés permiso para escribir acá.');
   });
 });
