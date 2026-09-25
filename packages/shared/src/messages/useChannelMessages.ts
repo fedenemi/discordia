@@ -37,6 +37,7 @@ type ConnectionLifecycle = {
   terminal: boolean;
   socketConnected: boolean;
   connectResolved: boolean;
+  abortController: AbortController;
 };
 
 type TerminalStatus = Extract<ChannelConnectionStatus, 'error' | 'closed'>;
@@ -84,15 +85,23 @@ function createTerminalTransition(args: {
   invalidateSend: () => void;
   setStatus: (status: ChannelConnectionStatus) => void;
   setError: (error: string) => void;
+  setForbidden: (forbidden: boolean) => void;
 }): TerminalTransition {
   return (status, failure) => {
     if (!args.isCurrent() || args.lifecycle.terminal) return;
     args.lifecycle.terminal = true;
+    args.lifecycle.abortController.abort();
     args.lifecycle.socketConnected = false;
     args.lifecycle.connectResolved = false;
     args.invalidateSend();
     args.setStatus(status);
     args.setError(channelMessagesErrorMessage(failure));
+    if (
+      failure instanceof ChannelMessagesError &&
+      failure.code === 'forbidden'
+    ) {
+      args.setForbidden(true);
+    }
     closeCurrentConnection(args.connection);
   };
 }
@@ -141,6 +150,7 @@ type LifecycleConfig = {
   terminalRef: TerminalRef;
   setStatus: (status: ChannelConnectionStatus) => void;
   setError: (error: string) => void;
+  setForbidden: (forbidden: boolean) => void;
 };
 type LifecycleRuntime = {
   lifecycle: ConnectionLifecycle;
@@ -158,10 +168,12 @@ function initializeConnectionLifecycle(
     terminal: false,
     socketConnected: false,
     connectResolved: false,
+    abortController: new AbortController(),
   };
   args.lifecycleRef.current = lifecycle;
   args.setStatus('connecting');
   args.setError('');
+  args.setForbidden(false);
   args.invalidateSend();
 
   const isCurrent = () =>
@@ -173,6 +185,7 @@ function initializeConnectionLifecycle(
     invalidateSend: args.invalidateSend,
     setStatus: args.setStatus,
     setError: args.setError,
+    setForbidden: args.setForbidden,
   });
   args.terminalRef.current = terminate;
   const publishReady = () => {
@@ -203,7 +216,11 @@ async function resolveConnection(
 ) {
   try {
     const opened = await args.adapter.connect(
-      { serverId: args.serverId, channelId: args.channelId },
+      {
+        serverId: args.serverId,
+        channelId: args.channelId,
+        signal: runtime.lifecycle.abortController.signal,
+      },
       runtime.listener,
     );
     if (!runtime.isCurrent() || runtime.lifecycle.terminal) {
@@ -224,6 +241,7 @@ function disposeConnectionLifecycle(
 ) {
   runtime.lifecycle.active = false;
   runtime.lifecycle.terminal = true;
+  runtime.lifecycle.abortController.abort();
   if (args.lifecycleRef.current === runtime.lifecycle) {
     args.lifecycleRef.current = undefined;
   }
@@ -243,18 +261,31 @@ function activateConnectionLifecycle(args: LifecycleConfig) {
 function useConnectionFeedback(
   terminalRef: TerminalRef,
   setError: (error: string) => void,
+  setForbidden: (forbidden: boolean) => void,
 ) {
-  const failConnection = useCallback((failure: unknown) => {
-    terminalRef.current('error', failure);
-  }, []);
-  const reportCommandFailure = useCallback((failure: unknown) => {
-    setError(channelMessagesErrorMessage(failure));
-  }, []);
+  const failConnection = useCallback(
+    (failure: unknown) => {
+      terminalRef.current('error', failure);
+    },
+    [terminalRef],
+  );
+  const reportCommandFailure = useCallback(
+    (failure: unknown) => {
+      setError(channelMessagesErrorMessage(failure));
+      if (
+        failure instanceof ChannelMessagesError &&
+        failure.code === 'forbidden'
+      ) {
+        setForbidden(true);
+      }
+    },
+    [setError, setForbidden],
+  );
   const reportNotReady = useCallback(
     () => setError('Esperá a que termine de conectarse el canal.'),
-    [],
+    [setError],
   );
-  const clearError = useCallback(() => setError(''), []);
+  const clearError = useCallback(() => setError(''), [setError]);
   return { failConnection, reportCommandFailure, reportNotReady, clearError };
 }
 
@@ -267,11 +298,12 @@ function useChannelConnection(
 ) {
   const [status, setStatus] = useState<ChannelConnectionStatus>('connecting');
   const [error, setError] = useState('');
+  const [forbidden, setForbidden] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const connection = useRef<ChannelMessagesConnection | undefined>(undefined);
   const lifecycleRef = useRef<ConnectionLifecycle | undefined>(undefined);
   const terminalRef = useRef<TerminalTransition>(() => {});
-  const feedback = useConnectionFeedback(terminalRef, setError);
+  const feedback = useConnectionFeedback(terminalRef, setError, setForbidden);
 
   useEffect(
     () =>
@@ -286,15 +318,20 @@ function useChannelConnection(
         terminalRef,
         setStatus,
         setError,
+        setForbidden,
       }),
     [adapter, attempt, channelId, invalidateSend, receive, serverId],
   );
 
-  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const retry = useCallback(() => {
+    if (forbidden) return;
+    setAttempt((value) => value + 1);
+  }, [forbidden]);
   return {
     connection,
     status,
     error,
+    forbidden,
     retry,
     ...feedback,
   };
@@ -390,7 +427,7 @@ async function executeChannelSend(args: {
     if (!args.isCurrent()) return;
     if (
       failure instanceof ChannelMessagesError &&
-      failure.code === 'connection'
+      (failure.code === 'connection' || failure.code === 'forbidden')
     ) {
       args.failConnection(failure);
     } else {
@@ -404,13 +441,14 @@ function createSendCommand(args: {
   channelId: string;
   destination: string;
   draft: ReturnType<typeof useMessageDraft>;
+  generateClientMessageId: () => string;
 }): SendChannelMessage {
   const previous = args.draft.pending.current;
   const clientMessageId =
     previous?.destination === args.destination &&
     previous.content === args.draft.draft
       ? previous.clientMessageId
-      : createClientMessageId();
+      : args.generateClientMessageId();
   args.draft.pending.current = {
     destination: args.destination,
     content: args.draft.draft,
@@ -429,6 +467,7 @@ type ChannelSendContext = {
   channelId: string;
   destination: string;
   destinationRef: { current: string };
+  generateClientMessageId: () => string;
   messages: ReturnType<typeof useScopedMessageList>;
   draft: ReturnType<typeof useMessageDraft>;
   attempt: ReturnType<typeof useSendAttempt>;
@@ -436,7 +475,7 @@ type ChannelSendContext = {
 };
 
 function prepareChannelSend(args: ChannelSendContext) {
-  if (args.attempt.sending) return;
+  if (args.attempt.sending || args.channel.forbidden) return;
   const invalid = validateChannelMessage(args.draft.draft);
   args.draft.setDraftError(invalid ?? '');
   args.channel.clearError();
@@ -467,6 +506,7 @@ async function sendChannelMessage(args: ChannelSendContext) {
       channelId: args.channelId,
       destination: sendDestination,
       draft: args.draft,
+      generateClientMessageId: args.generateClientMessageId,
     });
     await executeChannelSend({
       connection,
@@ -490,6 +530,7 @@ function useChannelMessageSender(
   serverId: string,
   channelId: string,
   destination: string,
+  generateClientMessageId: () => string,
   messages: ReturnType<typeof useScopedMessageList>,
   draft: ReturnType<typeof useMessageDraft>,
   attempt: ReturnType<typeof useSendAttempt>,
@@ -502,6 +543,7 @@ function useChannelMessageSender(
       serverId,
       channelId,
       destination,
+      generateClientMessageId,
       destinationRef,
       messages,
       draft,
@@ -514,6 +556,7 @@ export function useChannelMessages(
   serverId: string,
   channelId: string,
   adapter: ChannelMessagesAdapter = mockChannelMessagesAdapter,
+  generateClientMessageId: () => string = createClientMessageId,
 ) {
   const destination = JSON.stringify([serverId, channelId]);
   const messages = useScopedMessageList(serverId, channelId);
@@ -530,6 +573,7 @@ export function useChannelMessages(
     serverId,
     channelId,
     destination,
+    generateClientMessageId,
     messages,
     draft,
     attempt,
@@ -544,6 +588,7 @@ export function useChannelMessages(
     error: channel.error,
     status: channel.status,
     sending: attempt.sending,
+    forbidden: channel.forbidden,
     send,
     retry: channel.retry,
   };
