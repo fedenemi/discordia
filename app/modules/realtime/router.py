@@ -31,6 +31,7 @@ from app.modules.realtime.schemas import (
     MessageAckEvent,
     SendMessageCommand,
     SubscribeCommand,
+    SubscribedEvent,
 )
 
 router = APIRouter(tags=["realtime"])
@@ -133,6 +134,12 @@ async def _handle_subscribe(
             cmd.channel_id,
             through_sequence=high_water,
         )
+        if not manager.is_subscribed(websocket, cmd.channel_id):
+            return True
+        # This is the boundary clients need before reading their first HTTP page:
+        # admission and durable replay are complete, and live delivery is active.
+        subscribed = SubscribedEvent(channel_id=cmd.channel_id)
+        await websocket.send_json(subscribed.model_dump(mode="json"))
     except ChannelStreamFencedError:
         await manager.unsubscribe(websocket, cmd.channel_id)
         err = ErrorEvent(code="not_found", message="Channel not found or deleted")
