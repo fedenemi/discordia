@@ -70,7 +70,10 @@ export function ServerList({
         </button>
       </header>
       <ReadFeedback {...state} />
-      <UnreadFeedback {...unread} />
+      <UnreadFeedback
+        {...unread}
+        active={Boolean(unreadAdapter && state.data.length)}
+      />
       {state.data?.length === 0 && !state.loading && (
         <section className="servers-empty">
           <span className="servers-empty-icon" aria-hidden="true">
@@ -178,7 +181,10 @@ export function ServerDetails({
         ← Mis servidores
       </button>
       <ReadFeedback {...state} />
-      <UnreadFeedback {...unread} />
+      <UnreadFeedback
+        {...unread}
+        active={Boolean(unreadAdapter && state.data)}
+      />
       {state.data && (
         <section className="server-detail">
           <header className="servers-heading">
@@ -341,23 +347,21 @@ function UnreadFeedback({
   loading,
   error,
   retry,
+  active,
 }: {
   loading: boolean;
   error: string;
   retry: () => void;
+  active: boolean;
 }) {
-  if (loading) {
-    return (
-      <p className="unread-feedback" role="status">
-        Actualizando actividad sin leer…
-      </p>
-    );
-  }
-  if (!error) return null;
+  if (!active) return null;
   return (
-    <div className="unread-feedback unread-feedback-error" role="alert">
-      <span>{error}</span>
-      <button onClick={retry}>Reintentar indicadores</button>
+    <div className={`unread-feedback${error ? ' unread-feedback-error' : ''}`}>
+      {loading && <span role="status">Actualizando actividad sin leer…</span>}
+      {error && <span role="alert">{error}</span>}
+      <button onClick={retry} disabled={loading}>
+        {error ? 'Reintentar indicadores' : 'Actualizar indicadores'}
+      </button>
     </div>
   );
 }

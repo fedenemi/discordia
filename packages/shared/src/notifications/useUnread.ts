@@ -32,12 +32,11 @@ export function useServerUnreadSnapshots(
       ids.map((id) => adapter.readServer(id, controller.signal)),
     ).then((results) => {
       if (controller.signal.aborted) return;
-      setSnapshots((current) => {
+      setSnapshots(() => {
         const next: Record<string, ServerUnreadSnapshot> = {};
         results.forEach((result, index) => {
           const id = ids[index];
           if (result.status === 'fulfilled') next[id] = result.value;
-          else if (current[id]) next[id] = current[id];
         });
         return next;
       });

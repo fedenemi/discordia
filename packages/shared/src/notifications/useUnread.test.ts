@@ -48,6 +48,27 @@ describe('unread snapshot state', () => {
     expect(readServer).toHaveBeenCalledTimes(2);
   });
 
+  it('removes an old indicator when a later read loses server access', async () => {
+    const readServer = vi
+      .fn<UnreadAdapter['readServer']>()
+      .mockResolvedValueOnce({
+        serverId: 'server-1',
+        hasUnread: true,
+        unreadChannelIds: ['channel-1'],
+      })
+      .mockRejectedValueOnce(new UnreadError('unavailable'));
+    const adapter: UnreadAdapter = { readServer };
+    const { result } = renderHook(() =>
+      useServerUnreadSnapshots(['server-1'], adapter),
+    );
+    await waitFor(() =>
+      expect(result.current.snapshots['server-1']?.hasUnread).toBe(true),
+    );
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+    expect(result.current.snapshots['server-1']).toBeUndefined();
+  });
+
   it('cancels reads when the consumer leaves', async () => {
     let receivedSignal: AbortSignal | undefined;
     const adapter: UnreadAdapter = {

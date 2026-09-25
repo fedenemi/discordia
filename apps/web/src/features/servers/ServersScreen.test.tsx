@@ -254,6 +254,38 @@ describe('Server UI journey', () => {
     );
   });
 
+  it('updates indicators while the server list remains open', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      list: vi.fn().mockResolvedValue({
+        servers: [{ id: serverDetail.id, name: serverDetail.name }],
+        nextCursor: null,
+      }),
+    };
+    const readServer = vi
+      .fn<UnreadAdapter['readServer']>()
+      .mockResolvedValueOnce({
+        serverId: serverDetail.id,
+        hasUnread: false,
+        unreadChannelIds: [],
+      })
+      .mockResolvedValueOnce({
+        serverId: serverDetail.id,
+        hasUnread: true,
+        unreadChannelIds: ['text-1'],
+      });
+    show(adapter, { readServer });
+    await waitFor(() => expect(readServer).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Actualizar indicadores' }),
+      ).toBeEnabled(),
+    );
+    click('Actualizar indicadores');
+    expect(await screen.findByText('Actividad sin leer')).toBeInTheDocument();
+    expect(readServer).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps server navigation available when unread state fails and retries', async () => {
     const adapter: ServersAdapter = {
       ...mockServersAdapter,
