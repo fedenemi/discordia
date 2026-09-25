@@ -29,12 +29,25 @@ A story is done only when its frontend and owning backend flow jointly satisfy t
 
 DIS-136 provides a Mobile text-channel route and composer behind the shared
 `ChannelMessagesAdapter`. Text channels open from server detail; voice channels
-remain non-interactive. The screen presents connection, empty, validation,
-sending and safe failure states and keeps the draft after a failed send.
+remain non-interactive. Mobile defaults to the native bearer-authenticated
+Gateway `/ws` adapter; fixture injection remains available for tests. Shared
+code owns validation, sequence ordering, and acknowledgement/broadcast
+deduplication. The screen presents connection, empty, validation, sending,
+permission, and safe failure states, retains failed drafts, and disables
+composition after a forbidden result. Retrying an unchanged uncertain send
+reuses its `client_message_id`.
 
-The default adapter is a local fixture shared with the Web behavior. This does
-not prove Mobile → Gateway → Communications → MongoDB delivery or
-cross-client broadcast. Production transport and physical-device acceptance
-remain pending approval of the Mobile native WebSocket credential handshake.
-DIS-134 routing and DIS-150 access decisions are complete; history and reconnect
-catch-up remain in DIS-139.
+The connected event establishes socket readiness; Communications sends no
+successful subscription acknowledgement and remains authoritative for channel
+access. History, pagination, and reconnect catch-up remain in DIS-139.
+
+**Evidence recorded 2026-09-25:** focused shared message tests passed (10 tests)
+and focused Mobile adapter/screen tests passed (9 tests); shared and Mobile
+typechecks passed. `npm run validate` exited 0: Shared 163 tests, Web 47,
+Mobile 24, formatting, lint, typechecks, Web build, and Android/iOS Expo exports
+passed. Expo exports prove bundling only. Physical Android delivery through
+Gateway to Communications and receipt by a second connected client has not been
+verified on 2026-09-25: `docker info --format '{{.ServerVersion}}'` exited 1 because the
+Docker API pipe was unavailable, and `adb devices -l` exited 0 with no attached
+devices. Empty, oversized, forbidden, and failed-send runtime cases therefore
+remain pending; automated tests do not satisfy this gate.
