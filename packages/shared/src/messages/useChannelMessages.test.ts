@@ -141,6 +141,36 @@ describe('useChannelMessages', () => {
     await act(() => result.current.send());
     expect(result.current.error).toBe('No tenés permiso para escribir acá.');
     expect(result.current.draft).toBe('No borrar');
+    expect(result.current.forbidden).toBe(true);
+  });
+
+  it('reuses the message identifier for an unchanged uncertain retry', async () => {
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ChannelMessagesError('No llegó la confirmación.', 'unavailable'),
+      )
+      .mockRejectedValueOnce(
+        new ChannelMessagesError('No llegó la confirmación.', 'unavailable'),
+      )
+      .mockResolvedValue(message());
+    const fixture = adapter(send);
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', fixture.service),
+    );
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+    act(() => result.current.setDraft('Reintento sin cambios'));
+
+    await act(() => result.current.send());
+    await act(() => result.current.send());
+    const firstId = send.mock.calls[0]?.[0].clientMessageId;
+    const retryId = send.mock.calls[1]?.[0].clientMessageId;
+    expect(retryId).toBe(firstId);
+    expect(result.current.draft).toBe('Reintento sin cambios');
+
+    act(() => result.current.setDraft('Borrador editado'));
+    await act(() => result.current.send());
+    expect(send.mock.calls[2]?.[0].clientMessageId).not.toBe(firstId);
   });
 
   it('reuses the client UUID when an uncertain send is retried unchanged', async () => {
