@@ -124,7 +124,7 @@ export function ChannelConversation({
             accessibilityLabelledBy="channel-message-label"
             accessibilityHint={`Hasta ${CHANNEL_MESSAGE_MAX_LENGTH} caracteres`}
             multiline
-            editable={!conversation.sending}
+            editable={!conversation.sending && !conversation.forbidden}
             value={conversation.draft}
             onChangeText={conversation.setDraft}
             placeholder={`Escribí en #${channelName}`}
@@ -146,7 +146,11 @@ export function ChannelConversation({
           <ServerButton
             title={conversation.sending ? 'Enviando…' : 'Enviar mensaje'}
             primary
-            disabled={conversation.sending || conversation.status !== 'connected'}
+            disabled={
+              conversation.sending ||
+              conversation.forbidden ||
+              conversation.status !== 'connected'
+            }
             onPress={() => void conversation.send()}
           />
         </View>
