@@ -110,17 +110,23 @@ function parseMessage(
 
 function safeServerError(
   code: unknown,
-  permissionAction: 'view' | 'send' = 'send',
+  operation: 'view' | 'send' = 'send',
 ): ChannelMessagesError {
   if (code === 'forbidden') {
     return new ChannelMessagesError(
-      permissionAction === 'view'
+      operation === 'view'
         ? 'No tenés permiso para acceder a este canal.'
         : 'No tenés permiso para enviar mensajes en este canal.',
       'forbidden',
     );
   }
   if (code === 'invalid_format' || code === 'validation_error') {
+    if (operation === 'view') {
+      return new ChannelMessagesError(
+        'No pudimos acceder a este canal. Intentá nuevamente.',
+        'unavailable',
+      );
+    }
     return new ChannelMessagesError(
       'No pudimos validar el mensaje. Revisá el contenido e intentá nuevamente.',
       'validation',
@@ -131,8 +137,8 @@ function safeServerError(
   }
   if (code === 'delivery_unavailable') {
     return new ChannelMessagesError(
-      'No pudimos confirmar la entrega. Podés volver a intentarlo.',
-      'unavailable',
+      'Se interrumpió la entrega en vivo. El resultado de un mensaje pendiente puede ser incierto.',
+      'delivery_failed',
     );
   }
   return new ChannelMessagesError(
@@ -252,9 +258,12 @@ class MobileChannelMessagesConnection implements ChannelMessagesConnection {
   }
 
   private handleEnvelope(envelope: Record<string, unknown>): void {
+    if (envelope.type === 'message_ack') {
+      this.handleAcknowledgement(envelope);
+      return;
+    }
     if (envelope.type === 'connected') this.handleConnected();
     else if (envelope.type === 'message_created') this.handleCreated(envelope);
-    else if (envelope.type === 'message_ack') this.handleAcknowledgement(envelope);
     else if (envelope.type === 'error') this.handleServerError(envelope.code);
   }
 
@@ -298,9 +307,25 @@ class MobileChannelMessagesConnection implements ChannelMessagesConnection {
   }
 
   private handleServerError(code: unknown): void {
-    const error = safeServerError(code, this.pendingSend ? 'send' : 'view');
-    this.listener.onError(error);
+    const pendingSend = this.pendingSend;
+    const error = safeServerError(code, pendingSend ? 'send' : 'view');
+
+    if (error.code === 'validation') {
+      if (pendingSend) this.rejectPending(error);
+      else this.listener.onError(error);
+      return;
+    }
+
+    if (error.code === 'delivery_failed') {
+      // This envelope has no message ID, so a concurrent pending send remains uncertain.
+      // Terminal feedback closes the stream; closing rejects that send as a connection loss.
+      this.listener.onError(error);
+      this.close();
+      return;
+    }
+
     this.rejectPending(error);
+    this.listener.onError(error);
   }
 
   private parseWireMessage(value: unknown): ChannelMessage | undefined {
