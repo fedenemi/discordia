@@ -1,5 +1,6 @@
 import {
   parseRecoveryCredentials,
+  parseInvitationToken,
   type RecoveryCredentials,
 } from '@discordia/shared';
 
@@ -9,7 +10,8 @@ export type AuthRoute =
   | '/recover'
   | '/reset-password'
   | '/home'
-  | '/profile';
+  | '/profile'
+  | '/invite';
 
 const AUTH_ROUTES: readonly AuthRoute[] = [
   '/login',
@@ -18,6 +20,7 @@ const AUTH_ROUTES: readonly AuthRoute[] = [
   '/reset-password',
   '/home',
   '/profile',
+  '/invite',
 ];
 
 export function routeFromPathname(pathname: string): AuthRoute {
@@ -49,4 +52,20 @@ export function consumeRecoveryCredentials(
     history.replaceState(null, '', `${location.pathname}${location.search}`);
   }
   return credentials;
+}
+
+/** Keep the shareable bearer only in this tab's mounted flow. A fragment is absent
+ * from the initial HTTP request, but leaving it in history would expose it to
+ * copied URLs and later navigation. Servers remains responsible for validity.
+ */
+export function consumeInvitationToken(
+  location: RecoveryLocation = window.location,
+  history: RecoveryHistory = window.history,
+): string | undefined {
+  if (location.pathname !== '/invite') return undefined;
+  const token = parseInvitationToken(location.hash);
+  if (location.hash) {
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+  }
+  return token;
 }
