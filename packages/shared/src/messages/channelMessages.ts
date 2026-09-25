@@ -51,7 +51,11 @@ export class ChannelMessagesError extends Error {
   constructor(
     message: string,
     readonly code:
-      'connection' | 'forbidden' | 'validation' | 'unavailable' = 'unavailable',
+      | 'connection'
+      | 'forbidden'
+      | 'validation'
+      | 'unavailable'
+      | 'delivery_failed' = 'unavailable',
   ) {
     super(message);
   }
@@ -76,9 +80,11 @@ export function channelMessagesErrorMessage(error: unknown): string {
     case 'connection':
       return 'La conexión se cerró. Volvé a intentarlo.';
     case 'forbidden':
-      return 'No tenés permiso para escribir acá.';
+      return 'No tenés permiso para usar este canal.';
     case 'validation':
       return 'El mensaje no es válido.';
+    case 'delivery_failed':
+      return 'Se interrumpió la entrega en vivo. El resultado de un mensaje pendiente puede ser incierto.';
     case 'unavailable':
       return 'No pudimos completar la operación. Intentá nuevamente.';
     default:
