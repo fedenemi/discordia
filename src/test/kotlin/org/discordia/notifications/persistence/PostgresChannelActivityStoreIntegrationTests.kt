@@ -20,7 +20,9 @@ import org.junit.jupiter.api.Test
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.transaction.support.TransactionTemplate
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
@@ -34,6 +36,7 @@ class PostgresChannelActivityStoreIntegrationTests {
     private val jdbc = JdbcTemplate(dataSource)
     private val namedJdbc = NamedParameterJdbcTemplate(dataSource)
     private val store = PostgresChannelActivityStore(NamedParameterJdbcTemplate(dataSource))
+    private val transactions = TransactionTemplate(DataSourceTransactionManager(dataSource))
 
     @BeforeEach
     fun clearActivity() {
@@ -42,7 +45,7 @@ class PostgresChannelActivityStoreIntegrationTests {
 
     @Test
     fun insertsInitialActivity() {
-        val outcome = store.record(SERVER_ID, CHANNEL_ID, 7, TIME_7)
+        val outcome = record(SERVER_ID, CHANNEL_ID, 7, TIME_7)
 
         assertEquals(ChannelActivityUpdateOutcome.INSERTED, outcome)
         assertRow(sequence = 7, latestMessageAt = TIME_7, deleted = false)
@@ -50,19 +53,19 @@ class PostgresChannelActivityStoreIntegrationTests {
 
     @Test
     fun advancesOnlyForGreaterSequenceAndKeepsAdvancingTimestamp() {
-        store.record(SERVER_ID, CHANNEL_ID, 7, TIME_7)
+        record(SERVER_ID, CHANNEL_ID, 7, TIME_7)
 
         assertEquals(
             ChannelActivityUpdateOutcome.ADVANCED,
-            store.record(SERVER_ID, CHANNEL_ID, 9, TIME_9),
+            record(SERVER_ID, CHANNEL_ID, 9, TIME_9),
         )
         assertEquals(
             ChannelActivityUpdateOutcome.UNCHANGED,
-            store.record(SERVER_ID, CHANNEL_ID, 9, LATER_TIME),
+            record(SERVER_ID, CHANNEL_ID, 9, LATER_TIME),
         )
         assertEquals(
             ChannelActivityUpdateOutcome.UNCHANGED,
-            store.record(SERVER_ID, CHANNEL_ID, 8, LATER_TIME),
+            record(SERVER_ID, CHANNEL_ID, 8, LATER_TIME),
         )
 
         assertRow(sequence = 9, latestMessageAt = TIME_9, deleted = false)
@@ -70,9 +73,9 @@ class PostgresChannelActivityStoreIntegrationTests {
 
     @Test
     fun duplicateDeliveryIsANoOp() {
-        store.record(SERVER_ID, CHANNEL_ID, 7, TIME_7)
+        record(SERVER_ID, CHANNEL_ID, 7, TIME_7)
 
-        val outcome = store.record(SERVER_ID, CHANNEL_ID, 7, TIME_7)
+        val outcome = record(SERVER_ID, CHANNEL_ID, 7, TIME_7)
 
         assertEquals(ChannelActivityUpdateOutcome.UNCHANGED, outcome)
         assertRow(sequence = 7, latestMessageAt = TIME_7, deleted = false)
@@ -80,16 +83,16 @@ class PostgresChannelActivityStoreIntegrationTests {
 
     @Test
     fun ignoredDeliveriesDoNotCreateNewRowVersions() {
-        store.record(SERVER_ID, CHANNEL_ID, 7, TIME_7)
+        record(SERVER_ID, CHANNEL_ID, 7, TIME_7)
         val liveRowVersion = rowVersion()
 
         assertEquals(
             ChannelActivityUpdateOutcome.UNCHANGED,
-            store.record(SERVER_ID, CHANNEL_ID, 7, LATER_TIME),
+            record(SERVER_ID, CHANNEL_ID, 7, LATER_TIME),
         )
         assertEquals(
             ChannelActivityUpdateOutcome.UNCHANGED,
-            store.record(SERVER_ID, CHANNEL_ID, 6, LATER_TIME),
+            record(SERVER_ID, CHANNEL_ID, 6, LATER_TIME),
         )
         assertEquals(liveRowVersion, rowVersion())
 
@@ -99,7 +102,7 @@ class PostgresChannelActivityStoreIntegrationTests {
 
         assertEquals(
             ChannelActivityUpdateOutcome.UNCHANGED,
-            store.record(SERVER_ID, CHANNEL_ID, 99, LATER_TIME),
+            record(SERVER_ID, CHANNEL_ID, 99, LATER_TIME),
         )
         assertEquals(deletedRowVersion, rowVersion())
     }
@@ -108,7 +111,7 @@ class PostgresChannelActivityStoreIntegrationTests {
     fun delayedActivityCannotReviveDeletedState() {
         seedDeletedActivity()
 
-        val outcome = store.record(SERVER_ID, CHANNEL_ID, 99, LATER_TIME)
+        val outcome = record(SERVER_ID, CHANNEL_ID, 99, LATER_TIME)
 
         assertEquals(ChannelActivityUpdateOutcome.UNCHANGED, outcome)
         assertRow(sequence = 7, latestMessageAt = TIME_7, deleted = true)
@@ -116,10 +119,10 @@ class PostgresChannelActivityStoreIntegrationTests {
 
     @Test
     fun rejectsExistingChannelOwnedByAnotherServerWithoutMutation() {
-        store.record(SERVER_ID, CHANNEL_ID, 7, TIME_7)
+        record(SERVER_ID, CHANNEL_ID, 7, TIME_7)
 
         assertFailsWith<ChannelServerConflictException> {
-            store.record(OTHER_SERVER_ID, CHANNEL_ID, 9, TIME_9)
+            record(OTHER_SERVER_ID, CHANNEL_ID, 9, TIME_9)
         }
 
         assertRow(sequence = 7, latestMessageAt = TIME_7, deleted = false)
@@ -134,7 +137,7 @@ class PostgresChannelActivityStoreIntegrationTests {
                     .invokeAll(
                         servers.map { serverId ->
                             java.util.concurrent.Callable {
-                                runCatching { store.record(serverId, CHANNEL_ID, 7, TIME_7) }
+                                runCatching { record(serverId, CHANNEL_ID, 7, TIME_7) }
                             }
                         }
                     )
@@ -163,7 +166,7 @@ class PostgresChannelActivityStoreIntegrationTests {
                     java.util.concurrent.Callable {
                         ready.countDown()
                         startBarrier.await()
-                        store.record(SERVER_ID, CHANNEL_ID, sequence, createdAt)
+                        record(SERVER_ID, CHANNEL_ID, sequence, createdAt)
                     }
                 )
             }
@@ -211,6 +214,16 @@ class PostgresChannelActivityStoreIntegrationTests {
                 ),
         )
     }
+
+    private fun record(
+        serverId: UUID,
+        channelId: UUID,
+        sequence: Long,
+        latestMessageAt: Instant,
+    ): ChannelActivityUpdateOutcome =
+        checkNotNull(
+            transactions.execute { store.record(serverId, channelId, sequence, latestMessageAt) }
+        )
 
     private fun assertRow(
         serverId: UUID = SERVER_ID,
@@ -268,7 +281,7 @@ class PostgresChannelActivityStoreIntegrationTests {
         @Container
         @JvmField
         val postgres =
-            PostgreSQLContainer(DockerImageName.parse("postgres:18.6-bookworm"))
+            PostgreSQLContainer(DockerImageName.parse("postgres:17.9-bookworm"))
                 .withDatabaseName("discordia_notifications_activity_test")
 
         @JvmStatic
