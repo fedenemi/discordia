@@ -8,22 +8,26 @@ backend service publishes an approved, versioned contract.
 ## Current readiness
 
 Discordia has persistence models, migrations, health checks, local Compose
-wiring, gateway routing infrastructure, and an approved Users session
-lifecycle. Mobile registration, login, refresh, restoration, and logout now use
-those contracts through the Gateway. Mobile server creation, navigation, and the
-paginated membership list use the versioned Servers contracts through the
-Gateway; server icon upload is still pending. Mobile channel creation uses the
-merged DIS-121 contract with shared validation and the production Gateway
-transport.
+wiring, gateway routing infrastructure, and approved Users session and recovery
+contracts. Mobile registration, login, refresh, restoration, logout, recovery
+request, and password reset now use those contracts through the Gateway. Mobile
+server creation, navigation, and the
+paginated membership list use the versioned Servers contracts through the Gateway;
+server icon upload is still pending. Mobile channel creation uses the merged
+DIS-121 contract with shared validation and the production Gateway transport.
 That transport and the native screen were verified on physical Android against
 the local integrated stack. The authenticated own-profile route now reads and
 updates the approved Users profile contract through Gateway.
-
 Mobile invitation management uses the merged DIS-124 contract for creation,
 metadata listing, and revocation. It shares the Web state and transport rules but
 owns native presentation and sharing. The channel transport and screen were
 verified on physical Android; the invitation screen currently has component and
-bundle evidence but still needs an on-device integrated check. Other product HTTP
+bundle evidence but still needs an on-device integrated check. Recovery links enter
+through `discordia://reset-password#reset_id=...&token=...`; Mobile copies the proof
+to memory and replaces the route without the fragment before calling Gateway. Reset
+success returns to login and does not create a session. A physical-device check still
+requires the delivery environment to emit the native scheme instead of the Web entry
+URL. Other product HTTP
 endpoints, public OpenAPI documents, and an authenticated realtime protocol are
 still pending.
 
@@ -60,6 +64,7 @@ service code.
 | Need                                                                    | Intended transport                                            | Current state                                   |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------- |
 | Register, sign in and manage the current session                        | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts    |
+| Recover access and replace a forgotten password                         | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending    |
 | Create and open a server                                                | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending       |
 | Create text and voice channel metadata                                  | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android     |
 | Read the current user's profile                                         | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending |

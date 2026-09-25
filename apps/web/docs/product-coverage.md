@@ -6,7 +6,7 @@ Source: [coursework statement](../../../../../Enunciado.md). The statement defin
 
 | Capability     | Mandatory stories                                                          | Planned Web surface                                 | Status  |
 | -------------- | -------------------------------------------------------------------------- | --------------------------------------------------- | ------- |
-| Users          | Registration; email/password login; password recovery                      | Gateway-backed registration/login; recovery mocked  | Pending |
+| Users          | Registration; email/password login; password recovery                      | Gateway-backed registration, login, and recovery    | Pending |
 | Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending | Pending |
 | Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations           | Pending |
 | Channels       | Create; edit; delete; organize in categories                               | Server management                                   | Pending |
@@ -32,7 +32,21 @@ cookie refresh-token delivery. A successful response establishes the same Web
 session lifecycle used by login and navigates to Home. The client retains form
 values after failures and translates the stable `email_in_use`, `invalid_email`,
 `weak_password`, `invalid_display_name`, and `invalid_request` outcomes without
-displaying backend internals. Password recovery remains simulated separately.
+displaying backend internals.
+
+## Password recovery integration
+
+The recovery form calls `POST /api/v1/users/password-recovery-requests` through
+Gateway and always presents the same accepted message, so the UI does not disclose
+whether an account exists. Rate limiting and temporary unavailability use bounded,
+actionable feedback without exposing backend details.
+
+Email links enter at `/password-recovery#reset_id=...&token=...`. Web reads both
+values, immediately removes the fragment from browser navigation, and keeps the
+proof only in memory. Reset calls `POST /api/v1/users/password-resets`, handles
+invalid, expired, and previously used links as the same safe outcome, and offers a
+fresh recovery request. Success returns to login because reset does not create a
+session.
 
 ## Own-profile UI
 
