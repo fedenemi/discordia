@@ -21,4 +21,5 @@ export * from './profile/editProfile';
 export * from './profile/useOwnProfile';
 export * from './invitations/invitations';
 export * from './invitations/gatewayInvitationsAdapter';
+export * from './invitations/redeemInvitation';
 export * from './invitations/hooks';
