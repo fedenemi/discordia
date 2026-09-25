@@ -10,7 +10,7 @@ acknowledgement.
 ## Requirements
 
 - Java 25
-- PostgreSQL 18
+- PostgreSQL 17 or newer
 - RabbitMQ 4
 - An SMTP server when recovery-email delivery is enabled
 
@@ -60,9 +60,10 @@ credentials. `SERVER_ADDRESS` defaults to `127.0.0.1` locally and is set to
 Render runs the API with `SPRING_PROFILES_ACTIVE=production`. That profile removes
 the local service URL fallbacks for Servers, Communications, and recovery links;
 set `SERVERS_BASE_URL`, `COMMUNICATIONS_BASE_URL`, and
-`RECOVERY_EMAIL_LINK_BASE_URL` explicitly. Keep `CHANNEL_READ_ENABLED` and
-`CHANNEL_UNREAD_ENABLED` disabled until Communications publishes the exact
-sequence-validation contract.
+`RECOVERY_EMAIL_LINK_BASE_URL` explicitly. Keep `CHANNEL_READ_ENABLED` disabled until
+Communications publishes the exact sequence-validation contract. The read-only
+`CHANNEL_UNREAD_ENABLED` route may be enabled independently once the Servers visibility provider
+and channel-activity projection are configured and verified.
 The production profile also enables the gateway boundary, so set the runtime-only
 `GATEWAY_SERVICE_AUTH_CREDENTIAL` to the same value Kong uses. Public API traffic
 without that header is rejected; health probes remain public.
@@ -255,10 +256,11 @@ transaction. It then returns only live matching-server activity whose latest
 sequence is greater than the current membership's read sequence, treating a
 missing read row as zero. IDs are sorted by canonical UUID string.
 
-Servers denial returns `404`; malformed transport identity is `400`/`401`; an
-unusable provider response, deadline, or local membership projection returns
-`503`. The endpoint is disabled by default and remains a fixture/development
-boundary until the Gateway identity and DIS-150 Servers contract are available.
+Servers denial returns `404`; malformed transport identity is `400`/`401`; an unusable provider
+response, deadline, or local membership projection returns `503`. The endpoint is disabled by
+default. Production enables it only after verifying the Gateway identity boundary, the Servers
+visibility provider, and the channel-activity projection; channel-read writes remain a separate
+feature gate.
 
 ## Global mark-all read
 
