@@ -268,6 +268,12 @@ describe('Web authentication journey', () => {
     );
 
     expect(window.location.hash).toBe('');
+    expect(
+      screen.getByRole('link', { name: 'Abrir en la app de Android' }),
+    ).toHaveAttribute(
+      'href',
+      'discordia://reset-password#reset_id=reset-1&token=secret-token',
+    );
     click('Actualizar contraseña');
     expect(screen.getByText('Ingresá una contraseña.')).toBeInTheDocument();
     fill('Nueva contraseña', 'Password1');
@@ -292,6 +298,9 @@ describe('Web authentication journey', () => {
     expect(
       screen.getByRole('heading', { name: 'Enlace no válido' }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'Abrir en la app de Android' }),
+    ).not.toBeInTheDocument();
     click('Solicitar otro enlace');
     expect(window.location.pathname).toBe('/recover');
     cleanup();
@@ -329,6 +338,9 @@ describe('Web authentication journey', () => {
         'El enlace de recuperación no es válido o ya venció.',
       ),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'Abrir en la app de Android' }),
+    ).not.toBeInTheDocument();
     click('Solicitar otro enlace');
     expect(window.location.pathname).toBe('/recover');
   });

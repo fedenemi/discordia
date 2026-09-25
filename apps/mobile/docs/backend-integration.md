@@ -25,9 +25,9 @@ verified on physical Android; the invitation screen currently has component and
 bundle evidence but still needs an on-device integrated check. Recovery links enter
 through `discordia://reset-password#reset_id=...&token=...`; Mobile copies the proof
 to memory and replaces the route without the fragment before calling Gateway. Reset
-success returns to login and does not create a session. A physical-device check still
-requires the delivery environment to emit the native scheme instead of the Web entry
-URL. Other product HTTP
+success returns to login and does not create a session. The email opens the Web
+recovery page, which offers an explicit handoff to the native scheme. That handoff
+still needs a physical-device check. Other product HTTP
 endpoints, public OpenAPI documents, and an authenticated realtime protocol are
 still pending.
 

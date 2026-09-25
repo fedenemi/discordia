@@ -121,6 +121,12 @@ function PasswordResetForm({
   navigate,
 }: PasswordRecoveryScreenProps &
   Readonly<{ credentials: RecoveryCredentials }>) {
+  // The email has one Web entry point. An explicit native handoff preserves the
+  // Web form when Android has no app handler, and keeps proof out of the query.
+  const nativeLink = `discordia://reset-password#${new URLSearchParams({
+    reset_id: credentials.resetId,
+    token: credentials.token,
+  })}`;
   const {
     values,
     setField,
@@ -155,6 +161,11 @@ function PasswordResetForm({
         </div>
       ) : (
         <form noValidate onSubmit={handleSubmit}>
+          {formErrorCode !== 'invalid_recovery_link' ? (
+            <a className="text-link text-link--start" href={nativeLink}>
+              Abrir en la app de Android
+            </a>
+          ) : null}
           <AuthField
             autoComplete="new-password"
             error={errors.password}

@@ -16,7 +16,8 @@ cookie. Web renews that session before access-token expiry, verifies the cookie
 before restoring presentation identity on reload, and remotely revokes the
 session on logout. Recovery calls the public Gateway request and reset routes;
 the reset proof is consumed from the email-link fragment and removed from browser
-navigation before use. A successful reset returns to login without creating a
+navigation before use. The same page can explicitly hand the proof to the Android
+app through its native scheme. A successful reset returns to login without creating a
 session. Web also creates and opens servers through the protected
 Gateway routes with the active access token. Web channel creation also uses the
 protected Servers route through that adapter. The authenticated profile screen
