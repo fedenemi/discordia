@@ -1,6 +1,5 @@
 """Unit tests for realtime WebSocket messaging and event delivery."""
 
-import time
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -81,7 +80,7 @@ def test_websocket_messaging_ack_and_broadcast():
 
         # ws2 subscribes to the channel
         ws2.send_json({"type": "subscribe", "channel_id": str(channel_id)})
-        time.sleep(0.05)
+        assert ws2.receive_json() == {"type": "subscribed", "channel_id": str(channel_id)}
 
         # ws1 sends a message
         client_msg_id = str(uuid4())
@@ -126,7 +125,7 @@ def test_websocket_channel_isolation():
 
         # ws_other subscribes only to channel B
         ws_other.send_json({"type": "subscribe", "channel_id": str(channel_b)})
-        time.sleep(0.05)
+        assert ws_other.receive_json() == {"type": "subscribed", "channel_id": str(channel_b)}
 
         # ws_sender sends to channel A
         client_msg_id = str(uuid4())
@@ -146,7 +145,7 @@ def test_websocket_channel_isolation():
 
         # ws_sender subscribes to channel A and sends again
         ws_sender.send_json({"type": "subscribe", "channel_id": str(channel_a)})
-        time.sleep(0.05)
+        assert ws_sender.receive_json() == {"type": "subscribed", "channel_id": str(channel_a)}
         client_msg_id_2 = str(uuid4())
         ws_sender.send_json(
             {
@@ -326,6 +325,7 @@ def test_websocket_subscribe_with_after_recovers_missed_messages():
         assert evt2["type"] == "message_created"
         assert evt2["message"]["sequence"] == 3
         assert evt2["message"]["content"] == "Missed message 3"
+        assert ws.receive_json() == {"type": "subscribed", "channel_id": str(channel_id)}
 
         mock_service.get_channel_messages_after.assert_awaited_once_with(
             channel_id,
@@ -390,7 +390,7 @@ def test_websocket_rejects_duplicate_channel_subscription():
     with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
         assert ws.receive_json() == {"type": "connected"}
         ws.send_json({"type": "subscribe", "channel_id": str(channel_id)})
-        time.sleep(0.05)
+        assert ws.receive_json() == {"type": "subscribed", "channel_id": str(channel_id)}
         ws.send_json({"type": "subscribe", "channel_id": str(channel_id)})
         assert ws.receive_json() == {
             "type": "error",
@@ -436,6 +436,7 @@ def test_websocket_repeated_reconnects_with_after():
         assert e1["message"]["sequence"] == 11
         e2 = ws1.receive_json()
         assert e2["message"]["sequence"] == 12
+        assert ws1.receive_json() == {"type": "subscribed", "channel_id": str(channel_id)}
 
     # Second connection: client reconnects after sequence 12
     with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws2:
@@ -445,6 +446,7 @@ def test_websocket_repeated_reconnects_with_after():
         assert e3["message"]["sequence"] == 13
         e4 = ws2.receive_json()
         assert e4["message"]["sequence"] == 14
+        assert ws2.receive_json() == {"type": "subscribed", "channel_id": str(channel_id)}
 
 
 def test_websocket_missing_auth_header_rejected():
@@ -515,7 +517,7 @@ def test_websocket_send_message_forbidden_when_write_denied():
 
             # Subscribe is allowed
             ws.send_json({"type": "subscribe", "channel_id": str(channel_id)})
-            time.sleep(0.05)
+            assert ws.receive_json() == {"type": "subscribed", "channel_id": str(channel_id)}
 
             # Send message is denied
             ws.send_json(
