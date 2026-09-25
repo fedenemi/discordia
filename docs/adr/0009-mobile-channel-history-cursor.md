@@ -19,9 +19,8 @@ Replay may repeat messages already on screen; Mobile deduplicates them. The
 native adapter uses the current in-memory access token for both HTTP and the
 WebSocket handshake, and tests cover the client contracts.
 
-Communications currently sends `connected` for socket readiness before it
-finishes a channel subscription and sends no subscription acknowledgement.
-Mobile may therefore read initial history before the subscription is active,
-leaving a possible gap. A server acknowledgement after admission and recovery
-is needed before the first history read can establish a gap-free boundary.
-Physical Android and live multi-instance verification are still pending.
+Communications sends `connected` for socket readiness before it
+finishes a channel subscription. Mobile waits for `subscribed`,
+which Communications sends after admission and recovery, before reading initial
+history. The live subscription therefore covers messages committed after the
+HTTP page. Physical Android and live multi-instance verification remain pending.

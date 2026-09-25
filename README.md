@@ -64,7 +64,8 @@ draft and client ID as uncertain across reconnect. `connected` reports socket
 readiness only; Communications remains authoritative for channel access. Web
 continues to use its injectable fixture. Mobile now reads protected history through
 Gateway and requests replay from its last contiguous sequence. The first history
-read still needs a channel-subscription acknowledgement to rule out a gap.
+read waits for Communications' `subscribed` acknowledgement, sent only after
+channel admission and recovery, to rule out a gap.
 Focused verification passed on 2026-09-25: shared hook tests (21) and
 Mobile adapter and conversation tests (19). Full `npm run validate` exited 0
 (Shared 186 tests, Web 56, Mobile 34; formatting, lint, typechecks, Web build and Android/iOS Expo
