@@ -40,6 +40,70 @@ is present. The email opens the Web recovery page, whose explicit Android handof
 uses the native scheme without changing the Notifications contract. Physical-device
 link acceptance remains pending.
 
+### DIS-247 emulator verification (2026-09-25)
+
+Target: the `Phone` AVD on Android 17 / API 37, Google APIs 16 KB page-size image
+`android-37.1/google_apis_ps16k/x86_64` (emulator model
+`sdk_gphone16k_x86_64`). This is emulator evidence only; physical-device
+acceptance remains pending. The local Expo development build used package
+`com.anonymous.discordiamobile` (installed version `0.1.0`, version code `1`),
+Node 22.22.3, npm 11.19.0, and source revision
+`8890afd5ae7236698743461c78571e2d840b0f80` from the
+`discordia-app-DIS-247` worktree for both Web and Mobile.
+
+The local run used the ignored Infra `.env` and generated development secrets.
+Recovery emails targeted `http://127.0.0.1:5173/password-recovery`, served by
+this worktree; no separate Web checkout was used. The relevant commands were:
+
+```powershell
+# Worktree root
+npx.cmd --yes npm@11.19.0 ci
+
+# discordia-infra
+docker compose --env-file .env up --detach --wait users notifications gateway
+
+# Worktree root, with Node 22.22.3 on PATH
+$env:VITE_API_BASE_URL = "http://127.0.0.1:18006"
+npm run dev:web -- --host 0.0.0.0 --port 5173 --strictPort
+
+# apps/mobile
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
+$env:EXPO_PUBLIC_API_BASE_URL = "http://127.0.0.1:18006"
+$env:REACT_NATIVE_PACKAGER_HOSTNAME = "127.0.0.1"
+npx.cmd expo run:android --no-install
+
+# Worktree root
+npx.cmd --yes npm@11.19.0 run validate
+
+# Emulator host access
+adb reverse tcp:5173 tcp:5173
+adb reverse tcp:18006 tcp:18006
+adb reverse tcp:8025 tcp:8025
+adb reverse tcp:8081 tcp:8081
+```
+
+From Web, a disposable account requested recovery email delivered to local
+Mailpit. Chrome on the emulator opened the fresh message and its Web reset page;
+tapping **Abrir en la app de Android** opened the Android development build. The
+reset completed in Android. Its **Iniciar sesión** action returned to login;
+the reset itself created no session. The pre-reset refresh token and original
+password were rejected by
+Gateway (401); the new password authenticated (201), and that verification
+session was immediately revoked (204). Reopening the consumed email displayed
+the generic form, but submitting it was rejected as invalid or expired. A new
+email link then completed another Android reset successfully. The pre-reset
+refresh token, original password, and previous password were rejected (401); the
+fresh password authenticated (201) and its verification session was revoked
+(204). A cold stop and relaunch returned to login without replaying the reset
+route. No password, reset proof, or refresh token was recorded in commands,
+screenshots, or saved logs.
+
+[ADR 0003](../../../docs/adr/0003-password-recovery-links.md) keeps the custom
+scheme for local development. Public distribution requires a verified Android
+App Link associated with the Web domain and the public app's signing
+configuration. Emulator results do not satisfy physical-device acceptance.
+
 ## Own-profile Mobile UI
 
 DIS-108 adds an authenticated `/profile` route reachable from Home. It uses the
