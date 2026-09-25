@@ -10,10 +10,10 @@ from app.core.config import GatewayIngressSettings, Settings
 from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
-from app.integrations.rabbitmq import RabbitMqChannelDeletionTransport
-from app.modules.community.deletion_events import (
+from app.integrations.rabbitmq import RabbitMqCommunityTransport
+from app.modules.community.community_events import (
     ChannelDeletionAcknowledgementHandler,
-    ChannelDeletionPublisherWorker,
+    CommunityOutboxPublisherWorker,
 )
 from app.modules.community.internal_router import router as internal_community_router
 from app.modules.community.router import router as community_router
@@ -43,16 +43,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             if resolved_settings.rabbitmq is not None:
                 handler = ChannelDeletionAcknowledgementHandler(session_factory)
-                transport = RabbitMqChannelDeletionTransport(resolved_settings.rabbitmq, handler)
+                transport = RabbitMqCommunityTransport(resolved_settings.rabbitmq, handler)
                 await transport.start()
-                worker = ChannelDeletionPublisherWorker(
+                worker = CommunityOutboxPublisherWorker(
                     session_factory,
                     transport,
                     resolved_settings.rabbitmq.poll_interval_seconds,
                 )
                 task = asyncio.create_task(worker.run())
-                application.state.channel_deletion_transport = transport
-                application.state.channel_deletion_worker = worker
+                application.state.community_event_transport = transport
+                application.state.community_event_worker = worker
             yield
         finally:
             if worker is not None and task is not None:

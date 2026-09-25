@@ -7,7 +7,9 @@ and writes visible in the workflow while the request owns connection cleanup.
 """
 
 import base64
+import binascii
 import hashlib
+import re
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -85,6 +87,15 @@ class InvitationPage:
     next_cursor: UUID | None
 
 
+@dataclass(frozen=True)
+class InvitationJoin:
+    """Identify the current membership and whether this request created it."""
+
+    server_id: UUID
+    membership_id: UUID
+    joined: bool
+
+
 class InvitationRepository(Protocol):
     """Describe the persistence boundary needed by invitation management.
 
@@ -95,6 +106,20 @@ class InvitationRepository(Protocol):
     """
 
     async def lock_server(self, server_id: UUID) -> bool: ...
+
+    async def find_by_token_hash(self, token_hash: bytes) -> InvitationDetails | None: ...
+
+    async def active_ban_exists(self, server_id: UUID, user_id: UUID) -> bool: ...
+
+    async def find_membership(self, server_id: UUID, user_id: UUID) -> UUID | None: ...
+
+    async def create_membership(self, server_id: UUID, user_id: UUID) -> UUID: ...
+
+    async def consume_use(self, invitation_id: UUID) -> None: ...
+
+    async def record_join_event(
+        self, server_id: UUID, user_id: UUID, membership_id: UUID, changed_at: datetime
+    ) -> None: ...
 
     async def find_actor(self, server_id: UUID, user_id: UUID) -> InvitationActor | None: ...
 
@@ -147,6 +172,52 @@ class InvitationService:
         self._repository = repository
         self._landing_url = landing_url
         self._clock = clock or (lambda: datetime.now(UTC))
+
+    async def redeem(self, user_id: UUID, token: str) -> InvitationJoin:
+        """Join under the same lock order as revocation, bans, and other joins.
+
+        A lookup by hash identifies the server before its row can be locked. The
+        invitation is read again after locking server then invitation; only that
+        second read decides eligibility. A current ban wins over an old membership.
+        Returning an existing membership changes no use count or event state.
+        New membership, default role, use count, and event intent commit together.
+        """
+        raw_token = self._decode_token(token)
+        candidate = await self._repository.find_by_token_hash(hashlib.sha256(raw_token).digest())
+        if candidate is None:
+            raise InvitationUnavailableError
+        await self._lock_server(candidate.server_id)
+        invitation = await self._repository.find_invitation(
+            candidate.server_id, candidate.id, lock=True
+        )
+        if invitation is None or not invitation.is_active(self._clock()):
+            raise InvitationUnavailableError
+        if await self._repository.active_ban_exists(candidate.server_id, user_id):
+            raise InvitationUnavailableError
+        membership_id = await self._repository.find_membership(candidate.server_id, user_id)
+        if membership_id is not None:
+            await self._repository.commit()
+            return InvitationJoin(candidate.server_id, membership_id, False)
+        membership_id = await self._repository.create_membership(candidate.server_id, user_id)
+        await self._repository.consume_use(invitation.id)
+        await self._repository.record_join_event(
+            candidate.server_id, user_id, membership_id, self._clock()
+        )
+        await self._repository.commit()
+        return InvitationJoin(candidate.server_id, membership_id, True)
+
+    @staticmethod
+    def _decode_token(token: str) -> bytes:
+        """Reject noncanonical bearers before lookup without echoing the secret."""
+        if len(token) != 43 or re.fullmatch(r"[A-Za-z0-9_-]{43}", token) is None:
+            raise InvitationUnavailableError
+        try:
+            raw = base64.b64decode(token + "=", altchars=b"-_", validate=True)
+        except (binascii.Error, ValueError):
+            raise InvitationUnavailableError from None
+        if len(raw) != 32 or base64.urlsafe_b64encode(raw).rstrip(b"=").decode() != token:
+            raise InvitationUnavailableError
+        return raw
 
     async def create(
         self,
