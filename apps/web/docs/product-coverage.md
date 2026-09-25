@@ -48,6 +48,10 @@ invalid, expired, and previously used links as the same safe outcome, and offers
 fresh recovery request. Success returns to login because reset does not create a
 session.
 
+The same page offers an explicit Android app link carrying the proof in its fragment.
+The Web reset form remains available when the native app is not installed. Physical
+Android acceptance of that handoff is still pending.
+
 ## Own-profile UI
 
 The authenticated `/profile` route is reachable from Home and returns there. It

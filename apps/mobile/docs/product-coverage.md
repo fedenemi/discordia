@@ -36,8 +36,9 @@ proof to memory, and replaces the visible route without the fragment. It calls
 `POST /api/v1/users/password-resets`, treats expired, used, revoked, and malformed
 links as one safe outcome, and offers a fresh request. Success returns to login;
 it never creates a session. Automated adapter, parser, hook, and component evidence
-is present. Physical-device link acceptance remains pending because the delivery
-environment must target the native scheme.
+is present. The email opens the Web recovery page, whose explicit Android handoff
+uses the native scheme without changing the Notifications contract. Physical-device
+link acceptance remains pending.
 
 ## Own-profile Mobile UI
 
