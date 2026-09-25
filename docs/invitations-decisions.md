@@ -252,9 +252,11 @@ client.
 Existing auth limitations remain explicit: Web clears its local session on any refresh
 failure, including a temporary outage; restoring presentation identity also requires
 the tab's existing session-storage record. Server listing now reloads current
-memberships from Servers; this was added after the invitation feature. Joining,
-bans at redemption, and
-post-join navigation still require DIS-127/DIS-128.
+memberships from Servers; this was added after the invitation feature. DIS-127
+now owns redemption and DIS-128 adds Web landing and post-join navigation.
+DIS-129 adds Mobile entry; physical Android and live Gateway checks remain
+pending. See the [Web entry decision](adr/0004-web-invitation-entry.md) and
+[Mobile entry decision](adr/0005-mobile-invitation-entry.md).
 
 ### Local verification record — 2026-09-22
 

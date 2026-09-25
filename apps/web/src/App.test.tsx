@@ -14,6 +14,7 @@ import {
   setActiveSession,
   setAuthenticatedUser,
   type ServersAdapter,
+  InvitationJoinError,
 } from '@discordia/shared';
 import { vi } from 'vitest';
 
@@ -47,6 +48,169 @@ function renderApp() {
 }
 
 describe('Web authentication journey', () => {
+  it('continues an invitation after login, confirms joining, and opens the server', async () => {
+    const token = 'a'.repeat(43);
+    const serverId = '71ee01ef-ea66-4631-aa56-e8ffdc9ca65c';
+    const redeemInvitation = vi
+      .fn()
+      .mockResolvedValue({ serverId, joined: true });
+    const serversAdapter: ServersAdapter = {
+      list: vi.fn(),
+      create: vi.fn(),
+      createChannel: vi.fn(),
+      deleteChannel: vi.fn(),
+      open: vi.fn().mockResolvedValue({
+        id: serverId,
+        name: 'La Taberna',
+        canDeleteChannels: false,
+        channels: [{ id: 'channel-1', name: 'general', kind: 'text' }],
+      }),
+    };
+    window.history.replaceState(null, '', `/invite#token=${token}`);
+    render(
+      <App
+        login={mockAuthAdapter.login}
+        register={mockAuthAdapter.register}
+        logout={() => Promise.resolve()}
+        refreshSession={() => Promise.resolve()}
+        recoveryAdapter={mockAuthAdapter}
+        serversAdapter={serversAdapter}
+        redeemInvitation={redeemInvitation}
+      />,
+    );
+    expect(window.location.hash).toBe('');
+    expect(
+      screen.getByText('Iniciá sesión para confirmar tu ingreso al servidor.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: 'Abrir en Android' }),
+    ).toHaveAttribute('href', `discordia://invite#token=${token}`);
+    click('Iniciar sesión');
+    expect(
+      await screen.findByRole('heading', { name: 'Unirte a un servidor' }),
+    ).toBeInTheDocument();
+    expect(redeemInvitation).not.toHaveBeenCalled();
+    click('Confirmar ingreso');
+    expect(
+      await screen.findByRole('heading', { name: 'La Taberna' }),
+    ).toBeInTheDocument();
+    expect(redeemInvitation).toHaveBeenCalledWith(
+      token,
+      expect.any(AbortSignal),
+    );
+    expect(window.location.pathname).toBe('/home');
+    expect(window.location.hash).toBe(`#server/${serverId}`);
+  });
+
+  it('shows a safe rejection and does not redeem an invalid fragment', async () => {
+    const redeemInvitation = vi
+      .fn()
+      .mockRejectedValue(new InvitationJoinError('unavailable'));
+    setAuthenticatedUser({ displayName: 'Demo', email: 'demo@example.test' });
+    window.history.replaceState(null, '', `/invite#token=${'b'.repeat(43)}`);
+    render(
+      <App
+        login={mockAuthAdapter.login}
+        register={mockAuthAdapter.register}
+        logout={() => Promise.resolve()}
+        refreshSession={() => Promise.resolve()}
+        recoveryAdapter={mockAuthAdapter}
+        redeemInvitation={redeemInvitation}
+      />,
+    );
+    click('Confirmar ingreso');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'La invitación no está disponible',
+    );
+    expect(window.location.hash).toBe('');
+    cleanup();
+    clearActiveSession();
+    window.history.replaceState(null, '', '/invite#token=bad');
+    renderApp();
+    expect(
+      screen.getByRole('heading', { name: 'Invitación no válida' }),
+    ).toBeInTheDocument();
+    expect(window.location.hash).toBe('');
+  });
+
+  it('returns from registration to confirmation and lets a visitor abandon the link', async () => {
+    window.history.replaceState(null, '', `/invite#token=${'c'.repeat(43)}`);
+    const redeemInvitation = vi.fn();
+    render(
+      <App
+        login={mockAuthAdapter.login}
+        register={mockAuthAdapter.register}
+        logout={() => Promise.resolve()}
+        refreshSession={() => Promise.resolve()}
+        recoveryAdapter={mockAuthAdapter}
+        redeemInvitation={redeemInvitation}
+      />,
+    );
+    click('Registrarse');
+    fill('Nombre de usuario', 'Nueva persona');
+    fill('Correo electrónico', 'new@example.test');
+    fill('Contraseña', 'Password1');
+    fill('Confirmar contraseña', 'Password1');
+    click('Crear cuenta');
+    expect(
+      await screen.findByRole('heading', { name: 'Unirte a un servidor' }),
+    ).toBeInTheDocument();
+    expect(redeemInvitation).not.toHaveBeenCalled();
+    click('Cancelar');
+    expect(window.location.pathname).toBe('/home');
+    expect(
+      screen.getByRole('heading', { name: 'Mis servidores' }),
+    ).toBeInTheDocument();
+  });
+
+  it('drops a pending invitation result when the login changes', async () => {
+    const session = {
+      accessToken: 'access-1',
+      tokenType: 'Bearer' as const,
+      accessTokenExpiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      sessionExpiresAt: new Date(
+        Date.now() + 7 * 24 * 60 * 60_000,
+      ).toISOString(),
+      identity: { userId: 'user-1', sessionId: 'login-1', isStaff: false },
+    };
+    setAuthenticatedUser({ displayName: 'Demo', email: 'demo@example.test' });
+    setActiveSession(session);
+    window.history.replaceState(null, '', `/invite#token=${'d'.repeat(43)}`);
+    let finish!: (value: { serverId: string; joined: boolean }) => void;
+    const redeemInvitation = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <App
+        login={mockAuthAdapter.login}
+        register={mockAuthAdapter.register}
+        logout={() => Promise.resolve()}
+        refreshSession={() => Promise.resolve()}
+        recoveryAdapter={mockAuthAdapter}
+        redeemInvitation={redeemInvitation}
+      />,
+    );
+    click('Confirmar ingreso');
+    act(() =>
+      setActiveSession({
+        ...session,
+        identity: { ...session.identity, sessionId: 'login-2' },
+      }),
+    );
+    expect(
+      screen.getByRole('heading', { name: 'Invitación no válida' }),
+    ).toBeInTheDocument();
+    await act(async () =>
+      finish({
+        serverId: '71ee01ef-ea66-4631-aa56-e8ffdc9ca65c',
+        joined: true,
+      }),
+    );
+    expect(window.location.pathname).toBe('/invite');
+  });
   it('identifies the client and signs in and out with the shared session', async () => {
     const logout = vi.fn().mockResolvedValue(undefined);
     render(

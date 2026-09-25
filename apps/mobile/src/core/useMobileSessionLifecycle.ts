@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useAuthSession } from '@discordia/shared';
 
 import { mobileGatewaySession } from './mobileGatewaySession';
+import { clearNativeInvitation } from './nativeInvitation';
 import { sessionRefreshDelay } from './sessionTiming';
 
 export function useMobileSessionLifecycle() {
@@ -17,6 +18,7 @@ export function useMobileSessionLifecycle() {
     const timeout = setTimeout(() => {
       void mobileGatewaySession.refresh().catch(async () => {
         await mobileGatewaySession.clearLocal().catch(() => undefined);
+        clearNativeInvitation();
         router.replace('/');
       });
     }, sessionRefreshDelay(session.accessTokenExpiresAt));
@@ -30,6 +32,7 @@ export function useMobileSessionLifecycle() {
     setLogoutError('');
     try {
       await mobileGatewaySession.logout();
+      clearNativeInvitation();
       router.replace('/');
     } catch {
       setLogoutError('No pudimos cerrar la sesión. Intentá nuevamente.');
