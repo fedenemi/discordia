@@ -23,17 +23,20 @@ export type ChannelConnectionStatus =
   'connecting' | 'connected' | 'error' | 'closed';
 
 export type ChannelMessagesListener = Readonly<{
+  /** Reports socket lifecycle separately from command results; error and closed invalidate the connection. */
   onStatus(status: ChannelConnectionStatus): void;
   onMessage(message: ChannelMessage): void;
   onError(error: unknown): void;
 }>;
 
 export type ChannelMessagesConnection = Readonly<{
+  /** Resolves with the persisted acknowledgement or rejects on command or connection failure. */
   send(command: SendChannelMessage): Promise<ChannelMessage>;
   close(): void;
 }>;
 
 export type ChannelMessagesAdapter = Readonly<{
+  /** Readiness requires this promise to resolve and the listener to report connected. */
   connect(
     context: Readonly<{ serverId: string; channelId: string }>,
     listener: ChannelMessagesListener,
@@ -61,9 +64,22 @@ export function validateChannelMessage(value: string): string | undefined {
 }
 
 export function channelMessagesErrorMessage(error: unknown): string {
-  return error instanceof ChannelMessagesError
-    ? error.message
-    : 'No pudimos completar la operación. Intentá nuevamente.';
+  if (!(error instanceof ChannelMessagesError)) {
+    return 'No pudimos completar la operación. Intentá nuevamente.';
+  }
+
+  switch (error.code) {
+    case 'connection':
+      return 'La conexión se cerró. Volvé a intentarlo.';
+    case 'forbidden':
+      return 'No tenés permiso para escribir acá.';
+    case 'validation':
+      return 'El mensaje no es válido.';
+    case 'unavailable':
+      return 'No pudimos completar la operación. Intentá nuevamente.';
+    default:
+      return 'No pudimos completar la operación. Intentá nuevamente.';
+  }
 }
 
 /** Merge acknowledgements and broadcasts without rendering a persisted message twice. */
@@ -74,8 +90,13 @@ export function mergeChannelMessage(
   const duplicate = current.some(
     (message) =>
       message.id === incoming.id ||
-      (message.channelId === incoming.channelId &&
-        message.sequence === incoming.sequence),
+      (message.serverId === incoming.serverId &&
+        message.channelId === incoming.channelId &&
+        message.sequence === incoming.sequence) ||
+      (message.serverId === incoming.serverId &&
+        message.channelId === incoming.channelId &&
+        message.authorId === incoming.authorId &&
+        message.clientMessageId === incoming.clientMessageId),
   );
   if (duplicate) return current;
   return [...current, incoming].sort(
