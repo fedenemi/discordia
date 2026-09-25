@@ -31,7 +31,7 @@ and screen tests cover client behavior, but physical Android delivery is still
 pending. Other product HTTP endpoints, public OpenAPI documents, and other
 authenticated realtime protocols remain pending. Mobile now reads channel
 history through the protected Gateway route and requests WebSocket replay after
-its last contiguous sequence. The initial subscription boundary remains pending.
+its last contiguous sequence. Mobile waits for channel `subscribed` after admission and recovery before its first history read.
 
 Communications defines authenticated `/ws` commands and events for channel
 subscription, message persistence, acknowledgements and delivery. Gateway
@@ -56,6 +56,10 @@ native confirmation collects the exact channel name; an accepted response remove
 the channel from navigation while downstream history and read-state cleanup runs.
 Component and bundle checks do not establish physical Android integration evidence.
 
+Mobile server cards and server details now read the existing DIS-156 Notifications
+unread snapshot through Gateway. See [Unread indicators](#unread-indicators) for the
+refresh, failure, and live-verification rules.
+
 Other product HTTP endpoints, public OpenAPI documents, and other authenticated
 realtime protocols remain pending.
 
@@ -67,7 +71,7 @@ realtime protocols remain pending.
 | Identity, sessions, recovery, profile                   | Users          | Render contract results; Users remains authoritative.                                 |
 | Servers, channels, roles, memberships, permissions      | Servers        | Hide unavailable actions when useful, but never treat a UI check as authorization.    |
 | Message history, presence, realtime and voice signaling | Communications | Connect only through its approved gateway contract.                                   |
-| Notification state, preferences and delivery            | Notifications  | Register or present device state only after its contract exists.                      |
+| Notification state, preferences and delivery            | Notifications  | Render the approved unread snapshot through Gateway; push delivery remains pending.   |
 | Audio, video and screen media                           | Client peers   | Use WebRTC once signaling is approved; media never travels through a backend service. |
 
 Backend implementation languages are not frontend dependencies. Users, Servers,
@@ -78,22 +82,23 @@ service code.
 
 ## Transport decision
 
-| Need                                               | Intended transport                                            | Current state                                             |
-| -------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------- |
-| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts              |
-| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending              |
-| Create and open a server                           | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending                 |
-| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android               |
-| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending           |
-| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending           |
-| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                |
-| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                |
-| Load channel history and older pages               | Versioned HTTP through the gateway                            | Mobile adapter implemented; subscription boundary pending |
-| Change a role or load another list                 | Versioned HTTP through the gateway                            | Contract pending                                          |
-| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending    |
-| Deliver presence, room changes, or call signaling  | Authenticated WebSocket through the gateway to Communications | Protocol pending                                          |
-| Send audio, video, or screen frames                | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending                 |
-| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending           |
+| Need                                               | Intended transport                                            | Current state                                          |
+| -------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------ |
+| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts           |
+| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending           |
+| Create and open a server                           | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending              |
+| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android            |
+| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending        |
+| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending        |
+| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending             |
+| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending             |
+| Load channel history and older pages               | Versioned HTTP through the gateway                            | Mobile adapter implemented; Android acceptance pending |
+| Read server and text-channel unread snapshots      | Versioned HTTP through the gateway                            | DIS-156 snapshot integrated; physical Android pending  |
+| Change a role or load another list                 | Versioned HTTP through the gateway                            | Contract pending                                       |
+| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending |
+| Deliver presence, room changes, or call signaling  | Authenticated WebSocket through the gateway to Communications | Protocol pending                                       |
+| Send audio, video, or screen frames                | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending              |
+| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending        |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
@@ -123,11 +128,11 @@ DIS-136 keeps the accessible Mobile text-channel route and composer behind the
 shared `ChannelMessagesAdapter`, with a native Gateway `/ws` adapter as Mobile's
 default and fixture injection available for tests. The adapter sends the
 in-memory access token in the native `Authorization: Bearer` handshake, waits
-for `connected`, then subscribes to the selected channel. It parses
-`message_ack`, `message_created`, and `error` envelopes. Communications does
-not acknowledge successful subscriptions, so the connected indicator means the
-socket is ready; it does not imply permission to view or send. Communications
-checks channel access and remains authoritative.
+for `connected`, subscribes to the selected channel, then waits for
+`subscribed` before reporting channel readiness. It parses
+`message_ack`, `message_created`, and `error` envelopes. Communications acknowledges only successful subscriptions after authorization
+and recovery; a denial rejects connection readiness. Communications remains
+authoritative for channel access.
 
 The screen exposes connecting, connected, disconnected, and error states.
 Shared code validates empty, null-byte, and over-2,000-character content, orders
@@ -138,7 +143,7 @@ connection-readiness and acknowledgement timeouts, maps server errors to safe
 messages, preserves failed drafts, disables composition after `forbidden`, and
 closes a pending or ready socket when the screen unmounts. Each connection
 attempt has an `AbortController`; channel changes, retries, and terminal errors
-abort it too, so a socket waiting for `connected` cannot outlive the screen.
+abort it too, so a socket waiting for channel readiness cannot outlive the screen.
 Mobile passes Expo Crypto's native `randomUUID()` into the shared hook so native
 message IDs do not depend on `globalThis.crypto.randomUUID`; the shared browser
 default remains available to Web.
@@ -156,10 +161,9 @@ is not shown and the UI does not claim which message, if any, was persisted.
 
 DIS-139 adds the authorized history reader, older-page UI, and native
 `subscribe.after` replay from the shared contiguous cursor. The socket's
-`connected` event precedes channel admission, and Communications sends no
-subscription acknowledgement. The initial HTTP read can therefore race with
-subscription and is not yet proven gap-free. Physical Android and live
-multi-instance checks remain pending. Earlier focused verification
+`connected` event precedes channel admission. Mobile waits for `subscribed`
+after admission and recovery before the initial HTTP read. The server-side
+two-instance assertion passed; physical Android delivery remains pending. Earlier focused verification
 passed on 2026-09-25: the shared message hook suite passed 21 tests, and the
 Mobile native adapter and conversation suites passed 19 tests. Full
 `npm run validate` exited 0: Shared 186 tests, Web 56, Mobile 34, formatting,
@@ -170,6 +174,36 @@ automated checks and exports are not live delivery evidence. On 2026-09-25,
 Android delivery through Gateway to Communications and receipt by a second
 connected client, including empty, oversized, forbidden, and failed-send cases,
 remains pending.
+
+## Unread indicators
+
+Mobile reads the existing Notifications snapshot through the shared
+`createGatewayUnreadAdapter` and `useServerUnreadSnapshots` boundary. The server
+snapshot's `hasUnread` value drives aggregate server badges; `unreadChannelIds` drives
+badges on text channels only. Voice channels never receive unread badges. Message or
+chat activity does not infer or clear snapshot state. Mention-specific indicators and
+mark-read behavior remain outside DIS-142.
+
+The server list and each server detail request snapshots on entry. When server
+navigation regains focus, both server data and unread snapshots refresh; their initial
+hook reads satisfy the first focus, so that event does not start duplicate requests.
+The **Actualizar indicadores** control manually refreshes unread state without
+reloading the server list.
+
+Unread loading and errors have their own status and controls. A failed snapshot leaves
+server and text-channel navigation usable, while successful snapshots for other
+servers keep their indicators during partial failure. Retry or manual refresh updates
+the unread state independently of the Servers request.
+
+Live acceptance requires an enabled Notifications stack and a physical Android device.
+Verify unread and empty snapshots through Gateway, refresh after navigation returns,
+and recovery after a failed request. On 2026-09-25, WSL Docker showed local
+Notifications and Gateway containers running, but `adb devices -l` listed only
+`emulator-5554`, not a physical device. The local unread endpoint also remains disabled
+by default, so the acceptance gate is pending. The Mobile indicator suite (8 tests) and
+shared unread adapter/hook suites (19 tests) passed. `npm run validate` exited 0 with
+Node 22.22.3 and npm 11.19.0 (Shared 250 tests, Web 74, Mobile 68, and Android/iOS
+Expo exports). Component tests and exports do not establish live Gateway behavior.
 
 ## Contract checklist
 

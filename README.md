@@ -81,6 +81,21 @@ separate retry. Automated adapter and presentation evidence is available; local 
 verification still requires the Notifications unread feature and its providers to be
 enabled.
 
+Mobile uses that snapshot for aggregate server-card and text-channel badges. It fetches
+on entry and when server navigation regains focus, skipping the first focus event after
+the entry read; **Actualizar indicadores** provides a manual refresh. Unread loading,
+errors, and retry stay separate from server loading, and navigation remains usable when
+an unread request fails. Successful server indicators remain visible if another
+server's request fails. Chat activity does not determine unread state; mention-specific
+indicators and mark-read behavior remain outside DIS-142. Component tests and Expo
+exports establish client behavior, not live delivery. The Mobile indicator suite (8
+tests) and shared unread adapter/hook suites (19 tests) passed. On 2026-09-25,
+`npm run validate` exited 0 with Node 22.22.3 and npm 11.19.0 (Shared 250 tests, Web
+74, Mobile 68, and Android/iOS Expo exports). WSL Docker showed Notifications and
+Gateway containers running, but `adb devices -l` listed only an emulator. The physical
+Android acceptance gate remains pending; the local unread endpoint is disabled by
+default.
+
 ## Shared logic and platform UI
 
 Add business rules, services, types and stateful form behavior to `packages/shared/src`. Both UIs use the same login, registration, recovery and reset hooks. They only bind fields, display feedback and navigate. Home reads the shared session store; logout clears both user and any Gateway tokens.
