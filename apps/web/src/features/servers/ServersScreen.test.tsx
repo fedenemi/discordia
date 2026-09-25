@@ -223,7 +223,7 @@ describe('Server UI journey', () => {
     });
     click('Enviar mensaje');
     expect(
-      await screen.findByText('No tenés permiso para escribir acá.'),
+      await screen.findByText('No tenés permiso para usar este canal.'),
     ).toBeInTheDocument();
     expect(screen.getByLabelText('Mensaje para #general')).toHaveValue(
       'No borrar',

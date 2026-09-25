@@ -1,0 +1,427 @@
+import {
+  ChannelMessagesError,
+  getActiveSession,
+  type ChannelMessage,
+  type ChannelMessagesAdapter,
+  type ChannelMessagesConnection,
+  type ChannelMessagesListener,
+  type SendChannelMessage,
+} from '@discordia/shared';
+
+import { loadMobileConfig } from './config';
+
+const CONNECTION_TIMEOUT_MS = 10_000;
+const ACKNOWLEDGEMENT_TIMEOUT_MS = 10_000;
+
+type ConnectionContext = Readonly<{
+  serverId: string;
+  channelId: string;
+  signal?: AbortSignal;
+}>;
+
+type WireMessage = Readonly<{
+  id: string;
+  server_id: string;
+  channel_id: string;
+  author_id: string;
+  client_message_id: string;
+  sequence: number;
+  content: string;
+  created_at: string;
+}>;
+
+type PendingSend = Readonly<{
+  clientMessageId: string;
+  resolve(message: ChannelMessage): void;
+  reject(error: ChannelMessagesError): void;
+  timer: ReturnType<typeof setTimeout>;
+}>;
+
+type NativeWebSocketConstructor = new (
+  url: string,
+  protocols?: string | string[] | null,
+  options?: { headers: Record<string, string> },
+) => WebSocket;
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function websocketUrl(apiBaseUrl: string): string {
+  const url = new URL('/ws', apiBaseUrl);
+  if (url.protocol === 'https:') url.protocol = 'wss:';
+  else if (url.protocol === 'http:') url.protocol = 'ws:';
+  else throw new Error('Unsupported Gateway URL protocol');
+  return url.toString();
+}
+
+function createNativeWebSocket(apiBaseUrl: string, accessToken: string): WebSocket {
+  // React Native accepts handshake headers in its third argument; the DOM type omits it.
+  const NativeWebSocket = globalThis.WebSocket as unknown as NativeWebSocketConstructor;
+  return new NativeWebSocket(websocketUrl(apiBaseUrl), [], {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+function parseEnvelope(data: unknown): Record<string, unknown> | undefined {
+  if (typeof data !== 'string') return undefined;
+  try {
+    const parsed: unknown = JSON.parse(data);
+    return isObject(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseMessage(
+  value: unknown,
+  context: Readonly<{ serverId: string; channelId: string; userId: string }>,
+): ChannelMessage | undefined {
+  if (!isObject(value)) return undefined;
+  const message = value as Partial<WireMessage>;
+  if (
+    typeof message.id !== 'string' ||
+    typeof message.server_id !== 'string' ||
+    typeof message.channel_id !== 'string' ||
+    typeof message.author_id !== 'string' ||
+    typeof message.client_message_id !== 'string' ||
+    typeof message.sequence !== 'number' ||
+    !Number.isSafeInteger(message.sequence) ||
+    message.sequence < 1 ||
+    typeof message.content !== 'string' ||
+    typeof message.created_at !== 'string' ||
+    message.server_id !== context.serverId ||
+    message.channel_id !== context.channelId
+  ) {
+    return undefined;
+  }
+  return {
+    id: message.id,
+    serverId: message.server_id,
+    channelId: message.channel_id,
+    authorId: message.author_id,
+    clientMessageId: message.client_message_id,
+    sequence: message.sequence,
+    content: message.content,
+    createdAt: message.created_at,
+    own: message.author_id === context.userId,
+  };
+}
+
+function safeServerError(
+  code: unknown,
+  operation: 'view' | 'send' = 'send',
+): ChannelMessagesError {
+  if (code === 'forbidden') {
+    return new ChannelMessagesError(
+      operation === 'view'
+        ? 'No tenés permiso para acceder a este canal.'
+        : 'No tenés permiso para enviar mensajes en este canal.',
+      'forbidden',
+    );
+  }
+  if (code === 'invalid_format' || code === 'validation_error') {
+    if (operation === 'view') {
+      return new ChannelMessagesError(
+        'No pudimos acceder a este canal. Intentá nuevamente.',
+        'unavailable',
+      );
+    }
+    return new ChannelMessagesError(
+      'No pudimos validar el mensaje. Revisá el contenido e intentá nuevamente.',
+      'validation',
+    );
+  }
+  if (code === 'not_found' || code === 'channel_deleted') {
+    return new ChannelMessagesError('Este canal ya no está disponible.', 'unavailable');
+  }
+  if (code === 'delivery_unavailable') {
+    return new ChannelMessagesError(
+      'Se interrumpió la entrega en vivo. El resultado de un mensaje pendiente puede ser incierto.',
+      'delivery_failed',
+    );
+  }
+  return new ChannelMessagesError(
+    'No pudimos completar la operación. Intentá nuevamente.',
+    'unavailable',
+  );
+}
+
+function connectionError(): ChannelMessagesError {
+  return new ChannelMessagesError(
+    'No pudimos conectar con el canal. Revisá tu conexión e intentá nuevamente.',
+    'connection',
+  );
+}
+
+function sendCommand(command: SendChannelMessage): string {
+  return JSON.stringify({
+    type: 'send_message',
+    server_id: command.serverId,
+    channel_id: command.channelId,
+    client_message_id: command.clientMessageId,
+    content: command.content,
+  });
+}
+
+/** Owns one native socket, its channel subscription, and its bounded send lifecycle. */
+class MobileChannelMessagesConnection implements ChannelMessagesConnection {
+  private readonly readyPromise: Promise<ChannelMessagesConnection>;
+  private readonly abortHandler = () => this.abortConnection();
+  private readonly connectionTimer: ReturnType<typeof setTimeout>;
+  private resolveReady!: (connection: ChannelMessagesConnection) => void;
+  private rejectReady!: (error: ChannelMessagesError) => void;
+  private ready = false;
+  private settled = false;
+  private closed = false;
+  private pendingSend: PendingSend | undefined;
+
+  constructor(
+    private readonly socket: WebSocket,
+    private readonly context: ConnectionContext,
+    private readonly identity: Readonly<{ userId: string }>,
+    private readonly listener: ChannelMessagesListener,
+  ) {
+    this.readyPromise = new Promise((resolve, reject) => {
+      this.resolveReady = resolve;
+      this.rejectReady = reject;
+    });
+    this.connectionTimer = setTimeout(
+      () => this.failConnection(connectionError()),
+      CONNECTION_TIMEOUT_MS,
+    );
+    this.listener.onStatus('connecting');
+    this.socket.onmessage = event => this.handleMessage(event.data);
+    this.socket.onerror = () => this.failConnection(connectionError());
+    this.socket.onclose = () => {
+      if (!this.closed) this.failConnection(connectionError());
+    };
+    this.context.signal?.addEventListener('abort', this.abortHandler, { once: true });
+    if (this.context.signal?.aborted) this.abortConnection();
+  }
+
+  waitUntilReady(): Promise<ChannelMessagesConnection> {
+    return this.readyPromise;
+  }
+
+  send(command: SendChannelMessage): Promise<ChannelMessage> {
+    if (!this.ready || this.closed || this.socket.readyState !== WebSocket.OPEN) {
+      return Promise.reject(connectionError());
+    }
+    if (this.pendingSend) {
+      return Promise.reject(
+        new ChannelMessagesError('Esperá a que termine el envío actual.', 'unavailable'),
+      );
+    }
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => this.handleAcknowledgementTimeout(command.clientMessageId),
+        ACKNOWLEDGEMENT_TIMEOUT_MS,
+      );
+      this.pendingSend = {
+        clientMessageId: command.clientMessageId,
+        resolve,
+        reject,
+        timer,
+      };
+      try {
+        this.socket.send(sendCommand(command));
+      } catch {
+        this.failConnection(connectionError());
+      }
+    });
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.clearConnectionTimer();
+    this.detachAbortListener();
+    this.rejectPending(connectionError());
+    try {
+      this.socket.close();
+    } catch {
+      // Closing is best-effort during screen teardown.
+    }
+    this.listener.onStatus('closed');
+  }
+
+  private handleMessage(data: unknown): void {
+    if (this.closed) return;
+    const envelope = parseEnvelope(data);
+    if (!envelope) {
+      this.listener.onError(safeServerError('invalid_payload'));
+      return;
+    }
+    this.handleEnvelope(envelope);
+  }
+
+  private handleEnvelope(envelope: Record<string, unknown>): void {
+    if (envelope.type === 'message_ack') {
+      this.handleAcknowledgement(envelope);
+      return;
+    }
+    if (envelope.type === 'connected') this.handleConnected();
+    else if (envelope.type === 'message_created') this.handleCreated(envelope);
+    else if (envelope.type === 'error') this.handleServerError(envelope.code);
+  }
+
+  private handleConnected(): void {
+    if (this.ready || this.closed) return;
+    try {
+      this.socket.send(
+        JSON.stringify({ type: 'subscribe', channel_id: this.context.channelId }),
+      );
+    } catch {
+      this.failConnection(connectionError());
+      return;
+    }
+    this.ready = true;
+    this.settled = true;
+    this.clearConnectionTimer();
+    this.listener.onStatus('connected');
+    this.resolveReady(this);
+  }
+
+  private handleCreated(envelope: Record<string, unknown>): void {
+    if (envelope.channel_id !== this.context.channelId) return;
+    const message = this.parseWireMessage(envelope.message);
+    if (message) this.listener.onMessage(message);
+    else this.listener.onError(safeServerError('invalid_payload'));
+  }
+
+  private handleAcknowledgement(envelope: Record<string, unknown>): void {
+    const message = this.parseWireMessage(envelope.message);
+    if (!message || envelope.client_message_id !== message.clientMessageId) {
+      this.listener.onError(safeServerError('invalid_payload'));
+      this.rejectPending(safeServerError('invalid_payload'));
+      return;
+    }
+    this.listener.onMessage(message);
+    if (this.pendingSend?.clientMessageId !== message.clientMessageId) return;
+    clearTimeout(this.pendingSend.timer);
+    const pending = this.pendingSend;
+    this.pendingSend = undefined;
+    pending.resolve(message);
+  }
+
+  private handleServerError(code: unknown): void {
+    const pendingSend = this.pendingSend;
+    const error = safeServerError(code, pendingSend ? 'send' : 'view');
+
+    if (error.code === 'validation') {
+      if (pendingSend) this.rejectPending(error);
+      else this.listener.onError(error);
+      return;
+    }
+
+    if (error.code === 'delivery_failed') {
+      // This envelope has no message ID, so a concurrent pending send remains uncertain.
+      // Terminal feedback closes the stream; closing rejects that send as a connection loss.
+      this.listener.onError(error);
+      this.close();
+      return;
+    }
+
+    this.rejectPending(error);
+    this.listener.onError(error);
+  }
+
+  private parseWireMessage(value: unknown): ChannelMessage | undefined {
+    return parseMessage(value, {
+      serverId: this.context.serverId,
+      channelId: this.context.channelId,
+      userId: this.identity.userId,
+    });
+  }
+
+  private failConnection(error: ChannelMessagesError): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.clearConnectionTimer();
+    this.detachAbortListener();
+    this.rejectPending(error);
+    if (!this.settled) {
+      this.settled = true;
+      this.listener.onStatus('error');
+      this.rejectReady(error);
+    } else {
+      this.listener.onStatus('error');
+      this.listener.onError(error);
+    }
+    try {
+      this.socket.close();
+    } catch {
+      // The connection is already unusable; native close errors add no recovery.
+    }
+  }
+
+  private abortConnection(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.clearConnectionTimer();
+    this.detachAbortListener();
+    this.rejectPending(connectionError());
+    if (!this.settled) {
+      this.settled = true;
+      this.rejectReady(connectionError());
+    }
+    try {
+      this.socket.close();
+    } catch {
+      // The screen no longer owns this socket, even if native close fails.
+    }
+  }
+
+  private rejectPending(error: ChannelMessagesError): void {
+    if (!this.pendingSend) return;
+    clearTimeout(this.pendingSend.timer);
+    const pending = this.pendingSend;
+    this.pendingSend = undefined;
+    pending.reject(error);
+  }
+
+  private handleAcknowledgementTimeout(clientMessageId: string): void {
+    if (this.pendingSend?.clientMessageId !== clientMessageId) return;
+    const pending = this.pendingSend;
+    this.pendingSend = undefined;
+    pending.reject(
+      new ChannelMessagesError(
+        'No recibimos confirmación del mensaje. Podés volver a intentarlo.',
+        'unavailable',
+      ),
+    );
+  }
+
+  private clearConnectionTimer(): void {
+    clearTimeout(this.connectionTimer);
+  }
+
+  private detachAbortListener(): void {
+    this.context.signal?.removeEventListener('abort', this.abortHandler);
+  }
+}
+
+const { apiBaseUrl } = loadMobileConfig();
+
+export const mobileChannelMessagesAdapter: ChannelMessagesAdapter = {
+  connect(context, listener) {
+    const session = getActiveSession();
+    if (!session?.accessToken || context.signal?.aborted) {
+      return Promise.reject(connectionError());
+    }
+    try {
+      const socket = createNativeWebSocket(apiBaseUrl, session.accessToken);
+      const connection = new MobileChannelMessagesConnection(
+        socket,
+        context,
+        { userId: session.identity.userId },
+        listener,
+      );
+      return connection.waitUntilReady();
+    } catch {
+      return Promise.reject(connectionError());
+    }
+  },
+};

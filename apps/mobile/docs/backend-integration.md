@@ -20,16 +20,30 @@ the local integrated stack. The authenticated own-profile route now reads and
 updates the approved Users profile contract through Gateway.
 Mobile invitation management uses the merged DIS-124 contract for creation,
 metadata listing, and revocation. It shares the Web state and transport rules but
-owns native presentation and sharing. The channel transport and screen were
-verified on physical Android; the invitation screen currently has component and
-bundle evidence but still needs an on-device integrated check. Recovery links enter
-through `discordia://reset-password#reset_id=...&token=...`; Mobile copies the proof
-to memory and replaces the route without the fragment before calling Gateway. Reset
-success returns to login and does not create a session. The email opens the Web
-recovery page, which offers an explicit handoff to the native scheme. That handoff
-still needs a physical-device check. Other product HTTP
-endpoints, public OpenAPI documents, and an authenticated realtime protocol are
-still pending.
+owns native presentation and sharing. Mobile channel creation transport and screen
+were verified on physical Android; the invitation screen currently has component
+and bundle evidence but still needs an on-device integrated check. The Mobile
+text-channel conversation now uses the shared DIS-135 message contract through a
+native Gateway WebSocket adapter. It sends the in-memory access token in the
+`Authorization: Bearer` handshake header; no token is persisted or placed in the
+URL. The native messaging handshake is approved and implemented. Focused adapter
+and screen tests cover client behavior, but physical Android delivery is still
+pending. Other product HTTP endpoints, public OpenAPI documents, and other
+authenticated realtime protocols remain pending. History, pagination, and
+reconnect catch-up remain in DIS-139.
+
+Communications defines authenticated `/ws` commands and events for channel
+subscription, message persistence, acknowledgements and delivery. Gateway
+routes `/ws`; DIS-134 multi-instance wiring and DIS-150 Servers access decisions
+are complete. Gateway accepts the native bearer-token handshake. Mobile
+uses that contract for live messages; do not infer transport behavior from
+database models or direct-service documentation.
+
+Recovery links enter through `discordia://reset-password#reset_id=...&token=...`;
+Mobile copies the proof to memory and replaces the route without the fragment
+before calling Gateway. Reset success returns to login and does not create a
+session. The email opens the Web recovery page, which offers an explicit handoff
+to the native scheme. That handoff still needs a physical-device check.
 
 Mobile joining uses the protected redemption adapter shared with Web. The HTTPS
 landing page offers an explicit `discordia://invite` handoff; Mobile removes the
@@ -41,11 +55,9 @@ native confirmation collects the exact channel name; an accepted response remove
 the channel from navigation while downstream history and read-state cleanup runs.
 Component and bundle checks do not establish physical Android integration evidence.
 
-The existing Communications `/ws` endpoint is an unauthenticated development
-handshake. It cannot authenticate a user, send messages, replay history, or
-signal a call. Build mobile UI with fixtures until a production contract is
-approved; do not infer request payloads from database models or direct-service
-documentation.
+Other product HTTP endpoints, public OpenAPI documents, and other authenticated
+realtime protocols remain pending. History, pagination, and reconnect catch-up
+remain in DIS-139.
 
 ## Backend boundary
 
@@ -66,20 +78,21 @@ service code.
 
 ## Transport decision
 
-| Need                                                                    | Intended transport                                            | Current state                                   |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------- |
-| Register, sign in and manage the current session                        | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts    |
-| Recover access and replace a forgotten password                         | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending    |
-| Create and open a server                                                | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending       |
-| Create text and voice channel metadata                                  | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android     |
-| Read the current user's profile                                         | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending |
-| Save the current user's profile                                         | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending |
-| Create, list, share, and revoke server invitations                      | Versioned HTTP through the gateway                            | Integrated; physical Android check pending      |
-| Confirm and initiate channel deletion                                   | Versioned HTTP through the gateway                            | Integrated; physical Android check pending      |
-| Change a role or load a list or history                                 | Versioned HTTP through the gateway                            | Contract pending                                |
-| Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                                |
-| Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending       |
-| Notify a user away from the app                                         | Notification provider owned by Notifications                  | Push registration and delivery contract pending |
+| Need                                               | Intended transport                                            | Current state                                          |
+| -------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------ |
+| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts           |
+| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending           |
+| Create and open a server                           | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending              |
+| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android            |
+| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending        |
+| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending        |
+| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending             |
+| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending             |
+| Change a role or load a list or history            | Versioned HTTP through the gateway                            | Contract pending                                       |
+| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending |
+| Deliver presence, room changes, or call signaling  | Authenticated WebSocket through the gateway to Communications | Protocol pending                                       |
+| Send audio, video, or screen frames                | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending              |
+| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending        |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
@@ -102,6 +115,55 @@ state during UI work, but it must not become a second production protocol.
 
 For realtime stories, prove cross-client behavior: a Web action must appear in
 Mobile and a Mobile action must appear in Web.
+
+## Channel-message UI
+
+DIS-136 keeps the accessible Mobile text-channel route and composer behind the
+shared `ChannelMessagesAdapter`, with a native Gateway `/ws` adapter as Mobile's
+default and fixture injection available for tests. The adapter sends the
+in-memory access token in the native `Authorization: Bearer` handshake, waits
+for `connected`, then subscribes to the selected channel. It parses
+`message_ack`, `message_created`, and `error` envelopes. Communications does
+not acknowledge successful subscriptions, so the connected indicator means the
+socket is ready; it does not imply permission to view or send. Communications
+checks channel access and remains authoritative.
+
+The screen exposes connecting, connected, disconnected, and error states.
+Shared code validates empty, null-byte, and over-2,000-character content, orders
+messages by sequence, and deduplicates acknowledgements and broadcasts. An
+unchanged failed draft reuses its `client_message_id` on retry, protecting
+against an acknowledgement lost after persistence. The adapter uses 10-second
+connection-readiness and acknowledgement timeouts, maps server errors to safe
+messages, preserves failed drafts, disables composition after `forbidden`, and
+closes a pending or ready socket when the screen unmounts. Each connection
+attempt has an `AbortController`; channel changes, retries, and terminal errors
+abort it too, so a socket waiting for `connected` cannot outlive the screen.
+Mobile passes Expo Crypto's native `randomUUID()` into the shared hook so native
+message IDs do not depend on `globalThis.crypto.randomUUID`; the shared browser
+default remains available to Web.
+
+A Communications validation error rejects only a pending send and keeps the
+socket available for a corrected draft. With no command pending, validation is
+reported to the screen as a terminal connection error so a rejected subscription
+cannot appear connected. `forbidden` is terminal and leaves the draft visible
+while disabling the composer. `delivery_unavailable` has no message ID and can
+report subscription or stream failures as well as delivery failures. Mobile
+closes the socket and shows neutral live-delivery feedback; acknowledged
+messages remain visible, and any send still awaiting acknowledgement keeps its
+draft and `client_message_id` as uncertain across reconnect. Upstream error text
+is not shown and the UI does not claim which message, if any, was persisted.
+
+History, pagination, and reconnect catch-up remain in DIS-139. Focused verification
+passed on 2026-09-25: the shared message hook suite passed 21 tests, and the
+Mobile native adapter and conversation suites passed 19 tests. Full
+`npm run validate` exited 0: Shared 186 tests, Web 56, Mobile 34, formatting,
+lint, typechecks, the Web build, and Android/iOS Expo exports passed. These
+automated checks and exports are not live delivery evidence. On 2026-09-25,
+`docker info --format '{{.ServerVersion}}'` exited 0 and reported Docker
+29.7.2; `adb devices -l` exited 0 and listed no devices. Physical
+Android delivery through Gateway to Communications and receipt by a second
+connected client, including empty, oversized, forbidden, and failed-send cases,
+remains pending.
 
 ## Contract checklist
 

@@ -1,0 +1,488 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  clearActiveSession,
+  setActiveSession,
+  type SendChannelMessage,
+} from '@discordia/shared';
+
+import { mobileChannelMessagesAdapter } from './mobileChannelMessagesAdapter';
+
+const SERVER_ID = '11111111-1111-4111-8111-111111111111';
+const CHANNEL_ID = '22222222-2222-4222-8222-222222222222';
+const USER_ID = '33333333-3333-4333-8333-333333333333';
+const CLIENT_MESSAGE_ID = '44444444-4444-4444-8444-444444444444';
+
+vi.mock('./config', () => ({
+  loadMobileConfig: () => ({ apiBaseUrl: 'https://gateway.example.test/api/v1' }),
+}));
+
+class FakeWebSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  static instances: FakeWebSocket[] = [];
+
+  readonly sent: string[] = [];
+  readonly headers: Record<string, string>;
+  readyState = FakeWebSocket.CONNECTING;
+  closeCalls = 0;
+  onopen: (() => void) | null = null;
+  onmessage: ((event: WebSocketMessageEvent) => void) | null = null;
+  onerror: ((event: WebSocketErrorEvent) => void) | null = null;
+  onclose: ((event: WebSocketCloseEvent) => void) | null = null;
+
+  constructor(
+    readonly url: string,
+    readonly protocols: string | string[] | null | undefined,
+    options: { headers: Record<string, string> },
+  ) {
+    this.headers = options.headers;
+    FakeWebSocket.instances.push(this);
+  }
+
+  send(data: string) {
+    if (this.readyState !== FakeWebSocket.OPEN) {
+      throw new Error('socket is not open');
+    }
+    this.sent.push(data);
+  }
+
+  close() {
+    this.closeCalls += 1;
+    this.readyState = FakeWebSocket.CLOSED;
+    this.onclose?.({} as WebSocketCloseEvent);
+  }
+
+  open() {
+    this.readyState = FakeWebSocket.OPEN;
+    this.onopen?.();
+  }
+
+  emit(value: unknown) {
+    this.onmessage?.({ data: JSON.stringify(value) } as WebSocketMessageEvent);
+  }
+}
+
+const sendCommand: SendChannelMessage = {
+  serverId: SERVER_ID,
+  channelId: CHANNEL_ID,
+  clientMessageId: CLIENT_MESSAGE_ID,
+  content: 'Hola desde Mobile',
+};
+
+function wireMessage() {
+  return {
+    id: '55555555-5555-4555-8555-555555555555',
+    server_id: SERVER_ID,
+    channel_id: CHANNEL_ID,
+    author_id: USER_ID,
+    client_message_id: CLIENT_MESSAGE_ID,
+    sequence: 1,
+    content: sendCommand.content,
+    created_at: '2026-09-25T00:00:00Z',
+  };
+}
+
+function listener() {
+  return {
+    onStatus: vi.fn(),
+    onMessage: vi.fn(),
+    onError: vi.fn(),
+  };
+}
+
+function authenticate() {
+  setActiveSession({
+    accessToken: 'current-memory-token',
+    refreshToken: 'refresh-token',
+    tokenType: 'Bearer',
+    accessTokenExpiresAt: '2099-01-01T00:15:00Z',
+    sessionExpiresAt: '2099-01-02T00:00:00Z',
+    identity: {
+      userId: USER_ID,
+      sessionId: '66666666-6666-4666-8666-666666666666',
+      isStaff: false,
+    },
+  });
+}
+
+async function connect(nextListener = listener()) {
+  const opening = mobileChannelMessagesAdapter.connect(
+    { serverId: SERVER_ID, channelId: CHANNEL_ID },
+    nextListener,
+  );
+  const socket = FakeWebSocket.instances.at(-1);
+  if (!socket) throw new Error('WebSocket was not created');
+  socket.open();
+  socket.emit({ type: 'connected' });
+  return { connection: await opening, listener: nextListener, socket };
+}
+
+beforeEach(() => {
+  FakeWebSocket.instances = [];
+  authenticate();
+  vi.stubGlobal('WebSocket', FakeWebSocket);
+});
+
+afterEach(() => {
+  clearActiveSession();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('mobileChannelMessagesAdapter', () => {
+  it('uses the native bearer handshake and subscribes after socket readiness', async () => {
+    const nextListener = listener();
+    const opening = mobileChannelMessagesAdapter.connect(
+      { serverId: SERVER_ID, channelId: CHANNEL_ID },
+      nextListener,
+    );
+    const socket = FakeWebSocket.instances[0];
+    if (!socket) throw new Error('WebSocket was not created');
+
+    expect(socket.url).toBe('wss://gateway.example.test/ws');
+    expect(socket.protocols).toEqual([]);
+    expect(socket.headers).toEqual({
+      Authorization: 'Bearer current-memory-token',
+    });
+    expect(socket.sent).toEqual([]);
+
+    socket.open();
+    socket.emit({ type: 'connected' });
+    const connection = await opening;
+
+    expect(socket.sent).toEqual([
+      JSON.stringify({ type: 'subscribe', channel_id: CHANNEL_ID }),
+    ]);
+    expect(nextListener.onStatus).toHaveBeenLastCalledWith('connected');
+    connection.close();
+  });
+
+  it('parses acknowledgements and broadcasts into the shared message contract', async () => {
+    const connected = await connect();
+    const sending = connected.connection.send(sendCommand);
+    expect(JSON.parse(connected.socket.sent[1] ?? '{}')).toEqual({
+      type: 'send_message',
+      server_id: SERVER_ID,
+      channel_id: CHANNEL_ID,
+      client_message_id: CLIENT_MESSAGE_ID,
+      content: sendCommand.content,
+    });
+
+    connected.socket.emit({
+      type: 'message_ack',
+      client_message_id: CLIENT_MESSAGE_ID,
+      message: wireMessage(),
+    });
+    await expect(sending).resolves.toMatchObject({
+      clientMessageId: CLIENT_MESSAGE_ID,
+      serverId: SERVER_ID,
+      channelId: CHANNEL_ID,
+      authorId: USER_ID,
+      own: true,
+      sequence: 1,
+    });
+    connected.socket.emit({
+      type: 'message_created',
+      channel_id: CHANNEL_ID,
+      message: wireMessage(),
+    });
+    expect(connected.listener.onMessage).toHaveBeenCalledTimes(2);
+    connected.connection.close();
+  });
+
+  it('turns forbidden and validation envelopes into safe typed errors', async () => {
+    const forbidden = await connect();
+    const forbiddenSend = forbidden.connection.send(sendCommand);
+    forbidden.socket.emit({
+      type: 'error',
+      code: 'forbidden',
+      message: 'private authorization details',
+    });
+    await expect(forbiddenSend).rejects.toMatchObject({
+      code: 'forbidden',
+      message: 'No tenés permiso para enviar mensajes en este canal.',
+    });
+    expect(JSON.stringify(forbidden.listener.onError.mock.calls)).not.toContain(
+      'private authorization details',
+    );
+    forbidden.connection.close();
+
+    const invalid = await connect();
+    const invalidSend = invalid.connection.send(sendCommand);
+    invalid.socket.emit({
+      type: 'error',
+      code: 'validation_error',
+      message: 'private validator details',
+    });
+    await expect(invalidSend).rejects.toMatchObject({ code: 'validation' });
+    expect(JSON.stringify(invalid.listener.onError.mock.calls)).not.toContain(
+      'private validator details',
+    );
+    invalid.connection.close();
+  });
+
+  it('keeps the socket usable after a rejected message format', async () => {
+    const connected = await connect();
+    const rejectedSend = connected.connection.send(sendCommand);
+    connected.socket.emit({
+      type: 'error',
+      code: 'validation_error',
+      message: 'private validator details',
+    });
+    await expect(rejectedSend).rejects.toMatchObject({ code: 'validation' });
+
+    expect(connected.listener.onError).not.toHaveBeenCalled();
+    expect(connected.socket.closeCalls).toBe(0);
+
+    const corrected = {
+      ...sendCommand,
+      clientMessageId: '77777777-7777-4777-8777-777777777777',
+      content: 'Mensaje corregido',
+    };
+    const acceptedSend = connected.connection.send(corrected);
+    connected.socket.emit({
+      type: 'message_ack',
+      client_message_id: corrected.clientMessageId,
+      message: {
+        ...wireMessage(),
+        client_message_id: corrected.clientMessageId,
+        content: corrected.content,
+      },
+    });
+    await expect(acceptedSend).resolves.toMatchObject({
+      clientMessageId: corrected.clientMessageId,
+      content: corrected.content,
+    });
+    connected.connection.close();
+  });
+
+  it('keeps an acknowledged message visible after an uncorrelated delivery failure', async () => {
+    const connected = await connect();
+    const sending = connected.connection.send(sendCommand);
+    connected.socket.emit({
+      type: 'message_ack',
+      client_message_id: CLIENT_MESSAGE_ID,
+      message: wireMessage(),
+    });
+    await expect(sending).resolves.toMatchObject({
+      clientMessageId: CLIENT_MESSAGE_ID,
+    });
+
+    connected.socket.emit({
+      type: 'error',
+      code: 'delivery_unavailable',
+      message: 'Message was saved but live delivery is temporarily unavailable',
+    });
+    expect(connected.listener.onMessage).toHaveBeenCalledOnce();
+    expect(connected.listener.onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'delivery_failed',
+        message:
+          'Se interrumpió la entrega en vivo. El resultado de un mensaje pendiente puede ser incierto.',
+      }),
+    );
+    expect(connected.socket.closeCalls).toBe(1);
+    expect(JSON.stringify(connected.listener.onError.mock.calls)).not.toContain(
+      'Message was saved but live delivery is temporarily unavailable',
+    );
+    connected.connection.close();
+  });
+
+  it('keeps a later pending send uncertain when delivery failure has no message ID', async () => {
+    const connected = await connect();
+    const firstSend = connected.connection.send(sendCommand);
+    connected.socket.emit({
+      type: 'message_ack',
+      client_message_id: CLIENT_MESSAGE_ID,
+      message: wireMessage(),
+    });
+    await expect(firstSend).resolves.toMatchObject({
+      clientMessageId: CLIENT_MESSAGE_ID,
+    });
+
+    const nextCommand = {
+      ...sendCommand,
+      clientMessageId: '77777777-7777-4777-8777-777777777777',
+      content: 'Segundo mensaje pendiente',
+    };
+    const nextSend = connected.connection.send(nextCommand);
+    connected.socket.emit({
+      type: 'error',
+      code: 'delivery_unavailable',
+      message: 'private live delivery details',
+    });
+
+    await expect(nextSend).rejects.toMatchObject({ code: 'connection' });
+    expect(connected.listener.onMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ clientMessageId: CLIENT_MESSAGE_ID }),
+    );
+    expect(connected.listener.onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'delivery_failed',
+        message:
+          'Se interrumpió la entrega en vivo. El resultado de un mensaje pendiente puede ser incierto.',
+      }),
+    );
+    expect(connected.listener.onMessage).toHaveBeenCalledTimes(1);
+    expect(connected.socket.closeCalls).toBe(1);
+    expect(JSON.stringify(connected.listener.onError.mock.calls)).not.toContain(
+      'private live delivery details',
+    );
+    connected.connection.close();
+  });
+
+  it('does not lose live delivery feedback when a broadcast follows an acknowledgement', async () => {
+    const connected = await connect();
+    const sending = connected.connection.send(sendCommand);
+    connected.socket.emit({
+      type: 'message_ack',
+      client_message_id: CLIENT_MESSAGE_ID,
+      message: wireMessage(),
+    });
+    await expect(sending).resolves.toMatchObject({
+      clientMessageId: CLIENT_MESSAGE_ID,
+    });
+    connected.socket.emit({
+      type: 'message_created',
+      channel_id: CHANNEL_ID,
+      message: {
+        ...wireMessage(),
+        id: '88888888-8888-4888-8888-888888888888',
+        client_message_id: '99999999-9999-4999-8999-999999999999',
+        sequence: 2,
+      },
+    });
+    connected.socket.emit({ type: 'error', code: 'delivery_unavailable' });
+
+    expect(connected.listener.onMessage).toHaveBeenCalledTimes(2);
+    expect(connected.listener.onError).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'delivery_failed' }),
+    );
+    connected.connection.close();
+  });
+
+  it('reports live delivery failure without implying a message was acknowledged', async () => {
+    const connected = await connect();
+    connected.socket.emit({ type: 'error', code: 'delivery_unavailable' });
+
+    expect(connected.listener.onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'delivery_failed',
+        message:
+          'Se interrumpió la entrega en vivo. El resultado de un mensaje pendiente puede ser incierto.',
+      }),
+    );
+    expect(connected.listener.onMessage).not.toHaveBeenCalled();
+    expect(connected.socket.closeCalls).toBe(1);
+    connected.connection.close();
+  });
+
+  it('reports a validation error when no send is pending', async () => {
+    const connected = await connect();
+    connected.socket.emit({
+      type: 'error',
+      code: 'invalid_format',
+      message: 'private subscription validator details',
+    });
+
+    expect(connected.listener.onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'unavailable',
+        message: 'No pudimos acceder a este canal. Intentá nuevamente.',
+      }),
+    );
+    expect(JSON.stringify(connected.listener.onError.mock.calls)).not.toContain(
+      'private subscription validator details',
+    );
+    connected.connection.close();
+  });
+
+  it('rejects connection readiness after the bounded handshake timeout', async () => {
+    vi.useFakeTimers();
+    const nextListener = listener();
+    const opening = mobileChannelMessagesAdapter.connect(
+      { serverId: SERVER_ID, channelId: CHANNEL_ID },
+      nextListener,
+    );
+    const socket = FakeWebSocket.instances[0];
+    if (!socket) throw new Error('WebSocket was not created');
+
+    const rejected = expect(opening).rejects.toMatchObject({
+      code: 'connection',
+    });
+    await vi.advanceTimersByTimeAsync(10_001);
+    await rejected;
+    expect(socket.closeCalls).toBe(1);
+    expect(nextListener.onStatus).toHaveBeenLastCalledWith('error');
+  });
+
+  it('closes a socket still connecting when its channel owner unmounts', async () => {
+    const controller = new AbortController();
+    const opening = mobileChannelMessagesAdapter.connect(
+      {
+        serverId: SERVER_ID,
+        channelId: CHANNEL_ID,
+        signal: controller.signal,
+      },
+      listener(),
+    );
+    const socket = FakeWebSocket.instances[0];
+    if (!socket) throw new Error('WebSocket was not created');
+    const rejected = expect(opening).rejects.toMatchObject({
+      code: 'connection',
+    });
+
+    controller.abort();
+    await rejected;
+
+    expect(socket.closeCalls).toBe(1);
+  });
+
+  it('rejects a send after the bounded acknowledgement timeout', async () => {
+    vi.useFakeTimers();
+    const connected = await connect();
+    const sending = connected.connection.send(sendCommand);
+
+    const rejected = expect(sending).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    await vi.advanceTimersByTimeAsync(10_001);
+    await rejected;
+    expect(connected.listener.onMessage).not.toHaveBeenCalled();
+    connected.connection.close();
+  });
+
+  it('closes the native socket and ignores events after teardown', async () => {
+    const connected = await connect();
+    connected.connection.close();
+    connected.socket.emit({
+      type: 'message_created',
+      channel_id: CHANNEL_ID,
+      message: wireMessage(),
+    });
+
+    expect(connected.socket.closeCalls).toBe(1);
+    expect(connected.listener.onStatus).toHaveBeenLastCalledWith('closed');
+    expect(connected.listener.onMessage).not.toHaveBeenCalled();
+  });
+
+  it('reports channel subscription denial without changing socket readiness', async () => {
+    const connected = await connect();
+    connected.socket.emit({
+      type: 'error',
+      code: 'forbidden',
+      message: 'Access denied to channel',
+    });
+
+    expect(connected.listener.onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'forbidden',
+        message: 'No tenés permiso para acceder a este canal.',
+      }),
+    );
+    expect(connected.listener.onStatus).toHaveBeenLastCalledWith('connected');
+    connected.connection.close();
+  });
+});

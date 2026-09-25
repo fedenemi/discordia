@@ -14,6 +14,7 @@ const adapter = vi.hoisted(() => ({
 vi.mock('../../core/mobileServersAdapter', () => ({ mobileServersAdapter: adapter }));
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
 vi.mock('expo-router', () => ({ useFocusEffect: vi.fn() }));
+vi.mock('expo-crypto', () => ({ randomUUID: vi.fn() }));
 vi.mock('react-native', () => {
   function host(name: string) {
     return function Host({
@@ -85,7 +86,9 @@ async function enterName(root: TestInstance, name: string) {
 
 async function render() {
   const view: Root = createRoot({ textComponentTypes: ['Text'] });
-  await act(async () => view.render(<ServerDetails id="server-1" back={vi.fn()} />));
+  await act(async () =>
+    view.render(<ServerDetails id="server-1" back={vi.fn()} openChannel={vi.fn()} />),
+  );
   return view;
 }
 
