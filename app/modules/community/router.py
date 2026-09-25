@@ -3,13 +3,14 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_session
 from app.modules.community.deps import get_current_user_id, get_invitation_service
-from app.modules.community.invitations import InvitationService
+from app.modules.community.invitations import InvitationService, InvitationUnavailableError
 from app.modules.community.schemas import (
     ChannelDeletionResponse,
     ChannelDetailResponse,
@@ -19,8 +20,10 @@ from app.modules.community.schemas import (
     CreateServerRequest,
     CreateServerResponse,
     DeleteChannelRequest,
+    InvitationJoinResponse,
     InvitationPageRequest,
     InvitationPageResponse,
+    RedeemInvitationRequest,
     ServerListQuery,
     ServerListResponse,
     ServerNavigationResponse,
@@ -159,6 +162,42 @@ async def delete_channel_endpoint(
 
 
 Invitations = Annotated[InvitationService, Depends(get_invitation_service)]
+
+
+@router.post(
+    "/invitations/redeem",
+    response_model=InvitationJoinResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Join a server through a valid invitation",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {"schema": RedeemInvitationRequest.model_json_schema()}
+            },
+        }
+    },
+)
+async def redeem_invitation_endpoint(
+    request: Request,
+    user_id: CurrentUserId,
+    invitations: Invitations,
+    response: Response,
+) -> InvitationJoinResponse:
+    """Parse the secret without letting validation errors echo request input.
+
+    FastAPI's default request-body error includes invalid input values, which
+    could include this bearer. The explicit boundary returns the same safe error
+    for malformed bodies as for unusable invitations. Success follows commit.
+    """
+    try:
+        body = RedeemInvitationRequest.model_validate(await request.json())
+    except (ValueError, UnicodeDecodeError, ValidationError):
+        raise InvitationUnavailableError from None
+    result = await invitations.redeem(user_id, body.token)
+    response.status_code = 201 if result.joined else 200
+    response.headers["Cache-Control"] = "no-store"
+    return InvitationJoinResponse.model_validate(result)
 
 
 @router.post(

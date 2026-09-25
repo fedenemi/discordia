@@ -390,3 +390,21 @@ class InvitationPageResponse(BaseModel):
 
     invitations: list[InvitationResponse]
     next_cursor: UUID | None
+
+
+class RedeemInvitationRequest(BaseModel):
+    """Accept the fragment bearer only in a protected request body."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    token: str
+
+
+class InvitationJoinResponse(BaseModel):
+    """Give clients enough identity to navigate without exposing invitation state."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    server_id: UUID
+    membership_id: UUID
+    joined: bool
