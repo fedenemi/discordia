@@ -77,7 +77,7 @@ function useScopedMessageList(serverId: string, channelId: string) {
     (page: readonly ChannelMessage[]) => {
       historyBaseRef.current = {
         destination,
-        sequence: page.at(-1)?.sequence ?? 0,
+        sequence: page.length ? page[0].sequence - 1 : 0,
       };
     },
     [destination],
@@ -635,6 +635,9 @@ export function useChannelMessages(
 
   return {
     messages: messages.messages,
+    contiguousSequence: history.historyReady
+      ? messages.getRecoveryCursor()
+      : undefined,
     draft: draft.draft,
     setDraft: draft.setDraft,
     draftError: draft.draftError,

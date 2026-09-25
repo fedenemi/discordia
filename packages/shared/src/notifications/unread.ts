@@ -9,12 +9,20 @@ export type UnreadAdapter = Readonly<{
     serverId: string,
     signal: AbortSignal,
   ): Promise<ServerUnreadSnapshot>;
+  markChannel?(
+    serverId: string,
+    channelId: string,
+    sequence: number,
+    signal: AbortSignal,
+  ): Promise<number>;
+  markAll?(signal: AbortSignal): Promise<void>;
 }>;
 
 export type UnreadErrorCode =
   | 'session_expired'
   | 'unavailable'
   | 'service_unavailable'
+  | 'read_conflict'
   | 'network_error'
   | 'unexpected_response';
 
@@ -38,6 +46,8 @@ export function unreadErrorMessage(error: unknown): string {
       return 'Este servidor ya no está disponible.';
     case 'service_unavailable':
       return 'La actividad sin leer no está disponible por el momento.';
+    case 'read_conflict':
+      return 'El mensaje todavía no se puede confirmar. Intentá nuevamente.';
     case 'network_error':
       return 'No pudimos consultar la actividad sin leer.';
     case 'unexpected_response':

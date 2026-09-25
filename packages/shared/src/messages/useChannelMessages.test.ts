@@ -774,6 +774,21 @@ describe('useChannelMessages', () => {
     expect(contexts[2].afterSequence).toBe(3);
   });
 
+  it('does not treat a gap in the first history page as viewed progress', async () => {
+    const service: ChannelMessagesAdapter = {
+      loadHistory: async () => ({ messages: [messageAt(1), messageAt(3)] }),
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    };
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', service),
+    );
+    await waitFor(() => expect(result.current.historyReady).toBe(true));
+    expect(result.current.contiguousSequence).toBe(1);
+  });
+
   it('does not use a live event as the reconnect cursor if initial history failed', async () => {
     const contexts: Array<{ afterSequence?: number }> = [];
     const listeners: ChannelMessagesListener[] = [];
