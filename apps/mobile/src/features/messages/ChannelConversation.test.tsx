@@ -33,6 +33,10 @@ vi.mock('react-native', () => {
   }
   return {
     ActivityIndicator: host('ActivityIndicator'),
+    AppState: {
+      currentState: 'active',
+      addEventListener: () => ({ remove: () => undefined }),
+    },
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
     Platform: { OS: 'android' },
     Pressable: host('Pressable'),
