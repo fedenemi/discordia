@@ -89,7 +89,7 @@ describe('channel message contract', () => {
           'forbidden',
         ),
       ),
-    ).toBe('No tenés permiso para escribir acá.');
+    ).toBe('No tenés permiso para usar este canal.');
     expect(channelMessagesErrorMessage(new Error('socket secret'))).toBe(
       'No pudimos completar la operación. Intentá nuevamente.',
     );
@@ -100,6 +100,6 @@ describe('channel message contract', () => {
       channelMessagesErrorMessage(
         new ChannelMessagesError('private upstream response', 'forbidden'),
       ),
-    ).toBe('No tenés permiso para escribir acá.');
+    ).toBe('No tenés permiso para usar este canal.');
   });
 });
