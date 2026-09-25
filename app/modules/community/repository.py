@@ -20,6 +20,7 @@ from app.modules.community.models import (
     Role,
     RolePermission,
     Server,
+    ServerBan,
 )
 
 # Baseline permissions granted to every member via the default role.
@@ -673,6 +674,100 @@ class SqlAlchemyInvitationRepository:
                 select(Server.id).where(Server.id == server_id).with_for_update()
             )
             is not None
+        )
+
+    async def find_by_token_hash(self, token_hash: bytes) -> InvitationDetails | None:
+        """Find the owning server without locking; redemption rechecks after locking."""
+        row = await self._session.scalar(
+            select(Invitation).where(Invitation.token_hash == token_hash)
+        )
+        return _invitation_details(row) if row is not None else None
+
+    async def active_ban_exists(self, server_id: UUID, user_id: UUID) -> bool:
+        """Consult current moderation state only after the server mutation fence."""
+        return (
+            await self._session.scalar(
+                select(ServerBan.id).where(
+                    ServerBan.server_id == server_id,
+                    ServerBan.user_id == user_id,
+                    ServerBan.revoked_at.is_(None),
+                )
+            )
+            is not None
+        )
+
+    async def find_membership(self, server_id: UUID, user_id: UUID) -> UUID | None:
+        """Return the current incarnation after the ban check, if one exists."""
+        return await self._session.scalar(
+            select(Membership.id).where(
+                Membership.server_id == server_id, Membership.user_id == user_id
+            )
+        )
+
+    async def create_membership(self, server_id: UUID, user_id: UUID) -> UUID:
+        """Stage a new membership with exactly the server's current default role.
+
+        The caller holds the server lock, so a cooperating default-role change
+        cannot interleave. Flush the membership before its composite-key role
+        assignment; neither row becomes visible until the caller commits.
+        """
+        default_role_id = await self._session.scalar(
+            select(Server.default_role_id).where(Server.id == server_id)
+        )
+        assert default_role_id is not None
+        membership = Membership(server_id=server_id, user_id=user_id)
+        self._session.add(membership)
+        await self._session.flush([membership])
+        self._session.add(
+            MembershipRole(
+                server_id=server_id,
+                membership_id=membership.id,
+                role_id=default_role_id,
+                assigned_by_user_id=None,
+            )
+        )
+        return membership.id
+
+    async def consume_use(self, invitation_id: UUID) -> None:
+        """Stage one use after the locked invitation passed the shared validity rule."""
+        await self._session.execute(
+            update(Invitation)
+            .where(Invitation.id == invitation_id)
+            .values(use_count=Invitation.use_count + 1)
+        )
+
+    async def record_join_event(
+        self, server_id: UUID, user_id: UUID, membership_id: UUID, changed_at: datetime
+    ) -> None:
+        """Fence access and persist notification intent in the join transaction.
+
+        The outbox ID stays stable across broker retries. Notifications can apply
+        the versioned event later, while Servers' committed membership is already
+        authoritative for synchronous access decisions.
+        """
+        version = (
+            await self._session.execute(
+                update(Server)
+                .where(Server.id == server_id)
+                .values(access_version=Server.access_version + 1)
+                .returning(Server.access_version)
+            )
+        ).scalar_one()
+        self._session.add(
+            CommunityOutbox(
+                server_id=server_id,
+                event_type="servers.membership_changed.v1",
+                access_version=version,
+                payload={
+                    "server_id": str(server_id),
+                    "user_id": str(user_id),
+                    "membership_id": str(membership_id),
+                    "present": True,
+                    "access_version": version,
+                    "actor_id": str(user_id),
+                    "changed_at": changed_at.isoformat(),
+                },
+            )
         )
 
     async def find_actor(self, server_id: UUID, user_id: UUID) -> InvitationActor | None:
