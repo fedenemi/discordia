@@ -38,8 +38,8 @@ cross-client broadcast. Production transport and physical-device acceptance
 remain pending an approved native WebSocket credential handshake. DIS-134
 routing and DIS-150 access decisions are complete.
 
-DIS-139 reuses the shared opaque history cursor and last-sequence catch-up. The
-Mobile screen loads the recent page, offers accessible older-page loading,
-keeps chronological order and announces messages recovered after a brief
-disconnect. This remains fixture-backed and does not define a production cursor
+DIS-139 reuses the shared opaque history cursor and catch-up from the last
+contiguous sequence. The Mobile screen loads the recent page, offers accessible
+older-page loading, keeps chronological order and announces messages recovered
+after a brief disconnect. This remains fixture-backed and does not define a production cursor
 or prove native realtime behavior. Physical-device acceptance stays pending.

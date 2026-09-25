@@ -95,8 +95,9 @@ message when acknowledgement and broadcast both arrive.
 
 This is not live messaging evidence. DIS-134 and DIS-150 are complete; the
 default adapter remains an isolated fixture until the native credential
-handshake is approved. DIS-139 presents paginated history and sequence-based
-catch-up through the shared adapter without claiming a backend cursor format.
+handshake is approved. DIS-139 presents paginated history and resumes from the
+last contiguous sequence through the shared adapter without claiming a backend
+cursor format.
 Android/iOS exports prove bundling only; physical-device acceptance must be
 recorded separately.
 
