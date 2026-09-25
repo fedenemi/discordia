@@ -1,4 +1,4 @@
-# ADR 0008: Mobile resumes from contiguous channel history
+# ADR 0009: Mobile resumes from contiguous channel history
 
 ## Decision
 
