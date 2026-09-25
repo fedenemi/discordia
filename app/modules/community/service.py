@@ -41,8 +41,9 @@ async def create_server(
     not yet translate a simultaneous insert conflict into a replay response, so the
     current idempotency guarantee is narrower than full concurrent duplicate handling.
 
-    The returned flag is true only for the transaction committed by this call. Server
-    creation currently stages no community outbox event.
+    The returned flag is true only for the transaction committed by this call. A new
+    server stages the owner's membership event in the same transaction so Notifications
+    can initialize unread state after the commit.
     """
     # Idempotency check: return existing server if request_id was already used.
     existing = await repository.find_server_by_creation_request(

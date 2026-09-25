@@ -63,6 +63,11 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8002
 
 The Docker environment is managed by the `discordia-infra` repository.
 
+Creating a server commits an initial `servers.membership_changed.v1` outbox event
+for its owner. Migration `0003_owner_membership_backfill` queues the same projection
+input for owners of servers created before this behavior existed, allowing
+Notifications to serve unread snapshots for both old and new communities.
+
 Channel deletion commits an immediate access fence and a durable outbox row.
 Local Compose supplies `RABBITMQ_*` settings so the background publisher can
 send `servers.channel_deleted.v1` and Servers can consume the two owner receipts.
