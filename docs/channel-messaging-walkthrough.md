@@ -69,6 +69,9 @@ A `subscribe` or `send_message` command includes channel identifiers, never trus
 identity. Communications asks the Servers-owned internal decision endpoint using the
 Gateway-confirmed user ID. A valid login with no channel permission receives
 `forbidden`; it is not logged out because authentication succeeded.
+`connected` means the socket opened. Only `subscribed` means the channel passed
+authorization and recovery and is receiving live messages; the client can now
+read its first HTTP history page without a gap.
 
 The isolated Infra assertion supplies the same request/response contract with a
 deterministic fixture until the real DIS-150 producer is integrated.
@@ -97,7 +100,7 @@ and broadcast deduplicates by persisted message ID.
 
 ## 7. Reconnect and failure
 
-A reconnecting client sends its highest seen sequence as `subscribe.after`.
+A reconnecting client sends its last contiguous sequence as `subscribe.after`.
 Communications first binds live delivery, snapshots MongoDB's durable high-water
 sequence, and buffers new live events while it sends persisted messages through that
 snapshot in order. It then drops buffered duplicates at or below the snapshot and
