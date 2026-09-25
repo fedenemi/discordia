@@ -70,9 +70,15 @@ maps to `null`. Seven days is the initial choice. Use limits remain independent.
 
 The Servers deployment must include DIS-124 and configure its existing
 `INVITATIONS_LANDING_URL`. The client copies that complete URL unchanged. New-link
-creation has no automatic retry or idempotency guarantee. Joining and landing/login
-continuation remain DIS-127/DIS-128. See the [decisions and code walkthrough](../../../docs/invitations-decisions.md)
+creation has no automatic retry or idempotency guarantee. See the [decisions and code walkthrough](../../../docs/invitations-decisions.md)
 for token handling, session isolation, limits, errors, and verification boundaries.
+
+Joining opens `/invite#token=<bearer>`, removes the fragment from history, and
+requires login plus confirmation before sending the bearer in a protected Gateway
+request body. `200` (existing member) and `201` (new member) navigate to the
+server. Servers uses the same `404` for invalid links and bans; Web cannot reveal
+which condition applies. The page offers an explicit Android handoff to the
+native `discordia://invite` route. See the [Web joining decision](../../../docs/adr/0004-web-invitation-entry.md).
 
 ## Backend boundary
 

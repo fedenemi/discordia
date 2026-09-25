@@ -45,6 +45,11 @@ before calling Gateway. Reset success returns to login and does not create a
 session. The email opens the Web recovery page, which offers an explicit handoff
 to the native scheme. That handoff still needs a physical-device check.
 
+Mobile joining uses the protected redemption adapter shared with Web. The HTTPS
+landing page offers an explicit `discordia://invite` handoff; Mobile removes the
+fragment, holds the bearer in memory through login, asks for confirmation, and
+opens the server returned by Servers. See the [Mobile entry decision](../../../docs/adr/0005-mobile-invitation-entry.md).
+
 Mobile channel deletion uses the approved Servers DELETE through the Gateway. A
 native confirmation collects the exact channel name; an accepted response removes
 the channel from navigation while downstream history and read-state cleanup runs.
