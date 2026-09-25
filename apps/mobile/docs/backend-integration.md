@@ -54,17 +54,17 @@ service code.
 
 ## Transport decision
 
-| Need                                                 | Intended transport                                            | Current state                                               |
-| ---------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------- |
-| Register, sign in and manage the current session     | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts                |
-| Create and open a server                             | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending                   |
-| Create text and voice channel metadata               | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android                 |
-| Create, list, share, and revoke server invitations   | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                  |
-| Save a profile, change a role, load a list or history | Versioned HTTP through the gateway                           | Contract pending                                            |
-| Deliver a live channel message                       | Authenticated WebSocket through the gateway to Communications | Mobile live adapter implemented; Android acceptance pending |
-| Deliver presence, room changes, or call signaling    | Authenticated WebSocket through the gateway to Communications | Protocol pending                                            |
-| Send audio, video, or screen frames                  | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending                   |
-| Notify a user away from the app                      | Notification provider owned by Notifications                  | Push registration and delivery contract pending             |
+| Need                                                  | Intended transport                                            | Current state                                               |
+| ----------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------- |
+| Register, sign in and manage the current session      | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts                |
+| Create and open a server                              | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending                   |
+| Create text and voice channel metadata                | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android                 |
+| Create, list, share, and revoke server invitations    | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                  |
+| Save a profile, change a role, load a list or history | Versioned HTTP through the gateway                            | Contract pending                                            |
+| Deliver a live channel message                        | Authenticated WebSocket through the gateway to Communications | Mobile live adapter implemented; Android acceptance pending |
+| Deliver presence, room changes, or call signaling     | Authenticated WebSocket through the gateway to Communications | Protocol pending                                            |
+| Send audio, video, or screen frames                   | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending                   |
+| Notify a user away from the app                       | Notification provider owned by Notifications                  | Push registration and delivery contract pending             |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
@@ -107,14 +107,32 @@ unchanged failed draft reuses its `client_message_id` on retry, protecting
 against an acknowledgement lost after persistence. The adapter uses 10-second
 connection-readiness and acknowledgement timeouts, maps server errors to safe
 messages, preserves failed drafts, disables composition after `forbidden`, and
-closes a pending or ready socket when the screen unmounts.
+closes a pending or ready socket when the screen unmounts. Each connection
+attempt has an `AbortController`; channel changes, retries, and terminal errors
+abort it too, so a socket waiting for `connected` cannot outlive the screen.
+Mobile passes Expo Crypto's native `randomUUID()` into the shared hook so native
+message IDs do not depend on `globalThis.crypto.randomUUID`; the shared browser
+default remains available to Web.
 
-History, pagination, and reconnect catch-up remain in DIS-139. `npm run validate`
-exited 0 on 2026-09-25: Shared 163 tests, Web 47, Mobile 24, the Web build, and
-Android/iOS Expo exports passed. These automated checks and exports are not live
-delivery evidence. On 2026-09-25,
-`docker info --format '{{.ServerVersion}}'` exited 1 because the Docker API pipe
-was unavailable; `adb devices -l` exited 0 and listed no devices. Physical
+A Communications validation error rejects only a pending send and keeps the
+socket available for a corrected draft. With no command pending, validation is
+reported to the screen as a terminal connection error so a rejected subscription
+cannot appear connected. `forbidden` is terminal and leaves the draft visible
+while disabling the composer. `delivery_unavailable` has no message ID and can
+report subscription or stream failures as well as delivery failures. Mobile
+closes the socket and shows neutral live-delivery feedback; acknowledged
+messages remain visible, and any send still awaiting acknowledgement keeps its
+draft and `client_message_id` as uncertain across reconnect. Upstream error text
+is not shown and the UI does not claim which message, if any, was persisted.
+
+History, pagination, and reconnect catch-up remain in DIS-139. Focused verification
+passed on 2026-09-25: the shared message hook suite passed 21 tests, and the
+Mobile native adapter and conversation suites passed 19 tests. Full
+`npm run validate` exited 0: Shared 186 tests, Web 56, Mobile 34, formatting,
+lint, typechecks, the Web build, and Android/iOS Expo exports passed. These
+automated checks and exports are not live delivery evidence. On 2026-09-25,
+`docker info --format '{{.ServerVersion}}'` exited 0 and reported Docker
+29.7.2; `adb devices -l` exited 0 and listed no devices. Physical
 Android delivery through Gateway to Communications and receipt by a second
 connected client, including empty, oversized, forbidden, and failed-send cases,
 remains pending.
