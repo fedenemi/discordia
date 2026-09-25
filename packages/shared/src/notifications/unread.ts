@@ -35,7 +35,7 @@ export function unreadErrorMessage(error: unknown): string {
     case 'session_expired':
       return 'La sesión terminó. Volvé a iniciar sesión.';
     case 'unavailable':
-      return 'Este servidor ya no está disponible.';
+      return 'No pudimos consultar la actividad sin leer.';
     case 'service_unavailable':
       return 'La actividad sin leer no está disponible por el momento.';
     case 'network_error':
