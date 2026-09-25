@@ -194,14 +194,16 @@
   margin-left: auto;
 }
 .unread-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
   margin: -20px 0 28px;
   color: #c8c7dc;
 }
 .unread-feedback-error {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 12px;
   padding: 12px 14px;
   border: 1px solid #6d5560;
   border-radius: 10px;
