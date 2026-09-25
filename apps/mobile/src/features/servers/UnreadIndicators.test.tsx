@@ -163,6 +163,27 @@ afterEach(() => {
 });
 
 describe('Mobile unread indicators', () => {
+  it('offers mark-all and refreshes indicators after a failed partial request', async () => {
+    const readServer = vi
+      .fn<UnreadAdapter['readServer']>()
+      .mockResolvedValueOnce(snapshot(firstServer.id, true, ['text-1']))
+      .mockResolvedValue(snapshot(firstServer.id, false));
+    const markAll = vi
+      .fn<NonNullable<UnreadAdapter['markAll']>>()
+      .mockRejectedValueOnce(new UnreadError('service_unavailable'));
+    const view = await renderList({ readServer, markAll });
+    expect(text(view.container, 'Actividad sin leer')).toBeDefined();
+
+    await settle(() => button(view.container, 'Marcar todo como leído').props.onPress());
+    expect(markAll).toHaveBeenCalledTimes(1);
+    expect(readServer).toHaveBeenCalledTimes(2);
+    expect(text(view.container, 'Actividad sin leer')).toBeUndefined();
+    expect(
+      text(view.container, 'La actividad sin leer no está disponible por el momento.'),
+    ).toBeDefined();
+    await act(async () => view.unmount());
+  });
+
   it('shows aggregate server and text-channel activity with accessible labels, but no voice badge', async () => {
     const unreadAdapter: UnreadAdapter = {
       readServer: vi.fn(async id => snapshot(id, true, ['text-1', 'voice-1'])),
