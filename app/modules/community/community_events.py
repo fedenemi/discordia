@@ -1,9 +1,9 @@
-"""Move a committed channel deletion through its outbox and record owner receipts.
+"""Publish committed community events and record channel deletion receipts.
 
-The HTTP request commits the access fence and outbox row together. This worker sends
-the stable event later, so a broker outage cannot undo an accepted deletion. Broker
-confirmation precedes the database update; a crash between them can resend the same
-event, which the two data owners must handle idempotently.
+The HTTP request commits authoritative state and an outbox row together. This
+worker sends stable events later, so a broker outage cannot undo an accepted
+join or deletion. Broker confirmation can precede the database progress update;
+consumers must handle a repeated event ID.
 """
 
 import asyncio
@@ -23,18 +23,21 @@ from app.modules.community.repository import record_purge_acknowledgement
 
 logger = logging.getLogger(__name__)
 DELETION_EVENT = "servers.channel_deleted.v1"
+MEMBERSHIP_EVENT = "servers.membership_changed.v1"
 HISTORY_ACK = "communications.channel_history_deleted.v1"
 STATE_ACK = "notifications.channel_state_deleted.v1"
 
 
-class DeletionEventPublisher(Protocol):
+class CommunityEventPublisher(Protocol):
     """Publish one persistent event and return only after broker confirmation."""
 
-    async def publish(self, event_id: UUID, occurred_at: datetime, body: bytes) -> None: ...
+    async def publish(
+        self, event_id: UUID, occurred_at: datetime, event_type: str, body: bytes
+    ) -> None: ...
 
 
-class ChannelDeletionPublisherWorker:
-    """Claim due deletion rows with a lock held through each bounded broker call.
+class CommunityOutboxPublisherWorker:
+    """Claim due event rows with a lock held through each bounded broker call.
 
     ``SKIP LOCKED`` lets another Servers process work without publishing the same
     row concurrently. A rollback after a crash releases the row for retry. No retry
@@ -44,7 +47,7 @@ class ChannelDeletionPublisherWorker:
     def __init__(
         self,
         session_factory: SessionFactory,
-        publisher: DeletionEventPublisher,
+        publisher: CommunityEventPublisher,
         poll_seconds: float,
     ) -> None:
         self._session_factory = session_factory
@@ -58,7 +61,7 @@ class ChannelDeletionPublisherWorker:
             try:
                 processed = await self.run_once()
             except Exception:
-                logger.exception("Channel deletion outbox poll failed")
+                logger.exception("Community outbox poll failed")
                 processed = False
             if not processed:
                 with suppress(TimeoutError):
@@ -75,7 +78,7 @@ class ChannelDeletionPublisherWorker:
             row = await session.scalar(
                 select(CommunityOutbox)
                 .where(
-                    CommunityOutbox.event_type == DELETION_EVENT,
+                    CommunityOutbox.event_type.in_((DELETION_EVENT, MEMBERSHIP_EVENT)),
                     CommunityOutbox.published_at.is_(None),
                     CommunityOutbox.failed_at.is_(None),
                     CommunityOutbox.available_at <= now,
@@ -89,14 +92,13 @@ class ChannelDeletionPublisherWorker:
             row.attempt_count += 1
             payload = dict(row.payload)
             # Notifications requires canonical UTC Z timestamps on the shared wire.
-            requested_at = datetime.fromisoformat(str(payload["requested_at"]))
-            payload["requested_at"] = (
-                requested_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
-            )
+            timestamp_key = "requested_at" if row.event_type == DELETION_EVENT else "changed_at"
+            event_time = datetime.fromisoformat(str(payload[timestamp_key]))
+            payload[timestamp_key] = event_time.astimezone(UTC).isoformat().replace("+00:00", "Z")
             body = json.dumps(
                 {
                     "id": str(row.id),
-                    "type": DELETION_EVENT,
+                    "type": row.event_type,
                     "occurred_at": row.created_at.astimezone(UTC)
                     .isoformat()
                     .replace("+00:00", "Z"),
@@ -104,13 +106,13 @@ class ChannelDeletionPublisherWorker:
                 }
             ).encode("utf-8")
             try:
-                await self._publisher.publish(row.id, row.created_at, body)
+                await self._publisher.publish(row.id, row.created_at, row.event_type, body)
             except Exception:
                 row.available_at = datetime.now(UTC) + timedelta(
                     seconds=min(60, 2 ** min(row.attempt_count, 6))
                 )
                 row.last_error_code = "rabbitmq_unavailable"
-                logger.warning("Channel deletion publication remains pending for event %s", row.id)
+                logger.warning("Community event publication remains pending for event %s", row.id)
             else:
                 row.published_at = datetime.now(UTC)
                 row.last_error_code = None

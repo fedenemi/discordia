@@ -82,20 +82,21 @@ The application service owns these steps and commit timing; its repository owns 
 The request dependency closes the database session and rolls back unfinished work.
 Do not publish a link or acknowledge revocation before commit succeeds.
 
-Redemption must use the same **server, then invitation** lock order, check current
-validity after locking, and commit use count plus membership together. A join ordered
+Redemption uses the same **server, then invitation** lock order, checks current
+validity after locking, and commits use count plus membership together. A join ordered
 first may succeed; revocation ordered first blocks the join. Revocation never removes
 existing members. Future role, ownership, membership and ban writers must cooperate
 with the server lock for mutation authorization to remain ordered.
 
 RabbitMQ adds no value to this synchronous, single-database decision. A queue could
-only delay revocation. Membership events belong to the future join workflow.
+only delay revocation. Joining records a separate membership event for Notifications;
+see the [redemption decision](0003-invitation-redemption.md).
 
 ## Verification and boundaries
 
 The policy and real PostgreSQL tests cover permission changes, scope isolation,
 expiry, limits, pagination, rollback, and both revocation/redemption orderings. The
-redemption probe in tests demonstrates the contract; it is not a production join API.
-Client landing screens, ban-aware joining, membership events, and notification delivery
-remain separate work. Invitation expiry/use limits are exercised here as state rules;
-complete joining must verify them again through the eventual redemption endpoint.
+older test-only redemption probe establishes lock ordering; the real join endpoint
+and its ban, membership, and event tests are documented in the
+[redemption decision](0003-invitation-redemption.md). Client landing screens remain
+separate work.

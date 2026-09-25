@@ -8,11 +8,11 @@ from uuid import uuid4
 
 import pytest
 
-from app.modules.community.deletion_events import (
+from app.modules.community.community_events import (
     HISTORY_ACK,
     STATE_ACK,
     ChannelDeletionAcknowledgementHandler,
-    ChannelDeletionPublisherWorker,
+    CommunityOutboxPublisherWorker,
 )
 from app.modules.community.repository import record_purge_acknowledgement
 
@@ -38,6 +38,7 @@ async def test_outbox_keeps_same_event_for_retry_after_broker_failure() -> None:
     event_id = uuid4()
     row = SimpleNamespace(
         id=event_id,
+        event_type="servers.channel_deleted.v1",
         created_at=datetime.now(UTC),
         payload={"channel_id": str(uuid4()), "requested_at": datetime.now(UTC).isoformat()},
         attempt_count=0,
@@ -47,7 +48,7 @@ async def test_outbox_keeps_same_event_for_retry_after_broker_failure() -> None:
     )
     publisher = AsyncMock()
     publisher.publish.side_effect = [RuntimeError("broker unavailable"), None]
-    worker = ChannelDeletionPublisherWorker(lambda: FakeSession(row), publisher, 1)
+    worker = CommunityOutboxPublisherWorker(lambda: FakeSession(row), publisher, 1)
 
     assert await worker.run_once() is True
     assert row.published_at is None
@@ -58,11 +59,44 @@ async def test_outbox_keeps_same_event_for_retry_after_broker_failure() -> None:
     assert row.published_at is not None
     assert row.attempt_count == 2
     assert [call.args[0] for call in publisher.publish.call_args_list] == [event_id, event_id]
-    first_body = json.loads(publisher.publish.call_args_list[0].args[2])
+    first_body = json.loads(publisher.publish.call_args_list[0].args[3])
     assert first_body["id"] == str(event_id)
     assert first_body["type"] == "servers.channel_deleted.v1"
     assert first_body["occurred_at"].endswith("Z")
     assert first_body["payload"]["requested_at"].endswith("Z")
+
+
+async def test_membership_event_uses_existing_notification_contract_and_routing_key() -> None:
+    event_id, server_id, user_id, membership_id = (uuid4() for _ in range(4))
+    changed_at = datetime.now(UTC)
+    row = SimpleNamespace(
+        id=event_id,
+        event_type="servers.membership_changed.v1",
+        created_at=changed_at,
+        payload={
+            "server_id": str(server_id),
+            "user_id": str(user_id),
+            "membership_id": str(membership_id),
+            "present": True,
+            "access_version": 2,
+            "actor_id": str(user_id),
+            "changed_at": changed_at.isoformat(),
+        },
+        attempt_count=0,
+        available_at=changed_at,
+        published_at=None,
+        last_error_code=None,
+    )
+    publisher = AsyncMock()
+    worker = CommunityOutboxPublisherWorker(lambda: FakeSession(row), publisher, 1)
+
+    assert await worker.run_once() is True
+    assert publisher.publish.call_args.args[2] == "servers.membership_changed.v1"
+    body = json.loads(publisher.publish.call_args.args[3])
+    assert body["id"] == str(event_id)
+    assert body["type"] == "servers.membership_changed.v1"
+    assert body["payload"]["changed_at"].endswith("Z")
+    assert body["payload"]["membership_id"] == str(membership_id)
 
 
 @pytest.mark.parametrize(
@@ -92,7 +126,8 @@ async def test_receipts_pass_source_identity_to_repository(event_type, source_fi
     session = FakeSession()
     handler = ChannelDeletionAcknowledgementHandler(lambda: session)
     with patch(
-        "app.modules.community.deletion_events.record_purge_acknowledgement", new_callable=AsyncMock
+        "app.modules.community.community_events.record_purge_acknowledgement",
+        new_callable=AsyncMock,
     ) as record:
         await handler.handle(event_type, body)
     record.assert_awaited_once_with(session, channel_id, server_id, source_id, owner)

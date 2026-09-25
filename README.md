@@ -116,6 +116,9 @@ actual Servers runtime environment before enabling creation there. Rolling back 
 removing configuration does not delete or revoke previously issued links.
 
 The API returns a link only once, with its secret in the URL fragment. The `/invite`
-client screen and redemption API are separate work; configuring an address does not
-implement either. Read the [invitation flow and decisions](docs/adr/0001-server-invitations.md)
-for the exact routes, permissions, limits, retry behavior, and shared locking contract.
+client screen is separate work. Servers accepts an authenticated
+`POST /api/v1/servers/invitations/redeem` body containing `{"token":"..."}` and
+returns `server_id`, `membership_id`, and `joined`; existing members receive 200,
+new members 201. Read the [invitation decisions](docs/adr/0001-server-invitations.md)
+and [redemption decision](docs/adr/0003-invitation-redemption.md) for validity,
+permissions, locking, and event delivery.

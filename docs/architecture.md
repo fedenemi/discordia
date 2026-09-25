@@ -104,7 +104,17 @@ administrators manage all. `community/invitations.py` keeps that policy independ
 HTTP and SQLAlchemy, using the concrete adapter in `community/repository.py`.
 
 Only a token hash is stored. Mutations lock the server before the invitation and
-commit before success; later redemption must use the same order. These operations
-need no broker, schema migration, or new dependency. See the [invitation decision
+commit before success; redemption uses the same order. Invitation management
+needs no broker, schema migration, or new dependency. See the [invitation decision
 record and walkthrough](adr/0001-server-invitations.md) for the API, alternatives,
 configuration behavior, concurrency contract, and client integration limits.
+
+## Invitation redemption
+
+`POST /api/v1/servers/invitations/redeem` accepts the bearer in an authenticated
+body. Servers locks the server and invitation, rechecks validity and active bans,
+and returns an existing membership without consuming a use. A new join commits
+membership, default role, use count, access version, and a membership-change
+outbox row together. The community outbox worker publishes that committed event
+through RabbitMQ for Notifications; broker delivery is not part of the HTTP join
+decision. See the [redemption decision](adr/0003-invitation-redemption.md).
