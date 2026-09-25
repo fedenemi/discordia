@@ -47,6 +47,13 @@ class ConnectedEvent(BaseModel):
     type: Literal["connected"] = "connected"
 
 
+class SubscribedEvent(BaseModel):
+    """Channel admission and durable recovery are complete."""
+
+    type: Literal["subscribed"] = "subscribed"
+    channel_id: UUID
+
+
 class MessageAckEvent(BaseModel):
     """Server acknowledgement for a sent message."""
 

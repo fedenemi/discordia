@@ -25,11 +25,12 @@ longer-lived state changes should be propagated through idempotent events.
 The `/ws` endpoint handles realtime bidirectional channel messaging over WebSocket.
 It defines standard command and event envelopes:
 - Client commands: `subscribe` (subscribes connection to a channel topic, with optional `after` sequence cursor for reconnect recovery) and `send_message` (submits message content with client-allocated UUID).
-- Server events: `connected` (announces connection readiness upon WebSocket handshake), `message_ack` (acknowledges receipt and persistence to the sender), `message_created` (broadcasts persisted message to active channel subscribers), and `error` (structured error envelope with codes such as `invalid_json`, `invalid_payload`, `invalid_format`, `forbidden`, `not_found`, and `validation_error`).
+- Server events: `connected` (socket handshake ready), `subscribed` with `channel_id` (channel admission and replay complete; live delivery active), `message_ack` (sender persistence acknowledgement), `message_created` (persisted message for subscribers), and `error` (structured failure).
 
 ### Reconnect recovery
 
 When a client reconnects after a brief disconnect, it supplies an optional `after` sequence cursor in the `subscribe` command. The connection is subscribed to channel events and retrieves any missed messages strictly after the cursor from MongoDB, emitting them in chronological order as `message_created` events to bring the client up to date without losing messages.
+Communications sends `subscribed` only after authorization, durable recovery, and the live handoff finish. The client can then read its first HTTP history page without a gap between that page and live events. Failed subscriptions emit an error instead.
 
 Durable message state belongs in MongoDB. WebRTC signaling is transient and
 must not be stored as message history. Media must never pass through FastAPI,
@@ -121,5 +122,4 @@ Communications uses a hybrid RabbitMQ topology:
 - Process-local revocation queues also bind the event to evict active WebSockets in memory and emit a `channel_deleted` error event.
 
 `ChannelDeletionHandler` immediately sets a persistent fence (`deleted_at`, `deletion_event_id`) in `channel_streams` (creating a tombstone if no messages were ever sent), rejecting subsequent writes and replays with `ChannelStreamFencedError`. Owned messages and unleased `message_created` outbox events are deleted in bounded batches of 500 documents. Once empty, an atomic transaction transitions the stream tombstone with `history_purged_at` and enqueues a `communications.channel_history_deleted.v1` outbox acknowledgement. The outbox processor retries this acknowledgement indefinitely with bounded backoff, and duplicate requests safely rearm or reconstruct the acknowledgement from the stream tombstone.
-
 

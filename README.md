@@ -75,7 +75,9 @@ use the gateway.
 
 RabbitMQ live queues are transient by design. A client reconnects with the last seen
 channel sequence in `subscribe.after`; Communications reads any missed persisted
-messages from MongoDB before continuing live delivery.
+messages from MongoDB before continuing live delivery. `connected` means the socket
+opened; `subscribed` means the channel is authorized, recovered, and receiving live
+events. Clients wait for `subscribed` before their first HTTP history read.
 
 Revocation queues are deliberately different: each configured Communications instance
 needs its own stable `RABBITMQ_REVOCATION_QUEUE_NAME`. Those queues are durable so a
