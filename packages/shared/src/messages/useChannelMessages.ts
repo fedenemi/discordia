@@ -37,6 +37,7 @@ type ConnectionLifecycle = {
   terminal: boolean;
   socketConnected: boolean;
   connectResolved: boolean;
+  abortController: AbortController;
 };
 
 type TerminalStatus = Extract<ChannelConnectionStatus, 'error' | 'closed'>;
@@ -89,6 +90,7 @@ function createTerminalTransition(args: {
   return (status, failure) => {
     if (!args.isCurrent() || args.lifecycle.terminal) return;
     args.lifecycle.terminal = true;
+    args.lifecycle.abortController.abort();
     args.lifecycle.socketConnected = false;
     args.lifecycle.connectResolved = false;
     args.invalidateSend();
@@ -166,6 +168,7 @@ function initializeConnectionLifecycle(
     terminal: false,
     socketConnected: false,
     connectResolved: false,
+    abortController: new AbortController(),
   };
   args.lifecycleRef.current = lifecycle;
   args.setStatus('connecting');
@@ -213,7 +216,11 @@ async function resolveConnection(
 ) {
   try {
     const opened = await args.adapter.connect(
-      { serverId: args.serverId, channelId: args.channelId },
+      {
+        serverId: args.serverId,
+        channelId: args.channelId,
+        signal: runtime.lifecycle.abortController.signal,
+      },
       runtime.listener,
     );
     if (!runtime.isCurrent() || runtime.lifecycle.terminal) {
@@ -234,6 +241,7 @@ function disposeConnectionLifecycle(
 ) {
   runtime.lifecycle.active = false;
   runtime.lifecycle.terminal = true;
+  runtime.lifecycle.abortController.abort();
   if (args.lifecycleRef.current === runtime.lifecycle) {
     args.lifecycleRef.current = undefined;
   }
@@ -255,18 +263,24 @@ function useConnectionFeedback(
   setError: (error: string) => void,
   setForbidden: (forbidden: boolean) => void,
 ) {
-  const failConnection = useCallback((failure: unknown) => {
-    terminalRef.current('error', failure);
-  }, [terminalRef]);
-  const reportCommandFailure = useCallback((failure: unknown) => {
-    setError(channelMessagesErrorMessage(failure));
-    if (
-      failure instanceof ChannelMessagesError &&
-      failure.code === 'forbidden'
-    ) {
-      setForbidden(true);
-    }
-  }, [setError, setForbidden]);
+  const failConnection = useCallback(
+    (failure: unknown) => {
+      terminalRef.current('error', failure);
+    },
+    [terminalRef],
+  );
+  const reportCommandFailure = useCallback(
+    (failure: unknown) => {
+      setError(channelMessagesErrorMessage(failure));
+      if (
+        failure instanceof ChannelMessagesError &&
+        failure.code === 'forbidden'
+      ) {
+        setForbidden(true);
+      }
+    },
+    [setError, setForbidden],
+  );
   const reportNotReady = useCallback(
     () => setError('Esperá a que termine de conectarse el canal.'),
     [setError],
@@ -309,7 +323,10 @@ function useChannelConnection(
     [adapter, attempt, channelId, invalidateSend, receive, serverId],
   );
 
-  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const retry = useCallback(() => {
+    if (forbidden) return;
+    setAttempt((value) => value + 1);
+  }, [forbidden]);
   return {
     connection,
     status,
@@ -410,7 +427,7 @@ async function executeChannelSend(args: {
     if (!args.isCurrent()) return;
     if (
       failure instanceof ChannelMessagesError &&
-      failure.code === 'connection'
+      (failure.code === 'connection' || failure.code === 'forbidden')
     ) {
       args.failConnection(failure);
     } else {
@@ -424,13 +441,14 @@ function createSendCommand(args: {
   channelId: string;
   destination: string;
   draft: ReturnType<typeof useMessageDraft>;
+  generateClientMessageId: () => string;
 }): SendChannelMessage {
   const previous = args.draft.pending.current;
   const clientMessageId =
     previous?.destination === args.destination &&
     previous.content === args.draft.draft
       ? previous.clientMessageId
-      : createClientMessageId();
+      : args.generateClientMessageId();
   args.draft.pending.current = {
     destination: args.destination,
     content: args.draft.draft,
@@ -449,6 +467,7 @@ type ChannelSendContext = {
   channelId: string;
   destination: string;
   destinationRef: { current: string };
+  generateClientMessageId: () => string;
   messages: ReturnType<typeof useScopedMessageList>;
   draft: ReturnType<typeof useMessageDraft>;
   attempt: ReturnType<typeof useSendAttempt>;
@@ -487,6 +506,7 @@ async function sendChannelMessage(args: ChannelSendContext) {
       channelId: args.channelId,
       destination: sendDestination,
       draft: args.draft,
+      generateClientMessageId: args.generateClientMessageId,
     });
     await executeChannelSend({
       connection,
@@ -510,6 +530,7 @@ function useChannelMessageSender(
   serverId: string,
   channelId: string,
   destination: string,
+  generateClientMessageId: () => string,
   messages: ReturnType<typeof useScopedMessageList>,
   draft: ReturnType<typeof useMessageDraft>,
   attempt: ReturnType<typeof useSendAttempt>,
@@ -522,6 +543,7 @@ function useChannelMessageSender(
       serverId,
       channelId,
       destination,
+      generateClientMessageId,
       destinationRef,
       messages,
       draft,
@@ -534,6 +556,7 @@ export function useChannelMessages(
   serverId: string,
   channelId: string,
   adapter: ChannelMessagesAdapter = mockChannelMessagesAdapter,
+  generateClientMessageId: () => string = createClientMessageId,
 ) {
   const destination = JSON.stringify([serverId, channelId]);
   const messages = useScopedMessageList(serverId, channelId);
@@ -550,6 +573,7 @@ export function useChannelMessages(
     serverId,
     channelId,
     destination,
+    generateClientMessageId,
     messages,
     draft,
     attempt,
