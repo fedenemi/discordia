@@ -61,6 +61,14 @@ async def main() -> None:
             await sender.send(
                 json.dumps({"type": "subscribe", "channel_id": denied_channel_id})
             )
+            assert await _receive_json(sender) == {
+                "type": "subscribed",
+                "channel_id": channel_id,
+            }
+            assert await _receive_json(recipient) == {
+                "type": "subscribed",
+                "channel_id": channel_id,
+            }
             denied = await _receive_json(sender)
             assert denied["type"] == "error" and denied["code"] == "forbidden"
 
@@ -137,6 +145,10 @@ async def main() -> None:
                 "content",
             ):
                 assert recovered["message"][field] == acknowledgement["message"][field]
+            assert await _receive_json(reconnecting) == {
+                "type": "subscribed",
+                "channel_id": channel_id,
+            }
 
         result_path = state_directory / "result.json"
         result_path.write_text(json.dumps(result), encoding="utf-8")
