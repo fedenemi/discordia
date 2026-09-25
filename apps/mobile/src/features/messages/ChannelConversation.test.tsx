@@ -1,9 +1,24 @@
 import { act, createElement, type PropsWithChildren } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChannelMessagesError, type ChannelMessagesAdapter } from '@discordia/shared';
+import { randomUUID } from 'expo-crypto';
+import {
+  type ChannelMessage,
+  ChannelMessagesError,
+  type ChannelMessagesAdapter,
+  type ChannelMessagesListener,
+  type SendChannelMessage,
+} from '@discordia/shared';
 
 import { ChannelConversation } from './ChannelConversation';
+
+const { nativeClientMessageId } = vi.hoisted(() => ({
+  nativeClientMessageId: '77777777-7777-4777-8777-777777777777',
+}));
+
+vi.mock('expo-crypto', () => ({
+  randomUUID: vi.fn(() => nativeClientMessageId),
+}));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -31,6 +46,7 @@ vi.mock('react-native', () => {
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function text(root: TestInstance, value: string) {
@@ -108,14 +124,266 @@ describe('Mobile channel conversation', () => {
     expect(send).toHaveBeenCalledOnce();
     expect(input(view.container).props.value).toBe('Conservar este borrador');
     expect(input(view.container).props.editable).toBe(false);
-    expect(
-      text(view.container, 'No tenés permiso para enviar mensajes en este canal.'),
-    ).toBeDefined();
+    expect(text(view.container, 'No tenés permiso para usar este canal.')).toBeDefined();
+    const sendButton = view.container
+      .queryAll(node => typeof node.props.onPress === 'function')
+      .find(node => text(node, 'Enviar mensaje'));
+    expect(sendButton?.props.disabled).toBe(true);
+    expect(text(view.container, 'Reintentar conexión')).toBeUndefined();
+    await settle(() => press(view.container, 'Enviar mensaje'));
+    expect(send).toHaveBeenCalledOnce();
+
+    await act(async () => view.unmount());
+  });
+
+  it('shows action-neutral permission feedback when channel subscription is denied', async () => {
+    let channelListener: ChannelMessagesListener | undefined;
+    const close = vi.fn();
+    const send = vi.fn();
+    const adapter: ChannelMessagesAdapter = {
+      async connect(_context, listener) {
+        channelListener = listener;
+        listener.onStatus('connected');
+        return { send, close };
+      },
+    };
+    const view: Root = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => {
+      view.render(
+        <ChannelConversation
+          serverName="Comunidad"
+          serverId="server-1"
+          channelName="general"
+          channelId="channel-1"
+          adapter={adapter}
+          back={vi.fn()}
+        />,
+      );
+    });
+
+    await settle(() =>
+      channelListener?.onError(
+        new ChannelMessagesError('Private subscription detail', 'forbidden'),
+      ),
+    );
+
+    expect(text(view.container, 'No tenés permiso para usar este canal.')).toBeDefined();
+    expect(text(view.container, 'No tenés permiso para escribir acá.')).toBeUndefined();
+    expect(input(view.container).props.editable).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
     const sendButton = view.container
       .queryAll(node => typeof node.props.onPress === 'function')
       .find(node => text(node, 'Enviar mensaje'));
     expect(sendButton?.props.disabled).toBe(true);
 
     await act(async () => view.unmount());
+  });
+
+  it('creates a client UUID on native without a browser crypto global', async () => {
+    vi.stubGlobal('crypto', undefined);
+    const send = vi.fn(async (command: SendChannelMessage) => ({
+      id: 'persisted-1',
+      serverId: command.serverId,
+      channelId: command.channelId,
+      authorId: 'user-1',
+      clientMessageId: command.clientMessageId,
+      sequence: 1,
+      content: command.content,
+      createdAt: '2026-09-25T00:00:00Z',
+      own: true,
+    }));
+    const adapter: ChannelMessagesAdapter = {
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return { send, close: vi.fn() };
+      },
+    };
+    const view: Root = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => {
+      view.render(
+        <ChannelConversation
+          serverName="Comunidad"
+          serverId="server-1"
+          channelName="general"
+          channelId="channel-1"
+          adapter={adapter}
+          back={vi.fn()}
+        />,
+      );
+    });
+
+    await settle(() => {
+      const onChangeText: unknown = input(view.container).props.onChangeText;
+      if (typeof onChangeText !== 'function') {
+        throw new Error('Message composer does not accept text input');
+      }
+      onChangeText('Mensaje desde Android');
+    });
+    await settle(() => press(view.container, 'Enviar mensaje'));
+
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0]?.[0].clientMessageId).toBe(nativeClientMessageId);
+    expect(randomUUID).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0]?.[0].clientMessageId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+    await act(async () => view.unmount());
+  });
+
+  it('keeps a persisted message visible after live delivery fails', async () => {
+    let emitError!: (failure: unknown) => void;
+    const send = vi.fn(async (command: SendChannelMessage) => ({
+      id: 'persisted-message',
+      serverId: command.serverId,
+      channelId: command.channelId,
+      authorId: 'user-1',
+      clientMessageId: command.clientMessageId,
+      sequence: 1,
+      content: command.content,
+      createdAt: '2026-09-25T00:00:00Z',
+      own: true,
+    }));
+    const adapter: ChannelMessagesAdapter = {
+      async connect(_context, listener) {
+        emitError = listener.onError;
+        listener.onStatus('connected');
+        return { send, close: vi.fn() };
+      },
+    };
+    const view: Root = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => {
+      view.render(
+        <ChannelConversation
+          serverName="Comunidad"
+          serverId="server-1"
+          channelName="general"
+          channelId="channel-1"
+          adapter={adapter}
+          back={vi.fn()}
+        />,
+      );
+    });
+
+    await settle(() => {
+      const onChangeText: unknown = input(view.container).props.onChangeText;
+      if (typeof onChangeText !== 'function') {
+        throw new Error('Message composer does not accept text input');
+      }
+      onChangeText('Este mensaje ya está guardado');
+    });
+    await settle(() => press(view.container, 'Enviar mensaje'));
+    expect(send).toHaveBeenCalledOnce();
+    expect(text(view.container, 'Este mensaje ya está guardado')).toBeDefined();
+    expect(input(view.container).props.value).toBe('');
+
+    await settle(() =>
+      emitError(new ChannelMessagesError('private upstream detail', 'delivery_failed')),
+    );
+    expect(text(view.container, 'Este mensaje ya está guardado')).toBeDefined();
+    expect(
+      text(
+        view.container,
+        'Se interrumpió la entrega en vivo. El resultado de un mensaje pendiente puede ser incierto.',
+      ),
+    ).toBeDefined();
+    expect(text(view.container, 'private upstream detail')).toBeUndefined();
+    expect(input(view.container).props.value).toBe('');
+    const sendButton = view.container
+      .queryAll(node => typeof node.props.onPress === 'function')
+      .find(node => text(node, 'Enviar mensaje'));
+    expect(sendButton?.props.disabled).toBe(true);
+    await act(async () => view.unmount());
+  });
+
+  it('keeps an acknowledged message and retries a different uncertain draft with its original ID', async () => {
+    const secondClientMessageId = '88888888-8888-4888-8888-888888888888';
+    vi.mocked(randomUUID)
+      .mockReturnValueOnce(nativeClientMessageId)
+      .mockReturnValueOnce(secondClientMessageId);
+    let currentListener: ChannelMessagesListener | undefined;
+    let rejectPending: ((error: ChannelMessagesError) => void) | undefined;
+    let sendCount = 0;
+    const send = vi.fn((command: SendChannelMessage): Promise<ChannelMessage> => {
+      sendCount += 1;
+      if (sendCount === 2) {
+        return new Promise((_resolve, reject) => {
+          rejectPending = reject;
+        });
+      }
+      return Promise.resolve({
+        id: `persisted-${sendCount}`,
+        serverId: command.serverId,
+        channelId: command.channelId,
+        authorId: 'user-1',
+        clientMessageId: command.clientMessageId,
+        sequence: sendCount,
+        content: command.content,
+        createdAt: '2026-09-25T00:00:00Z',
+        own: true,
+      });
+    });
+    const connect = vi.fn(async (_context, listener: ChannelMessagesListener) => {
+      currentListener = listener;
+      listener.onStatus('connected');
+      return {
+        send,
+        close: () => {
+          rejectPending?.(new ChannelMessagesError('', 'connection'));
+          rejectPending = undefined;
+        },
+      };
+    });
+    const adapter: ChannelMessagesAdapter = { connect };
+    const view: Root = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => {
+      view.render(
+        <ChannelConversation
+          serverName="Comunidad"
+          serverId="server-1"
+          channelName="general"
+          channelId="channel-1"
+          adapter={adapter}
+          back={vi.fn()}
+        />,
+      );
+    });
+
+    await settle(() => {
+      const onChangeText: unknown = input(view.container).props.onChangeText;
+      if (typeof onChangeText !== 'function') throw new Error('Composer is unavailable');
+      onChangeText('Mensaje A confirmado');
+    });
+    await settle(() => press(view.container, 'Enviar mensaje'));
+    expect(text(view.container, 'Mensaje A confirmado')).toBeDefined();
+
+    await settle(() => {
+      const onChangeText: unknown = input(view.container).props.onChangeText;
+      if (typeof onChangeText !== 'function') throw new Error('Composer is unavailable');
+      onChangeText('Mensaje B incierto');
+    });
+    await settle(() => press(view.container, 'Enviar mensaje'));
+    expect(send.mock.calls[1]?.[0].clientMessageId).toBe(secondClientMessageId);
+
+    await settle(() =>
+      currentListener?.onError(
+        new ChannelMessagesError('private upstream detail', 'delivery_failed'),
+      ),
+    );
+    expect(text(view.container, 'Mensaje A confirmado')).toBeDefined();
+    expect(input(view.container).props.value).toBe('Mensaje B incierto');
+    const liveDeliveryFeedback = text(
+      view.container,
+      'Se interrumpió la entrega en vivo. El resultado de un mensaje pendiente puede ser incierto.',
+    );
+    expect(text(view.container, 'private upstream detail')).toBeUndefined();
+
+    await settle(() => press(view.container, 'Reintentar conexión'));
+    expect(connect).toHaveBeenCalledTimes(2);
+    await settle(() => press(view.container, 'Enviar mensaje'));
+    expect(send.mock.calls[2]?.[0].clientMessageId).toBe(secondClientMessageId);
+    expect(vi.mocked(randomUUID)).toHaveBeenCalledTimes(2);
+    await act(async () => view.unmount());
+    expect(liveDeliveryFeedback).toBeDefined();
   });
 });
