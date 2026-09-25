@@ -1,3 +1,4 @@
+import * as Crypto from 'expo-crypto';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -39,7 +40,12 @@ export function ChannelConversation({
   adapter,
   back,
 }: Props) {
-  const conversation = useChannelMessages(serverId, channelId, adapter);
+  const conversation = useChannelMessages(
+    serverId,
+    channelId,
+    adapter,
+    Crypto.randomUUID,
+  );
   const remaining = CHANNEL_MESSAGE_MAX_LENGTH - [...conversation.draft].length;
 
   return (
@@ -75,7 +81,7 @@ export function ChannelConversation({
             <Text accessibilityRole="alert" style={styles.error}>
               {conversation.error}
             </Text>
-            {conversation.status === 'error' && (
+            {conversation.status === 'error' && !conversation.forbidden && (
               <ServerButton title="Reintentar conexión" onPress={conversation.retry} />
             )}
           </View>
