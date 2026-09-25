@@ -223,6 +223,182 @@ describe('mobileChannelMessagesAdapter', () => {
     invalid.connection.close();
   });
 
+  it('keeps the socket usable after a rejected message format', async () => {
+    const connected = await connect();
+    const rejectedSend = connected.connection.send(sendCommand);
+    connected.socket.emit({
+      type: 'error',
+      code: 'validation_error',
+      message: 'private validator details',
+    });
+    await expect(rejectedSend).rejects.toMatchObject({ code: 'validation' });
+
+    expect(connected.listener.onError).not.toHaveBeenCalled();
+    expect(connected.socket.closeCalls).toBe(0);
+
+    const corrected = {
+      ...sendCommand,
+      clientMessageId: '77777777-7777-4777-8777-777777777777',
+      content: 'Mensaje corregido',
+    };
+    const acceptedSend = connected.connection.send(corrected);
+    connected.socket.emit({
+      type: 'message_ack',
+      client_message_id: corrected.clientMessageId,
+      message: {
+        ...wireMessage(),
+        client_message_id: corrected.clientMessageId,
+        content: corrected.content,
+      },
+    });
+    await expect(acceptedSend).resolves.toMatchObject({
+      clientMessageId: corrected.clientMessageId,
+      content: corrected.content,
+    });
+    connected.connection.close();
+  });
+
+  it('keeps an acknowledged message visible after an uncorrelated delivery failure', async () => {
+    const connected = await connect();
+    const sending = connected.connection.send(sendCommand);
+    connected.socket.emit({
+      type: 'message_ack',
+      client_message_id: CLIENT_MESSAGE_ID,
+      message: wireMessage(),
+    });
+    await expect(sending).resolves.toMatchObject({
+      clientMessageId: CLIENT_MESSAGE_ID,
+    });
+
+    connected.socket.emit({
+      type: 'error',
+      code: 'delivery_unavailable',
+      message: 'Message was saved but live delivery is temporarily unavailable',
+    });
+    expect(connected.listener.onMessage).toHaveBeenCalledOnce();
+    expect(connected.listener.onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'delivery_failed',
+        message:
+          'Se interrumpió la entrega en vivo. El resultado de un mensaje pendiente puede ser incierto.',
+      }),
+    );
+    expect(connected.socket.closeCalls).toBe(1);
+    expect(JSON.stringify(connected.listener.onError.mock.calls)).not.toContain(
+      'Message was saved but live delivery is temporarily unavailable',
+    );
+    connected.connection.close();
+  });
+
+  it('keeps a later pending send uncertain when delivery failure has no message ID', async () => {
+    const connected = await connect();
+    const firstSend = connected.connection.send(sendCommand);
+    connected.socket.emit({
+      type: 'message_ack',
+      client_message_id: CLIENT_MESSAGE_ID,
+      message: wireMessage(),
+    });
+    await expect(firstSend).resolves.toMatchObject({
+      clientMessageId: CLIENT_MESSAGE_ID,
+    });
+
+    const nextCommand = {
+      ...sendCommand,
+      clientMessageId: '77777777-7777-4777-8777-777777777777',
+      content: 'Segundo mensaje pendiente',
+    };
+    const nextSend = connected.connection.send(nextCommand);
+    connected.socket.emit({
+      type: 'error',
+      code: 'delivery_unavailable',
+      message: 'private live delivery details',
+    });
+
+    await expect(nextSend).rejects.toMatchObject({ code: 'connection' });
+    expect(connected.listener.onMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ clientMessageId: CLIENT_MESSAGE_ID }),
+    );
+    expect(connected.listener.onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'delivery_failed',
+        message:
+          'Se interrumpió la entrega en vivo. El resultado de un mensaje pendiente puede ser incierto.',
+      }),
+    );
+    expect(connected.listener.onMessage).toHaveBeenCalledTimes(1);
+    expect(connected.socket.closeCalls).toBe(1);
+    expect(JSON.stringify(connected.listener.onError.mock.calls)).not.toContain(
+      'private live delivery details',
+    );
+    connected.connection.close();
+  });
+
+  it('does not lose live delivery feedback when a broadcast follows an acknowledgement', async () => {
+    const connected = await connect();
+    const sending = connected.connection.send(sendCommand);
+    connected.socket.emit({
+      type: 'message_ack',
+      client_message_id: CLIENT_MESSAGE_ID,
+      message: wireMessage(),
+    });
+    await expect(sending).resolves.toMatchObject({
+      clientMessageId: CLIENT_MESSAGE_ID,
+    });
+    connected.socket.emit({
+      type: 'message_created',
+      channel_id: CHANNEL_ID,
+      message: {
+        ...wireMessage(),
+        id: '88888888-8888-4888-8888-888888888888',
+        client_message_id: '99999999-9999-4999-8999-999999999999',
+        sequence: 2,
+      },
+    });
+    connected.socket.emit({ type: 'error', code: 'delivery_unavailable' });
+
+    expect(connected.listener.onMessage).toHaveBeenCalledTimes(2);
+    expect(connected.listener.onError).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'delivery_failed' }),
+    );
+    connected.connection.close();
+  });
+
+  it('reports live delivery failure without implying a message was acknowledged', async () => {
+    const connected = await connect();
+    connected.socket.emit({ type: 'error', code: 'delivery_unavailable' });
+
+    expect(connected.listener.onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'delivery_failed',
+        message:
+          'Se interrumpió la entrega en vivo. El resultado de un mensaje pendiente puede ser incierto.',
+      }),
+    );
+    expect(connected.listener.onMessage).not.toHaveBeenCalled();
+    expect(connected.socket.closeCalls).toBe(1);
+    connected.connection.close();
+  });
+
+  it('reports a validation error when no send is pending', async () => {
+    const connected = await connect();
+    connected.socket.emit({
+      type: 'error',
+      code: 'invalid_format',
+      message: 'private subscription validator details',
+    });
+
+    expect(connected.listener.onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'unavailable',
+        message: 'No pudimos acceder a este canal. Intentá nuevamente.',
+      }),
+    );
+    expect(JSON.stringify(connected.listener.onError.mock.calls)).not.toContain(
+      'private subscription validator details',
+    );
+    connected.connection.close();
+  });
+
   it('rejects connection readiness after the bounded handshake timeout', async () => {
     vi.useFakeTimers();
     const nextListener = listener();
