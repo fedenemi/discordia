@@ -1,0 +1,303 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  ChannelMessagesError,
+  type ChannelMessage,
+  type ChannelMessagesAdapter,
+  type ChannelMessagesListener,
+  type SendChannelMessage,
+} from '@discordia/shared';
+import { ChannelConversation } from './ChannelConversation';
+
+afterEach(cleanup);
+
+const context = { serverId: 'server-1', channelId: 'channel-1' };
+
+function confirmed(
+  content: string,
+  clientMessageId = 'client-1',
+): ChannelMessage {
+  return {
+    id: 'message-1',
+    ...context,
+    authorId: 'author-1',
+    clientMessageId,
+    sequence: 1,
+    content,
+    createdAt: '2026-09-18T20:00:00.000Z',
+    own: true,
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
+function show(adapter: ChannelMessagesAdapter) {
+  render(
+    <ChannelConversation
+      serverName="Comunidad"
+      serverId={context.serverId}
+      channelName="general"
+      channelId={context.channelId}
+      adapter={adapter}
+      back={vi.fn()}
+    />,
+  );
+}
+
+describe('channel conversation', () => {
+  it('shows connecting, then connected, before enabling the composer', async () => {
+    let connect!: (
+      connection: Awaited<ReturnType<ChannelMessagesAdapter['connect']>>,
+    ) => void;
+    const opening = new Promise<
+      Awaited<ReturnType<ChannelMessagesAdapter['connect']>>
+    >((resolve) => {
+      connect = resolve;
+    });
+    let listener!: ChannelMessagesListener;
+    const adapter: ChannelMessagesAdapter = {
+      connect: vi.fn((_context, next) => {
+        listener = next;
+        return opening;
+      }),
+    };
+    show(adapter);
+
+    expect(screen.getByRole('status')).toHaveTextContent('Conectando…');
+    expect(
+      screen.getByRole('button', { name: 'Enviar mensaje' }),
+    ).toBeDisabled();
+    act(() => listener.onStatus('connected'));
+    expect(screen.getByRole('status')).toHaveTextContent('Conectando…');
+    expect(
+      screen.getByRole('button', { name: 'Enviar mensaje' }),
+    ).toBeDisabled();
+
+    await act(async () => {
+      connect({ send: vi.fn(), close: vi.fn() });
+      await opening;
+    });
+
+    expect(screen.getByRole('status')).toHaveTextContent('Conectado');
+    expect(
+      screen.getByRole('button', { name: 'Enviar mensaje' }),
+    ).toBeEnabled();
+  });
+
+  it('offers a focusable retry after the connection closes', async () => {
+    const listeners: ChannelMessagesListener[] = [];
+    const adapter: ChannelMessagesAdapter = {
+      connect: vi.fn(async (_context, listener) => {
+        listeners.push(listener);
+        listener.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      }),
+    };
+    show(adapter);
+    await screen.findByText('Conectado');
+
+    act(() => listeners[0].onStatus('closed'));
+    expect(screen.getByRole('status')).toHaveTextContent('Desconectado');
+    const retry = screen.getByRole('button', { name: 'Reintentar conexión' });
+    retry.focus();
+    expect(retry).toHaveFocus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(adapter.connect).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('status')).toHaveTextContent('Conectado');
+  });
+
+  it('retains the draft and hides transport details after a failed connection', async () => {
+    const adapter: ChannelMessagesAdapter = {
+      connect: vi
+        .fn()
+        .mockRejectedValueOnce(new Error('private handshake detail'))
+        .mockImplementation(
+          async (_context, listener: ChannelMessagesListener) => {
+            listener.onStatus('connected');
+            return { send: vi.fn(), close: vi.fn() };
+          },
+        ),
+    };
+    show(adapter);
+    await screen.findByRole('button', { name: 'Reintentar conexión' });
+    const draft = screen.getByLabelText('Mensaje para #general');
+    fireEvent.change(draft, { target: { value: 'No borrar' } });
+
+    expect(
+      screen.getByText(
+        'No pudimos completar la operación. Intentá nuevamente.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('private handshake detail')).toBeNull();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Reintentar conexión' }),
+    );
+    await screen.findByText('Conectado');
+    expect(draft).toHaveValue('No borrar');
+  });
+
+  it('rejects invalid drafts before calling the adapter', async () => {
+    const send = vi.fn();
+    const adapter: ChannelMessagesAdapter = {
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return { send, close: vi.fn() };
+      },
+    };
+    show(adapter);
+    await screen.findByText('Conectado');
+    const draft = screen.getByLabelText('Mensaje para #general');
+
+    for (const [value, feedback] of [
+      ['', 'Escribí un mensaje antes de enviarlo.'],
+      ['  \n', 'Escribí un mensaje antes de enviarlo.'],
+      ['hola\0mundo', 'El mensaje contiene un carácter no válido.'],
+      ['a'.repeat(2001), 'El mensaje puede tener hasta 2000 caracteres.'],
+    ]) {
+      fireEvent.change(draft, { target: { value } });
+      fireEvent.click(screen.getByRole('button', { name: 'Enviar mensaje' }));
+      expect(screen.getByText(feedback)).toBeInTheDocument();
+      expect(draft).toHaveValue(value);
+    }
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('prevents duplicate submit while pending and displays one confirmation', async () => {
+    let resolveSend!: (message: ChannelMessage) => void;
+    const pending = new Promise<ChannelMessage>((resolve) => {
+      resolveSend = resolve;
+    });
+    const send = vi.fn((_command: SendChannelMessage) => pending);
+    const adapter: ChannelMessagesAdapter = {
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return { send, close: vi.fn() };
+      },
+    };
+    show(adapter);
+    await screen.findByText('Conectado');
+    const draft = screen.getByLabelText('Mensaje para #general');
+    fireEvent.change(draft, { target: { value: 'Mensaje confirmado' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar mensaje' }));
+
+    expect(screen.getByRole('button', { name: 'Enviando…' })).toBeDisabled();
+    expect(draft).toBeDisabled();
+    fireEvent.submit(draft.closest('form')!);
+    expect(send).toHaveBeenCalledOnce();
+    await act(async () => {
+      resolveSend(
+        confirmed('Mensaje confirmado', send.mock.calls[0][0].clientMessageId),
+      );
+      await pending;
+    });
+    expect(screen.getAllByText('Mensaje confirmado')).toHaveLength(1);
+    expect(draft).toHaveValue('');
+  });
+
+  it('releases a pending composer on closure and ignores its late acknowledgement', async () => {
+    const oldResult = deferred<ChannelMessage>();
+    const retryResult = deferred<ChannelMessage>();
+    const listeners: ChannelMessagesListener[] = [];
+    const oldSend = vi.fn((_command: SendChannelMessage) => oldResult.promise);
+    const retrySend = vi.fn(
+      (_command: SendChannelMessage) => retryResult.promise,
+    );
+    const adapter: ChannelMessagesAdapter = {
+      connect: vi.fn(async (_context, listener) => {
+        listeners.push(listener);
+        listener.onStatus('connected');
+        return {
+          send: listeners.length === 1 ? oldSend : retrySend,
+          close: vi.fn(),
+        };
+      }),
+    };
+    show(adapter);
+    await screen.findByText('Conectado');
+    const draft = screen.getByLabelText('Mensaje para #general');
+    fireEvent.change(draft, { target: { value: 'Reintentar tras el cierre' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar mensaje' }));
+    expect(draft).toBeDisabled();
+
+    act(() => listeners[0].onStatus('closed'));
+    expect(draft).toBeEnabled();
+    expect(draft).toHaveValue('Reintentar tras el cierre');
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Reintentar conexión' }),
+    );
+    await waitFor(() => expect(adapter.connect).toHaveBeenCalledTimes(2));
+    await screen.findByText('Conectado');
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar mensaje' }));
+
+    expect(retrySend).toHaveBeenCalledOnce();
+    expect(retrySend.mock.calls[0][0].clientMessageId).toBe(
+      oldSend.mock.calls[0][0].clientMessageId,
+    );
+    await act(async () => {
+      retryResult.resolve(
+        confirmed(
+          'Reintentar tras el cierre',
+          retrySend.mock.calls[0][0].clientMessageId,
+        ),
+      );
+      await retryResult.promise;
+    });
+    expect(screen.getAllByText('Reintentar tras el cierre')).toHaveLength(1);
+    expect(draft).toHaveValue('');
+
+    await act(async () => {
+      oldResult.resolve(
+        confirmed(
+          'Late result from old connection',
+          oldSend.mock.calls[0][0].clientMessageId,
+        ),
+      );
+      await oldResult.promise;
+      await Promise.resolve();
+    });
+    expect(screen.getAllByText('Reintentar tras el cierre')).toHaveLength(1);
+    expect(screen.queryByText('Late result from old connection')).toBeNull();
+  });
+
+  it.each([
+    ['forbidden', 'No tenés permiso para escribir acá.'],
+    ['validation', 'El mensaje no es válido.'],
+    ['connection', 'La conexión se cerró. Volvé a intentarlo.'],
+  ] as const)(
+    'keeps the draft after a %s send failure',
+    async (code, feedback) => {
+      const adapter: ChannelMessagesAdapter = {
+        async connect(_context, listener) {
+          listener.onStatus('connected');
+          return {
+            send: vi
+              .fn()
+              .mockRejectedValue(new ChannelMessagesError(feedback, code)),
+            close: vi.fn(),
+          };
+        },
+      };
+      show(adapter);
+      await screen.findByText('Conectado');
+      const draft = screen.getByLabelText('Mensaje para #general');
+      fireEvent.change(draft, { target: { value: 'Conservar este borrador' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Enviar mensaje' }));
+
+      expect(await screen.findByText(feedback)).toBeInTheDocument();
+      expect(draft).toHaveValue('Conservar este borrador');
+    },
+  );
+});

@@ -10,7 +10,10 @@ import {
   clearActiveSession,
   setAuthenticatedUser,
   ServerError,
+  ChannelMessagesError,
   mockServersAdapter,
+  mockChannelMessagesAdapter,
+  type ChannelMessagesAdapter,
   type ServersAdapter,
 } from '@discordia/shared';
 import { ServersScreen } from './ServersScreen';
@@ -31,7 +34,10 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/home');
 });
 afterEach(cleanup);
-function show(adapter: ServersAdapter = mockServersAdapter) {
+function show(
+  adapter: ServersAdapter = mockServersAdapter,
+  messagesAdapter: ChannelMessagesAdapter = mockChannelMessagesAdapter,
+) {
   render(
     <ServersScreen
       user={user}
@@ -40,6 +46,7 @@ function show(adapter: ServersAdapter = mockServersAdapter) {
       logoutBusy={false}
       logoutError=""
       adapter={adapter}
+      messagesAdapter={messagesAdapter}
     />,
   );
 }
@@ -137,6 +144,88 @@ describe('Server UI journey', () => {
       ).toBeInTheDocument(),
     );
   });
+  it('opens a text channel, validates the composer and sends one message', async () => {
+    show();
+    await screen.findByText('Tu comunidad empieza acá');
+    click('Crear mi primer servidor');
+    fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
+      target: { value: 'Comunidad' },
+    });
+    click('Crear servidor');
+    await screen.findByRole('heading', { name: 'Comunidad' });
+    click('Abrir canal general');
+    await screen.findByRole('heading', { name: '# general' });
+    await screen.findByText('Conectado');
+    click('Enviar mensaje');
+    expect(
+      screen.getByText('Escribí un mensaje antes de enviarlo.'),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Mensaje para #general'), {
+      target: { value: 'Hola desde Web' },
+    });
+    click('Enviar mensaje');
+    expect(screen.getByRole('button', { name: 'Enviando…' })).toBeDisabled();
+    expect(await screen.findByText('Hola desde Web')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByLabelText('Mensaje para #general')).toHaveValue(''),
+    );
+    expect(screen.getAllByText('Hola desde Web')).toHaveLength(1);
+    click('← Comunidad');
+    await screen.findByRole('heading', { name: 'Comunidad' });
+  });
+
+  it('keeps the draft when the channel denies sending', async () => {
+    const server = {
+      id: 'server-1',
+      name: 'Servidor',
+      channels: [{ id: 'channel-1', name: 'general', kind: 'text' as const }],
+    };
+    const serversAdapter: ServersAdapter = {
+      list: vi.fn().mockResolvedValue({
+        servers: [server],
+        nextCursor: null,
+      }),
+      open: vi.fn().mockResolvedValue(server),
+      create: vi.fn(),
+      createChannel: vi.fn(),
+    };
+    const messagesAdapter: ChannelMessagesAdapter = {
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return {
+          close: vi.fn(),
+          send: vi
+            .fn()
+            .mockRejectedValue(
+              new ChannelMessagesError(
+                'No tenés permiso para escribir acá.',
+                'forbidden',
+              ),
+            ),
+        };
+      },
+    };
+    show(serversAdapter, messagesAdapter);
+    click(
+      await screen
+        .findByRole('button', { name: 'Abrir Servidor' })
+        .then((button) => button.getAttribute('aria-label')!),
+    );
+    await screen.findByRole('heading', { name: 'Servidor' });
+    click('Abrir canal general');
+    await screen.findByText('Conectado');
+    fireEvent.change(screen.getByLabelText('Mensaje para #general'), {
+      target: { value: 'No borrar' },
+    });
+    click('Enviar mensaje');
+    expect(
+      await screen.findByText('No tenés permiso para escribir acá.'),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Mensaje para #general')).toHaveValue(
+      'No borrar',
+    );
+  });
+
   it('shows a next-page control until all member servers are loaded', async () => {
     const adapter: ServersAdapter = {
       ...mockServersAdapter,

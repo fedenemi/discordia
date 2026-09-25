@@ -10,7 +10,7 @@ Source: [coursework statement](../../../../../Enunciado.md). The statement defin
 | Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending | Pending |
 | Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations           | Pending |
 | Channels       | Create; edit; delete; organize in categories                               | Server management                                   | Pending |
-| Messaging      | Send channel message; history and reconnection                             | Chat and composer                                   | Pending |
+| Messaging      | Send channel message; history and reconnection                             | Mock channel conversation; live transport pending   | Pending |
 | Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                             | Pending |
 | Roles          | Create; edit permissions; assign; default role                             | Server management                                   | Pending |
 | Moderation     | Ban; revoke ban                                                            | Member actions                                      | Pending |
@@ -51,6 +51,30 @@ session.
 The same page offers an explicit Android app link carrying the proof in its fragment.
 The Web reset form remains available when the native app is not installed. Physical
 Android acceptance of that handoff is still pending.
+
+## Channel-message UI
+
+DIS-135 provides a Web text-channel route and accessible composer behind the
+shared `ChannelMessagesAdapter`. This UI-facing contract carries persisted and
+client message IDs, channel sequence and safe error meanings; it does not
+implement the Communications wire envelopes or browser authentication. The
+fixture lets tests exercise connection, sending, failure, retry and local
+subscribers without calling a backend. The shared implementation validates the
+2000-character Unicode boundary, retains a cryptographic client ID across
+unchanged retries, scopes messages to the selected server and channel, and
+orders and deduplicates acknowledgements and broadcasts by persisted ID,
+channel sequence, and author-scoped client ID. Adapter errors use fixed safe
+feedback, and connection failures keep the draft available for retry. The
+fixture applies author/client-ID idempotency across destinations while keeping
+message sequences and subscriber delivery scoped to each channel.
+
+This is not E2E messaging evidence. DIS-134 has wired the multi-instance path
+and DIS-150 supplies the real Servers access decision, so neither remains a
+blocker. The production adapter is intentionally absent until Gateway and
+Communications approve the browser-safe WebSocket credential transport in
+DIS-199. Live send/receive through Gateway, Communications and MongoDB with a
+second recipient remains unverified. History, pagination and reconnect catch-up
+stay in DIS-138; Mobile stays in DIS-136.
 
 ## Own-profile UI
 

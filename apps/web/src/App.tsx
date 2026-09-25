@@ -14,6 +14,7 @@ import {
   type ProfileReader,
   type ProfileUpdater,
   type ServersAdapter,
+  type ChannelMessagesAdapter,
   type InvitationsAdapter,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
@@ -36,6 +37,7 @@ type AppProps = Readonly<{
   profileReader?: ProfileReader;
   profileUpdater?: ProfileUpdater;
   serversAdapter?: ServersAdapter;
+  messagesAdapter?: ChannelMessagesAdapter;
   invitationsAdapter?: InvitationsAdapter;
 }>;
 
@@ -111,6 +113,7 @@ export function App({
   profileReader,
   profileUpdater,
   serversAdapter,
+  messagesAdapter,
   invitationsAdapter,
 }: AppProps) {
   const { route, navigate } = useNavigation();
@@ -140,6 +143,7 @@ export function App({
         logoutBusy={auth.busy}
         logoutError={auth.error}
         adapter={serversAdapter}
+        messagesAdapter={messagesAdapter}
         invitationsAdapter={invitationsAdapter}
       />
     );
