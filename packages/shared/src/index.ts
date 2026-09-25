@@ -26,3 +26,6 @@ export * from './invitations/invitations';
 export * from './invitations/gatewayInvitationsAdapter';
 export * from './invitations/redeemInvitation';
 export * from './invitations/hooks';
+export * from './notifications/unread';
+export * from './notifications/gatewayUnreadAdapter';
+export * from './notifications/useUnread';

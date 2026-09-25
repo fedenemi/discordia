@@ -72,6 +72,12 @@ exports). The physical Android cross-client acceptance gate is pending. On
 29.7.2; `adb devices -l` exited 0 and listed no devices. Tests and Expo exports
 do not prove live message delivery.
 
+Web renders server and text-channel unread indicators from the DIS-156 Notifications
+snapshot through Gateway. Indicator failures retain the server navigation and expose a
+separate retry. Automated adapter and presentation evidence is available; local live
+verification still requires the Notifications unread feature and its providers to be
+enabled.
+
 ## Shared logic and platform UI
 
 Add business rules, services, types and stateful form behavior to `packages/shared/src`. Both UIs use the same login, registration, recovery and reset hooks. They only bind fields, display feedback and navigate. Home reads the shared session store; logout clears both user and any Gateway tokens.

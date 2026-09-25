@@ -9,6 +9,7 @@ import {
   createGatewayRegistration,
   createGatewayPasswordRecovery,
   createGatewayInvitationsAdapter,
+  createGatewayUnreadAdapter,
   createGatewayInvitationRedemption,
   setAuthenticatedUser,
   type LoginHandler,
@@ -48,6 +49,7 @@ const gatewayProfileUpdater = createWebProfileUpdater(apiBaseUrl);
 const gatewayInvitationsAdapter = createGatewayInvitationsAdapter({
   apiBaseUrl,
 });
+const gatewayUnreadAdapter = createGatewayUnreadAdapter({ apiBaseUrl });
 const redeemInvitation = createGatewayInvitationRedemption(apiBaseUrl);
 
 const login: LoginHandler = async (input) => {
@@ -93,6 +95,7 @@ async function start(rootElement: HTMLElement) {
         profileUpdater={gatewayProfileUpdater}
         serversAdapter={gatewayServersAdapter}
         invitationsAdapter={gatewayInvitationsAdapter}
+        unreadAdapter={gatewayUnreadAdapter}
         redeemInvitation={redeemInvitation}
         initialInviteToken={initialInviteToken}
       />

@@ -15,6 +15,7 @@ import {
   mockChannelMessagesAdapter,
   type ChannelMessagesAdapter,
   type ServersAdapter,
+  type UnreadAdapter,
 } from '@discordia/shared';
 import { ServersScreen } from './ServersScreen';
 
@@ -37,6 +38,7 @@ afterEach(cleanup);
 function show(
   adapter: ServersAdapter = mockServersAdapter,
   messagesAdapter: ChannelMessagesAdapter = mockChannelMessagesAdapter,
+  unreadAdapter?: UnreadAdapter,
 ) {
   render(
     <ServersScreen
@@ -46,6 +48,7 @@ function show(
       logoutBusy={false}
       logoutError=""
       adapter={adapter}
+      unreadAdapter={unreadAdapter}
       messagesAdapter={messagesAdapter}
     />,
   );
@@ -312,6 +315,97 @@ describe('Server UI journey', () => {
       screen.queryByRole('heading', { name: 'Crear un canal' }),
     ).toBeNull();
   });
+  it('shows aggregate server and channel unread indicators', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      list: vi.fn().mockResolvedValue({
+        servers: [{ id: serverDetail.id, name: serverDetail.name }],
+        nextCursor: null,
+      }),
+      open: vi.fn().mockResolvedValue(serverDetail),
+    };
+    const unreadAdapter: UnreadAdapter = {
+      readServer: vi.fn(async (id) => ({
+        serverId: id,
+        hasUnread: true,
+        unreadChannelIds: ['text-1'],
+      })),
+    };
+    show(adapter, undefined, unreadAdapter);
+    expect(await screen.findByText('Actividad sin leer')).toBeInTheDocument();
+    click('Abrir La Taberna');
+    expect(await screen.findByText('Sin leer')).toBeInTheDocument();
+    expect(screen.getAllByText('Actividad sin leer')).toHaveLength(1);
+    expect(unreadAdapter.readServer).toHaveBeenCalledWith(
+      serverDetail.id,
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('updates indicators while the server list remains open', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      list: vi.fn().mockResolvedValue({
+        servers: [{ id: serverDetail.id, name: serverDetail.name }],
+        nextCursor: null,
+      }),
+    };
+    const readServer = vi
+      .fn<UnreadAdapter['readServer']>()
+      .mockResolvedValueOnce({
+        serverId: serverDetail.id,
+        hasUnread: false,
+        unreadChannelIds: [],
+      })
+      .mockResolvedValueOnce({
+        serverId: serverDetail.id,
+        hasUnread: true,
+        unreadChannelIds: ['text-1'],
+      });
+    show(adapter, undefined, { readServer });
+    await waitFor(() => expect(readServer).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Actualizar indicadores' }),
+      ).toBeEnabled(),
+    );
+    click('Actualizar indicadores');
+    expect(await screen.findByText('Actividad sin leer')).toBeInTheDocument();
+    expect(readServer).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps server navigation available when unread state fails and retries', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      list: vi.fn().mockResolvedValue({
+        servers: [{ id: serverDetail.id, name: serverDetail.name }],
+        nextCursor: null,
+      }),
+    };
+    const readServer = vi
+      .fn<UnreadAdapter['readServer']>()
+      .mockRejectedValueOnce(new Error('private'))
+      .mockResolvedValue({
+        serverId: serverDetail.id,
+        hasUnread: false,
+        unreadChannelIds: [],
+      });
+    show(adapter, undefined, { readServer });
+    expect(
+      await screen.findByText('No pudimos consultar la actividad sin leer.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Abrir La Taberna' }),
+    ).toBeEnabled();
+    click('Reintentar indicadores');
+    await waitFor(() => expect(readServer).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(
+        screen.queryByText('No pudimos consultar la actividad sin leer.'),
+      ).toBeNull(),
+    );
+  });
+
   it('shows deletion only when Servers grants the current capability', async () => {
     const adapter: ServersAdapter = {
       ...mockServersAdapter,

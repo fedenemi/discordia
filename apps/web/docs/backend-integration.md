@@ -80,6 +80,20 @@ server. Servers uses the same `404` for invalid links and bans; Web cannot revea
 which condition applies. The page offers an explicit Android handoff to the
 native `discordia://invite` route. See the [Web joining decision](../../../docs/adr/0004-web-invitation-entry.md).
 
+## Unread indicators
+
+Web consumes `GET /api/v1/notifications/servers/{server_id}/unread` through
+Gateway. The snapshot contains only the aggregate server flag and visible unread
+text-channel IDs. Notifications remains authoritative; Web does not calculate
+read state from message fixtures. A failed indicator request keeps server
+navigation available, retains successful partial snapshots, and offers an
+independent retry. Screens refresh on entry and provide manual refresh while
+open; a failed server read no longer displays its previous indicator. See the
+[unread decision](../../../docs/adr/0006-web-unread-indicators.md). The adapter and
+presentation have automated coverage, while
+live local verification still requires the Notifications unread feature and its
+providers to be enabled.
+
 ## Backend boundary
 
 | Concern                                                 | Owner          | Web client responsibility                                                                |
@@ -106,6 +120,7 @@ service code.
 | Save the current profile                          | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending       |
 | Create or open a server                           | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter    |
 | Create text or voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and verified locally             |
+| Load server and channel unread indicators         | Versioned HTTP through the gateway                            | Web integrated; live verification pending   |
 | Change a role or load a remote list or history    | Versioned HTTP through the gateway                            | Frontend integration pending                |
 | Deliver a live channel message                    | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; browser handshake pending |
 | Deliver presence, room changes, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                            |
