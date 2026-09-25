@@ -22,8 +22,20 @@ export type SendChannelMessage = Readonly<{
 export type ChannelConnectionStatus =
   'connecting' | 'connected' | 'error' | 'closed';
 
+export type ChannelHistoryPage = Readonly<{
+  messages: readonly ChannelMessage[];
+  nextCursor?: number;
+}>;
+
+export type ChannelHistoryRequest = Readonly<{
+  serverId: string;
+  channelId: string;
+  before?: number;
+  limit?: number;
+}>;
+
 export type ChannelMessagesListener = Readonly<{
-  /** Reports socket lifecycle separately from command results; error and closed invalidate the connection. */
+  /** Connected means the channel is subscribed, not merely that the socket opened. */
   onStatus(status: ChannelConnectionStatus): void;
   onMessage(message: ChannelMessage): void;
   onError(error: unknown): void;
@@ -36,16 +48,22 @@ export type ChannelMessagesConnection = Readonly<{
 }>;
 
 export type ChannelMessagesAdapter = Readonly<{
-  /** Readiness requires this promise to resolve and the listener to report connected. */
+  /** Web history capability; Mobile's message adapter does not implement DIS-139 here. */
+  loadHistory?(request: ChannelHistoryRequest): Promise<ChannelHistoryPage>;
+  /** Resolve only after channel subscription is established; this protects the first history read. */
   connect(
     context: Readonly<{
       serverId: string;
       channelId: string;
       signal?: AbortSignal;
+      afterSequence?: number;
     }>,
     listener: ChannelMessagesListener,
   ): Promise<ChannelMessagesConnection>;
 }>;
+
+export type ChannelMessagesWithHistoryAdapter = ChannelMessagesAdapter &
+  Required<Pick<ChannelMessagesAdapter, 'loadHistory'>>;
 
 export class ChannelMessagesError extends Error {
   constructor(

@@ -8,7 +8,7 @@ import {
   type ServerDetail,
   type ServerChannel,
   type ServersAdapter,
-  type ChannelMessagesAdapter,
+  type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type ServerUnreadSnapshot,
   type UnreadAdapter,
@@ -314,7 +314,7 @@ export function ChannelRoute({
   serverId: string;
   channelId: string;
   serversAdapter: ServersAdapter;
-  messagesAdapter: ChannelMessagesAdapter;
+  messagesAdapter: ChannelMessagesWithHistoryAdapter;
   back: () => void;
 }) {
   const state = useServerDetail(serverId, serversAdapter);

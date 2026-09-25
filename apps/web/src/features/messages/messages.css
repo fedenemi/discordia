@@ -47,6 +47,14 @@
 .messages-error p {
   margin: 0;
 }
+.messages-load-previous {
+  align-self: center;
+  margin-bottom: 10px;
+}
+.messages-history-status {
+  margin: auto;
+  color: #c8c8d8;
+}
 .messages-list {
   min-height: 340px;
   max-height: min(52dvh, 560px);

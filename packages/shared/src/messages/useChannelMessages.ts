@@ -12,6 +12,7 @@ import {
   type SendChannelMessage,
 } from './channelMessages';
 import { mockChannelMessagesAdapter } from './mockChannelMessagesAdapter';
+import { useChannelHistory } from './useChannelHistory';
 
 function createClientMessageId(): string {
   const randomUUID = globalThis.crypto?.randomUUID;
@@ -50,25 +51,54 @@ function useScopedMessageList(serverId: string, channelId: string) {
     destination,
     messages: [],
   }));
+  const currentRef = useRef(state);
+  const historyBaseRef = useRef<{ destination: string; sequence?: number }>({
+    destination,
+  });
+  if (currentRef.current.destination !== destination) {
+    currentRef.current = { destination, messages: [] };
+    historyBaseRef.current = { destination };
+  }
   const receive = useCallback(
     (message: ChannelMessage) => {
       if (message.serverId !== serverId || message.channelId !== channelId) {
         return;
       }
-      setState((current) => ({
+      const next = {
         destination,
-        messages: mergeChannelMessage(
-          current.destination === destination ? current.messages : [],
-          message,
-        ),
-      }));
+        messages: mergeChannelMessage(currentRef.current.messages, message),
+      };
+      currentRef.current = next;
+      setState(next);
     },
     [channelId, destination, serverId],
   );
+  const markHistoryLoaded = useCallback(
+    (page: readonly ChannelMessage[]) => {
+      historyBaseRef.current = {
+        destination,
+        sequence: page.at(-1)?.sequence ?? 0,
+      };
+    },
+    [destination],
+  );
+  const getRecoveryCursor = useCallback(() => {
+    const base = historyBaseRef.current;
+    if (base.destination !== destination || base.sequence === undefined) {
+      return undefined;
+    }
+    let contiguous = base.sequence;
+    for (const message of currentRef.current.messages) {
+      if (message.sequence === contiguous + 1) contiguous = message.sequence;
+    }
+    return contiguous > 0 ? contiguous : undefined;
+  }, [destination]);
   return {
     destination,
     messages: state.destination === destination ? state.messages : [],
     receive,
+    markHistoryLoaded,
+    getRecoveryCursor,
   };
 }
 
@@ -143,6 +173,7 @@ type LifecycleConfig = {
   serverId: string;
   channelId: string;
   adapter: ChannelMessagesAdapter;
+  getRecoveryCursor: () => number | undefined;
   receive: (message: ChannelMessage) => void;
   invalidateSend: () => void;
   connection: ConnectionHolder;
@@ -220,6 +251,7 @@ async function resolveConnection(
         serverId: args.serverId,
         channelId: args.channelId,
         signal: runtime.lifecycle.abortController.signal,
+        afterSequence: args.getRecoveryCursor(),
       },
       runtime.listener,
     );
@@ -293,6 +325,7 @@ function useChannelConnection(
   serverId: string,
   channelId: string,
   adapter: ChannelMessagesAdapter,
+  getRecoveryCursor: () => number | undefined,
   receive: (message: ChannelMessage) => void,
   invalidateSend: () => void,
 ) {
@@ -311,6 +344,7 @@ function useChannelConnection(
         serverId,
         channelId,
         adapter,
+        getRecoveryCursor,
         receive,
         invalidateSend,
         connection,
@@ -320,7 +354,15 @@ function useChannelConnection(
         setError,
         setForbidden,
       }),
-    [adapter, attempt, channelId, invalidateSend, receive, serverId],
+    [
+      adapter,
+      attempt,
+      channelId,
+      getRecoveryCursor,
+      invalidateSend,
+      receive,
+      serverId,
+    ],
   );
 
   const retry = useCallback(() => {
@@ -566,9 +608,20 @@ export function useChannelMessages(
     serverId,
     channelId,
     adapter,
+    messages.getRecoveryCursor,
     messages.receive,
     attempt.invalidate,
   );
+  const history = useChannelHistory({
+    serverId,
+    channelId,
+    destination,
+    adapter,
+    status: channel.status,
+    connection: channel.connection,
+    receive: messages.receive,
+    markHistoryLoaded: messages.markHistoryLoaded,
+  });
   const send = useChannelMessageSender(
     serverId,
     channelId,
@@ -589,6 +642,12 @@ export function useChannelMessages(
     status: channel.status,
     sending: attempt.sending,
     forbidden: channel.forbidden,
+    loadingHistory: history.loadingHistory,
+    historyError: history.historyError,
+    hasPrevious: history.hasPrevious,
+    historyReady: history.historyReady,
+    loadPrevious: history.loadPrevious,
+    retryHistory: history.retryHistory,
     send,
     retry: channel.retry,
   };

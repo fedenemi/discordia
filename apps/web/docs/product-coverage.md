@@ -73,8 +73,9 @@ and DIS-150 supplies the real Servers access decision, so neither remains a
 blocker. The production adapter is intentionally absent until Gateway and
 Communications approve the browser-safe WebSocket credential transport in
 DIS-199. Live send/receive through Gateway, Communications and MongoDB with a
-second recipient remains unverified. History, pagination and reconnect catch-up
-stay in DIS-138; Mobile stays in DIS-136.
+second recipient remains unverified. DIS-138 muestra historial reciente, páginas
+anteriores y recuperación tras reconectar con una fixture; la verificación real
+en navegador sigue pendiente de DIS-199. La app móvil continúa en DIS-136.
 
 ## Own-profile UI
 

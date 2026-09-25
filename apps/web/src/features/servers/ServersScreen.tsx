@@ -5,7 +5,7 @@ import {
   type InvitationsAdapter,
   type UnreadAdapter,
   mockServersAdapter,
-  type ChannelMessagesAdapter,
+  type ChannelMessagesWithHistoryAdapter,
   mockChannelMessagesAdapter,
 } from '@discordia/shared';
 import {
@@ -23,7 +23,7 @@ type Props = Readonly<{
   logoutBusy: boolean;
   logoutError: string;
   adapter?: ServersAdapter;
-  messagesAdapter?: ChannelMessagesAdapter;
+  messagesAdapter?: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
 }>;
