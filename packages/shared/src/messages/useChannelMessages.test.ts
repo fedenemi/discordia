@@ -26,6 +26,17 @@ function message(): ChannelMessage {
   };
 }
 
+function messageAt(sequence: number, channelId = 'channel-1'): ChannelMessage {
+  return {
+    ...message(),
+    id: `message-${sequence}`,
+    channelId,
+    clientMessageId: `client-${sequence}`,
+    sequence,
+    content: `Mensaje ${sequence}`,
+  };
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((complete) => {
@@ -55,6 +66,7 @@ function adapter(
   let listener: ChannelMessagesListener;
   const close = vi.fn();
   const service: ChannelMessagesAdapter = {
+    loadHistory: async () => ({ messages: [] }),
     async connect(_context, nextListener) {
       listener = nextListener;
       nextListener.onStatus('connected');
@@ -98,6 +110,7 @@ describe('useChannelMessages', () => {
     );
     let listener!: ChannelMessagesListener;
     const service: ChannelMessagesAdapter = {
+      loadHistory: async () => ({ messages: [] }),
       connect: vi.fn((_context, nextListener) => {
         listener = nextListener;
         return opening.promise;
@@ -238,7 +251,10 @@ describe('useChannelMessages', () => {
         };
       },
     );
-    const service: ChannelMessagesAdapter = { connect };
+    const service: ChannelMessagesAdapter = {
+      loadHistory: async () => ({ messages: [] }),
+      connect,
+    };
     const { result } = renderHook(() =>
       useChannelMessages('server-1', 'channel-1', service),
     );
@@ -302,6 +318,7 @@ describe('useChannelMessages', () => {
       deferred<Awaited<ReturnType<ChannelMessagesAdapter['connect']>>>();
     let listener!: ChannelMessagesListener;
     const service: ChannelMessagesAdapter = {
+      loadHistory: async () => ({ messages: [] }),
       connect: vi.fn((_context, nextListener) => {
         listener = nextListener;
         return opening.promise;
@@ -396,6 +413,7 @@ describe('useChannelMessages', () => {
     let listener!: ChannelMessagesListener;
     const close = vi.fn(() => listener.onStatus('closed'));
     const service: ChannelMessagesAdapter = {
+      loadHistory: async () => ({ messages: [] }),
       connect: vi.fn(async (_context, nextListener) => {
         listener = nextListener;
         nextListener.onStatus('connected');
@@ -673,5 +691,222 @@ describe('useChannelMessages', () => {
 
     act(() => fixture.emit({ ...message(), channelId: 'channel-2' }));
     expect(result.current.messages).toHaveLength(0);
+  });
+
+  it('merges live arrivals with recent history and loads older pages before the cursor', async () => {
+    const recent = deferred<{
+      messages: ChannelMessage[];
+      nextCursor: number;
+    }>();
+    const loadHistory = vi
+      .fn()
+      .mockReturnValueOnce(recent.promise)
+      .mockResolvedValueOnce({ messages: [messageAt(1)] });
+    let listener!: ChannelMessagesListener;
+    const service: ChannelMessagesAdapter = {
+      loadHistory,
+      async connect(_context, next) {
+        listener = next;
+        next.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    };
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', service),
+    );
+    await waitFor(() => expect(loadHistory).toHaveBeenCalledOnce());
+    act(() => listener.onMessage(messageAt(4)));
+    await act(async () => {
+      recent.resolve({ messages: [messageAt(2), messageAt(3)], nextCursor: 2 });
+      await recent.promise;
+    });
+    expect(result.current.messages.map(({ sequence }) => sequence)).toEqual([
+      2, 3, 4,
+    ]);
+    expect(result.current.hasPrevious).toBe(true);
+
+    await act(() => result.current.loadPrevious());
+    expect(loadHistory).toHaveBeenLastCalledWith({
+      serverId: 'server-1',
+      channelId: 'channel-1',
+      before: 2,
+    });
+    expect(result.current.messages.map(({ sequence }) => sequence)).toEqual([
+      1, 2, 3, 4,
+    ]);
+    expect(result.current.hasPrevious).toBe(false);
+  });
+
+  it('replays from the last contiguous sequence on repeated reconnects', async () => {
+    const contexts: Array<{ afterSequence?: number }> = [];
+    const listeners: ChannelMessagesListener[] = [];
+    const service: ChannelMessagesAdapter = {
+      loadHistory: async () => ({ messages: [messageAt(1)] }),
+      async connect(context, listener) {
+        contexts.push(context);
+        listeners.push(listener);
+        if (contexts.length === 2) {
+          listener.onMessage(messageAt(3));
+          listener.onMessage(messageAt(2));
+          listener.onMessage(messageAt(3));
+        }
+        listener.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    };
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', service),
+    );
+    await waitFor(() => expect(result.current.historyReady).toBe(true));
+    act(() => listeners[0].onStatus('closed'));
+    act(() => result.current.retry());
+    await waitFor(() => expect(contexts).toHaveLength(2));
+    expect(contexts[1].afterSequence).toBe(1);
+    await waitFor(() =>
+      expect(result.current.messages.map(({ sequence }) => sequence)).toEqual([
+        1, 2, 3,
+      ]),
+    );
+
+    act(() => listeners[1].onStatus('closed'));
+    act(() => result.current.retry());
+    await waitFor(() => expect(contexts).toHaveLength(3));
+    expect(contexts[2].afterSequence).toBe(3);
+  });
+
+  it('does not use a live event as the reconnect cursor if initial history failed', async () => {
+    const contexts: Array<{ afterSequence?: number }> = [];
+    const listeners: ChannelMessagesListener[] = [];
+    const loadHistory = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('private detail'))
+      .mockResolvedValueOnce({ messages: [messageAt(1), messageAt(2)] });
+    const service: ChannelMessagesAdapter = {
+      loadHistory,
+      async connect(context, listener) {
+        contexts.push(context);
+        listeners.push(listener);
+        listener.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    };
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', service),
+    );
+    await waitFor(() => expect(result.current.historyError).toBeTruthy());
+    act(() => listeners[0].onMessage(messageAt(2)));
+    act(() => listeners[0].onStatus('closed'));
+    act(() => result.current.retry());
+    await waitFor(() => expect(contexts).toHaveLength(2));
+    expect(contexts[1].afterSequence).toBeUndefined();
+    await waitFor(() => expect(result.current.historyReady).toBe(true));
+    expect(result.current.messages.map(({ sequence }) => sequence)).toEqual([
+      1, 2,
+    ]);
+  });
+
+  it('retries a failed history read without reopening a healthy socket', async () => {
+    const loadHistory = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('private detail'))
+      .mockResolvedValueOnce({ messages: [messageAt(1)] });
+    const connect = vi.fn(
+      async (_context, listener: ChannelMessagesListener) => {
+        listener.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    );
+    const service: ChannelMessagesAdapter = { loadHistory, connect };
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', service),
+    );
+    await waitFor(() => expect(result.current.historyError).toBeTruthy());
+    expect(result.current.historyReady).toBe(false);
+    act(() => result.current.retryHistory());
+    await waitFor(() => expect(result.current.historyReady).toBe(true));
+    expect(result.current.messages.map(({ sequence }) => sequence)).toEqual([
+      1,
+    ]);
+    expect(connect).toHaveBeenCalledOnce();
+  });
+
+  it('ignores an older page returned after changing channels', async () => {
+    const older = deferred<{ messages: ChannelMessage[] }>();
+    const service: ChannelMessagesAdapter = {
+      loadHistory: vi.fn(async ({ channelId, before }) => {
+        if (before !== undefined) return older.promise;
+        return channelId === 'channel-1'
+          ? { messages: [messageAt(2)], nextCursor: 2 }
+          : { messages: [messageAt(1, 'channel-2')] };
+      }),
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    };
+    const { result, rerender } = renderHook(
+      ({ channelId }) => useChannelMessages('server-1', channelId, service),
+      { initialProps: { channelId: 'channel-1' } },
+    );
+    await waitFor(() => expect(result.current.hasPrevious).toBe(true));
+    let loading!: Promise<void>;
+    act(() => {
+      loading = result.current.loadPrevious();
+    });
+    rerender({ channelId: 'channel-2' });
+    await act(async () => {
+      older.resolve({ messages: [messageAt(1)] });
+      await loading;
+    });
+    await waitFor(() => expect(result.current.historyReady).toBe(true));
+    expect(result.current.messages.map(({ channelId }) => channelId)).toEqual([
+      'channel-2',
+    ]);
+  });
+
+  it('allows another older-page attempt after disconnecting mid-request', async () => {
+    const older = deferred<{ messages: ChannelMessage[] }>();
+    const listeners: ChannelMessagesListener[] = [];
+    const loadHistory = vi
+      .fn()
+      .mockResolvedValueOnce({
+        messages: [messageAt(2)],
+        nextCursor: 2,
+      })
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce({
+        messages: [messageAt(1)],
+      });
+    const service: ChannelMessagesAdapter = {
+      loadHistory,
+      async connect(_context, listener) {
+        listeners.push(listener);
+        listener.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    };
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', service),
+    );
+    await waitFor(() => expect(result.current.hasPrevious).toBe(true));
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.loadPrevious();
+    });
+    act(() => listeners[0].onStatus('closed'));
+    act(() => result.current.retry());
+    await waitFor(() => expect(listeners).toHaveLength(2));
+    await waitFor(() => expect(result.current.loadingHistory).toBe(false));
+    await act(async () => {
+      older.resolve({ messages: [messageAt(1)] });
+      await pending;
+    });
+    expect(result.current.messages.map(({ sequence }) => sequence)).toEqual([
+      2,
+    ]);
+    await act(() => result.current.loadPrevious());
+    expect(result.current.messages.map(({ sequence }) => sequence)).toEqual([
+      1, 2,
+    ]);
   });
 });

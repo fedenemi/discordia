@@ -1,7 +1,7 @@
 import {
   CHANNEL_MESSAGE_MAX_LENGTH,
   useChannelMessages,
-  type ChannelMessagesAdapter,
+  type ChannelMessagesWithHistoryAdapter,
 } from '@discordia/shared';
 import './messages.css';
 
@@ -10,7 +10,7 @@ type Props = Readonly<{
   serverId: string;
   channelName: string;
   channelId: string;
-  adapter: ChannelMessagesAdapter;
+  adapter: ChannelMessagesWithHistoryAdapter;
   back: () => void;
 }>;
 
@@ -63,8 +63,37 @@ export function ChannelConversation({
         </div>
       )}
 
+      {conversation.historyError && (
+        <div className="servers-error messages-error" role="alert">
+          <p>{conversation.historyError}</p>
+          <button type="button" onClick={conversation.retryHistory}>
+            Reintentar historial
+          </button>
+        </div>
+      )}
+
       <div className="messages-list" aria-label={`Mensajes de ${channelName}`}>
-        {conversation.messages.length === 0 ? (
+        {conversation.hasPrevious && (
+          <button
+            type="button"
+            className="messages-load-previous"
+            disabled={
+              conversation.loadingHistory || conversation.status !== 'connected'
+            }
+            onClick={() => void conversation.loadPrevious()}
+          >
+            {conversation.loadingHistory
+              ? 'Cargando mensajes anteriores…'
+              : 'Cargar mensajes anteriores'}
+          </button>
+        )}
+        {!conversation.historyReady && conversation.messages.length === 0 ? (
+          conversation.loadingHistory ? (
+            <p className="messages-history-status" role="status">
+              Cargando historial…
+            </p>
+          ) : null
+        ) : conversation.messages.length === 0 ? (
           <div className="messages-empty">
             <span aria-hidden="true">#</span>
             <h2>Este canal recién empieza</h2>
