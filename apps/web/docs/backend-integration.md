@@ -50,7 +50,10 @@ Gateway. The snapshot contains only the aggregate server flag and visible unread
 text-channel IDs. Notifications remains authoritative; Web does not calculate
 read state from message fixtures. A failed indicator request keeps server
 navigation available, retains successful partial snapshots, and offers an
-independent retry. The adapter and presentation have automated coverage, while
+independent retry. Screens refresh on entry and provide manual refresh while
+open; a failed server read no longer displays its previous indicator. See the
+[unread decision](../../../docs/adr/0001-web-unread-indicators.md). The adapter and
+presentation have automated coverage, while
 live local verification still requires the Notifications unread feature and its
 providers to be enabled.
 
