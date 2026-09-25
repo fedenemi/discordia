@@ -84,6 +84,7 @@ function createTerminalTransition(args: {
   invalidateSend: () => void;
   setStatus: (status: ChannelConnectionStatus) => void;
   setError: (error: string) => void;
+  setForbidden: (forbidden: boolean) => void;
 }): TerminalTransition {
   return (status, failure) => {
     if (!args.isCurrent() || args.lifecycle.terminal) return;
@@ -93,6 +94,12 @@ function createTerminalTransition(args: {
     args.invalidateSend();
     args.setStatus(status);
     args.setError(channelMessagesErrorMessage(failure));
+    if (
+      failure instanceof ChannelMessagesError &&
+      failure.code === 'forbidden'
+    ) {
+      args.setForbidden(true);
+    }
     closeCurrentConnection(args.connection);
   };
 }
@@ -141,6 +148,7 @@ type LifecycleConfig = {
   terminalRef: TerminalRef;
   setStatus: (status: ChannelConnectionStatus) => void;
   setError: (error: string) => void;
+  setForbidden: (forbidden: boolean) => void;
 };
 type LifecycleRuntime = {
   lifecycle: ConnectionLifecycle;
@@ -162,6 +170,7 @@ function initializeConnectionLifecycle(
   args.lifecycleRef.current = lifecycle;
   args.setStatus('connecting');
   args.setError('');
+  args.setForbidden(false);
   args.invalidateSend();
 
   const isCurrent = () =>
@@ -173,6 +182,7 @@ function initializeConnectionLifecycle(
     invalidateSend: args.invalidateSend,
     setStatus: args.setStatus,
     setError: args.setError,
+    setForbidden: args.setForbidden,
   });
   args.terminalRef.current = terminate;
   const publishReady = () => {
@@ -243,18 +253,25 @@ function activateConnectionLifecycle(args: LifecycleConfig) {
 function useConnectionFeedback(
   terminalRef: TerminalRef,
   setError: (error: string) => void,
+  setForbidden: (forbidden: boolean) => void,
 ) {
   const failConnection = useCallback((failure: unknown) => {
     terminalRef.current('error', failure);
-  }, []);
+  }, [terminalRef]);
   const reportCommandFailure = useCallback((failure: unknown) => {
     setError(channelMessagesErrorMessage(failure));
-  }, []);
+    if (
+      failure instanceof ChannelMessagesError &&
+      failure.code === 'forbidden'
+    ) {
+      setForbidden(true);
+    }
+  }, [setError, setForbidden]);
   const reportNotReady = useCallback(
     () => setError('Esperá a que termine de conectarse el canal.'),
-    [],
+    [setError],
   );
-  const clearError = useCallback(() => setError(''), []);
+  const clearError = useCallback(() => setError(''), [setError]);
   return { failConnection, reportCommandFailure, reportNotReady, clearError };
 }
 
@@ -267,11 +284,12 @@ function useChannelConnection(
 ) {
   const [status, setStatus] = useState<ChannelConnectionStatus>('connecting');
   const [error, setError] = useState('');
+  const [forbidden, setForbidden] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const connection = useRef<ChannelMessagesConnection | undefined>(undefined);
   const lifecycleRef = useRef<ConnectionLifecycle | undefined>(undefined);
   const terminalRef = useRef<TerminalTransition>(() => {});
-  const feedback = useConnectionFeedback(terminalRef, setError);
+  const feedback = useConnectionFeedback(terminalRef, setError, setForbidden);
 
   useEffect(
     () =>
@@ -286,6 +304,7 @@ function useChannelConnection(
         terminalRef,
         setStatus,
         setError,
+        setForbidden,
       }),
     [adapter, attempt, channelId, invalidateSend, receive, serverId],
   );
@@ -295,6 +314,7 @@ function useChannelConnection(
     connection,
     status,
     error,
+    forbidden,
     retry,
     ...feedback,
   };
@@ -436,7 +456,7 @@ type ChannelSendContext = {
 };
 
 function prepareChannelSend(args: ChannelSendContext) {
-  if (args.attempt.sending) return;
+  if (args.attempt.sending || args.channel.forbidden) return;
   const invalid = validateChannelMessage(args.draft.draft);
   args.draft.setDraftError(invalid ?? '');
   args.channel.clearError();
@@ -544,6 +564,7 @@ export function useChannelMessages(
     error: channel.error,
     status: channel.status,
     sending: attempt.sending,
+    forbidden: channel.forbidden,
     send,
     retry: channel.retry,
   };
