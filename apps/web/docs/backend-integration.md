@@ -23,8 +23,20 @@ subscription, message persistence, acknowledgements, delivery, and reconnect
 catch-up. Gateway also routes `/ws`, but the standard browser `WebSocket`
 constructor cannot attach the `Authorization` header used by the verified test
 client. DIS-134 Infra wiring and DIS-150 Servers access decisions are complete.
-DIS-135 therefore keeps the Web conversation behind an injectable fixture until
-a non-leaking browser handshake contract is approved.
+The browser-safe handshake is tracked by DIS-199 and remains unapproved. DIS-135
+therefore keeps the Web conversation behind an injectable fixture. Its shared
+`ChannelMessagesAdapter` is a UI-facing connection and send boundary, not a
+WebSocket wire adapter; no browser credential is sent by this feature.
+`ChannelMessagesConnection.send` rejects command failures as well as transport
+failures. The listener reports socket lifecycle separately through its status
+callback, so a command rejection can leave the connection usable while a socket
+error or closure makes the Web composer retryable.
+
+The fixture supports local conversation and interaction tests only. The
+Communications `/ws` integration still needs DIS-199's handshake contract,
+Gateway authentication under that contract, and live verification with a second
+recipient. Neither fixture tests nor a successful Web build establish persistence,
+authorization, cross-instance delivery, or E2E readiness.
 
 ## Invitation management
 
