@@ -10,6 +10,7 @@ import {
   createGatewayPasswordRecovery,
   createGatewayInvitationsAdapter,
   createGatewayUnreadAdapter,
+  createGatewayInvitationRedemption,
   setAuthenticatedUser,
   type LoginHandler,
   type LogoutHandler,
@@ -18,6 +19,7 @@ import {
 } from '@discordia/shared';
 
 import { App } from './App';
+import { consumeInvitationToken } from './features/auth/routing';
 import { loadWebConfig } from './core/config';
 import { createWebProfileUpdater } from './core/webProfileUpdater';
 import { createWebServersAdapter } from './core/webServersAdapter';
@@ -32,6 +34,9 @@ if (!root) {
   throw new Error('Root element was not found');
 }
 
+// Strip the secret before session restoration makes any network request.
+const initialInviteToken = consumeInvitationToken();
+
 const { apiBaseUrl } = loadWebConfig();
 const gatewayLogin = createGatewayLogin(apiBaseUrl, 'cookie');
 const gatewayRegister = createGatewayRegistration(apiBaseUrl, 'cookie');
@@ -45,6 +50,7 @@ const gatewayInvitationsAdapter = createGatewayInvitationsAdapter({
   apiBaseUrl,
 });
 const gatewayUnreadAdapter = createGatewayUnreadAdapter({ apiBaseUrl });
+const redeemInvitation = createGatewayInvitationRedemption(apiBaseUrl);
 
 const login: LoginHandler = async (input) => {
   const user = await gatewayLogin(input);
@@ -90,6 +96,8 @@ async function start(rootElement: HTMLElement) {
         serversAdapter={gatewayServersAdapter}
         invitationsAdapter={gatewayInvitationsAdapter}
         unreadAdapter={gatewayUnreadAdapter}
+        redeemInvitation={redeemInvitation}
+        initialInviteToken={initialInviteToken}
       />
     </StrictMode>,
   );

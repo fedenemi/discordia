@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   RecoveryScreen,
   ResetPasswordScreen,
@@ -17,16 +17,22 @@ import {
   type ChannelMessagesAdapter,
   type InvitationsAdapter,
   type UnreadAdapter,
+  type InvitationRedemption,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { RegisterScreen } from './features/auth/RegisterScreen';
 import {
   consumeRecoveryCredentials,
+  consumeInvitationToken,
   routeFromPathname,
   type AuthRoute,
 } from './features/auth/routing';
 import { ProfileScreen } from './features/profile/ProfileScreen';
 import { ServersScreen } from './features/servers/ServersScreen';
+import {
+  AndroidInvitationLink,
+  JoinInvitationScreen,
+} from './features/servers/JoinInvitationScreen';
 import './styles.css';
 
 type AppProps = Readonly<{
@@ -41,6 +47,8 @@ type AppProps = Readonly<{
   messagesAdapter?: ChannelMessagesAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
+  redeemInvitation?: InvitationRedemption;
+  initialInviteToken?: string;
 }>;
 
 function useNavigation() {
@@ -56,7 +64,15 @@ function useNavigation() {
     window.history[replace ? 'replaceState' : 'pushState'](null, '', next);
     setRoute(next);
   }
-  return { route, navigate };
+  function openServer(id: string) {
+    window.history.replaceState(
+      null,
+      '',
+      `/home#server/${encodeURIComponent(id)}`,
+    );
+    setRoute('/home');
+  }
+  return { route, navigate, openServer };
 }
 
 function useSessionLifecycle(
@@ -118,12 +134,85 @@ export function App({
   messagesAdapter,
   invitationsAdapter,
   unreadAdapter,
+  redeemInvitation,
+  initialInviteToken,
 }: AppProps) {
-  const { route, navigate } = useNavigation();
+  const { route, navigate, openServer } = useNavigation();
+  const [inviteToken, setInviteToken] = useState(
+    () => initialInviteToken ?? consumeInvitationToken(),
+  );
+  const inviteSession = useRef<string | undefined>(undefined);
   const [recoveryCredentials] = useState<RecoveryCredentials | undefined>(() =>
     consumeRecoveryCredentials(),
   );
   const auth = useSessionLifecycle(logout, refreshSession, navigate);
+  const availableInvite =
+    inviteToken &&
+    (inviteSession.current === undefined ||
+      inviteSession.current === auth.sessionKey)
+      ? inviteToken
+      : undefined;
+  useEffect(() => {
+    if (
+      availableInvite &&
+      auth.user &&
+      auth.sessionKey &&
+      !inviteSession.current
+    )
+      inviteSession.current = auth.sessionKey;
+  }, [availableInvite, auth.user, auth.sessionKey]);
+  function leaveInvite() {
+    setInviteToken(undefined);
+    navigate(auth.user ? '/home' : '/login', true);
+  }
+  if (route === '/invite' && auth.user && availableInvite && redeemInvitation) {
+    return (
+      <JoinInvitationScreen
+        key={auth.sessionKey}
+        token={availableInvite}
+        redeem={redeemInvitation}
+        onJoined={(id) => {
+          setInviteToken(undefined);
+          openServer(id);
+        }}
+        onCancel={leaveInvite}
+        onLogin={() => {
+          setInviteToken(undefined);
+          navigate('/login');
+        }}
+      />
+    );
+  }
+  if (route === '/invite' && !availableInvite) {
+    return (
+      <main className="auth-shell invite-shell">
+        <section className="auth-card invite-card">
+          <h1>Invitación no válida</h1>
+          <p>El enlace está incompleto o ya no está disponible.</p>
+          <div className="invite-actions">
+            <button
+              onClick={() => navigate(auth.user ? '/home' : '/login', true)}
+            >
+              Continuar
+            </button>
+          </div>
+        </section>
+      </main>
+    );
+  }
+  if (route === '/invite' && auth.user && !redeemInvitation) {
+    return (
+      <main className="auth-shell invite-shell">
+        <section className="auth-card invite-card">
+          <h1>Invitación no disponible</h1>
+          <p>No pudimos abrir esta invitación ahora.</p>
+          <div className="invite-actions">
+            <button onClick={leaveInvite}>Mis servidores</button>
+          </div>
+        </section>
+      </main>
+    );
+  }
   if (route === '/profile' && auth.user) {
     return (
       <ProfileScreen
@@ -152,10 +241,12 @@ export function App({
       />
     );
   }
-  const authRoute = route === '/home' ? '/login' : route;
-  let screen = <AuthScreen login={login} navigate={navigate} />;
+  const authRoute = route === '/home' || route === '/invite' ? '/login' : route;
+  const authNavigate = (next: AuthRoute, replace = false) =>
+    navigate(next === '/home' && availableInvite ? '/invite' : next, replace);
+  let screen = <AuthScreen login={login} navigate={authNavigate} />;
   if (authRoute === '/register') {
-    screen = <RegisterScreen navigate={navigate} register={register} />;
+    screen = <RegisterScreen navigate={authNavigate} register={register} />;
   }
   if (authRoute === '/recover') {
     screen = <RecoveryScreen adapter={recoveryAdapter} navigate={navigate} />;
@@ -175,6 +266,15 @@ export function App({
         <p className="auth-pitch__eyebrow">Tu comunidad, en un solo lugar</p>
         <h2>Volvé a la conversación.</h2>
         <p>Campañas, partidas y amigos te esperan en Discordia.</p>
+        {route === '/invite' && availableInvite && (
+          <>
+            <p>Iniciá sesión para confirmar tu ingreso al servidor.</p>
+            <AndroidInvitationLink token={availableInvite} />
+            <button className="text-link" onClick={leaveInvite} type="button">
+              Cancelar invitación
+            </button>
+          </>
+        )}
       </aside>
       {screen}
     </main>
