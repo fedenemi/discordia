@@ -87,10 +87,43 @@ export function ChannelConversation({
           </View>
         )}
 
+        {adapter.loadHistory &&
+          !conversation.historyReady &&
+          !conversation.historyError && (
+            <Text accessibilityLiveRegion="polite" style={styles.hint}>
+              Cargando historial…
+            </Text>
+          )}
+
+        {Boolean(conversation.historyError) && (
+          <View style={styles.errorBox}>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {conversation.historyError}
+            </Text>
+            <ServerButton
+              title="Reintentar historial"
+              onPress={() => void conversation.retryHistory()}
+            />
+          </View>
+        )}
+
         <View
           accessibilityLabel={`Mensajes de ${channelName}`}
           style={styles.messageList}>
-          {conversation.messages.length === 0 ? (
+          {conversation.hasPrevious && (
+            <ServerButton
+              title={
+                conversation.loadingHistory
+                  ? 'Cargando mensajes anteriores…'
+                  : 'Cargar mensajes anteriores'
+              }
+              disabled={conversation.loadingHistory}
+              onPress={() => void conversation.loadPrevious()}
+            />
+          )}
+          {conversation.messages.length === 0 &&
+          adapter.loadHistory &&
+          !conversation.historyReady ? null : conversation.messages.length === 0 ? (
             <View style={styles.messageEmpty}>
               <Text style={styles.messageEmptyIcon}>#</Text>
               <Text accessibilityRole="header" style={styles.subtitle}>

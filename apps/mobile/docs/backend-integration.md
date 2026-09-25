@@ -29,8 +29,9 @@ native Gateway WebSocket adapter. It sends the in-memory access token in the
 URL. The native messaging handshake is approved and implemented. Focused adapter
 and screen tests cover client behavior, but physical Android delivery is still
 pending. Other product HTTP endpoints, public OpenAPI documents, and other
-authenticated realtime protocols remain pending. History, pagination, and
-reconnect catch-up remain in DIS-139.
+authenticated realtime protocols remain pending. Mobile now reads channel
+history through the protected Gateway route and requests WebSocket replay after
+its last contiguous sequence. Mobile waits for channel `subscribed` after admission and recovery before its first history read.
 
 Communications defines authenticated `/ws` commands and events for channel
 subscription, message persistence, acknowledgements and delivery. Gateway
@@ -60,8 +61,7 @@ unread snapshot through Gateway. See [Unread indicators](#unread-indicators) for
 refresh, failure, and live-verification rules.
 
 Other product HTTP endpoints, public OpenAPI documents, and other authenticated
-realtime protocols remain pending. History, pagination, and reconnect catch-up
-remain in DIS-139.
+realtime protocols remain pending.
 
 ## Backend boundary
 
@@ -92,8 +92,9 @@ service code.
 | Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending        |
 | Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending             |
 | Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending             |
+| Load channel history and older pages               | Versioned HTTP through the gateway                            | Mobile adapter implemented; Android acceptance pending |
 | Read server and text-channel unread snapshots      | Versioned HTTP through the gateway                            | DIS-156 snapshot integrated; physical Android pending  |
-| Change a role or load a list or history            | Versioned HTTP through the gateway                            | Contract pending                                       |
+| Change a role or load another list                 | Versioned HTTP through the gateway                            | Contract pending                                       |
 | Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending |
 | Deliver presence, room changes, or call signaling  | Authenticated WebSocket through the gateway to Communications | Protocol pending                                       |
 | Send audio, video, or screen frames                | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending              |
@@ -127,11 +128,11 @@ DIS-136 keeps the accessible Mobile text-channel route and composer behind the
 shared `ChannelMessagesAdapter`, with a native Gateway `/ws` adapter as Mobile's
 default and fixture injection available for tests. The adapter sends the
 in-memory access token in the native `Authorization: Bearer` handshake, waits
-for `connected`, then subscribes to the selected channel. It parses
-`message_ack`, `message_created`, and `error` envelopes. Communications does
-not acknowledge successful subscriptions, so the connected indicator means the
-socket is ready; it does not imply permission to view or send. Communications
-checks channel access and remains authoritative.
+for `connected`, subscribes to the selected channel, then waits for
+`subscribed` before reporting channel readiness. It parses
+`message_ack`, `message_created`, and `error` envelopes. Communications acknowledges only successful subscriptions after authorization
+and recovery; a denial rejects connection readiness. Communications remains
+authoritative for channel access.
 
 The screen exposes connecting, connected, disconnected, and error states.
 Shared code validates empty, null-byte, and over-2,000-character content, orders
@@ -142,7 +143,7 @@ connection-readiness and acknowledgement timeouts, maps server errors to safe
 messages, preserves failed drafts, disables composition after `forbidden`, and
 closes a pending or ready socket when the screen unmounts. Each connection
 attempt has an `AbortController`; channel changes, retries, and terminal errors
-abort it too, so a socket waiting for `connected` cannot outlive the screen.
+abort it too, so a socket waiting for channel readiness cannot outlive the screen.
 Mobile passes Expo Crypto's native `randomUUID()` into the shared hook so native
 message IDs do not depend on `globalThis.crypto.randomUUID`; the shared browser
 default remains available to Web.
@@ -158,7 +159,11 @@ messages remain visible, and any send still awaiting acknowledgement keeps its
 draft and `client_message_id` as uncertain across reconnect. Upstream error text
 is not shown and the UI does not claim which message, if any, was persisted.
 
-History, pagination, and reconnect catch-up remain in DIS-139. Focused verification
+DIS-139 adds the authorized history reader, older-page UI, and native
+`subscribe.after` replay from the shared contiguous cursor. The socket's
+`connected` event precedes channel admission. Mobile waits for `subscribed`
+after admission and recovery before the initial HTTP read. The server-side
+two-instance assertion passed; physical Android delivery remains pending. Earlier focused verification
 passed on 2026-09-25: the shared message hook suite passed 21 tests, and the
 Mobile native adapter and conversation suites passed 19 tests. Full
 `npm run validate` exited 0: Shared 186 tests, Web 56, Mobile 34, formatting,

@@ -79,6 +79,54 @@ async function settle(action: () => void) {
 }
 
 describe('Mobile channel conversation', () => {
+  it('shows recent history and loads older messages through the shared cursor', async () => {
+    const message = (sequence: number): ChannelMessage => ({
+      id: `message-${sequence}`,
+      serverId: 'server-1',
+      channelId: 'channel-1',
+      authorId: 'user-1',
+      clientMessageId: `client-${sequence}`,
+      sequence,
+      content: `Mensaje ${sequence}`,
+      createdAt: '2026-09-25T00:00:00Z',
+      own: false,
+    });
+    const loadHistory = vi
+      .fn()
+      .mockResolvedValueOnce({ messages: [message(2)], nextCursor: 2 })
+      .mockResolvedValueOnce({ messages: [message(1)] });
+    const adapter: ChannelMessagesAdapter = {
+      loadHistory,
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    };
+    const view: Root = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => {
+      view.render(
+        <ChannelConversation
+          serverName="Comunidad"
+          serverId="server-1"
+          channelName="general"
+          channelId="channel-1"
+          adapter={adapter}
+          back={vi.fn()}
+        />,
+      );
+    });
+
+    expect(text(view.container, 'Mensaje 2')).toBeDefined();
+    await settle(() => press(view.container, 'Cargar mensajes anteriores'));
+    expect(text(view.container, 'Mensaje 1')).toBeDefined();
+    expect(loadHistory).toHaveBeenLastCalledWith({
+      serverId: 'server-1',
+      channelId: 'channel-1',
+      before: 2,
+    });
+    await act(async () => view.unmount());
+  });
+
   it('validates the composer, preserves a failed draft, and disables after forbidden', async () => {
     const send = vi
       .fn()
