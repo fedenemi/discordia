@@ -38,7 +38,11 @@ export type ChannelMessagesConnection = Readonly<{
 export type ChannelMessagesAdapter = Readonly<{
   /** Readiness requires this promise to resolve and the listener to report connected. */
   connect(
-    context: Readonly<{ serverId: string; channelId: string }>,
+    context: Readonly<{
+      serverId: string;
+      channelId: string;
+      signal?: AbortSignal;
+    }>,
     listener: ChannelMessagesListener,
   ): Promise<ChannelMessagesConnection>;
 }>;
