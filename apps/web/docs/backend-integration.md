@@ -8,21 +8,52 @@ publishes an approved, versioned contract.
 ## Current readiness
 
 Discordia already has persistence models, migrations, health checks, local
-Compose wiring, gateway routing and approved login, registration, and session
-contracts. Web calls `POST /api/v1/users/sessions` and `POST /api/v1/users`
+Compose wiring, gateway routing and approved login, registration, recovery,
+session, and own-profile contracts. Web calls `POST /api/v1/users/sessions` and
+`POST /api/v1/users`
 through the Gateway and asks Users to deliver the refresh token in an HttpOnly
 cookie. Web renews that session before access-token expiry, verifies the cookie
 before restoring presentation identity on reload, and remotely revokes the
-session on logout. Web also creates and opens servers through the protected
+session on logout. Recovery calls the public Gateway request and reset routes;
+the reset proof is consumed from the email-link fragment and removed from browser
+navigation before use. The same page can explicitly hand the proof to the Android
+app through its native scheme. A successful reset returns to login without creating a
+session. Web also creates and opens servers through the protected
 Gateway routes with the active access token. Web channel creation also uses the
-protected Servers route through that adapter. Other product HTTP integrations
-and the authenticated realtime protocol are still pending.
+protected Servers route through that adapter. The authenticated profile screen
+calls `GET /api/v1/users/me/profile` through the Gateway with the current access
+token and saves supplied name, description or avatar fields with multipart
+`PATCH` at the same path. Users now consumes the trusted identity supplied by
+Gateway, so no direct-service workaround is needed. Other product HTTP
+integrations and the authenticated realtime protocol are still pending.
 
-The existing Communications `/ws` endpoint is an unauthenticated development
-handshake. It cannot authenticate a user, send messages, replay history, or
-signal a call. Keep browser features other than the approved login flow behind
-fixtures until their production contracts are approved; do not infer request
-payloads from database models or direct-service documentation.
+Web channel deletion uses the protected Servers DELETE route through the same
+adapter. Server navigation includes `can_delete_channels`, a current presentation
+capability from Servers. Web requires the channel name in the confirmation,
+removes an acknowledged deletion from navigation, and leaves uncertain network
+results for the person to inspect by refreshing the server list. The response
+acknowledges the immediate access fence; Communications and Notifications purge
+their data asynchronously. See [the UI decision](../../../docs/adr/0001-channel-deletion-ui.md).
+
+Communications now defines authenticated `/ws` commands and events for channel
+subscription, message persistence, acknowledgements, delivery, and reconnect
+catch-up. Gateway also routes `/ws`, but the standard browser `WebSocket`
+constructor cannot attach the `Authorization` header used by the verified test
+client. DIS-134 Infra wiring and DIS-150 Servers access decisions are complete.
+The browser-safe handshake is tracked by DIS-199 and remains unapproved. DIS-135
+therefore keeps the Web conversation behind an injectable fixture. Its shared
+`ChannelMessagesAdapter` is a UI-facing connection and send boundary, not a
+WebSocket wire adapter; no browser credential is sent by this feature.
+`ChannelMessagesConnection.send` rejects command failures as well as transport
+failures. The listener reports socket lifecycle separately through its status
+callback, so a command rejection can leave the connection usable while a socket
+error or closure makes the Web composer retryable.
+
+The fixture supports local conversation and interaction tests only. The
+Communications `/ws` integration still needs DIS-199's handshake contract,
+Gateway authentication under that contract, and live verification with a second
+recipient. Neither fixture tests nor a successful Web build establish persistence,
+authorization, cross-instance delivery, or E2E readiness.
 
 ## Invitation management
 
@@ -52,7 +83,7 @@ read state from message fixtures. A failed indicator request keeps server
 navigation available, retains successful partial snapshots, and offers an
 independent retry. Screens refresh on entry and provide manual refresh while
 open; a failed server read no longer displays its previous indicator. See the
-[unread decision](../../../docs/adr/0001-web-unread-indicators.md). The adapter and
+[unread decision](../../../docs/adr/0004-web-unread-indicators.md). The adapter and
 presentation have automated coverage, while
 live local verification still requires the Notifications unread feature and its
 providers to be enabled.
@@ -76,16 +107,19 @@ service code.
 
 ## Transport decision
 
-| Need                                                                    | Intended transport                                            | Current state                              |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------ |
-| Sign in or register                                                     | Versioned HTTP through the gateway                            | Login and registration wired in Web        |
-| Create or open a server                                                 | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter   |
-| Create text or voice channel metadata                                   | Versioned HTTP through the gateway                            | Integrated and verified locally            |
-| Load server and channel unread indicators                               | Versioned HTTP through the gateway                            | Web integrated; live verification pending  |
-| Save a profile, change a role, load another remote history              | Versioned HTTP through the gateway                            | Frontend integration pending               |
-| Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                           |
-| Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending  |
-| Notify a user away from the app                                         | Notification provider owned by Notifications                  | Push and browser delivery contract pending |
+| Need                                              | Intended transport                                            | Current state                               |
+| ------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------- |
+| Sign in, register, or recover access              | Versioned HTTP through the gateway                            | Integrated through Gateway                  |
+| Read the current profile                          | Versioned HTTP through the gateway                            | Integrated and verified locally             |
+| Save the current profile                          | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending       |
+| Create or open a server                           | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter    |
+| Create text or voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and verified locally             |
+| Load server and channel unread indicators         | Versioned HTTP through the gateway                            | Web integrated; live verification pending   |
+| Change a role or load a remote list or history    | Versioned HTTP through the gateway                            | Frontend integration pending                |
+| Deliver a live channel message                    | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; browser handshake pending |
+| Deliver presence, room changes, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                            |
+| Send audio, video, or screen frames               | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending   |
+| Notify a user away from the app                   | Notification provider owned by Notifications                  | Push and browser delivery contract pending  |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.

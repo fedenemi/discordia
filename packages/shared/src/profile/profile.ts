@@ -1,6 +1,6 @@
 import type { AuthenticatedUser } from '../auth/types';
 
-/** Presentation data only; the Users HTTP contract is still pending. */
+/** Stable presentation model used by mock and Gateway-backed readers. */
 export type OwnProfile = Readonly<{
   displayName: string;
   avatarUrl: string | null;
@@ -10,7 +10,20 @@ export type OwnProfile = Readonly<{
 
 export type ProfileReader = (user: AuthenticatedUser) => Promise<OwnProfile>;
 
-/** Stateless fixture: identity comes from the current UI session, never a cache. */
+export type ProfileAvatarUpload = Readonly<{
+  data: Blob;
+  fileName: string;
+}>;
+
+export type ProfileUpdateInput = Readonly<{
+  displayName?: string;
+  description?: string;
+  avatar?: ProfileAvatarUpload;
+}>;
+
+export type ProfileUpdater = (input: ProfileUpdateInput) => Promise<OwnProfile>;
+
+/** Stateless fixture retained for isolated component and native UI work. */
 export const readMockProfile: ProfileReader = async (user) => {
   await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 250));
   return {

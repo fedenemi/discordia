@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -6,8 +7,12 @@ import {
   waitFor,
 } from '@testing-library/react';
 import {
+  AuthError,
   clearActiveSession,
   mockAuthAdapter,
+  type PasswordRecoveryAdapter,
+  setActiveSession,
+  setAuthenticatedUser,
   type ServersAdapter,
 } from '@discordia/shared';
 import { vi } from 'vitest';
@@ -36,6 +41,7 @@ function renderApp() {
       register={mockAuthAdapter.register}
       logout={() => Promise.resolve()}
       refreshSession={() => Promise.resolve()}
+      recoveryAdapter={mockAuthAdapter}
     />,
   );
 }
@@ -49,6 +55,7 @@ describe('Web authentication journey', () => {
         register={mockAuthAdapter.register}
         logout={logout}
         refreshSession={() => Promise.resolve()}
+        recoveryAdapter={mockAuthAdapter}
       />,
     );
     expect(
@@ -76,6 +83,7 @@ describe('Web authentication journey', () => {
         register={mockAuthAdapter.register}
         logout={() => Promise.resolve()}
         refreshSession={() => Promise.resolve()}
+        recoveryAdapter={mockAuthAdapter}
       />,
     );
     fill('Correo electrónico', 'invalid');
@@ -128,6 +136,7 @@ describe('Web authentication journey', () => {
       create: vi.fn(),
       open: vi.fn(),
       createChannel: vi.fn(),
+      deleteChannel: vi.fn(),
     };
     render(
       <App
@@ -135,6 +144,7 @@ describe('Web authentication journey', () => {
         register={mockAuthAdapter.register}
         logout={() => Promise.resolve()}
         refreshSession={() => Promise.resolve()}
+        recoveryAdapter={mockAuthAdapter}
         serversAdapter={serversAdapter}
       />,
     );
@@ -143,6 +153,66 @@ describe('Web authentication journey', () => {
 
     expect(await screen.findByText('Servidor integrado')).toBeInTheDocument();
     expect(serversAdapter.list).toHaveBeenCalledOnce();
+  });
+
+  it('discards a pending deletion when a different login session replaces the view', async () => {
+    const session = {
+      accessToken: 'access-1',
+      tokenType: 'Bearer' as const,
+      accessTokenExpiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      sessionExpiresAt: new Date(
+        Date.now() + 7 * 24 * 60 * 60_000,
+      ).toISOString(),
+      identity: { userId: 'user-1', sessionId: 'login-1', isStaff: false },
+    };
+    setAuthenticatedUser({ displayName: 'Demo', email: 'demo@example.test' });
+    setActiveSession(session);
+    window.history.replaceState(null, '', '/home#server/server-1');
+    let finish!: () => void;
+    const serversAdapter: ServersAdapter = {
+      list: vi.fn(),
+      open: vi.fn().mockResolvedValue({
+        id: 'server-1',
+        name: 'La Taberna',
+        canDeleteChannels: true,
+        channels: [{ id: 'channel-1', name: 'general', kind: 'text' }],
+      }),
+      create: vi.fn(),
+      createChannel: vi.fn(),
+      deleteChannel: vi.fn().mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      ),
+    };
+    render(
+      <App
+        login={mockAuthAdapter.login}
+        register={mockAuthAdapter.register}
+        logout={() => Promise.resolve()}
+        refreshSession={() => Promise.resolve()}
+        recoveryAdapter={mockAuthAdapter}
+        serversAdapter={serversAdapter}
+      />,
+    );
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    click('Eliminar canal de texto general');
+    fireEvent.change(screen.getByLabelText('Escribí general para confirmar'), {
+      target: { value: 'general' },
+    });
+    click('Eliminar canal');
+    act(() =>
+      setActiveSession({
+        ...session,
+        accessToken: 'access-2',
+        identity: { ...session.identity, sessionId: 'login-2' },
+      }),
+    );
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await act(async () => finish());
+    expect(screen.queryByText(/Canal general retirado/)).toBeNull();
   });
 
   it('shows duplicate registration feedback and returns to login', async () => {
@@ -162,7 +232,7 @@ describe('Web authentication journey', () => {
     ).toBeInTheDocument();
   });
 
-  it('completes recovery and reset through their existing screens', async () => {
+  it('requests recovery with generic feedback and no simulated link', async () => {
     renderApp();
     click('¿Olvidé mi contraseña?');
     click('Enviar enlace');
@@ -172,17 +242,107 @@ describe('Web authentication journey', () => {
     fill('Correo electrónico', 'user@example.test');
     click('Enviar enlace');
     await screen.findByText(/Si existe una cuenta asociada/);
-    click('Probar enlace de recuperación');
+    expect(
+      screen.queryByRole('button', { name: 'Probar enlace de recuperación' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('consumes a recovery fragment and resets the password', async () => {
+    const recoveryAdapter: PasswordRecoveryAdapter = {
+      requestPasswordRecovery: vi.fn(),
+      resetPassword: vi.fn().mockResolvedValue(undefined),
+    };
+    window.history.replaceState(
+      null,
+      '',
+      '/password-recovery#reset_id=reset-1&token=secret-token',
+    );
+    render(
+      <App
+        login={mockAuthAdapter.login}
+        register={mockAuthAdapter.register}
+        logout={() => Promise.resolve()}
+        refreshSession={() => Promise.resolve()}
+        recoveryAdapter={recoveryAdapter}
+      />,
+    );
+
+    expect(window.location.hash).toBe('');
+    expect(
+      screen.getByRole('link', { name: 'Abrir en la app de Android' }),
+    ).toHaveAttribute(
+      'href',
+      'discordia://reset-password#reset_id=reset-1&token=secret-token',
+    );
     click('Actualizar contraseña');
     expect(screen.getByText('Ingresá una contraseña.')).toBeInTheDocument();
     fill('Nueva contraseña', 'Password1');
     fill('Confirmar contraseña', 'Password1');
     click('Actualizar contraseña');
     await screen.findByText('Tu contraseña fue actualizada.');
+    expect(recoveryAdapter.resetPassword).toHaveBeenCalledWith({
+      resetId: 'reset-1',
+      token: 'secret-token',
+      newPassword: 'Password1',
+      newPasswordConfirmation: 'Password1',
+    });
     click('Iniciar sesión');
     expect(
       screen.getByRole('heading', { name: 'Discordia' }),
     ).toBeInTheDocument();
+  });
+
+  it('offers a fresh request for missing and expired recovery proof', async () => {
+    window.history.replaceState(null, '', '/reset-password');
+    renderApp();
+    expect(
+      screen.getByRole('heading', { name: 'Enlace no válido' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'Abrir en la app de Android' }),
+    ).not.toBeInTheDocument();
+    click('Solicitar otro enlace');
+    expect(window.location.pathname).toBe('/recover');
+    cleanup();
+
+    const expired: PasswordRecoveryAdapter = {
+      requestPasswordRecovery: vi.fn(),
+      resetPassword: vi
+        .fn()
+        .mockRejectedValue(
+          new AuthError(
+            'invalid_recovery_link',
+            'El enlace de recuperación no es válido o ya venció.',
+          ),
+        ),
+    };
+    window.history.replaceState(
+      null,
+      '',
+      '/password-recovery#reset_id=expired&token=used',
+    );
+    render(
+      <App
+        login={mockAuthAdapter.login}
+        register={mockAuthAdapter.register}
+        logout={() => Promise.resolve()}
+        refreshSession={() => Promise.resolve()}
+        recoveryAdapter={expired}
+      />,
+    );
+    fill('Nueva contraseña', 'Password1');
+    fill('Confirmar contraseña', 'Password1');
+    click('Actualizar contraseña');
+    expect(
+      await screen.findByText(
+        'El enlace de recuperación no es válido o ya venció.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'Abrir en la app de Android' }),
+    ).not.toBeInTheDocument();
+    click('Solicitar otro enlace');
+    expect(window.location.pathname).toBe('/recover');
   });
 
   it('supports returning from recovery before and after submitting', async () => {
@@ -212,6 +372,7 @@ describe('Web authentication journey', () => {
           register={mockAuthAdapter.register}
           logout={() => Promise.resolve()}
           refreshSession={() => Promise.resolve()}
+          recoveryAdapter={mockAuthAdapter}
         />,
       );
       expect(

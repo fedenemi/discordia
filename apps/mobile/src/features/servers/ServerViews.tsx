@@ -14,10 +14,12 @@ import {
   useServerList,
   useServerDetail,
   serverInitials,
+  type ServerChannel,
   type ServerDetail,
 } from '@discordia/shared';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
 import { CreateChannelForm } from './CreateChannelForm';
+import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { InvitationsPanel } from './InvitationsPanel';
 import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
@@ -129,6 +131,8 @@ export function ServerDetails({ id, back }: { id: string; back: () => void }) {
   const state = useServerDetail(id, mobileServersAdapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [confirmation, setConfirmation] = useState('');
+  const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(null);
+  const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <ServerButton title="Volver a mis servidores" onPress={back} />
@@ -166,17 +170,53 @@ export function ServerDetails({ id, back }: { id: string; back: () => void }) {
               }}
             />
           )}
+          {deletingChannel && (
+            <DeleteChannelConfirmation
+              key={deletingChannel.id}
+              serverId={state.data.id}
+              channel={deletingChannel}
+              adapter={mobileServersAdapter}
+              cancel={() => setDeletingChannel(null)}
+              refresh={() => {
+                setDeletingChannel(null);
+                state.retry();
+              }}
+              deleted={() => {
+                setDeletedIds(ids => [...ids, deletingChannel.id]);
+                setDeletingChannel(null);
+                setConfirmation(
+                  `Canal ${deletingChannel.name} retirado. Su historial se está borrando.`,
+                );
+                state.retry();
+              }}
+            />
+          )}
           {(['text', 'voice'] as const).map(kind => (
             <View key={kind} style={styles.channelGroup}>
               <Text accessibilityRole="header" style={styles.eyebrow}>
                 {kind === 'text' ? 'CANALES DE TEXTO' : 'CANALES DE VOZ'}
               </Text>
               {state.data?.channels
-                .filter(channel => channel.kind === kind)
+                .filter(
+                  channel => channel.kind === kind && !deletedIds.includes(channel.id),
+                )
                 .map(channel => (
-                  <Text key={channel.id} style={styles.channel}>
-                    {kind === 'text' ? '#' : '◖◗'} {channel.name}
-                  </Text>
+                  <View key={channel.id} style={styles.channelRow}>
+                    <Text style={[styles.channel, styles.channelName]}>
+                      {kind === 'text' ? '#' : '◖◗'} {channel.name}
+                    </Text>
+                    {state.data?.canDeleteChannels && (
+                      <ServerButton
+                        title="Eliminar"
+                        accessibilityLabel={`Eliminar canal de ${kind === 'text' ? 'texto' : 'voz'} ${channel.name}`}
+                        destructive
+                        onPress={() => {
+                          setConfirmation('');
+                          setDeletingChannel(channel);
+                        }}
+                      />
+                    )}
+                  </View>
                 ))}
             </View>
           ))}

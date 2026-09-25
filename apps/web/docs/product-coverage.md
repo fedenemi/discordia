@@ -6,11 +6,11 @@ Source: [coursework statement](../../../../../Enunciado.md). The statement defin
 
 | Capability     | Mandatory stories                                                          | Planned Web surface                                 | Status  |
 | -------------- | -------------------------------------------------------------------------- | --------------------------------------------------- | ------- |
-| Users          | Registration; email/password login; password recovery                      | Gateway-backed registration/login; recovery mocked  | Pending |
-| Profile        | Edit profile; own profile view                                             | Own profile UI with simulated data; editing pending | Pending |
+| Users          | Registration; email/password login; password recovery                      | Gateway-backed registration, login, and recovery    | Pending |
+| Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending | Pending |
 | Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations           | Pending |
 | Channels       | Create; edit; delete; organize in categories                               | Server management                                   | Pending |
-| Messaging      | Send channel message; history and reconnection                             | Chat and composer                                   | Pending |
+| Messaging      | Send channel message; history and reconnection                             | Mock channel conversation; live transport pending   | Pending |
 | Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                             | Pending |
 | Roles          | Create; edit permissions; assign; default role                             | Server management                                   | Pending |
 | Moderation     | Ban; revoke ban                                                            | Member actions                                      | Pending |
@@ -32,46 +32,81 @@ cookie refresh-token delivery. A successful response establishes the same Web
 session lifecycle used by login and navigates to Home. The client retains form
 values after failures and translates the stable `email_in_use`, `invalid_email`,
 `weak_password`, `invalid_display_name`, and `invalid_request` outcomes without
-displaying backend internals. Password recovery remains simulated separately.
+displaying backend internals.
+
+## Password recovery integration
+
+The recovery form calls `POST /api/v1/users/password-recovery-requests` through
+Gateway and always presents the same accepted message, so the UI does not disclose
+whether an account exists. Rate limiting and temporary unavailability use bounded,
+actionable feedback without exposing backend details.
+
+Email links enter at `/password-recovery#reset_id=...&token=...`. Web reads both
+values, immediately removes the fragment from browser navigation, and keeps the
+proof only in memory. Reset calls `POST /api/v1/users/password-resets`, handles
+invalid, expired, and previously used links as the same safe outcome, and offers a
+fresh recovery request. Success returns to login because reset does not create a
+session.
+
+The same page offers an explicit Android app link carrying the proof in its fragment.
+The Web reset form remains available when the native app is not installed. Physical
+Android acceptance of that handoff is still pending.
+
+## Channel-message UI
+
+DIS-135 provides a Web text-channel route and accessible composer behind the
+shared `ChannelMessagesAdapter`. This UI-facing contract carries persisted and
+client message IDs, channel sequence and safe error meanings; it does not
+implement the Communications wire envelopes or browser authentication. The
+fixture lets tests exercise connection, sending, failure, retry and local
+subscribers without calling a backend. The shared implementation validates the
+2000-character Unicode boundary, retains a cryptographic client ID across
+unchanged retries, scopes messages to the selected server and channel, and
+orders and deduplicates acknowledgements and broadcasts by persisted ID,
+channel sequence, and author-scoped client ID. Adapter errors use fixed safe
+feedback, and connection failures keep the draft available for retry. The
+fixture applies author/client-ID idempotency across destinations while keeping
+message sequences and subscriber delivery scoped to each channel.
+
+This is not E2E messaging evidence. DIS-134 has wired the multi-instance path
+and DIS-150 supplies the real Servers access decision, so neither remains a
+blocker. The production adapter is intentionally absent until Gateway and
+Communications approve the browser-safe WebSocket credential transport in
+DIS-199. Live send/receive through Gateway, Communications and MongoDB with a
+second recipient remains unverified. History, pagination and reconnect catch-up
+stay in DIS-138; Mobile stays in DIS-136.
 
 ## Own-profile UI
 
 The authenticated `/profile` route is reachable from Home and returns there. It
-shows the session display name, an initials avatar, and clearly identified sample
-description and registration date. Missing images/descriptions/dates have visible
-fallbacks. Loading failures offer retry; leaving the screen, ending the session,
-or changing identity invalidates unfinished reads. Nothing is persisted.
+calls `GET /api/v1/users/me/profile` through the Gateway with the current bearer
+and maps the authoritative Users response into the existing presentation model.
+Missing images/descriptions/dates have visible fallbacks. Loading failures offer
+retry; leaving the screen, ending the session, or changing identity invalidates
+unfinished reads.
 
-`packages/shared/src/profile` owns presentation types, the read-only fixture and
-the loading hook. These are not a public HTTP schema. Profile transport through
-Gateway remains pending DIS-106 integration. The name currently available after
-Web login is derived from the sign-in email; it is not yet the authoritative
-Users profile name. Native presentation remains DIS-108.
+`packages/shared/src/profile` owns the presentation types, loading hook, isolated
+fixture, Gateway reader and multipart updater. The screen-facing model remains
+separate from the HTTP schema. Users now consumes Gateway's trusted
+`X-Discordia-User-Id`, so the former DIS-106 integration blocker is resolved.
+Native presentation remains DIS-108.
 
-The edit button is disabled and explained until DIS-110. Therefore the parent
-story's direct editing criterion is not complete. Avatar upload awaits DIS-105;
-activity status remains optional and deferred. DIS-107 stays open.
+DIS-110 enables editing the name, description and avatar through the approved
+multipart `PATCH /api/v1/users/me/profile` contract. It validates the published
+text, MIME and size limits before transport, retains edits after safe failures,
+blocks duplicate saves and renders the authoritative response immediately. The
+updated display name also replaces the persisted Web presentation identity.
+Activity status remains optional and deferred.
 
-This branch depends on DIS-100. When the server shell is integrated, connect its
-Profile navigation to the existing screen; keep the session lifecycle unchanged.
+### Verification
 
-### Verification of this local UI delivery
-
-- Web and shared lint, type checking and coverage suites pass: 16 Web tests and
-  51 shared tests, including profile states, stale reads, logout and expiry.
-- The Web production build passes. Chrome checks cover guarded entry, Home/Profile
-  navigation, logout, heading/keyboard focus and no horizontal overflow at 320,
-  375, 768 and 1440 px. Desktop and 320 px screenshots were visually reviewed
-  against the profile mockup. Browser authentication responses were intercepted
-  test fixtures, not a live Gateway integration test.
-- Full `npm run validate` was attempted but stops on existing formatting in
-  `packages/shared/src/auth/hooks.ts` and `hooks.test.ts`, unchanged here.
-  Workspace lint/type checking also cannot pass for Mobile: the DIS-100 base
-  contains its package scaffold but no Mobile source, tests or TypeScript config.
-  Expo scaffold exports do not establish native compatibility of the new shared
-  profile code. Recheck with the Mobile dependency present during integration;
-  no Android screen or device acceptance is claimed by this delivery.
-- Linear was rechecked on 2026-09-16: DIS-106 was In Progress. On 2026-09-17,
-  DIS-107 was moved from Todo to In Progress with user authorization to reflect
-  the local UI work, not completed integration. The delivery is recorded in local
-  DIS-107 commits only; no remote branch or pull request was changed.
+- Tests cover the Gateway URL, bearer header, contract mapping, missing session,
+  unauthorized, malformed, backend and network outcomes, plus the existing screen
+  loading, retry and stale-response behavior.
+- Local live acceptance on 2026-09-22 covered registration, authenticated
+  navigation and the Web -> Gateway -> Users profile read. The rendered name and
+  membership date came from the authoritative Users implementation.
+- Automated DIS-110 coverage includes partial multipart requests, name,
+  description and avatar validation, duplicate-submit protection, safe failures
+  and immediate rendering. Browser acceptance of editing is intentionally left
+  pending for the user's later manual review.

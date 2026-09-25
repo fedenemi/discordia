@@ -20,7 +20,7 @@ npm run dev:web
 
 In another terminal, run `npm run dev:mobile` for Expo or `npm run android` to open Android. Install dependencies only at the repository root. Each application imports `@discordia/shared` directly; it does not need a separate shared-package build.
 
-Web login and registration call their approved Users contracts through the configured Gateway and request browser refresh-token delivery through an HttpOnly cookie. Mobile login and registration request response-body delivery, keep the refresh token in the native secure store, restore and renew the session through the Gateway, and revoke it before local logout. Both clients' recovery and password-reset flows remain simulated. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
+Web and Mobile login, registration, password-recovery request, and password reset call their approved Users contracts through the configured Gateway. Recovery proof is read from the email-link fragment, removed from platform navigation, kept only in memory, and never creates a session after reset. Mobile requests response-body refresh-token delivery, keeps the refresh token in the native secure store, restores and renews the session through the Gateway, and revokes it before local logout. The email opens Web at `/password-recovery`; that page can explicitly pass the proof to Mobile through `discordia://reset-password`. Physical-device acceptance of the handoff remains pending. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
 
 Web and Mobile server creation, server-detail navigation, and paginated member
 server lists use protected Servers contracts through the Gateway. The list is
@@ -31,6 +31,12 @@ Web and Mobile channel creation use the merged DIS-121 contract through the
 same protected Gateway adapter. Both clients support text/voice metadata and
 refresh server navigation after creation. Web and physical Android have local
 integrated evidence through Gateway and Servers. See `docs/channels-ui.md`.
+
+Web and Mobile channel deletion use the Servers name-confirmation contract through
+the shared Gateway adapter. Both remove an acknowledged deletion from navigation;
+the downstream purge remains asynchronous. Mobile still needs physical Android
+verification for this flow. See `docs/adr/0001-channel-deletion-ui.md` and
+`docs/adr/0002-channel-deletion-mobile.md`.
 
 Web and Mobile invitation management consume DIS-124 through Gateway: duration and
 optional use limits, a one-time link, paginated manageable metadata, and confirmed

@@ -5,18 +5,26 @@ import {
 } from './features/auth/PasswordRecoveryScreen';
 import {
   useAuthSession,
+  type PasswordRecoveryAdapter,
+  type RecoveryCredentials,
   type LoginHandler,
   type LogoutHandler,
   type RefreshSessionHandler,
   type RegisterHandler,
   type ProfileReader,
+  type ProfileUpdater,
   type ServersAdapter,
+  type ChannelMessagesAdapter,
   type InvitationsAdapter,
   type UnreadAdapter,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { RegisterScreen } from './features/auth/RegisterScreen';
-import { routeFromPathname, type AuthRoute } from './features/auth/routing';
+import {
+  consumeRecoveryCredentials,
+  routeFromPathname,
+  type AuthRoute,
+} from './features/auth/routing';
 import { ProfileScreen } from './features/profile/ProfileScreen';
 import { ServersScreen } from './features/servers/ServersScreen';
 import './styles.css';
@@ -26,8 +34,11 @@ type AppProps = Readonly<{
   register: RegisterHandler;
   logout: LogoutHandler;
   refreshSession: RefreshSessionHandler;
+  recoveryAdapter: PasswordRecoveryAdapter;
   profileReader?: ProfileReader;
+  profileUpdater?: ProfileUpdater;
   serversAdapter?: ServersAdapter;
+  messagesAdapter?: ChannelMessagesAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
 }>;
@@ -84,7 +95,15 @@ function useSessionLifecycle(
       setBusy(false);
     }
   }
-  return { user, busy, error, logOut };
+  return {
+    user,
+    sessionKey: session
+      ? `${session.identity.userId}:${session.identity.sessionId}`
+      : user?.email,
+    busy,
+    error,
+    logOut,
+  };
 }
 
 export function App({
@@ -92,12 +111,18 @@ export function App({
   register,
   logout,
   refreshSession,
+  recoveryAdapter,
   profileReader,
+  profileUpdater,
   serversAdapter,
+  messagesAdapter,
   invitationsAdapter,
   unreadAdapter,
 }: AppProps) {
   const { route, navigate } = useNavigation();
+  const [recoveryCredentials] = useState<RecoveryCredentials | undefined>(() =>
+    consumeRecoveryCredentials(),
+  );
   const auth = useSessionLifecycle(logout, refreshSession, navigate);
   if (route === '/profile' && auth.user) {
     return (
@@ -107,18 +132,21 @@ export function App({
         logoutBusy={auth.busy}
         logoutError={auth.error}
         reader={profileReader}
+        updater={profileUpdater}
       />
     );
   }
   if (route === '/home' && auth.user) {
     return (
       <ServersScreen
+        key={auth.sessionKey}
         user={auth.user}
         profile={() => navigate('/profile')}
         logout={() => void auth.logOut()}
         logoutBusy={auth.busy}
         logoutError={auth.error}
         adapter={serversAdapter}
+        messagesAdapter={messagesAdapter}
         invitationsAdapter={invitationsAdapter}
         unreadAdapter={unreadAdapter}
       />
@@ -129,9 +157,17 @@ export function App({
   if (authRoute === '/register') {
     screen = <RegisterScreen navigate={navigate} register={register} />;
   }
-  if (authRoute === '/recover') screen = <RecoveryScreen navigate={navigate} />;
+  if (authRoute === '/recover') {
+    screen = <RecoveryScreen adapter={recoveryAdapter} navigate={navigate} />;
+  }
   if (authRoute === '/reset-password') {
-    screen = <ResetPasswordScreen navigate={navigate} />;
+    screen = (
+      <ResetPasswordScreen
+        adapter={recoveryAdapter}
+        credentials={recoveryCredentials}
+        navigate={navigate}
+      />
+    );
   }
   return (
     <main className="auth-shell">

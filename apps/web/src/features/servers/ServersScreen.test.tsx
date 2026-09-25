@@ -10,7 +10,10 @@ import {
   clearActiveSession,
   setAuthenticatedUser,
   ServerError,
+  ChannelMessagesError,
   mockServersAdapter,
+  mockChannelMessagesAdapter,
+  type ChannelMessagesAdapter,
   type ServersAdapter,
   type UnreadAdapter,
 } from '@discordia/shared';
@@ -20,6 +23,7 @@ const user = { displayName: 'Demo', email: 'demo@example.test' };
 const serverDetail = {
   id: 'server-1',
   name: 'La Taberna',
+  canDeleteChannels: true,
   channels: [
     { id: 'text-1', name: 'general', kind: 'text' as const },
     { id: 'voice-1', name: 'general-voice', kind: 'voice' as const },
@@ -33,6 +37,7 @@ beforeEach(() => {
 afterEach(cleanup);
 function show(
   adapter: ServersAdapter = mockServersAdapter,
+  messagesAdapter: ChannelMessagesAdapter = mockChannelMessagesAdapter,
   unreadAdapter?: UnreadAdapter,
 ) {
   render(
@@ -44,6 +49,7 @@ function show(
       logoutError=""
       adapter={adapter}
       unreadAdapter={unreadAdapter}
+      messagesAdapter={messagesAdapter}
     />,
   );
 }
@@ -141,6 +147,89 @@ describe('Server UI journey', () => {
       ).toBeInTheDocument(),
     );
   });
+  it('opens a text channel, validates the composer and sends one message', async () => {
+    show();
+    await screen.findByText('Tu comunidad empieza acá');
+    click('Crear mi primer servidor');
+    fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
+      target: { value: 'Comunidad' },
+    });
+    click('Crear servidor');
+    await screen.findByRole('heading', { name: 'Comunidad' });
+    click('Abrir canal general');
+    await screen.findByRole('heading', { name: '# general' });
+    await screen.findByText('Conectado');
+    click('Enviar mensaje');
+    expect(
+      screen.getByText('Escribí un mensaje antes de enviarlo.'),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Mensaje para #general'), {
+      target: { value: 'Hola desde Web' },
+    });
+    click('Enviar mensaje');
+    expect(screen.getByRole('button', { name: 'Enviando…' })).toBeDisabled();
+    expect(await screen.findByText('Hola desde Web')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByLabelText('Mensaje para #general')).toHaveValue(''),
+    );
+    expect(screen.getAllByText('Hola desde Web')).toHaveLength(1);
+    click('← Comunidad');
+    await screen.findByRole('heading', { name: 'Comunidad' });
+  });
+
+  it('keeps the draft when the channel denies sending', async () => {
+    const server = {
+      id: 'server-1',
+      name: 'Servidor',
+      channels: [{ id: 'channel-1', name: 'general', kind: 'text' as const }],
+    };
+    const serversAdapter: ServersAdapter = {
+      list: vi.fn().mockResolvedValue({
+        servers: [server],
+        nextCursor: null,
+      }),
+      open: vi.fn().mockResolvedValue(server),
+      create: vi.fn(),
+      createChannel: vi.fn(),
+      deleteChannel: vi.fn().mockResolvedValue(undefined),
+    };
+    const messagesAdapter: ChannelMessagesAdapter = {
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return {
+          close: vi.fn(),
+          send: vi
+            .fn()
+            .mockRejectedValue(
+              new ChannelMessagesError(
+                'No tenés permiso para escribir acá.',
+                'forbidden',
+              ),
+            ),
+        };
+      },
+    };
+    show(serversAdapter, messagesAdapter);
+    click(
+      await screen
+        .findByRole('button', { name: 'Abrir Servidor' })
+        .then((button) => button.getAttribute('aria-label')!),
+    );
+    await screen.findByRole('heading', { name: 'Servidor' });
+    click('Abrir canal general');
+    await screen.findByText('Conectado');
+    fireEvent.change(screen.getByLabelText('Mensaje para #general'), {
+      target: { value: 'No borrar' },
+    });
+    click('Enviar mensaje');
+    expect(
+      await screen.findByText('No tenés permiso para escribir acá.'),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Mensaje para #general')).toHaveValue(
+      'No borrar',
+    );
+  });
+
   it('shows a next-page control until all member servers are loaded', async () => {
     const adapter: ServersAdapter = {
       ...mockServersAdapter,
@@ -226,7 +315,6 @@ describe('Server UI journey', () => {
       screen.queryByRole('heading', { name: 'Crear un canal' }),
     ).toBeNull();
   });
-
   it('shows aggregate server and channel unread indicators', async () => {
     const adapter: ServersAdapter = {
       ...mockServersAdapter,
@@ -243,7 +331,7 @@ describe('Server UI journey', () => {
         unreadChannelIds: ['text-1'],
       })),
     };
-    show(adapter, unreadAdapter);
+    show(adapter, undefined, unreadAdapter);
     expect(await screen.findByText('Actividad sin leer')).toBeInTheDocument();
     click('Abrir La Taberna');
     expect(await screen.findByText('Sin leer')).toBeInTheDocument();
@@ -274,7 +362,7 @@ describe('Server UI journey', () => {
         hasUnread: true,
         unreadChannelIds: ['text-1'],
       });
-    show(adapter, { readServer });
+    show(adapter, undefined, { readServer });
     await waitFor(() => expect(readServer).toHaveBeenCalledTimes(1));
     await waitFor(() =>
       expect(
@@ -302,7 +390,7 @@ describe('Server UI journey', () => {
         hasUnread: false,
         unreadChannelIds: [],
       });
-    show(adapter, { readServer });
+    show(adapter, undefined, { readServer });
     expect(
       await screen.findByText('No pudimos consultar la actividad sin leer.'),
     ).toBeInTheDocument();
@@ -316,5 +404,110 @@ describe('Server UI journey', () => {
         screen.queryByText('No pudimos consultar la actividad sin leer.'),
       ).toBeNull(),
     );
+  });
+
+  it('shows deletion only when Servers grants the current capability', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi
+        .fn()
+        .mockResolvedValue({ ...serverDetail, canDeleteChannels: false }),
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    expect(
+      screen.queryByRole('button', { name: 'Eliminar canal de texto general' }),
+    ).toBeNull();
+  });
+  it('requires explicit confirmation and removes an accepted deletion from navigation', async () => {
+    let channels = [...serverDetail.channels];
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi
+        .fn()
+        .mockImplementation(async () => ({ ...serverDetail, channels })),
+      deleteChannel: vi
+        .fn()
+        .mockImplementation(async (_serverId, channelId) => {
+          channels = channels.filter((channel) => channel.id !== channelId);
+        }),
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    click('Eliminar canal de texto general');
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'historial se borrará en segundo plano',
+    );
+    click('Cancelar');
+    expect(adapter.deleteChannel).not.toHaveBeenCalled();
+
+    click('Eliminar canal de texto general');
+    click('Eliminar canal');
+    expect(
+      screen.getByText('Escribí el nombre exacto del canal para confirmar.'),
+    ).toBeInTheDocument();
+    expect(adapter.deleteChannel).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Escribí general para confirmar'), {
+      target: { value: 'general' },
+    });
+    click('Eliminar canal');
+    expect(
+      screen.getByRole('button', { name: 'Eliminando canal…' }),
+    ).toBeDisabled();
+    expect(
+      await screen.findByText(
+        'Canal general retirado. Su historial se está borrando.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('general')).toBeNull();
+    expect(
+      screen.getByRole('heading', { name: 'La Taberna' }),
+    ).toBeInTheDocument();
+    expect(adapter.deleteChannel).toHaveBeenCalledExactlyOnceWith(
+      'server-1',
+      'text-1',
+      'general',
+    );
+  });
+  it('keeps the channel visible and offers a refresh after deletion is denied', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi
+        .fn()
+        .mockResolvedValueOnce(serverDetail)
+        .mockResolvedValue({ ...serverDetail, canDeleteChannels: false }),
+      deleteChannel: vi
+        .fn()
+        .mockRejectedValue(
+          new ServerError('Ya no tenés permiso para eliminar canales acá.'),
+        ),
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    click('Eliminar canal de texto general');
+    fireEvent.change(screen.getByLabelText('Escribí general para confirmar'), {
+      target: { value: 'general' },
+    });
+    click('Eliminar canal');
+    expect(
+      await screen.findByText('Ya no tenés permiso para eliminar canales acá.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Eliminar canal de texto general' }),
+    ).toBeInTheDocument();
+    click('Actualizar canales');
+    await waitFor(() => expect(adapter.open).toHaveBeenCalledTimes(2));
+    expect(
+      await screen.findByText(
+        'Tus permisos cambiaron. Ya no podés eliminar canales acá.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Eliminar canal de texto general' }),
+    ).toBeNull();
   });
 });

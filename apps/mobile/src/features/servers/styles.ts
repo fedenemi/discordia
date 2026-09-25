@@ -31,6 +31,7 @@ export const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   primary: { backgroundColor: '#605CDB' },
+  destructive: { backgroundColor: '#A3293B' },
   buttonText: { color: '#FFF', fontSize: 16, fontWeight: '700' },
   pressed: { opacity: 0.8 },
   disabled: { opacity: 0.55 },
@@ -119,6 +120,8 @@ export const styles = StyleSheet.create({
     backgroundColor: '#36314F',
   },
   channelGroup: { gap: 14, padding: 20, backgroundColor: '#1B1B29', borderRadius: 16 },
+  channelRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  channelName: { flex: 1 },
   channel: {
     padding: 14,
     backgroundColor: '#292640',
@@ -126,6 +129,18 @@ export const styles = StyleSheet.create({
     color: '#F5F5FA',
     fontSize: 17,
     fontWeight: '600',
+  },
+  modalBackdrop: {
+    flex: 1,
+    justifyContent: 'center',
+    padding: 20,
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+  },
+  modalContent: {
+    gap: 16,
+    padding: 20,
+    borderRadius: 16,
+    backgroundColor: '#1B1B29',
   },
   invites: { gap: 14 },
   invitationWorkspace: {
