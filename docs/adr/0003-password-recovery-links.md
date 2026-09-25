@@ -1,31 +1,32 @@
-# ADR 0003: Uso del enlace de recuperación en Web y Mobile
+# ADR 0003: Recovery links in Web and Mobile
 
-## Decisión
+## Decision
 
-El email lleva `reset_id` y `token` en el fragmento (`#`) de un enlace Web.
-Web abre `/password-recovery`, guarda ambos valores en memoria y borra el fragmento
-visible. La persona puede terminar allí o elegir «Abrir en la app de Android»;
-ese enlace pasa la prueba a `discordia://reset-password#...`. Mobile también la
-guarda en memoria, borra el enlace inicial que Expo conserva y limpia su ruta.
-El reset envía la prueba por POST a Gateway junto con la contraseña nueva. Users
-decide si el enlace sirve.
+The email carries `reset_id` and `token` in the fragment (`#`) of a Web link.
+Web opens `/password-recovery`, keeps both values in memory, and removes the
+visible fragment. The person can finish there or choose **Abrir en la app de
+Android**; that link passes the proof to `discordia://reset-password#...`.
+Mobile also keeps the proof in memory, clears the initial URL retained by Expo,
+and removes the fragment from its route. The reset sends the proof and new
+password to Gateway by POST. Users decides whether the link is valid.
 
-Un reset exitoso vuelve al login normal: cambiar la contraseña no crea una sesión.
+A successful reset returns to normal login: changing the password does not
+create a session.
 
-## Por qué y qué implica
+## Rationale and consequences
 
-Poner el token en la ruta o en la consulta (`?`) lo incluiría en la petición HTTP
-inicial. Con `#`, el navegador no lo envía al servir la página. Quitarlo enseguida
-reduce su exposición al copiar la URL o volver por el historial. Guardarlo en
-almacenamiento persistente prolongaría la vida de una prueba de un solo uso. Sin
-borrar el enlace inicial en Mobile, reemplazar la ruta podría volver a leerlo y
-repetir la navegación.
+Putting the token in the path or query (`?`) would include it in the initial
+HTTP request. With `#`, the browser does not send it when loading the page.
+Removing it promptly reduces exposure through copied URLs and browser history.
+Persistent storage would extend the lifetime of a one-use proof. Without
+clearing the initial URL in Mobile, replacing the route could read it again and
+repeat navigation.
 
-Un solo enlace de email sirve a ambos clientes sin cambiar el contrato de
-Notifications. El salto a Mobile depende de que Android tenga instalada la app
-y reconozca su esquema; debe comprobarse en un dispositivo. Si no la tiene, el
-formulario Web sigue disponible. Un esquema personalizado puede ser registrado
-por otra app e interceptar el token. Por eso esta entrega por esquema queda limitada
-al entorno de prueba; un despliegue real necesitará un enlace Android verificado
-con el dominio de Web. Users valida que el token sea correcto y de un solo uso,
-pero no puede protegerlo si otra app lo roba antes.
+One email link serves both clients without changing the Notifications contract.
+The Mobile handoff depends on Android having the app installed and recognizing
+its scheme, so it must be checked on a device. If the app is absent, the Web form
+remains available. Another app can register the custom scheme and intercept the
+token. The custom scheme is therefore limited to local development. Public
+distribution requires a verified Android App Link for the Web domain and the
+published app's signing configuration. Users verifies that the token is valid
+and single-use, but cannot protect it if another app steals it first.
