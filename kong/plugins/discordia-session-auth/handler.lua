@@ -16,6 +16,8 @@ local IDENTITY_HEADERS = {
   "X-Discordia-Is-Staff",
 }
 
+local BROWSER_WEBSOCKET_PROTOCOL = "discordia.auth.v1"
+
 local function clear_untrusted_identity()
   for _, name in ipairs(IDENTITY_HEADERS) do
     kong.service.request.clear_header(name)
@@ -44,12 +46,18 @@ local function is_public_request(conf)
   return false
 end
 
-local function bearer_token()
-  local authorization = kong.request.get_header("authorization")
+local function bearer_token(authorization)
   if type(authorization) ~= "string" then
     return nil
   end
   return authorization:match("^[Bb][Ee][Aa][Rr][Ee][Rr] ([A-Za-z0-9_-]+%.[A-Za-z0-9_-]+%.[A-Za-z0-9_-]+)$")
+end
+
+local function browser_websocket_token(protocols, maximum_token_length)
+  if type(protocols) ~= "string" or #protocols > maximum_token_length + 48 then
+    return nil
+  end
+  return protocols:match("^discordia%.auth%.v1, ?discordia%.jwt%.([A-Za-z0-9_-]+%.[A-Za-z0-9_-]+%.[A-Za-z0-9_-]+)$")
 end
 
 local function reject(status, code, message, authenticate)
@@ -61,7 +69,19 @@ local function reject(status, code, message, authenticate)
 end
 
 function SessionAuth:access(conf)
-  local token = bearer_token()
+  local authorization = kong.request.get_header("authorization")
+  local token = bearer_token(authorization)
+  local browser_websocket = false
+  if kong.request.get_method() == "GET" and kong.request.get_path() == "/ws" then
+    local protocols = kong.request.get_header("sec-websocket-protocol")
+    kong.service.request.clear_header("Sec-WebSocket-Protocol")
+    if protocols ~= nil then
+      -- Only one explicit credential source is accepted. Never proxy the JWT
+      -- disguised as a subprotocol to Communications or echo it to the client.
+      token = authorization == nil and browser_websocket_token(protocols, conf.maximum_token_length) or nil
+      browser_websocket = token ~= nil
+    end
+  end
   clear_untrusted_identity()
   kong.service.request.clear_header("Authorization")
   replace_backend_credential(conf)
@@ -89,6 +109,14 @@ function SessionAuth:access(conf)
   kong.service.request.set_header("X-Discordia-Session-Id", identity.session_id)
   kong.service.request.set_header("X-Discordia-Security-Version", tostring(identity.security_version))
   kong.service.request.set_header("X-Discordia-Is-Staff", tostring(identity.is_staff))
+  kong.ctx.plugin.browser_websocket = browser_websocket
+end
+
+function SessionAuth:header_filter()
+  if kong.ctx.plugin.browser_websocket and kong.response.get_status() == 101 then
+    -- WHATWG requires a requested, non-secret protocol in the 101 response.
+    kong.response.set_header("Sec-WebSocket-Protocol", BROWSER_WEBSOCKET_PROTOCOL)
+  end
 end
 
 return SessionAuth

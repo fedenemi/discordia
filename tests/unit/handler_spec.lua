@@ -7,9 +7,12 @@ local identity_status
 local request_method
 local request_path
 local authorization
+local protocols
 local cleared
 local injected
 local exited
+local response_status
+local response_headers
 local backend_credential = "gateway-test-credential"
 
 local original_getenv = os.getenv
@@ -23,6 +26,7 @@ end
 package.loaded["kong.plugins.discordia-session-auth.jwt"] = {
   verify = function(token)
     assert(token == "header.payload.signature" or token == nil)
+    if token == nil then return nil, "invalid" end
     return jwt_result, jwt_status
   end,
 }
@@ -36,7 +40,10 @@ rawset(_G, "kong", {
   request = {
     get_method = function() return request_method end,
     get_path = function() return request_path end,
-    get_header = function() return authorization end,
+    get_header = function(name)
+      if name == "authorization" then return authorization end
+      if name == "sec-websocket-protocol" then return protocols end
+    end,
   },
   service = {
     request = {
@@ -44,22 +51,28 @@ rawset(_G, "kong", {
         cleared[name] = true
         if name == "Authorization" then
           authorization = nil
+        elseif name == "Sec-WebSocket-Protocol" then
+          protocols = nil
         end
       end,
       set_header = function(name, value) injected[name] = value end,
     },
   },
   response = {
+    get_status = function() return response_status end,
+    set_header = function(name, value) response_headers[name] = value end,
     exit = function(status, body, headers)
       exited = { status = status, body = body, headers = headers }
       return exited
     end,
   },
+  ctx = { plugin = {} },
 })
 
 local handler = require "kong.plugins.discordia-session-auth.handler"
 local conf = {
   service_auth_header = "X-Discordia-Gateway-Authorization",
+  maximum_token_length = 4096,
   public_routes = {
     { method = "POST", path = "/api/v1/users" },
     { method = "POST", path = "/api/v1/users/sessions" },
@@ -72,9 +85,13 @@ local function reset(method, path)
   request_method = method
   request_path = path
   authorization = "Bearer header.payload.signature"
+  protocols = nil
   cleared = {}
   injected = {}
   exited = nil
+  response_status = 101
+  response_headers = {}
+  kong.ctx.plugin = {}
   jwt_result = { sub = "user", sid = "session", sv = 3 }
   jwt_status = nil
   identity_result = {
@@ -187,5 +204,40 @@ identity_result = nil
 identity_status = "unavailable"
 handler:access(conf)
 assert(exited.status == 503 and exited.body.code == "session_validation_unavailable")
+
+reset("GET", "/ws")
+authorization = nil
+protocols = "discordia.auth.v1, discordia.jwt.header.payload.signature"
+handler:access(conf)
+assert(exited == nil and cleared["Sec-WebSocket-Protocol"])
+assert(injected["X-Discordia-User-Id"] == "user")
+handler:header_filter()
+assert(response_headers["Sec-WebSocket-Protocol"] == "discordia.auth.v1")
+
+reset("GET", "/ws")
+authorization = nil
+protocols = "discordia.auth.v1, discordia.jwt.header.payload.signature"
+handler:access(conf)
+response_status = 403
+handler:header_filter()
+assert(response_headers["Sec-WebSocket-Protocol"] == nil)
+
+reset("GET", "/ws")
+protocols = "discordia.auth.v1, discordia.jwt.header.payload.signature"
+handler:access(conf)
+assert(exited.status == 401 and exited.body.code == "invalid_session")
+
+reset("GET", "/ws")
+authorization = nil
+protocols = "discordia.jwt.header.payload.signature"
+handler:access(conf)
+assert(exited.status == 401 and exited.body.code == "invalid_session")
+
+reset("GET", "/ws")
+protocols = nil
+handler:access(conf)
+assert(exited == nil and cleared["Sec-WebSocket-Protocol"])
+handler:header_filter()
+assert(response_headers["Sec-WebSocket-Protocol"] == nil)
 
 print("handler_spec: ok")
