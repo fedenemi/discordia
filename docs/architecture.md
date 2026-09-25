@@ -111,6 +111,12 @@ configuration behavior, concurrency contract, and client integration limits.
 
 ## Invitation redemption
 
+The initial owner membership follows the same projection boundary as later joins:
+server creation persists a `servers.membership_changed.v1` outbox row in its bootstrap
+transaction. Migration `0003_owner_membership_backfill` queues a deterministic event
+for owners whose servers predate that behavior, avoiding a permanent unread-projection
+gap without duplicating later invitation-join events.
+
 `POST /api/v1/servers/invitations/redeem` accepts the bearer in an authenticated
 body. Servers locks the server and invitation, rechecks validity and active bans,
 and returns an existing membership without consuming a use. A new join commits

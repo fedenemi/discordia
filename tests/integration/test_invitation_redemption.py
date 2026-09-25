@@ -79,6 +79,7 @@ async def test_join_grants_default_role_and_retry_reuses_membership_without_a_se
             select(CommunityOutbox).where(
                 CommunityOutbox.server_id == community.server_id,
                 CommunityOutbox.event_type == "servers.membership_changed.v1",
+                CommunityOutbox.payload["membership_id"].as_string() == str(membership_id),
             )
         )
         assert event.payload["membership_id"] == str(membership_id)
@@ -103,7 +104,11 @@ async def test_existing_member_does_not_consume_use_or_emit_an_event(
             await session.scalar(
                 select(func.count())
                 .select_from(CommunityOutbox)
-                .where(CommunityOutbox.server_id == community.server_id)
+                .where(
+                    CommunityOutbox.server_id == community.server_id,
+                    CommunityOutbox.payload["membership_id"].as_string()
+                    == str(community.memberships[community.peer]),
+                )
             )
             == 0
         )
@@ -203,7 +208,10 @@ async def test_failed_event_stage_rolls_back_membership_role_and_use(
             await session.scalar(
                 select(func.count())
                 .select_from(CommunityOutbox)
-                .where(CommunityOutbox.server_id == community.server_id)
+                .where(
+                    CommunityOutbox.server_id == community.server_id,
+                    CommunityOutbox.payload["membership_id"].as_string() == str(newcomer),
+                )
             )
             == 0
         )
@@ -242,13 +250,17 @@ async def test_concurrent_duplicate_requests_create_one_membership_and_use(
     )
     assert sorted(result.status_code for result in results) == [200, 201]
     assert len({result.json()["membership_id"] for result in results}) == 1
+    membership_id = results[0].json()["membership_id"]
     async with create_session_factory(runtime_engine)() as session:
         assert (await session.get(Invitation, invitation_id)).use_count == 1
         assert (
             await session.scalar(
                 select(func.count())
                 .select_from(CommunityOutbox)
-                .where(CommunityOutbox.server_id == community.server_id)
+                .where(
+                    CommunityOutbox.server_id == community.server_id,
+                    CommunityOutbox.payload["membership_id"].as_string() == membership_id,
+                )
             )
             == 1
         )

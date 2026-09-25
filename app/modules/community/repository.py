@@ -406,6 +406,7 @@ async def create_server_atomically(
     server_id = uuid4()
     membership_id = uuid4()
     role_id = uuid4()
+    joined_at = datetime.now(UTC)
 
     # 1. Server — deferred FKs allow forward references.
     server = Server(
@@ -429,6 +430,7 @@ async def create_server_atomically(
         id=membership_id,
         server_id=server_id,
         user_id=user_id,
+        joined_at=joined_at,
     )
     session.add(membership)
 
@@ -477,6 +479,26 @@ async def create_server_atomically(
     )
     session.add(text_channel)
     session.add(voice_channel)
+
+    # 7. Project the owner's initial membership to Notifications. This intent is
+    # committed with the server graph, so a successful bootstrap can never leave
+    # unread state permanently unaware of its owner.
+    session.add(
+        CommunityOutbox(
+            server_id=server_id,
+            event_type="servers.membership_changed.v1",
+            access_version=1,
+            payload={
+                "server_id": str(server_id),
+                "user_id": str(user_id),
+                "membership_id": str(membership_id),
+                "present": True,
+                "access_version": 1,
+                "actor_id": str(user_id),
+                "changed_at": membership.joined_at.isoformat(),
+            },
+        )
+    )
 
     # Flush so generated server_defaults (created_at, etc.) are populated,
     # but leave the final commit to the caller.
