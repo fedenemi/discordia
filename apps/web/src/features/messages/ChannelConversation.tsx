@@ -54,8 +54,11 @@ export function ChannelConversation({
       {conversation.error && (
         <div className="servers-error messages-error" role="alert">
           <p>{conversation.error}</p>
-          {conversation.status === 'error' && (
-            <button onClick={conversation.retry}>Reintentar conexión</button>
+          {(conversation.status === 'error' ||
+            conversation.status === 'closed') && (
+            <button type="button" onClick={conversation.retry}>
+              Reintentar conexión
+            </button>
           )}
         </div>
       )}
