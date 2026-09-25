@@ -1,8 +1,13 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { type AuthenticatedUser, type ServerDetail } from '@discordia/shared';
-import { CreateServer, ServerDetails, ServerList } from './ServerViews';
+import {
+  type AuthenticatedUser,
+  type ChannelMessagesAdapter,
+  type ServerDetail,
+} from '@discordia/shared';
+import { mobileChannelMessagesAdapter } from '../../core/mobileChannelMessagesAdapter';
+import { ChannelRoute, CreateServer, ServerDetails, ServerList } from './ServerViews';
 import { ServerButton } from './ServerControls';
 import { styles } from './styles';
 
@@ -12,17 +17,26 @@ export function ServersScreen({
   logout,
   logoutBusy,
   logoutError,
+  messagesAdapter = mobileChannelMessagesAdapter,
 }: {
   user: AuthenticatedUser;
   profile: () => void;
   logout: () => void;
   logoutBusy: boolean;
   logoutError: string;
+  messagesAdapter?: ChannelMessagesAdapter;
 }) {
-  const { view, server } = useLocalSearchParams<{ view?: string; server?: string }>();
+  const { view, server, channel } = useLocalSearchParams<{
+    view?: string;
+    server?: string;
+    channel?: string;
+  }>();
   const back = () => router.replace('/home');
   const create = () => router.push({ pathname: '/home', params: { view: 'create' } });
   const open = (id: string) => router.push({ pathname: '/home', params: { server: id } });
+  const openChannel = (channelId: string) =>
+    router.push({ pathname: '/home', params: { server, channel: channelId } });
+  const backToServer = () => router.replace({ pathname: '/home', params: { server } });
   const created = (item: ServerDetail) =>
     router.replace({ pathname: '/home', params: { server: item.id } });
   return (
@@ -47,10 +61,18 @@ export function ServersScreen({
         </View>
       </View>
       <View style={styles.body}>
-        {view === 'create' ? (
+        {server && channel ? (
+          <ChannelRoute
+            key={`${server}/${channel}`}
+            serverId={server}
+            channelId={channel}
+            messagesAdapter={messagesAdapter}
+            back={backToServer}
+          />
+        ) : view === 'create' ? (
           <CreateServer cancel={back} created={created} />
         ) : server ? (
-          <ServerDetails key={server} id={server} back={back} />
+          <ServerDetails key={server} id={server} back={back} openChannel={openChannel} />
         ) : (
           <ServerList create={create} open={open} />
         )}

@@ -4,6 +4,7 @@ import {
   FlatList,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   Text,
   TextInput,
@@ -14,10 +15,12 @@ import {
   useServerList,
   useServerDetail,
   serverInitials,
+  type ChannelMessagesAdapter,
   type ServerChannel,
   type ServerDetail,
 } from '@discordia/shared';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
+import { ChannelConversation } from '../messages/ChannelConversation';
 import { CreateChannelForm } from './CreateChannelForm';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { InvitationsPanel } from './InvitationsPanel';
@@ -127,7 +130,15 @@ export function CreateServer({
   );
 }
 
-export function ServerDetails({ id, back }: { id: string; back: () => void }) {
+export function ServerDetails({
+  id,
+  back,
+  openChannel,
+}: {
+  id: string;
+  back: () => void;
+  openChannel: (channelId: string) => void;
+}) {
   const state = useServerDetail(id, mobileServersAdapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [confirmation, setConfirmation] = useState('');
@@ -202,9 +213,26 @@ export function ServerDetails({ id, back }: { id: string; back: () => void }) {
                 )
                 .map(channel => (
                   <View key={channel.id} style={styles.channelRow}>
-                    <Text style={[styles.channel, styles.channelName]}>
-                      {kind === 'text' ? '#' : '◖◗'} {channel.name}
-                    </Text>
+                    <Pressable
+                      accessibilityRole={kind === 'text' ? 'button' : undefined}
+                      accessibilityLabel={
+                        kind === 'text' ? `Abrir canal ${channel.name}` : undefined
+                      }
+                      disabled={kind !== 'text'}
+                      onPress={() => openChannel(channel.id)}
+                      style={({ pressed }) => [
+                        styles.channelButton,
+                        pressed && styles.pressed,
+                      ]}>
+                      <Text style={[styles.channelText, styles.channelName]}>
+                        {kind === 'text' ? '#' : '◖◗'} {channel.name}
+                      </Text>
+                      {kind === 'text' && (
+                        <Text style={styles.channelArrow} accessibilityElementsHidden>
+                          →
+                        </Text>
+                      )}
+                    </Pressable>
                     {state.data?.canDeleteChannels && (
                       <ServerButton
                         title="Eliminar"
@@ -220,10 +248,58 @@ export function ServerDetails({ id, back }: { id: string; back: () => void }) {
                 ))}
             </View>
           ))}
-          <Text style={styles.hint}>
-            El chat y las llamadas estarán disponibles próximamente.
-          </Text>
+          <Text style={styles.hint}>Las llamadas estarán disponibles próximamente.</Text>
         </>
+      )}
+    </ScrollView>
+  );
+}
+
+export function ChannelRoute({
+  serverId,
+  channelId,
+  messagesAdapter,
+  back,
+}: {
+  serverId: string;
+  channelId: string;
+  messagesAdapter: ChannelMessagesAdapter;
+  back: () => void;
+}) {
+  const state = useServerDetail(serverId, mobileServersAdapter);
+  const channel = state.data?.channels.find(({ id }) => id === channelId);
+
+  if (state.data && channel?.kind === 'text') {
+    return (
+      <ChannelConversation
+        serverName={state.data.name}
+        serverId={serverId}
+        channelName={channel.name}
+        channelId={channelId}
+        adapter={messagesAdapter}
+        back={back}
+      />
+    );
+  }
+
+  return (
+    <ScrollView contentContainerStyle={styles.content}>
+      <ReadFeedback {...state} />
+      {state.data && !channel && (
+        <View style={styles.errorBox}>
+          <Text accessibilityRole="alert" style={styles.error}>
+            Este canal no está disponible.
+          </Text>
+          <ServerButton title="Volver al servidor" onPress={back} />
+        </View>
+      )}
+      {channel?.kind === 'voice' && (
+        <View style={styles.errorBox}>
+          <Text accessibilityRole="alert" style={styles.error}>
+            Las llamadas de voz estarán disponibles próximamente.
+          </Text>
+          <ServerButton title="Volver al servidor" onPress={back} />
+        </View>
       )}
     </ScrollView>
   );

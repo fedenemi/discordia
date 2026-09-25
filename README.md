@@ -47,6 +47,31 @@ physical Android and live Gateway check remain pending. Read
 [the decisions and walkthrough](docs/invitations-decisions.md) for the auth/session
 boundary, secret handling, retry choices, and current limitations.
 
+Web and Mobile expose text-channel conversation screens using the shared
+message validation, ordering and acknowledgement/broadcast deduplication
+contract. Mobile now defaults to a native bearer-authenticated Gateway `/ws`
+adapter; it subscribes after Communications reports `connected`, sends messages
+with stable client IDs, and preserves drafts after unacknowledged failures.
+Mobile gets IDs from Expo Crypto's native `randomUUID()`; the shared browser
+default remains for Web. Each socket attempt is aborted on unmount, channel
+change, retry, or terminal failure. Validation errors leave the connection
+usable for a corrected draft; forbidden access is terminal and disables the
+composer. If Communications sends `message_ack` before `delivery_unavailable`,
+Mobile keeps the acknowledged message visible. That error has no message ID and
+also reports subscription or stream failures, so the app closes the connection
+and shows neutral feedback; a different send awaiting acknowledgement keeps its
+draft and client ID as uncertain across reconnect. `connected` reports socket
+readiness only; Communications remains authoritative for channel access. Web
+continues to use its injectable fixture. History and reconnect catch-up remain in
+DIS-139. Focused verification passed on 2026-09-25: shared hook tests (21) and
+Mobile adapter and conversation tests (19). Full `npm run validate` exited 0
+(Shared 186 tests, Web 56, Mobile 34; formatting, lint, typechecks, Web build and Android/iOS Expo
+exports). The physical Android cross-client acceptance gate is pending. On
+2026-09-25,
+`docker info --format '{{.ServerVersion}}'` exited 0 and reported Docker
+29.7.2; `adb devices -l` exited 0 and listed no devices. Tests and Expo exports
+do not prove live message delivery.
+
 Web renders server and text-channel unread indicators from the DIS-156 Notifications
 snapshot through Gateway. Indicator failures retain the server navigation and expose a
 separate retry. Automated adapter and presentation evidence is available; local live

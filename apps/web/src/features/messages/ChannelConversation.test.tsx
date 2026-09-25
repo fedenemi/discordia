@@ -273,7 +273,7 @@ describe('channel conversation', () => {
   });
 
   it.each([
-    ['forbidden', 'No tenés permiso para escribir acá.'],
+    ['forbidden', 'No tenés permiso para usar este canal.'],
     ['validation', 'El mensaje no es válido.'],
     ['connection', 'La conexión se cerró. Volvé a intentarlo.'],
   ] as const)(
