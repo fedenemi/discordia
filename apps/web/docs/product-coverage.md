@@ -37,18 +37,26 @@ displaying backend internals. Password recovery remains simulated separately.
 ## Channel-message UI
 
 DIS-135 provides a Web text-channel route and accessible composer behind the
-shared `ChannelMessagesAdapter`. The shared contract mirrors the approved
-Communications command/event fields, validates the 2000-character content
-limit, assigns a stable client message ID, preserves channel sequence ordering,
-and deduplicates the acknowledgement plus realtime broadcast of one persisted
-message. The fixture supports connection, sending, safe failure, retry and two
-local subscribers without calling a backend.
+shared `ChannelMessagesAdapter`. This UI-facing contract carries persisted and
+client message IDs, channel sequence and safe error meanings; it does not
+implement the Communications wire envelopes or browser authentication. The
+fixture lets tests exercise connection, sending, failure, retry and local
+subscribers without calling a backend. The shared implementation validates the
+2000-character Unicode boundary, retains a cryptographic client ID across
+unchanged retries, scopes messages to the selected server and channel, and
+orders and deduplicates acknowledgements and broadcasts by persisted ID,
+channel sequence, and author-scoped client ID. Adapter errors use fixed safe
+feedback, and connection failures keep the draft available for retry. The
+fixture applies author/client-ID idempotency across destinations while keeping
+message sequences and subscriber delivery scoped to each channel.
 
 This is not E2E messaging evidence. DIS-134 has wired the multi-instance path
 and DIS-150 supplies the real Servers access decision, so neither remains a
 blocker. The production adapter is intentionally absent until Gateway and
-Communications approve a browser-safe WebSocket credential transport. History,
-pagination and reconnect catch-up stay in DIS-138; Mobile stays in DIS-136.
+Communications approve the browser-safe WebSocket credential transport in
+DIS-199. Live send/receive through Gateway, Communications and MongoDB with a
+second recipient remains unverified. History, pagination and reconnect catch-up
+stay in DIS-138; Mobile stays in DIS-136.
 
 ## Own-profile UI
 
