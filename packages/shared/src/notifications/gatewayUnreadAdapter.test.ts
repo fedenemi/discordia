@@ -30,6 +30,58 @@ beforeEach(() => {
 afterEach(() => clearActiveSession());
 
 describe('Gateway unread boundary', () => {
+  it('marks an exact viewed sequence through Gateway and reads the effective progress', async () => {
+    fetcher.mockResolvedValue(
+      Response.json({
+        server_id: serverId,
+        channel_id: channelId,
+        read_sequence: '42',
+      }),
+    );
+    await expect(
+      client().markChannel!(serverId, channelId, 42, signal()),
+    ).resolves.toBe(42);
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      `https://gateway.test/api/v1/notifications/servers/${serverId}/channels/${channelId}/read-progress`,
+      expect.objectContaining({
+        method: 'PUT',
+        body: JSON.stringify({ sequence: '42' }),
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer test-access',
+          'Content-Type': 'application/json',
+        },
+      }),
+    );
+  });
+
+  it('marks all through Gateway without sending a client-selected boundary', async () => {
+    fetcher.mockResolvedValue(new Response(null, { status: 204 }));
+    await expect(client().markAll!(signal())).resolves.toBeUndefined();
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      'https://gateway.test/api/v1/notifications/read-all',
+      expect.objectContaining({ method: 'POST' }),
+    );
+    expect(fetcher.mock.calls[0][1]).not.toHaveProperty('body');
+  });
+
+  it('rejects a late mark-read response after login changes', async () => {
+    fetcher.mockImplementation(async () => {
+      setActiveSession({
+        ...session,
+        identity: { ...session.identity, sessionId: 'login-2' },
+      });
+      return Response.json({
+        server_id: serverId,
+        channel_id: channelId,
+        read_sequence: '42',
+      });
+    });
+    await expect(
+      client().markChannel!(serverId, channelId, 42, signal()),
+    ).rejects.toMatchObject({ code: 'session_expired' });
+  });
+
   it('reads one server snapshot through the authenticated Gateway route', async () => {
     fetcher.mockResolvedValue(
       Response.json({

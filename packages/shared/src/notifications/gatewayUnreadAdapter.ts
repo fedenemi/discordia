@@ -51,7 +51,25 @@ function responseError(status: number): UnreadError {
   if (status === 403 || status === 404) return new UnreadError('unavailable');
   if (status === 429 || status === 503)
     return new UnreadError('service_unavailable');
+  if (status === 409) return new UnreadError('read_conflict');
   return new UnreadError('unexpected_response');
+}
+
+function parseProgress(value: unknown, serverId: string, channelId: string) {
+  if (
+    !isRecord(value) ||
+    value.server_id !== serverId ||
+    value.channel_id !== channelId ||
+    typeof value.read_sequence !== 'string' ||
+    !/^[1-9][0-9]*$/.test(value.read_sequence)
+  ) {
+    throw new UnreadError('unexpected_response');
+  }
+  const sequence = Number(value.read_sequence);
+  if (!Number.isSafeInteger(sequence)) {
+    throw new UnreadError('unexpected_response');
+  }
+  return sequence;
 }
 
 function requireSession(expected?: { userId: string; sessionId: string }) {
@@ -75,6 +93,59 @@ export function createGatewayUnreadAdapter({
   fetch?: typeof fetch;
 }): UnreadAdapter {
   const base = `${apiBaseUrl.replace(/\/$/, '')}/api/v1/notifications/servers`;
+  const root = `${apiBaseUrl.replace(/\/$/, '')}/api/v1/notifications`;
+  /** Each request uses the current in-memory access token. The identity check after
+   * I/O prevents a late response from another login from changing this UI.
+   * The backend alone authorizes access and advances persisted progress.
+   */
+  async function request(
+    path: string,
+    method: 'PUT' | 'POST',
+    signal: AbortSignal,
+    body?: string,
+  ) {
+    const session = requireSession();
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    signal.addEventListener('abort', cancel, { once: true });
+    if (signal.aborted) cancel();
+    const timeout = setTimeout(cancel, REQUEST_TIMEOUT_MS);
+    try {
+      controller.signal.throwIfAborted();
+      const response = await fetcher(path, {
+        method,
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${session.accessToken}`,
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(body ? { body } : {}),
+      });
+      requireSession(session.identity);
+      if (response.status !== (method === 'PUT' ? 200 : 204)) {
+        throw responseError(response.status);
+      }
+      let value: unknown;
+      if (method === 'PUT') {
+        try {
+          value = await response.json();
+        } catch {
+          throw new UnreadError('unexpected_response');
+        }
+      }
+      controller.signal.throwIfAborted();
+      requireSession(session.identity);
+      return value;
+    } catch (error) {
+      requireSession(session.identity);
+      if (error instanceof UnreadError) throw error;
+      throw new UnreadError('network_error');
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', cancel);
+    }
+  }
   return {
     async readServer(serverId, signal) {
       const session = requireSession();
@@ -116,6 +187,21 @@ export function createGatewayUnreadAdapter({
         clearTimeout(timeout);
         signal.removeEventListener('abort', cancel);
       }
+    },
+    async markChannel(serverId, channelId, sequence, signal) {
+      if (!Number.isSafeInteger(sequence) || sequence < 1) {
+        throw new UnreadError('unexpected_response');
+      }
+      const value = await request(
+        `${base}/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}/read-progress`,
+        'PUT',
+        signal,
+        JSON.stringify({ sequence: String(sequence) }),
+      );
+      return parseProgress(value, serverId, channelId);
+    },
+    async markAll(signal) {
+      await request(`${root}/read-all`, 'POST', signal);
     },
   };
 }
