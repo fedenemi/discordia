@@ -144,4 +144,55 @@ describe('useChannelMessages', () => {
     ]);
     await waitFor(() => expect(result.current.recoveredMessages).toBe(1));
   });
+
+  it('replays from the last contiguous sequence when a live message leaves a gap', async () => {
+    const contexts: Array<{ afterSequence?: number }> = [];
+    let connections = 0;
+    let firstListener: ChannelMessagesListener;
+    const service: ChannelMessagesAdapter = {
+      async connect(context, listener) {
+        contexts.push(context);
+        connections += 1;
+        if (connections === 1) firstListener = listener;
+        if (connections === 2) {
+          listener.onMessage(message(12));
+          listener.onMessage(message(13));
+        }
+        listener.onStatus('connected');
+        return {
+          loadHistory: vi
+            .fn()
+            .mockImplementation(async (request) =>
+              request?.cursor
+                ? { messages: [message(9)] }
+                : { messages: [message(10), message(11)], nextCursor: '9' },
+            ),
+          send: vi.fn().mockResolvedValue(message(14)),
+          close: vi.fn(),
+        };
+      },
+    };
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', service),
+    );
+    await waitFor(() => expect(result.current.messages).toHaveLength(2));
+
+    await act(() => result.current.loadPrevious());
+
+    act(() => firstListener.onMessage(message(13)));
+    expect(result.current.messages.map(({ sequence }) => sequence)).toEqual([
+      9, 10, 11, 13,
+    ]);
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current.messages).toHaveLength(5));
+    expect(contexts[1]).toEqual(expect.objectContaining({ afterSequence: 11 }));
+    expect(result.current.messages.map(({ sequence }) => sequence)).toEqual([
+      9, 10, 11, 12, 13,
+    ]);
+    expect(result.current.recoveredMessages).toBe(1);
+
+    act(() => result.current.retry());
+    await waitFor(() => expect(contexts).toHaveLength(3));
+    expect(contexts[2]).toEqual(expect.objectContaining({ afterSequence: 13 }));
+  });
 });
