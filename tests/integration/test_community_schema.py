@@ -911,10 +911,10 @@ async def test_visibility_index_migration_round_trip(
         )
         assert completed.returncode == 0, completed.stderr
 
-    assert await migration_state() == ("0002_visibility_channel_index", True)
+    assert await migration_state() == ("0003_owner_membership_backfill", True)
 
     run_migration("downgrade", "0001_community_schema")
     assert await migration_state() == ("0001_community_schema", False)
 
-    run_migration("upgrade", "0002_visibility_channel_index")
-    assert await migration_state() == ("0002_visibility_channel_index", True)
+    run_migration("upgrade", "head")
+    assert await migration_state() == ("0003_owner_membership_backfill", True)

@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.community.models import CommunityOutbox
 from app.modules.community.repository import create_server_atomically
 
 
@@ -45,3 +46,18 @@ async def test_default_channels_have_unique_names_within_the_server() -> None:
         ("general-voice", "voice"),
     ]
     assert len({channel.name for channel in result.channels}) == 2
+    membership_events = [row for row in recording_session.rows if isinstance(row, CommunityOutbox)]
+    assert len(membership_events) == 1
+    event = membership_events[0]
+    assert event.server_id == result.server.id
+    assert event.event_type == "servers.membership_changed.v1"
+    assert event.access_version == 1
+    assert event.payload == {
+        "server_id": str(result.server.id),
+        "user_id": str(result.membership.user_id),
+        "membership_id": str(result.membership.id),
+        "present": True,
+        "access_version": 1,
+        "actor_id": str(result.membership.user_id),
+        "changed_at": result.membership.joined_at.isoformat(),
+    }
