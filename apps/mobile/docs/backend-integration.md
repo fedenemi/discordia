@@ -18,18 +18,22 @@ Mobile invitation management uses the merged DIS-124 contract for creation,
 metadata listing, and revocation. It shares the Web state and transport rules but
 owns native presentation and sharing. Mobile channel creation transport and screen
 were verified on physical Android; the invitation screen currently has component
-and bundle evidence but still needs an on-device integrated check. Other product
-HTTP endpoints and public OpenAPI documents are still pending. The Mobile
-text-channel conversation reuses the shared DIS-135 message contract behind an
-injectable fixture; production realtime integration from Mobile is still pending.
+and bundle evidence but still needs an on-device integrated check. The Mobile
+text-channel conversation now uses the shared DIS-135 message contract through a
+native Gateway WebSocket adapter. It sends the in-memory access token in the
+`Authorization: Bearer` handshake header; no token is persisted or placed in the
+URL. The native messaging handshake is approved and implemented. Focused adapter
+and screen tests cover client behavior, but physical Android delivery is still
+pending. Other product HTTP endpoints, public OpenAPI documents, and other
+authenticated realtime protocols remain pending. History, pagination, and
+reconnect catch-up remain in DIS-139.
 
 Communications defines authenticated `/ws` commands and events for channel
 subscription, message persistence, acknowledgements and delivery. Gateway
 routes `/ws`; DIS-134 multi-instance wiring and DIS-150 Servers access decisions
-are complete. Approval of the Mobile credential handshake is the remaining
-production blocker. DIS-136 therefore keeps the Mobile conversation behind an
-injectable fixture; do not infer transport behavior from database models or
-direct-service documentation.
+are complete. Gateway accepts the native bearer-token handshake. Mobile
+uses that contract for live messages; do not infer transport behavior from
+database models or direct-service documentation.
 
 ## Backend boundary
 
@@ -50,17 +54,17 @@ service code.
 
 ## Transport decision
 
-| Need                                                 | Intended transport                                            | Current state                                      |
-| ---------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------- |
-| Register, sign in and manage the current session     | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts       |
-| Create and open a server                             | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending          |
-| Create text and voice channel metadata               | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android        |
-| Create, list, share, and revoke server invitations   | Versioned HTTP through the gateway                            | Integrated; physical Android check pending         |
-| Save a profile, change a role, load a list or history | Versioned HTTP through the gateway                           | Contract pending                                   |
-| Deliver a live channel message                       | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; credential handshake pending     |
-| Deliver presence, room changes, or call signaling    | Authenticated WebSocket through the gateway to Communications | Protocol pending                                   |
-| Send audio, video, or screen frames                  | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending          |
-| Notify a user away from the app                      | Notification provider owned by Notifications                  | Push registration and delivery contract pending    |
+| Need                                                 | Intended transport                                            | Current state                                               |
+| ---------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------- |
+| Register, sign in and manage the current session     | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts                |
+| Create and open a server                             | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending                   |
+| Create text and voice channel metadata               | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android                 |
+| Create, list, share, and revoke server invitations   | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                  |
+| Save a profile, change a role, load a list or history | Versioned HTTP through the gateway                           | Contract pending                                            |
+| Deliver a live channel message                       | Authenticated WebSocket through the gateway to Communications | Mobile live adapter implemented; Android acceptance pending |
+| Deliver presence, room changes, or call signaling    | Authenticated WebSocket through the gateway to Communications | Protocol pending                                            |
+| Send audio, video, or screen frames                  | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending                   |
+| Notify a user away from the app                      | Notification provider owned by Notifications                  | Push registration and delivery contract pending             |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
@@ -86,17 +90,34 @@ Mobile and a Mobile action must appear in Web.
 
 ## Channel-message UI
 
-DIS-136 adds an accessible Mobile text-channel route and composer using the
-shared `ChannelMessagesAdapter`. It exposes connecting, connected, disconnected
-and error states; validates empty, null-byte and over-2000-character content;
-blocks duplicate submission; preserves failed drafts; and renders one persisted
-message when acknowledgement and broadcast both arrive.
+DIS-136 keeps the accessible Mobile text-channel route and composer behind the
+shared `ChannelMessagesAdapter`, with a native Gateway `/ws` adapter as Mobile's
+default and fixture injection available for tests. The adapter sends the
+in-memory access token in the native `Authorization: Bearer` handshake, waits
+for `connected`, then subscribes to the selected channel. It parses
+`message_ack`, `message_created`, and `error` envelopes. Communications does
+not acknowledge successful subscriptions, so the connected indicator means the
+socket is ready; it does not imply permission to view or send. Communications
+checks channel access and remains authoritative.
 
-This is not live messaging evidence. DIS-134 routing and DIS-150 access
-decisions are complete; the default adapter remains an isolated fixture pending
-approval of the Mobile credential handshake. History, pagination and reconnect
-catch-up remain in DIS-139. Android/iOS exports prove bundling only;
-physical-device acceptance must be recorded separately.
+The screen exposes connecting, connected, disconnected, and error states.
+Shared code validates empty, null-byte, and over-2,000-character content, orders
+messages by sequence, and deduplicates acknowledgements and broadcasts. An
+unchanged failed draft reuses its `client_message_id` on retry, protecting
+against an acknowledgement lost after persistence. The adapter uses 10-second
+connection-readiness and acknowledgement timeouts, maps server errors to safe
+messages, preserves failed drafts, disables composition after `forbidden`, and
+closes a pending or ready socket when the screen unmounts.
+
+History, pagination, and reconnect catch-up remain in DIS-139. `npm run validate`
+exited 0 on 2026-09-25: Shared 163 tests, Web 47, Mobile 24, the Web build, and
+Android/iOS Expo exports passed. These automated checks and exports are not live
+delivery evidence. On 2026-09-25,
+`docker info --format '{{.ServerVersion}}'` exited 1 because the Docker API pipe
+was unavailable; `adb devices -l` exited 0 and listed no devices. Physical
+Android delivery through Gateway to Communications and receipt by a second
+connected client, including empty, oversized, forbidden, and failed-send cases,
+remains pending.
 
 ## Contract checklist
 
