@@ -46,6 +46,34 @@ function ReadFeedback({
   );
 }
 
+function MarkAllRead({
+  state,
+  available,
+}: {
+  state: ReturnType<typeof useServerUnreadSnapshots>;
+  available: boolean;
+}) {
+  if (!available) return null;
+  return (
+    <div className="servers-mark-all">
+      <button
+        type="button"
+        className="servers-primary"
+        disabled={state.markingAll}
+        onClick={() => void state.markAll()}
+      >
+        {state.markingAll ? 'Marcando…' : 'Marcar todo como leído'}
+      </button>
+      {state.markAllError && (
+        <p role="alert" className="servers-error">
+          No pudimos terminar de marcar todo. {state.markAllError} Podés
+          reintentar.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function ServerList({
   adapter,
   create,
@@ -74,6 +102,7 @@ export function ServerList({
         </button>
       </header>
       <ReadFeedback {...state} />
+      <MarkAllRead state={unread} available={Boolean(unreadAdapter?.markAll)} />
       <UnreadFeedback
         {...unread}
         active={Boolean(unreadAdapter && state.data.length)}
@@ -210,6 +239,7 @@ export function ServerDetails({
         ← Mis servidores
       </button>
       <ReadFeedback {...state} />
+      <MarkAllRead state={unread} available={Boolean(unreadAdapter?.markAll)} />
       <UnreadFeedback
         {...unread}
         active={Boolean(unreadAdapter && state.data)}
@@ -309,12 +339,14 @@ export function ChannelRoute({
   channelId,
   serversAdapter,
   messagesAdapter,
+  unreadAdapter,
   back,
 }: {
   serverId: string;
   channelId: string;
   serversAdapter: ServersAdapter;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
+  unreadAdapter?: UnreadAdapter;
   back: () => void;
 }) {
   const state = useServerDetail(serverId, serversAdapter);
@@ -329,6 +361,7 @@ export function ChannelRoute({
           channelName={channel.name}
           channelId={channelId}
           adapter={messagesAdapter}
+          unreadAdapter={unreadAdapter}
           back={back}
         />
       )}
