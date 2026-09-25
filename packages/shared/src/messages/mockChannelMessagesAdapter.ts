@@ -24,6 +24,32 @@ export function createMockChannelMessagesAdapter(): ChannelMessagesAdapter {
   let nextMessage = 0;
 
   return {
+    async loadHistory(request) {
+      const sessionUser = getSessionState().user;
+      if (!sessionUser) {
+        throw new ChannelMessagesError('La sesión terminó.', 'connection');
+      }
+      await delay();
+      if (getSessionState().user !== sessionUser) {
+        throw new ChannelMessagesError('La sesión terminó.', 'connection');
+      }
+      const channelKey = JSON.stringify([request.serverId, request.channelId]);
+      const channelMessages = messages.get(channelKey) ?? [];
+      const older =
+        request.before === undefined
+          ? channelMessages
+          : channelMessages.filter(
+              ({ sequence }) => sequence < request.before!,
+            );
+      const limit = Math.min(Math.max(request.limit ?? 50, 1), 100);
+      const page = older.slice(-limit);
+      return {
+        messages: page,
+        ...(older.length > page.length && page.length > 0
+          ? { nextCursor: page[0].sequence }
+          : {}),
+      };
+    },
     async connect(context, listener) {
       const channelKey = JSON.stringify([context.serverId, context.channelId]);
       const sessionUser = getSessionState().user;
@@ -40,6 +66,12 @@ export function createMockChannelMessagesAdapter(): ChannelMessagesAdapter {
       const channelListeners = listeners.get(channelKey) ?? new Set();
       channelListeners.add(listener);
       listeners.set(channelKey, channelListeners);
+      if (context.afterSequence !== undefined) {
+        for (const message of messages.get(channelKey) ?? []) {
+          if (message.sequence > context.afterSequence)
+            listener.onMessage(message);
+        }
+      }
       listener.onStatus('connected');
 
       return {
