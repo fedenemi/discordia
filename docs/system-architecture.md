@@ -46,7 +46,8 @@ flowchart TB
   broker["RabbitMQ · provisioned"]
   users -->|Password-recovery email work| broker
   users -. "Other security events" .-> broker
-  servers -. "Membership / access events" .-> broker
+  servers -->|Committed membership joins| broker
+  servers -. "Other access events" .-> broker
   servers -->|Channel deletion request| broker
   communications -->|Message activity / history-purge receipt| broker
   notifications -->|Channel-state purge receipt| broker
@@ -145,6 +146,10 @@ plus the
   matching deletion event and retains the tombstone after both arrive. Local
   Compose starts both consumers before Servers publishes; see the
   [deletion event decision](../../discordia-servers/docs/adr/0002-channel-deletion-events.md).
+- Servers also commits invitation joins with a `servers.membership_changed.v1`
+  outbox row. Its worker publishes the event after the membership is authoritative;
+  Notifications projects it later. See the
+  [redemption decision](../../discordia-servers/docs/adr/0003-invitation-redemption.md).
 - Notifications consumes the Communications-owned
   `communications.message_created.v1` event with a monotonic channel-activity
   high-water mark and the Servers-owned `servers.membership_changed.v1` event
