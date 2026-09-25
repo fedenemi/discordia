@@ -22,6 +22,26 @@ function createClientMessageId(): string {
   return `${hex(8)}-${hex(4)}-4${hex(3)}-8${hex(3)}-${hex(12)}`;
 }
 
+/**
+ * Resume after the last uninterrupted sequence in the loaded recent page.
+ * A later live message can already be visible while an earlier one is missing;
+ * resuming after the highest visible sequence would permanently skip that gap.
+ * Older pages do not move this anchor because they precede the recent snapshot.
+ */
+function contiguousRecoverySequence(
+  messages: readonly ChannelMessage[],
+  historyAnchor: number | undefined,
+): number | undefined {
+  if (historyAnchor === undefined) return undefined;
+  let sequence = historyAnchor - 1;
+  for (const message of messages) {
+    if (message.sequence < historyAnchor) continue;
+    if (message.sequence > sequence + 1) break;
+    sequence = message.sequence;
+  }
+  return sequence;
+}
+
 export function useChannelMessages(
   serverId: string,
   channelId: string,
@@ -41,6 +61,7 @@ export function useChannelMessages(
   const connection = useRef<ChannelMessagesConnection | undefined>(undefined);
   const sendingRef = useRef(false);
   const messagesRef = useRef<readonly ChannelMessage[]>([]);
+  const historyAnchorRef = useRef<number | undefined>(undefined);
 
   const updateMessages = useCallback(
     (
@@ -57,6 +78,7 @@ export function useChannelMessages(
 
   useEffect(() => {
     messagesRef.current = [];
+    historyAnchorRef.current = undefined;
     setMessages([]);
     setHistoryCursor(undefined);
     setHistoryError('');
@@ -66,8 +88,14 @@ export function useChannelMessages(
 
   useEffect(() => {
     let active = true;
-    const afterSequence = messagesRef.current.at(-1)?.sequence;
+    const afterSequence = contiguousRecoverySequence(
+      messagesRef.current,
+      historyAnchorRef.current,
+    );
     let recovered = 0;
+    const knownSequences = new Set(
+      messagesRef.current.map(({ sequence }) => sequence),
+    );
     connection.current?.close();
     connection.current = undefined;
     setStatus('connecting');
@@ -84,10 +112,12 @@ export function useChannelMessages(
             if (active) {
               if (
                 afterSequence !== undefined &&
-                message.sequence > afterSequence
+                message.sequence > afterSequence &&
+                !knownSequences.has(message.sequence)
               ) {
                 recovered += 1;
               }
+              knownSequences.add(message.sequence);
               updateMessages((current) =>
                 mergeChannelMessage(current, message),
               );
@@ -112,6 +142,7 @@ export function useChannelMessages(
           try {
             const page = await opened.loadHistory();
             if (!active) return;
+            historyAnchorRef.current = page.messages[0]?.sequence ?? 1;
             updateMessages((current) =>
               mergeChannelMessages(current, page.messages),
             );
