@@ -1,4 +1,4 @@
-"""Connect Servers' channel-deletion outbox and receipt handler to RabbitMQ.
+"""Connect Servers' community outbox and deletion receipts to RabbitMQ.
 
 The exchange carries durable business events, while Servers owns a separate durable
 queue for the two acknowledgements. It is a work queue: multiple Servers instances
@@ -15,8 +15,7 @@ from aio_pika.abc import AbstractIncomingMessage, AbstractRobustChannel, Abstrac
 from pydantic import ValidationError
 
 from app.core.config import RabbitMqSettings
-from app.modules.community.deletion_events import (
-    DELETION_EVENT,
+from app.modules.community.community_events import (
     HISTORY_ACK,
     STATE_ACK,
     ChannelDeletionAcknowledgementHandler,
@@ -28,8 +27,8 @@ DEAD_LETTER_EXCHANGE = "discordia.servers.dead-letter"
 DEAD_LETTER_QUEUE = f"{ACK_QUEUE}.dlq"
 
 
-class RabbitMqChannelDeletionTransport:
-    """Own a confirmed publisher and one durable acknowledgement consumer.
+class RabbitMqCommunityTransport:
+    """Own a confirmed event publisher and deletion acknowledgement consumer.
 
     Publication requires a routable broker confirmation but cannot prove either
     consumer finished. A receipt is acknowledged only after Servers commits its
@@ -79,10 +78,12 @@ class RabbitMqChannelDeletionTransport:
             await queue.bind(self._exchange, routing_key=routing_key)
         await queue.consume(self._on_message)
 
-    async def publish(self, event_id: UUID, occurred_at: datetime, body: bytes) -> None:
-        """Send one persistent request and require a confirmed, routable outcome."""
+    async def publish(
+        self, event_id: UUID, occurred_at: datetime, event_type: str, body: bytes
+    ) -> None:
+        """Send one persisted event with its type as the routing key."""
         if self._exchange is None:
-            raise RuntimeError("RabbitMQ channel deletion exchange is unavailable")
+            raise RuntimeError("RabbitMQ community exchange is unavailable")
         confirmation = await self._exchange.publish(
             aio_pika.Message(
                 body=body,
@@ -90,15 +91,15 @@ class RabbitMqChannelDeletionTransport:
                 delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
                 message_id=str(event_id),
                 timestamp=occurred_at,
-                type=DELETION_EVENT,
+                type=event_type,
                 app_id="discordia-servers",
             ),
-            routing_key=DELETION_EVENT,
+            routing_key=event_type,
             mandatory=True,
             timeout=self._settings.publish_timeout_seconds,
         )
         if not confirmation:
-            raise RuntimeError("RabbitMQ did not confirm channel deletion")
+            raise RuntimeError("RabbitMQ did not confirm community event")
 
     async def _on_message(self, message: AbstractIncomingMessage) -> None:
         """Commit a valid receipt before ACK; retain transient failures for retry."""
