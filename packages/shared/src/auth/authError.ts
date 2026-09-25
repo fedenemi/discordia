@@ -5,7 +5,13 @@ export type AuthErrorCode =
   | 'weak_password'
   | 'invalid_display_name'
   | 'login_failed'
-  | 'registration_failed';
+  | 'registration_failed'
+  | 'recovery_failed'
+  | 'recovery_rate_limited'
+  | 'recovery_unavailable'
+  | 'invalid_recovery_link'
+  | 'password_confirmation_mismatch'
+  | 'password_reset_failed';
 
 export class AuthError extends Error {
   constructor(

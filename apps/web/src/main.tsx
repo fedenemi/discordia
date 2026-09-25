@@ -7,6 +7,7 @@ import {
   createGatewayProfileReader,
   createGatewayRefresh,
   createGatewayRegistration,
+  createGatewayPasswordRecovery,
   createGatewayInvitationsAdapter,
   setAuthenticatedUser,
   type LoginHandler,
@@ -33,6 +34,7 @@ if (!root) {
 const { apiBaseUrl } = loadWebConfig();
 const gatewayLogin = createGatewayLogin(apiBaseUrl, 'cookie');
 const gatewayRegister = createGatewayRegistration(apiBaseUrl, 'cookie');
+const gatewayPasswordRecovery = createGatewayPasswordRecovery(apiBaseUrl);
 const gatewayLogout = createGatewayLogout(apiBaseUrl);
 const gatewayRefreshSession = createGatewayRefresh(apiBaseUrl);
 const gatewayServersAdapter = createWebServersAdapter(apiBaseUrl);
@@ -80,6 +82,7 @@ async function start(rootElement: HTMLElement) {
         register={register}
         logout={logout}
         refreshSession={refreshSession}
+        recoveryAdapter={gatewayPasswordRecovery}
         profileReader={gatewayProfileReader}
         profileUpdater={gatewayProfileUpdater}
         serversAdapter={gatewayServersAdapter}

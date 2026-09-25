@@ -156,7 +156,10 @@ describe('shared authentication forms', () => {
     vi.mocked(service.resetPassword).mockRejectedValueOnce(
       new Error('offline'),
     );
-    const { result } = renderHook(() => useResetPasswordForm(service));
+    const credentials = { resetId: 'reset-id', token: 'recovery-token' };
+    const { result } = renderHook(() =>
+      useResetPasswordForm(service, credentials),
+    );
     await act(() => result.current.submit());
     expect(service.resetPassword).not.toHaveBeenCalled();
     act(() => {
@@ -168,7 +171,11 @@ describe('shared authentication forms', () => {
     expect(result.current.formError).toBeTruthy();
     await act(() => result.current.submit());
     expect(result.current.complete).toBe(true);
-    expect(service.resetPassword).toHaveBeenCalledWith('Password1');
+    expect(service.resetPassword).toHaveBeenCalledWith({
+      ...credentials,
+      newPassword: 'Password1',
+      newPasswordConfirmation: 'Password1',
+    });
   });
 
   it('notifies all session consumers and clears identity on logout', async () => {
