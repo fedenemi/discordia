@@ -42,9 +42,16 @@ Web and Mobile invitation management consume DIS-124 through Gateway: duration a
 optional use limits, a one-time link, paginated manageable metadata, and confirmed
 revocation. Web copies the link; Mobile displays selectable text and opens the native
 share sheet without storing the bearer. The backend must configure its invitation
-landing URL. Joining remains a separate feature. Read
+landing URL. Web and Mobile joining use the DIS-128/DIS-129 redemption flow; a
+physical Android and live Gateway check remain pending. Read
 [the decisions and walkthrough](docs/invitations-decisions.md) for the auth/session
 boundary, secret handling, retry choices, and current limitations.
+
+Web renders server and text-channel unread indicators from the DIS-156 Notifications
+snapshot through Gateway. Indicator failures retain the server navigation and expose a
+separate retry. Automated adapter and presentation evidence is available; local live
+verification still requires the Notifications unread feature and its providers to be
+enabled.
 
 ## Shared logic and platform UI
 

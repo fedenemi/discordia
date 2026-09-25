@@ -1,0 +1,46 @@
+export type ServerUnreadSnapshot = Readonly<{
+  serverId: string;
+  hasUnread: boolean;
+  unreadChannelIds: readonly string[];
+}>;
+
+export type UnreadAdapter = Readonly<{
+  readServer(
+    serverId: string,
+    signal: AbortSignal,
+  ): Promise<ServerUnreadSnapshot>;
+}>;
+
+export type UnreadErrorCode =
+  | 'session_expired'
+  | 'unavailable'
+  | 'service_unavailable'
+  | 'network_error'
+  | 'unexpected_response';
+
+export class UnreadError extends Error {
+  constructor(readonly code: UnreadErrorCode) {
+    super(code);
+  }
+}
+
+export function unreadError(error: unknown): UnreadError {
+  return error instanceof UnreadError
+    ? error
+    : new UnreadError('network_error');
+}
+
+export function unreadErrorMessage(error: unknown): string {
+  switch (unreadError(error).code) {
+    case 'session_expired':
+      return 'La sesión terminó. Volvé a iniciar sesión.';
+    case 'unavailable':
+      return 'Este servidor ya no está disponible.';
+    case 'service_unavailable':
+      return 'La actividad sin leer no está disponible por el momento.';
+    case 'network_error':
+      return 'No pudimos consultar la actividad sin leer.';
+    case 'unexpected_response':
+      return 'No pudimos interpretar la actividad sin leer.';
+  }
+}

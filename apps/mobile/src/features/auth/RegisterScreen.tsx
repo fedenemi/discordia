@@ -4,13 +4,14 @@ import { PrimaryButton, StatusMessage, TextLink } from './components/AuthControl
 import { AuthField } from './components/AuthField';
 import { AuthLayout } from './components/AuthLayout';
 import { useRegisterForm, type RegisterHandler } from '@discordia/shared';
+import { destinationAfterAuthentication } from '../../core/nativeInvitation';
 
 type RegisterScreenProps = Readonly<{ register: RegisterHandler }>;
 
 export function RegisterScreen({ register }: RegisterScreenProps) {
   const { values, setField, errors, formError, busy, submit } = useRegisterForm(
     register,
-    () => router.replace('/home'),
+    () => router.replace(destinationAfterAuthentication()),
   );
   const { username, email, password, confirmation } = values;
 

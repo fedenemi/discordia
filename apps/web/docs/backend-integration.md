@@ -35,11 +35,25 @@ results for the person to inspect by refreshing the server list. The response
 acknowledges the immediate access fence; Communications and Notifications purge
 their data asynchronously. See [the UI decision](../../../docs/adr/0001-channel-deletion-ui.md).
 
-The existing Communications `/ws` endpoint is an unauthenticated development
-handshake. It cannot authenticate a user, send messages, replay history, or
-signal a call. Keep browser features other than the approved login flow behind
-fixtures until their production contracts are approved; do not infer request
-payloads from database models or direct-service documentation.
+Communications now defines authenticated `/ws` commands and events for channel
+subscription, message persistence, acknowledgements, delivery, and reconnect
+catch-up. Gateway also routes `/ws`, but the standard browser `WebSocket`
+constructor cannot attach the `Authorization` header used by the verified test
+client. DIS-134 Infra wiring and DIS-150 Servers access decisions are complete.
+The browser-safe handshake is tracked by DIS-199 and remains unapproved. DIS-135
+therefore keeps the Web conversation behind an injectable fixture. Its shared
+`ChannelMessagesAdapter` is a UI-facing connection and send boundary, not a
+WebSocket wire adapter; no browser credential is sent by this feature.
+`ChannelMessagesConnection.send` rejects command failures as well as transport
+failures. The listener reports socket lifecycle separately through its status
+callback, so a command rejection can leave the connection usable while a socket
+error or closure makes the Web composer retryable.
+
+The fixture supports local conversation and interaction tests only. The
+Communications `/ws` integration still needs DIS-199's handshake contract,
+Gateway authentication under that contract, and live verification with a second
+recipient. Neither fixture tests nor a successful Web build establish persistence,
+authorization, cross-instance delivery, or E2E readiness.
 
 ## Invitation management
 
@@ -56,9 +70,29 @@ maps to `null`. Seven days is the initial choice. Use limits remain independent.
 
 The Servers deployment must include DIS-124 and configure its existing
 `INVITATIONS_LANDING_URL`. The client copies that complete URL unchanged. New-link
-creation has no automatic retry or idempotency guarantee. Joining and landing/login
-continuation remain DIS-127/DIS-128. See the [decisions and code walkthrough](../../../docs/invitations-decisions.md)
+creation has no automatic retry or idempotency guarantee. See the [decisions and code walkthrough](../../../docs/invitations-decisions.md)
 for token handling, session isolation, limits, errors, and verification boundaries.
+
+Joining opens `/invite#token=<bearer>`, removes the fragment from history, and
+requires login plus confirmation before sending the bearer in a protected Gateway
+request body. `200` (existing member) and `201` (new member) navigate to the
+server. Servers uses the same `404` for invalid links and bans; Web cannot reveal
+which condition applies. The page offers an explicit Android handoff to the
+native `discordia://invite` route. See the [Web joining decision](../../../docs/adr/0004-web-invitation-entry.md).
+
+## Unread indicators
+
+Web consumes `GET /api/v1/notifications/servers/{server_id}/unread` through
+Gateway. The snapshot contains only the aggregate server flag and visible unread
+text-channel IDs. Notifications remains authoritative; Web does not calculate
+read state from message fixtures. A failed indicator request keeps server
+navigation available, retains successful partial snapshots, and offers an
+independent retry. Screens refresh on entry and provide manual refresh while
+open; a failed server read no longer displays its previous indicator. See the
+[unread decision](../../../docs/adr/0006-web-unread-indicators.md). The adapter and
+presentation have automated coverage, while
+live local verification still requires the Notifications unread feature and its
+providers to be enabled.
 
 ## Backend boundary
 
@@ -79,17 +113,19 @@ service code.
 
 ## Transport decision
 
-| Need                                                                    | Intended transport                                            | Current state                              |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------ |
-| Sign in, register, or recover access                                    | Versioned HTTP through the gateway                            | Integrated through Gateway                 |
-| Read the current profile                                                | Versioned HTTP through the gateway                            | Integrated and verified locally            |
-| Save the current profile                                                | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending      |
-| Create or open a server                                                 | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter   |
-| Create text or voice channel metadata                                   | Versioned HTTP through the gateway                            | Integrated and verified locally            |
-| Change a role or load a remote list or history                          | Versioned HTTP through the gateway                            | Frontend integration pending               |
-| Deliver a live message, presence change, room change, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                           |
-| Send audio, video, or screen frames                                     | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending  |
-| Notify a user away from the app                                         | Notification provider owned by Notifications                  | Push and browser delivery contract pending |
+| Need                                              | Intended transport                                            | Current state                               |
+| ------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------- |
+| Sign in, register, or recover access              | Versioned HTTP through the gateway                            | Integrated through Gateway                  |
+| Read the current profile                          | Versioned HTTP through the gateway                            | Integrated and verified locally             |
+| Save the current profile                          | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending       |
+| Create or open a server                           | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter    |
+| Create text or voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and verified locally             |
+| Load server and channel unread indicators         | Versioned HTTP through the gateway                            | Web integrated; live verification pending   |
+| Change a role or load a remote list or history    | Versioned HTTP through the gateway                            | Frontend integration pending                |
+| Deliver a live channel message                    | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; browser handshake pending |
+| Deliver presence, room changes, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                            |
+| Send audio, video, or screen frames               | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending   |
+| Notify a user away from the app                   | Notification provider owned by Notifications                  | Push and browser delivery contract pending  |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.

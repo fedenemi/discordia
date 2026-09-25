@@ -1,0 +1,466 @@
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  ChannelMessagesError,
+  type ChannelMessage,
+  type ChannelMessagesAdapter,
+  type ChannelMessagesListener,
+  type SendChannelMessage,
+} from './channelMessages';
+import { useChannelMessages } from './useChannelMessages';
+
+afterEach(cleanup);
+
+function message(): ChannelMessage {
+  return {
+    id: 'message-1',
+    serverId: 'server-1',
+    channelId: 'channel-1',
+    authorId: 'author-1',
+    clientMessageId: 'client-1',
+    sequence: 1,
+    content: 'Hola',
+    createdAt: '2026-09-18T20:00:00.000Z',
+    own: true,
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
+function persistedFor(command: SendChannelMessage, id: string): ChannelMessage {
+  return {
+    ...message(),
+    id,
+    serverId: command.serverId,
+    channelId: command.channelId,
+    clientMessageId: command.clientMessageId,
+    content: command.content,
+  };
+}
+
+function adapter(
+  send = vi.fn(async (command: SendChannelMessage) => ({
+    ...message(),
+    clientMessageId: command.clientMessageId,
+    content: command.content,
+  })),
+) {
+  let listener: ChannelMessagesListener;
+  const close = vi.fn();
+  const service: ChannelMessagesAdapter = {
+    async connect(_context, nextListener) {
+      listener = nextListener;
+      nextListener.onStatus('connected');
+      return { send, close };
+    },
+  };
+  return {
+    service,
+    send,
+    close,
+    emit: (incoming: ChannelMessage = message()) =>
+      listener.onMessage(incoming),
+  };
+}
+
+describe('useChannelMessages', () => {
+  it('validates, sends once and deduplicates acknowledgement plus broadcast', async () => {
+    const fixture = adapter();
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', fixture.service),
+    );
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+    await act(() => result.current.send());
+    expect(fixture.send).not.toHaveBeenCalled();
+    expect(result.current.draftError).toBeTruthy();
+    act(() => result.current.setDraft('Hola'));
+    await act(() => result.current.send());
+    expect(fixture.send).toHaveBeenCalledOnce();
+    expect(result.current.messages).toHaveLength(1);
+    act(fixture.emit);
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.draft).toBe('');
+  });
+
+  it('waits for the socket status when the connection resolves first', async () => {
+    const opening =
+      deferred<Awaited<ReturnType<ChannelMessagesAdapter['connect']>>>();
+    const send = vi.fn(async (command: SendChannelMessage) =>
+      persistedFor(command, 'message-after-ready'),
+    );
+    let listener!: ChannelMessagesListener;
+    const service: ChannelMessagesAdapter = {
+      connect: vi.fn((_context, nextListener) => {
+        listener = nextListener;
+        return opening.promise;
+      }),
+    };
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', service),
+    );
+    act(() => result.current.setDraft('Esperar ambas señales'));
+
+    await act(async () => {
+      opening.resolve({ send, close: vi.fn() });
+      await opening.promise;
+      await Promise.resolve();
+    });
+    expect(result.current.status).toBe('connecting');
+    await act(() => result.current.send());
+    expect(send).not.toHaveBeenCalled();
+
+    act(() => listener.onStatus('connected'));
+    expect(result.current.status).toBe('connected');
+    await act(() => result.current.send());
+    expect(send).toHaveBeenCalledOnce();
+    expect(result.current.draft).toBe('');
+  });
+
+  it('retains the draft and exposes safe feedback after send failure', async () => {
+    const fixture = adapter(
+      vi
+        .fn()
+        .mockRejectedValue(
+          new ChannelMessagesError(
+            'No tenés permiso para escribir acá.',
+            'forbidden',
+          ),
+        ),
+    );
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', fixture.service),
+    );
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+    act(() => result.current.setDraft('No borrar'));
+    await act(() => result.current.send());
+    expect(result.current.error).toBe('No tenés permiso para escribir acá.');
+    expect(result.current.draft).toBe('No borrar');
+  });
+
+  it('reuses the client UUID when an uncertain send is retried unchanged', async () => {
+    const send = vi.fn(async (command: SendChannelMessage) => ({
+      ...message(),
+      clientMessageId: command.clientMessageId,
+      content: command.content,
+    }));
+    send.mockRejectedValueOnce(
+      new ChannelMessagesError('La conexión se cerró.', 'connection'),
+    );
+    const fixture = adapter(send);
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', fixture.service),
+    );
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+    act(() => result.current.setDraft('Mismo mensaje'));
+
+    await act(() => result.current.send());
+    expect(result.current.draft).toBe('Mismo mensaje');
+    expect(result.current.status).toBe('error');
+    expect(result.current.sending).toBe(false);
+    expect(fixture.close).toHaveBeenCalledOnce();
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+    await act(() => result.current.send());
+
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[0][0].clientMessageId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+    expect(send.mock.calls[1][0].clientMessageId).toBe(
+      send.mock.calls[0][0].clientMessageId,
+    );
+    expect(result.current.draft).toBe('');
+  });
+
+  it('releases a pending send on closure and ignores its late result after reconnect', async () => {
+    const oldSendResult = deferred<ChannelMessage>();
+    const newSendResult = deferred<ChannelMessage>();
+    const listeners: ChannelMessagesListener[] = [];
+    const oldSend = vi.fn(
+      (_command: SendChannelMessage) => oldSendResult.promise,
+    );
+    const newSend = vi.fn(
+      (_command: SendChannelMessage) => newSendResult.promise,
+    );
+    const oldClose = vi.fn();
+    const connect = vi.fn(
+      async (_context, listener: ChannelMessagesListener) => {
+        listeners.push(listener);
+        listener.onStatus('connected');
+        return {
+          send: listeners.length === 1 ? oldSend : newSend,
+          close: listeners.length === 1 ? oldClose : vi.fn(),
+        };
+      },
+    );
+    const service: ChannelMessagesAdapter = { connect };
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', service),
+    );
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+    act(() => result.current.setDraft('Reintentar tras el cierre'));
+
+    let oldAttempt!: Promise<void>;
+    act(() => {
+      oldAttempt = result.current.send();
+    });
+    expect(result.current.sending).toBe(true);
+    act(() => listeners[0].onStatus('closed'));
+    expect(result.current.status).toBe('closed');
+    expect(result.current.sending).toBe(false);
+    expect(result.current.draft).toBe('Reintentar tras el cierre');
+    expect(oldClose).toHaveBeenCalledOnce();
+    act(() => listeners[0].onMessage(message()));
+    expect(result.current.messages).toHaveLength(0);
+
+    act(() => result.current.retry());
+    await waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+
+    let newAttempt!: Promise<void>;
+    act(() => {
+      newAttempt = result.current.send();
+    });
+    expect(newSend).toHaveBeenCalledOnce();
+    expect(newSend.mock.calls[0][0].clientMessageId).toBe(
+      oldSend.mock.calls[0][0].clientMessageId,
+    );
+
+    await act(async () => {
+      oldSendResult.resolve(
+        persistedFor(
+          oldSend.mock.calls[0][0],
+          'late-message-from-old-connection',
+        ),
+      );
+      await oldAttempt;
+    });
+    expect(result.current.sending).toBe(true);
+    expect(result.current.draft).toBe('Reintentar tras el cierre');
+    expect(result.current.messages).toHaveLength(0);
+
+    await act(async () => {
+      newSendResult.resolve(
+        persistedFor(newSend.mock.calls[0][0], 'message-from-new-connection'),
+      );
+      await newAttempt;
+    });
+
+    expect(result.current.messages.map(({ id }) => id)).toEqual([
+      'message-from-new-connection',
+    ]);
+    expect(result.current.draft).toBe('');
+  });
+
+  it('closes a connection that resolves after a terminal status and ignores stale callbacks', async () => {
+    const opening =
+      deferred<Awaited<ReturnType<ChannelMessagesAdapter['connect']>>>();
+    let listener!: ChannelMessagesListener;
+    const service: ChannelMessagesAdapter = {
+      connect: vi.fn((_context, nextListener) => {
+        listener = nextListener;
+        return opening.promise;
+      }),
+    };
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', service),
+    );
+    const close = vi.fn();
+
+    act(() => listener.onStatus('closed'));
+    expect(result.current.status).toBe('closed');
+    await act(async () => {
+      opening.resolve({ send: vi.fn(), close });
+      await opening.promise;
+    });
+    expect(close).toHaveBeenCalledOnce();
+    act(() => {
+      listener.onMessage(message());
+      listener.onStatus('connected');
+    });
+    expect(result.current.status).toBe('closed');
+    expect(result.current.messages).toHaveLength(0);
+  });
+
+  it('closes once on error, preserves the first safe feedback and ignores late events', async () => {
+    let listener!: ChannelMessagesListener;
+    const close = vi.fn(() => listener.onStatus('closed'));
+    const service: ChannelMessagesAdapter = {
+      connect: vi.fn(async (_context, nextListener) => {
+        listener = nextListener;
+        nextListener.onStatus('connected');
+        return { send: vi.fn(), close };
+      }),
+    };
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', service),
+    );
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+    act(() => result.current.setDraft('Conservar borrador'));
+
+    act(() => listener.onError(new Error('private transport detail')));
+    expect(close).toHaveBeenCalledOnce();
+    expect(result.current.status).toBe('error');
+    expect(result.current.error).toBe(
+      'No pudimos completar la operación. Intentá nuevamente.',
+    );
+    expect(result.current.draft).toBe('Conservar borrador');
+
+    act(() => {
+      listener.onStatus('closed');
+      listener.onStatus('connected');
+      listener.onMessage(message());
+    });
+    expect(close).toHaveBeenCalledOnce();
+    expect(result.current.status).toBe('error');
+    expect(result.current.error).toBe(
+      'No pudimos completar la operación. Intentá nuevamente.',
+    );
+    expect(result.current.messages).toHaveLength(0);
+  });
+
+  it.each(['serverId', 'channelId', 'clientMessageId'] as const)(
+    'rejects an acknowledgement with a mismatched %s and retries with the same UUID',
+    async (field) => {
+      const send = vi.fn(async (command: SendChannelMessage) =>
+        persistedFor(command, 'message-accepted'),
+      );
+      send.mockImplementationOnce(async (command) => {
+        const persisted = persistedFor(command, 'message-mismatch');
+        if (field === 'serverId') return { ...persisted, serverId: 'other' };
+        if (field === 'channelId') return { ...persisted, channelId: 'other' };
+        return { ...persisted, clientMessageId: 'another-client-id' };
+      });
+      const fixture = adapter(send);
+      const { result } = renderHook(() =>
+        useChannelMessages('server-1', 'channel-1', fixture.service),
+      );
+      await waitFor(() => expect(result.current.status).toBe('connected'));
+      act(() => result.current.setDraft('Esperar una confirmación válida'));
+
+      await act(() => result.current.send());
+      expect(result.current.status).toBe('error');
+      expect(result.current.error).toBe(
+        'No pudimos completar la operación. Intentá nuevamente.',
+      );
+      expect(result.current.messages).toHaveLength(0);
+      expect(result.current.draft).toBe('Esperar una confirmación válida');
+      expect(fixture.close).toHaveBeenCalledOnce();
+
+      act(() => result.current.retry());
+      await waitFor(() => expect(result.current.status).toBe('connected'));
+      await act(() => result.current.send());
+
+      expect(send.mock.calls[1][0].clientMessageId).toBe(
+        send.mock.calls[0][0].clientMessageId,
+      );
+      expect(result.current.messages.map(({ id }) => id)).toEqual([
+        'message-accepted',
+      ]);
+      expect(result.current.draft).toBe('');
+    },
+  );
+
+  it.each([
+    ['forbidden', 'No tenés permiso para escribir acá.'],
+    ['validation', 'El mensaje no es válido.'],
+  ] as const)(
+    'keeps the connection usable after a %s command failure',
+    async (code, feedback) => {
+      const send = vi.fn(async (command: SendChannelMessage) =>
+        persistedFor(command, 'message-after-command-retry'),
+      );
+      send.mockRejectedValueOnce(
+        new ChannelMessagesError('private details', code),
+      );
+      const fixture = adapter(send);
+      const { result } = renderHook(() =>
+        useChannelMessages('server-1', 'channel-1', fixture.service),
+      );
+      await waitFor(() => expect(result.current.status).toBe('connected'));
+      act(() => result.current.setDraft('Corregir el comando'));
+
+      await act(() => result.current.send());
+      expect(result.current.error).toBe(feedback);
+      expect(result.current.status).toBe('connected');
+      await act(() => result.current.send());
+
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send.mock.calls[1][0].clientMessageId).toBe(
+        send.mock.calls[0][0].clientMessageId,
+      );
+      expect(result.current.status).toBe('connected');
+      expect(result.current.messages).toHaveLength(1);
+    },
+  );
+
+  it('uses a new client UUID if the draft changes after a failed send', async () => {
+    const send = vi.fn(async (command: SendChannelMessage) => ({
+      ...message(),
+      clientMessageId: command.clientMessageId,
+      content: command.content,
+    }));
+    send.mockRejectedValueOnce(
+      new ChannelMessagesError(
+        'No tenés permiso para escribir acá.',
+        'forbidden',
+      ),
+    );
+    const fixture = adapter(send);
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', fixture.service),
+    );
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+
+    act(() => result.current.setDraft('Primera versión'));
+    await act(() => result.current.send());
+    act(() => result.current.setDraft('Versión editada'));
+    await act(() => result.current.send());
+
+    expect(send.mock.calls[1][0].clientMessageId).not.toBe(
+      send.mock.calls[0][0].clientMessageId,
+    );
+    expect(send.mock.calls[1][0].content).toBe('Versión editada');
+  });
+
+  it('renders a broadcast before its acknowledgement only once', async () => {
+    let resolveSend!: (persisted: ChannelMessage) => void;
+    const pendingSend = new Promise<ChannelMessage>((resolve) => {
+      resolveSend = resolve;
+    });
+    const send = vi.fn((_command: SendChannelMessage) => pendingSend);
+    const fixture = adapter(send);
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', fixture.service),
+    );
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+    act(() => result.current.setDraft('Hola'));
+
+    await act(async () => {
+      const sending = result.current.send();
+      const command = send.mock.calls[0][0];
+      fixture.emit(persistedFor(command, 'message-1'));
+      resolveSend(persistedFor(command, 'message-1'));
+      await sending;
+    });
+
+    expect(result.current.messages).toHaveLength(1);
+  });
+
+  it('ignores an event for another channel', async () => {
+    const fixture = adapter();
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', fixture.service),
+    );
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+
+    act(() => fixture.emit({ ...message(), channelId: 'channel-2' }));
+    expect(result.current.messages).toHaveLength(0);
+  });
+});
