@@ -37,6 +37,11 @@ Authentication and authorization are different responsibilities.
   headers before proxying. It injects only `X-Discordia-User-Id`,
   `X-Discordia-Session-Id`, `X-Discordia-Security-Version`, and
   `X-Discordia-Is-Staff` from the exact Users response.
+- Browser `/ws` handshakes offer a fixed `discordia.auth.v1` subprotocol plus
+  `discordia.jwt.<access-token>`. Kong rejects ambiguous credential sources,
+  removes the client subprotocol header before proxying, and returns only the
+  fixed protocol after a successful upgrade. Native Bearer handshakes remain
+  supported. See [ADR 0004](adr/0004-browser-websocket-authentication.md).
 - Users owns account and profile policy; Servers owns membership, roles, and
   channel permissions; Communications enforces approved access when admitting
   realtime connections.

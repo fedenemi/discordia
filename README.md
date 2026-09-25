@@ -38,6 +38,8 @@ bash scripts/assert-gateway-session-contract.sh .env.test.example compose.test.y
 cd ../discordia-gateway
 bash tests/assert-password-recovery-contract.sh \
   ../discordia-infra/.env.test.example ../discordia-infra/compose.test.yaml
+
+bash tests/assert-browser-websocket-contract.sh
 ```
 
 The integration commands create isolated key material and temporary databases,
@@ -82,8 +84,30 @@ The proxy is available at `http://127.0.0.1:18006`. Its health probes are:
 The Admin API is disabled. The status listener is internal to the container.
 
 Read [Gateway architecture](docs/architecture.md), [ADR 0002](docs/adr/0002-session-enforcement.md),
+the [browser WebSocket decision](docs/adr/0004-browser-websocket-authentication.md),
 and the [session walkthrough](docs/session-authentication-walkthrough.md) before
 changing the authentication boundary.
+
+## Browser WebSocket authentication
+
+The browser cannot set `Authorization` in a WebSocket handshake. After obtaining
+the usual short-lived access token, Web opens the existing Gateway `/ws` route:
+
+```js
+const socket = new WebSocket('wss://gateway.example.com/ws', [
+  'discordia.auth.v1',
+  `discordia.jwt.${accessToken}`,
+]);
+```
+
+Gateway accepts these two protocols in this order only for `GET /ws`, validates
+the JWT and current session in Users, removes the credential-bearing protocol
+before proxying, and selects only `discordia.auth.v1` in the `101` response.
+Native clients may continue to use `Authorization: Bearer <access-token>`.
+Supply exactly one credential source. Do not put tokens in URLs or configure
+proxies to log `Sec-WebSocket-Protocol`. A rejected handshake has HTTP status
+401 or 503, but the browser WebSocket API exposes only an error/close event;
+use the existing HTTP session flow to decide whether to refresh or retry.
 
 ## Password recovery through Gateway
 
