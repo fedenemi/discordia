@@ -48,8 +48,8 @@ export type ChannelMessagesConnection = Readonly<{
 }>;
 
 export type ChannelMessagesAdapter = Readonly<{
-  /** Reads durable history; the real backend checks channel access through Servers. */
-  loadHistory(request: ChannelHistoryRequest): Promise<ChannelHistoryPage>;
+  /** Web history capability; Mobile's message adapter does not implement DIS-139 here. */
+  loadHistory?(request: ChannelHistoryRequest): Promise<ChannelHistoryPage>;
   /** Resolve only after channel subscription is established; this protects the first history read. */
   connect(
     context: Readonly<{
@@ -61,6 +61,9 @@ export type ChannelMessagesAdapter = Readonly<{
     listener: ChannelMessagesListener,
   ): Promise<ChannelMessagesConnection>;
 }>;
+
+export type ChannelMessagesWithHistoryAdapter = ChannelMessagesAdapter &
+  Required<Pick<ChannelMessagesAdapter, 'loadHistory'>>;
 
 export class ChannelMessagesError extends Error {
   constructor(

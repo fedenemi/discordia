@@ -32,6 +32,8 @@ type HistoryArgs = {
   markHistoryLoaded: (page: readonly ChannelMessage[]) => void;
 };
 
+type ReadHistory = NonNullable<ChannelMessagesAdapter['loadHistory']>;
+
 type SetHistory = Dispatch<SetStateAction<HistoryState>>;
 
 function emptyHistory(destination: string): HistoryState {
@@ -40,12 +42,13 @@ function emptyHistory(destination: string): HistoryState {
 
 async function fetchRecentHistory(
   args: HistoryArgs,
+  readHistory: ReadHistory,
   opened: ChannelMessagesConnection,
   isActive: () => boolean,
   setStored: SetHistory,
 ) {
   try {
-    const page = await args.adapter.loadHistory({
+    const page = await readHistory({
       serverId: args.serverId,
       channelId: args.channelId,
     });
@@ -87,11 +90,13 @@ function useInitialHistory(
 
   useEffect(() => {
     if (args.status !== 'connected' || history.initialized) return;
+    const readHistory = args.adapter.loadHistory;
+    if (!readHistory) return;
     const opened = args.connection.current;
     if (!opened) return;
     let active = true;
     setStored({ ...history, loading: true, error: '' });
-    void fetchRecentHistory(args, opened, () => active, setStored);
+    void fetchRecentHistory(args, readHistory, opened, () => active, setStored);
     return () => {
       active = false;
     };
@@ -118,6 +123,8 @@ function useOlderHistory(
 ) {
   return async () => {
     if (history.loading || history.cursor === undefined) return;
+    const readHistory = args.adapter.loadHistory;
+    if (!readHistory) return;
     const opened = args.connection.current;
     if (!opened || args.status !== 'connected') return;
     const destination = args.destination;
@@ -126,7 +133,7 @@ function useOlderHistory(
       args.connection.current === opened;
     setStored({ ...history, loading: true, error: '' });
     try {
-      const page = await args.adapter.loadHistory({
+      const page = await readHistory({
         serverId: args.serverId,
         channelId: args.channelId,
         before: history.cursor,

@@ -13,7 +13,7 @@ import {
   ChannelMessagesError,
   mockServersAdapter,
   mockChannelMessagesAdapter,
-  type ChannelMessagesAdapter,
+  type ChannelMessagesWithHistoryAdapter,
   type ServersAdapter,
   type UnreadAdapter,
 } from '@discordia/shared';
@@ -37,7 +37,7 @@ beforeEach(() => {
 afterEach(cleanup);
 function show(
   adapter: ServersAdapter = mockServersAdapter,
-  messagesAdapter: ChannelMessagesAdapter = mockChannelMessagesAdapter,
+  messagesAdapter: ChannelMessagesWithHistoryAdapter = mockChannelMessagesAdapter,
   unreadAdapter?: UnreadAdapter,
 ) {
   render(
@@ -193,7 +193,7 @@ describe('Server UI journey', () => {
       createChannel: vi.fn(),
       deleteChannel: vi.fn().mockResolvedValue(undefined),
     };
-    const messagesAdapter: ChannelMessagesAdapter = {
+    const messagesAdapter: ChannelMessagesWithHistoryAdapter = {
       loadHistory: async () => ({ messages: [] }),
       async connect(_context, listener) {
         listener.onStatus('connected');

@@ -3,7 +3,7 @@ import {
   ChannelMessagesError,
   validateChannelMessage,
   type ChannelMessage,
-  type ChannelMessagesAdapter,
+  type ChannelMessagesWithHistoryAdapter,
   type ChannelMessagesListener,
 } from './channelMessages';
 
@@ -14,7 +14,7 @@ async function delay(): Promise<void> {
 }
 
 /** Creates isolated realtime fixture state for stories and focused UI tests. */
-export function createMockChannelMessagesAdapter(): ChannelMessagesAdapter {
+export function createMockChannelMessagesAdapter(): ChannelMessagesWithHistoryAdapter {
   const messages = new Map<string, readonly ChannelMessage[]>();
   const listeners = new Map<string, Set<ChannelMessagesListener>>();
   const idempotency = new Map<

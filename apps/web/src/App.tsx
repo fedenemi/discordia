@@ -14,7 +14,7 @@ import {
   type ProfileReader,
   type ProfileUpdater,
   type ServersAdapter,
-  type ChannelMessagesAdapter,
+  type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type UnreadAdapter,
   type InvitationRedemption,
@@ -44,7 +44,7 @@ type AppProps = Readonly<{
   profileReader?: ProfileReader;
   profileUpdater?: ProfileUpdater;
   serversAdapter?: ServersAdapter;
-  messagesAdapter?: ChannelMessagesAdapter;
+  messagesAdapter?: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
   redeemInvitation?: InvitationRedemption;

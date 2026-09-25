@@ -1,7 +1,7 @@
 import {
   CHANNEL_MESSAGE_MAX_LENGTH,
   useChannelMessages,
-  type ChannelMessagesAdapter,
+  type ChannelMessagesWithHistoryAdapter,
 } from '@discordia/shared';
 import './messages.css';
 
@@ -10,7 +10,7 @@ type Props = Readonly<{
   serverId: string;
   channelName: string;
   channelId: string;
-  adapter: ChannelMessagesAdapter;
+  adapter: ChannelMessagesWithHistoryAdapter;
   back: () => void;
 }>;
 
