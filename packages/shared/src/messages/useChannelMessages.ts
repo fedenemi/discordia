@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ChannelMessagesError,
   channelMessagesErrorMessage,
   mergeChannelMessage,
   validateChannelMessage,
@@ -7,18 +8,506 @@ import {
   type ChannelMessage,
   type ChannelMessagesAdapter,
   type ChannelMessagesConnection,
+  type ChannelMessagesListener,
+  type SendChannelMessage,
 } from './channelMessages';
 import { mockChannelMessagesAdapter } from './mockChannelMessagesAdapter';
 
 function createClientMessageId(): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return globalThis.crypto.randomUUID();
+  const randomUUID = globalThis.crypto?.randomUUID;
+  if (typeof randomUUID !== 'function') {
+    throw new Error('Cryptographic UUID generation is unavailable.');
   }
-  const hex = (length: number) =>
-    Array.from({ length }, () =>
-      Math.floor(Math.random() * 16).toString(16),
-    ).join('');
-  return `${hex(8)}-${hex(4)}-4${hex(3)}-8${hex(3)}-${hex(12)}`;
+  return randomUUID.call(globalThis.crypto);
+}
+
+type ScopedMessages = Readonly<{
+  destination: string;
+  messages: readonly ChannelMessage[];
+}>;
+
+type PendingMessage = Readonly<{
+  destination: string;
+  content: string;
+  clientMessageId: string;
+}>;
+
+type ConnectionLifecycle = {
+  active: boolean;
+  terminal: boolean;
+  socketConnected: boolean;
+  connectResolved: boolean;
+};
+
+type TerminalStatus = Extract<ChannelConnectionStatus, 'error' | 'closed'>;
+type TerminalTransition = (status: TerminalStatus, failure: unknown) => void;
+type ConnectionHolder = { current: ChannelMessagesConnection | undefined };
+
+function useScopedMessageList(serverId: string, channelId: string) {
+  const destination = JSON.stringify([serverId, channelId]);
+  const [state, setState] = useState<ScopedMessages>(() => ({
+    destination,
+    messages: [],
+  }));
+  const receive = useCallback(
+    (message: ChannelMessage) => {
+      if (message.serverId !== serverId || message.channelId !== channelId) {
+        return;
+      }
+      setState((current) => ({
+        destination,
+        messages: mergeChannelMessage(
+          current.destination === destination ? current.messages : [],
+          message,
+        ),
+      }));
+    },
+    [channelId, destination, serverId],
+  );
+  return {
+    destination,
+    messages: state.destination === destination ? state.messages : [],
+    receive,
+  };
+}
+
+function closeCurrentConnection(connection: ConnectionHolder) {
+  const opened = connection.current;
+  connection.current = undefined;
+  opened?.close();
+}
+
+function createTerminalTransition(args: {
+  lifecycle: ConnectionLifecycle;
+  isCurrent: () => boolean;
+  connection: ConnectionHolder;
+  invalidateSend: () => void;
+  setStatus: (status: ChannelConnectionStatus) => void;
+  setError: (error: string) => void;
+}): TerminalTransition {
+  return (status, failure) => {
+    if (!args.isCurrent() || args.lifecycle.terminal) return;
+    args.lifecycle.terminal = true;
+    args.lifecycle.socketConnected = false;
+    args.lifecycle.connectResolved = false;
+    args.invalidateSend();
+    args.setStatus(status);
+    args.setError(channelMessagesErrorMessage(failure));
+    closeCurrentConnection(args.connection);
+  };
+}
+
+function createConnectionListener(args: {
+  lifecycle: ConnectionLifecycle;
+  isCurrent: () => boolean;
+  publishReady: () => void;
+  setConnecting: () => void;
+  terminate: TerminalTransition;
+  receive: (message: ChannelMessage) => void;
+}): ChannelMessagesListener {
+  return {
+    onStatus(status) {
+      if (!args.isCurrent() || args.lifecycle.terminal) return;
+      if (status === 'connected') {
+        args.lifecycle.socketConnected = true;
+        args.publishReady();
+      } else if (status === 'error' || status === 'closed') {
+        args.terminate(status, new ChannelMessagesError('', 'connection'));
+      } else {
+        args.lifecycle.socketConnected = false;
+        args.setConnecting();
+      }
+    },
+    onMessage(message) {
+      if (!args.isCurrent() || args.lifecycle.terminal) return;
+      args.receive(message);
+    },
+    onError(failure) {
+      args.terminate('error', failure);
+    },
+  };
+}
+
+type LifecycleRef = { current: ConnectionLifecycle | undefined };
+type TerminalRef = { current: TerminalTransition };
+type LifecycleConfig = {
+  serverId: string;
+  channelId: string;
+  adapter: ChannelMessagesAdapter;
+  receive: (message: ChannelMessage) => void;
+  invalidateSend: () => void;
+  connection: ConnectionHolder;
+  lifecycleRef: LifecycleRef;
+  terminalRef: TerminalRef;
+  setStatus: (status: ChannelConnectionStatus) => void;
+  setError: (error: string) => void;
+};
+type LifecycleRuntime = {
+  lifecycle: ConnectionLifecycle;
+  isCurrent: () => boolean;
+  terminate: TerminalTransition;
+  publishReady: () => void;
+  listener: ChannelMessagesListener;
+};
+
+function initializeConnectionLifecycle(
+  args: LifecycleConfig,
+): LifecycleRuntime {
+  const lifecycle: ConnectionLifecycle = {
+    active: true,
+    terminal: false,
+    socketConnected: false,
+    connectResolved: false,
+  };
+  args.lifecycleRef.current = lifecycle;
+  args.setStatus('connecting');
+  args.setError('');
+  args.invalidateSend();
+
+  const isCurrent = () =>
+    lifecycle.active && args.lifecycleRef.current === lifecycle;
+  const terminate = createTerminalTransition({
+    lifecycle,
+    isCurrent,
+    connection: args.connection,
+    invalidateSend: args.invalidateSend,
+    setStatus: args.setStatus,
+    setError: args.setError,
+  });
+  args.terminalRef.current = terminate;
+  const publishReady = () => {
+    if (
+      isCurrent() &&
+      !lifecycle.terminal &&
+      lifecycle.socketConnected &&
+      lifecycle.connectResolved
+    ) {
+      args.setStatus('connected');
+      args.setError('');
+    }
+  };
+  const listener = createConnectionListener({
+    lifecycle,
+    isCurrent,
+    publishReady,
+    setConnecting: () => args.setStatus('connecting'),
+    terminate,
+    receive: args.receive,
+  });
+  return { lifecycle, isCurrent, terminate, publishReady, listener };
+}
+
+async function resolveConnection(
+  args: LifecycleConfig,
+  runtime: LifecycleRuntime,
+) {
+  try {
+    const opened = await args.adapter.connect(
+      { serverId: args.serverId, channelId: args.channelId },
+      runtime.listener,
+    );
+    if (!runtime.isCurrent() || runtime.lifecycle.terminal) {
+      opened.close();
+      return;
+    }
+    args.connection.current = opened;
+    runtime.lifecycle.connectResolved = true;
+    runtime.publishReady();
+  } catch (failure) {
+    runtime.terminate('error', failure);
+  }
+}
+
+function disposeConnectionLifecycle(
+  args: LifecycleConfig,
+  runtime: LifecycleRuntime,
+) {
+  runtime.lifecycle.active = false;
+  runtime.lifecycle.terminal = true;
+  if (args.lifecycleRef.current === runtime.lifecycle) {
+    args.lifecycleRef.current = undefined;
+  }
+  if (args.terminalRef.current === runtime.terminate) {
+    args.terminalRef.current = () => {};
+  }
+  args.invalidateSend();
+  closeCurrentConnection(args.connection);
+}
+
+function activateConnectionLifecycle(args: LifecycleConfig) {
+  const runtime = initializeConnectionLifecycle(args);
+  void resolveConnection(args, runtime);
+  return () => disposeConnectionLifecycle(args, runtime);
+}
+
+function useConnectionFeedback(
+  terminalRef: TerminalRef,
+  setError: (error: string) => void,
+) {
+  const failConnection = useCallback((failure: unknown) => {
+    terminalRef.current('error', failure);
+  }, []);
+  const reportCommandFailure = useCallback((failure: unknown) => {
+    setError(channelMessagesErrorMessage(failure));
+  }, []);
+  const reportNotReady = useCallback(
+    () => setError('Esperá a que termine de conectarse el canal.'),
+    [],
+  );
+  const clearError = useCallback(() => setError(''), []);
+  return { failConnection, reportCommandFailure, reportNotReady, clearError };
+}
+
+function useChannelConnection(
+  serverId: string,
+  channelId: string,
+  adapter: ChannelMessagesAdapter,
+  receive: (message: ChannelMessage) => void,
+  invalidateSend: () => void,
+) {
+  const [status, setStatus] = useState<ChannelConnectionStatus>('connecting');
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const connection = useRef<ChannelMessagesConnection | undefined>(undefined);
+  const lifecycleRef = useRef<ConnectionLifecycle | undefined>(undefined);
+  const terminalRef = useRef<TerminalTransition>(() => {});
+  const feedback = useConnectionFeedback(terminalRef, setError);
+
+  useEffect(
+    () =>
+      activateConnectionLifecycle({
+        serverId,
+        channelId,
+        adapter,
+        receive,
+        invalidateSend,
+        connection,
+        lifecycleRef,
+        terminalRef,
+        setStatus,
+        setError,
+      }),
+    [adapter, attempt, channelId, invalidateSend, receive, serverId],
+  );
+
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  return {
+    connection,
+    status,
+    error,
+    retry,
+    ...feedback,
+  };
+}
+
+function useMessageDraft(destination: string) {
+  const [draft, setDraftValue] = useState('');
+  const [draftError, setDraftError] = useState('');
+  const pending = useRef<PendingMessage | undefined>(undefined);
+
+  useEffect(() => {
+    pending.current = undefined;
+  }, [destination]);
+
+  function setDraft(value: string) {
+    if (
+      pending.current &&
+      (pending.current.content !== value ||
+        pending.current.destination !== destination)
+    ) {
+      pending.current = undefined;
+    }
+    setDraftValue(value);
+    setDraftError('');
+  }
+
+  function completeSend(target: string, clientMessageId: string) {
+    if (
+      target !== destination ||
+      pending.current?.clientMessageId !== clientMessageId
+    ) {
+      return;
+    }
+    pending.current = undefined;
+    setDraftValue('');
+    setDraftError('');
+  }
+
+  return { draft, draftError, setDraft, setDraftError, pending, completeSend };
+}
+
+function useSendAttempt() {
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const generationRef = useRef(0);
+  const invalidate = useCallback(() => {
+    generationRef.current += 1;
+    if (sendingRef.current) {
+      sendingRef.current = false;
+      setSending(false);
+    }
+  }, []);
+  const begin = useCallback(() => {
+    if (sendingRef.current) return undefined;
+    sendingRef.current = true;
+    setSending(true);
+    generationRef.current += 1;
+    return generationRef.current;
+  }, []);
+  const isCurrent = useCallback(
+    (generation: number) => generationRef.current === generation,
+    [],
+  );
+  const finish = useCallback((generation: number) => {
+    if (generationRef.current !== generation) return;
+    sendingRef.current = false;
+    setSending(false);
+  }, []);
+  return { sending, invalidate, begin, isCurrent, finish };
+}
+
+async function executeChannelSend(args: {
+  connection: ChannelMessagesConnection;
+  command: SendChannelMessage;
+  isCurrent: () => boolean;
+  onPersisted: (message: ChannelMessage) => void;
+  onCommandFailure: (failure: unknown) => void;
+  failConnection: (failure: unknown) => void;
+}) {
+  try {
+    const persisted = await args.connection.send(args.command);
+    if (!args.isCurrent()) return;
+    if (
+      persisted.serverId !== args.command.serverId ||
+      persisted.channelId !== args.command.channelId ||
+      persisted.clientMessageId !== args.command.clientMessageId
+    ) {
+      args.failConnection(new ChannelMessagesError('', 'unavailable'));
+      return;
+    }
+    args.onPersisted(persisted);
+  } catch (failure) {
+    if (!args.isCurrent()) return;
+    if (
+      failure instanceof ChannelMessagesError &&
+      failure.code === 'connection'
+    ) {
+      args.failConnection(failure);
+    } else {
+      args.onCommandFailure(failure);
+    }
+  }
+}
+
+function createSendCommand(args: {
+  serverId: string;
+  channelId: string;
+  destination: string;
+  draft: ReturnType<typeof useMessageDraft>;
+}): SendChannelMessage {
+  const previous = args.draft.pending.current;
+  const clientMessageId =
+    previous?.destination === args.destination &&
+    previous.content === args.draft.draft
+      ? previous.clientMessageId
+      : createClientMessageId();
+  args.draft.pending.current = {
+    destination: args.destination,
+    content: args.draft.draft,
+    clientMessageId,
+  };
+  return {
+    serverId: args.serverId,
+    channelId: args.channelId,
+    clientMessageId,
+    content: args.draft.draft,
+  };
+}
+
+type ChannelSendContext = {
+  serverId: string;
+  channelId: string;
+  destination: string;
+  destinationRef: { current: string };
+  messages: ReturnType<typeof useScopedMessageList>;
+  draft: ReturnType<typeof useMessageDraft>;
+  attempt: ReturnType<typeof useSendAttempt>;
+  channel: ReturnType<typeof useChannelConnection>;
+};
+
+function prepareChannelSend(args: ChannelSendContext) {
+  if (args.attempt.sending) return;
+  const invalid = validateChannelMessage(args.draft.draft);
+  args.draft.setDraftError(invalid ?? '');
+  args.channel.clearError();
+  if (invalid) return;
+
+  const opened = args.channel.connection.current;
+  if (!opened || args.channel.status !== 'connected') {
+    args.channel.reportNotReady();
+    return;
+  }
+  const generation = args.attempt.begin();
+  if (generation === undefined) return;
+  return { connection: opened, generation };
+}
+
+async function sendChannelMessage(args: ChannelSendContext) {
+  const prepared = prepareChannelSend(args);
+  if (!prepared) return;
+  const { connection, generation } = prepared;
+  const sendDestination = args.destination;
+  const isCurrent = () =>
+    args.attempt.isCurrent(generation) &&
+    args.destinationRef.current === sendDestination;
+
+  try {
+    const command = createSendCommand({
+      serverId: args.serverId,
+      channelId: args.channelId,
+      destination: sendDestination,
+      draft: args.draft,
+    });
+    await executeChannelSend({
+      connection,
+      command,
+      isCurrent,
+      onPersisted(message) {
+        args.messages.receive(message);
+        args.draft.completeSend(sendDestination, command.clientMessageId);
+      },
+      onCommandFailure: args.channel.reportCommandFailure,
+      failConnection: args.channel.failConnection,
+    });
+  } catch (failure) {
+    if (isCurrent()) args.channel.reportCommandFailure(failure);
+  } finally {
+    args.attempt.finish(generation);
+  }
+}
+
+function useChannelMessageSender(
+  serverId: string,
+  channelId: string,
+  destination: string,
+  messages: ReturnType<typeof useScopedMessageList>,
+  draft: ReturnType<typeof useMessageDraft>,
+  attempt: ReturnType<typeof useSendAttempt>,
+  channel: ReturnType<typeof useChannelConnection>,
+) {
+  const destinationRef = useRef(destination);
+  destinationRef.current = destination;
+  return () =>
+    sendChannelMessage({
+      serverId,
+      channelId,
+      destination,
+      destinationRef,
+      messages,
+      draft,
+      attempt,
+      channel,
+    });
 }
 
 export function useChannelMessages(
@@ -26,103 +515,36 @@ export function useChannelMessages(
   channelId: string,
   adapter: ChannelMessagesAdapter = mockChannelMessagesAdapter,
 ) {
-  const [messages, setMessages] = useState<readonly ChannelMessage[]>([]);
-  const [draft, setDraftValue] = useState('');
-  const [draftError, setDraftError] = useState('');
-  const [error, setError] = useState('');
-  const [status, setStatus] = useState<ChannelConnectionStatus>('connecting');
-  const [sending, setSending] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const connection = useRef<ChannelMessagesConnection | undefined>(undefined);
-  const sendingRef = useRef(false);
-
-  useEffect(() => {
-    let active = true;
-    connection.current?.close();
-    connection.current = undefined;
-    setStatus('connecting');
-    setError('');
-    void adapter
-      .connect(
-        { serverId, channelId },
-        {
-          onStatus(next) {
-            if (active) setStatus(next);
-          },
-          onMessage(message) {
-            if (active) {
-              setMessages((current) => mergeChannelMessage(current, message));
-            }
-          },
-          onError(failure) {
-            if (active) setError(channelMessagesErrorMessage(failure));
-          },
-        },
-      )
-      .then(
-        (opened) => {
-          if (active) connection.current = opened;
-          else opened.close();
-        },
-        (failure: unknown) => {
-          if (active) {
-            setStatus('error');
-            setError(channelMessagesErrorMessage(failure));
-          }
-        },
-      );
-    return () => {
-      active = false;
-      connection.current?.close();
-      connection.current = undefined;
-    };
-  }, [adapter, attempt, channelId, serverId]);
-
-  function setDraft(value: string) {
-    setDraftValue(value);
-    setDraftError('');
-  }
-
-  async function send() {
-    if (sendingRef.current) return;
-    const invalid = validateChannelMessage(draft);
-    setDraftError(invalid ?? '');
-    setError('');
-    if (invalid) return;
-    const opened = connection.current;
-    if (!opened || status !== 'connected') {
-      setError('Esperá a que termine de conectarse el canal.');
-      return;
-    }
-
-    sendingRef.current = true;
-    setSending(true);
-    try {
-      const persisted = await opened.send({
-        serverId,
-        channelId,
-        clientMessageId: createClientMessageId(),
-        content: draft,
-      });
-      setMessages((current) => mergeChannelMessage(current, persisted));
-      setDraftValue('');
-    } catch (failure) {
-      setError(channelMessagesErrorMessage(failure));
-    } finally {
-      sendingRef.current = false;
-      setSending(false);
-    }
-  }
-
-  return {
+  const destination = JSON.stringify([serverId, channelId]);
+  const messages = useScopedMessageList(serverId, channelId);
+  const draft = useMessageDraft(destination);
+  const attempt = useSendAttempt();
+  const channel = useChannelConnection(
+    serverId,
+    channelId,
+    adapter,
+    messages.receive,
+    attempt.invalidate,
+  );
+  const send = useChannelMessageSender(
+    serverId,
+    channelId,
+    destination,
     messages,
     draft,
-    setDraft,
-    draftError,
-    error,
-    status,
-    sending,
+    attempt,
+    channel,
+  );
+
+  return {
+    messages: messages.messages,
+    draft: draft.draft,
+    setDraft: draft.setDraft,
+    draftError: draft.draftError,
+    error: channel.error,
+    status: channel.status,
+    sending: attempt.sending,
     send,
-    retry: useCallback(() => setAttempt((value) => value + 1), []),
+    retry: channel.retry,
   };
 }
