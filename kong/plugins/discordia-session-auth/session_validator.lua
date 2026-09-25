@@ -65,7 +65,11 @@ local function request_validation(claims, conf)
   if query then
     path = path .. "?" .. query
   end
-  if not client:connect({ scheme = scheme, host = host, port = port }) then
+  local connect_options = { scheme = scheme, host = host, port = port }
+  if scheme == "https" then
+    connect_options.ssl_server_name = host
+  end
+  if not client:connect(connect_options) then
     return nil
   end
   local headers = { ["Content-Type"] = "application/json", ["Accept"] = "application/json" }
