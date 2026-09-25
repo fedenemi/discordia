@@ -194,6 +194,7 @@ describe('Server UI journey', () => {
       deleteChannel: vi.fn().mockResolvedValue(undefined),
     };
     const messagesAdapter: ChannelMessagesAdapter = {
+      loadHistory: async () => ({ messages: [] }),
       async connect(_context, listener) {
         listener.onStatus('connected');
         return {

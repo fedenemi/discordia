@@ -69,6 +69,7 @@ describe('channel conversation', () => {
     });
     let listener!: ChannelMessagesListener;
     const adapter: ChannelMessagesAdapter = {
+      loadHistory: async () => ({ messages: [] }),
       connect: vi.fn((_context, next) => {
         listener = next;
         return opening;
@@ -100,6 +101,7 @@ describe('channel conversation', () => {
   it('offers a focusable retry after the connection closes', async () => {
     const listeners: ChannelMessagesListener[] = [];
     const adapter: ChannelMessagesAdapter = {
+      loadHistory: async () => ({ messages: [] }),
       connect: vi.fn(async (_context, listener) => {
         listeners.push(listener);
         listener.onStatus('connected');
@@ -121,6 +123,7 @@ describe('channel conversation', () => {
 
   it('retains the draft and hides transport details after a failed connection', async () => {
     const adapter: ChannelMessagesAdapter = {
+      loadHistory: async () => ({ messages: [] }),
       connect: vi
         .fn()
         .mockRejectedValueOnce(new Error('private handshake detail'))
@@ -152,6 +155,7 @@ describe('channel conversation', () => {
   it('rejects invalid drafts before calling the adapter', async () => {
     const send = vi.fn();
     const adapter: ChannelMessagesAdapter = {
+      loadHistory: async () => ({ messages: [] }),
       async connect(_context, listener) {
         listener.onStatus('connected');
         return { send, close: vi.fn() };
@@ -182,6 +186,7 @@ describe('channel conversation', () => {
     });
     const send = vi.fn((_command: SendChannelMessage) => pending);
     const adapter: ChannelMessagesAdapter = {
+      loadHistory: async () => ({ messages: [] }),
       async connect(_context, listener) {
         listener.onStatus('connected');
         return { send, close: vi.fn() };
@@ -216,6 +221,7 @@ describe('channel conversation', () => {
       (_command: SendChannelMessage) => retryResult.promise,
     );
     const adapter: ChannelMessagesAdapter = {
+      loadHistory: async () => ({ messages: [] }),
       connect: vi.fn(async (_context, listener) => {
         listeners.push(listener);
         listener.onStatus('connected');
@@ -280,6 +286,7 @@ describe('channel conversation', () => {
     'keeps the draft after a %s send failure',
     async (code, feedback) => {
       const adapter: ChannelMessagesAdapter = {
+        loadHistory: async () => ({ messages: [] }),
         async connect(_context, listener) {
           listener.onStatus('connected');
           return {
@@ -300,4 +307,51 @@ describe('channel conversation', () => {
       expect(draft).toHaveValue('Conservar este borrador');
     },
   );
+
+  it('shows recent messages and lets a keyboard user load older history', async () => {
+    const older = {
+      ...confirmed('Primero', 'client-older'),
+      id: 'message-older',
+      sequence: 1,
+    };
+    const recent = {
+      ...confirmed('Después'),
+      id: 'message-recent',
+      sequence: 2,
+    };
+    const loadHistory = vi
+      .fn()
+      .mockResolvedValueOnce({
+        messages: [recent],
+        nextCursor: 2,
+      })
+      .mockResolvedValueOnce({ messages: [older] });
+    const adapter: ChannelMessagesAdapter = {
+      loadHistory,
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    };
+    show(adapter);
+    await screen.findByText('Después');
+    const button = screen.getByRole('button', {
+      name: 'Cargar mensajes anteriores',
+    });
+    button.focus();
+    expect(button).toHaveFocus();
+    fireEvent.click(button);
+    await screen.findByText('Primero');
+    expect(
+      screen.getAllByRole('article').map((item) => item.textContent),
+    ).toEqual([
+      expect.stringContaining('Primero'),
+      expect.stringContaining('Después'),
+    ]);
+    expect(loadHistory).toHaveBeenLastCalledWith({
+      serverId: context.serverId,
+      channelId: context.channelId,
+      before: 2,
+    });
+  });
 });
