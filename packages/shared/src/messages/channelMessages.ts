@@ -48,7 +48,7 @@ export type ChannelMessagesConnection = Readonly<{
 }>;
 
 export type ChannelMessagesAdapter = Readonly<{
-  /** Web history capability; Mobile's message adapter does not implement DIS-139 here. */
+  /** Durable history capability through the authorized Gateway route. */
   loadHistory?(request: ChannelHistoryRequest): Promise<ChannelHistoryPage>;
   /** Resolve only after channel subscription is established; this protects the first history read. */
   connect(

@@ -25,6 +25,11 @@ Users: registration, login, recovery, federated login, PIN registration, 2FA. Pr
 
 A story is done only when its frontend and owning backend flow jointly satisfy the statement criteria, relevant loading/empty/error states exist, and Android evidence or automated tests cover the flow. Theme and locale are verified when internationalization is included. Gateway integration requires an approved contract.
 
+Mobile now loads recent and older channel history through Gateway and asks
+Communications to replay after its last contiguous sequence on reconnect.
+The first history read still needs a confirmed channel subscription to prove
+there is no gap; physical Android acceptance remains pending.
+
 ## Password recovery integration
 
 The recovery form calls `POST /api/v1/users/password-recovery-requests` through

@@ -1,8 +1,9 @@
 import {
   ChannelMessagesError,
+  createGatewayChannelHistory,
   getActiveSession,
   type ChannelMessage,
-  type ChannelMessagesAdapter,
+  type ChannelMessagesWithHistoryAdapter,
   type ChannelMessagesConnection,
   type ChannelMessagesListener,
   type SendChannelMessage,
@@ -17,6 +18,7 @@ type ConnectionContext = Readonly<{
   serverId: string;
   channelId: string;
   signal?: AbortSignal;
+  afterSequence?: number;
 }>;
 
 type WireMessage = Readonly<{
@@ -271,7 +273,13 @@ class MobileChannelMessagesConnection implements ChannelMessagesConnection {
     if (this.ready || this.closed) return;
     try {
       this.socket.send(
-        JSON.stringify({ type: 'subscribe', channel_id: this.context.channelId }),
+        JSON.stringify({
+          type: 'subscribe',
+          channel_id: this.context.channelId,
+          ...(this.context.afterSequence !== undefined
+            ? { after: this.context.afterSequence }
+            : {}),
+        }),
       );
     } catch {
       this.failConnection(connectionError());
@@ -405,7 +413,8 @@ class MobileChannelMessagesConnection implements ChannelMessagesConnection {
 
 const { apiBaseUrl } = loadMobileConfig();
 
-export const mobileChannelMessagesAdapter: ChannelMessagesAdapter = {
+export const mobileChannelMessagesAdapter: ChannelMessagesWithHistoryAdapter = {
+  loadHistory: createGatewayChannelHistory(apiBaseUrl, getActiveSession),
   connect(context, listener) {
     const session = getActiveSession();
     if (!session?.accessToken || context.signal?.aborted) {

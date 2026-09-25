@@ -29,8 +29,9 @@ native Gateway WebSocket adapter. It sends the in-memory access token in the
 URL. The native messaging handshake is approved and implemented. Focused adapter
 and screen tests cover client behavior, but physical Android delivery is still
 pending. Other product HTTP endpoints, public OpenAPI documents, and other
-authenticated realtime protocols remain pending. History, pagination, and
-reconnect catch-up remain in DIS-139.
+authenticated realtime protocols remain pending. Mobile now reads channel
+history through the protected Gateway route and requests WebSocket replay after
+its last contiguous sequence. The initial subscription boundary remains pending.
 
 Communications defines authenticated `/ws` commands and events for channel
 subscription, message persistence, acknowledgements and delivery. Gateway
@@ -56,8 +57,7 @@ the channel from navigation while downstream history and read-state cleanup runs
 Component and bundle checks do not establish physical Android integration evidence.
 
 Other product HTTP endpoints, public OpenAPI documents, and other authenticated
-realtime protocols remain pending. History, pagination, and reconnect catch-up
-remain in DIS-139.
+realtime protocols remain pending.
 
 ## Backend boundary
 
@@ -78,21 +78,22 @@ service code.
 
 ## Transport decision
 
-| Need                                               | Intended transport                                            | Current state                                          |
-| -------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------ |
-| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts           |
-| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending           |
-| Create and open a server                           | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending              |
-| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android            |
-| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending        |
-| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending        |
-| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending             |
-| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending             |
-| Change a role or load a list or history            | Versioned HTTP through the gateway                            | Contract pending                                       |
-| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending |
-| Deliver presence, room changes, or call signaling  | Authenticated WebSocket through the gateway to Communications | Protocol pending                                       |
-| Send audio, video, or screen frames                | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending              |
-| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending        |
+| Need                                               | Intended transport                                            | Current state                                             |
+| -------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------- |
+| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts              |
+| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending              |
+| Create and open a server                           | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending                 |
+| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android               |
+| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending           |
+| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending           |
+| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                |
+| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                |
+| Load channel history and older pages               | Versioned HTTP through the gateway                            | Mobile adapter implemented; subscription boundary pending |
+| Change a role or load another list                 | Versioned HTTP through the gateway                            | Contract pending                                          |
+| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending    |
+| Deliver presence, room changes, or call signaling  | Authenticated WebSocket through the gateway to Communications | Protocol pending                                          |
+| Send audio, video, or screen frames                | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending                 |
+| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending           |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
@@ -153,7 +154,12 @@ messages remain visible, and any send still awaiting acknowledgement keeps its
 draft and `client_message_id` as uncertain across reconnect. Upstream error text
 is not shown and the UI does not claim which message, if any, was persisted.
 
-History, pagination, and reconnect catch-up remain in DIS-139. Focused verification
+DIS-139 adds the authorized history reader, older-page UI, and native
+`subscribe.after` replay from the shared contiguous cursor. The socket's
+`connected` event precedes channel admission, and Communications sends no
+subscription acknowledgement. The initial HTTP read can therefore race with
+subscription and is not yet proven gap-free. Physical Android and live
+multi-instance checks remain pending. Earlier focused verification
 passed on 2026-09-25: the shared message hook suite passed 21 tests, and the
 Mobile native adapter and conversation suites passed 19 tests. Full
 `npm run validate` exited 0: Shared 186 tests, Web 56, Mobile 34, formatting,

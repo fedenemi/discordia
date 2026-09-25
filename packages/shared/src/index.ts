@@ -20,6 +20,7 @@ export * from './profile/gatewayProfile';
 export * from './profile/editProfile';
 export * from './profile/useOwnProfile';
 export * from './messages/channelMessages';
+export * from './messages/gatewayChannelHistory';
 export * from './messages/mockChannelMessagesAdapter';
 export * from './messages/useChannelMessages';
 export * from './invitations/invitations';

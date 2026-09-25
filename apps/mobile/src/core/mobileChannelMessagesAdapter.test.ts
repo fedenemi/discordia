@@ -159,6 +159,24 @@ describe('mobileChannelMessagesAdapter', () => {
     connection.close();
   });
 
+  it('passes the contiguous recovery cursor in the subscribe command', async () => {
+    const opening = mobileChannelMessagesAdapter.connect(
+      { serverId: SERVER_ID, channelId: CHANNEL_ID, afterSequence: 11 },
+      listener(),
+    );
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.emit({ type: 'connected' });
+    const connection = await opening;
+
+    expect(JSON.parse(socket.sent[0])).toEqual({
+      type: 'subscribe',
+      channel_id: CHANNEL_ID,
+      after: 11,
+    });
+    connection.close();
+  });
+
   it('parses acknowledgements and broadcasts into the shared message contract', async () => {
     const connected = await connect();
     const sending = connected.connection.send(sendCommand);
