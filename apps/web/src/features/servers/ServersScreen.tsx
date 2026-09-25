@@ -85,6 +85,7 @@ export function ServersScreen({
             channelId={channelMatch[2]}
             serversAdapter={adapter}
             messagesAdapter={messagesAdapter}
+            unreadAdapter={unreadAdapter}
             back={() => navigate(`server/${channelMatch[1]}`)}
           />
         ) : page === 'create' ? (
