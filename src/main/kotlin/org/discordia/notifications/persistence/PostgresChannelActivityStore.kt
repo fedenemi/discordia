@@ -11,6 +11,8 @@ import org.springframework.context.annotation.Profile
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Propagation
+import org.springframework.transaction.annotation.Transactional
 
 /**
  * PostgreSQL implementation of [ChannelActivityStore].
@@ -25,10 +27,15 @@ class PostgresChannelActivityStore(private val jdbcTemplate: NamedParameterJdbcT
     /**
      * Atomically inserts or advances a channel-activity high-water mark.
      *
+     * The application service owns the surrounding transaction. Requiring it here keeps the
+     * advisory lock, row classification, and mutation on one connection while avoiding PostgreSQL
+     * 18-only `RETURNING WITH (OLD ...)` syntax.
+     *
      * @return [ChannelActivityUpdateOutcome.INSERTED], [ChannelActivityUpdateOutcome.ADVANCED], or
      *   [ChannelActivityUpdateOutcome.UNCHANGED].
      * @throws ChannelServerConflictException if the existing channel belongs to another server.
      */
+    @Transactional(propagation = Propagation.MANDATORY)
     override fun record(
         serverId: UUID,
         channelId: UUID,
@@ -46,79 +53,88 @@ class PostgresChannelActivityStore(private val jdbcTemplate: NamedParameterJdbcT
                     Types.TIMESTAMP_WITH_TIMEZONE,
                 )
 
-        val outcome =
-            jdbcTemplate
-                .query(UPSERT_SQL, parameters) { result, _ -> result.getString("outcome") }
-                .singleOrNull()
-
-        if (outcome == null) {
-            val existingServerId =
-                jdbcTemplate.queryForObject(CURRENT_SERVER_SQL, parameters) { result, _ ->
-                    result.getObject("server_id", UUID::class.java)
-                } ?: error("Channel activity row disappeared while classifying delivery")
-
-            if (existingServerId != serverId) {
-                throw ChannelServerConflictException("Channel $channelId belongs to another server")
+        acquireChannelLock(parameters)
+        val current = findCurrent(parameters)
+        if (current == null) {
+            check(jdbcTemplate.update(INSERT_SQL, parameters) == 1) {
+                "Channel activity insert did not create one row"
             }
+            return ChannelActivityUpdateOutcome.INSERTED
+        }
+
+        if (current.serverId != serverId) {
+            throw ChannelServerConflictException("Channel $channelId belongs to another server")
+        }
+        if (current.isDeleted || sequence <= current.sequence) {
             return ChannelActivityUpdateOutcome.UNCHANGED
         }
 
-        return when (outcome) {
-            "inserted" -> ChannelActivityUpdateOutcome.INSERTED
-            "advanced" -> ChannelActivityUpdateOutcome.ADVANCED
-            else -> error("Unknown channel activity upsert outcome: $outcome")
+        check(jdbcTemplate.update(ADVANCE_SQL, parameters) == 1) {
+            "Locked channel activity row did not advance"
         }
+        return ChannelActivityUpdateOutcome.ADVANCED
     }
 
+    private fun acquireChannelLock(parameters: MapSqlParameterSource) {
+        jdbcTemplate.query(LOCK_SQL, parameters) { _, _ -> Unit }.single()
+    }
+
+    private fun findCurrent(parameters: MapSqlParameterSource): CurrentActivity? =
+        jdbcTemplate
+            .query(CURRENT_ACTIVITY_SQL, parameters) { result, _ ->
+                CurrentActivity(
+                    serverId = result.getObject("server_id", UUID::class.java),
+                    sequence = result.getLong("latest_message_sequence"),
+                    isDeleted = result.getBoolean("is_deleted"),
+                )
+            }
+            .singleOrNull()
+
+    private data class CurrentActivity(
+        val serverId: UUID,
+        val sequence: Long,
+        val isDeleted: Boolean,
+    )
+
     private companion object {
-        /**
-         * Inserts or advances channel activity while serializing concurrent work by channel.
-         *
-         * Both unique constraints participate in concurrent channel inserts, so the query acquires
-         * a transaction-scoped advisory lock before attempting the upsert.
-         */
-        private val UPSERT_SQL =
+        /** Serializes all activity mutations for one channel within the caller's transaction. */
+        private val LOCK_SQL =
             """
-            WITH channel_lock AS MATERIALIZED (
-                 SELECT pg_advisory_xact_lock(
-                     hashtextextended(CAST(:channelId AS text), 0)
-                 )
-             )
-             INSERT INTO channel_activity(
-                 channel_id,
-                 server_id,
-                 latest_message_sequence,
-                 latest_message_at,
-                 is_deleted
-             )
-             SELECT
-                 :channelId,
-                 :serverId,
-                 :sequence,
-                 :latestMessageAt,
-                 false
-             FROM channel_lock
-             ON CONFLICT (channel_id) DO UPDATE
-             SET latest_message_sequence = EXCLUDED.latest_message_sequence,
-                 latest_message_at = EXCLUDED.latest_message_at
-             WHERE channel_activity.server_id = EXCLUDED.server_id
-               AND NOT channel_activity.is_deleted
-               AND EXCLUDED.latest_message_sequence > channel_activity.latest_message_sequence
-             RETURNING WITH (OLD AS old)
-                 CASE
-                     WHEN old.channel_id IS NULL THEN 'inserted'
-                     ELSE 'advanced'
-                 END AS outcome
+            SELECT pg_advisory_xact_lock(hashtextextended(CAST(:channelId AS text), 0))
             """
                 .trimIndent()
 
-        /** Locks and reads the current owner when the upsert produced no row. */
-        private val CURRENT_SERVER_SQL =
+        /** Reads the latest state after the advisory lock has made concurrent inserts visible. */
+        private val CURRENT_ACTIVITY_SQL =
             """
-            SELECT server_id
+            SELECT server_id, latest_message_sequence, is_deleted
             FROM channel_activity
             WHERE channel_id = :channelId
             FOR UPDATE
+            """
+                .trimIndent()
+
+        private val INSERT_SQL =
+            """
+            INSERT INTO channel_activity(
+                channel_id,
+                server_id,
+                latest_message_sequence,
+                latest_message_at,
+                is_deleted
+            ) VALUES (:channelId, :serverId, :sequence, :latestMessageAt, false)
+            """
+                .trimIndent()
+
+        private val ADVANCE_SQL =
+            """
+            UPDATE channel_activity
+            SET latest_message_sequence = :sequence,
+                latest_message_at = :latestMessageAt
+            WHERE channel_id = :channelId
+              AND server_id = :serverId
+              AND NOT is_deleted
+              AND :sequence > latest_message_sequence
             """
                 .trimIndent()
     }
