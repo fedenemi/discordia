@@ -42,8 +42,12 @@ constructor cannot attach the `Authorization` header used by the verified test
 client. DIS-134 Infra wiring and DIS-150 Servers access decisions are complete.
 The browser-safe handshake is tracked by DIS-199 and remains unapproved. DIS-135
 therefore keeps the Web conversation behind an injectable fixture. Its shared
-`ChannelMessagesAdapter` is a UI-facing connection and send boundary, not a
-WebSocket wire adapter; no browser credential is sent by this feature.
+`ChannelMessagesAdapter` separa la lectura paginada del historial de la conexión
+en vivo y el envío. Es un contrato para la UI, no el protocolo WebSocket; esta
+función todavía no envía una credencial por el navegador. La decisión de cursores
+y el límite de la fixture están en [ADR 0007](../../../docs/adr/0007-web-channel-history-and-reconnect.md).
+El adapter real deberá distinguir la apertura del socket de la suscripción lista;
+el evento `connected` actual de Communications solo confirma la primera.
 `ChannelMessagesConnection.send` rejects command failures as well as transport
 failures. The listener reports socket lifecycle separately through its status
 callback, so a command rejection can leave the connection usable while a socket
