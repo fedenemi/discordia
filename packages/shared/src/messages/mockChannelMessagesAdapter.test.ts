@@ -127,6 +127,46 @@ describe('mock channel messages adapter', () => {
     other.close();
   });
 
+  it('paginates by exclusive sequence and replays after a disconnect', async () => {
+    const adapter = createMockChannelMessagesAdapter();
+    const writer = await adapter.connect(context, listener());
+    for (let sequence = 1; sequence <= 5; sequence += 1) {
+      await writer.send({
+        ...context,
+        clientMessageId: `client-${sequence}`,
+        content: `Mensaje ${sequence}`,
+      });
+    }
+
+    const recent = await adapter.loadHistory({ ...context, limit: 2 });
+    expect(recent.messages.map(({ sequence }) => sequence)).toEqual([4, 5]);
+    expect(recent.nextCursor).toBe(4);
+    const previous = await adapter.loadHistory({
+      ...context,
+      before: recent.nextCursor,
+      limit: 2,
+    });
+    expect(previous.messages.map(({ sequence }) => sequence)).toEqual([2, 3]);
+    expect(previous.nextCursor).toBe(2);
+
+    const reconnecting = listener();
+    const reopened = await adapter.connect(
+      { ...context, afterSequence: 3 },
+      reconnecting,
+    );
+    expect(reconnecting.onMessage).toHaveBeenCalledTimes(2);
+    expect(reconnecting.onMessage).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ sequence: 4 }),
+    );
+    expect(reconnecting.onMessage).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ sequence: 5 }),
+    );
+    reopened.close();
+    writer.close();
+  });
+
   it('rejects connection without an active session', async () => {
     clearActiveSession();
     await expect(
