@@ -1,8 +1,9 @@
 import {
   ChannelMessagesError,
+  createGatewayChannelHistory,
   getActiveSession,
   type ChannelMessage,
-  type ChannelMessagesAdapter,
+  type ChannelMessagesWithHistoryAdapter,
   type ChannelMessagesConnection,
   type ChannelMessagesListener,
   type SendChannelMessage,
@@ -17,6 +18,7 @@ type ConnectionContext = Readonly<{
   serverId: string;
   channelId: string;
   signal?: AbortSignal;
+  afterSequence?: number;
 }>;
 
 type WireMessage = Readonly<{
@@ -172,6 +174,7 @@ class MobileChannelMessagesConnection implements ChannelMessagesConnection {
   private resolveReady!: (connection: ChannelMessagesConnection) => void;
   private rejectReady!: (error: ChannelMessagesError) => void;
   private ready = false;
+  private subscribeSent = false;
   private settled = false;
   private closed = false;
   private pendingSend: PendingSend | undefined;
@@ -263,18 +266,34 @@ class MobileChannelMessagesConnection implements ChannelMessagesConnection {
       return;
     }
     if (envelope.type === 'connected') this.handleConnected();
+    else if (envelope.type === 'subscribed') this.handleSubscribed(envelope);
     else if (envelope.type === 'message_created') this.handleCreated(envelope);
     else if (envelope.type === 'error') this.handleServerError(envelope.code);
   }
 
   private handleConnected(): void {
-    if (this.ready || this.closed) return;
+    if (this.subscribeSent || this.closed) return;
     try {
       this.socket.send(
-        JSON.stringify({ type: 'subscribe', channel_id: this.context.channelId }),
+        JSON.stringify({
+          type: 'subscribe',
+          channel_id: this.context.channelId,
+          ...(this.context.afterSequence !== undefined
+            ? { after: this.context.afterSequence }
+            : {}),
+        }),
       );
     } catch {
       this.failConnection(connectionError());
+      return;
+    }
+    this.subscribeSent = true;
+  }
+
+  private handleSubscribed(envelope: Record<string, unknown>): void {
+    if (this.ready || this.closed || !this.subscribeSent) return;
+    if (envelope.channel_id !== this.context.channelId) {
+      this.failConnection(safeServerError('invalid_payload'));
       return;
     }
     this.ready = true;
@@ -309,6 +328,11 @@ class MobileChannelMessagesConnection implements ChannelMessagesConnection {
   private handleServerError(code: unknown): void {
     const pendingSend = this.pendingSend;
     const error = safeServerError(code, pendingSend ? 'send' : 'view');
+
+    if (!this.ready) {
+      this.failConnection(error);
+      return;
+    }
 
     if (error.code === 'validation') {
       if (pendingSend) this.rejectPending(error);
@@ -405,7 +429,8 @@ class MobileChannelMessagesConnection implements ChannelMessagesConnection {
 
 const { apiBaseUrl } = loadMobileConfig();
 
-export const mobileChannelMessagesAdapter: ChannelMessagesAdapter = {
+export const mobileChannelMessagesAdapter: ChannelMessagesWithHistoryAdapter = {
+  loadHistory: createGatewayChannelHistory(apiBaseUrl, getActiveSession),
   connect(context, listener) {
     const session = getActiveSession();
     if (!session?.accessToken || context.signal?.aborted) {

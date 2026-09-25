@@ -5,8 +5,10 @@ import {
   type AuthenticatedUser,
   type ChannelMessagesAdapter,
   type ServerDetail,
+  type UnreadAdapter,
 } from '@discordia/shared';
 import { mobileChannelMessagesAdapter } from '../../core/mobileChannelMessagesAdapter';
+import { mobileUnreadAdapter } from '../../core/mobileUnreadAdapter';
 import { ChannelRoute, CreateServer, ServerDetails, ServerList } from './ServerViews';
 import { ServerButton } from './ServerControls';
 import { styles } from './styles';
@@ -18,6 +20,7 @@ export function ServersScreen({
   logoutBusy,
   logoutError,
   messagesAdapter = mobileChannelMessagesAdapter,
+  unreadAdapter = mobileUnreadAdapter,
 }: {
   user: AuthenticatedUser;
   profile: () => void;
@@ -25,6 +28,7 @@ export function ServersScreen({
   logoutBusy: boolean;
   logoutError: string;
   messagesAdapter?: ChannelMessagesAdapter;
+  unreadAdapter?: UnreadAdapter;
 }) {
   const { view, server, channel } = useLocalSearchParams<{
     view?: string;
@@ -72,9 +76,15 @@ export function ServersScreen({
         ) : view === 'create' ? (
           <CreateServer cancel={back} created={created} />
         ) : server ? (
-          <ServerDetails key={server} id={server} back={back} openChannel={openChannel} />
+          <ServerDetails
+            key={server}
+            id={server}
+            back={back}
+            openChannel={openChannel}
+            unreadAdapter={unreadAdapter}
+          />
         ) : (
-          <ServerList create={create} open={open} />
+          <ServerList create={create} open={open} unreadAdapter={unreadAdapter} />
         )}
       </View>
     </SafeAreaView>

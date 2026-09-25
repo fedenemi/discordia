@@ -116,6 +116,7 @@ async function connect(nextListener = listener()) {
   if (!socket) throw new Error('WebSocket was not created');
   socket.open();
   socket.emit({ type: 'connected' });
+  socket.emit({ type: 'subscribed', channel_id: CHANNEL_ID });
   return { connection: await opening, listener: nextListener, socket };
 }
 
@@ -150,12 +151,33 @@ describe('mobileChannelMessagesAdapter', () => {
 
     socket.open();
     socket.emit({ type: 'connected' });
+    expect(nextListener.onStatus).toHaveBeenLastCalledWith('connecting');
+    socket.emit({ type: 'subscribed', channel_id: CHANNEL_ID });
     const connection = await opening;
 
     expect(socket.sent).toEqual([
       JSON.stringify({ type: 'subscribe', channel_id: CHANNEL_ID }),
     ]);
     expect(nextListener.onStatus).toHaveBeenLastCalledWith('connected');
+    connection.close();
+  });
+
+  it('passes the contiguous recovery cursor in the subscribe command', async () => {
+    const opening = mobileChannelMessagesAdapter.connect(
+      { serverId: SERVER_ID, channelId: CHANNEL_ID, afterSequence: 11 },
+      listener(),
+    );
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.emit({ type: 'connected' });
+    socket.emit({ type: 'subscribed', channel_id: CHANNEL_ID });
+    const connection = await opening;
+
+    expect(JSON.parse(socket.sent[0])).toEqual({
+      type: 'subscribe',
+      channel_id: CHANNEL_ID,
+      after: 11,
+    });
     connection.close();
   });
 
@@ -416,6 +438,39 @@ describe('mobileChannelMessagesAdapter', () => {
     await rejected;
     expect(socket.closeCalls).toBe(1);
     expect(nextListener.onStatus).toHaveBeenLastCalledWith('error');
+  });
+
+  it('waits for channel admission and rejects a denied subscription', async () => {
+    const nextListener = listener();
+    const opening = mobileChannelMessagesAdapter.connect(
+      { serverId: SERVER_ID, channelId: CHANNEL_ID },
+      nextListener,
+    );
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.emit({ type: 'connected' });
+    expect(nextListener.onStatus).toHaveBeenLastCalledWith('connecting');
+    expect(socket.sent).toHaveLength(1);
+
+    const rejected = expect(opening).rejects.toMatchObject({ code: 'forbidden' });
+    socket.emit({ type: 'error', code: 'forbidden', message: 'private details' });
+    await rejected;
+    expect(socket.closeCalls).toBe(1);
+    expect(nextListener.onStatus).toHaveBeenLastCalledWith('error');
+  });
+
+  it('rejects a subscription acknowledgement for another channel', async () => {
+    const opening = mobileChannelMessagesAdapter.connect(
+      { serverId: SERVER_ID, channelId: CHANNEL_ID },
+      listener(),
+    );
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.emit({ type: 'connected' });
+    const rejected = expect(opening).rejects.toMatchObject({ code: 'unavailable' });
+    socket.emit({ type: 'subscribed', channel_id: SERVER_ID });
+    await rejected;
+    expect(socket.closeCalls).toBe(1);
   });
 
   it('closes a socket still connecting when its channel owner unmounts', async () => {
