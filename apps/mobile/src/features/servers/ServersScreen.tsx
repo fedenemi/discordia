@@ -2,11 +2,11 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  mockChannelMessagesAdapter,
   type AuthenticatedUser,
   type ChannelMessagesAdapter,
   type ServerDetail,
 } from '@discordia/shared';
+import { mobileChannelMessagesAdapter } from '../../core/mobileChannelMessagesAdapter';
 import { ChannelRoute, CreateServer, ServerDetails, ServerList } from './ServerViews';
 import { ServerButton } from './ServerControls';
 import { styles } from './styles';
@@ -16,7 +16,7 @@ export function ServersScreen({
   logout,
   logoutBusy,
   logoutError,
-  messagesAdapter = mockChannelMessagesAdapter,
+  messagesAdapter = mobileChannelMessagesAdapter,
 }: {
   user: AuthenticatedUser;
   logout: () => void;
