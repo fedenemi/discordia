@@ -40,12 +40,19 @@ landing URL. Joining remains a separate feature. Read
 [the decisions and walkthrough](docs/invitations-decisions.md) for the auth/session
 boundary, secret handling, retry choices, and current limitations.
 
-Web and Mobile also expose text-channel conversation screens using the shared
-message validation, ordering and deduplication contract. Both currently use an
-injectable local fixture: production realtime delivery through Gateway and
-Communications remains blocked pending approval of the Mobile WebSocket
-credential handshake. DIS-134 routing and DIS-150 access decisions are
-complete. A successful build or Expo export is not live messaging evidence.
+Web and Mobile expose text-channel conversation screens using the shared
+message validation, ordering and acknowledgement/broadcast deduplication
+contract. Mobile now defaults to a native bearer-authenticated Gateway `/ws`
+adapter; it subscribes after Communications reports `connected`, sends messages
+with stable client IDs, and preserves drafts after failures. `connected` reports
+socket readiness only; Communications remains authoritative for channel access.
+Web continues to use its injectable fixture. History and reconnect catch-up
+remain in DIS-139. The physical Android cross-client acceptance gate is pending:
+`npm run validate` exited 0 on 2026-09-25 (Shared 163 tests, Web 47, Mobile 24;
+Web build and Android/iOS Expo exports). On 2026-09-25,
+`docker info --format '{{.ServerVersion}}'` could not reach the Docker daemon,
+and `adb devices -l` listed no devices. Tests and Expo exports do not prove live
+message delivery.
 
 ## Shared logic and platform UI
 
