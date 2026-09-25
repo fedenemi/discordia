@@ -2,6 +2,7 @@ node_modules/
 **/dist/
 **/coverage/
 **/.expo/
+apps/mobile/expo-env.d.ts
 apps/mobile/android/**/.cxx/
 apps/mobile/android/**/build/
 package-lock.json
