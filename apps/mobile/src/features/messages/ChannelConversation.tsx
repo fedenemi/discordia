@@ -12,9 +12,11 @@ import {
   useChannelMessages,
   type ChannelMessagesAdapter,
   type ChannelConnectionStatus,
+  type UnreadAdapter,
 } from '@discordia/shared';
 import { ServerButton } from '../servers/ServerControls';
 import { styles } from '../servers/styles';
+import { useViewedReadProgress } from './useViewedReadProgress';
 
 type Props = Readonly<{
   serverName: string;
@@ -22,6 +24,7 @@ type Props = Readonly<{
   channelName: string;
   channelId: string;
   adapter: ChannelMessagesAdapter;
+  unreadAdapter?: UnreadAdapter;
   back: () => void;
 }>;
 
@@ -38,6 +41,7 @@ export function ChannelConversation({
   channelName,
   channelId,
   adapter,
+  unreadAdapter,
   back,
 }: Props) {
   const conversation = useChannelMessages(
@@ -46,6 +50,12 @@ export function ChannelConversation({
     adapter,
     Crypto.randomUUID,
   );
+  const read = useViewedReadProgress({
+    serverId,
+    channelId,
+    contiguousSequence: conversation.contiguousSequence,
+    adapter: unreadAdapter,
+  });
   const remaining = CHANNEL_MESSAGE_MAX_LENGTH - [...conversation.draft].length;
 
   return (
@@ -54,7 +64,10 @@ export function ChannelConversation({
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.content}>
+        contentContainerStyle={styles.content}
+        onLayout={read.onViewportLayout}
+        onScroll={event => read.onScroll(event.nativeEvent.contentOffset.y)}
+        scrollEventThrottle={16}>
         <ServerButton title={`Volver a ${serverName}`} onPress={back} />
 
         <View style={styles.messageHeading}>
@@ -107,8 +120,18 @@ export function ChannelConversation({
           </View>
         )}
 
+        {Boolean(read.error) && (
+          <View style={styles.errorBox}>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {read.error}
+            </Text>
+            <ServerButton title="Reintentar marcado como leído" onPress={read.retry} />
+          </View>
+        )}
+
         <View
           accessibilityLabel={`Mensajes de ${channelName}`}
+          onLayout={read.onListLayout}
           style={styles.messageList}>
           {conversation.hasPrevious && (
             <ServerButton
@@ -137,6 +160,7 @@ export function ChannelConversation({
             conversation.messages.map(message => (
               <View
                 key={message.id}
+                onLayout={event => read.onMessageLayout(message.sequence, event)}
                 style={[styles.message, message.own && styles.messageOwn]}>
                 <View style={styles.messageAvatar} accessible={false}>
                   <Text style={styles.messageAvatarText}>
