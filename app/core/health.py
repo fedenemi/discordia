@@ -12,7 +12,7 @@ from pymongo.errors import OperationFailure
 from app.core.config import MongoSettings, Settings
 from app.db.client import create_mongo_client
 from app.db.migrations.constants import (
-    EXPECTED_SCHEMA_VERSION,
+    EXPECTED_SCHEMA_VERSIONS,
     REQUIRED_COLLECTIONS,
     SCHEMA_MIGRATIONS_COLLECTION,
 )
@@ -60,12 +60,14 @@ async def _schema_readiness_problem(database: AsyncDatabase[dict[str, Any]]) -> 
         migrations = await (
             database[SCHEMA_MIGRATIONS_COLLECTION]
             .find({}, {"version": 1, "_id": 0})
-            .limit(2)
-            .to_list(length=2)
+            .sort("version", 1)
+            .limit(len(EXPECTED_SCHEMA_VERSIONS) + 1)
+            .to_list(length=len(EXPECTED_SCHEMA_VERSIONS) + 1)
         )
     except OperationFailure as error:
         return _command_failure("migration_history", error)
-    return None if migrations == [{"version": EXPECTED_SCHEMA_VERSION}] else "schema"
+    expected = [{"version": version} for version in EXPECTED_SCHEMA_VERSIONS]
+    return None if migrations == expected else "schema"
 
 
 async def _probe_mongodb(settings: Settings) -> str | None:

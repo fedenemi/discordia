@@ -21,7 +21,12 @@ from uuid import UUID
 from fastapi import WebSocket, WebSocketDisconnect
 
 from app.modules.realtime.adapter import FanoutAdapter
-from app.modules.realtime.schemas import ChannelDeletedErrorEvent, ErrorEvent
+from app.modules.realtime.schemas import (
+    ChannelDeletedErrorEvent,
+    ErrorEvent,
+    MessageDeletedEvent,
+    MessageUpdatedEvent,
+)
 
 if TYPE_CHECKING:
     from app.modules.messages.repository import MessageRepository
@@ -283,7 +288,7 @@ class ConnectionManager:
             )
             subscription.buffered_events.clear()
             for message_json in buffered:
-                await self._deliver(subscription, message_json)
+                await self._deliver(channel_id, subscription, message_json)
             subscription.recovering = False
 
     async def unsubscribe(self, websocket: WebSocket, channel_id: UUID) -> None:
@@ -343,7 +348,7 @@ class ConnectionManager:
                             if subscription.recovering:
                                 subscription.buffered_events.append(message_json)
                             else:
-                                await self._deliver(subscription, message_json)
+                                await self._deliver(channel_id, subscription, message_json)
                     except LiveSequenceGapError as exc:
                         logger.warning(
                             "Live sequence gap for channel %s, removing subscriber: %s",
@@ -408,22 +413,49 @@ class ConnectionManager:
             sequence = json.loads(message_json)["message"]["sequence"]
         except (KeyError, TypeError, ValueError, json.JSONDecodeError):
             return None
-        return sequence if isinstance(sequence, int) else None
+        return sequence if type(sequence) is int else None
 
     async def _deliver(
         self,
+        channel_id: UUID,
         subscription: _LocalSubscription,
         message_json: str,
     ) -> None:
-        """Send a live event only when it is newer than the socket's known cursor.
+        """Check channel ownership before ordering and forwarding a live event.
 
-        The cursor advances only after the WebSocket write succeeds. This suppresses
-        overlap between history and the recovery buffer, but clients must still
-        deduplicate by persisted message identity across uncertain network outcomes.
+        The broker routing key is not an authorization claim. A payload published
+        under the wrong channel must never reach sockets admitted to that channel.
+        Mutation revisions belong to a message's original sequence and cannot
+        advance the creation cursor. Clients use the revision to discard stale or
+        repeated mutations; reconnect reconciliation reads durable message state.
         """
+        try:
+            payload = json.loads(message_json)
+            event_type = payload["type"]
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise LiveSequenceGapError("live event has no valid type") from exc
+        try:
+            event_channel_id = payload["channel_id"]
+            message_channel_id = payload["message"]["channel_id"]
+        except (KeyError, TypeError) as exc:
+            raise LiveSequenceGapError("live event has no valid channel") from exc
+        if event_channel_id != str(channel_id) or message_channel_id != str(channel_id):
+            raise LiveSequenceGapError("live event channel does not match subscription")
         sequence = self._event_sequence(message_json)
         if sequence is None:
             raise LiveSequenceGapError("live event has no valid channel sequence")
+        if event_type in {"message_updated", "message_deleted"}:
+            event_model = (
+                MessageUpdatedEvent if event_type == "message_updated" else MessageDeletedEvent
+            )
+            try:
+                event_model.model_validate(payload)
+            except ValueError as exc:
+                raise LiveSequenceGapError("live mutation event is invalid") from exc
+            await subscription.websocket.send_text(message_json)
+            return
+        if event_type != "message_created":
+            raise LiveSequenceGapError("live event has an unsupported type")
         if subscription.last_sequence is not None and sequence <= subscription.last_sequence:
             return
         if subscription.last_sequence is not None and sequence != subscription.last_sequence + 1:

@@ -8,7 +8,7 @@ from pymongo.errors import OperationFailure
 from app.core import factory, health
 from app.core.config import Settings
 from app.db.migrations.constants import (
-    EXPECTED_SCHEMA_VERSION,
+    EXPECTED_SCHEMA_VERSIONS,
     REQUIRED_COLLECTIONS,
     SCHEMA_MIGRATIONS_COLLECTION,
 )
@@ -46,9 +46,14 @@ class StubMigrationCursor:
         self.limit_value = value
         return self
 
+    def sort(self, key: str, direction: int) -> "StubMigrationCursor":
+        assert key == "version" and direction == 1
+        self.migrations.sort(key=lambda document: document["version"])
+        return self
+
     async def to_list(self, *, length: int) -> list[dict[str, str]]:
-        assert self.limit_value == 2
-        assert length == 2
+        assert self.limit_value == len(EXPECTED_SCHEMA_VERSIONS) + 1
+        assert length == len(EXPECTED_SCHEMA_VERSIONS) + 1
         if self.error is not None:
             raise self.error
         return self.migrations[:length]
@@ -122,7 +127,11 @@ class StubProbeClient:
         )
         self.database = StubDatabase(
             collection_names if collection_names is not None else set(REQUIRED_COLLECTIONS),
-            (migration_versions if migration_versions is not None else [EXPECTED_SCHEMA_VERSION]),
+            (
+                migration_versions
+                if migration_versions is not None
+                else list(EXPECTED_SCHEMA_VERSIONS)
+            ),
             collection_error=collection_error,
             migration_error=migration_error,
         )
@@ -208,7 +217,8 @@ def test_readyz_allows_additional_collections(
         ({"isWritablePrimary": True, "setName": "different-rs"}, None, None),
         (None, {"channel_streams", "messages"}, None),
         (None, None, []),
-        (None, None, [EXPECTED_SCHEMA_VERSION, "0002_future"]),
+        (None, None, ["0001_message_storage"]),
+        (None, None, [*EXPECTED_SCHEMA_VERSIONS, "0003_future"]),
     ],
 )
 def test_readyz_rejects_wrong_topology_or_schema(

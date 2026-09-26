@@ -2,20 +2,37 @@
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
+from app.modules.messages.schemas import MessageResult
 from app.modules.realtime.adapter import FanoutSubscriptionError, MemoryFanoutAdapter
-from app.modules.realtime.manager import AlreadySubscribedError, ConnectionManager
+from app.modules.realtime.manager import (
+    AlreadySubscribedError,
+    ConnectionManager,
+    LiveSequenceGapError,
+)
+from app.modules.realtime.schemas import (
+    ChannelMessageEvent,
+    MessageDeletedEvent,
+    MessageUpdatedEvent,
+)
 
 pytestmark = pytest.mark.asyncio
 
 
-def channel_event(sequence: int) -> str:
+def channel_event(sequence: int, channel_id: UUID) -> str:
     """Build the smallest valid ordered live event used by manager tests."""
-    return json.dumps({"type": "message_created", "message": {"sequence": sequence}})
+    return json.dumps(
+        {
+            "type": "message_created",
+            "channel_id": str(channel_id),
+            "message": {"channel_id": str(channel_id), "sequence": sequence},
+        }
+    )
 
 
 async def test_memory_fanout_adapter_publish_and_subscribe():
@@ -155,14 +172,117 @@ async def test_connection_manager_orders_recovery_before_buffered_live_events():
     await manager.subscribe(websocket, channel_id, recovering=True)
     await asyncio.sleep(0.01)
 
-    await adapter.publish(channel_id, channel_event(3))
-    await adapter.publish(channel_id, channel_event(2))
+    await adapter.publish(channel_id, channel_event(3, channel_id))
+    await adapter.publish(channel_id, channel_event(2, channel_id))
     await asyncio.sleep(0.01)
     websocket.send_text.assert_not_awaited()
 
     await manager.complete_recovery(websocket, channel_id, through_sequence=2)
 
-    websocket.send_text.assert_awaited_once_with(channel_event(3))
+    websocket.send_text.assert_awaited_once_with(channel_event(3, channel_id))
+    await manager.close()
+
+
+async def test_connection_manager_delivers_mutation_without_advancing_creation_cursor():
+    """An edit to sequence one must reach subscribers before creation sequence two."""
+    adapter = MemoryFanoutAdapter()
+    manager = ConnectionManager(adapter)
+    channel_id = uuid4()
+    websocket = AsyncMock()
+    await manager.subscribe(websocket, channel_id)
+    await asyncio.sleep(0.01)
+
+    changed = MessageUpdatedEvent(
+        channel_id=channel_id,
+        message=MessageResult(
+            id=uuid4(),
+            server_id=uuid4(),
+            channel_id=channel_id,
+            author_id=uuid4(),
+            client_message_id=uuid4(),
+            sequence=1,
+            revision=1,
+            content="edited",
+            created_at=datetime(2026, 9, 9, tzinfo=UTC),
+            edited_at=datetime(2026, 9, 10, tzinfo=UTC),
+        ),
+    ).model_dump_json()
+    await adapter.publish(channel_id, channel_event(1, channel_id))
+    await adapter.publish(channel_id, changed)
+    await adapter.publish(channel_id, channel_event(2, channel_id))
+    await asyncio.sleep(0.02)
+
+    assert [entry.args[0] for entry in websocket.send_text.await_args_list] == [
+        channel_event(1, channel_id),
+        changed,
+        channel_event(2, channel_id),
+    ]
+    assert manager._subscriptions[channel_id][websocket].last_sequence == 2
+    await manager.close()
+
+
+@pytest.mark.parametrize("event_type", ["message_created", "message_updated", "message_deleted"])
+async def test_connection_manager_rejects_event_routed_to_another_channel(event_type: str):
+    """A wrongly routed event must not reveal another channel's message to this socket."""
+    adapter = MemoryFanoutAdapter()
+    manager = ConnectionManager(adapter)
+    subscribed_channel = uuid4()
+    foreign_channel = uuid4()
+    websocket = AsyncMock()
+    await manager.subscribe(websocket, subscribed_channel)
+    await asyncio.sleep(0.01)
+
+    changed_at = datetime(2026, 9, 10, tzinfo=UTC)
+    message = MessageResult(
+        id=uuid4(),
+        server_id=uuid4(),
+        channel_id=foreign_channel,
+        author_id=uuid4(),
+        client_message_id=uuid4(),
+        sequence=1,
+        content=None if event_type == "message_deleted" else "Private message",
+        created_at=datetime(2026, 9, 9, tzinfo=UTC),
+        revision=0 if event_type == "message_created" else 1,
+        edited_at=changed_at if event_type == "message_updated" else None,
+        deleted_at=changed_at if event_type == "message_deleted" else None,
+    )
+    event = {
+        "message_created": ChannelMessageEvent,
+        "message_updated": MessageUpdatedEvent,
+        "message_deleted": MessageDeletedEvent,
+    }[event_type](channel_id=foreign_channel, message=message)
+
+    await adapter.publish(subscribed_channel, event.model_dump_json())
+    await asyncio.sleep(0.02)
+
+    websocket.send_text.assert_not_awaited()
+    websocket.send_json.assert_awaited_once_with(
+        {
+            "type": "error",
+            "code": "delivery_unavailable",
+            "message": "Live delivery gap detected; recover from your last sequence",
+        }
+    )
+    assert not manager.is_subscribed(websocket, subscribed_channel)
+    await manager.close()
+
+
+async def test_connection_manager_rejects_wrong_channel_during_recovery():
+    """Buffered live events still need a channel check before recovery sends them."""
+    adapter = MemoryFanoutAdapter()
+    manager = ConnectionManager(adapter)
+    subscribed_channel = uuid4()
+    websocket = AsyncMock()
+    await manager.subscribe(websocket, subscribed_channel, recovering=True)
+    await asyncio.sleep(0.01)
+
+    await adapter.publish(subscribed_channel, channel_event(1, uuid4()))
+    await asyncio.sleep(0.01)
+
+    with pytest.raises(LiveSequenceGapError, match="channel does not match subscription"):
+        await manager.complete_recovery(websocket, subscribed_channel, through_sequence=0)
+
+    websocket.send_text.assert_not_awaited()
     await manager.close()
 
 
@@ -206,14 +326,14 @@ async def test_connection_manager_drops_failing_websocket():
     # Let listener task start and subscribe to the adapter queue
     await asyncio.sleep(0.01)
 
-    await adapter.publish(channel_id, channel_event(1))
+    await adapter.publish(channel_id, channel_event(1, channel_id))
     # Yield control to let the listener background task process the message
     await asyncio.sleep(0.02)
 
     # Failing socket was removed, healthy socket remains
     assert failing_ws not in manager._subscriptions[channel_id]
     assert healthy_ws in manager._subscriptions[channel_id]
-    healthy_ws.send_text.assert_awaited_once_with(channel_event(1))
+    healthy_ws.send_text.assert_awaited_once_with(channel_event(1, channel_id))
 
 
 async def test_connection_manager_connect_disconnect_and_evict_user():
@@ -309,7 +429,7 @@ async def test_live_sequence_gap_reports_error_and_unsubscribes():
     await manager.complete_recovery(websocket, channel_id, through_sequence=1)
     await asyncio.sleep(0.01)
 
-    await adapter.publish(channel_id, channel_event(3))
+    await adapter.publish(channel_id, channel_event(3, channel_id))
     await asyncio.sleep(0.02)
 
     websocket.send_text.assert_not_awaited()
@@ -362,7 +482,7 @@ async def test_listener_failure_immediately_retries_subscription_cleanup():
     await manager.subscribe(failing_websocket, channel_id)
     await asyncio.sleep(0.01)
 
-    await adapter.publish(channel_id, channel_event(1))
+    await adapter.publish(channel_id, channel_event(1, channel_id))
     await asyncio.sleep(0.02)
 
     assert channel_id not in manager._subscriptions
