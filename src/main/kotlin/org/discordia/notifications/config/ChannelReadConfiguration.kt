@@ -65,7 +65,7 @@ class ChannelReadConfiguration {
             maxResponseBytes = properties.maxResponseBytes,
         )
 
-    /** Creates the Communications adapter for the provisional fixture contract. */
+    /** Creates the adapter for Communications' exact committed-sequence endpoint. */
     @Bean
     @ConditionalOnMissingBean(CommittedChannelSequencePort::class)
     fun communicationsCommittedChannelSequencePort(

@@ -28,7 +28,7 @@ class ChannelReadProperties(
     val unreadDeadline: Duration = Duration.ofSeconds(4),
     @field:Min(1) @field:Max(1_048_576) val maxResponseBytes: Int = 16 * 1024,
     @field:NotBlank val serviceAuthHeader: String = "X-Service-Authorization",
-    /** Credential used for both provisional internal provider contracts. */
+    /** Credential used for configured internal provider calls. */
     val serviceCredential: String = "",
 ) {
     /** Returns whether both configured service URLs are absolute HTTP(S) URLs without user info. */
