@@ -2,6 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import (
+    InternalServiceIngressSettings,
     MongoMigrationSettings,
     MongoSettings,
     OutboxSettings,
@@ -28,6 +29,8 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
         "MONGODB_MAX_POOL_SIZE": "17",
         "MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS": "1",
         "HEALTH_READINESS_TIMEOUT_SECONDS": "1.5",
+        "INTERNAL_SERVICE_AUTH_HEADER": "X-Service-Authorization",
+        "INTERNAL_SERVICE_CREDENTIAL": "internal-service-token",
     }
     for name, value in values.items():
         monkeypatch.setenv(name, value)
@@ -45,6 +48,8 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
     assert settings.mongodb.wait_queue_timeout_seconds == 1
     assert settings.mongodb.password.get_secret_value() == "not-a-real-secret"
     assert settings.health.readiness_timeout_seconds == 1.5
+    assert settings.internal_service.auth_header == "X-Service-Authorization"
+    assert settings.internal_service.credential.get_secret_value() == "internal-service-token"
 
 
 def test_mongodb_topology_defaults_are_production_safe() -> None:
@@ -210,9 +215,37 @@ def test_production_settings_require_external_dependencies() -> None:
             service_credential="service-token",
         ),
         gateway={"service_credential": "gateway-token"},
+        internal_service=InternalServiceIngressSettings(credential="internal-token"),
     )
 
     assert settings.environment == "production"
+
+
+def test_production_settings_require_internal_service_credential() -> None:
+    with pytest.raises(ValidationError, match="INTERNAL_SERVICE_CREDENTIAL"):
+        Settings(
+            _env_file=None,
+            environment="production",
+            mongodb=MongoSettings(
+                host="mongo",
+                port=27017,
+                name="discordia_communications",
+                user="runtime",
+                password="runtime-password",
+                replica_set="communications-rs",
+            ),
+            rabbitmq=RabbitMQSettings(
+                host="rabbitmq",
+                user="communications",
+                password="rabbit-password",
+            ),
+            servers=ServersSettings(
+                base_url="https://servers.internal",
+                service_credential="service-token",
+            ),
+            gateway={"service_credential": "gateway-token"},
+            internal_service=InternalServiceIngressSettings(credential=""),
+        )
 
 
 def test_outbox_settings_defaults() -> None:
