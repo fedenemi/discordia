@@ -192,6 +192,57 @@ class MessageRepository:
             raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
         return int(stream["last_sequence"])
 
+    async def has_committed_channel_sequence(
+        self,
+        server_id: UUID,
+        channel_id: UUID,
+        sequence: int,
+    ) -> bool:
+        """Confirm one exact message under a primary MongoDB snapshot transaction.
+
+        The stream check proves that this channel belongs to the requested server and
+        has no deletion fence; the second lookup requires the actual message row for
+        that server, channel, and Int64 sequence. A stream high-water value cannot
+        substitute for a message because deletions, gaps, or incomplete history must
+        never advance Notifications' read progress by themselves. Both reads use one
+        snapshot so a concurrent send or fence cannot mix different database states.
+
+        A positive result describes only the transaction snapshot. It is not a lease
+        against a deletion fence committed afterward, and the message projection reads
+        only its identifier so message content never crosses this internal contract.
+        """
+        async with (
+            self._client.start_session() as session,
+            await session.start_transaction(
+                read_concern=ReadConcern("snapshot"),
+                write_concern=WriteConcern("majority"),
+                read_preference=ReadPreference.PRIMARY,
+                max_commit_time_ms=3000,
+            ),
+        ):
+            stream = await self._database.channel_streams.find_one(
+                {
+                    "_id": channel_id,
+                    "server_id": server_id,
+                    "deleted_at": None,
+                },
+                projection={"_id": 1},
+                session=session,
+            )
+            if stream is None:
+                return False
+
+            message = await self._database.messages.find_one(
+                {
+                    "server_id": server_id,
+                    "channel_id": channel_id,
+                    "sequence": Int64(sequence),
+                },
+                projection={"_id": 1},
+                session=session,
+            )
+            return message is not None
+
     async def _execute_send_transaction(self, command: SendMessageCommand) -> MessageResult:
         now = datetime.now(UTC)
         message_id = uuid4()

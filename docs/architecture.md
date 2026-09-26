@@ -72,6 +72,22 @@ Channel operations are verified via the `ChannelAccessVerifier` port:
 
 In integrated environments, `HttpServersChannelAccessVerifier` checks permissions against Servers at `POST /internal/v1/channel-access-decisions`. Standalone development uses `DefaultChannelAccessVerifier`.
 
+### Notifications exact-sequence validation
+
+Notifications first checks the user's channel access with Servers, then calls
+`POST /internal/v1/channel-sequence-validations` using the shared internal
+service credential in `X-Service-Authorization`. Communications accepts
+canonical server/channel UUIDs and a positive decimal-string sequence within
+the signed 64-bit range. It verifies that the stream belongs to the server and
+has no deletion fence, then looks up the exact message by server, channel, and
+sequence in one snapshot transaction on the primary. The high-water counter
+alone is never sufficient. Responses contain only the decision and, on success,
+the echoed identifiers and sequence; they never include message content.
+
+The decision reflects the transaction snapshot. A later deletion fence may
+commit before Notifications consumes a positive result, so this check is not a
+lease against later deletion.
+
 ### Access loss and revocation enforcement
 
 Active connections are registered in `ConnectionManager` by both `user_id` and

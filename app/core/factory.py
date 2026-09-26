@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from pymongo import ReadPreference
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
@@ -13,6 +14,7 @@ from app.core.config import GatewayIngressSettings, Settings
 from app.core.errors import channel_stream_fenced_handler, message_validation_handler
 from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
+from app.core.internal_service_auth import InternalServiceAuthMiddleware
 from app.db.client import create_mongo_client
 from app.integrations.channel_access import (
     ChannelAccessVerifier,
@@ -34,6 +36,12 @@ from app.modules.messages.deletion import ChannelDeletionHandler
 from app.modules.messages.exceptions import (
     ChannelStreamFencedError,
     MessageValidationError,
+)
+from app.modules.messages.internal_router import (
+    router as internal_messages_router,
+)
+from app.modules.messages.internal_router import (
+    validation_error_handler,
 )
 from app.modules.messages.outbox import OutboxProcessor
 from app.modules.messages.repository import MessageRepository
@@ -187,10 +195,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings=settings.gateway if settings is not None else GatewayIngressSettings(),
         protected_prefixes=("/api/v1/", "/ws"),
     )
+    application.add_middleware(
+        InternalServiceAuthMiddleware,
+        settings=settings.internal_service if settings is not None else None,
+    )
+    application.add_exception_handler(RequestValidationError, validation_error_handler)
     application.add_exception_handler(ChannelStreamFencedError, channel_stream_fenced_handler)
     application.add_exception_handler(MessageValidationError, message_validation_handler)
     application.include_router(health_router)
     application.include_router(messages_router)
+    application.include_router(internal_messages_router)
     application.include_router(realtime_router)
 
     return application

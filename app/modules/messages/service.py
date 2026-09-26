@@ -9,6 +9,7 @@ from pymongo.asynchronous.database import AsyncDatabase
 from app.modules.messages.exceptions import MessageValidationError
 from app.modules.messages.repository import MessageRepository
 from app.modules.messages.schemas import (
+    MAX_SIGNED_INT64,
     ChannelHistoryResponse,
     MessageResult,
     SendMessageCommand,
@@ -101,3 +102,23 @@ class MessageService:
         endlessly moving recovery target.
         """
         return await self._repository.get_channel_recovery_high_water(channel_id)
+
+    async def has_committed_channel_sequence(
+        self,
+        server_id: UUID,
+        channel_id: UUID,
+        sequence: int,
+    ) -> bool:
+        """Confirm whether the exact requested message exists in the live stream.
+
+        The repository owns the snapshot transaction and scoped MongoDB queries. This
+        application boundary keeps transport code from reaching persistence directly
+        and rejects values outside the positive Int64 domain before BSON conversion.
+        """
+        if sequence < 1 or sequence > MAX_SIGNED_INT64:
+            raise MessageValidationError("sequence must be a positive signed 64-bit integer")
+        return await self._repository.has_committed_channel_sequence(
+            server_id,
+            channel_id,
+            sequence,
+        )

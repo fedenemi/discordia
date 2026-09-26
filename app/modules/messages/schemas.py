@@ -7,6 +7,69 @@ from uuid import UUID
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+MAX_SIGNED_INT64 = 9_223_372_036_854_775_807
+
+
+def _parse_canonical_uuid(value: object) -> UUID:
+    """Accept only the lowercase, hyphenated UUID spelling used by service contracts.
+
+    Parsing a UUID alone accepts alternate textual forms that would make echoed
+    identifiers disagree byte-for-byte with Notifications' canonical request values.
+    Rejecting non-strings and noncanonical spellings keeps that internal contract stable.
+    """
+    if not isinstance(value, str):
+        raise ValueError("identifier must be a canonical UUID")
+    try:
+        identifier = UUID(value)
+    except (ValueError, AttributeError, TypeError):
+        raise ValueError("identifier must be a canonical UUID") from None
+    if str(identifier) != value:
+        raise ValueError("identifier must be a canonical UUID")
+    return identifier
+
+
+class CommittedChannelSequenceValidationRequest(BaseModel):
+    """Validate the exact identifiers and decimal sequence sent by Notifications.
+
+    The decimal string is preserved on the wire so Java and Python do not lose
+    precision through JSON number conversion. It must fit MongoDB's positive signed
+    64-bit sequence storage, and canonical UUID strings let a success echo the exact
+    scoped request without normalization ambiguity.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    server_id: UUID
+    channel_id: UUID
+    sequence: str = Field(strict=True)
+
+    @field_validator("server_id", "channel_id", mode="before")
+    @classmethod
+    def validate_canonical_identifier(cls, value: object) -> UUID:
+        """Reject alternate UUID encodings at the untrusted HTTP boundary."""
+        return _parse_canonical_uuid(value)
+
+    @field_validator("sequence")
+    @classmethod
+    def validate_positive_int64_decimal(cls, value: str) -> str:
+        """Require canonical positive decimal text within MongoDB's signed Int64 range."""
+        if len(value) > 19 or not re.fullmatch(r"[1-9][0-9]*", value):
+            raise ValueError("sequence must be a positive signed 64-bit decimal string")
+        if int(value) > MAX_SIGNED_INT64:
+            raise ValueError("sequence must be a positive signed 64-bit decimal string")
+        return value
+
+
+class CommittedChannelSequenceValidationResponse(BaseModel):
+    """Return only the identifiers and sequence whose durable existence was checked."""
+
+    model_config = ConfigDict(frozen=True)
+
+    committed: Literal[True] = True
+    server_id: UUID
+    channel_id: UUID
+    sequence: str
+
 
 class SendMessageCommand(BaseModel):
     """Command payload to validate and persist a channel text message."""
