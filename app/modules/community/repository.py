@@ -255,16 +255,18 @@ def _channel_access_filter(permission: str):
     Ownership is checked through the server's current membership ID rather
     than the creator identity, so a completed transfer is reflected
     immediately. Other members must have current role grants; ``administrator``
-    bypasses permission-specific grants, while sending still requires both
-    visibility and send authority in the ordinary role path.
+    bypasses permission-specific grants. Ordinary members need visibility plus
+    the requested send or voice-connect grant, possibly from different roles:
+    knowing a hidden channel's ID must not authorize entry. Channel kind is a
+    separate constraint, so even an owner cannot connect to a text channel.
     """
 
     owner = Membership.id == Server.owner_membership_id
     administrator = _permission_grant_exists(Membership.id, Server.id, "administrator")
     view_channels = _permission_grant_exists(Membership.id, Server.id, "view_channels")
-    if permission == "send_messages":
-        send_messages = _permission_grant_exists(Membership.id, Server.id, "send_messages")
-        return or_(owner, administrator, and_(view_channels, send_messages))
+    if permission in ("send_messages", "connect_voice"):
+        requested_grant = _permission_grant_exists(Membership.id, Server.id, permission)
+        return or_(owner, administrator, and_(view_channels, requested_grant))
     return or_(owner, administrator, view_channels)
 
 
@@ -292,7 +294,8 @@ async def find_internal_channel_access(
         access_conditions.append(Server.id == server_id)
     if permission == "send_messages":
         access_conditions.append(Channel.kind == "text")
-
+    elif permission == "connect_voice":
+        access_conditions.append(Channel.kind == "voice")
     statement = (
         select(
             Server.id.label("server_id"),
@@ -304,19 +307,13 @@ async def find_internal_channel_access(
             Membership,
             and_(Membership.server_id == Server.id, Membership.user_id == user_id),
         )
-        .join(
-            Channel,
-            and_(Channel.server_id == Server.id, Channel.id == channel_id),
-        )
-        .where(
-            *access_conditions,
-        )
+        .join(Channel, and_(Channel.server_id == Server.id, Channel.id == channel_id))
+        .where(*access_conditions)
     )
     result = await session.execute(statement)
     row = result.one_or_none()
     if row is None:
         return None
-
     return InternalChannelAccessResult(
         server_id=row.server_id,
         membership_id=row.membership_id,

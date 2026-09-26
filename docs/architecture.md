@@ -73,6 +73,12 @@ on every request; it returns text channels only and is backed by the partial
 `ix_channels_server_text_created_at_id` keyset index. No channel overrides,
 role management, caching, events, or mutations belong to this boundary.
 
+La decisión `connect_voice` exige un canal de voz y, para miembros ordinarios,
+`view_channels` junto con `connect_voice`. Propietario y administrador conservan
+su excepción de permisos, nunca del tipo de canal. El resultado usa el contrato
+existente con `text_channel: false`; la versión describe el estado consultado,
+no un permiso permanente. Véase la [decisión de entrada a voz](adr/0004-voice-channel-admission.md).
+
 ## Persistence and lifecycle
 
 Servers owns the `discordia_servers` PostgreSQL database. API operations use the

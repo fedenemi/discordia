@@ -207,6 +207,10 @@ async def get_channel_access_decision(
     The repository performs membership, ownership, role, server, and channel
     checks in one statement. Keeping the denial as ``None`` lets the transport
     use the same 404 body for missing and unauthorized resources.
+
+    The returned access version describes that statement's snapshot, not a
+    lasting admission token. This read-only decision cannot close a socket or
+    reserve access against a later membership or role change.
     """
 
     if request.channel_id is None:
