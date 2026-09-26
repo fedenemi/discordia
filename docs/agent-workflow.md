@@ -78,10 +78,14 @@ acceptance criterion, constraint, or out-of-scope decision.
 
 ### 1. Preflight
 
-- Before research or changes, inspect every sibling Discordia repository. Only
-  when every checkout is clean and tracks `origin/<same-branch>`, run
-  `git pull --ff-only` in each. If any check or pull fails, stop and report it;
-  never stash, discard, merge, or rebase unrelated work to make the sync pass.
+- Before any research or changes, including the start of an issue, inspect
+  **all** sibling Discordia repositories, regardless of the issue's
+  `Repo:<repository>` labels. Only when every checkout is clean and its current
+  branch tracks a live `origin/<same-branch>`, run
+  `git pull --ff-only` in **every** repository before researching the issue or
+  creating a branch. If any check or pull fails, stop issue work and report the
+  affected repository; do not skip it or continue with a partial sync. Never
+  stash, discard, merge, or rebase unrelated work to make the sync pass.
 - Read the workspace instructions and the relevant documentation described
   above.
 - Take one scope snapshot covering `git status`, staged and unstaged names, and
@@ -90,6 +94,9 @@ acceptance criterion, constraint, or out-of-scope decision.
   verification.
 - For branch or publication work, enforce the branch/upstream invariant in
   [Repository workflow](repository-workflow.md) before committing or pushing.
+- For a pull request into `main`, refuse to open, approve, or merge it unless
+  its source is `release/*` and the release migration-head review and required
+  checks in [Repository workflow](repository-workflow.md) are complete.
 
 ### 2. Research
 
@@ -190,3 +197,13 @@ Report the completed outcome, acceptance criteria, changed files, commands and
 results, sensitive or deployment impact, preserved unrelated changes, skipped
 checks, blockers, and remaining risks. Keep the report bounded and never include
 secrets.
+
+For every completed issue, explicitly list the environment variable names that
+the team must add or change, with their purpose and required configuration but no
+secret values; state "None" when there are no such variables. Report the number
+of new migrations and their repository for each affected repository, or state
+"None" when no migrations were added. When either exists, remind the user to
+tell the team which environment variables to configure and how many migrations
+were added in each repository. Match the conversation's language in that reminder,
+for example: "Remember to tell the team to add these environment variables and
+run these new migrations in repository X."
