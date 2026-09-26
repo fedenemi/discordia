@@ -209,6 +209,78 @@ def test_message_result_maps_from_document_with_underscore_id() -> None:
     assert result.sequence == 42
     assert result.content == "Hello from document"
     assert result.created_at == now
+    assert result.edited_at is None
+    assert result.deleted_at is None
+
+
+def test_message_result_accepts_edited_and_redacted_states() -> None:
+    message_id = uuid4()
+    common = {
+        "_id": message_id,
+        "server_id": uuid4(),
+        "channel_id": uuid4(),
+        "author_id": uuid4(),
+        "client_message_id": uuid4(),
+        "sequence": 7,
+        "created_at": datetime(2026, 9, 9, tzinfo=UTC),
+    }
+    changed_at = datetime(2026, 9, 10, tzinfo=UTC)
+
+    edited = MessageResult.model_validate(
+        {**common, "content": "Corrected", "edited_at": changed_at, "revision": 1}
+    )
+    deleted = MessageResult.model_validate(
+        {
+            **common,
+            "content": None,
+            "edited_at": changed_at,
+            "deleted_at": changed_at,
+            "revision": 2,
+        }
+    )
+
+    assert edited.id == deleted.id == message_id
+    assert edited.sequence == deleted.sequence == 7
+    assert edited.content == "Corrected" and edited.deleted_at is None
+    assert deleted.content is None and deleted.deleted_at == changed_at
+    assert edited.revision == 1 and deleted.revision == 2
+
+
+def test_message_result_rejects_unedited_positive_revision() -> None:
+    with pytest.raises(ValidationError, match="Unedited messages"):
+        MessageResult(
+            id=uuid4(),
+            server_id=uuid4(),
+            channel_id=uuid4(),
+            author_id=uuid4(),
+            client_message_id=uuid4(),
+            sequence=1,
+            content="Unedited",
+            created_at=datetime(2026, 9, 9, tzinfo=UTC),
+            revision=1,
+        )
+
+
+@pytest.mark.parametrize(
+    ("content", "deleted_at"),
+    [(None, None), ("removed text", datetime(2026, 9, 10, tzinfo=UTC))],
+)
+def test_message_result_rejects_inconsistent_deletion_state(
+    content: str | None, deleted_at: datetime | None
+) -> None:
+    with pytest.raises(ValidationError, match="Deleted messages"):
+        MessageResult(
+            id=uuid4(),
+            server_id=uuid4(),
+            channel_id=uuid4(),
+            author_id=uuid4(),
+            client_message_id=uuid4(),
+            sequence=1,
+            content=content,
+            created_at=datetime(2026, 9, 9, tzinfo=UTC),
+            deleted_at=deleted_at,
+            revision=1 if deleted_at is not None else 0,
+        )
 
 
 def test_message_result_maps_from_id_attribute() -> None:

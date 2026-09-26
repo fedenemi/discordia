@@ -1,9 +1,15 @@
+from copy import deepcopy
 from typing import Any
 
 import pytest
 
 from app.db.migrations import Migration, discover_migrations, run_migrations
 from app.db.migrations.constants import EXPECTED_SCHEMA_VERSION
+from app.db.migrations.versions.v0001_message_storage import MESSAGES_VALIDATOR as V1_VALIDATOR
+from app.db.migrations.versions.v0002_message_mutations import (
+    MESSAGES_VALIDATOR as V2_VALIDATOR,
+)
+from app.db.migrations.versions.v0002_message_mutations import upgrade as upgrade_messages
 
 
 class FakeCursor:
@@ -91,7 +97,44 @@ async def test_migration_runner_rejects_incompatible_history_index() -> None:
         await run_migrations(database, [])
 
 
-def test_initial_migration_is_discovered_at_expected_version() -> None:
+def test_message_migrations_are_discovered_in_order() -> None:
     migrations = discover_migrations()
 
-    assert [migration.version for migration in migrations] == [EXPECTED_SCHEMA_VERSION]
+    assert [migration.version for migration in migrations] == [
+        "0001_message_storage",
+        EXPECTED_SCHEMA_VERSION,
+    ]
+
+
+class FakeMessagesDatabase:
+    def __init__(self, validator: dict[str, object]) -> None:
+        self.validator = deepcopy(validator)
+        self.coll_mod_calls = 0
+
+    async def command(self, command: dict[str, Any]) -> dict[str, Any]:
+        if "listCollections" in command:
+            return {"cursor": {"firstBatch": [{"options": {"validator": self.validator}}]}}
+        assert command["collMod"] == "messages"
+        self.validator = deepcopy(command["validator"])
+        self.coll_mod_calls += 1
+        return {"ok": 1}
+
+
+async def test_message_migration_upgrades_v1_and_is_repeatable() -> None:
+    database = FakeMessagesDatabase(V1_VALIDATOR)
+
+    await upgrade_messages(database)  # type: ignore[arg-type]
+    await upgrade_messages(database)  # type: ignore[arg-type]
+
+    assert database.validator == V2_VALIDATOR
+    assert database.coll_mod_calls == 1
+    assert V1_VALIDATOR != V2_VALIDATOR
+
+
+async def test_message_migration_rejects_unknown_validator() -> None:
+    database = FakeMessagesDatabase({"$jsonSchema": {"bsonType": "object"}})
+
+    with pytest.raises(RuntimeError, match="unknown validator"):
+        await upgrade_messages(database)  # type: ignore[arg-type]
+
+    assert database.coll_mod_calls == 0
