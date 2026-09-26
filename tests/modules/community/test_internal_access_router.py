@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -164,3 +164,48 @@ async def test_non_ascii_legacy_credential_does_not_raise_type_error() -> None:
 
     assert response.status_code == 401
     session_mock.execute.assert_not_awaited()
+
+
+async def test_openapi_advertises_voice_decisions(client: AsyncClient) -> None:
+    response = await client.get("/openapi.json")
+    assert response.status_code == 200
+    schema = response.json()
+    permission = schema["components"]["schemas"]["ChannelAccessDecisionRequest"]["properties"][
+        "permission"
+    ]
+    assert permission["enum"] == ["view_channels", "send_messages", "connect_voice"]
+    assert permission["default"] == "view_channels"
+    assert "voice channel" in permission["description"]
+    assert {"200", "401", "404", "422"} <= schema["paths"][ENDPOINT]["post"]["responses"].keys()
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_voice_decision_preserves_response_contract(
+    client: AsyncClient, session_mock: AsyncMock, allowed: bool
+) -> None:
+    body = {**_single_channel_request(), "permission": "connect_voice"}
+    membership_id = uuid4()
+    row = SimpleNamespace(
+        server_id=body["server_id"],
+        membership_id=membership_id,
+        access_version=9,
+        channel_kind="voice",
+    )
+    session_mock.execute.return_value = Mock()
+    session_mock.execute.return_value.one_or_none.return_value = row if allowed else None
+
+    response = await client.post(ENDPOINT, json=body, headers={AUTH_HEADER: AUTH_CREDENTIAL})
+
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.status_code == (200 if allowed else 404)
+    assert response.json() == (
+        {
+            "allowed": True,
+            "server_id": body["server_id"],
+            "membership_id": str(membership_id),
+            "access_version": 9,
+            "text_channel": False,
+        }
+        if allowed
+        else {"allowed": False}
+    )

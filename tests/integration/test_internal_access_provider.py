@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
-from sqlalchemy import delete, insert
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.core.factory import create_app
@@ -38,6 +38,7 @@ class AccessFixture:
     owner_membership_id: UUID
     member_user_id: UUID
     member_membership_id: UUID
+    member_role_id: UUID
     view_only_user_id: UUID
     hidden_member_user_id: UUID
     administrator_user_id: UUID
@@ -144,6 +145,7 @@ async def _seed_access_fixture(connection: AsyncConnection) -> AccessFixture:
         [
             {"role_id": member_role_id, "permission": "view_channels"},
             {"role_id": member_role_id, "permission": "send_messages"},
+            {"role_id": member_role_id, "permission": "connect_voice"},
             {"role_id": view_only_role_id, "permission": "view_channels"},
             {"role_id": administrator_role_id, "permission": "administrator"},
         ],
@@ -250,6 +252,7 @@ async def _seed_access_fixture(connection: AsyncConnection) -> AccessFixture:
         owner_membership_id=owner_membership_id,
         member_user_id=member_user_id,
         member_membership_id=member_membership_id,
+        member_role_id=member_role_id,
         view_only_user_id=view_only_user_id,
         hidden_member_user_id=hidden_member_user_id,
         administrator_user_id=administrator_user_id,
@@ -519,3 +522,187 @@ async def test_malformed_visibility_cursor_is_rejected(
         )
 
     assert response.status_code == 422
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("actor", ["member_user_id", "owner_user_id", "administrator_user_id"])
+@pytest.mark.parametrize("include_server_id", [True, False])
+async def test_voice_admission_uses_current_grants_or_owner_and_administrator_authority(
+    database_connection: AsyncConnection, actor: str, include_server_id: bool
+) -> None:
+    """Voice admission does not require speak or explicit grants for owner/admin."""
+    fixture = await _seed_access_fixture(database_connection)
+    body = _single_request(
+        fixture,
+        getattr(fixture, actor),
+        fixture.voice_channel_id,
+        "connect_voice",
+        include_server_id=include_server_id,
+    )
+    async with _provider_client(database_connection) as client:
+        response = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json()["allowed"] is True
+    assert response.json()["server_id"] == str(fixture.server_id)
+    assert response.json()["access_version"] == 7
+    assert response.json()["text_channel"] is False
+    membership_id = await database_connection.scalar(
+        select(Membership.id).where(
+            Membership.server_id == fixture.server_id,
+            Membership.user_id == getattr(fixture, actor),
+        )
+    )
+    assert response.json()["membership_id"] == str(membership_id)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("actor", "channel"),
+    [
+        ("view_only_user_id", "voice"),
+        ("hidden_member_user_id", "voice"),
+        ("outsider_user_id", "voice"),
+        ("member_user_id", "text"),
+        ("owner_user_id", "text"),
+        ("administrator_user_id", "text"),
+        ("member_user_id", "missing"),
+    ],
+)
+async def test_voice_denials_do_not_disclose_channel_or_membership_existence(
+    database_connection: AsyncConnection, actor: str, channel: str
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    channel_id = {
+        "voice": fixture.voice_channel_id,
+        "text": fixture.text_channel_ids[0],
+        "missing": uuid4(),
+    }[channel]
+    body = _single_request(fixture, getattr(fixture, actor), channel_id, "connect_voice")
+    async with _provider_client(database_connection) as client:
+        response = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+
+    assert response.status_code == 404
+    assert response.json() == {"allowed": False}
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.integration
+async def test_voice_admission_enforces_supplied_server_even_for_an_owner(
+    database_connection: AsyncConnection,
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    other_server_id = await database_connection.scalar(
+        select(Channel.server_id).where(Channel.id == fixture.other_server_channel_id)
+    )
+    body = _single_request(
+        fixture, fixture.owner_user_id, fixture.voice_channel_id, "connect_voice"
+    )
+    body["server_id"] = str(other_server_id)
+    async with _provider_client(database_connection) as client:
+        response = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+
+    assert response.status_code == 404
+    assert response.json() == {"allowed": False}
+
+
+@pytest.mark.integration
+async def test_voice_requires_visibility_but_grants_can_come_from_separate_roles(
+    database_connection: AsyncConnection,
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    await database_connection.execute(
+        delete(RolePermission).where(
+            RolePermission.role_id == fixture.member_role_id,
+            RolePermission.permission == "view_channels",
+        )
+    )
+    body = _single_request(
+        fixture, fixture.member_user_id, fixture.voice_channel_id, "connect_voice"
+    )
+    async with _provider_client(database_connection) as client:
+        denied = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+        assert denied.status_code == 404
+        assert denied.json() == {"allowed": False}
+        reader_role_id = await database_connection.scalar(
+            select(Role.id).where(Role.server_id == fixture.server_id, Role.name == "Reader")
+        )
+        await database_connection.execute(
+            insert(MembershipRole).values(
+                membership_id=fixture.member_membership_id,
+                server_id=fixture.server_id,
+                role_id=reader_role_id,
+            )
+        )
+        allowed = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+
+    assert allowed.status_code == 200
+    assert allowed.json()["text_channel"] is False
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("loss", ["grant", "role", "membership"])
+async def test_voice_decisions_recheck_version_and_access_after_changes(
+    database_connection: AsyncConnection, loss: str
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    body = _single_request(
+        fixture, fixture.member_user_id, fixture.voice_channel_id, "connect_voice"
+    )
+    async with _provider_client(database_connection) as client:
+        before = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+        assert before.status_code == 200
+        assert before.json()["access_version"] == 7
+        await database_connection.execute(
+            update(Server).where(Server.id == fixture.server_id).values(access_version=8)
+        )
+        current = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+        assert current.status_code == 200
+        assert current.json()["access_version"] == 8
+        removal = {
+            "grant": delete(RolePermission).where(
+                RolePermission.role_id == fixture.member_role_id,
+                RolePermission.permission == "connect_voice",
+            ),
+            "role": delete(MembershipRole).where(
+                MembershipRole.membership_id == fixture.member_membership_id
+            ),
+            "membership": delete(Membership).where(Membership.id == fixture.member_membership_id),
+        }[loss]
+        await database_connection.execute(removal)
+        denied = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+
+    assert denied.status_code == 404
+    assert denied.json() == {"allowed": False}
+
+
+@pytest.mark.integration
+async def test_voice_owner_authority_follows_current_ownership(
+    database_connection: AsyncConnection,
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    next_owner_membership = await database_connection.scalar(
+        select(Membership.id).where(
+            Membership.server_id == fixture.server_id,
+            Membership.user_id == fixture.hidden_member_user_id,
+        )
+    )
+    await database_connection.execute(
+        update(Server)
+        .where(Server.id == fixture.server_id)
+        .values(owner_membership_id=next_owner_membership, access_version=8)
+    )
+    async with _provider_client(database_connection) as client:
+        for user_id, expected_status in [
+            (fixture.owner_user_id, 404),
+            (fixture.hidden_member_user_id, 200),
+        ]:
+            body = _single_request(fixture, user_id, fixture.voice_channel_id, "connect_voice")
+            response = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+            assert response.status_code == expected_status
+            if expected_status == 200:
+                assert response.json()["access_version"] == 8
+                assert response.json()["membership_id"] == str(next_owner_membership)
+            else:
+                assert response.json() == {"allowed": False}
