@@ -1,5 +1,6 @@
 """Unit tests for realtime WebSocket messaging and event delivery."""
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -14,11 +15,96 @@ from app.modules.messages.schemas import MessageResult
 from app.modules.realtime.adapter import FanoutPublishError, MemoryFanoutAdapter
 from app.modules.realtime.manager import ConnectionManager
 from app.modules.realtime.router import get_connection_manager
+from app.modules.realtime.schemas import MessageDeletedEvent, MessageUpdatedEvent
 
 DEFAULT_AUTH_HEADERS = {
     "X-Discordia-User-Id": "00000000-0000-0000-0000-000000000001",
     "X-Discordia-Session-Id": "00000000-0000-0000-0000-000000000002",
 }
+
+
+def test_mutation_events_keep_original_identity_and_hide_deleted_text() -> None:
+    message_id = uuid4()
+    channel_id = uuid4()
+    created_at = datetime(2026, 9, 9, tzinfo=UTC)
+    changed_at = datetime(2026, 9, 10, tzinfo=UTC)
+    base = {
+        "id": message_id,
+        "server_id": uuid4(),
+        "channel_id": channel_id,
+        "author_id": uuid4(),
+        "client_message_id": uuid4(),
+        "sequence": 12,
+        "created_at": created_at,
+        "edited_at": changed_at,
+        "revision": 1,
+    }
+    updated = MessageUpdatedEvent(
+        channel_id=channel_id,
+        message=MessageResult(**base, content="Corrected"),
+    )
+    deleted = MessageDeletedEvent(
+        channel_id=channel_id,
+        message=MessageResult(**base, content=None, deleted_at=changed_at),
+    )
+    deleted_without_prior_edit = MessageDeletedEvent(
+        channel_id=channel_id,
+        message=MessageResult(
+            **{**base, "edited_at": None},
+            content=None,
+            deleted_at=changed_at,
+        ),
+    )
+
+    updated_json = updated.model_dump(mode="json")
+    deleted_json = deleted.model_dump(mode="json")
+    assert updated_json["type"] == "message_updated"
+    assert deleted_json["type"] == "message_deleted"
+    assert updated_json["channel_id"] == deleted_json["channel_id"] == str(channel_id)
+    assert updated_json["message"]["id"] == deleted_json["message"]["id"] == str(message_id)
+    assert updated_json["message"]["sequence"] == deleted_json["message"]["sequence"] == 12
+    assert updated_json["message"]["revision"] == deleted_json["message"]["revision"] == 1
+    assert updated_json["message"]["content"] == "Corrected"
+    assert deleted_json["message"]["content"] is None
+    assert deleted_json["message"]["deleted_at"] is not None
+    assert deleted_without_prior_edit.message.edited_at is None
+
+
+def test_mutation_events_reject_wrong_state_or_channel() -> None:
+    channel_id = uuid4()
+    active = MessageResult(
+        id=uuid4(),
+        server_id=uuid4(),
+        channel_id=channel_id,
+        author_id=uuid4(),
+        client_message_id=uuid4(),
+        sequence=1,
+        content="Still active",
+        created_at=datetime(2026, 9, 9, tzinfo=UTC),
+    )
+
+    with pytest.raises(ValueError, match="edited active"):
+        MessageUpdatedEvent(channel_id=channel_id, message=active)
+    with pytest.raises(ValueError, match="tombstone"):
+        MessageDeletedEvent(channel_id=channel_id, message=active)
+    with pytest.raises(ValueError, match="Event channel"):
+        MessageUpdatedEvent(
+            channel_id=uuid4(),
+            message=active.model_copy(
+                update={"edited_at": datetime(2026, 9, 10, tzinfo=UTC), "revision": 1}
+            ),
+        )
+
+
+def test_history_openapi_exposes_nullable_mutation_fields() -> None:
+    schema = app.openapi()["components"]["schemas"]["MessageResult"]
+
+    assert "edited_at" in schema["properties"]
+    assert "deleted_at" in schema["properties"]
+    assert {choice["type"] for choice in schema["properties"]["content"]["anyOf"]} == {
+        "string",
+        "null",
+    }
 
 
 def create_mock_message_service(fake_msg_id: UUID | None = None) -> AsyncMock:
@@ -332,6 +418,37 @@ def test_websocket_subscribe_with_after_recovers_missed_messages():
             after=1,
             through=3,
         )
+
+
+def test_websocket_replays_tombstone_without_a_creation_gap():
+    """A deleted position advances recovery without exposing its former content."""
+    channel_id = uuid4()
+    tombstone = MessageResult(
+        id=uuid4(),
+        server_id=uuid4(),
+        channel_id=channel_id,
+        author_id=uuid4(),
+        client_message_id=uuid4(),
+        sequence=2,
+        revision=1,
+        content=None,
+        created_at="2026-09-15T12:01:00Z",
+        deleted_at="2026-09-15T12:02:00Z",
+    )
+    mock_service = create_mock_message_service()
+    mock_service.get_channel_messages_after.return_value = [tombstone]
+    mock_service.get_channel_recovery_high_water.return_value = 2
+    app.dependency_overrides[get_message_service] = lambda: mock_service
+
+    client = TestClient(app)
+    with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
+        assert ws.receive_json() == {"type": "connected"}
+        ws.send_json({"type": "subscribe", "channel_id": str(channel_id), "after": 1})
+        replay = ws.receive_json()
+        assert replay["type"] == "message_deleted"
+        assert replay["message"]["sequence"] == 2
+        assert replay["message"]["content"] is None
+        assert ws.receive_json() == {"type": "subscribed", "channel_id": str(channel_id)}
 
 
 def test_websocket_subscribe_with_after_fenced_channel():

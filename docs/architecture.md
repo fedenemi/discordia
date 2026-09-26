@@ -25,11 +25,34 @@ longer-lived state changes should be propagated through idempotent events.
 The `/ws` endpoint handles realtime bidirectional channel messaging over WebSocket.
 It defines standard command and event envelopes:
 - Client commands: `subscribe` (subscribes connection to a channel topic, with optional `after` sequence cursor for reconnect recovery) and `send_message` (submits message content with client-allocated UUID).
-- Server events: `connected` (socket handshake ready), `subscribed` with `channel_id` (channel admission and replay complete; live delivery active), `message_ack` (sender persistence acknowledgement), `message_created` (persisted message for subscribers), and `error` (structured failure).
+- Server events: `connected` (socket handshake ready), `subscribed` with `channel_id` (channel admission and replay complete; live delivery active), `message_ack` (sender persistence acknowledgement), `message_created` (persisted message for subscribers), and `error` (structured failure). The `message_updated` and `message_deleted` envelopes are defined and accepted by live delivery, but the dependent edit/delete workflows do not publish them yet.
+
+### Message mutation contract
+
+Each message retains its ID, author, client message ID, channel, creation time, and
+channel-local creation `sequence` through edits and deletion. `revision` starts at
+zero and increases on each mutation; missing revisions on legacy rows read as zero.
+`edited_at` and
+`deleted_at` are optional; missing fields on pre-migration documents mean the
+message is active and unedited. An edited message has nonempty `content` and an
+`edited_at` date. A deleted message is a tombstone with `content: null` and a
+`deleted_at` date; it keeps its row and sequence so recovery can advance past it
+without displaying removed text. HTTP history filters tombstones from its pages.
+
+The future `message_updated` and `message_deleted` WebSocket events carry
+`channel_id` and the full current message state. Their `message.sequence` is the
+original creation position, not a new channel cursor. Live delivery validates and
+forwards mutation events without advancing the creation cursor. Recovery emits a
+`message_deleted` event for tombstones after `subscribe.after`; edits on earlier
+sequences require the client to refresh current history and apply the highest
+revision per message. The dependent edit/delete workflows must add the transactional
+mutation writes and publication before these envelopes are emitted live. No
+notification-outbox event for mutations is defined because Notifications has no
+current mutation consumer.
 
 ### Reconnect recovery
 
-When a client reconnects after a brief disconnect, it supplies an optional `after` sequence cursor in the `subscribe` command. The connection is subscribed to channel events and retrieves any missed messages strictly after the cursor from MongoDB, emitting them in chronological order as `message_created` events to bring the client up to date without losing messages.
+When a client reconnects after a brief disconnect, it supplies an optional `after` sequence cursor in the `subscribe` command. The connection is subscribed to channel events and retrieves any missed messages strictly after the cursor from MongoDB, emitting active messages as `message_created` and tombstones as `message_deleted` in chronological order. Mutations of messages at or before the cursor are reconciled through a fresh history read.
 Communications sends `subscribed` only after authorization, durable recovery, and the live handoff finish. The client can then read its first HTTP history page without a gap between that page and live events. Failed subscriptions emit an error instead.
 
 Durable message state belongs in MongoDB. WebRTC signaling is transient and
@@ -88,7 +111,8 @@ Media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
 
 `/livez` checks only the process. `/readyz` checks both the RabbitMQ fan-out connection
 and a writable replica-set primary, required collection names and the expected
-migration version within a deadline; it does not audit validators or indexes. An
+migration history (`0001_message_storage`, then `0002_message_mutations`) within a
+deadline; it does not audit validators or indexes. An
 optional configured replica-set name pins its identity; omitting the name permits
 discovery, not standalone operation. The in-memory standalone adapter has no external
 readiness dependency.
@@ -122,4 +146,3 @@ Communications uses a hybrid RabbitMQ topology:
 - Process-local revocation queues also bind the event to evict active WebSockets in memory and emit a `channel_deleted` error event.
 
 `ChannelDeletionHandler` immediately sets a persistent fence (`deleted_at`, `deletion_event_id`) in `channel_streams` (creating a tombstone if no messages were ever sent), rejecting subsequent writes and replays with `ChannelStreamFencedError`. Owned messages and unleased `message_created` outbox events are deleted in bounded batches of 500 documents. Once empty, an atomic transaction transitions the stream tombstone with `history_purged_at` and enqueues a `communications.channel_history_deleted.v1` outbox acknowledgement. The outbox processor retries this acknowledgement indefinitely with bounded backoff, and duplicate requests safely rearm or reconstruct the acknowledgement from the stream tombstone.
-

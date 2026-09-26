@@ -88,6 +88,56 @@ async def test_message_history_pagination_and_ordering(
         await database.channel_streams.delete_one({"_id": channel_id})
 
 
+async def test_history_reads_edited_state_and_deleted_tombstone_in_order(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    client, database = runtime_database
+    service = MessageService(database=database, client=client)
+    server_id = uuid4()
+    channel_id = uuid4()
+    author_id = uuid4()
+    changed_at = datetime.now(UTC)
+
+    try:
+        created = []
+        for number in range(1, 4):
+            created.append(
+                await service.persist_channel_message(
+                    SendMessageCommand(
+                        server_id=server_id,
+                        channel_id=channel_id,
+                        author_id=author_id,
+                        client_message_id=uuid4(),
+                        content=f"Message {number}",
+                    )
+                )
+            )
+
+        await database.messages.update_one(
+            {"_id": created[1].id},
+            {"$set": {"content": "Corrected", "edited_at": changed_at, "revision": 1}},
+        )
+        await database.messages.update_one(
+            {"_id": created[2].id},
+            {"$set": {"content": None, "deleted_at": changed_at, "revision": 1}},
+        )
+
+        page = await service.get_channel_history(channel_id)
+        recovery = await service.get_channel_messages_after(channel_id, after=1)
+        assert [message.id for message in page.items] == [item.id for item in created[:2]]
+        assert [message.sequence for message in page.items] == [1, 2]
+        assert page.items[1].content == "Corrected"
+        assert page.items[1].edited_at is not None
+        assert page.items[1].revision == 1
+        assert [message.sequence for message in recovery] == [2, 3]
+        assert recovery[1].content is None
+        assert recovery[1].deleted_at is not None
+    finally:
+        await database.message_outbox.delete_many({"channel_id": channel_id})
+        await database.messages.delete_many({"channel_id": channel_id})
+        await database.channel_streams.delete_one({"_id": channel_id})
+
+
 async def test_message_history_fenced_channel_raises_error(
     runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
 ) -> None:

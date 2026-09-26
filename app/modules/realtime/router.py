@@ -29,6 +29,7 @@ from app.modules.realtime.schemas import (
     ConnectedEvent,
     ErrorEvent,
     MessageAckEvent,
+    MessageDeletedEvent,
     SendMessageCommand,
     SubscribeCommand,
     SubscribedEvent,
@@ -122,7 +123,11 @@ async def _handle_subscribe(
                 for msg in missed:
                     if not manager.is_subscribed(websocket, cmd.channel_id):
                         return True
-                    event = ChannelMessageEvent(channel_id=cmd.channel_id, message=msg)
+                    event = (
+                        MessageDeletedEvent(channel_id=cmd.channel_id, message=msg)
+                        if msg.deleted_at is not None
+                        else ChannelMessageEvent(channel_id=cmd.channel_id, message=msg)
+                    )
                     await websocket.send_json(event.model_dump(mode="json"))
                 cursor = missed[-1].sequence
 

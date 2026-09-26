@@ -1,7 +1,7 @@
 """Typed document shapes for Communications-owned MongoDB collections."""
 
 from datetime import datetime, timedelta
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 from uuid import UUID
 
 from bson.int64 import Int64
@@ -28,7 +28,11 @@ class ChannelStreamDocument(TypedDict):
 
 
 class MessageDocument(TypedDict):
-    """Represent one immutable channel message."""
+    """Keep a message's identity and sequence through edits and redaction.
+
+    Older documents omit the mutation dates. A deletion removes the text but keeps
+    the row so channel history still has a contiguous creation sequence.
+    """
 
     _id: UUID
     server_id: UUID
@@ -36,8 +40,11 @@ class MessageDocument(TypedDict):
     author_id: UUID
     client_message_id: UUID
     sequence: Int64
-    content: str
+    content: str | None
     created_at: datetime
+    revision: NotRequired[int]
+    edited_at: NotRequired[datetime | None]
+    deleted_at: NotRequired[datetime | None]
 
 
 class MessageCreatedPayload(TypedDict):

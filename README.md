@@ -53,6 +53,31 @@ data transformations must be idempotent and versioned with the code that needs
 them. Run one migration process at a time. Version `0001_message_storage` creates
 `channel_streams`, `messages`, and `message_outbox`, with strict validators and six
 business indexes. Applied versions are immutable; schema changes need a new version.
+Version `0002_message_mutations` widens the `messages` validator for optional edit
+dates, per-message revisions, and content-free deletion tombstones without rewriting
+old messages. Legacy rows read as revision zero. Apply the migration once to each
+target database with the migration identity before deploying this service version;
+`/readyz` requires both recorded versions. The migration command in a developer
+shell affects only the MongoDB database named by that shell's settings. Merging a
+branch does not run it.
+
+This version requires a coordinated service replacement. The previous API version
+expects only `0001_message_storage` in migration history and becomes unready as
+soon as `0002_message_mutations` is recorded. For local Infra Compose, schedule a
+maintenance window, build the reviewed Communications image, stop both old
+`communications` and `communications-replica` instances, run exactly one fresh
+`communications-migrations` job, confirm that it exited successfully, then recreate
+both API instances from the same image and confirm both pass `/readyz` before
+resuming traffic. The ordinary `docker compose up -d --build` startup order runs
+the migration before the new API, but does not itself guarantee a seamless rollout
+while old instances are serving. Keep deletion disabled until all running instances
+understand content-free tombstones.
+
+Infra documents only the local Compose ordering; an operator must define the
+equivalent cutover for any other environment before deploying. After `0002` is
+recorded, reverting to the old API image is not a valid rollback because its
+readiness check rejects the new history. Correct the new version forward without
+removing an applied migration or reverting the validator on a populated database.
 
 ## Run
 
@@ -77,7 +102,10 @@ RabbitMQ live queues are transient by design. A client reconnects with the last 
 channel sequence in `subscribe.after`; Communications reads any missed persisted
 messages from MongoDB before continuing live delivery. `connected` means the socket
 opened; `subscribed` means the channel is authorized, recovered, and receiving live
-events. Clients wait for `subscribed` before their first HTTP history read.
+events. Recovery replays deletion tombstones as `message_deleted`; HTTP history omits
+them. The `after` cursor tracks message creation positions, so a reconnecting client
+also refreshes current history to reconcile edits or deletions of older messages.
+Clients wait for `subscribed` before their first HTTP history read.
 
 Revocation queues are deliberately different: each configured Communications instance
 needs its own stable `RABBITMQ_REVOCATION_QUEUE_NAME`. Those queues are durable so a

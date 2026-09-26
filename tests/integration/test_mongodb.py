@@ -1,6 +1,7 @@
 import asyncio
 import os
 from collections.abc import AsyncIterator
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,12 @@ from app.db.migrations.versions.v0001_message_storage import (
     COLLECTION_VALIDATORS,
     INDEXES,
 )
+from app.db.migrations.versions.v0002_message_mutations import (
+    MESSAGES_VALIDATOR as MUTABLE_MESSAGES_VALIDATOR,
+)
+from app.db.migrations.versions.v0002_message_mutations import upgrade as upgrade_messages
 from app.modules.messages.documents import published_purge_after
+from app.modules.messages.schemas import MessageResult
 
 pytestmark = [
     pytest.mark.integration,
@@ -199,7 +205,8 @@ async def test_migration_is_repeatable_and_definitions_match(
     )
     options_by_name = {item["name"]: item["options"] for item in listed["cursor"]["firstBatch"]}
     assert set(options_by_name) == REQUIRED_COLLECTIONS
-    for name, validator in COLLECTION_VALIDATORS.items():
+    current_validators = {**COLLECTION_VALIDATORS, "messages": MUTABLE_MESSAGES_VALIDATOR}
+    for name, validator in current_validators.items():
         assert options_by_name[name]["validator"] == validator
         assert options_by_name[name]["validationLevel"] == "strict"
         assert options_by_name[name]["validationAction"] == "error"
@@ -215,7 +222,52 @@ async def test_migration_is_repeatable_and_definitions_match(
             assert actual.get("expireAfterSeconds") == expected.get("expireAfterSeconds")
 
     versions = await database[SCHEMA_MIGRATIONS_COLLECTION].distinct("version")
-    assert versions == [EXPECTED_SCHEMA_VERSION]
+    assert sorted(versions) == ["0001_message_storage", EXPECTED_SCHEMA_VERSION]
+
+
+async def test_message_validator_upgrade_preserves_legacy_data(
+    migration_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    """Exercise the real collMod path in the disposable test database."""
+    _, database = migration_database
+    legacy = _message_document(server_id=uuid4(), channel_id=uuid4())
+    changed_at = _utc_now_millis()
+
+    try:
+        await database.command(
+            {
+                "collMod": "messages",
+                "validator": deepcopy(COLLECTION_VALIDATORS["messages"]),
+                "validationLevel": "strict",
+                "validationAction": "error",
+            }
+        )
+        await database.messages.insert_one(legacy)
+
+        await upgrade_messages(database)
+        await upgrade_messages(database)
+        stored = await database.messages.find_one({"_id": legacy["_id"]})
+        assert stored is not None
+        assert stored["content"] == legacy["content"]
+        assert "revision" not in stored
+
+        await database.messages.update_one(
+            {"_id": legacy["_id"]},
+            {"$set": {"content": "corrected", "edited_at": changed_at, "revision": 1}},
+        )
+        updated = await database.messages.find_one({"_id": legacy["_id"]})
+        assert updated is not None
+        assert MessageResult.model_validate(updated).revision == 1
+    finally:
+        await database.messages.delete_one({"_id": legacy["_id"]})
+        await database.command(
+            {
+                "collMod": "messages",
+                "validator": deepcopy(MUTABLE_MESSAGES_VALIDATOR),
+                "validationLevel": "strict",
+                "validationAction": "error",
+            }
+        )
 
 
 async def test_standard_uuid_int64_and_aware_date_round_trip(
@@ -246,6 +298,39 @@ async def test_standard_uuid_int64_and_aware_date_round_trip(
     assert stored["created_at"] == message["created_at"]
 
 
+async def test_legacy_edited_and_deleted_messages_round_trip(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    _, database = runtime_database
+    server_id = uuid4()
+    channel_id = uuid4()
+    changed_at = _utc_now_millis()
+    legacy = _message_document(server_id=server_id, channel_id=channel_id, sequence=Int64(1))
+    edited = _message_document(server_id=server_id, channel_id=channel_id, sequence=Int64(2))
+    edited["content"] = "corrected"
+    edited["edited_at"] = changed_at
+    edited["revision"] = 1
+    deleted = _message_document(server_id=server_id, channel_id=channel_id, sequence=Int64(3))
+    deleted["content"] = None
+    deleted["deleted_at"] = changed_at
+    deleted["revision"] = 1
+
+    try:
+        await database.messages.insert_many([legacy, edited, deleted])
+        stored = (
+            await database.messages.find({"channel_id": channel_id}).sort("sequence", 1).to_list()
+        )
+    finally:
+        await database.messages.delete_many({"channel_id": channel_id})
+
+    results = [MessageResult.model_validate(document) for document in stored]
+    assert [result.id for result in results] == [legacy["_id"], edited["_id"], deleted["_id"]]
+    assert [result.sequence for result in results] == [1, 2, 3]
+    assert results[0].edited_at is None and results[0].deleted_at is None
+    assert results[1].content == "corrected" and results[1].edited_at == changed_at
+    assert results[2].content is None and results[2].deleted_at == changed_at
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -259,6 +344,11 @@ async def test_standard_uuid_int64_and_aware_date_round_trip(
         "message_unicode_whitespace",
         "message_too_long",
         "message_extra_field",
+        "message_deleted_with_content",
+        "message_null_content_without_deletion",
+        "message_invalid_edited_at",
+        "message_edited_without_revision",
+        "message_deleted_without_revision",
         "outbox_wrong_payload",
         "outbox_payload_extra_field",
         "outbox_pending_with_ttl",
@@ -307,6 +397,23 @@ async def test_strict_validators_reject_invalid_documents(
         collection, document = database.messages, message
     elif case == "message_extra_field":
         message["unexpected"] = True
+        collection, document = database.messages, message
+    elif case == "message_deleted_with_content":
+        message["deleted_at"] = _utc_now_millis()
+        message["revision"] = 1
+        collection, document = database.messages, message
+    elif case == "message_null_content_without_deletion":
+        message["content"] = None
+        collection, document = database.messages, message
+    elif case == "message_invalid_edited_at":
+        message["edited_at"] = "not-a-date"
+        collection, document = database.messages, message
+    elif case == "message_edited_without_revision":
+        message["edited_at"] = _utc_now_millis()
+        collection, document = database.messages, message
+    elif case == "message_deleted_without_revision":
+        message["content"] = None
+        message["deleted_at"] = _utc_now_millis()
         collection, document = database.messages, message
     elif case == "outbox_wrong_payload":
         outbox["event_type"] = "communications.channel_history_deleted.v1"
