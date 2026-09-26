@@ -4,7 +4,7 @@ import re
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.modules.messages.schemas import MessageResult
 
@@ -68,6 +68,48 @@ class ChannelMessageEvent(BaseModel):
     type: Literal["message_created"] = "message_created"
     channel_id: UUID
     message: MessageResult
+
+
+class MessageUpdatedEvent(BaseModel):
+    """Describe an edit at the message's original channel sequence.
+
+    The sequence identifies the existing row; it is not a new creation cursor.
+    The edit workflow will publish it; live delivery is already supported.
+    """
+
+    type: Literal["message_updated"] = "message_updated"
+    channel_id: UUID
+    message: MessageResult
+
+    @model_validator(mode="after")
+    def validate_updated_message(self) -> "MessageUpdatedEvent":
+        """Require an edited, still active message in the update envelope."""
+        if self.message.channel_id != self.channel_id:
+            raise ValueError("Event channel must match message channel")
+        if self.message.edited_at is None or self.message.deleted_at is not None:
+            raise ValueError("Updated event requires an edited active message")
+        return self
+
+
+class MessageDeletedEvent(BaseModel):
+    """Describe a redacted tombstone at the message's original sequence.
+
+    The event carries no removed text. Its sequence is the creation position,
+    not a new creation cursor. Recovery can replay the persisted tombstone.
+    """
+
+    type: Literal["message_deleted"] = "message_deleted"
+    channel_id: UUID
+    message: MessageResult
+
+    @model_validator(mode="after")
+    def validate_deleted_message(self) -> "MessageDeletedEvent":
+        """Keep deletion events bound to the channel and redacted state."""
+        if self.message.channel_id != self.channel_id:
+            raise ValueError("Event channel must match message channel")
+        if self.message.deleted_at is None:
+            raise ValueError("Deleted event requires a tombstone")
+        return self
 
 
 class ErrorEvent(BaseModel):

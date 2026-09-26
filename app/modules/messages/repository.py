@@ -37,7 +37,7 @@ RETRY_BACKOFF_SECONDS = 0.05
 
 
 class MessageRepository:
-    """Own ordered channel streams, immutable messages, and their durable outbox rows.
+    """Own ordered channel streams, current message state, and durable outbox rows.
 
     A send transaction increments the channel-local sequence and commits the message
     plus notification event together under majority write concern. Reads use the
@@ -115,7 +115,7 @@ class MessageRepository:
         if stream is not None and stream.get("deleted_at") is not None:
             raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
 
-        query: dict[str, Any] = {"channel_id": channel_id}
+        query: dict[str, Any] = {"channel_id": channel_id, "deleted_at": None}
         if before is not None:
             query["sequence"] = {"$lt": Int64(before)}
 
@@ -307,6 +307,9 @@ class MessageRepository:
             "sequence": sequence,
             "content": command.content,
             "created_at": now,
+            "revision": 0,
+            "edited_at": None,
+            "deleted_at": None,
         }
 
     @staticmethod
