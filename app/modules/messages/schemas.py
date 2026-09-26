@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class SendMessageCommand(BaseModel):
@@ -31,7 +31,12 @@ class SendMessageCommand(BaseModel):
 
 
 class MessageResult(BaseModel):
-    """Represent an immutable persisted message returned by the service."""
+    """Expose the current message state while preserving its creation position.
+
+    Legacy rows lack mutation dates and read as active. A deleted row has no text,
+    but remains visible to reconnect recovery so clients can advance their
+    creation-sequence cursor without displaying the removed content.
+    """
 
     model_config = ConfigDict(frozen=True, from_attributes=True, populate_by_name=True)
 
@@ -41,8 +46,22 @@ class MessageResult(BaseModel):
     author_id: UUID
     client_message_id: UUID
     sequence: int = Field(ge=1)
-    content: str
+    content: str | None
     created_at: datetime
+    revision: int = Field(default=0, ge=0)
+    edited_at: datetime | None = None
+    deleted_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_deletion_state(self) -> "MessageResult":
+        """Reject states that expose deleted text or erase active text."""
+        if (self.content is None) != (self.deleted_at is not None):
+            raise ValueError("Deleted messages must have no content; active messages need content")
+        if (self.edited_at is not None or self.deleted_at is not None) and self.revision == 0:
+            raise ValueError("Mutated messages require a positive revision")
+        if self.deleted_at is None and self.edited_at is None and self.revision != 0:
+            raise ValueError("Unedited messages require revision zero")
+        return self
 
 
 class ChannelHistoryResponse(BaseModel):
