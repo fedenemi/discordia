@@ -149,7 +149,7 @@ class HttpServerUnreadVisibilityAdapter(
     }
 }
 
-/** HTTP adapter for the provisional Communications exact-sequence-validation fixture contract. */
+/** HTTP adapter for Communications' authenticated exact committed-sequence contract. */
 class HttpCommittedChannelSequenceAdapter(
     private val endpoint: URI,
     private val client: HttpClient,
