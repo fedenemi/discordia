@@ -155,6 +155,8 @@ x-communications-test-environment: &communications-test-environment
   SERVERS_TIMEOUT_SECONDS: 2
   SERVERS_SERVICE_AUTH_HEADER: ${INTERNAL_SERVICE_AUTH_HEADER:-X-Service-Authorization}
   SERVERS_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.test.example to .env.test}
+  INTERNAL_SERVICE_AUTH_HEADER: ${INTERNAL_SERVICE_AUTH_HEADER:-X-Service-Authorization}
+  INTERNAL_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.test.example to .env.test}
   RABBITMQ_HOST: rabbitmq-test
   RABBITMQ_PORT: 5672
   RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.test.example to .env.test}
@@ -342,6 +344,7 @@ services:
 
   channel-access-test:
     image: discordia-users:test
+    build: *users-test-build
     entrypoint: ["python", "/test-support/channel-access.py"]
     environment:
       TEST_ALLOWED_USER_ID: 00000000-0000-4000-8000-000000000001
@@ -374,6 +377,8 @@ services:
     environment:
       <<: *communications-test-environment
       RABBITMQ_REVOCATION_QUEUE_NAME: discordia.communications.revocations.replica.test
+    ports:
+      - "127.0.0.1::8000"
 
   messaging-probe:
     image: discordia-communications:test

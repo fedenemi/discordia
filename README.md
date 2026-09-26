@@ -194,7 +194,9 @@ bash scripts/assert-channel-deletion-flow.sh .env.test.example compose.test.yaml
 The isolated assertion checks permission and explicit confirmation, the immediate
 channel fence, both owned-data purges, broker topology, the two receipts on
 Servers' retained tombstone, and outbox recovery after a broker interruption.
-It uses a temporary Compose project and storage.
+It also runs Notifications' real HTTP adapter against Communications to confirm a
+committed sequence (`200`), a missing sequence (`409`), and rejection after the
+deletion fence. It uses a temporary Compose project and storage.
 See the [Servers deletion event decision](../../discordia-servers/docs/adr/0002-channel-deletion-events.md).
 
 Stop test dependencies with:

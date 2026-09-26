@@ -69,6 +69,10 @@ test "$(value '.services.communications.environment.SERVERS_SERVICE_AUTH_HEADER'
   'X-Service-Authorization'
 test "$(value '.services.communications.environment.SERVERS_SERVICE_CREDENTIAL')" = \
   'replace-with-a-runtime-only-internal-credential'
+test "$(value '.services.communications.environment.INTERNAL_SERVICE_AUTH_HEADER')" = \
+  'X-Service-Authorization'
+test "$(value '.services.communications.environment.INTERNAL_SERVICE_CREDENTIAL')" = \
+  'replace-with-a-runtime-only-internal-credential'
 test "$(value '.services.communications.environment.SERVERS_TIMEOUT_SECONDS')" = '2'
 test "$(value '.services.communications.environment.RABBITMQ_HOST')" = 'rabbitmq'
 test "$(value '.services.communications.environment.RABBITMQ_EVENTS_EXCHANGE')" = \
@@ -84,6 +88,10 @@ test "$(value '.services.communications.depends_on["communications-migrations"].
 test "$(value '.services.communications.depends_on.rabbitmq.condition')" = 'service_healthy'
 test "$(value '.services["communications-replica"].environment.RABBITMQ_FANOUT_EXCHANGE')" = \
   'discordia.realtime'
+test "$(value '.services["communications-replica"].environment.INTERNAL_SERVICE_AUTH_HEADER')" = \
+  'X-Service-Authorization'
+test "$(value '.services["communications-replica"].environment.INTERNAL_SERVICE_CREDENTIAL')" = \
+  'replace-with-a-runtime-only-internal-credential'
 test "$(value '.services["communications-replica"].environment.RABBITMQ_REVOCATION_QUEUE_NAME')" = \
   'discordia.communications.revocations.replica'
 test "$(value '.services.communications.environment.RABBITMQ_REVOCATION_QUEUE_NAME')" != \
@@ -125,6 +133,8 @@ test "$(value '.services.notifications.environment.CHANNEL_READ_SERVICE_AUTH_HEA
   'X-Service-Authorization'
 test "$(value '.services.notifications.environment.CHANNEL_READ_SERVICE_CREDENTIAL')" = \
   'replace-with-a-runtime-only-internal-credential'
+test "$(value '.services.notifications.environment.CHANNEL_READ_ENABLED')" = 'false'
+test "$(value '.services.notifications.environment.CHANNEL_UNREAD_ENABLED')" = 'false'
 
 test "$(value '.services["notifications-migrations"].environment.DATABASE_HOST')" = 'notifications-db'
 test "$(value '.services["notifications-migrations"].environment.DATABASE_PORT')" = '5432'
