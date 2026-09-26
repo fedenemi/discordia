@@ -61,7 +61,7 @@ Render runs the API with `SPRING_PROFILES_ACTIVE=production`. That profile remov
 the local service URL fallbacks for Servers, Communications, and recovery links;
 set `SERVERS_BASE_URL`, `COMMUNICATIONS_BASE_URL`, and
 `RECOVERY_EMAIL_LINK_BASE_URL` explicitly. Keep `CHANNEL_READ_ENABLED` disabled until
-Communications publishes the exact sequence-validation contract. The read-only
+the Communications producer is deployed and verified with Notifications. The read-only
 `CHANNEL_UNREAD_ENABLED` route may be enabled independently once the Servers visibility provider
 and channel-activity projection are configured and verified.
 The production profile also enables the gateway boundary, so set the runtime-only
@@ -170,7 +170,8 @@ Successful requests return `200`:
 Notifications asks Servers at `/internal/v1/channel-access-decisions` for current
 access and the active membership incarnation, then asks Communications at
 `/internal/v1/channel-sequence-validations` to confirm the exact requested
-sequence. These are provisional fixture contracts for DIS-150 and DIS-137.
+sequence. The Servers access decision remains a provisional fixture contract for
+DIS-150; Communications implements the exact committed-sequence contract here.
 Outbound requests use only the configured service-authentication credential; no
 client bearer, session, security-version, or Gateway headers are forwarded. The
 external checks complete before the Notifications transaction.
@@ -195,7 +196,8 @@ limit, and service credential are runtime configuration. When enabled, the
 credential must be nonblank and CR/LF-free. Missing or unavailable provider
 implementations fail at request time with `503`; they are not added to `/readyz`,
 and Compose does not add startup dependency chains. Channel read remains disabled
-until Gateway, DIS-99, DIS-150, and DIS-137 integrations are available.
+until Gateway, DIS-99, and DIS-150 integrations are deployed and the Communications
+committed-sequence producer is deployed and verified with Notifications.
 
 Kong remains the only CORS authority. This service does not register MVC CORS
 mappings or emit browser CORS approval headers.
