@@ -35,6 +35,11 @@ direct connections disabled, RabbitMQ must be configured for the outbox and
 revocation consumer, and Servers must be reached through `SERVERS_BASE_URL` with
 a service credential. `GATEWAY_SERVICE_CREDENTIAL` is also required so the
 public Render origin rejects API and WebSocket traffic that bypasses Kong.
+`INTERNAL_SERVICE_CREDENTIAL` is separately required in production for the
+Notifications sequence-validation endpoint; the shared internal header defaults
+to `X-Service-Authorization`. An empty internal credential rejects every request.
+For a local Communications process, set `INTERNAL_SERVICE_CREDENTIAL` in `.env`
+to the shared internal service credential; `.env.example` leaves it blank.
 Set `RABBITMQ_TLS=true` when the broker requires AMQPS, such as CloudAMQP's TLS
 port; certificate verification uses the platform trust store.
 Health probes remain public. Distributed fan-out is provided by the RabbitMQ
@@ -72,6 +77,40 @@ through Servers when `SERVERS_BASE_URL` is configured, persists messages in Mong
 and distributes live events through RabbitMQ when `RABBITMQ_*` is configured. Direct
 URLs bypass Gateway authentication and are diagnostic only; application clients must
 use the gateway.
+
+### Notifications sequence validation
+
+Notifications calls `POST /internal/v1/channel-sequence-validations` with the
+shared `X-Service-Authorization` credential (configurable through
+`INTERNAL_SERVICE_AUTH_HEADER` and `INTERNAL_SERVICE_CREDENTIAL`). Its JSON body
+contains canonical lowercase `server_id` and `channel_id` UUIDs and a positive
+decimal-string `sequence` no greater than `9223372036854775807`:
+
+```json
+{
+  "server_id": "9e1d7e51-40cf-4f36-8927-c2c1b5f27530",
+  "channel_id": "116eaf40-121a-42e7-91a4-e1edf32f54ba",
+  "sequence": "42"
+}
+```
+
+`200` returns `committed: true` and echoes those three values; `409` returns
+`{"committed":false}`. Malformed input receives a generic `422`. The response
+contains no message content. Communications checks that the channel stream is
+active and belongs to the requested server, then looks for that exact message
+inside one primary MongoDB snapshot transaction. A stream high-water value alone
+cannot produce a positive result. The result describes that transaction's
+snapshot and is not a lease against a deletion committed afterward. Notifications
+must complete the user's Servers access check before calling this endpoint.
+
+### Configuration rollback
+
+If the Communications producer must be rolled back, restore its previous image and
+runtime configuration together. Keep Notifications' `CHANNEL_READ_ENABLED` and
+`CHANNEL_UNREAD_ENABLED` flags disabled until the producer is deployed and verified
+with Notifications. If the shared internal credential was changed for rollout,
+restore the prior matching value for Communications and its consumers; this credential
+is independent from `GATEWAY_SERVICE_CREDENTIAL`.
 
 RabbitMQ live queues are transient by design. A client reconnects with the last seen
 channel sequence in `subscribe.after`; Communications reads any missed persisted
