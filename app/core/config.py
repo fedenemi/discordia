@@ -46,6 +46,24 @@ class GatewayIngressSettings(BaseSettings):
     service_credential: SecretStr = SecretStr("")
 
 
+class InternalServiceIngressSettings(BaseSettings):
+    """Authenticate internal service calls independently from public Gateway traffic.
+
+    Notifications uses the internal credential for the exact-sequence contract, while
+    the Gateway credential protects public API ingress. An empty internal credential
+    must reject every request; production startup also rejects that configuration so a
+    missing Compose or deployment mapping cannot silently expose the decision endpoint.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="INTERNAL_SERVICE_", extra="ignore")
+
+    auth_header: str = Field(
+        default="X-Service-Authorization",
+        pattern=r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$",
+    )
+    credential: SecretStr = SecretStr("")
+
+
 class MongoMigrationSettings(BaseSettings):
     """Load topology plus the elevated identity used only by migrations."""
 
@@ -160,6 +178,9 @@ class Settings(BaseSettings):
     )
     mongodb: MongoSettings
     gateway: GatewayIngressSettings = Field(default_factory=GatewayIngressSettings)
+    internal_service: InternalServiceIngressSettings = Field(
+        default_factory=InternalServiceIngressSettings
+    )
     health: HealthSettings = Field(default_factory=HealthSettings)
     rabbitmq: RabbitMQSettings | None = None
     outbox: OutboxSettings = Field(default_factory=OutboxSettings)
@@ -184,6 +205,8 @@ class Settings(BaseSettings):
             missing.append("SERVERS_SERVICE_CREDENTIAL")
         if not self.gateway.service_credential.get_secret_value():
             missing.append("GATEWAY_SERVICE_CREDENTIAL")
+        if not self.internal_service.credential.get_secret_value():
+            missing.append("INTERNAL_SERVICE_CREDENTIAL")
 
         if missing:
             raise ValueError(
