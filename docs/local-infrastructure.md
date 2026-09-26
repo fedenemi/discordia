@@ -10,7 +10,7 @@ the production deployment definition.
 | --- | --- |
 | Users | PostgreSQL; optional Cloudinary development account for avatars |
 | Servers | PostgreSQL |
-| Communications (two instances) | MongoDB, RabbitMQ, Servers access decisions |
+| Communications (two instances) | MongoDB, RabbitMQ, Servers access decisions, Notifications sequence validation |
 | Notifications | PostgreSQL, RabbitMQ, Mailpit |
 | Gateway | Backend services, Users public verification key; rate-limit counters stay in Kong memory |
 | Web | Gateway public URL embedded in the build |
@@ -28,7 +28,7 @@ application. For example:
 ```text
 USERS_DATABASE_USER -> DATABASE_USER inside Users
 INTERNAL_SERVICE_CREDENTIAL -> Servers.INTERNAL_SERVICE_CREDENTIAL,
-  Communications.SERVERS_SERVICE_CREDENTIAL, and
+  Communications.SERVERS_SERVICE_CREDENTIAL, Communications.INTERNAL_SERVICE_CREDENTIAL, and
   Notifications.CHANNEL_READ_SERVICE_CREDENTIAL
 ```
 
@@ -39,7 +39,12 @@ not expose a database.
 The shared internal header name follows the same mapping. Compose requires the
 single-line runtime-only credential before starting Servers, Communications, or
 Notifications; the Notifications channel-read and unread switches remain off
-until their remaining identity and provider prerequisites are enabled.
+until the Communications sequence producer has been deployed and verified with
+Notifications and the remaining identity and provider prerequisites are met.
+Communications uses the same shared credential for its authenticated
+`POST /internal/v1/channel-sequence-validations` endpoint; that response checks
+the exact message and active stream within one primary MongoDB transaction
+snapshot and is not a lease against a later deletion.
 
 ## Startup and health
 
@@ -121,6 +126,10 @@ at-least-once duplicate boundary and recovery from broker and SMTP interruption.
 The isolated `scripts/assert-multi-instance-channel-messaging.sh` test proves the
 authenticated two-instance WebSocket, persistence, transient fan-out, reconnect, and
 broker-readiness boundaries.
+The isolated `scripts/assert-channel-deletion-flow.sh` test also calls the real
+Notifications HTTP adapter against Communications before deletion (committed and
+missing sequence decisions) and after the deletion fence, using only the temporary
+test Compose API port.
 
 ## Avatar storage
 

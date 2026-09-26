@@ -70,7 +70,7 @@ flowchart TB
   notifications -->|Local recovery email delivery| smtp
   communications -->|POST channel-access decisions| servers
   notifications -. "POST visibility-page decisions;<br/>feature switch disabled" .-> servers
-  communications -. "Provisional exact-sequence fixture contract; DIS-137 pending" .-> notifications
+  notifications -->|POST exact committed-sequence decision| communications
   users -->|Immutable avatar uploads| objects
   servers -. "Icon integration" .-> objects
   services -. "Logs / metrics / traces" .-> observability
@@ -136,8 +136,9 @@ plus the
   `POST /internal/v1/channel-access-decisions` contract for single-channel
   decisions. Notifications uses its page form for text-channel visibility;
   both calls carry the shared runtime-only service credential, while the
-  Notifications feature switches remain disabled until their other prerequisites
-  are complete.
+  Communications inbound sequence endpoint uses that same credential and header.
+  Notifications checks the user's Servers access before asking Communications
+  whether the exact message is committed.
 - RabbitMQ carries asynchronous business events. Consumers must tolerate
   duplicates, retries, and out-of-order delivery.
 - Servers publishes committed channel deletions from its outbox. Communications
@@ -156,9 +157,12 @@ plus the
   for access-versioned read scopes. Per-channel and global mark-all read
   progress consumes the Gateway-trusted user identity; global mark-all reuses
   complete Servers visibility pages and locally projected activity,
-  while per-channel read progress also uses the provisional Communications
-  sequence-validation shape. The Servers visibility provider is implemented;
-  the remaining consumer and identity prerequisites stay pending.
+  while per-channel read progress calls the authenticated Communications
+  `POST /internal/v1/channel-sequence-validations` endpoint. A positive result
+  reflects one primary MongoDB transaction snapshot and is not a lease against a
+  later deletion. Per-channel and unread feature switches remain disabled until
+  the producer and consumer are deployed and verified with the remaining rollout
+  prerequisites.
 - Communications owns the authenticated WebSocket connection used for messaging
   and WebRTC signaling.
 - Audio, video, and screen media travel directly between clients through
