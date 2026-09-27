@@ -10,7 +10,11 @@ from fastapi.testclient import TestClient
 from app.integrations.channel_access import ChannelAccessVerifier, get_channel_access_verifier
 from app.main import app
 from app.modules.messages.deps import get_message_service
-from app.modules.messages.exceptions import ChannelStreamFencedError
+from app.modules.messages.exceptions import (
+    ChannelStreamFencedError,
+    MessageEditUnavailableError,
+    MessageNotFoundError,
+)
 from app.modules.messages.schemas import MessageResult
 from app.modules.realtime.adapter import FanoutPublishError, MemoryFanoutAdapter
 from app.modules.realtime.manager import ConnectionManager
@@ -689,3 +693,217 @@ def test_websocket_reports_live_delivery_failure_after_persistence() -> None:
             }
     finally:
         app.dependency_overrides.pop(get_connection_manager, None)
+
+
+def test_websocket_edit_ack_and_fanout_with_read_only_channel(override_message_service) -> None:
+    """An author with view access receives a durable ack and subscribers see the edit."""
+
+    class ReadOnlyAccessVerifier(ChannelAccessVerifier):
+        async def can_view_channel(
+            self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
+        ) -> bool:
+            return True
+
+        async def can_send_message(
+            self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
+        ) -> bool:
+            return False
+
+    channel_id = uuid4()
+    message_id = uuid4()
+    app.dependency_overrides[get_channel_access_verifier] = lambda: ReadOnlyAccessVerifier()
+
+    async def edit(command):
+        assert command.author_id == UUID(DEFAULT_AUTH_HEADERS["X-Discordia-User-Id"])
+        assert command.message_id == message_id
+        return MessageResult(
+            id=message_id,
+            server_id=uuid4(),
+            channel_id=channel_id,
+            author_id=command.author_id,
+            client_message_id=uuid4(),
+            sequence=7,
+            content=command.content,
+            created_at="2026-09-15T12:00:00Z",
+            edited_at="2026-09-15T12:01:00Z",
+            revision=1,
+        )
+
+    override_message_service.edit_message.side_effect = edit
+    client = TestClient(app)
+    with (
+        client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as author,
+        client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as subscriber,
+    ):
+        assert author.receive_json()["type"] == "connected"
+        assert subscriber.receive_json()["type"] == "connected"
+        subscriber.send_json({"type": "subscribe", "channel_id": str(channel_id)})
+        assert subscriber.receive_json()["type"] == "subscribed"
+
+        author.send_json(
+            {
+                "type": "edit_message",
+                "channel_id": str(channel_id),
+                "message_id": str(message_id),
+                "content": "Corrected",
+            }
+        )
+        ack = author.receive_json()
+        event = subscriber.receive_json()
+        assert ack["type"] == "message_edit_ack"
+        assert event["type"] == "message_updated"
+        assert ack["message"] == event["message"]
+        assert event["message"]["content"] == "Corrected"
+        assert event["message"]["sequence"] == 7
+        assert event["message"]["revision"] == 1
+
+
+def test_websocket_edit_rechecks_view_access_after_subscribe(override_message_service) -> None:
+    """A prior subscription does not authorize an edit after view access is lost."""
+
+    class RevokedAccessVerifier(ChannelAccessVerifier):
+        allowed = True
+
+        async def can_view_channel(
+            self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
+        ) -> bool:
+            return self.allowed
+
+        async def can_send_message(
+            self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
+        ) -> bool:
+            return False
+
+    verifier = RevokedAccessVerifier()
+    app.dependency_overrides[get_channel_access_verifier] = lambda: verifier
+    channel_id = uuid4()
+    with TestClient(app).websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
+        assert ws.receive_json()["type"] == "connected"
+        ws.send_json({"type": "subscribe", "channel_id": str(channel_id)})
+        assert ws.receive_json()["type"] == "subscribed"
+        verifier.allowed = False
+        ws.send_json(
+            {
+                "type": "edit_message",
+                "channel_id": str(channel_id),
+                "message_id": str(uuid4()),
+                "content": "Denied",
+            }
+        )
+        assert ws.receive_json()["code"] == "forbidden"
+    override_message_service.edit_message.assert_not_awaited()
+
+
+@pytest.mark.parametrize("content", ["   ", "bad\x00text", "x" * 2001])
+def test_websocket_edit_rejects_invalid_content(content, override_message_service) -> None:
+    """Edits use the same text limits as new messages before any database call."""
+    with TestClient(app).websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
+        assert ws.receive_json()["type"] == "connected"
+        ws.send_json(
+            {
+                "type": "edit_message",
+                "channel_id": str(uuid4()),
+                "message_id": str(uuid4()),
+                "content": content,
+            }
+        )
+        assert ws.receive_json()["code"] == "invalid_format"
+    override_message_service.edit_message.assert_not_awaited()
+
+
+def test_websocket_edit_hides_missing_or_foreign_message(override_message_service) -> None:
+    """The edit boundary gives no clue whether another user's message exists."""
+    override_message_service.edit_message.side_effect = MessageNotFoundError("Message not found")
+    with TestClient(app).websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
+        assert ws.receive_json()["type"] == "connected"
+        ws.send_json(
+            {
+                "type": "edit_message",
+                "channel_id": str(uuid4()),
+                "message_id": str(uuid4()),
+                "content": "Denied",
+            }
+        )
+        assert ws.receive_json() == {
+            "type": "error",
+            "code": "not_found",
+            "message": "Message not found",
+        }
+
+
+def test_websocket_edit_reports_exhausted_write_conflicts(override_message_service) -> None:
+    """A failed edit never receives a persistence acknowledgement."""
+    override_message_service.edit_message.side_effect = MessageEditUnavailableError(
+        "concurrent writes"
+    )
+    with TestClient(app).websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
+        assert ws.receive_json()["type"] == "connected"
+        ws.send_json(
+            {
+                "type": "edit_message",
+                "channel_id": str(uuid4()),
+                "message_id": str(uuid4()),
+                "content": "Retry later",
+            }
+        )
+        assert ws.receive_json() == {
+            "type": "error",
+            "code": "edit_unavailable",
+            "message": "Message edit temporarily unavailable",
+        }
+
+
+def test_websocket_edit_rejects_client_supplied_user_id(override_message_service) -> None:
+    """The author is bound to the trusted handshake, never selected by the command."""
+    with TestClient(app).websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
+        assert ws.receive_json()["type"] == "connected"
+        ws.send_json(
+            {
+                "type": "edit_message",
+                "channel_id": str(uuid4()),
+                "message_id": str(uuid4()),
+                "user_id": str(uuid4()),
+                "content": "Spoofed",
+            }
+        )
+        assert ws.receive_json()["code"] == "invalid_format"
+    override_message_service.edit_message.assert_not_awaited()
+
+
+def test_websocket_edit_reports_delivery_failure_after_ack(override_message_service) -> None:
+    """A broker outage cannot retract an edit that MongoDB already committed."""
+
+    class FailingFanoutAdapter(MemoryFanoutAdapter):
+        async def publish(self, channel_id: UUID, message_json: str) -> None:
+            raise FanoutPublishError("broker unavailable")
+
+    channel_id, message_id = uuid4(), uuid4()
+    mock_result = MessageResult(
+        id=message_id,
+        server_id=uuid4(),
+        channel_id=channel_id,
+        author_id=UUID(DEFAULT_AUTH_HEADERS["X-Discordia-User-Id"]),
+        client_message_id=uuid4(),
+        sequence=3,
+        content="Durable edit",
+        created_at="2026-09-15T12:00:00Z",
+        edited_at="2026-09-15T12:01:00Z",
+        revision=1,
+    )
+    override_message_service.edit_message.return_value = mock_result
+    app.dependency_overrides[get_connection_manager] = lambda: ConnectionManager(
+        FailingFanoutAdapter()
+    )
+
+    with TestClient(app).websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
+        assert ws.receive_json()["type"] == "connected"
+        ws.send_json(
+            {
+                "type": "edit_message",
+                "channel_id": str(channel_id),
+                "message_id": str(message_id),
+                "content": "Durable edit",
+            }
+        )
+        assert ws.receive_json()["type"] == "message_edit_ack"
+        assert ws.receive_json()["code"] == "delivery_unavailable"
