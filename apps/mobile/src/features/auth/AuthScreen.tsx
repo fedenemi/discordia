@@ -7,13 +7,8 @@ import { useLoginForm, type LoginHandler } from '@discordia/shared';
 import { destinationAfterAuthentication } from '../../core/nativeInvitation';
 type AuthScreenProps = Readonly<{ login: LoginHandler }>;
 export function AuthScreen({ login }: AuthScreenProps) {
-  const { values, setField, errors, formError, busy, submit } = useLoginForm(
-    login,
-    () => router.replace(destinationAfterAuthentication()),
-    {
-      email: 'nacho.local@example.com',
-      password: 'DiscordiaLocal123',
-    },
+  const { values, setField, errors, formError, busy, submit } = useLoginForm(login, () =>
+    router.replace(destinationAfterAuthentication()),
   );
   const { email, password } = values;
 
