@@ -20,7 +20,6 @@ saw it. Marking the highest received sequence could hide an unseen gap. Browser
 visibility is a practical signal, not human confirmation of reading.
 
 The message UI still uses a fixture: live integration awaits the WebSocket
-credentials from DIS-199 and the subscription acknowledgement described in ADR
-0007. Notifications routes are disabled by default, and their access and
+credentials from DIS-199 and the subscription acknowledgement described in ADR 0007. Notifications routes are disabled by default, and their access and
 sequence providers remain pending. Tests for this decision verify client
 behavior, not integrated delivery between services.
