@@ -3,8 +3,6 @@ import { useFocusEffect } from 'expo-router';
 import {
   ActivityIndicator,
   FlatList,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -23,6 +21,7 @@ import {
   type ServerUnreadSnapshot,
   type UnreadAdapter,
 } from '@discordia/shared';
+import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScrollView';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { CreateChannelForm } from './CreateChannelForm';
@@ -108,45 +107,39 @@ export function CreateServer({
 }) {
   const form = useCreateServer(created, mobileServersAdapter);
   return (
-    <KeyboardAvoidingView
-      style={styles.body}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.content}>
-        <ServerButton
-          title="Volver a mis servidores"
-          onPress={cancel}
-          disabled={form.busy}
-        />
-        <Text style={styles.eyebrow}>UN NUEVO ESPACIO</Text>
-        <Text accessibilityRole="header" style={styles.title}>
-          Crear servidor
-        </Text>
-        <Text style={styles.text}>Empezá con un canal de texto y uno de voz.</Text>
-        <View style={styles.form}>
-          <View style={styles.preview} accessible={false}>
-            <Text style={styles.initials}>{serverInitials(form.name) || 'DS'}</Text>
-          </View>
-          <Text style={styles.hint}>
-            Ícono de ejemplo. Por ahora se usan las iniciales del nombre.
-          </Text>
-          <ServerNameField form={form} />
-          {Boolean(form.error) && (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {form.error}
-            </Text>
-          )}
-          <ServerButton
-            title={form.busy ? 'Creando…' : 'Crear servidor'}
-            primary
-            disabled={form.busy}
-            onPress={() => void form.submit()}
-          />
-          <ServerButton title="Cancelar" disabled={form.busy} onPress={cancel} />
+    <KeyboardAwareScrollView contentContainerStyle={styles.content}>
+      <ServerButton
+        title="Volver a mis servidores"
+        onPress={cancel}
+        disabled={form.busy}
+      />
+      <Text style={styles.eyebrow}>UN NUEVO ESPACIO</Text>
+      <Text accessibilityRole="header" style={styles.title}>
+        Crear servidor
+      </Text>
+      <Text style={styles.text}>Empezá con un canal de texto y uno de voz.</Text>
+      <View style={styles.form}>
+        <View style={styles.preview} accessible={false}>
+          <Text style={styles.initials}>{serverInitials(form.name) || 'DS'}</Text>
         </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+        <Text style={styles.hint}>
+          Ícono de ejemplo. Por ahora se usan las iniciales del nombre.
+        </Text>
+        <ServerNameField form={form} />
+        {Boolean(form.error) && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {form.error}
+          </Text>
+        )}
+        <ServerButton
+          title={form.busy ? 'Creando…' : 'Crear servidor'}
+          primary
+          disabled={form.busy}
+          onPress={() => void form.submit()}
+        />
+        <ServerButton title="Cancelar" disabled={form.busy} onPress={cancel} />
+      </View>
+    </KeyboardAwareScrollView>
   );
 }
 
@@ -170,7 +163,7 @@ export function ServerDetails({
   useRefreshAfterFirstFocus(state.retry);
   useRefreshAfterFirstFocus(unread.retry);
   return (
-    <ScrollView contentContainerStyle={styles.content}>
+    <KeyboardAwareScrollView contentContainerStyle={styles.content}>
       <ServerButton title="Volver a mis servidores" onPress={back} />
       <ReadFeedback {...state} />
       <UnreadFeedback {...unread} active={Boolean(unreadAdapter && state.data)} />
@@ -296,7 +289,7 @@ export function ServerDetails({
           <Text style={styles.hint}>Las llamadas estarán disponibles próximamente.</Text>
         </>
       )}
-    </ScrollView>
+    </KeyboardAwareScrollView>
   );
 }
 
