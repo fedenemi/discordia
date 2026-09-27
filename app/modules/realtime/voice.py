@@ -1,0 +1,533 @@
+"""Coordinate authorized voice participants without storing or transporting media.
+
+Each process owns its local sockets. Full presence snapshots travel through the
+existing transient fan-out, on voice-only routing keys. Peers discover one another
+on admission and periodic refresh; remote presence expires after a bounded lease.
+This is eventual room discovery, not a transactional distributed membership store.
+A broker failure removes local voice admission and requires a fresh client join.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import suppress
+from dataclasses import dataclass, field
+from time import monotonic
+from typing import TYPE_CHECKING
+from uuid import UUID, uuid4
+
+from fastapi import WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
+
+from app.integrations.channel_access import ChannelAccessVerifier
+from app.modules.realtime.adapter import FanoutAdapter, FanoutPublishError
+from app.modules.realtime.voice_schemas import (
+    Participant,
+    Presence,
+    RoutedSignal,
+    VoiceEnvelope,
+    VoiceJoin,
+    VoiceLeave,
+    VoiceSignal,
+)
+
+if TYPE_CHECKING:
+    from app.modules.realtime.manager import ConnectionManager
+
+logger = logging.getLogger(__name__)
+HEARTBEAT_SECONDS = 5.0
+PRESENCE_TTL_SECONDS = 15.0
+SOCKET_WRITE_SECONDS = 2.0
+
+
+class VoiceError(Exception):
+    """A stable public error; never includes SDP, ICE, credentials or provider data."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+@dataclass
+class LocalParticipant:
+    """Bind one admitted participant to a local socket and its authorized room."""
+
+    websocket: WebSocket
+    public: Participant
+    server_id: UUID
+    channel_id: UUID
+
+
+@dataclass
+class RemotePresence:
+    """Use local monotonic receipt time; another process's clock is not trusted."""
+
+    snapshot: Presence
+    received_at: float
+
+
+@dataclass
+class Room:
+    """Own one local subscription and temporary observations of remote processes.
+
+    Sequence fences remain after expiry until the room is released, preventing a
+    delayed older snapshot from bringing a departed participant back to life.
+    """
+
+    server_id: UUID
+    local: dict[WebSocket, LocalParticipant] = field(default_factory=dict)
+    remote: dict[UUID, RemotePresence] = field(default_factory=dict)
+    sequences: dict[UUID, int] = field(default_factory=dict)
+    listener: asyncio.Task | None = None
+
+
+class VoiceRooms:
+    """Serialize room transitions, permissions and broker callbacks in one process.
+
+    A single lock makes a switch and its local cleanup inspectable. HTTP checks have
+    the adapter's bounded timeout. Revocation removes connection identity before
+    waiting for this lock, so an in-flight join cannot resurrect a revoked socket.
+    Different devices are independent participants; no distributed account lock is
+    introduced. Audio shutdown remains the client's responsibility.
+    """
+
+    def __init__(
+        self,
+        adapter: FanoutAdapter,
+        verifier: ChannelAccessVerifier,
+        connections: ConnectionManager,
+    ) -> None:
+        self.adapter = adapter
+        self.verifier = verifier
+        self.connections = connections
+        self.instance_id = uuid4()
+        self.rooms: dict[UUID, Room] = {}
+        self.participants: dict[WebSocket, LocalParticipant] = {}
+        self._lock = asyncio.Lock()
+        self._sequence = 0
+        self._pending_release: set[UUID] = set()
+        self._heartbeat: asyncio.Task | None = None
+
+    async def start(self) -> None:
+        """Start the transient adapter before accepting rooms and renewing leases."""
+        await self.adapter.start()
+        self._heartbeat = asyncio.create_task(self._run_heartbeat())
+
+    async def join(self, websocket: WebSocket, command: VoiceJoin) -> None:
+        """Authorize destination before releasing the old room; reject stale identity.
+
+        An unauthorized switch preserves the old room. Once that check succeeds,
+        broker failure can leave the caller outside both rooms rather than pretending
+        the new admission succeeded. Repeated joins to the current room reuse its ID.
+        """
+        async with self._lock:
+            identity = self.connections.identity_for(websocket)
+            if identity is None or not await self.verifier.can_connect_voice(
+                identity[0], command.channel_id, command.server_id
+            ):
+                raise VoiceError("voice_forbidden")
+            if self.connections.identity_for(websocket) != identity:
+                raise VoiceError("voice_forbidden")
+            previous = self.participants.get(websocket)
+            if previous and previous.channel_id == command.channel_id:
+                await self._joined(previous, command.request_id)
+                await self._send_roster(command.channel_id)
+                return
+            await self._prepare_room(command.channel_id, command.server_id)
+            if self.connections.identity_for(websocket) != identity:
+                if not self.rooms[command.channel_id].local:
+                    await self._release_room(command.channel_id)
+                raise VoiceError("voice_forbidden")
+            if previous:
+                await self._remove(previous, "switched")
+            participant = LocalParticipant(
+                websocket,
+                Participant(participant_id=uuid4(), user_id=identity[0]),
+                command.server_id,
+                command.channel_id,
+            )
+            self.participants[websocket] = participant
+            self.rooms[command.channel_id].local[websocket] = participant
+            try:
+                await self._publish_presence(command.channel_id, request_snapshot=True)
+                await self._joined(participant, command.request_id)
+                await self._send_roster(command.channel_id)
+            except (FanoutPublishError, WebSocketDisconnect, RuntimeError):
+                await self._fail_room(command.channel_id)
+                raise VoiceError("voice_unavailable") from None
+
+    async def _prepare_room(self, channel_id: UUID, server_id: UUID) -> None:
+        """Bind before announcing presence; voice and text use separate adapters.
+
+        A prior failed release must succeed before reusing its channel. Keeping that
+        retry fence avoids admitting a socket onto a stale broker subscription. The
+        same channel cannot be interpreted as belonging to a different server.
+        """
+        if channel_id in self.rooms:
+            if self.rooms[channel_id].server_id != server_id:
+                raise VoiceError("voice_forbidden")
+            return
+        try:
+            if channel_id in self._pending_release:
+                await self.adapter.release_subscription(channel_id)
+                self._pending_release.remove(channel_id)
+            await self.adapter.prepare_subscription(channel_id)
+        except Exception:
+            raise VoiceError("voice_unavailable") from None
+        room = Room(server_id)
+        self.rooms[channel_id] = room
+        room.listener = asyncio.create_task(self._listen(channel_id))
+        # The in-memory adapter binds when its iterator starts; RabbitMQ bound above.
+        await asyncio.sleep(0)
+
+    async def _joined(self, participant: LocalParticipant, request_id: UUID) -> None:
+        """Confirm local admission only if logout did not win a broker await.
+
+        Presence publication can yield while another task fences the socket. Withdraw
+        the participant before reporting failure instead of confirming a revoked join.
+        This acknowledgement does not promise complete distributed discovery.
+        """
+        if self.connections.identity_for(participant.websocket) is None:
+            await self._remove(participant, "access_revoked")
+            raise VoiceError("voice_forbidden")
+        await self._send(
+            participant.websocket,
+            {
+                "type": "voice_joined",
+                "request_id": str(request_id),
+                "server_id": str(participant.server_id),
+                "channel_id": str(participant.channel_id),
+                "participant": participant.public.model_dump(mode="json"),
+            },
+        )
+
+    async def leave(self, websocket: WebSocket, command: VoiceLeave) -> None:
+        """Make leave retryable without letting a delayed leave cancel a new join.
+
+        An absent participant is already gone and receives a successful response.
+        A different current participant is a new admission, so an old command must
+        be rejected rather than disconnecting the replacement call.
+        """
+        async with self._lock:
+            participant = self.participants.get(websocket)
+            if participant and participant.public.participant_id != command.participant_id:
+                raise VoiceError("voice_stale_participant")
+            if participant:
+                await self._remove(participant, "left", notify=False)
+            await self._send(
+                websocket,
+                {
+                    "type": "voice_left",
+                    "request_id": str(command.request_id),
+                    "participant_id": str(command.participant_id),
+                    "reason": "left",
+                },
+            )
+
+    async def disconnect(self, websocket: WebSocket, reason: str = "disconnected") -> None:
+        """Remove local presence immediately; a lost departure expires remotely."""
+        async with self._lock:
+            participant = self.participants.get(websocket)
+            if participant:
+                await self._remove(participant, reason)
+
+    async def close_channel(self, channel_id: UUID) -> None:
+        """Withdraw all local voice participants when Servers deletes the channel."""
+        async with self._lock:
+            room = self.rooms.get(channel_id)
+            if room:
+                for participant in list(room.local.values()):
+                    await self._remove(participant, "channel_deleted")
+
+    async def _remove(
+        self,
+        participant: LocalParticipant,
+        reason: str,
+        *,
+        notify: bool = True,
+    ) -> None:
+        """Forget admission before I/O; delivery failure cannot preserve permission.
+
+        Failure to announce departure withdraws the remaining local room too: it
+        cannot safely continue distributed negotiation with a broken transport.
+        Remote instances eventually remove our last advertised participants by lease.
+        """
+        self.participants.pop(participant.websocket, None)
+        room = self.rooms.get(participant.channel_id)
+        if room is None:
+            return
+        room.local.pop(participant.websocket, None)
+        if notify:
+            with suppress(WebSocketDisconnect, RuntimeError):
+                await self._send(
+                    participant.websocket,
+                    {
+                        "type": "voice_left",
+                        "participant_id": str(participant.public.participant_id),
+                        "reason": reason,
+                    },
+                )
+        try:
+            await self._publish_presence(participant.channel_id)
+        except FanoutPublishError:
+            await self._fail_room(participant.channel_id)
+            return
+        if room.local:
+            await self._send_roster(participant.channel_id)
+        else:
+            await self._release_room(participant.channel_id)
+
+    async def signal(self, websocket: WebSocket, command: VoiceSignal) -> None:
+        """Check current sender access and room destination before publishing.
+
+        The receiving process rechecks its local target. Nothing is broadcast to
+        arbitrary client sockets and the client cannot supply the sender identity.
+        No successful publish acknowledgement claims that a peer received the signal.
+        """
+        async with self._lock:
+            sender = self.participants.get(websocket)
+            if sender is None or sender.public.participant_id != command.participant_id:
+                raise VoiceError("voice_stale_participant")
+            if command.target_id == command.participant_id:
+                raise VoiceError("voice_peer_unavailable")
+            if not await self._authorized(sender):
+                await self._remove(sender, "access_revoked")
+                raise VoiceError("voice_forbidden")
+            if command.target_id not in self._roster(sender.channel_id):
+                raise VoiceError("voice_peer_unavailable")
+            envelope = RoutedSignal(
+                instance_id=self.instance_id,
+                server_id=sender.server_id,
+                channel_id=sender.channel_id,
+                sender=sender.public,
+                command=command,
+            )
+            try:
+                await self.adapter.publish(sender.channel_id, envelope.model_dump_json())
+            except FanoutPublishError:
+                await self._fail_room(sender.channel_id)
+                raise VoiceError("voice_unavailable") from None
+
+    async def _authorized(self, participant: LocalParticipant) -> bool:
+        """Recheck identity after HTTP awaits so concurrent logout wins admission.
+
+        A successful Servers response authorizes a resource, not the continued
+        existence of the login session. Revocation may have fenced the socket while
+        that request was outstanding, so both conditions must still hold.
+        """
+        identity = self.connections.identity_for(participant.websocket)
+        return bool(
+            identity
+            and await self.verifier.can_connect_voice(
+                identity[0], participant.channel_id, participant.server_id
+            )
+            and self.connections.identity_for(participant.websocket) == identity
+        )
+
+    def _roster(self, channel_id: UUID) -> dict[UUID, Participant]:
+        """Exclude expired remote snapshots even between heartbeat ticks."""
+        room = self.rooms[channel_id]
+        participants = {p.public.participant_id: p.public for p in room.local.values()}
+        now = monotonic()
+        for presence in room.remote.values():
+            if now - presence.received_at < PRESENCE_TTL_SECONDS:
+                participants.update({p.participant_id: p for p in presence.snapshot.participants})
+        return participants
+
+    async def _send_roster(self, channel_id: UUID) -> None:
+        """Send room-only presence; outsiders and text subscribers receive nothing."""
+        room = self.rooms[channel_id]
+        roster = sorted(self._roster(channel_id).values(), key=lambda p: p.participant_id)
+        event = {
+            "type": "voice_participants",
+            "server_id": str(room.server_id),
+            "channel_id": str(channel_id),
+            "participants": [p.model_dump(mode="json") for p in roster],
+        }
+        for participant in list(room.local.values()):
+            try:
+                await self._send(participant.websocket, event)
+            except (WebSocketDisconnect, RuntimeError):
+                # Remove on the next tick without recursively broadcasting rosters.
+                self.connections.forget_identity(participant.websocket)
+
+    async def _publish_presence(self, channel_id: UUID, *, request_snapshot: bool = False) -> None:
+        """Publish a complete process snapshot; sequences fence delayed duplicates."""
+        room = self.rooms[channel_id]
+        self._sequence += 1
+        event = Presence(
+            instance_id=self.instance_id,
+            server_id=room.server_id,
+            channel_id=channel_id,
+            sequence=self._sequence,
+            participants=[p.public for p in room.local.values()],
+            request_snapshot=request_snapshot,
+        )
+        await self.adapter.publish(channel_id, event.model_dump_json())
+
+    async def _listen(self, channel_id: UUID) -> None:
+        """Validate untrusted broker data; a broken subscription loses admission."""
+        try:
+            async for raw in self.adapter.subscribe(channel_id):
+                try:
+                    envelope = VoiceEnvelope.validate_json(raw)
+                except ValidationError:
+                    logger.warning("Discarding invalid voice envelope")
+                    continue
+                async with self._lock:
+                    room = self.rooms.get(channel_id)
+                    if not room or envelope.channel_id != channel_id:
+                        continue
+                    if envelope.server_id != room.server_id:
+                        continue
+                    if isinstance(envelope, Presence):
+                        await self._receive_presence(room, envelope)
+                    else:
+                        await self._receive_signal(room, envelope)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("Voice subscription failed; requiring a new join")
+            async with self._lock:
+                await self._fail_room(channel_id)
+
+    async def _receive_presence(self, room: Room, event: Presence) -> None:
+        """Merge only newer process snapshots and answer explicit discovery requests."""
+        if event.instance_id == self.instance_id:
+            return
+        if event.sequence <= room.sequences.get(event.instance_id, 0):
+            return
+        room.sequences[event.instance_id] = event.sequence
+        room.remote[event.instance_id] = RemotePresence(event, monotonic())
+        if event.request_snapshot:
+            await self._publish_presence(event.channel_id)
+        await self._send_roster(event.channel_id)
+
+    async def _receive_signal(self, room: Room, event: RoutedSignal) -> None:
+        """Only a live local destination may receive data from a current room peer.
+
+        The sender must still exist in the unexpired roster. Current checks for both
+        users prevent a queued signal from using an old role grant. The target's
+        identity is checked again after those awaits, before writing to its socket.
+        """
+        roster = self._roster(event.channel_id)
+        if roster.get(event.command.participant_id) != event.sender:
+            return
+        target = next(
+            (p for p in room.local.values() if p.public.participant_id == event.command.target_id),
+            None,
+        )
+        if target is None:
+            return
+        if not await self._authorized(target):
+            await self._remove(target, "access_revoked")
+            return
+        if not await self.verifier.can_connect_voice(
+            event.sender.user_id, event.channel_id, event.server_id
+        ):
+            return
+        if self.connections.identity_for(target.websocket) is None:
+            return
+        try:
+            await self._send(
+                target.websocket,
+                {
+                    "type": "voice_signal",
+                    "request_id": str(event.command.request_id),
+                    "channel_id": str(event.channel_id),
+                    "participant_id": str(event.command.participant_id),
+                    "target_id": str(event.command.target_id),
+                    "signal": event.command.signal.model_dump(mode="json"),
+                },
+            )
+        except (WebSocketDisconnect, RuntimeError):
+            await self._remove(target, "disconnected", notify=False)
+
+    async def maintain(self) -> None:
+        """Revalidate local grants and expire remote leases without persisting state.
+
+        A lost leave or dead instance is repaired within TTL plus a heartbeat tick
+        after its last observed snapshot. Live permissions are polled as well, because
+        role-change events are not part of the current Servers event contract.
+        """
+        async with self._lock:
+            for participant in list(self.participants.values()):
+                if not await self._authorized(participant):
+                    await self._remove(participant, "access_revoked")
+            for channel_id, room in list(self.rooms.items()):
+                now = monotonic()
+                room.remote = {
+                    key: value
+                    for key, value in room.remote.items()
+                    if now - value.received_at < PRESENCE_TTL_SECONDS
+                }
+                try:
+                    await self._publish_presence(channel_id, request_snapshot=True)
+                    await self._send_roster(channel_id)
+                except FanoutPublishError:
+                    await self._fail_room(channel_id)
+
+    async def _run_heartbeat(self) -> None:
+        """Refresh discovery and permissions for the lifespan of this process."""
+        while True:
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+            await self.maintain()
+
+    async def _fail_room(self, channel_id: UUID) -> None:
+        """Withdraw local admission on transport failure; remote copies expire."""
+        room = self.rooms.get(channel_id)
+        if room is None:
+            return
+        for participant in list(room.local.values()):
+            self.participants.pop(participant.websocket, None)
+            with suppress(WebSocketDisconnect, RuntimeError):
+                await self._send(
+                    participant.websocket,
+                    {
+                        "type": "voice_left",
+                        "participant_id": str(participant.public.participant_id),
+                        "reason": "unavailable",
+                    },
+                )
+        await self._release_room(channel_id)
+
+    async def _release_room(self, channel_id: UUID) -> None:
+        """Cancel the listener before releasing its transient queue.
+
+        The adapter retains failed cleanup handles for a later retry. A release
+        failure must not retain participants or silently grant a new admission.
+        """
+        room = self.rooms.pop(channel_id, None)
+        if room and room.listener and room.listener is not asyncio.current_task():
+            room.listener.cancel()
+            await asyncio.gather(room.listener, return_exceptions=True)
+        try:
+            await self.adapter.release_subscription(channel_id)
+        except Exception:
+            self._pending_release.add(channel_id)
+            logger.warning("Voice subscription cleanup failed")
+
+    @staticmethod
+    async def _send(websocket: WebSocket, event: dict) -> None:
+        """Bound writes so a stalled client cannot indefinitely hold the room lock.
+
+        Room transitions serialize local state and socket events. An unlimited write
+        would also block departure and revocation for other participants. Translating
+        timeout to a socket failure makes the caller withdraw that admission.
+        """
+        try:
+            async with asyncio.timeout(SOCKET_WRITE_SECONDS):
+                await websocket.send_json(event)
+        except TimeoutError:
+            raise RuntimeError("voice socket write timed out") from None
+
+    async def close(self) -> None:
+        """Stop renewal, announce departure when possible, then close the adapter."""
+        if self._heartbeat:
+            self._heartbeat.cancel()
+            await asyncio.gather(self._heartbeat, return_exceptions=True)
+        async with self._lock:
+            for participant in list(self.participants.values()):
+                await self._remove(participant, "shutdown")
+        await self.adapter.close()
