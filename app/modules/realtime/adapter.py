@@ -1,7 +1,7 @@
 """Define the realtime fan-out boundary and its process-local implementation.
 
-The adapter distributes already-persisted events; it is deliberately not message
-history. Durable recovery remains in MongoDB and uses channel sequence cursors.
+The adapter distributes transient events; it is deliberately not message history.
+Text recovery reads MongoDB sequences; voice instead rejoins and negotiates afresh.
 External broker implementations live under :mod:`app.integrations`.
 """
 
@@ -12,11 +12,11 @@ from uuid import UUID
 
 
 class FanoutAdapter(Protocol):
-    """Distribute persisted realtime events to every subscribed service process.
+    """Distribute transient realtime events to every subscribed service process.
 
     Implementations may deliver duplicates or lose a transient live event during an
-    outage. Callers preserve the persisted message identifier and sequence so clients
-    can deduplicate and recover gaps from MongoDB after reconnecting.
+    outage. Text callers recover persisted sequences from MongoDB; voice callers
+    expire presence and require a new join. The adapter owns neither recovery rule.
     """
 
     async def start(self) -> None:
@@ -29,11 +29,11 @@ class FanoutAdapter(Protocol):
         ...
 
     async def publish(self, channel_id: UUID, message_json: str) -> None:
-        """Attempt live distribution of an already-persisted channel event.
+        """Attempt live distribution of a channel event without a durability guarantee.
 
-        Success is only a live-delivery result, not a durability guarantee. The
-        caller has already committed the message and must preserve its acknowledgement
-        even when this operation raises :class:`FanoutPublishError`.
+        Success confirms broker publication, not a recipient socket write. Text keeps
+        its earlier persistence acknowledgement on failure; voice withdraws admission
+        rather than pretending negotiation can continue through an unavailable broker.
         """
         ...
 
@@ -50,8 +50,8 @@ class FanoutAdapter(Protocol):
         """Yield transient events received for one prepared channel.
 
         The iterator belongs to one process-level listener, not one WebSocket. Delivery
-        may be duplicated or interrupted, so consumers join it to durable history by
-        sequence instead of treating iteration as an exactly-once stream.
+        may be duplicated or interrupted. Text consumers recover history by sequence;
+        voice consumers use temporary peer identities and never replay old signals.
         """
         ...
 

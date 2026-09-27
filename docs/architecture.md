@@ -9,7 +9,7 @@ the same client lifecycle. It does not transport media.
 - MongoDB currently defines channel text history, stream counters/deletion fences,
   and a metadata outbox, with versioned validators and indexes. Reactions and
   attachments remain optional and deferred.
-- The future WebSocket protocol will carry messaging commands and ephemeral WebRTC signaling.
+- The WebSocket protocol carries messaging commands and ephemeral WebRTC signaling.
 - WebRTC carries audio, video, and screen media directly between clients.
 - Servers owns channels, memberships, roles, and permission truth.
 - Communications enforces an approved access decision before admitting a client
@@ -172,3 +172,38 @@ Communications uses a hybrid RabbitMQ topology:
 - Process-local revocation queues also bind the event to evict active WebSockets in memory and emit a `channel_deleted` error event.
 
 `ChannelDeletionHandler` immediately sets a persistent fence (`deleted_at`, `deletion_event_id`) in `channel_streams` (creating a tombstone if no messages were ever sent), rejecting subsequent writes and replays with `ChannelStreamFencedError`. Owned messages and unleased `message_created` outbox events are deleted in bounded batches of 500 documents. Once empty, an atomic transaction transitions the stream tombstone with `history_purged_at` and enqueues a `communications.channel_history_deleted.v1` outbox acknowledgement. The outbox processor retries this acknowledgement indefinitely with bounded backoff, and duplicate requests safely rearm or reconstruct the acknowledgement from the stream tombstone.
+
+## Voice rooms
+
+Voice shares authenticated sockets and revocation enforcement with text, while
+`VoiceRooms` owns room admission, per-connection participant identities, current
+`connect_voice` checks and transient presence/signaling. Its separate fan-out
+adapter uses `voice.<channel-id>` routes so SDP/ICE cannot enter text history or
+sequence recovery. No voice state is written to MongoDB.
+
+Each process announces its local participants. Snapshot discovery and timed
+renewal converge remote rosters; expiry clears silent instances. This is eventual
+presence, not a shared transactional roster. The clients close media when voice
+admission ends. [ADR 0003](adr/0003-transient-voice-rooms.md) explains the decisions;
+[the voice protocol](voice-protocol.md) defines commands, errors and lifecycle.
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Rooms as VoiceRooms A
+    participant Servers
+    participant Broker as RabbitMQ voice routes
+    participant Other as VoiceRooms B
+    Client->>Rooms: voice_join over authenticated /ws
+    Rooms->>Servers: connect_voice decision
+    Servers-->>Rooms: current admission
+    Rooms-->>Client: voice_joined
+    Rooms->>Broker: local presence + snapshot request
+    Broker->>Other: discover remote peers
+    Other->>Broker: local presence snapshot
+    Broker->>Rooms: remote peers
+    Rooms-->>Client: voice_participants
+    Client->>Rooms: directed offer / answer / ICE
+    Rooms->>Broker: authorized peer signal
+    Broker->>Other: forward only to admitted target socket
+```

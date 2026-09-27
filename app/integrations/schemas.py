@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 
 class ChannelAccessDecisionRequest(BaseModel):
-    """Payload sent to Servers to query text channel access admission."""
+    """Payload sent to Servers for a current channel permission decision."""
 
     user_id: UUID
     channel_id: UUID
