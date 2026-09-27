@@ -102,6 +102,9 @@ Application clients must use the gateway.
 be published as a client route. Cookie refresh/logout requires
 `AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS`;
 native body-token operations do not use browser ambient authority.
+HTTPS browser cookies are Secure, SameSite=None, and Partitioned so Web and Gateway
+may use distinct Render hosts; local HTTP retains SameSite=Lax. Keep the exact
+browser origin in the allowlist for the HTTPS deployment.
 Render production requires the runtime-only `GATEWAY_SERVICE_CREDENTIAL` on both
 client and session-validation routes. Kong injects it after stripping any
 client-supplied value; liveness and readiness remain public.

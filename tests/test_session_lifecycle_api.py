@@ -150,11 +150,17 @@ def test_native_refresh_rotates_only_through_the_response_body(settings: Setting
     assert session_lifecycle.presented_refresh_tokens == [PRESENTED_TOKEN]
 
 
+@pytest.mark.parametrize("secure", [False, True])
 def test_browser_refresh_requires_origin_and_rotates_only_the_cookie(
     settings: Settings,
+    secure: bool,
 ) -> None:
     session_lifecycle = RecordingLifecycleService()
-    with client(trusted_settings(settings), session_lifecycle) as test_client:
+    configured = trusted_settings(settings)
+    configured = configured.model_copy(
+        update={"auth": configured.auth.model_copy(update={"refresh_cookie_secure": secure})}
+    )
+    with client(configured, session_lifecycle) as test_client:
         test_client.cookies.set("discordia_refresh", PRESENTED_TOKEN, path="/api/v1/users/sessions")
         response = test_client.post(
             "/api/v1/users/sessions/refresh",
@@ -166,12 +172,22 @@ def test_browser_refresh_requires_origin_and_rotates_only_the_cookie(
     assert f"discordia_refresh={REPLACEMENT_TOKEN}" in response.headers["set-cookie"]
     assert "expires=" in response.headers["set-cookie"].lower()
     assert "Max-Age" not in response.headers["set-cookie"]
+    assert f"SameSite={'none' if secure else 'lax'}" in response.headers["set-cookie"]
+    assert ("Secure" in response.headers["set-cookie"]) is secure
+    assert ("Partitioned" in response.headers["set-cookie"]) is secure
     assert session_lifecycle.presented_refresh_tokens == [PRESENTED_TOKEN]
 
 
-def test_browser_refresh_rejects_an_untrusted_origin_before_rotation(settings: Settings) -> None:
+@pytest.mark.parametrize("secure", [False, True])
+def test_browser_refresh_rejects_an_untrusted_origin_before_rotation(
+    settings: Settings, secure: bool
+) -> None:
     session_lifecycle = RecordingLifecycleService()
-    with client(trusted_settings(settings), session_lifecycle) as test_client:
+    configured = trusted_settings(settings)
+    configured = configured.model_copy(
+        update={"auth": configured.auth.model_copy(update={"refresh_cookie_secure": secure})}
+    )
+    with client(configured, session_lifecycle) as test_client:
         test_client.cookies.set("discordia_refresh", PRESENTED_TOKEN, path="/api/v1/users/sessions")
         response = test_client.post(
             "/api/v1/users/sessions/refresh",
@@ -231,9 +247,16 @@ def test_refresh_rejects_ambiguous_or_noncurrent_credentials(settings: Settings)
     assert rejected.json()["code"] == "invalid_session"
 
 
-def test_cookie_logout_is_idempotent_and_clears_browser_state(settings: Settings) -> None:
+@pytest.mark.parametrize("secure", [False, True])
+def test_cookie_logout_is_idempotent_and_clears_browser_state(
+    settings: Settings, secure: bool
+) -> None:
     session_lifecycle = RecordingLifecycleService()
-    with client(trusted_settings(settings), session_lifecycle) as test_client:
+    configured = trusted_settings(settings)
+    configured = configured.model_copy(
+        update={"auth": configured.auth.model_copy(update={"refresh_cookie_secure": secure})}
+    )
+    with client(configured, session_lifecycle) as test_client:
         test_client.cookies.set("discordia_refresh", PRESENTED_TOKEN, path="/api/v1/users/sessions")
         first = test_client.delete(
             "/api/v1/users/sessions/current",
@@ -246,15 +269,24 @@ def test_cookie_logout_is_idempotent_and_clears_browser_state(settings: Settings
     assert first.headers["cache-control"] == "no-store"
     assert "discordia_refresh=" in first.headers["set-cookie"]
     assert "Max-Age=0" in first.headers["set-cookie"]
+    assert f"SameSite={'none' if secure else 'lax'}" in first.headers["set-cookie"]
+    assert ("Secure" in first.headers["set-cookie"]) is secure
+    assert ("Partitioned" in first.headers["set-cookie"]) is secure
     assert second.status_code == 204
     assert session_lifecycle.logout_refresh_tokens == [PRESENTED_TOKEN, None]
 
 
+@pytest.mark.parametrize("secure", [False, True])
 def test_cookie_logout_rejects_an_untrusted_origin_before_revocation(
     settings: Settings,
+    secure: bool,
 ) -> None:
     session_lifecycle = RecordingLifecycleService()
-    with client(trusted_settings(settings), session_lifecycle) as test_client:
+    configured = trusted_settings(settings)
+    configured = configured.model_copy(
+        update={"auth": configured.auth.model_copy(update={"refresh_cookie_secure": secure})}
+    )
+    with client(configured, session_lifecycle) as test_client:
         test_client.cookies.set("discordia_refresh", PRESENTED_TOKEN, path="/api/v1/users/sessions")
         response = test_client.delete(
             "/api/v1/users/sessions/current",
