@@ -125,6 +125,11 @@ async def _broker_is_ready(request: Request) -> bool:
             ):
                 return False
             if (
+                hasattr(request.app.state, "voice_adapter")
+                and not await request.app.state.voice_adapter.is_ready()
+            ):
+                return False
+            if (
                 hasattr(request.app.state, "revocation_consumer")
                 and not await request.app.state.revocation_consumer.is_ready()
             ):

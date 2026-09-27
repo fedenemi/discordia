@@ -49,6 +49,7 @@ from app.modules.messages.router import router as messages_router
 from app.modules.realtime.adapter import FanoutAdapter, MemoryFanoutAdapter
 from app.modules.realtime.manager import ConnectionManager
 from app.modules.realtime.router import router as realtime_router
+from app.modules.realtime.voice import VoiceRooms
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -127,6 +128,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         else:
             fanout_adapter = MemoryFanoutAdapter()
         connection_manager = ConnectionManager(fanout_adapter, repository=repository)
+        voice_adapter = (
+            RabbitMQFanoutAdapter(resolved_settings.rabbitmq, topic_prefix="voice")
+            if resolved_settings.rabbitmq is not None
+            else MemoryFanoutAdapter()
+        )
+        connection_manager.voice = VoiceRooms(voice_adapter, verifier, connection_manager)
+        application.state.voice_adapter = voice_adapter
         application.state.fanout_adapter = fanout_adapter
         application.state.connection_manager = connection_manager
         revocation_consumer: RabbitMQRevocationConsumer | MemoryRevocationConsumer
@@ -159,6 +167,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             outbox_processor.start()
             await fanout_adapter.start()
+            await connection_manager.voice.start()
             await revocation_consumer.start()
             await event_consumer.start()
             yield
