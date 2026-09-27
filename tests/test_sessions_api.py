@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
@@ -37,8 +38,13 @@ def client(settings: Settings, service) -> TestClient:
     return TestClient(application)
 
 
-def test_cookie_delivery_never_exposes_refresh_token_in_json(settings: Settings) -> None:
-    with client(settings, SuccessfulLoginService()) as test_client:
+@pytest.mark.parametrize("secure", [False, True])
+def test_cookie_delivery_never_exposes_refresh_token_in_json(
+    settings: Settings, secure: bool
+) -> None:
+    auth = settings.auth.model_copy(update={"refresh_cookie_secure": secure})
+    configured = settings.model_copy(update={"auth": auth})
+    with client(configured, SuccessfulLoginService()) as test_client:
         response = test_client.post(
             "/api/v1/users/sessions",
             json={
@@ -54,8 +60,10 @@ def test_cookie_delivery_never_exposes_refresh_token_in_json(settings: Settings)
     cookie = response.headers["set-cookie"]
     assert "discordia_refresh=opaque-refresh-token" in cookie
     assert "HttpOnly" in cookie
-    assert "SameSite=lax" in cookie
+    assert f"SameSite={'none' if secure else 'lax'}" in cookie
     assert "Path=/api/v1/users/sessions" in cookie
+    assert ("Secure" in cookie) is secure
+    assert ("Partitioned" in cookie) is secure
 
 
 def test_body_delivery_never_sets_refresh_cookie(settings: Settings) -> None:
