@@ -11,6 +11,7 @@ from app.modules.messages.repository import MessageRepository
 from app.modules.messages.schemas import (
     MAX_SIGNED_INT64,
     ChannelHistoryResponse,
+    EditMessageCommand,
     MessageResult,
     SendMessageCommand,
 )
@@ -48,6 +49,15 @@ class MessageService:
         outage cannot make the router lie about whether MongoDB accepted the message.
         """
         return await self._repository.save_message(command)
+
+    async def edit_message(self, command: EditMessageCommand) -> MessageResult:
+        """Persist an author's text edit before any live delivery is attempted.
+
+        The repository owns the author predicate and atomic revision increment so a
+        second connection cannot overwrite a newer result with an old read. This
+        returns the committed state for the sender acknowledgement and fan-out.
+        """
+        return await self._repository.edit_message(command)
 
     async def get_channel_history(
         self,

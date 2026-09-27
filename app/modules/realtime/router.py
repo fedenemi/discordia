@@ -17,19 +17,30 @@ from app.integrations.channel_access import ChannelAccessVerifier, get_channel_a
 from app.modules.messages.deps import get_message_service
 from app.modules.messages.exceptions import (
     ChannelStreamFencedError,
+    MessageEditUnavailableError,
+    MessageNotFoundError,
     MessageValidationError,
     SequenceAllocationError,
 )
-from app.modules.messages.schemas import SendMessageCommand as InternalSendMessageCommand
+from app.modules.messages.schemas import (
+    EditMessageCommand as InternalEditMessageCommand,
+)
+from app.modules.messages.schemas import MessageResult
+from app.modules.messages.schemas import (
+    SendMessageCommand as InternalSendMessageCommand,
+)
 from app.modules.messages.service import MessageService
 from app.modules.realtime.adapter import FanoutPublishError, FanoutSubscriptionError
 from app.modules.realtime.manager import AlreadySubscribedError, ConnectionManager
 from app.modules.realtime.schemas import (
     ChannelMessageEvent,
     ConnectedEvent,
+    EditMessageCommand,
     ErrorEvent,
     MessageAckEvent,
     MessageDeletedEvent,
+    MessageEditAckEvent,
+    MessageUpdatedEvent,
     SendMessageCommand,
     SubscribeCommand,
     SubscribedEvent,
@@ -227,6 +238,72 @@ async def _handle_send_message(
         await websocket.send_json(err.model_dump(mode="json"))
 
 
+async def _handle_edit_message(
+    websocket: WebSocket,
+    current_user_id: UUID,
+    data: dict[str, Any],
+    access_verifier: ChannelAccessVerifier,
+    message_service: MessageService,
+    manager: ConnectionManager,
+) -> None:
+    """Check current channel access, commit an author's edit, then publish it.
+
+    Subscription admission can predate a permission change, so each edit asks
+    Servers for current view access. MongoDB checks author ownership in the update
+    predicate. A durable acknowledgement precedes transient fan-out, matching the
+    send path's honest response if the broker is unavailable.
+    """
+    try:
+        cmd = EditMessageCommand.model_validate(data)
+    except ValidationError:
+        err = ErrorEvent(code="invalid_format", message="Invalid edit message command")
+        await websocket.send_json(err.model_dump(mode="json"))
+        return
+    if not await access_verifier.can_view_channel(current_user_id, cmd.channel_id):
+        err = ErrorEvent(code="forbidden", message="Access denied to channel")
+        await websocket.send_json(err.model_dump(mode="json"))
+        return
+
+    internal_cmd = InternalEditMessageCommand(
+        channel_id=cmd.channel_id,
+        message_id=cmd.message_id,
+        author_id=current_user_id,
+        content=cmd.content,
+    )
+    try:
+        result = await message_service.edit_message(internal_cmd)
+    except (MessageNotFoundError, ChannelStreamFencedError):
+        err = ErrorEvent(code="not_found", message="Message not found")
+        await websocket.send_json(err.model_dump(mode="json"))
+        return
+    except MessageEditUnavailableError:
+        err = ErrorEvent(code="edit_unavailable", message="Message edit temporarily unavailable")
+        await websocket.send_json(err.model_dump(mode="json"))
+        return
+
+    await _publish_edited_message(websocket, cmd.channel_id, result, manager)
+
+
+async def _publish_edited_message(
+    websocket: WebSocket,
+    channel_id: UUID,
+    result: MessageResult,
+    manager: ConnectionManager,
+) -> None:
+    """Acknowledge the durable edit before attempting transient channel fan-out."""
+    ack = MessageEditAckEvent(message=result)
+    await websocket.send_json(ack.model_dump(mode="json"))
+    event = MessageUpdatedEvent(channel_id=channel_id, message=result)
+    try:
+        await manager.adapter.publish(channel_id, event.model_dump_json())
+    except FanoutPublishError:
+        err = ErrorEvent(
+            code="delivery_unavailable",
+            message="Message was edited but live delivery is temporarily unavailable",
+        )
+        await websocket.send_json(err.model_dump(mode="json"))
+
+
 @router.websocket("/ws")
 async def websocket_connection(
     websocket: WebSocket,
@@ -281,6 +358,10 @@ async def websocket_connection(
                     break
             elif command_type == "send_message":
                 await _handle_send_message(
+                    websocket, current_user_id, data, access_verifier, message_service, manager
+                )
+            elif command_type == "edit_message":
+                await _handle_edit_message(
                     websocket, current_user_id, data, access_verifier, message_service, manager
                 )
             elif command_type == "websocket.disconnect":
