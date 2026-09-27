@@ -9,6 +9,10 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const canonicalUuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+function assertNotAborted(signal: AbortSignal) {
+  if (signal.aborted) throw new UnreadError('network_error');
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -111,7 +115,7 @@ export function createGatewayUnreadAdapter({
     if (signal.aborted) cancel();
     const timeout = setTimeout(cancel, REQUEST_TIMEOUT_MS);
     try {
-      controller.signal.throwIfAborted();
+      assertNotAborted(controller.signal);
       const response = await fetcher(path, {
         method,
         signal: controller.signal,
@@ -134,7 +138,7 @@ export function createGatewayUnreadAdapter({
           throw new UnreadError('unexpected_response');
         }
       }
-      controller.signal.throwIfAborted();
+      assertNotAborted(controller.signal);
       requireSession(session.identity);
       return value;
     } catch (error) {
@@ -155,7 +159,7 @@ export function createGatewayUnreadAdapter({
       if (signal.aborted) cancel();
       const timeout = setTimeout(cancel, REQUEST_TIMEOUT_MS);
       try {
-        controller.signal.throwIfAborted();
+        assertNotAborted(controller.signal);
         const response = await fetcher(
           `${base}/${encodeURIComponent(serverId)}/unread`,
           {
@@ -176,7 +180,7 @@ export function createGatewayUnreadAdapter({
         } catch {
           throw new UnreadError('unexpected_response');
         }
-        controller.signal.throwIfAborted();
+        assertNotAborted(controller.signal);
         requireSession(session.identity);
         return parseSnapshot(value, serverId);
       } catch (error) {
