@@ -146,6 +146,14 @@ them. The `after` cursor tracks message creation positions, so a reconnecting cl
 also refreshes current history to reconcile edits or deletions of older messages.
 Clients wait for `subscribed` before their first HTTP history read.
 
+An author edits existing text through `edit_message` on the authenticated WebSocket,
+providing `channel_id`, `message_id`, and valid `content`. The sender receives
+`message_edit_ack` with the saved message state; current subscribers receive
+`message_updated` with the same state. Each edit checks current channel view access,
+and only the stored author may change an active message. A failed live publish
+reports `delivery_unavailable` after the durable acknowledgement; reconnecting
+clients refresh history to reconcile edits older than their creation cursor.
+
 Revocation queues are deliberately different: each configured Communications instance
 needs its own stable `RABBITMQ_REVOCATION_QUEUE_NAME`. Those queues are durable so a
 logout or membership-removal event waits through a temporary consumer restart. Never

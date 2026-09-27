@@ -24,8 +24,8 @@ longer-lived state changes should be propagated through idempotent events.
 
 The `/ws` endpoint handles realtime bidirectional channel messaging over WebSocket.
 It defines standard command and event envelopes:
-- Client commands: `subscribe` (subscribes connection to a channel topic, with optional `after` sequence cursor for reconnect recovery) and `send_message` (submits message content with client-allocated UUID).
-- Server events: `connected` (socket handshake ready), `subscribed` with `channel_id` (channel admission and replay complete; live delivery active), `message_ack` (sender persistence acknowledgement), `message_created` (persisted message for subscribers), and `error` (structured failure). The `message_updated` and `message_deleted` envelopes are defined and accepted by live delivery, but the dependent edit/delete workflows do not publish them yet.
+- Client commands: `subscribe` (subscribes connection to a channel topic, with optional `after` sequence cursor for reconnect recovery), `send_message` (submits message content with client-allocated UUID), and `edit_message` (replaces the author's existing text using `channel_id`, `message_id`, and `content`). The authenticated user comes from the Gateway-injected WebSocket handshake headers, never from a command body.
+- Server events: `connected` (socket handshake ready), `subscribed` with `channel_id` (channel admission and replay complete; live delivery active), `message_ack` and `message_edit_ack` (sender persistence acknowledgements carrying the current message), `message_created` and `message_updated` (persisted state for subscribers), and `error` (structured failure). `message_deleted` is accepted by live delivery; the dependent delete workflow does not publish it yet.
 
 ### Message mutation contract
 
@@ -39,16 +39,26 @@ message is active and unedited. An edited message has nonempty `content` and an
 `deleted_at` date; it keeps its row and sequence so recovery can advance past it
 without displaying removed text. HTTP history filters tombstones from its pages.
 
-The future `message_updated` and `message_deleted` WebSocket events carry
+The `message_updated` and future `message_deleted` WebSocket events carry
 `channel_id` and the full current message state. Their `message.sequence` is the
 original creation position, not a new channel cursor. Live delivery validates and
 forwards mutation events without advancing the creation cursor. Recovery emits a
 `message_deleted` event for tombstones after `subscribe.after`; edits on earlier
 sequences require the client to refresh current history and apply the highest
-revision per message. The dependent edit/delete workflows must add the transactional
-mutation writes and publication before these envelopes are emitted live. No
-notification-outbox event for mutations is defined because Notifications has no
-current mutation consumer.
+revision per message. An edit checks current view access with Servers on every
+command, then MongoDB atomically requires the authenticated author and an active
+message before changing only its text, edit time, and revision. The edit also
+temporarily advances the stream's `last_message_at` inside the same MongoDB
+transaction so a concurrent channel deletion fence conflicts with the edit.
+It restores the timestamp before commit, preserving the creation time bound for
+later sends. The temporary advance is at least one millisecond to avoid a no-op
+guard. Concurrent edits by the same author resolve by commit order; clients
+apply the highest revision when live events arrive out of order. A missing,
+deleted, or foreign message gets the same `not_found` error. Transient write conflicts retry a bounded number of
+times; exhaustion returns `edit_unavailable` without an acknowledgement. The delete
+workflow must add its mutation write and publication before deletion envelopes are
+emitted live. No notification-outbox event for mutations is defined because
+Notifications has no current mutation consumer.
 
 ### Reconnect recovery
 
@@ -67,7 +77,7 @@ Missing or malformed identities are rejected with WebSocket close code `1008` (P
 Violation) prior to accepting the connection.
 
 Channel operations are verified via the `ChannelAccessVerifier` port:
-- `can_view_channel(user_id, channel_id)`: gates the `subscribe` command.
+- `can_view_channel(user_id, channel_id)`: gates `subscribe` and every `edit_message` command, including on an already subscribed socket. Read-only channel access still permits an author to correct their own text.
 - `can_send_message(user_id, channel_id)`: gates the `send_message` command.
 
 In integrated environments, `HttpServersChannelAccessVerifier` checks permissions against Servers at `POST /internal/v1/channel-access-decisions`. Standalone development uses `DefaultChannelAccessVerifier`.
