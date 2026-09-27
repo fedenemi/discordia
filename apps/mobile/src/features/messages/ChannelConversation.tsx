@@ -2,6 +2,7 @@ import * as Crypto from 'expo-crypto';
 import {
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   Text,
   TextInput,
@@ -22,6 +23,7 @@ type Props = Readonly<{
   serverName: string;
   serverId: string;
   channelName: string;
+  channelTopic?: string;
   channelId: string;
   adapter: ChannelMessagesAdapter;
   unreadAdapter?: UnreadAdapter;
@@ -39,6 +41,7 @@ export function ChannelConversation({
   serverName,
   serverId,
   channelName,
+  channelTopic,
   channelId,
   adapter,
   unreadAdapter,
@@ -56,15 +59,15 @@ export function ChannelConversation({
     contiguousSequence: conversation.contiguousSequence,
     adapter: unreadAdapter,
   });
-  const remaining = CHANNEL_MESSAGE_MAX_LENGTH - [...conversation.draft].length;
-
   return (
     <KeyboardAvoidingView
       style={styles.body}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView
+        automaticallyAdjustKeyboardInsets
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.content}
+        contentContainerStyle={styles.messageScrollContent}
         onLayout={read.onViewportLayout}
         onScroll={event => read.onScroll(event.nativeEvent.contentOffset.y)}
         scrollEventThrottle={16}>
@@ -76,7 +79,7 @@ export function ChannelConversation({
             <Text accessibilityRole="header" style={styles.title}>
               # {channelName}
             </Text>
-            <Text style={styles.text}>Conversá con las personas de {serverName}.</Text>
+            {channelTopic ? <Text style={styles.text}>{channelTopic}</Text> : null}
           </View>
           <Text
             accessibilityLiveRegion="polite"
@@ -177,11 +180,13 @@ export function ChannelConversation({
             ))
           )}
         </View>
+      </ScrollView>
 
-        <View style={styles.messageComposer}>
-          <Text nativeID="channel-message-label" style={styles.fieldLabel}>
-            Mensaje para #{channelName}
-          </Text>
+      <View style={styles.messageComposer}>
+        <Text nativeID="channel-message-label" style={styles.fieldLabel}>
+          Mensaje para #{channelName}
+        </Text>
+        <View style={styles.messageComposerRow}>
           <TextInput
             accessibilityLabel={`Mensaje para #${channelName}`}
             accessibilityLabelledBy="channel-message-label"
@@ -194,30 +199,46 @@ export function ChannelConversation({
             placeholderTextColor="#A6A6B8"
             style={[
               styles.input,
-              styles.textarea,
+              styles.messageInput,
               Boolean(conversation.draftError) && styles.invalid,
             ]}
           />
-          {Boolean(conversation.draftError) && (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {conversation.draftError}
-            </Text>
-          )}
-          <Text style={[styles.hint, remaining < 0 && styles.messageCountOver]}>
-            {Math.max(0, remaining)} caracteres disponibles
-          </Text>
-          <ServerButton
-            title={conversation.sending ? 'Enviando…' : 'Enviar mensaje'}
-            primary
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Enviar mensaje"
+            accessibilityHint={`Enviar a #${channelName}`}
+            accessibilityState={{
+              disabled:
+                conversation.sending ||
+                conversation.forbidden ||
+                conversation.status !== 'connected',
+              busy: conversation.sending,
+            }}
             disabled={
               conversation.sending ||
               conversation.forbidden ||
               conversation.status !== 'connected'
             }
             onPress={() => void conversation.send()}
-          />
+            style={({ pressed }) => [
+              styles.messageSend,
+              (conversation.sending ||
+                conversation.forbidden ||
+                conversation.status !== 'connected') &&
+                styles.disabled,
+              pressed && styles.pressed,
+            ]}>
+            <Text accessibilityElementsHidden style={styles.messageSendIcon}>
+              ➤
+            </Text>
+          </Pressable>
         </View>
-      </ScrollView>
+        {Boolean(conversation.draftError) && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {conversation.draftError}
+          </Text>
+        )}
+      </View>
     </KeyboardAvoidingView>
   );
 }

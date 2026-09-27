@@ -62,7 +62,7 @@ function text(root: TestInstance, value: string) {
 function press(root: TestInstance, label: string) {
   const target = root
     .queryAll(node => typeof node.props.onPress === 'function')
-    .find(node => text(node, label));
+    .find(node => node.props.accessibilityLabel === label || text(node, label));
   const onPress: unknown = target?.props.onPress;
   if (typeof onPress !== 'function') throw new Error(`Button not found: ${label}`);
   onPress();
@@ -83,6 +83,46 @@ async function settle(action: () => void) {
 }
 
 describe('Mobile channel conversation', () => {
+  it('shows the channel topic without generic server copy or a character counter', async () => {
+    const adapter: ChannelMessagesAdapter = {
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    };
+    const view: Root = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => {
+      view.render(
+        <ChannelConversation
+          serverName="Comunidad"
+          serverId="server-1"
+          channelName="random"
+          channelTopic="Charlas sin tema fijo"
+          channelId="channel-1"
+          adapter={adapter}
+          back={vi.fn()}
+        />,
+      );
+    });
+
+    expect(text(view.container, 'Charlas sin tema fijo')).toBeDefined();
+    expect(
+      text(view.container, 'Conversá con las personas de Comunidad.'),
+    ).toBeUndefined();
+    expect(
+      view.container.queryAll(node =>
+        node.children.some(child =>
+          typeof child === 'string' ? child.includes('caracteres disponibles') : false,
+        ),
+      ),
+    ).toHaveLength(0);
+    const send = view.container
+      .queryAll(node => node.props.accessibilityLabel === 'Enviar mensaje')
+      .at(0);
+    expect(send && text(send, '➤')).toBeDefined();
+    await act(async () => view.unmount());
+  });
+
   it('shows recent history and loads older messages through the shared cursor', async () => {
     const message = (sequence: number): ChannelMessage => ({
       id: `message-${sequence}`,
@@ -179,7 +219,7 @@ describe('Mobile channel conversation', () => {
     expect(text(view.container, 'No tenés permiso para usar este canal.')).toBeDefined();
     const sendButton = view.container
       .queryAll(node => typeof node.props.onPress === 'function')
-      .find(node => text(node, 'Enviar mensaje'));
+      .find(node => node.props.accessibilityLabel === 'Enviar mensaje');
     expect(sendButton?.props.disabled).toBe(true);
     expect(text(view.container, 'Reintentar conexión')).toBeUndefined();
     await settle(() => press(view.container, 'Enviar mensaje'));
@@ -226,7 +266,7 @@ describe('Mobile channel conversation', () => {
     expect(close).toHaveBeenCalledOnce();
     const sendButton = view.container
       .queryAll(node => typeof node.props.onPress === 'function')
-      .find(node => text(node, 'Enviar mensaje'));
+      .find(node => node.props.accessibilityLabel === 'Enviar mensaje');
     expect(sendButton?.props.disabled).toBe(true);
 
     await act(async () => view.unmount());
@@ -343,7 +383,7 @@ describe('Mobile channel conversation', () => {
     expect(input(view.container).props.value).toBe('');
     const sendButton = view.container
       .queryAll(node => typeof node.props.onPress === 'function')
-      .find(node => text(node, 'Enviar mensaje'));
+      .find(node => node.props.accessibilityLabel === 'Enviar mensaje');
     expect(sendButton?.props.disabled).toBe(true);
     await act(async () => view.unmount());
   });

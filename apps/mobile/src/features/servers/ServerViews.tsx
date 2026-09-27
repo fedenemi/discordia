@@ -315,6 +315,7 @@ export function ChannelRoute({
         serverName={state.data.name}
         serverId={serverId}
         channelName={channel.name}
+        channelTopic={channel.topic}
         channelId={channelId}
         adapter={messagesAdapter}
         unreadAdapter={unreadAdapter}
