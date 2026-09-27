@@ -1,4 +1,5 @@
 import logging
+from contextlib import nullcontext
 from typing import Protocol
 from uuid import UUID
 
@@ -11,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 class ChannelAccessVerifier(Protocol):
-    """Contract for verifying user admission to text channels."""
+    """Servers-owned admission decisions for text and voice channels."""
 
     async def can_view_channel(
         self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
@@ -23,6 +24,10 @@ class ChannelAccessVerifier(Protocol):
         self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
     ) -> bool:
         """Return True if the user is authorized to post messages in the channel."""
+        ...
+
+    async def can_connect_voice(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
+        """Require current voice admission for the requested server and channel."""
         ...
 
 
@@ -43,6 +48,10 @@ class DefaultChannelAccessVerifier:
     ) -> bool:
         """Admit requests by default in standalone mode."""
         return True
+
+    async def can_connect_voice(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
+        """Deny voice without Servers; standalone mode cannot establish channel kind."""
+        return False
 
 
 class HttpServersChannelAccessVerifier:
@@ -66,52 +75,41 @@ class HttpServersChannelAccessVerifier:
         server_id: UUID | None = None,
         permission: str | None = None,
     ) -> bool:
-        request_dto = ChannelAccessDecisionRequest(
+        """Require a current decision without borrowing ownership of the HTTP client.
+
+        The application lends a lifespan client; standalone calls own a short-lived
+        one. Missing/failed responses never grant access. Voice additionally requires
+        the requested server and channel kind, so a text grant cannot admit audio.
+        """
+        request = ChannelAccessDecisionRequest(
             user_id=user_id,
             channel_id=channel_id,
             server_id=server_id,
             permission=permission,
         )
-
-        headers: dict[str, str] = {
-            "Content-Type": "application/json",
-        }
+        headers = {"Content-Type": "application/json"}
         if self._settings.service_credential:
             headers[self._settings.service_auth_header] = self._settings.service_credential
-
-        payload = request_dto.model_dump(mode="json", exclude_none=True)
-
+        context = nullcontext(self._client) if self._client is not None else httpx.AsyncClient()
         try:
-            if self._client is not None:
-                response = await self._client.post(
+            async with context as client:
+                response = await client.post(
                     self._endpoint,
-                    json=payload,
+                    json=request.model_dump(mode="json", exclude_none=True),
                     headers=headers,
                     timeout=self._settings.timeout_seconds,
                 )
-            else:
-                async with httpx.AsyncClient() as client:
-                    response = await client.post(
-                        self._endpoint,
-                        json=payload,
-                        headers=headers,
-                        timeout=self._settings.timeout_seconds,
-                    )
-
             if response.status_code == 200:
                 decision = ChannelAccessDecisionResponse.model_validate(response.json())
-                return decision.allowed
-            if response.status_code in (403, 404):
-                return False
-
-            logger.warning(
-                "Unexpected response status %s from Servers channel access endpoint",
-                response.status_code,
-            )
-            return False
+                return decision.allowed and (
+                    permission != "connect_voice"
+                    or (decision.server_id == server_id and not decision.text_channel)
+                )
+            if response.status_code not in (403, 404):
+                logger.warning("Unexpected Servers access status %s", response.status_code)
         except Exception as exc:
-            logger.warning("Failed to query Servers channel access: %s", exc)
-            return False
+            logger.warning("Failed to query Servers channel access: %s", type(exc).__name__)
+        return False
 
     async def can_view_channel(
         self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
@@ -127,6 +125,16 @@ class HttpServersChannelAccessVerifier:
         """Return True if user can send messages in the channel."""
         return await self._check_access(
             user_id, channel_id, server_id=server_id, permission="send_messages"
+        )
+
+    async def can_connect_voice(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
+        """Ask Servers for current permission; visibility alone never admits voice.
+
+        The response must also identify the requested server and a non-text channel.
+        An unavailable provider fails closed, including during periodic revalidation.
+        """
+        return await self._check_access(
+            user_id, channel_id, server_id=server_id, permission="connect_voice"
         )
 
 
