@@ -1,13 +1,8 @@
 import type { ReactNode } from 'react';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { KeyboardAwareScrollView } from '../../../components/ui/KeyboardAwareScrollView';
 
 import { BrandMark } from './BrandMark';
 
@@ -18,25 +13,18 @@ export function AuthLayout({
 }: Readonly<{ children: ReactNode; subtitle: string; title: string }>) {
   return (
     <SafeAreaView style={styles.safeArea}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.keyboardView}>
-        <ScrollView
-          automaticallyAdjustKeyboardInsets
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled">
-          <View style={styles.content}>
-            <View style={styles.heading}>
-              <BrandMark />
-              <Text accessibilityRole="header" style={styles.title}>
-                {title}
-              </Text>
-              <Text style={styles.subtitle}>{subtitle}</Text>
-            </View>
-            {children}
+      <KeyboardAwareScrollView contentContainerStyle={styles.scrollContent}>
+        <View style={styles.content}>
+          <View style={styles.heading}>
+            <BrandMark />
+            <Text accessibilityRole="header" style={styles.title}>
+              {title}
+            </Text>
+            <Text style={styles.subtitle}>{subtitle}</Text>
           </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+          {children}
+        </View>
+      </KeyboardAwareScrollView>
     </SafeAreaView>
   );
 }
@@ -45,9 +33,6 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: '#0F0F19',
-  },
-  keyboardView: {
-    flex: 1,
   },
   scrollContent: {
     flexGrow: 1,

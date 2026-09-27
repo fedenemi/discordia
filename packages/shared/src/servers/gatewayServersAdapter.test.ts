@@ -16,6 +16,7 @@ const creationResponse = {
       server_id: '11111111-1111-4111-8111-111111111111',
       name: 'general',
       kind: 'text',
+      topic: 'Charlas generales',
       created_at: '2026-09-18T18:00:00Z',
     },
     {
@@ -32,7 +33,12 @@ const detail = {
   id: creationResponse.server.id,
   name: 'La Taberna',
   channels: [
-    { id: creationResponse.channels[0].id, name: 'general', kind: 'text' },
+    {
+      id: creationResponse.channels[0].id,
+      name: 'general',
+      kind: 'text',
+      topic: 'Charlas generales',
+    },
     { id: creationResponse.channels[1].id, name: 'general', kind: 'voice' },
   ],
 };

@@ -109,11 +109,17 @@ function parseChannel(value: unknown): ServerDetail['channels'][number] {
     !isRecord(value) ||
     typeof value.id !== 'string' ||
     typeof value.name !== 'string' ||
-    (value.kind !== 'text' && value.kind !== 'voice')
+    (value.kind !== 'text' && value.kind !== 'voice') ||
+    (value.topic !== undefined && typeof value.topic !== 'string')
   ) {
     throw unexpectedResponse();
   }
-  return { id: value.id, name: value.name, kind: value.kind };
+  return {
+    id: value.id,
+    name: value.name,
+    kind: value.kind,
+    ...(value.topic ? { topic: value.topic } : {}),
+  };
 }
 
 function parseDetail(value: unknown): ServerDetail {
