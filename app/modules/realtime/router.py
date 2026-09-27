@@ -17,19 +17,32 @@ from app.integrations.channel_access import ChannelAccessVerifier, get_channel_a
 from app.modules.messages.deps import get_message_service
 from app.modules.messages.exceptions import (
     ChannelStreamFencedError,
+    MessageEditUnavailableError,
+    MessageNotFoundError,
     MessageValidationError,
     SequenceAllocationError,
 )
-from app.modules.messages.schemas import SendMessageCommand as InternalSendMessageCommand
+from app.modules.messages.schemas import (
+    EditMessageCommand as InternalEditMessageCommand,
+)
+from app.modules.messages.schemas import (
+    MessageResult,
+)
+from app.modules.messages.schemas import (
+    SendMessageCommand as InternalSendMessageCommand,
+)
 from app.modules.messages.service import MessageService
 from app.modules.realtime.adapter import FanoutPublishError, FanoutSubscriptionError
 from app.modules.realtime.manager import AlreadySubscribedError, ConnectionManager
 from app.modules.realtime.schemas import (
     ChannelMessageEvent,
     ConnectedEvent,
+    EditMessageCommand,
     ErrorEvent,
     MessageAckEvent,
     MessageDeletedEvent,
+    MessageEditAckEvent,
+    MessageUpdatedEvent,
     SendMessageCommand,
     SubscribeCommand,
     SubscribedEvent,
@@ -173,12 +186,10 @@ async def _handle_send_message(
     message_service: MessageService,
     manager: ConnectionManager,
 ) -> None:
-    """Authorize, persist, acknowledge, and then attempt live distribution.
+    """Authorize, commit, and fan out a new channel message.
 
-    Servers owns send permission and the trusted Gateway user becomes the author;
-    client input cannot choose identity. MongoDB commits the message before the sender
-    receives ``message_ack``. RabbitMQ fan-out happens afterward, so its failure emits
-    ``delivery_unavailable`` without retracting the truthful persistence result.
+    Servers checks membership and write permission for this specific channel. Once
+    persistence commits, delivery unavailable must not pretend the write failed.
     """
     try:
         cmd = SendMessageCommand.model_validate(data)
@@ -204,29 +215,125 @@ async def _handle_send_message(
 
     try:
         result = await message_service.persist_channel_message(internal_cmd)
-
-        ack = MessageAckEvent(
-            client_message_id=cmd.client_message_id,
-            message=result,
-        )
-        await websocket.send_json(ack.model_dump(mode="json"))
-
-        event = ChannelMessageEvent(channel_id=cmd.channel_id, message=result)
-        try:
-            await manager.adapter.publish(cmd.channel_id, event.model_dump_json())
-        except FanoutPublishError:
-            error = ErrorEvent(
-                code="delivery_unavailable",
-                message="Message was saved but live delivery is temporarily unavailable",
-            )
-            await websocket.send_json(error.model_dump(mode="json"))
-
     except (MessageValidationError, SequenceAllocationError) as e:
         err = ErrorEvent(code="validation_error", message=str(e))
         await websocket.send_json(err.model_dump(mode="json"))
+        return
     except ChannelStreamFencedError:
         err = ErrorEvent(code="not_found", message="Channel not found or deleted")
         await websocket.send_json(err.model_dump(mode="json"))
+        return
+
+    ack = MessageAckEvent(client_message_id=cmd.client_message_id, message=result)
+    event = ChannelMessageEvent(channel_id=cmd.channel_id, message=result)
+    await _acknowledge_and_publish(
+        websocket,
+        cmd.channel_id,
+        ack.model_dump(mode="json"),
+        event.model_dump_json(),
+        "Message was saved but live delivery is temporarily unavailable",
+        manager,
+    )
+
+
+async def _handle_edit_message(
+    websocket: WebSocket,
+    current_user_id: UUID,
+    data: dict[str, Any],
+    access_verifier: ChannelAccessVerifier,
+    message_service: MessageService,
+    manager: ConnectionManager,
+) -> None:
+    """Check current channel access, commit an author's edit, then publish it.
+
+    Subscription admission can predate a permission change, so each edit asks
+    Servers for current view access. MongoDB checks author ownership in the update
+    predicate. A durable acknowledgement precedes transient fan-out, matching the
+    send path's honest response if the broker is unavailable.
+    """
+    try:
+        cmd = EditMessageCommand.model_validate(data)
+    except ValidationError:
+        err = ErrorEvent(code="invalid_format", message="Invalid edit message command")
+        await websocket.send_json(err.model_dump(mode="json"))
+        return
+    if not await access_verifier.can_view_channel(current_user_id, cmd.channel_id):
+        err = ErrorEvent(code="forbidden", message="Access denied to channel")
+        await websocket.send_json(err.model_dump(mode="json"))
+        return
+
+    internal_cmd = InternalEditMessageCommand(
+        channel_id=cmd.channel_id,
+        message_id=cmd.message_id,
+        author_id=current_user_id,
+        content=cmd.content,
+    )
+    try:
+        result = await message_service.edit_message(internal_cmd)
+    except (MessageNotFoundError, ChannelStreamFencedError):
+        err = ErrorEvent(code="not_found", message="Message not found")
+        await websocket.send_json(err.model_dump(mode="json"))
+        return
+    except MessageEditUnavailableError:
+        err = ErrorEvent(code="edit_unavailable", message="Message edit temporarily unavailable")
+        await websocket.send_json(err.model_dump(mode="json"))
+        return
+
+    await _publish_edited_message(websocket, cmd.channel_id, result, manager)
+
+
+async def _publish_edited_message(
+    websocket: WebSocket,
+    channel_id: UUID,
+    result: MessageResult,
+    manager: ConnectionManager,
+) -> None:
+    """Send the committed edit to the author and current channel subscribers."""
+    ack = MessageEditAckEvent(message=result)
+    event = MessageUpdatedEvent(channel_id=channel_id, message=result)
+    await _acknowledge_and_publish(
+        websocket,
+        channel_id,
+        ack.model_dump(mode="json"),
+        event.model_dump_json(),
+        "Message was edited but live delivery is temporarily unavailable",
+        manager,
+    )
+
+
+async def _acknowledge_and_publish(
+    websocket: WebSocket,
+    channel_id: UUID,
+    acknowledgement: dict[str, Any],
+    event_json: str,
+    delivery_error: str,
+    manager: ConnectionManager,
+) -> None:
+    """Attempt fan-out after persistence even if the author's socket has closed.
+
+    A failed acknowledgement cannot undo the database commit and must not prevent
+    other subscribers from seeing it. Preserve acknowledgement-before-publication
+    order for a connected author, then let a disconnected socket leave the handler
+    after the publication attempt so normal connection cleanup still runs.
+    """
+    disconnected = False
+    try:
+        await websocket.send_json(acknowledgement)
+    except (WebSocketDisconnect, RuntimeError):
+        disconnected = True
+
+    try:
+        await manager.adapter.publish(channel_id, event_json)
+    except FanoutPublishError:
+        if not disconnected:
+            err = ErrorEvent(code="delivery_unavailable", message=delivery_error)
+            try:
+                await websocket.send_json(err.model_dump(mode="json"))
+            except (WebSocketDisconnect, RuntimeError):
+                disconnected = True
+
+    if disconnected:
+        raise WebSocketDisconnect(code=1006)
 
 
 async def _handle_voice(websocket: WebSocket, data: dict[str, Any], manager: ConnectionManager):
@@ -275,6 +382,10 @@ async def _dispatch_command(
         )
     if command_type == "send_message":
         await _handle_send_message(
+            websocket, user_id, data, access_verifier, message_service, manager
+        )
+    elif command_type == "edit_message":
+        await _handle_edit_message(
             websocket, user_id, data, access_verifier, message_service, manager
         )
     elif command_type in ("voice_join", "voice_leave", "voice_signal"):

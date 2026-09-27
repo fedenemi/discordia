@@ -9,6 +9,14 @@ class MessageValidationError(MessageError):
     """Raised when a message command violates domain constraints."""
 
 
+class MessageNotFoundError(MessageError):
+    """Hide whether an edit target is missing, deleted, or owned by another user."""
+
+
+class MessageEditUnavailableError(MessageError):
+    """Signal that repeated concurrent writes prevented an edit from committing."""
+
+
 class ChannelStreamFencedError(MessageError):
     """Raised when attempting to write to a deleted or fenced channel stream."""
 

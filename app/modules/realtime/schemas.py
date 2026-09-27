@@ -1,12 +1,11 @@
 """Pydantic schemas for realtime WebSocket envelopes."""
 
-import re
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.modules.messages.schemas import MessageResult
+from app.modules.messages.schemas import MessageResult, validate_message_content
 
 
 class SubscribeCommand(BaseModel):
@@ -34,11 +33,24 @@ class SendMessageCommand(BaseModel):
     @classmethod
     def validate_content_non_empty(cls, value: str) -> str:
         """Ensure content contains no null bytes and has at least one non-whitespace character."""
-        if "\x00" in value:
-            raise ValueError("Message content cannot contain null bytes")
-        if not re.search(r"\S", value):
-            raise ValueError("Message content cannot be empty or consist only of whitespace")
-        return value
+        return validate_message_content(value)
+
+
+class EditMessageCommand(BaseModel):
+    """Client command to replace the text of one existing channel message."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["edit_message"]
+    channel_id: UUID
+    message_id: UUID
+    content: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("content")
+    @classmethod
+    def validate_content_non_empty(cls, value: str) -> str:
+        """Apply the creation text contract to edits as well."""
+        return validate_message_content(value)
 
 
 class ConnectedEvent(BaseModel):
@@ -59,6 +71,13 @@ class MessageAckEvent(BaseModel):
 
     type: Literal["message_ack"] = "message_ack"
     client_message_id: UUID
+    message: MessageResult
+
+
+class MessageEditAckEvent(BaseModel):
+    """Confirm the current durable state of an edited message to its author."""
+
+    type: Literal["message_edit_ack"] = "message_edit_ack"
     message: MessageResult
 
 
