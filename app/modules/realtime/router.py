@@ -33,6 +33,8 @@ from app.modules.realtime.schemas import (
     SubscribeCommand,
     SubscribedEvent,
 )
+from app.modules.realtime.voice import VoiceError
+from app.modules.realtime.voice_schemas import VoiceCommand, VoiceJoin, VoiceLeave
 
 router = APIRouter(tags=["realtime"])
 
@@ -222,6 +224,64 @@ async def _handle_send_message(
         await websocket.send_json(err.model_dump(mode="json"))
 
 
+async def _handle_voice(websocket: WebSocket, data: dict[str, Any], manager: ConnectionManager):
+    """Validate voice frames without echoing negotiation data in error messages.
+
+    Session identity comes from the registered socket. The room service owns current
+    channel permission, peer targeting, switching and transient broker behavior.
+    """
+    request_id = None
+    try:
+        command = VoiceCommand.validate_python(data)
+        request_id = str(command.request_id)
+        if manager.voice is None:
+            raise VoiceError("voice_unavailable")
+        if isinstance(command, VoiceJoin):
+            await manager.voice.join(websocket, command)
+        elif isinstance(command, VoiceLeave):
+            await manager.voice.leave(websocket, command)
+        else:
+            await manager.voice.signal(websocket, command)
+    except (ValidationError, VoiceError) as exc:
+        code = exc.code if isinstance(exc, VoiceError) else "invalid_voice_command"
+        await websocket.send_json(
+            {
+                "type": "error",
+                "code": code,
+                "message": "Voice command rejected",
+                "request_id": request_id,
+            }
+        )
+
+
+async def _dispatch_command(
+    websocket: WebSocket,
+    user_id: UUID,
+    data: dict[str, Any],
+    access_verifier: ChannelAccessVerifier,
+    message_service: MessageService,
+    manager: ConnectionManager,
+) -> bool:
+    """Select a validated command family while preserving text and voice lifecycles."""
+    command_type = data.get("type")
+    if command_type == "subscribe":
+        return await _handle_subscribe(
+            websocket, user_id, data, access_verifier, message_service, manager
+        )
+    if command_type == "send_message":
+        await _handle_send_message(
+            websocket, user_id, data, access_verifier, message_service, manager
+        )
+    elif command_type in ("voice_join", "voice_leave", "voice_signal"):
+        await _handle_voice(websocket, data, manager)
+    elif command_type == "websocket.disconnect":
+        return False
+    else:
+        error = ErrorEvent(code="unknown_command", message=f"Unknown command type: {command_type}")
+        await websocket.send_json(error.model_dump(mode="json"))
+    return True
+
+
 @router.websocket("/ws")
 async def websocket_connection(
     websocket: WebSocket,
@@ -231,17 +291,13 @@ async def websocket_connection(
 ) -> None:
     """Own one authenticated socket from upgrade through final cleanup.
 
-    The route trusts only Gateway's stripped-and-injected UUID header and rejects a
-    direct or malformed identity before accepting the socket. Gateway cannot inspect
-    frames after upgrade, so command authorization remains here and asynchronous
-    revocation may close the socket through the shared manager. The ``finally`` block
-    always releases local and broker subscription ownership.
+    The route validates Gateway's UUID identity headers before accepting the socket.
+    Gateway cannot inspect later frames: command handlers authorize each operation,
+    and the manager applies revocation. The ``finally`` block releases local and
+    broker subscriptions even when the client disconnects unexpectedly.
     """
-    user_id_raw = websocket.headers.get("x-discordia-user-id")
-    session_id_raw = websocket.headers.get("x-discordia-session-id")
-    if not user_id_raw or not session_id_raw:
-        await websocket.close(code=1008)
-        return
+    user_id_raw = websocket.headers.get("x-discordia-user-id", "")
+    session_id_raw = websocket.headers.get("x-discordia-session-id", "")
 
     try:
         current_user_id = UUID(user_id_raw)
@@ -268,24 +324,10 @@ async def websocket_connection(
                 await websocket.send_json(err.model_dump(mode="json"))
                 continue
 
-            command_type = data.get("type")
-            if command_type == "subscribe":
-                if not await _handle_subscribe(
-                    websocket, current_user_id, data, access_verifier, message_service, manager
-                ):
-                    break
-            elif command_type == "send_message":
-                await _handle_send_message(
-                    websocket, current_user_id, data, access_verifier, message_service, manager
-                )
-            elif command_type == "websocket.disconnect":
+            if not await _dispatch_command(
+                websocket, current_user_id, data, access_verifier, message_service, manager
+            ):
                 break
-            else:
-                err = ErrorEvent(
-                    code="unknown_command",
-                    message=f"Unknown command type: {command_type}",
-                )
-                await websocket.send_json(err.model_dump(mode="json"))
 
     except WebSocketDisconnect:
         pass

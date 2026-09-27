@@ -25,6 +25,7 @@ from app.modules.realtime.schemas import ChannelDeletedErrorEvent, ErrorEvent
 
 if TYPE_CHECKING:
     from app.modules.messages.repository import MessageRepository
+    from app.modules.realtime.voice import VoiceRooms
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,7 @@ class ConnectionManager:
         repository: MessageRepository | None = None,
     ) -> None:
         self.adapter = adapter
+        self.voice: VoiceRooms | None = None
         self._repository = repository
         # Map channel_id -> set of active WebSockets
         self._subscriptions: defaultdict[UUID, dict[WebSocket, _LocalSubscription]] = defaultdict(
@@ -97,6 +99,7 @@ class ConnectionManager:
         self._user_sockets: defaultdict[UUID, set[WebSocket]] = defaultdict(set)
         self._session_sockets: defaultdict[tuple[UUID, UUID], set[WebSocket]] = defaultdict(set)
         self._socket_identities: dict[WebSocket, tuple[UUID, UUID]] = {}
+        self._revoked_sockets: set[WebSocket] = set()
 
     def connect(self, websocket: WebSocket, user_id: UUID, session_id: UUID) -> None:
         """Index an accepted socket under Gateway's trusted user and session identity.
@@ -110,13 +113,24 @@ class ConnectionManager:
         self._session_sockets[(user_id, session_id)].add(websocket)
         self._socket_identities[websocket] = (user_id, session_id)
 
-    def _forget_socket_identity(self, websocket: WebSocket) -> None:
+    def identity_for(self, websocket: WebSocket) -> tuple[UUID, UUID] | None:
+        """Hide revoked identity while keeping cleanup indexes available for retries.
+
+        Voice checks this before and after external permission calls. A successful
+        resource decision cannot revive a socket fenced by concurrent session logout.
+        """
+        return (
+            None if websocket in self._revoked_sockets else self._socket_identities.get(websocket)
+        )
+
+    def forget_identity(self, websocket: WebSocket) -> None:
         """Remove one socket from both revocation indexes atomically in this task.
 
         The reverse identity map is the source for both keys. Empty sets are deleted so
         a later revocation is an idempotent no-op and cannot retain closed WebSocket
         objects for the process lifetime.
         """
+        self._revoked_sockets.discard(websocket)
         identity = self._socket_identities.pop(websocket, None)
         if identity is None:
             return
@@ -136,7 +150,9 @@ class ConnectionManager:
         subscriber. Such failures are allowed to propagate so callers do not mistake
         an incomplete resource release for a clean disconnect.
         """
-        self._forget_socket_identity(websocket)
+        self.forget_identity(websocket)
+        if self.voice is not None:
+            await self.voice.disconnect(websocket)
         await self.unsubscribe_all(websocket)
 
     async def _evict_sockets(self, sockets: list[WebSocket]) -> None:
@@ -149,8 +165,11 @@ class ConnectionManager:
         """
         cleanup_error: Exception | None = None
         for ws in sockets:
+            self._revoked_sockets.add(ws)
             cleanup_succeeded = False
             try:
+                if self.voice is not None:
+                    await self.voice.disconnect(ws, "access_revoked")
                 await self.unsubscribe_all(ws)
                 cleanup_succeeded = True
             except Exception as exc:
@@ -162,7 +181,7 @@ class ConnectionManager:
             except (WebSocketDisconnect, RuntimeError):
                 pass
             if cleanup_succeeded:
-                self._forget_socket_identity(ws)
+                self.forget_identity(ws)
         if cleanup_error is not None:
             raise cleanup_error
 
@@ -188,6 +207,8 @@ class ConnectionManager:
         self, channel_id: UUID, server_id: UUID, deletion_event_id: UUID
     ) -> None:
         """Evict local subscriptions to a deleted channel, fence stream, and notify sockets."""
+        if self.voice is not None:
+            await self.voice.close_channel(channel_id)
         if self._repository is not None:
             await self._repository.fence_channel_stream(
                 channel_id=channel_id,
@@ -440,6 +461,9 @@ class ConnectionManager:
         then the factory closes the adapter connection. Awaiting cancellation prevents
         listener finalizers from racing a connection that has already been destroyed.
         """
+        if self.voice is not None:
+            await self.voice.close()
+        self._revoked_sockets.clear()
         tasks = list(self._listener_tasks.values())
         self._listener_tasks.clear()
         self._subscriptions.clear()
