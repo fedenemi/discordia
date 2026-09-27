@@ -1,11 +1,14 @@
 """Unit tests for realtime WebSocket messaging and event delivery."""
 
+import json
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from app.integrations.channel_access import ChannelAccessVerifier, get_channel_access_verifier
 from app.main import app
@@ -18,7 +21,11 @@ from app.modules.messages.exceptions import (
 from app.modules.messages.schemas import MessageResult
 from app.modules.realtime.adapter import FanoutPublishError, MemoryFanoutAdapter
 from app.modules.realtime.manager import ConnectionManager
-from app.modules.realtime.router import get_connection_manager
+from app.modules.realtime.router import (
+    _handle_edit_message,
+    _handle_send_message,
+    get_connection_manager,
+)
 from app.modules.realtime.schemas import MessageDeletedEvent, MessageUpdatedEvent
 
 DEFAULT_AUTH_HEADERS = {
@@ -693,6 +700,67 @@ def test_websocket_reports_live_delivery_failure_after_persistence() -> None:
             }
     finally:
         app.dependency_overrides.pop(get_connection_manager, None)
+
+
+@pytest.mark.parametrize("command_type", ["send_message", "edit_message"])
+@pytest.mark.parametrize("publish_fails", [False, True])
+@pytest.mark.parametrize(
+    "disconnect_error",
+    [WebSocketDisconnect(code=1006), RuntimeError("Cannot call send once closed")],
+)
+async def test_disconnected_sender_does_not_block_live_publication(
+    command_type: str, publish_fails: bool, disconnect_error: Exception
+) -> None:
+    """A lost acknowledgement must not hide a committed message from subscribers."""
+    channel_id, server_id, author_id, message_id, client_message_id = (uuid4() for _ in range(5))
+    message = MessageResult(
+        id=message_id,
+        server_id=server_id,
+        channel_id=channel_id,
+        author_id=author_id,
+        client_message_id=client_message_id,
+        sequence=1,
+        content="Updated text",
+        created_at=datetime.now(UTC),
+        edited_at=datetime.now(UTC) if command_type == "edit_message" else None,
+        revision=1 if command_type == "edit_message" else 0,
+    )
+    websocket = SimpleNamespace(send_json=AsyncMock(side_effect=disconnect_error))
+    verifier = SimpleNamespace(
+        can_send_message=AsyncMock(return_value=True), can_view_channel=AsyncMock(return_value=True)
+    )
+    service = SimpleNamespace(
+        persist_channel_message=AsyncMock(return_value=message),
+        edit_message=AsyncMock(return_value=message),
+    )
+    adapter = SimpleNamespace(
+        publish=AsyncMock(
+            side_effect=FanoutPublishError("broker unavailable") if publish_fails else None
+        )
+    )
+    manager = SimpleNamespace(adapter=adapter)
+    command = {
+        "type": command_type,
+        "channel_id": str(channel_id),
+        "content": "Updated text",
+    }
+    if command_type == "send_message":
+        command.update(server_id=str(server_id), client_message_id=str(client_message_id))
+        handler = _handle_send_message
+    else:
+        command["message_id"] = str(message_id)
+        handler = _handle_edit_message
+
+    with pytest.raises(WebSocketDisconnect):
+        await handler(websocket, author_id, command, verifier, service, manager)
+
+    adapter.publish.assert_awaited_once()
+    published_channel, published_json = adapter.publish.await_args.args
+    assert published_channel == channel_id
+    assert json.loads(published_json)["type"] == (
+        "message_created" if command_type == "send_message" else "message_updated"
+    )
+    websocket.send_json.assert_awaited_once()
 
 
 def test_websocket_edit_ack_and_fanout_with_read_only_channel(override_message_service) -> None:

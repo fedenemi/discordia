@@ -213,29 +213,25 @@ async def _handle_send_message(
 
     try:
         result = await message_service.persist_channel_message(internal_cmd)
-
-        ack = MessageAckEvent(
-            client_message_id=cmd.client_message_id,
-            message=result,
-        )
-        await websocket.send_json(ack.model_dump(mode="json"))
-
-        event = ChannelMessageEvent(channel_id=cmd.channel_id, message=result)
-        try:
-            await manager.adapter.publish(cmd.channel_id, event.model_dump_json())
-        except FanoutPublishError:
-            error = ErrorEvent(
-                code="delivery_unavailable",
-                message="Message was saved but live delivery is temporarily unavailable",
-            )
-            await websocket.send_json(error.model_dump(mode="json"))
-
     except (MessageValidationError, SequenceAllocationError) as e:
         err = ErrorEvent(code="validation_error", message=str(e))
         await websocket.send_json(err.model_dump(mode="json"))
+        return
     except ChannelStreamFencedError:
         err = ErrorEvent(code="not_found", message="Channel not found or deleted")
         await websocket.send_json(err.model_dump(mode="json"))
+        return
+
+    ack = MessageAckEvent(client_message_id=cmd.client_message_id, message=result)
+    event = ChannelMessageEvent(channel_id=cmd.channel_id, message=result)
+    await _acknowledge_and_publish(
+        websocket,
+        cmd.channel_id,
+        ack.model_dump(mode="json"),
+        event.model_dump_json(),
+        "Message was saved but live delivery is temporarily unavailable",
+        manager,
+    )
 
 
 async def _handle_edit_message(
@@ -290,18 +286,52 @@ async def _publish_edited_message(
     result: MessageResult,
     manager: ConnectionManager,
 ) -> None:
-    """Acknowledge the durable edit before attempting transient channel fan-out."""
+    """Send the committed edit to the author and current channel subscribers."""
     ack = MessageEditAckEvent(message=result)
-    await websocket.send_json(ack.model_dump(mode="json"))
     event = MessageUpdatedEvent(channel_id=channel_id, message=result)
+    await _acknowledge_and_publish(
+        websocket,
+        channel_id,
+        ack.model_dump(mode="json"),
+        event.model_dump_json(),
+        "Message was edited but live delivery is temporarily unavailable",
+        manager,
+    )
+
+
+async def _acknowledge_and_publish(
+    websocket: WebSocket,
+    channel_id: UUID,
+    acknowledgement: dict[str, Any],
+    event_json: str,
+    delivery_error: str,
+    manager: ConnectionManager,
+) -> None:
+    """Attempt fan-out after persistence even if the author's socket has closed.
+
+    A failed acknowledgement cannot undo the database commit and must not prevent
+    other subscribers from seeing it. Preserve acknowledgement-before-publication
+    order for a connected author, then let a disconnected socket leave the handler
+    after the publication attempt so normal connection cleanup still runs.
+    """
+    disconnected = False
     try:
-        await manager.adapter.publish(channel_id, event.model_dump_json())
+        await websocket.send_json(acknowledgement)
+    except (WebSocketDisconnect, RuntimeError):
+        disconnected = True
+
+    try:
+        await manager.adapter.publish(channel_id, event_json)
     except FanoutPublishError:
-        err = ErrorEvent(
-            code="delivery_unavailable",
-            message="Message was edited but live delivery is temporarily unavailable",
-        )
-        await websocket.send_json(err.model_dump(mode="json"))
+        if not disconnected:
+            err = ErrorEvent(code="delivery_unavailable", message=delivery_error)
+            try:
+                await websocket.send_json(err.model_dump(mode="json"))
+            except (WebSocketDisconnect, RuntimeError):
+                disconnected = True
+
+    if disconnected:
+        raise WebSocketDisconnect(code=1006)
 
 
 @router.websocket("/ws")
