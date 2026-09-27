@@ -5,7 +5,7 @@ import { ServersScreen } from '../features/servers/ServersScreen';
 
 export default function AuthenticatedHomeRoute() {
   const { user, session } = useAuthSession();
-  const { logout, logoutBusy, logoutError } = useMobileSessionLifecycle();
+  useMobileSessionLifecycle();
   if (!user) return <Redirect href="/" />;
   return (
     <ServersScreen
@@ -14,9 +14,6 @@ export default function AuthenticatedHomeRoute() {
       }
       user={user}
       profile={() => router.push('/profile')}
-      logout={() => void logout()}
-      logoutBusy={logoutBusy}
-      logoutError={logoutError}
     />
   );
 }

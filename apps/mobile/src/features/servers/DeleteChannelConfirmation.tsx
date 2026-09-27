@@ -44,7 +44,7 @@ export function DeleteChannelConfirmation(props: Props) {
       }}>
       <KeyboardAvoidingView
         style={styles.modalBackdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <View accessibilityViewIsModal style={styles.modalContent}>
           <Text accessibilityRole="header" style={styles.subtitle}>
             {title}

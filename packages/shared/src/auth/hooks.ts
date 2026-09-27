@@ -75,16 +75,9 @@ function useAuthForm<T extends Record<string, string>>(
   };
 }
 
-export function useLoginForm(
-  login: LoginHandler,
-  onSuccess: () => void,
-  initialValues = {
-    email: 'alex.gamer@gmail.com',
-    password: 'Discordia1',
-  },
-) {
+export function useLoginForm(login: LoginHandler, onSuccess: () => void) {
   return useAuthForm(
-    initialValues,
+    { email: '', password: '' },
     ({ email, password }) => ({
       email: validateEmail(email),
       password: validateRequiredPassword(password),

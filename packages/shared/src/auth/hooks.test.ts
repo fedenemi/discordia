@@ -25,18 +25,19 @@ beforeEach(clearActiveSession);
 afterEach(cleanup);
 
 describe('shared authentication forms', () => {
-  it('accepts platform-specific login examples', () => {
-    const { result } = renderHook(() =>
-      useLoginForm(adapter().login, vi.fn(), {
-        email: 'nacho.local@example.com',
-        password: 'DiscordiaLocal123',
-      }),
-    );
+  it('starts login empty and rejects an untouched submission', async () => {
+    const service = adapter();
+    const { result } = renderHook(() => useLoginForm(service.login, vi.fn()));
 
-    expect(result.current.values).toEqual({
-      email: 'nacho.local@example.com',
-      password: 'DiscordiaLocal123',
+    expect(result.current.values.email === '').toBe(true);
+    expect(result.current.values.password === '').toBe(true);
+    await act(() => result.current.submit());
+
+    expect(result.current.errors).toEqual({
+      email: 'Ingresá tu correo electrónico.',
+      password: 'Ingresá tu contraseña.',
     });
+    expect(service.login).not.toHaveBeenCalled();
   });
 
   it('validates login without sending invalid fields', async () => {
@@ -62,6 +63,10 @@ describe('shared authentication forms', () => {
     );
     const onSuccess = vi.fn();
     const { result } = renderHook(() => useLoginForm(login, onSuccess));
+    act(() => {
+      result.current.setField('email', user.email);
+      result.current.setField('password', 'entered-password');
+    });
     let pending!: Promise<void>;
     act(() => {
       pending = result.current.submit();
@@ -86,14 +91,24 @@ describe('shared authentication forms', () => {
       )
       .mockResolvedValue(user);
     const { result } = renderHook(() => useLoginForm(login, vi.fn()));
-    act(() => result.current.setField('email', user.email));
+    act(() => {
+      result.current.setField('email', user.email);
+      result.current.setField('password', 'first-password');
+    });
     await act(() => result.current.submit());
     expect(result.current.formError).toBe('Credenciales incorrectas');
     expect(result.current.values.email).toBe(user.email);
+    expect(result.current.values.password === 'first-password').toBe(true);
     expect(result.current.busy).toBe(false);
     expect(getSessionState().user).toBeUndefined();
+    act(() => result.current.setField('password', 'corrected-password'));
     await act(() => result.current.submit());
     expect(result.current.formError).toBe('');
+    expect(login).toHaveBeenCalledTimes(2);
+    expect(login.mock.calls[1]?.[0]?.email === user.email).toBe(true);
+    expect(login.mock.calls[1]?.[0]?.password === 'corrected-password').toBe(
+      true,
+    );
     expect(getSessionState().user).toEqual(user);
   });
 
@@ -101,6 +116,10 @@ describe('shared authentication forms', () => {
     const { result } = renderHook(() =>
       useLoginForm(vi.fn().mockRejectedValue(new Error('offline')), vi.fn()),
     );
+    act(() => {
+      result.current.setField('email', user.email);
+      result.current.setField('password', 'entered-password');
+    });
     await act(() => result.current.submit());
     expect(result.current.formError).toBe(
       'No pudimos iniciar sesión. Intentá nuevamente.',
@@ -181,6 +200,10 @@ describe('shared authentication forms', () => {
   it('notifies all session consumers and clears identity on logout', async () => {
     const session = renderHook(useAuthSession);
     const form = renderHook(() => useLoginForm(adapter().login, vi.fn()));
+    act(() => {
+      form.result.current.setField('email', user.email);
+      form.result.current.setField('password', 'entered-password');
+    });
     await act(() => form.result.current.submit());
     expect(session.result.current.user).toEqual(user);
     act(() => session.result.current.logOut());

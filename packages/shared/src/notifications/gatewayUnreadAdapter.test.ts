@@ -109,6 +109,28 @@ describe('Gateway unread boundary', () => {
     );
   });
 
+  it('does not depend on AbortSignal.throwIfAborted, which React Native may omit', async () => {
+    const throwIfAborted = vi
+      .spyOn(AbortSignal.prototype, 'throwIfAborted')
+      .mockImplementation(() => {
+        throw new TypeError('throwIfAborted is unavailable');
+      });
+    fetcher.mockResolvedValue(
+      Response.json({
+        server_id: serverId,
+        has_unread: false,
+        unread_channel_ids: [],
+      }),
+    );
+
+    await expect(client().readServer(serverId, signal())).resolves.toEqual({
+      serverId,
+      hasUnread: false,
+      unreadChannelIds: [],
+    });
+    expect(throwIfAborted).not.toHaveBeenCalled();
+  });
+
   it.each([
     [401, 'session_expired'],
     [403, 'unavailable'],

@@ -9,24 +9,18 @@ import {
 } from '@discordia/shared';
 import { mobileChannelMessagesAdapter } from '../../core/mobileChannelMessagesAdapter';
 import { mobileUnreadAdapter } from '../../core/mobileUnreadAdapter';
+import { MobileBottomNavigation } from '../../components/ui/MobileBottomNavigation';
 import { ChannelRoute, CreateServer, ServerDetails, ServerList } from './ServerViews';
-import { ServerButton } from './ServerControls';
 import { styles } from './styles';
 
 export function ServersScreen({
   user,
   profile,
-  logout,
-  logoutBusy,
-  logoutError,
   messagesAdapter = mobileChannelMessagesAdapter,
   unreadAdapter = mobileUnreadAdapter,
 }: {
   user: AuthenticatedUser;
   profile: () => void;
-  logout: () => void;
-  logoutBusy: boolean;
-  logoutError: string;
   messagesAdapter?: ChannelMessagesAdapter;
   unreadAdapter?: UnreadAdapter;
 }) {
@@ -49,19 +43,6 @@ export function ServersScreen({
         <View style={styles.identity}>
           <Text style={styles.brand}>Discordia</Text>
           <Text style={styles.hint}>{user.displayName}</Text>
-        </View>
-        <View style={styles.headerActions}>
-          <ServerButton title="Mi perfil" onPress={profile} />
-          <ServerButton
-            disabled={logoutBusy}
-            title={logoutBusy ? 'Cerrando sesión…' : 'Cerrar sesión'}
-            onPress={logout}
-          />
-          {logoutError ? (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {logoutError}
-            </Text>
-          ) : null}
         </View>
       </View>
       <View style={styles.body}>
@@ -88,6 +69,13 @@ export function ServersScreen({
           <ServerList create={create} open={open} unreadAdapter={unreadAdapter} />
         )}
       </View>
+      <MobileBottomNavigation
+        active="servers"
+        navigate={destination => {
+          if (destination === 'profile') profile();
+          else back();
+        }}
+      />
     </SafeAreaView>
   );
 }

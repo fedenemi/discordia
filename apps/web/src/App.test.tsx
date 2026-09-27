@@ -35,10 +35,20 @@ function click(name: string) {
   fireEvent.click(screen.getByRole('button', { name }));
 }
 
-function renderApp() {
+const acceptedLoginUser = {
+  email: 'login@example.test',
+  displayName: 'Test User',
+};
+
+function enterLoginCredentials() {
+  fill('Correo electrónico', acceptedLoginUser.email);
+  fill('Contraseña', 'entered-password');
+}
+
+function renderApp(login = mockAuthAdapter.login) {
   return render(
     <App
-      login={mockAuthAdapter.login}
+      login={login}
       register={mockAuthAdapter.register}
       logout={() => Promise.resolve()}
       refreshSession={() => Promise.resolve()}
@@ -48,6 +58,27 @@ function renderApp() {
 }
 
 describe('Web authentication journey', () => {
+  it('starts login empty and validates untouched fields without calling login', () => {
+    const login = vi.fn();
+    renderApp(login);
+
+    expect(
+      (screen.getByLabelText('Correo electrónico') as HTMLInputElement)
+        .value === '',
+    ).toBe(true);
+    expect(
+      (screen.getByLabelText('Contraseña') as HTMLInputElement).value === '',
+    ).toBe(true);
+
+    click('Iniciar sesión');
+
+    expect(
+      screen.getByText('Ingresá tu correo electrónico.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Ingresá tu contraseña.')).toBeInTheDocument();
+    expect(login).not.toHaveBeenCalled();
+  });
+
   it('continues an invitation after login, confirms joining, and opens the server', async () => {
     const token = 'a'.repeat(43);
     const serverId = '71ee01ef-ea66-4631-aa56-e8ffdc9ca65c';
@@ -69,7 +100,7 @@ describe('Web authentication journey', () => {
     window.history.replaceState(null, '', `/invite#token=${token}`);
     render(
       <App
-        login={mockAuthAdapter.login}
+        login={vi.fn().mockResolvedValue(acceptedLoginUser)}
         register={mockAuthAdapter.register}
         logout={() => Promise.resolve()}
         refreshSession={() => Promise.resolve()}
@@ -85,6 +116,7 @@ describe('Web authentication journey', () => {
     expect(
       screen.getByRole('link', { name: 'Abrir en Android' }),
     ).toHaveAttribute('href', `discordia://invite#token=${token}`);
+    enterLoginCredentials();
     click('Iniciar sesión');
     expect(
       await screen.findByRole('heading', { name: 'Unirte a un servidor' }),
@@ -215,7 +247,7 @@ describe('Web authentication journey', () => {
     const logout = vi.fn().mockResolvedValue(undefined);
     render(
       <App
-        login={mockAuthAdapter.login}
+        login={vi.fn().mockResolvedValue(acceptedLoginUser)}
         register={mockAuthAdapter.register}
         logout={logout}
         refreshSession={() => Promise.resolve()}
@@ -225,6 +257,7 @@ describe('Web authentication journey', () => {
     expect(
       screen.getByRole('heading', { name: 'Discordia' }),
     ).toBeInTheDocument();
+    enterLoginCredentials();
     click('Iniciar sesión');
     expect(screen.getByRole('button', { name: 'Ingresando…' })).toBeDisabled();
     expect(
@@ -266,6 +299,10 @@ describe('Web authentication journey', () => {
     expect(screen.getByLabelText('Correo electrónico')).toHaveValue(
       'user@example.test',
     );
+    expect(
+      (screen.getByLabelText('Contraseña') as HTMLInputElement).value ===
+        'wrong',
+    ).toBe(true);
   });
 
   it('registers a user and displays that identity in Home', async () => {
@@ -304,7 +341,7 @@ describe('Web authentication journey', () => {
     };
     render(
       <App
-        login={mockAuthAdapter.login}
+        login={vi.fn().mockResolvedValue(acceptedLoginUser)}
         register={mockAuthAdapter.register}
         logout={() => Promise.resolve()}
         refreshSession={() => Promise.resolve()}
@@ -313,6 +350,7 @@ describe('Web authentication journey', () => {
       />,
     );
 
+    enterLoginCredentials();
     click('Iniciar sesión');
 
     expect(await screen.findByText('Servidor integrado')).toBeInTheDocument();

@@ -100,6 +100,11 @@ default.
 
 Add business rules, services, types and stateful form behavior to `packages/shared/src`. Both UIs use the same login, registration, recovery and reset hooks. They only bind fields, display feedback and navigate. Home reads the shared session store; logout clears both user and any Gateway tokens.
 
+Fresh login form state starts with empty email and password fields. Existing
+browser and native autofill hints remain on the platform fields; whether a
+password manager or operating system fills them is controlled by that platform
+and sits outside the app's initial-state guarantee.
+
 Keep DOM events, browser history, native controls, permissions, styles and routing inside the relevant application. Shared source must not import React DOM, React Native, Expo Router or read platform environment variables. Expo animation dependencies are pinned to the versions included in its SDK to avoid incompatible native modules. React is a peer dependency of the shared package; both apps use the Expo-compatible React 19.2.3 version.
 
 `createGatewaySessionClient`, `createGatewayLogin`, and `createGatewayRegistration` require an explicit delivery choice: `cookie` for Web, `body` for Mobile. Cookie responses must not expose a refresh token; body responses must include one. Mobile login and registration use the body contract and never persist the short-lived access token. Platform configuration reads `VITE_API_BASE_URL` or `EXPO_PUBLIC_API_BASE_URL`; these are public values, never secrets.
