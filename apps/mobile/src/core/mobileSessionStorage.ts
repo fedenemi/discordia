@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 
 import type { AuthenticatedUser } from '@discordia/shared';
 
@@ -15,11 +16,25 @@ export type MobileSessionStorage = Readonly<{
   write(session: StoredMobileSession): Promise<void>;
 }>;
 
-type SecureStoreAdapter = Readonly<{
+type SessionStorageAdapter = Readonly<{
   deleteItemAsync(key: string): Promise<void>;
   getItemAsync(key: string): Promise<string | null>;
   setItemAsync(key: string, value: string): Promise<void>;
 }>;
+
+const webStorage: SessionStorageAdapter = {
+  async deleteItemAsync(key) {
+    window.localStorage.removeItem(key);
+  },
+
+  async getItemAsync(key) {
+    return window.localStorage.getItem(key);
+  },
+
+  async setItemAsync(key, value) {
+    window.localStorage.setItem(key, value);
+  },
+};
 
 function isStoredMobileSession(value: unknown): value is StoredMobileSession {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -27,6 +42,7 @@ function isStoredMobileSession(value: unknown): value is StoredMobileSession {
   }
 
   const candidate = value as Record<string, unknown>;
+
   if (
     typeof candidate.refreshToken !== 'string' ||
     candidate.refreshToken.length === 0 ||
@@ -38,6 +54,7 @@ function isStoredMobileSession(value: unknown): value is StoredMobileSession {
   }
 
   const user = candidate.user as Record<string, unknown>;
+
   return (
     typeof user.email === 'string' &&
     user.email.length > 0 &&
@@ -47,19 +64,24 @@ function isStoredMobileSession(value: unknown): value is StoredMobileSession {
 }
 
 export function createMobileSessionStorage(
-  secureStore: SecureStoreAdapter = SecureStore,
+  storage: SessionStorageAdapter = Platform.OS === 'web' ? webStorage : SecureStore,
 ): MobileSessionStorage {
-  const clear = () => secureStore.deleteItemAsync(MOBILE_SESSION_KEY);
+  const clear = () => storage.deleteItemAsync(MOBILE_SESSION_KEY);
 
   return {
     clear,
+
     async read() {
-      const serialized = await secureStore.getItemAsync(MOBILE_SESSION_KEY);
+      const serialized = await storage.getItemAsync(MOBILE_SESSION_KEY);
+
       if (!serialized) return undefined;
 
       try {
         const session: unknown = JSON.parse(serialized);
-        if (isStoredMobileSession(session)) return session;
+
+        if (isStoredMobileSession(session)) {
+          return session;
+        }
       } catch {
         // Corrupt local data must never restore an authenticated session.
       }
@@ -67,8 +89,9 @@ export function createMobileSessionStorage(
       await clear();
       return undefined;
     },
+
     write(session) {
-      return secureStore.setItemAsync(MOBILE_SESSION_KEY, JSON.stringify(session));
+      return storage.setItemAsync(MOBILE_SESSION_KEY, JSON.stringify(session));
     },
   };
 }
