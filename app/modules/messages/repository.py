@@ -1,7 +1,7 @@
 """MongoDB persistence repository for channel text messages and streams."""
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -23,11 +23,14 @@ from app.modules.messages.documents import (
 from app.modules.messages.exceptions import (
     ChannelDeletionContractError,
     ChannelStreamFencedError,
+    MessageEditUnavailableError,
+    MessageNotFoundError,
     MessageValidationError,
     SequenceAllocationError,
 )
 from app.modules.messages.schemas import (
     ChannelHistoryResponse,
+    EditMessageCommand,
     MessageResult,
     SendMessageCommand,
 )
@@ -102,6 +105,96 @@ class MessageRepository:
         raise SequenceAllocationError(
             f"Failed to allocate sequence for channel {command.channel_id}"
         )
+
+    async def edit_message(self, command: EditMessageCommand) -> MessageResult:
+        """Commit an edit before a channel fence or reject it after the fence.
+
+        Both operations write the channel stream. A transaction therefore cannot
+        commit an edit based on a stale pre-fence read: a concurrent fence causes
+        a write conflict and the edit retries against current state. Only a
+        committed result may be acknowledged and distributed to subscribers.
+        """
+        for attempt in range(1, MAX_TRANSACTION_ATTEMPTS + 1):
+            try:
+                return await self._execute_edit_transaction(command)
+            except OperationFailure as exc:
+                if not exc.has_error_label("TransientTransactionError"):
+                    raise
+                if attempt >= MAX_TRANSACTION_ATTEMPTS:
+                    raise MessageEditUnavailableError(
+                        "Message edit could not commit after concurrent writes"
+                    ) from exc
+                await asyncio.sleep(RETRY_BACKOFF_SECONDS * attempt)
+
+        raise MessageEditUnavailableError("Message edit could not commit")
+
+    async def _execute_edit_transaction(self, command: EditMessageCommand) -> MessageResult:
+        """Write a real stream change and the author-scoped message change together.
+
+        Temporarily changing ``last_message_at`` acquires the stream's write lock.
+        Restore its original value before commit so edits cannot shift timestamps
+        of later messages. A same-value update may not conflict with a fence.
+        """
+        async with (
+            self._client.start_session() as session,
+            await session.start_transaction(
+                read_concern=ReadConcern("snapshot"),
+                write_concern=WriteConcern("majority"),
+                read_preference=ReadPreference.PRIMARY,
+                max_commit_time_ms=3000,
+            ),
+        ):
+            original_timestamp = await self._advance_edit_stream_guard(session, command.channel_id)
+            updated = await self._database.messages.find_one_and_update(
+                {
+                    "_id": command.message_id,
+                    "channel_id": command.channel_id,
+                    "author_id": command.author_id,
+                    "deleted_at": None,
+                },
+                {
+                    "$set": {"content": command.content},
+                    "$currentDate": {"edited_at": True},
+                    "$inc": {"revision": 1},
+                },
+                return_document=ReturnDocument.AFTER,
+                session=session,
+            )
+            if updated is None:
+                raise MessageNotFoundError("Message not found")
+            await self._database.channel_streams.update_one(
+                {"_id": command.channel_id, "deleted_at": None},
+                {"$set": {"last_message_at": original_timestamp}},
+                session=session,
+            )
+        return MessageResult.model_validate(updated)
+
+    async def _advance_edit_stream_guard(
+        self, session: AsyncClientSession, channel_id: UUID
+    ) -> datetime | None:
+        """Acquire the stream's real write conflict against the deletion fence.
+
+        A same-value update could be optimized away, so advance the existing
+        timestamp by at least one stored millisecond. The caller restores the
+        timestamp before committing; a failed edit rolls back this write.
+        """
+        stream = await self._database.channel_streams.find_one(
+            {"_id": channel_id, "deleted_at": None}, session=session
+        )
+        if stream is None:
+            raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
+        last_message_at = stream.get("last_message_at")
+        activity_at = datetime.now(UTC)
+        if last_message_at is not None:
+            activity_at = max(activity_at, last_message_at + timedelta(milliseconds=1))
+        guard = await self._database.channel_streams.update_one(
+            {"_id": channel_id, "deleted_at": None},
+            {"$set": {"last_message_at": activity_at}},
+            session=session,
+        )
+        if guard.modified_count != 1:
+            raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
+        return last_message_at
 
     async def get_channel_history(
         self,
