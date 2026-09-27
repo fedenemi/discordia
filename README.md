@@ -179,3 +179,21 @@ RUN_MONGODB_INTEGRATION_TESTS=1 uv run pytest tests/integration
 
 The Infra multi-instance assertion is the maintained end-to-end verification through
 real Users, Gateway, two Communications processes, MongoDB, and RabbitMQ.
+
+## Voice signaling
+
+The existing `/ws` accepts `voice_join`, `voice_leave` and directed `voice_signal`
+commands. Read [the protocol](docs/voice-protocol.md) and
+[room decision](docs/adr/0003-transient-voice-rooms.md). Servers must support
+`connect_voice`; without that provider, voice fails closed. No microphone state,
+outsider presence, media transport, new database or migration is added.
+
+Run `RUN_RABBITMQ_INTEGRATION_TESTS=1 uv run pytest tests/integration/test_voice_fanout.py`
+against the isolated broker to verify discovery, offer/answer/ICE, switching and
+revocation across two independently connected room coordinators.
+
+`bash tests/integration/assert-voice-flow.sh` creates a disposable stack with real
+Users, Gateway, Servers and two Communications instances, checks their distinct
+voice broker bindings, and exchanges synthetic signals through authenticated
+WebSockets. It requires a Servers checkout with the `connect_voice` provider.
+It does not prove audible WebRTC media, which remains a client verification.
