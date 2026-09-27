@@ -166,3 +166,73 @@ class TestCreateChannelEndpoint:
 
         assert response.status_code == 409
         assert response.json()["detail"] == "Channel name already exists in this scope"
+
+
+class TestUpdateChannelEndpoint:
+    """Verify PATCH transport for versioned channel metadata changes."""
+
+    @patch("app.modules.community.router.update_channel", new_callable=AsyncMock)
+    async def test_updates_channel_and_returns_full_representation(
+        self, mock_update: AsyncMock, client: AsyncClient
+    ) -> None:
+        server_id, channel_id, user_id = uuid4(), uuid4(), uuid4()
+        mock_update.return_value = _channel_response(server_id, name="announcements")
+        mock_update.return_value.id = channel_id
+        mock_update.return_value.topic = "Important updates"
+        mock_update.return_value.version = 2
+
+        response = await client.patch(
+            f"/api/v1/servers/{server_id}/channels/{channel_id}",
+            json={"name": "Announcements", "topic": "Important updates", "version": 1},
+            headers={"X-Discordia-User-Id": str(user_id)},
+        )
+
+        assert response.status_code == 200
+        assert response.json() == mock_update.return_value.model_dump(mode="json")
+        request = mock_update.await_args.args[4]
+        assert request.name == "announcements"
+        assert request.topic == "Important updates"
+        assert request.version == 1
+        mock_update.assert_awaited_once_with(ANY, user_id, server_id, channel_id, request)
+
+    @patch("app.modules.community.router.update_channel", new_callable=AsyncMock)
+    async def test_requires_identity_and_at_least_one_change(
+        self, mock_update: AsyncMock, client: AsyncClient
+    ) -> None:
+        server_id, channel_id = uuid4(), uuid4()
+
+        missing_identity = await client.patch(
+            f"/api/v1/servers/{server_id}/channels/{channel_id}",
+            json={"topic": "Updated", "version": 1},
+        )
+        empty_change = await client.patch(
+            f"/api/v1/servers/{server_id}/channels/{channel_id}",
+            json={"version": 1},
+            headers={"X-Discordia-User-Id": str(uuid4())},
+        )
+
+        assert missing_identity.status_code == 422
+        assert empty_change.status_code == 422
+        mock_update.assert_not_awaited()
+
+    @patch("app.modules.community.router.update_channel", new_callable=AsyncMock)
+    async def test_propagates_permission_not_found_and_version_conflicts(
+        self, mock_update: AsyncMock, client: AsyncClient
+    ) -> None:
+        server_id, channel_id, user_id = uuid4(), uuid4(), uuid4()
+        url = f"/api/v1/servers/{server_id}/channels/{channel_id}"
+        headers = {"X-Discordia-User-Id": str(user_id)}
+
+        for status_code, detail in [
+            (403, "Missing required permission"),
+            (404, "Channel not found"),
+            (409, "Channel version conflict"),
+        ]:
+            mock_update.side_effect = HTTPException(status_code=status_code, detail=detail)
+            response = await client.patch(
+                url,
+                json={"topic": "Updated", "version": 1},
+                headers=headers,
+            )
+            assert response.status_code == status_code
+            assert response.json()["detail"] == detail

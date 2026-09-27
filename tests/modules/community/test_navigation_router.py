@@ -39,8 +39,14 @@ def _navigation_response(server_id: UUID) -> ServerNavigationResponse:
             icon_url="https://cdn.example.com/study-group.png",
         ),
         channels=[
-            NavigationChannelResponse(id=uuid4(), name="general", kind="text"),
-            NavigationChannelResponse(id=uuid4(), name="lounge", kind="voice"),
+            NavigationChannelResponse(
+                id=uuid4(),
+                name="general",
+                kind="text",
+                topic="General discussion",
+                version=2,
+            ),
+            NavigationChannelResponse(id=uuid4(), name="lounge", kind="voice", topic="", version=1),
         ],
         can_delete_channels=True,
     )

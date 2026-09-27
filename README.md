@@ -87,6 +87,13 @@ the direct Servers port or provide trusted identity headers themselves.
 newest membership first, in pages of up to 100. Pass the returned `next_cursor`
 as `cursor` for the next page; a missing or foreign cursor is rejected. No
 server names or membership lists are cached in the client as authority.
+
+`GET /api/v1/servers/{server_id}` returns each channel's current `topic` and
+`version`. Authorized owners, administrators, and members with
+`manage_channels` can send `PATCH /api/v1/servers/{server_id}/channels/{channel_id}`
+with `name` and/or `topic` plus the last observed `version`. A successful update
+increments the version and returns the complete channel; a stale version or a
+duplicate name in the same category returns `409` without overwriting data.
 Render production also requires the runtime-only `GATEWAY_SERVICE_CREDENTIAL`;
 direct public API requests without Kong's matching header are rejected while
 health probes stay public.

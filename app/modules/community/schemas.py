@@ -243,6 +243,8 @@ class NavigationChannelResponse(BaseModel):
     id: UUID
     name: str
     kind: str
+    topic: str
+    version: int = Field(gt=0)
 
 
 class ServerNavigationResponse(BaseModel):
@@ -315,6 +317,52 @@ class ChannelDetailResponse(BaseModel):
     topic: str
     version: int
     created_at: datetime
+
+
+class UpdateChannelRequest(BaseModel):
+    """Partial channel metadata update guarded by an optimistic version."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    topic: str | None = Field(default=None, max_length=1024)
+    version: StrictInt = Field(gt=0)
+
+    @field_validator("name")
+    @classmethod
+    def name_must_be_normalized(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("Channel name must not be null")
+        if "\x00" in value:
+            raise ValueError("Channel name must not contain null bytes")
+        stripped = value.strip().lower()
+        if not stripped:
+            raise ValueError("Channel name must not be blank")
+        if not all(c.isprintable() for c in stripped) or any(c in "\r\n\t" for c in stripped):
+            raise ValueError(
+                "Channel name must only contain printable characters and no line breaks"
+            )
+        return stripped
+
+    @field_validator("topic")
+    @classmethod
+    def topic_must_be_sanitized(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("Channel topic must not be null")
+        if "\x00" in value:
+            raise ValueError("Channel topic must not contain null bytes")
+        stripped = value.strip()
+        if not all(c.isprintable() for c in stripped if c != "\n") or any(
+            c in "\r\t" for c in stripped
+        ):
+            raise ValueError("Channel topic must only contain printable characters")
+        return stripped
+
+    @model_validator(mode="after")
+    def require_at_least_one_change(self) -> "UpdateChannelRequest":
+        if not self.model_fields_set & {"name", "topic"}:
+            raise ValueError("Request must include name or topic")
+        return self
 
 
 class DeleteChannelRequest(BaseModel):

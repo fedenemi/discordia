@@ -234,6 +234,36 @@ async def create_channel(
     return channel
 
 
+async def update_channel(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    channel_id: UUID,
+    expected_version: int,
+    name: str | None,
+    topic: str | None,
+) -> Channel | None:
+    """Update channel metadata only when the caller holds the current version."""
+    values: dict[str, object] = {"version": Channel.version + 1}
+    if name is not None:
+        values["name"] = name
+    if topic is not None:
+        values["topic"] = topic
+
+    statement = (
+        update(Channel)
+        .where(
+            Channel.id == channel_id,
+            Channel.server_id == server_id,
+            Channel.version == expected_version,
+        )
+        .values(**values)
+        .returning(Channel)
+    )
+    result = await session.execute(statement)
+    return result.scalar_one_or_none()
+
+
 def _permission_grant_exists(membership_id, server_id, permission: str):
     """Build an existence check for one current membership role grant."""
 
