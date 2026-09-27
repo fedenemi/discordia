@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from app.modules.community.schemas import CreateChannelRequest
+from app.modules.community.schemas import CreateChannelRequest, UpdateChannelRequest
 
 
 class TestCreateChannelRequest:
@@ -81,3 +81,31 @@ class TestCreateChannelRequest:
     def test_topic_at_1024_chars_is_accepted(self) -> None:
         request = CreateChannelRequest(name="rules", kind="text", topic="t" * 1024)
         assert len(request.topic) == 1024
+
+
+class TestUpdateChannelRequest:
+    """Verify partial updates preserve the create-time metadata rules."""
+
+    def test_accepts_and_normalizes_name_only(self) -> None:
+        request = UpdateChannelRequest(name="  Announcements  ", version=4)
+        assert request.name == "announcements"
+        assert request.topic is None
+
+    def test_accepts_empty_topic(self) -> None:
+        request = UpdateChannelRequest(topic="   ", version=2)
+        assert request.topic == ""
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"version": 1},
+            {"name": None, "version": 1},
+            {"topic": None, "version": 1},
+            {"topic": "valid", "version": 0},
+            {"topic": "valid", "version": True},
+            {"topic": "valid", "version": 1, "category_id": str(uuid4())},
+        ],
+    )
+    def test_rejects_empty_null_stale_or_extra_input(self, payload: dict[str, object]) -> None:
+        with pytest.raises(ValidationError):
+            UpdateChannelRequest.model_validate(payload)

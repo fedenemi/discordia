@@ -27,6 +27,7 @@ from app.modules.community.schemas import (
     ServerListQuery,
     ServerListResponse,
     ServerNavigationResponse,
+    UpdateChannelRequest,
 )
 from app.modules.community.service import (
     create_channel,
@@ -34,6 +35,7 @@ from app.modules.community.service import (
     delete_channel,
     get_server_navigation,
     list_member_servers,
+    update_channel,
 )
 
 router = APIRouter()
@@ -133,6 +135,31 @@ async def create_channel_endpoint(
 ) -> ChannelDetailResponse:
     """Create a channel within the specified server."""
     return await create_channel(session, user_id, server_id, body)
+
+
+@router.patch(
+    "/{server_id}/channels/{channel_id}",
+    response_model=ChannelDetailResponse,
+    summary="Update channel metadata",
+    description=(
+        "Update a channel name and/or topic for an authorized member. "
+        "The supplied version prevents silently overwriting a concurrent change."
+    ),
+    responses={
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server or channel not found"},
+        409: {"description": "Duplicate name or stale channel version"},
+    },
+)
+async def update_channel_endpoint(
+    server_id: UUID,
+    channel_id: UUID,
+    body: UpdateChannelRequest,
+    user_id: CurrentUserId,
+    session: DbSession,
+) -> ChannelDetailResponse:
+    """Update a channel after authorization and version validation."""
+    return await update_channel(session, user_id, server_id, channel_id, body)
 
 
 @router.delete(

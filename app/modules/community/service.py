@@ -23,6 +23,7 @@ from app.modules.community.schemas import (
     ServerListResponse,
     ServerNavigationResponse,
     ServerResponse,
+    UpdateChannelRequest,
     decode_visibility_cursor,
     encode_visibility_cursor,
 )
@@ -97,10 +98,12 @@ async def get_server_navigation(
                 id=channel.id,
                 name=channel.name,
                 kind=channel.kind,
+                topic=channel.topic,
+                version=channel.version,
             )
             for channel in channels
         ],
-        can_delete_channels=is_owner or bool(permissions & _DELETION_PERMISSIONS),
+        can_delete_channels=is_owner or bool(permissions & _CHANNEL_MANAGEMENT_PERMISSIONS),
     )
 
 
@@ -195,6 +198,73 @@ async def create_channel(
         topic=channel.topic,
         version=channel.version,
         created_at=channel.created_at,
+    )
+
+
+async def update_channel(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+    channel_id: UUID,
+    request: UpdateChannelRequest,
+) -> ChannelDetailResponse:
+    """Update channel metadata with authorization and optimistic concurrency."""
+    server = await repository.find_server_for_member(session, user_id, server_id)
+    if server is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
+
+    is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
+    if not is_owner and not permissions & _CHANNEL_MANAGEMENT_PERMISSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Missing required permission"
+        )
+
+    channel = await repository.find_channel_by_id(session, server_id, channel_id)
+    if channel is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found")
+
+    if request.name is not None and request.name != channel.name:
+        duplicate = await repository.find_channel_by_name(
+            session, server_id, channel.category_id, request.name
+        )
+        if duplicate is not None and duplicate.id != channel.id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Channel name already exists in this scope",
+            )
+
+    try:
+        updated = await repository.update_channel(
+            session,
+            server_id=server_id,
+            channel_id=channel_id,
+            expected_version=request.version,
+            name=request.name,
+            topic=request.topic,
+        )
+        if updated is None:
+            await session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Channel version conflict",
+            )
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Channel name already exists in this scope",
+        ) from exc
+
+    return ChannelDetailResponse(
+        id=updated.id,
+        server_id=updated.server_id,
+        category_id=updated.category_id,
+        name=updated.name,
+        kind=updated.kind,
+        topic=updated.topic,
+        version=updated.version,
+        created_at=updated.created_at,
     )
 
 
@@ -297,7 +367,7 @@ def _build_response(server, channels) -> CreateServerResponse:
     )
 
 
-_DELETION_PERMISSIONS = frozenset({"manage_channels", "administrator"})
+_CHANNEL_MANAGEMENT_PERMISSIONS = frozenset({"manage_channels", "administrator"})
 
 
 async def delete_channel(
@@ -318,7 +388,7 @@ async def delete_channel(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
 
     is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
-    if not is_owner and not permissions & _DELETION_PERMISSIONS:
+    if not is_owner and not permissions & _CHANNEL_MANAGEMENT_PERMISSIONS:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Missing required permission"
         )

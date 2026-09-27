@@ -4,11 +4,15 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
+from app.core.factory import create_app
+from app.db.session import get_session
 from app.modules.community.models import Channel, Membership, Role, Server
 from app.modules.community.repository import (
+    create_channel,
     find_list_cursor,
     find_server_for_member,
     list_servers_for_member,
@@ -121,3 +125,39 @@ async def test_member_list_uses_bounded_pages_and_never_includes_other_users_ser
     assert [server.id for server, _ in second] == [server_ids[0]]
     assert [server.id for server, _ in outsider_page] == [outsider_server]
     assert foreign_cursor is None
+
+
+@pytest.mark.integration
+async def test_navigation_get_returns_the_topic_persisted_during_creation(
+    database_connection: AsyncConnection,
+) -> None:
+    server_id, owner_user_id, _, _ = await _seed_server_with_member(database_connection)
+    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        channel = await create_channel(
+            session,
+            server_id=server_id,
+            category_id=None,
+            name="announcements",
+            kind="text",
+            topic="Release announcements",
+        )
+
+    app = create_app()
+
+    async def database_session():
+        async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+            yield session
+
+    app.dependency_overrides[get_session] = database_session
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get(
+            f"/api/v1/servers/{server_id}",
+            headers={"X-Discordia-User-Id": str(owner_user_id)},
+        )
+
+    assert response.status_code == 200
+    navigation_channel = next(
+        item for item in response.json()["channels"] if item["id"] == str(channel.id)
+    )
+    assert navigation_channel["topic"] == "Release announcements"
+    assert navigation_channel["version"] == 1
