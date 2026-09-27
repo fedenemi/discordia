@@ -1,13 +1,25 @@
-# ADR 0008: Progreso de lectura en Web
+# ADR 0008: Web read progress
 
-## Decisión
+## Decision
 
-Web propone la última secuencia **continua** que aparece dentro del área visible del canal, con la pestaña y la ventana activas. Espera a que cargue el primer historial; no toma un evento en vivo aislado como prueba de haber visto los anteriores. Notifications valida el acceso y la secuencia, guarda un avance que nunca retrocede y devuelve el progreso efectivo.
+Web proposes the last **contiguous** sequence visible within the channel view
+while the tab and window are active. It waits for the first history page; one
+isolated live event is not proof that earlier messages were seen. Notifications
+validates access and the sequence, stores progress that never moves backward,
+and returns the effective progress.
 
-«Marcar todo como leído» no envía una secuencia elegida por Web: Notifications captura la actividad accesible de cada canal. Después de esa petición, Web vuelve a consultar las marcas incluso si hubo un fallo parcial. Una petición fallida se muestra y puede reintentarse; el cliente no borra marcas por su cuenta.
+“Mark all as read” does not send a sequence chosen by Web: Notifications captures
+the accessible activity in each channel. After that request, Web fetches read
+markers again even if some channels failed. A failed request is shown and can be
+retried; the client does not clear markers on its own.
 
-## Motivo y límite
+## Reason and limit
 
-Abrir un canal o recibir un mensaje en segundo plano no prueba que la persona lo vio. Marcar la secuencia máxima recibida podría borrar un hueco pendiente. La visibilidad del navegador es una señal práctica, no una confirmación humana de lectura.
+Opening a channel or receiving a background message does not prove the person
+saw it. Marking the highest received sequence could hide an unseen gap. Browser
+visibility is a practical signal, not human confirmation of reading.
 
-La UI de mensajes aún usa una fixture: la integración real espera las credenciales WebSocket de DIS-199 y la confirmación de suscripción descrita en el ADR 0007. Las rutas de Notifications están desactivadas por defecto y sus proveedores de acceso/secuencia siguen pendientes. Las pruebas de esta decisión verifican la conducta del cliente, no la entrega integrada entre servicios.
+The message UI still uses a fixture: live integration awaits the WebSocket
+credentials from DIS-199 and the subscription acknowledgement described in ADR 0007. Notifications routes are disabled by default, and their access and
+sequence providers remain pending. Tests for this decision verify client
+behavior, not integrated delivery between services.
