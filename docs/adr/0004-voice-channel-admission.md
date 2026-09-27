@@ -1,41 +1,42 @@
-# ADR 0004: Autorizar la entrada a voz en Servers
+# ADR 0004: Authorize admission to voice channels in Servers
 
-## Motivo
+## Context
 
-Una sesión válida identifica al usuario, pero no le concede acceso a cualquier
-canal. Servers ya conoce los canales, miembros y roles; Communications necesita
-una respuesta actual antes de admitir a alguien a una sala.
+A valid session identifies a user but does not grant access to every channel.
+Servers owns channels, membership, and roles. Communications needs a current
+decision before admitting the user to a voice room.
 
-## Decisión
+## Decision
 
-Reutilizamos `POST /internal/v1/channel-access-decisions` con
-`permission: "connect_voice"` y la credencial de servicio existente.
+Reuse `POST /internal/v1/channel-access-decisions` with
+`permission: "connect_voice"` and the existing service credential.
 
-- El usuario debe ser miembro actual y el canal debe ser de tipo `voice`.
-- Un miembro ordinario necesita `view_channels` y `connect_voice`, aunque los
-  obtenga de roles distintos. Saber el ID de un canal oculto no permite entrar.
-- Propietario y administrador no necesitan esos permisos explícitos, pero
-  tampoco pueden entrar por voz a un canal de texto. `speak` es otro permiso:
-  poder entrar no decide si se puede transmitir audio.
-- Servers deriva el servidor desde el canal. Si el pedido incluye `server_id`,
-  también debe coincidir. Una sola consulta lee membresía, roles, canal y versión.
-- El éxito conserva los campos existentes, con `text_channel: false`. Todo
-  recurso inexistente o no autorizado devuelve `404 {"allowed": false}`;
-  `Cache-Control: no-store` evita reutilizar decisiones caducadas.
+- The user must be a current member, and the channel must be `voice`.
+- An ordinary member needs both `view_channels` and `connect_voice`, possibly
+  through different roles. Knowing a hidden channel's ID does not grant entry.
+- Owners and administrators bypass those explicit grants, but cannot enter a
+  text channel as voice. `speak` is separate: admission does not decide whether
+  the user can transmit audio.
+- Servers derives the server from the channel. If the request includes
+  `server_id`, it must match. One query reads membership, roles, channel, and
+  access version.
+- Success keeps the existing response fields with `text_channel: false`.
+  Missing and unauthorized resources return `404 {"allowed": false}`.
+  `Cache-Control: no-store` prevents reuse of stale decisions.
 
-## Alternativas y coste
+## Alternatives and cost
 
-No copiamos permisos en Communications: esa copia podría quedar desactualizada.
-Tampoco usamos RabbitMQ para decidir la entrada: hace falta una respuesta HTTP
-inmediata. El coste es esperar a Servers; si la consulta falla, no se debe admitir.
+Copying permissions into Communications could leave them stale. RabbitMQ cannot
+provide the immediate decision required at admission. The HTTP call adds a wait;
+if it fails, Communications must deny admission.
 
-`access_version` describe el estado consultado, no es un pase permanente. Un cambio
-posterior puede retirar el acceso; esta consulta no reserva permisos ni expulsa
-participantes. Communications se ocupa del ciclo de vida de la sala.
+`access_version` describes the state read by the query, not a permanent pass.
+A later change can remove access. This read-only decision neither reserves a
+grant nor ejects a participant; Communications owns the room lifecycle.
 
-No cambian tablas, credenciales ni variables. El contrato es aditivo: primero se
-despliega Servers; una versión anterior rechazará `connect_voice` y el consumidor
-debe tratar ese fallo como acceso denegado.
+No tables, credentials, or environment variables change. The contract is
+additive: deploy Servers first. An older Servers version rejects `connect_voice`,
+and the consumer must treat that failure as denial.
 
-La operación de unión, presencia y señalización pertenece a Communications;
-este contrato aporta la decisión previa de autorización.
+Communications owns joining, presence, and signaling. This contract provides
+only the prior authorization decision.
