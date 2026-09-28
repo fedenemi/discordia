@@ -29,6 +29,7 @@ export function ServersScreen({
     server?: string;
     channel?: string;
   }>();
+  const viewingChannel = Boolean(server && channel);
   const back = () => router.replace('/home');
   const create = () => router.push({ pathname: '/home', params: { view: 'create' } });
   const open = (id: string) => router.push({ pathname: '/home', params: { server: id } });
@@ -39,12 +40,14 @@ export function ServersScreen({
     router.replace({ pathname: '/home', params: { server: item.id } });
   return (
     <SafeAreaView style={styles.safe}>
-      <View style={styles.header}>
-        <View style={styles.identity}>
-          <Text style={styles.brand}>Discordia</Text>
-          <Text style={styles.hint}>{user.displayName}</Text>
+      {!viewingChannel && (
+        <View style={styles.header}>
+          <View style={styles.identity}>
+            <Text style={styles.brand}>Discordia</Text>
+            <Text style={styles.hint}>{user.displayName}</Text>
+          </View>
         </View>
-      </View>
+      )}
       <View style={styles.body}>
         {server && channel ? (
           <ChannelRoute
