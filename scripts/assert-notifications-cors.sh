@@ -42,7 +42,9 @@ secrets:
 YAML
 
 "${compose[@]}" build gateway notifications
-"${compose[@]}" up --detach --wait gateway notifications
+"${compose[@]}" up --detach --wait notifications
+# Gateway CORS is owned by Kong, so this assertion does not need its backend services.
+"${compose[@]}" up --detach --wait --no-deps gateway
 bash "$script_dir/assert-gateway-cors.sh" "$gateway_url"
 
 curl --silent --show-error --dump-header "$direct_preflight_headers" --output /dev/null --request OPTIONS "$direct_url/api/v1/notifications" --header 'Origin: http://localhost:18008' --header 'Access-Control-Request-Method: POST' --header 'Access-Control-Request-Headers: Content-Type'
