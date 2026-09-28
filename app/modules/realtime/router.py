@@ -17,11 +17,14 @@ from app.integrations.channel_access import ChannelAccessVerifier, get_channel_a
 from app.modules.messages.deps import get_message_service
 from app.modules.messages.exceptions import (
     ChannelStreamFencedError,
+    MessageAccessDeniedError,
+    MessageDeleteUnavailableError,
     MessageEditUnavailableError,
     MessageNotFoundError,
     MessageValidationError,
     SequenceAllocationError,
 )
+from app.modules.messages.schemas import DeleteMessageCommand as InternalDeleteMessageCommand
 from app.modules.messages.schemas import (
     EditMessageCommand as InternalEditMessageCommand,
 )
@@ -37,9 +40,11 @@ from app.modules.realtime.manager import AlreadySubscribedError, ConnectionManag
 from app.modules.realtime.schemas import (
     ChannelMessageEvent,
     ConnectedEvent,
+    DeleteMessageCommand,
     EditMessageCommand,
     ErrorEvent,
     MessageAckEvent,
+    MessageDeleteAckEvent,
     MessageDeletedEvent,
     MessageEditAckEvent,
     MessageUpdatedEvent,
@@ -388,6 +393,10 @@ async def _dispatch_command(
         await _handle_edit_message(
             websocket, user_id, data, access_verifier, message_service, manager
         )
+    elif command_type == "delete_message":
+        await _handle_delete_message(
+            websocket, user_id, data, access_verifier, message_service, manager
+        )
     elif command_type in ("voice_join", "voice_leave", "voice_signal"):
         await _handle_voice(websocket, data, manager)
     elif command_type == "websocket.disconnect":
@@ -396,6 +405,68 @@ async def _dispatch_command(
         error = ErrorEvent(code="unknown_command", message=f"Unknown command type: {command_type}")
         await websocket.send_json(error.model_dump(mode="json"))
     return True
+
+
+async def _handle_delete_message(
+    websocket: WebSocket,
+    current_user_id: UUID,
+    data: dict[str, Any],
+    access_verifier: ChannelAccessVerifier,
+    message_service: MessageService,
+    manager: ConnectionManager,
+) -> None:
+    """Validate a trusted requester, persist redaction, then attempt live delivery.
+
+    A failed author acknowledgement cannot undo MongoDB or prevent other sockets
+    from seeing the tombstone. Repeated authorized commands publish the same state
+    again so a previous transient fan-out failure has another delivery chance.
+    """
+    try:
+        cmd = DeleteMessageCommand.model_validate(data)
+    except ValidationError:
+        err = ErrorEvent(code="invalid_format", message="Invalid delete message command")
+        await websocket.send_json(err.model_dump(mode="json"))
+        return
+    internal_cmd = InternalDeleteMessageCommand(
+        channel_id=cmd.channel_id,
+        message_id=cmd.message_id,
+        requester_id=current_user_id,
+    )
+    try:
+        result = await message_service.delete_message(internal_cmd, access_verifier)
+    except MessageAccessDeniedError:
+        err = ErrorEvent(code="forbidden", message="Access denied to channel")
+    except (MessageNotFoundError, ChannelStreamFencedError):
+        err = ErrorEvent(code="not_found", message="Message not found")
+    except MessageDeleteUnavailableError:
+        err = ErrorEvent(
+            code="delete_unavailable", message="Message delete temporarily unavailable"
+        )
+    else:
+        await _publish_deleted_message(websocket, cmd.channel_id, result, manager)
+        return
+    await websocket.send_json(err.model_dump(mode="json"))
+
+
+async def _publish_deleted_message(
+    websocket: WebSocket, channel_id: UUID, result: MessageResult, manager: ConnectionManager
+) -> None:
+    """Try sender acknowledgement first, then fan out even after socket loss.
+
+    A retry may duplicate an event with the same message ID and revision. Clients
+    must apply revisions idempotently; a failed broker publish leaves the durable
+    tombstone available through reconnect recovery and refreshed history.
+    """
+    ack = MessageDeleteAckEvent(message=result)
+    event = MessageDeletedEvent(channel_id=channel_id, message=result)
+    await _acknowledge_and_publish(
+        websocket,
+        channel_id,
+        ack.model_dump(mode="json"),
+        event.model_dump_json(),
+        "Message was deleted but live delivery is temporarily unavailable",
+        manager,
+    )
 
 
 @router.websocket("/ws")
