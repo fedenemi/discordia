@@ -35,29 +35,42 @@ results for the person to inspect by refreshing the server list. The response
 acknowledges the immediate access fence; Communications and Notifications purge
 their data asynchronously. See [the UI decision](../../../docs/adr/0001-channel-deletion-ui.md).
 
-Communications now defines authenticated `/ws` commands and events for channel
-subscription, message persistence, acknowledgements, delivery, and reconnect
-catch-up. Gateway also routes `/ws`, but the standard browser `WebSocket`
-constructor cannot attach the `Authorization` header used by the verified test
-client. DIS-134 Infra wiring and DIS-150 Servers access decisions are complete.
-The browser-safe handshake is tracked by DIS-199 and remains unapproved. DIS-135
-therefore keeps the Web conversation behind an injectable fixture. Its shared
-`ChannelMessagesAdapter` separa la lectura paginada del historial de la conexión
-en vivo y el envío. Es un contrato para la UI, no el protocolo WebSocket; esta
-función todavía no envía una credencial por el navegador. La decisión de cursores
-y el límite de la fixture están en [ADR 0007](../../../docs/adr/0007-web-channel-history-and-reconnect.md).
-El adapter real deberá distinguir la apertura del socket de la suscripción lista;
-el evento `connected` actual de Communications solo confirma la primera.
-`ChannelMessagesConnection.send` rejects command failures as well as transport
-failures. The listener reports socket lifecycle separately through its status
-callback, so a command rejection can leave the connection usable while a socket
-error or closure makes the Web composer retryable.
+## Channel messaging
 
-The fixture supports local conversation and interaction tests only. The
-Communications `/ws` integration still needs DIS-199's handshake contract,
-Gateway authentication under that contract, and live verification with a second
-recipient. Neither fixture tests nor a successful Web build establish persistence,
-authorization, cross-instance delivery, or E2E readiness.
+Web uses `createWebChannelMessagesAdapter` with `VITE_API_BASE_URL`. It derives
+`/ws` and converts HTTP/HTTPS to WS/WSS. `main.tsx` injects the real adapter;
+`App` and server navigation require an explicit adapter, so fixtures are only
+used when a test or story supplies one.
+
+Gateway's [browser handshake](../../../../discordia-gateway/docs/adr/0004-browser-websocket-authentication.md)
+accepts exactly `discordia.auth.v1` followed by `discordia.jwt.<access-token>`.
+The token comes from the current in-memory session for each connection attempt;
+refresh cookies remain exclusive to the existing HTTP session lifecycle. Gateway
+validates the session, strips the credential before proxying, and selects only
+`discordia.auth.v1`. Never put tokens in URLs or log offered protocols. Use WSS
+outside loopback development. A rejected browser handshake exposes only an
+error/close event, so the adapter reports safe connection feedback rather than
+claiming whether authentication or the service failed.
+
+`packages/shared/src/messages/gatewayChannelMessagesAdapter.ts` owns wire parsing,
+channel admission, pending sends and socket cleanup for both platforms. Web owns
+the browser constructor; Mobile keeps its native Authorization header. The shared
+adapter sends `subscribe` after `connected` and resolves only after `subscribed`
+for the selected channel. History uses the protected HTTP reader after admission,
+with older-page and contiguous replay cursors defined in [ADR 0007](../../../docs/adr/0007-web-channel-history-and-reconnect.md).
+Communications remains authoritative for access and persistence.
+
+Acknowledgements and broadcasts merge through the shared hook. Connection and
+acknowledgement waits are bounded to ten seconds. Uncertain retries retain the
+client message ID; validation failures permit corrected drafts. Uncorrelated
+`delivery_unavailable` closes the stream without claiming which pending message
+was persisted, and previously acknowledged messages remain visible. Abort on
+channel change, unmount, retry, terminal failure or logout closes the owned socket;
+late events cannot update another conversation.
+
+Fixtures establish UI behavior only. Runtime acceptance must exercise browser
+protocol negotiation, authorized history, delivery between connected clients,
+reload and reconnect through Gateway, Communications and MongoDB.
 
 ## Invitation management
 
@@ -117,19 +130,19 @@ service code.
 
 ## Transport decision
 
-| Need                                              | Intended transport                                            | Current state                               |
-| ------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------- |
-| Sign in, register, or recover access              | Versioned HTTP through the gateway                            | Integrated through Gateway                  |
-| Read the current profile                          | Versioned HTTP through the gateway                            | Integrated and verified locally             |
-| Save the current profile                          | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending       |
-| Create or open a server                           | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter    |
-| Create text or voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and verified locally             |
-| Load server and channel unread indicators         | Versioned HTTP through the gateway                            | Web integrated; live verification pending   |
-| Change a role or load a remote list or history    | Versioned HTTP through the gateway                            | Frontend integration pending                |
-| Deliver a live channel message                    | Authenticated WebSocket through the gateway to Communications | Fixture UI ready; browser handshake pending |
-| Deliver presence, room changes, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                            |
-| Send audio, video, or screen frames               | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending   |
-| Notify a user away from the app                   | Notification provider owned by Notifications                  | Push and browser delivery contract pending  |
+| Need                                              | Intended transport                                            | Current state                                             |
+| ------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------- |
+| Sign in, register, or recover access              | Versioned HTTP through the gateway                            | Integrated through Gateway                                |
+| Read the current profile                          | Versioned HTTP through the gateway                            | Integrated and verified locally                           |
+| Save the current profile                          | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                     |
+| Create or open a server                           | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter                  |
+| Create text or voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and verified locally                           |
+| Load server and channel unread indicators         | Versioned HTTP through the gateway                            | Web integrated; live verification pending                 |
+| Change a role or load a remote list or history    | Versioned HTTP through the gateway                            | Frontend integration pending                              |
+| Deliver a live channel message                    | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required |
+| Deliver presence, room changes, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                                          |
+| Send audio, video, or screen frames               | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending                 |
+| Notify a user away from the app                   | Notification provider owned by Notifications                  | Push and browser delivery contract pending                |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
