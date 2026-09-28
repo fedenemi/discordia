@@ -97,11 +97,10 @@ class PostgresChannelReadStoreIntegrationTests {
     }
 
     @Test
-    fun rejectsInactiveStaleSupersededAndIncorrectlyVersionedScopes() {
+    fun rejectsInactiveAndSupersededScopes() {
         val cases =
             listOf(
                 ScopeCase(active = false, membershipId = MEMBERSHIP_ID, version = 7),
-                ScopeCase(active = true, membershipId = MEMBERSHIP_ID, version = 8),
                 ScopeCase(active = true, membershipId = OTHER_MEMBERSHIP_ID, version = 8),
             )
 
@@ -150,7 +149,7 @@ class PostgresChannelReadStoreIntegrationTests {
         }
 
         assertFailsWith<ProjectionSynchronizationException> { advance(sequence = 42) }
-        val result = advance(membershipId = OTHER_MEMBERSHIP_ID, accessVersion = 9, sequence = 42)
+        val result = advance(membershipId = OTHER_MEMBERSHIP_ID, sequence = 42)
 
         assertEquals(ChannelReadAdvanceOutcome.ADVANCED, result.outcome)
         assertEquals(OTHER_MEMBERSHIP_ID, readRow(OTHER_MEMBERSHIP_ID).membershipId)
@@ -202,7 +201,7 @@ class PostgresChannelReadStoreIntegrationTests {
 
         assertFailsWith<ForcedRollback> {
             transactions.executeWithoutResult {
-                store.advance(USER_ID, SERVER_ID, MEMBERSHIP_ID, 7, CHANNEL_ID, 42)
+                store.advance(USER_ID, SERVER_ID, MEMBERSHIP_ID, CHANNEL_ID, 42)
                 throw ForcedRollback()
             }
         }
@@ -389,10 +388,9 @@ class PostgresChannelReadStoreIntegrationTests {
 
     private fun advance(
         membershipId: UUID = MEMBERSHIP_ID,
-        accessVersion: Long = 7,
         sequence: Long,
     ): ChannelReadAdvanceResult = transactions.execute {
-        store.advance(USER_ID, SERVER_ID, membershipId, accessVersion, CHANNEL_ID, sequence)
+        store.advance(USER_ID, SERVER_ID, membershipId, CHANNEL_ID, sequence)
     }
 
     private fun seedActiveScope() = seedScope(MEMBERSHIP_ID, version = 7, active = true)
