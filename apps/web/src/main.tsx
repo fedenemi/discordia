@@ -23,6 +23,7 @@ import { consumeInvitationToken } from './features/auth/routing';
 import { loadWebConfig } from './core/config';
 import { createWebProfileUpdater } from './core/webProfileUpdater';
 import { createWebServersAdapter } from './core/webServersAdapter';
+import { createWebChannelMessagesAdapter } from './core/webChannelMessagesAdapter';
 import {
   forgetSessionUser,
   rememberSessionUser,
@@ -43,6 +44,7 @@ const gatewayRegister = createGatewayRegistration(apiBaseUrl, 'cookie');
 const gatewayPasswordRecovery = createGatewayPasswordRecovery(apiBaseUrl);
 const gatewayLogout = createGatewayLogout(apiBaseUrl);
 const gatewayRefreshSession = createGatewayRefresh(apiBaseUrl);
+const webChannelMessagesAdapter = createWebChannelMessagesAdapter(apiBaseUrl);
 const gatewayServersAdapter = createWebServersAdapter(apiBaseUrl);
 const gatewayProfileReader = createGatewayProfileReader(apiBaseUrl);
 const gatewayProfileUpdater = createWebProfileUpdater(apiBaseUrl);
@@ -94,6 +96,7 @@ async function start(rootElement: HTMLElement) {
         profileReader={gatewayProfileReader}
         profileUpdater={gatewayProfileUpdater}
         serversAdapter={gatewayServersAdapter}
+        messagesAdapter={webChannelMessagesAdapter}
         invitationsAdapter={gatewayInvitationsAdapter}
         unreadAdapter={gatewayUnreadAdapter}
         redeemInvitation={redeemInvitation}

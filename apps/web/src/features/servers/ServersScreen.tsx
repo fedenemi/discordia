@@ -6,7 +6,6 @@ import {
   type UnreadAdapter,
   mockServersAdapter,
   type ChannelMessagesWithHistoryAdapter,
-  mockChannelMessagesAdapter,
 } from '@discordia/shared';
 import {
   ServerList,
@@ -23,7 +22,7 @@ type Props = Readonly<{
   logoutBusy: boolean;
   logoutError: string;
   adapter?: ServersAdapter;
-  messagesAdapter?: ChannelMessagesWithHistoryAdapter;
+  messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
 }>;
@@ -57,7 +56,7 @@ export function ServersScreen({
   logoutBusy,
   logoutError,
   adapter = mockServersAdapter,
-  messagesAdapter = mockChannelMessagesAdapter,
+  messagesAdapter,
   invitationsAdapter,
   unreadAdapter,
 }: Props) {
@@ -126,7 +125,7 @@ function ServerSidebar({
   logoutError,
   home,
   profile,
-}: Omit<Props, 'adapter'> & { home: () => void }) {
+}: Omit<Props, 'adapter' | 'messagesAdapter'> & { home: () => void }) {
   return (
     <aside className="servers-sidebar">
       <div className="servers-brand">
