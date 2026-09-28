@@ -15,6 +15,63 @@ Linux Docker CLI so repository bind paths resolve correctly. See the
 
 ## Configuration
 
+For a fresh local checkout, run this from WSL in `discordia-infra`:
+
+```bash
+bash scripts/local-up.sh
+```
+
+This one command creates an ignored `.env` with distinct random local credentials,
+generates missing Users and MongoDB keys, creates missing persistent volumes, builds
+every image, waits for migrations and healthy services, and starts Web at
+`http://127.0.0.1:18008`. Mailpit is at `http://127.0.0.1:8025`. It preserves an
+existing `.env`, keys, and volumes. On later runs, `docker compose up -d --build --wait`
+also works directly. Docker Compose cannot generate random interpolation values or
+host keyfiles before loading its configuration, which is why the first run uses
+the wrapper.
+
+### Docker engine conflict
+
+On Windows, use Docker Desktop's WSL integration with the native WSL Docker daemon
+stopped. Check `wsl docker info --format '{{.Name}}'` from PowerShell:
+`docker-desktop` is Desktop's engine, while a machine name identifies the native
+daemon. The two engines have separate containers and volumes. If both engines are
+active, one may already hold the stack's ports while Compose targets the other,
+causing `ports are not available`.
+
+To run a fresh stack in Docker Desktop, stop and disable the native daemon, then
+restart Desktop's WSL integration from PowerShell:
+
+```powershell
+wsl -u root systemctl disable --now docker.service docker.socket
+docker desktop restart
+bash scripts/local-up.sh
+```
+
+This switches engines; existing native Docker volumes are not transferred. To
+preserve data, export those volumes before starting a fresh Desktop stack. If you
+instead want to restore access to an already running native stack, run:
+
+```powershell
+wsl -u root sh -c 'systemctl stop docker.service docker.socket && systemctl start docker.socket docker.service'
+bash scripts/local-up.sh
+```
+
+That restarts the native daemon and its containers without removing volumes. For
+a lasting native setup, disable Docker Desktop's WSL integration for this
+distribution so both engines do not compete for WSL's Docker socket.
+
+The generated environment enables local password recovery through Mailpit and
+Notifications read/unread routes. It maps invitation links to the local Web app.
+An existing `.env` keeps its current feature switches; set the corresponding
+values below if those flows should run. Avatar uploads use the local image origin
+at `http://127.0.0.1:18009`; its immutable files survive Compose restarts in
+`discordia-local_cdn_data`. This simulates upload and browser delivery, not edge
+caching or image transformations. Server icons and other pending product
+capabilities do not become available by starting Compose.
+
+For manual credential and key management instead, use the steps below:
+
 ```bash
 cp .env.example .env
 docker volume create discordia-local_users_postgres_data
@@ -22,9 +79,16 @@ docker volume create discordia-local_servers_postgres_data
 docker volume create discordia-local_notifications_postgres_data
 docker volume create discordia-local_communications_mongodb_data
 docker volume create discordia-local_rabbitmq_data
+docker volume create discordia-local_cdn_data
 bash database-init/mongodb/prepare-keyfile.sh generate .secrets/mongodb/communications.key
 bash scripts/prepare-users-auth-keypair.sh generate .secrets/auth/users
 ```
+
+On a Windows-drive checkout, WSL may report permissive modes for files under
+`.secrets`; the first-run script instead stores the private key and MongoDB
+keyfile under the WSL user's Linux home and writes those absolute paths to the
+ignored `.env`. For manual setup on such a checkout, generate the keys on the
+Linux filesystem and set the three corresponding path variables in `.env`.
 
 Replace every placeholder credential. Administrator credentials bootstrap the
 database only, migration credentials belong to one-off jobs, and API containers
@@ -58,40 +122,49 @@ such as `users-db:5432`; host processes use the published ports below.
 
 ## Avatar storage
 
-Set `USERS_CLOUDINARY_CLOUD_NAME`, `USERS_CLOUDINARY_API_KEY`, and
-`USERS_CLOUDINARY_API_SECRET` together in the ignored `.env` for local avatar uploads.
-Use a dedicated development Cloudinary account. Compose passes them only to Users;
-never put them in Web/Mobile variables or commit the values. Leave all three blank
-for authentication and text-only profiles without uploads. Partial configuration
-fails Users startup with a safe setup error. Test Compose leaves uploads disabled.
+Compose uses a local image origin for avatar uploads when Cloudinary credentials are
+blank. Users sends authenticated uploads over the private Compose network; browsers
+read images from the loopback `CDN_HOST_PORT` (default `18009`). The origin stores
+create-only objects in a persistent volume and serves them with their image content
+type. It has no resizing, global edge cache, or object deletion. The port is local
+to this computer, so another device cannot load these avatar URLs without changing
+the public address and network setup.
 
-After updating credentials, recreate Users with the reviewed Users image. An upload
-check requires the DIS-109 implementation; the original DIS-105 placeholders alone
-do not provision a provider account. Requests go through Gateway to
-`PATCH /api/v1/users/me/profile` using multipart fields `name`, `description`, and
+To test the real provider instead, set `USERS_CLOUDINARY_CLOUD_NAME`,
+`USERS_CLOUDINARY_API_KEY`, and `USERS_CLOUDINARY_API_SECRET` together in the
+ignored `.env`. Use a dedicated development Cloudinary account. Compose passes
+them only to Users; never put them in Web/Mobile variables or commit the values.
+Complete Cloudinary credentials take precedence over the local origin. Partial
+configuration fails Users startup with a safe setup error. Test Compose leaves
+both upload providers disabled.
+
+After updating credentials, recreate Users with the reviewed Users image.
+Requests go through Gateway to `PATCH /api/v1/users/me/profile` using multipart
+fields `name`, `description`, and
 `avatar`. Only Users writes avatar objects; server-icon integration is still pending.
 
-Rollback: restore the previous Users image/configuration or blank all three values
-and recreate Users. Existing public avatar URLs remain readable. Uploads use unique
+Rollback from Cloudinary to local storage: blank all three values and recreate
+Users. Existing public avatar URLs remain readable at their original provider;
+new uploads use the local origin. Uploads use unique
 IDs to protect existing images when a database commit fails; replaced or orphaned
 objects are retained until a separate retention policy is agreed. Production
 provisioning and deletion of provider assets are outside this local setup.
 
 ## Start
 
-Build and start the approved business services. Compose runs each database,
-scoped bootstrap job, and migration job before its API; Notifications also waits
-for RabbitMQ and Mailpit:
+Compose runs each database, scoped bootstrap job, and migration job before its
+API; Notifications also waits for RabbitMQ and Mailpit. Gateway waits for all
+backends, and Web waits for Gateway. Start the complete stack with:
 
 ```bash
-docker compose up -d --build users servers communications communications-replica notifications
+docker compose up -d --build --wait
 docker compose ps
 ```
 
 Only one Communications migration job may run at a time. After changing a
 migration image, rerun the owning bootstrap and migration jobs before recreating
 its API. A failed job blocks that API; startup never repairs schemas implicitly.
-Gateway and clients can be started separately when needed:
+Gateway and Web can also be rebuilt separately when needed:
 
 ```bash
 docker compose up -d --build gateway web
@@ -105,6 +178,7 @@ docker compose up -d --build gateway web
 | Notifications API | `http://127.0.0.1:18005` | `notifications-db:5432` |
 | Gateway | `http://127.0.0.1:18006` | Backend service URLs |
 | Web client | `http://127.0.0.1:18008` | Gateway public URL |
+| Local avatar origin | `http://127.0.0.1:18009` | `cdn:8000` |
 
 RabbitMQ is published on `127.0.0.1:5672`. Mailpit accepts SMTP on
 `127.0.0.1:1025` and exposes its UI at `http://127.0.0.1:8025`.
