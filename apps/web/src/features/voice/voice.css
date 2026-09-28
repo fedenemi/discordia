@@ -1,0 +1,28 @@
+.voice-view {
+  display: grid;
+  justify-items: start;
+  gap: 20px;
+  max-width: 720px;
+  padding: 32px;
+}
+
+.voice-view h1,
+.voice-view h2,
+.voice-view p {
+  margin: 0 0 10px;
+}
+
+.voice-view ul {
+  margin: 0;
+  padding-left: 24px;
+}
+
+.voice-audio {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+
+.voice-audio audio {
+  width: min(100%, 320px);
+}

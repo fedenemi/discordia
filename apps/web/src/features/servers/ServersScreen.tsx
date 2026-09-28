@@ -6,7 +6,7 @@ import {
   type UnreadAdapter,
   mockServersAdapter,
   type ChannelMessagesWithHistoryAdapter,
-  mockChannelMessagesAdapter,
+  type RefreshSessionHandler,
 } from '@discordia/shared';
 import {
   ServerList,
@@ -23,9 +23,10 @@ type Props = Readonly<{
   logoutBusy: boolean;
   logoutError: string;
   adapter?: ServersAdapter;
-  messagesAdapter?: ChannelMessagesWithHistoryAdapter;
+  messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
+  refreshSession: RefreshSessionHandler;
 }>;
 
 function useServerNavigation() {
@@ -57,9 +58,10 @@ export function ServersScreen({
   logoutBusy,
   logoutError,
   adapter = mockServersAdapter,
-  messagesAdapter = mockChannelMessagesAdapter,
+  messagesAdapter,
   invitationsAdapter,
   unreadAdapter,
+  refreshSession,
 }: Props) {
   const { page, navigate } = useServerNavigation();
   const content = useRef<HTMLElement>(null);
@@ -86,6 +88,7 @@ export function ServersScreen({
             serversAdapter={adapter}
             messagesAdapter={messagesAdapter}
             unreadAdapter={unreadAdapter}
+            refreshSession={refreshSession}
             back={() => navigate(`server/${channelMatch[1]}`)}
           />
         ) : page === 'create' ? (
@@ -126,7 +129,9 @@ function ServerSidebar({
   logoutError,
   home,
   profile,
-}: Omit<Props, 'adapter'> & { home: () => void }) {
+}: Pick<Props, 'user' | 'logout' | 'logoutBusy' | 'logoutError' | 'profile'> & {
+  home: () => void;
+}) {
   return (
     <aside className="servers-sidebar">
       <div className="servers-brand">

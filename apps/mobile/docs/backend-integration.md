@@ -126,7 +126,7 @@ Mobile and a Mobile action must appear in Web.
 
 DIS-136 keeps the accessible Mobile text-channel route and composer behind the
 shared `ChannelMessagesAdapter`, with a native Gateway `/ws` adapter as Mobile's
-default and fixture injection available for tests. The adapter sends the
+default and fixture injection available for tests. The platform constructor sends the
 in-memory access token in the native `Authorization: Bearer` handshake, waits
 for `connected`, subscribes to the selected channel, then waits for
 `subscribed` before reporting channel readiness. It parses
@@ -134,6 +134,8 @@ for `connected`, subscribes to the selected channel, then waits for
 and recovery; a denial rejects connection readiness. Communications remains
 authoritative for channel access.
 
+The shared `gatewayChannelMessagesAdapter.ts` owns the wire protocol and socket
+lifecycle for both clients; the Mobile module owns only the native constructor.
 The screen exposes connecting, connected, disconnected, and error states.
 Shared code validates empty, null-byte, and over-2,000-character content, orders
 messages by sequence, and deduplicates acknowledgements and broadcasts. An

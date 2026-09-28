@@ -15,14 +15,15 @@ will be evaluated as the source of generated API types after backend contracts
 stabilize. The client must handle loading, network failure, timeout, and partial
 response states explicitly.
 
-WebRTC media flows between browser and mobile peers. Communications provides
-authenticated WebSocket signaling but does not relay media.
+Web voice uses authenticated Gateway `/ws` for admission and WebRTC signaling.
+Media flows between client peers; Communications does not relay it. See the
+[Web voice decision](../../../docs/adr/0011-web-voice-client.md).
 
-The current backend foundation does not yet expose product HTTP contracts or an
-authenticated realtime protocol. Build navigable UI against feature-local
-fixtures first, then replace those adapters only when a gateway contract is
-approved. See [Web backend integration](backend-integration.md) for transport,
-contract, mock, and browser-lifecycle rules.
+Text conversations use the shared Gateway message adapter and a browser socket
+constructor with the approved credential subprotocols. Channel readiness precedes
+HTTP history, and the shared hook owns ordering, deduplication and reconnect
+cursors. Tests supply fixtures explicitly. See [Web backend integration](backend-integration.md)
+for authentication, transport and browser lifecycle rules.
 
 ## Shared implementation
 

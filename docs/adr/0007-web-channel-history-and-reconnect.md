@@ -20,9 +20,10 @@ of order. Loading history before subscribing would also leave a gap between the
 HTTP response and the live connection. Separate cursors make both reading
 directions explicit.
 
-The UI and its tests use a fixture. The real browser connection still depends on
-the credential transport approved in DIS-199. The current protocol confirms that
-the WebSocket opened, but does not confirm that channel subscription finished;
-the real adapter will need that signal to preserve the ordering decided here.
-These tests do not demonstrate authorization, persistence, or delivery between
-instances.
+Web defaults to the real browser adapter. Tests can explicitly inject a fixture.
+The Gateway browser handshake carries the short-lived access token in the
+approved subprotocol list. The shared socket adapter distinguishes `connected`
+(socket readiness) from `subscribed` (channel admission and replay complete),
+and resolves the connection only after the latter. The history hook therefore
+cannot start its first HTTP read during pending channel admission. Authorization,
+persistence, and delivery still require integrated runtime verification.

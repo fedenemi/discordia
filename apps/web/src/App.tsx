@@ -44,7 +44,7 @@ type AppProps = Readonly<{
   profileReader?: ProfileReader;
   profileUpdater?: ProfileUpdater;
   serversAdapter?: ServersAdapter;
-  messagesAdapter?: ChannelMessagesWithHistoryAdapter;
+  messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
   redeemInvitation?: InvitationRedemption;
@@ -230,6 +230,7 @@ export function App({
       <ServersScreen
         key={auth.sessionKey}
         user={auth.user}
+        refreshSession={refreshSession}
         profile={() => navigate('/profile')}
         logout={() => void auth.logOut()}
         logoutBusy={auth.busy}
