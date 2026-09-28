@@ -42,12 +42,21 @@ summaries. It uses the existing `(user_id, joined_at, id)` index for keyset page
 the cursor is a position, not permission. Each page rechecks membership, so a
 removed member cannot keep discovering a server from an earlier list response.
 
-`GET /api/v1/servers/{server_id}` also returns `can_delete_channels` for the
-current member. Servers derives this presentation capability from ownership,
-`manage_channels`, or `administrator`; DELETE checks the rule again because
-membership and roles may change after navigation is loaded. The response is
+`GET /api/v1/servers/{server_id}` returns each channel's current `topic` and
+optimistic `version`, plus `can_delete_channels` for the current member. Servers
+derives this presentation capability from ownership, `manage_channels`, or
+`administrator`; channel mutations check the rule again because membership and
+roles may change after navigation is loaded. The response is
 `Cache-Control: no-store` because both channel visibility and this UI hint are
 specific to the current member.
+
+`PATCH /api/v1/servers/{server_id}/channels/{channel_id}` changes `name` and/or
+`topic` without moving the channel or changing its kind. The request includes
+the version observed in navigation. The repository updates only that version
+and increments it atomically, so a concurrent change returns `409` rather than
+being silently overwritten. Name uniqueness remains scoped to the channel's
+existing category; the database constraint closes races after the service-level
+check.
 
 
 ## Internal channel-access provider
@@ -72,6 +81,12 @@ form uses an opaque `(created_at, id)` keyset cursor and rechecks authorization
 on every request; it returns text channels only and is backed by the partial
 `ix_channels_server_text_created_at_id` keyset index. No channel overrides,
 role management, caching, events, or mutations belong to this boundary.
+
+La decisión `connect_voice` exige un canal de voz y, para miembros ordinarios,
+`view_channels` junto con `connect_voice`. Propietario y administrador conservan
+su excepción de permisos, nunca del tipo de canal. El resultado usa el contrato
+existente con `text_channel: false`; la versión describe el estado consultado,
+no un permiso permanente. Véase la [decisión de entrada a voz](adr/0004-voice-channel-admission.md).
 
 ## Persistence and lifecycle
 

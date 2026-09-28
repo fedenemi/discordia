@@ -18,7 +18,7 @@ from pydantic import (
     model_validator,
 )
 
-AccessPermission = Literal["view_channels", "send_messages"]
+AccessPermission = Literal["view_channels", "send_messages", "connect_voice"]
 
 _CURSOR_PREFIX = "v1."
 _MAX_CURSOR_LENGTH = 512
@@ -93,7 +93,14 @@ class ChannelAccessDecisionRequest(BaseModel):
     user_id: UUID
     server_id: UUID | None = None
     channel_id: UUID | None = None
-    permission: AccessPermission = "view_channels"
+    permission: AccessPermission = Field(
+        default="view_channels",
+        description=(
+            "Single-channel decision: send_messages requires a text channel; connect_voice "
+            "requires a voice channel. Ordinary members need view_channels and the requested "
+            "permission; owners and administrators bypass grants, never channel kind."
+        ),
+    )
     limit: StrictInt | None = Field(default=None, ge=1, le=100)
     cursor: str | None = None
 
@@ -243,6 +250,8 @@ class NavigationChannelResponse(BaseModel):
     id: UUID
     name: str
     kind: str
+    topic: str
+    version: int = Field(gt=0)
 
 
 class ServerNavigationResponse(BaseModel):
@@ -315,6 +324,52 @@ class ChannelDetailResponse(BaseModel):
     topic: str
     version: int
     created_at: datetime
+
+
+class UpdateChannelRequest(BaseModel):
+    """Partial channel metadata update guarded by an optimistic version."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    topic: str | None = Field(default=None, max_length=1024)
+    version: StrictInt = Field(gt=0)
+
+    @field_validator("name")
+    @classmethod
+    def name_must_be_normalized(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("Channel name must not be null")
+        if "\x00" in value:
+            raise ValueError("Channel name must not contain null bytes")
+        stripped = value.strip().lower()
+        if not stripped:
+            raise ValueError("Channel name must not be blank")
+        if not all(c.isprintable() for c in stripped) or any(c in "\r\n\t" for c in stripped):
+            raise ValueError(
+                "Channel name must only contain printable characters and no line breaks"
+            )
+        return stripped
+
+    @field_validator("topic")
+    @classmethod
+    def topic_must_be_sanitized(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("Channel topic must not be null")
+        if "\x00" in value:
+            raise ValueError("Channel topic must not contain null bytes")
+        stripped = value.strip()
+        if not all(c.isprintable() for c in stripped if c != "\n") or any(
+            c in "\r\t" for c in stripped
+        ):
+            raise ValueError("Channel topic must only contain printable characters")
+        return stripped
+
+    @model_validator(mode="after")
+    def require_at_least_one_change(self) -> "UpdateChannelRequest":
+        if not self.model_fields_set & {"name", "topic"}:
+            raise ValueError("Request must include name or topic")
+        return self
 
 
 class DeleteChannelRequest(BaseModel):

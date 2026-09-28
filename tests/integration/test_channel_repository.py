@@ -12,6 +12,8 @@ from app.modules.community.repository import (
     create_channel,
     find_category_by_id,
     find_channel_by_name,
+    find_channels_by_server,
+    update_channel,
 )
 
 
@@ -145,3 +147,63 @@ async def test_create_channel_enforces_uniqueness_constraint(
                 kind="voice",
             )
             await session.flush()
+
+
+@pytest.mark.integration
+async def test_created_topic_is_returned_by_the_navigation_read(
+    database_connection: AsyncConnection,
+) -> None:
+    server_id, _, _ = await _seed_test_server(database_connection)
+
+    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        created = await create_channel(
+            session,
+            server_id=server_id,
+            category_id=None,
+            name="news",
+            kind="text",
+            topic="Release announcements",
+        )
+        channels = await find_channels_by_server(session, server_id)
+
+    navigation_channel = next(channel for channel in channels if channel.id == created.id)
+    assert navigation_channel.topic == "Release announcements"
+    assert navigation_channel.version == 1
+
+
+@pytest.mark.integration
+async def test_update_channel_rejects_a_stale_version(
+    database_connection: AsyncConnection,
+) -> None:
+    server_id, _, _ = await _seed_test_server(database_connection)
+
+    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        created = await create_channel(
+            session,
+            server_id=server_id,
+            category_id=None,
+            name="general",
+            kind="text",
+            topic="First topic",
+        )
+        updated = await update_channel(
+            session,
+            server_id=server_id,
+            channel_id=created.id,
+            expected_version=1,
+            name=None,
+            topic="Second topic",
+        )
+        stale = await update_channel(
+            session,
+            server_id=server_id,
+            channel_id=created.id,
+            expected_version=1,
+            name="silently-lost",
+            topic=None,
+        )
+
+    assert updated is not None
+    assert updated.topic == "Second topic"
+    assert updated.version == 2
+    assert stale is None

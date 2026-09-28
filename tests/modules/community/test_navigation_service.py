@@ -32,7 +32,13 @@ class TestGetServerNavigation:
             icon_url="https://cdn.example.com/study-group.png",
         )
         mock_find_channels.return_value = [
-            SimpleNamespace(id=channel_id, name="general", kind="text")
+            SimpleNamespace(
+                id=channel_id,
+                name="general",
+                kind="text",
+                topic="General discussion",
+                version=3,
+            )
         ]
         mock_permissions.return_value = (False, {"manage_channels"})
 
@@ -44,6 +50,8 @@ class TestGetServerNavigation:
         assert navigation.channels[0].id == channel_id
         assert navigation.channels[0].name == "general"
         assert navigation.channels[0].kind == "text"
+        assert navigation.channels[0].topic == "General discussion"
+        assert navigation.channels[0].version == 3
         assert navigation.can_delete_channels is True
         mock_find_server.assert_awaited_once_with(session, user_id, server_id)
         mock_find_channels.assert_awaited_once_with(session, server_id)
