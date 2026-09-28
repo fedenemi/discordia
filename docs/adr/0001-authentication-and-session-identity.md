@@ -57,8 +57,10 @@ Each session gets 32 random refresh-token bytes encoded as unpadded base64url. U
 stores only `SHA-256(raw_bytes)`; the token's high entropy makes deterministic hashing
 appropriate for indexed lookup and rotation. Sessions last at most seven days.
 
-- Browser delivery: HttpOnly, SameSite=Lax cookie scoped to
-  `/api/v1/users/sessions`; `Secure=false` is local HTTP only.
+- Browser delivery: HttpOnly cookie scoped to `/api/v1/users/sessions`.
+  HTTPS uses `Secure; SameSite=None; Partitioned` so a Web/Gateway deployment on
+  separate sites can refresh within the initiating top-level site. Local HTTP
+  uses `SameSite=Lax` with `Secure=false`.
 - Native delivery: JSON response for platform secure storage; no cookie.
 
 Delivery channels are exclusive and responses use `Cache-Control: no-store`. Future

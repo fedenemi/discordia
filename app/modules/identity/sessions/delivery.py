@@ -50,7 +50,13 @@ def set_refresh_cookie(
     settings: Settings,
     expires_at: datetime,
 ) -> None:
-    """Apply one browser policy without sliding beyond the absolute session expiry."""
+    """Keep refresh credentials scoped to the initiating site and session expiry.
+
+    Secure deployments can serve Web and Gateway from different sites, so their
+    cookie must be available to a credentialed cross-site refresh. Partitioning
+    confines it to the top-level site that established the session. Local HTTP
+    retains SameSite=Lax because cross-site cookies require Secure.
+    """
     response.set_cookie(
         key=settings.auth.refresh_cookie_name,
         value=refresh_token,
@@ -58,5 +64,29 @@ def set_refresh_cookie(
         path="/api/v1/users/sessions",
         secure=settings.auth.refresh_cookie_secure,
         httponly=True,
-        samesite="lax",
+        samesite="none" if settings.auth.refresh_cookie_secure else "lax",
     )
+    _partition_secure_cookie(response, settings)
+
+
+def delete_refresh_cookie(response: Response, settings: Settings) -> None:
+    """Expire the cookie with the same site, path, and partition attributes used at issuance."""
+    response.delete_cookie(
+        key=settings.auth.refresh_cookie_name,
+        path="/api/v1/users/sessions",
+        secure=settings.auth.refresh_cookie_secure,
+        httponly=True,
+        samesite="none" if settings.auth.refresh_cookie_secure else "lax",
+    )
+    _partition_secure_cookie(response, settings)
+
+
+def _partition_secure_cookie(response: Response, settings: Settings) -> None:
+    """Add CHIPS to Starlette's serialized cookie on the pinned Python 3.13 runtime.
+
+    Starlette rejects its `partitioned=True` argument on Python 3.13. It has
+    already serialized the sole cookie header at this point, so appending this
+    fixed attribute does not handle credential bytes or change their encoding.
+    """
+    if settings.auth.refresh_cookie_secure:
+        response.headers["set-cookie"] += "; Partitioned"

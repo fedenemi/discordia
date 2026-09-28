@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from app.core.config import Settings
 from app.core.errors import InvalidRequestError, InvalidRequestErrorResponse
 from app.modules.identity.sessions.delivery import (
+    delete_refresh_cookie,
     deliver_established_session,
     set_refresh_cookie,
 )
@@ -160,13 +161,7 @@ async def logout_session(
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     response.headers["Cache-Control"] = "no-store"
     if presented_refresh.was_delivered_by_cookie:
-        response.delete_cookie(
-            key=settings.auth.refresh_cookie_name,
-            path="/api/v1/users/sessions",
-            secure=settings.auth.refresh_cookie_secure,
-            httponly=True,
-            samesite="lax",
-        )
+        delete_refresh_cookie(response, settings)
     return response
 
 

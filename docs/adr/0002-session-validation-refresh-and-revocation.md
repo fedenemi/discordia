@@ -121,13 +121,19 @@ idempotent.
 Cookie-authenticated refresh and logout require an `Origin` header that exactly
 matches one configured HTTP(S) origin. Configuration accepts scheme, host, and port
 only. An empty allowlist fails cookie mutation closed. Browser credentials remain
-HttpOnly, SameSite=Lax, scoped to `/api/v1/users/sessions`, and Secure outside local
-HTTP development.
+HttpOnly and scoped to `/api/v1/users/sessions`. Local HTTP uses SameSite=Lax;
+HTTPS uses `Secure; SameSite=None; Partitioned`. The partition confines the cookie
+to the top-level site that established the session, allowing Web and Gateway on
+separate `onrender.com` hosts without sharing refresh state with another site.
+Logout expires the cookie with the same partition and path attributes.
 
-SameSite=Lax plus exact origin validation is the approved CSRF defense for the
-current same-site topology. A separate CSRF token is deferred unless a future
-cross-site client topology makes it necessary. Native body credentials do not use
-ambient cookie authority and therefore do not require the browser origin check.
+The exact Origin check is the CSRF boundary for cross-site cookie refresh and
+logout: a browser cannot forge that header, and an unlisted origin cannot rotate
+or revoke a session even when its browser sends the cookie. Partitioning limits
+cross-site reuse but does not replace the Origin check. Native body credentials
+do not use ambient cookie authority and therefore do not require it. A separate
+CSRF token is not needed for these two endpoints while exact Origin rejection is
+maintained; new cookie-authenticated mutations must reassess that decision.
 
 ## Alternatives rejected
 
