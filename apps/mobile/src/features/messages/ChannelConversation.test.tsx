@@ -38,6 +38,7 @@ vi.mock('react-native', () => {
       currentState: 'active',
       addEventListener: () => ({ remove: () => undefined }),
     },
+    Keyboard: { addListener: () => ({ remove: () => undefined }) },
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
     Platform: { OS: 'android' },
     Pressable: host('Pressable'),
@@ -84,7 +85,7 @@ async function settle(action: () => void) {
 }
 
 describe('Mobile channel conversation', () => {
-  it('keeps the compact header and composer outside the message scroll on Android', async () => {
+  it('keeps the composer outside the message scroll and fills the chat viewport on Android', async () => {
     const adapter: ChannelMessagesAdapter = {
       async connect(_context, listener) {
         listener.onStatus('connected');
@@ -98,7 +99,7 @@ describe('Mobile channel conversation', () => {
           serverName="Comunidad"
           serverId="server-1"
           channelName="general"
-          channelTopic="Un tema que se desplaza con los mensajes"
+          channelTopic="Un tema que no debe ocupar el chat"
           channelId="channel-1"
           adapter={adapter}
           back={vi.fn()}
@@ -110,7 +111,8 @@ describe('Mobile channel conversation', () => {
       node => node.type === 'KeyboardAvoidingView',
     )[0];
     const scroll = view.container.queryAll(node => node.type === 'ScrollView')[0];
-    expect(keyboardView?.props.behavior).toBeUndefined();
+    expect(keyboardView?.props.behavior).toBe('height');
+    expect(keyboardView?.props.keyboardVerticalOffset).toBe(-12);
     expect(scroll?.queryAll(node => node.type === 'TextInput')).toHaveLength(0);
     expect(
       scroll?.queryAll(
@@ -118,23 +120,24 @@ describe('Mobile channel conversation', () => {
       ),
     ).toHaveLength(0);
     expect(
-      scroll?.queryAll(
-        node => node.props.accessibilityLabel === 'Cabecera del canal #general',
-      ),
+      view.container.queryAll(node => node.props.accessibilityLabel === 'Canal #general'),
+    ).toHaveLength(1);
+    expect(
+      scroll?.queryAll(node => node.props.accessibilityLabel === 'Canal #general'),
     ).toHaveLength(0);
     expect(
       view.container.queryAll(
-        node => node.props.accessibilityLabel === 'Cabecera del canal #general',
+        node => node.props.accessibilityLabel === 'Volver a Comunidad',
       ),
     ).toHaveLength(1);
+    expect(text(view.container, 'Conectado')).toBeDefined();
     expect(
       view.container.queryAll(
         node => node.props.accessibilityLabel === 'Compositor de mensajes',
       ),
     ).toHaveLength(1);
-    expect(
-      text(view.container, 'Un tema que se desplaza con los mensajes'),
-    ).toBeDefined();
+    expect(text(view.container, 'Un tema que no debe ocupar el chat')).toBeUndefined();
+    expect(text(view.container, 'Mensaje para #general')).toBeUndefined();
     await act(async () => view.unmount());
   });
 
@@ -167,6 +170,7 @@ describe('Mobile channel conversation', () => {
         node => node.type === 'KeyboardAvoidingView',
       )[0];
       expect(keyboardView?.props.behavior).toBe('padding');
+      expect(keyboardView?.props.keyboardVerticalOffset).toBe(0);
       expect(
         view.container.queryAll(node => node.type === 'ScrollView')[0]?.props
           .automaticallyAdjustKeyboardInsets,
@@ -177,7 +181,7 @@ describe('Mobile channel conversation', () => {
     }
   });
 
-  it('shows the channel topic without generic server copy or a character counter', async () => {
+  it('keeps a compact channel header without topic or composer copy', async () => {
     const adapter: ChannelMessagesAdapter = {
       async connect(_context, listener) {
         listener.onStatus('connected');
@@ -199,7 +203,8 @@ describe('Mobile channel conversation', () => {
       );
     });
 
-    expect(text(view.container, 'Charlas sin tema fijo')).toBeDefined();
+    expect(text(view.container, 'Charlas sin tema fijo')).toBeUndefined();
+    expect(text(view.container, '# random')).toBeDefined();
     expect(
       text(view.container, 'Conversá con las personas de Comunidad.'),
     ).toBeUndefined();

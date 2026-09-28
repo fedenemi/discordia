@@ -1,5 +1,7 @@
 import * as Crypto from 'expo-crypto';
+import { useCallback, useEffect, useRef } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -31,22 +33,25 @@ type Props = Readonly<{
 }>;
 
 const statusText: Record<ChannelConnectionStatus, string> = {
-  connecting: 'Conectando…',
+  connecting: 'Conectando',
   connected: 'Conectado',
-  error: 'Sin conexión',
   closed: 'Desconectado',
+  error: 'Sin conexión',
 };
+
+const androidKeyboardGap = 12;
 
 export function ChannelConversation({
   serverName,
   serverId,
   channelName,
-  channelTopic,
   channelId,
   adapter,
   unreadAdapter,
   back,
 }: Props) {
+  const messagesScroll = useRef<ScrollView>(null);
+  const messageInput = useRef<TextInput>(null);
   const conversation = useChannelMessages(
     serverId,
     channelId,
@@ -59,19 +64,36 @@ export function ChannelConversation({
     contiguousSequence: conversation.contiguousSequence,
     adapter: unreadAdapter,
   });
+  const keepLatestMessageVisible = useCallback(() => {
+    setTimeout(() => {
+      messagesScroll.current?.scrollToEnd?.({ animated: false });
+      messageInput.current?.focus?.();
+    }, 0);
+  }, []);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+
+    const shown = Keyboard.addListener('keyboardDidShow', keepLatestMessageVisible);
+    return () => shown.remove();
+  }, [keepLatestMessageVisible]);
+
   return (
     <KeyboardAvoidingView
       style={styles.body}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={Platform.OS === 'android' ? -androidKeyboardGap : 0}>
       <View
-        accessibilityLabel={`Cabecera del canal #${channelName}`}
+        accessibilityLabel={`Canal #${channelName}`}
         style={styles.messageCompactHeader}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Volver a ${serverName}`}
+          accessibilityHint="Volver a los canales del servidor"
           onPress={back}
           style={({ pressed }) => [styles.messageCompactBack, pressed && styles.pressed]}>
-          <Text style={styles.messageCompactBackText}>‹ Volver</Text>
+          <Text accessibilityElementsHidden style={styles.messageCompactBackIcon}>
+            ‹
+          </Text>
         </Pressable>
         <Text
           accessibilityRole="header"
@@ -79,8 +101,18 @@ export function ChannelConversation({
           style={styles.messageCompactTitle}>
           # {channelName}
         </Text>
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[
+            styles.messageStatus,
+            conversation.status === 'connected' && styles.messageStatusConnected,
+            conversation.status === 'error' && styles.messageStatusError,
+          ]}>
+          {statusText[conversation.status]}
+        </Text>
       </View>
       <ScrollView
+        ref={messagesScroll}
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         keyboardShouldPersistTaps="handled"
@@ -89,21 +121,6 @@ export function ChannelConversation({
         onScroll={event => read.onScroll(event.nativeEvent.contentOffset.y)}
         scrollEventThrottle={16}
         style={styles.messageScroll}>
-        <View style={styles.messageHeading}>
-          <View style={styles.messageHeadingCopy}>
-            {channelTopic ? <Text style={styles.text}>{channelTopic}</Text> : null}
-          </View>
-          <Text
-            accessibilityLiveRegion="polite"
-            style={[
-              styles.messageStatus,
-              conversation.status === 'connected' && styles.messageStatusConnected,
-              conversation.status === 'error' && styles.messageStatusError,
-            ]}>
-            {statusText[conversation.status]}
-          </Text>
-        </View>
-
         {Boolean(conversation.error) && (
           <View style={styles.errorBox}>
             <Text accessibilityRole="alert" style={styles.error}>
@@ -195,16 +212,13 @@ export function ChannelConversation({
       </ScrollView>
 
       <View accessibilityLabel="Compositor de mensajes" style={styles.messageComposer}>
-        <Text nativeID="channel-message-label" style={styles.fieldLabel}>
-          Mensaje para #{channelName}
-        </Text>
         <View style={styles.messageComposerRow}>
           <TextInput
+            ref={messageInput}
             accessibilityLabel={`Mensaje para #${channelName}`}
-            accessibilityLabelledBy="channel-message-label"
             accessibilityHint={`Hasta ${CHANNEL_MESSAGE_MAX_LENGTH} caracteres`}
             multiline
-            editable={!conversation.sending && !conversation.forbidden}
+            editable={!conversation.forbidden}
             value={conversation.draft}
             onChangeText={conversation.setDraft}
             placeholder={`Escribí en #${channelName}`}
@@ -231,7 +245,9 @@ export function ChannelConversation({
               conversation.forbidden ||
               conversation.status !== 'connected'
             }
-            onPress={() => void conversation.send()}
+            onPress={() => {
+              void conversation.send().finally(keepLatestMessageVisible);
+            }}
             style={({ pressed }) => [
               styles.messageSend,
               (conversation.sending ||
