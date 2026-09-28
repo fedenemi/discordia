@@ -30,3 +30,4 @@ export * from './invitations/hooks';
 export * from './notifications/unread';
 export * from './notifications/gatewayUnreadAdapter';
 export * from './notifications/useUnread';
+export * from './voice/voiceProtocol';
