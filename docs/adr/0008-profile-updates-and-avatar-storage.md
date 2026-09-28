@@ -41,6 +41,14 @@ for the configured account; exceptions and credential-bearing details do not
 reach the caller. Credentials are optional as a complete group, so unrelated Users
 capabilities and CI do not depend on a paid external account.
 
+Local Infra Compose can select a small HTTP image origin when Cloudinary
+credentials are absent. It implements the same create-only avatar-storage
+contract and keeps files in a persistent development volume. Users authenticates
+uploads over the Compose network and persists a separate loopback browser URL.
+The local origin deliberately has no image transformation, edge cache, or cleanup
+policy, and production configuration rejects it. Complete Cloudinary credentials
+select the real provider when both are configured for local development.
+
 ## Verification
 
 Tests cover actual image decoding, field presence, trusted identity, safe provider
