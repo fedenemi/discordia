@@ -438,6 +438,8 @@ private fun <T> sendJson(
     try {
         val requestBuilder =
             HttpRequest.newBuilder(endpoint)
+                // FastAPI upstreams use HTTP/1.1 and reject Java's cleartext HTTP/2 upgrade.
+                .version(HttpClient.Version.HTTP_1_1)
                 .timeout(responseTimeout)
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
