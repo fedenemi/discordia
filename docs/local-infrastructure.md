@@ -15,6 +15,7 @@ the production deployment definition.
 | Gateway | Backend services, Users public verification key; rate-limit counters stay in Kong memory |
 | Web | Gateway public URL embedded in the build |
 | Backoffice | Gateway public URL embedded in the build |
+| Local avatar origin | Persistent create-only image storage for Users; browser delivery on loopback |
 
 The mobile client runs through Expo outside Compose. WebRTC media travels
 between clients, so there is no Voice or LiveKit container.
@@ -31,6 +32,21 @@ INTERNAL_SERVICE_CREDENTIAL -> Servers.INTERNAL_SERVICE_CREDENTIAL,
   Communications.SERVERS_SERVICE_CREDENTIAL, Communications.INTERNAL_SERVICE_CREDENTIAL, and
   Notifications.CHANNEL_READ_SERVICE_CREDENTIAL
 ```
+
+`scripts/local-up.sh` is the first-run entry point. It creates the ignored
+environment with random credentials and local recovery/read switches, preserves
+existing local state, generates missing key material, creates missing external
+volumes, and runs the complete Compose project. Direct `docker compose up -d
+--build --wait` is available after this preparation. Gateway starts after the
+four healthy APIs and both Communications instances; Web starts after Gateway.
+The local Servers invitation URL points to Web's `/invite` route.
+On WSL checkouts located on a Windows drive, generated keys live in the WSL
+user's Linux home because the key validators require restricted Unix modes.
+Users uses the local image origin when Cloudinary credentials are blank. The
+origin receives the existing development internal credential from Compose for
+uploads, while reads are public and limited to immutable avatar paths. Its named
+volume survives `docker compose down`; Cloudinary credentials, when configured,
+select the real provider instead.
 
 Containers use internal DNS names. Host processes use loopback ports. API and
 data bind addresses remain separate so exposing an API for mobile testing does
@@ -133,11 +149,11 @@ test Compose API port.
 
 ## Avatar storage
 
-Cloudinary credentials are supplied only to the Users runtime using
+When Cloudinary credentials are blank, Users uploads avatars to the local image
+origin in Compose. For real provider testing, set
 `USERS_CLOUDINARY_CLOUD_NAME`, `USERS_CLOUDINARY_API_KEY`, and
-`USERS_CLOUDINARY_API_SECRET` in the ignored local `.env`. Migration jobs,
-Gateway, clients, and other services receive none of these values. This is an
-external development account, not a newly provisioned Compose storage container.
-All blank disables avatar uploads while preserving authentication and text edits.
+`USERS_CLOUDINARY_API_SECRET` in the ignored local `.env`. Compose supplies those
+credentials only to Users; migration jobs, Gateway, clients, and other services
+receive none of them. All three values must be set together.
 See [setup and rollback](../README.md#avatar-storage). Servers icon integration,
 production provisioning, and provider retention remain separate work.
