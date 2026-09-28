@@ -23,21 +23,18 @@ open class PostgresChannelReadStore(
         userId: UUID,
         serverId: UUID,
         membershipId: UUID,
-        accessVersion: Long,
         channelId: UUID,
         sequence: Long,
     ): ChannelReadAdvanceResult =
-        advanceInternal(userId, serverId, membershipId, accessVersion, channelId, sequence)
+        advanceInternal(userId, serverId, membershipId, channelId, sequence)
 
     private fun advanceInternal(
         userId: UUID,
         serverId: UUID,
         membershipId: UUID,
-        accessVersion: Long,
         channelId: UUID,
         sequence: Long,
     ): ChannelReadAdvanceResult {
-        require(accessVersion > 0) { "access_version must be positive" }
         require(sequence > 0) { "sequence must be positive" }
 
         val parameters =
@@ -45,7 +42,6 @@ open class PostgresChannelReadStore(
                 .addValue("userId", userId)
                 .addValue("serverId", serverId)
                 .addValue("membershipId", membershipId)
-                .addValue("accessVersion", accessVersion)
                 .addValue("channelId", channelId)
                 .addValue("sequence", sequence)
                 .addValue(
@@ -60,10 +56,13 @@ open class PostgresChannelReadStore(
                     membershipId = result.getObject("membership_id", UUID::class.java),
                     serverId = result.getObject("server_id", UUID::class.java),
                     userId = result.getObject("user_id", UUID::class.java),
-                    accessVersion = result.getLong("access_version"),
                 )
             }
 
+        // Servers' access version is server-wide, while this scope records the last event applied
+        // to one member, so an unrelated membership change must not block this write. Keep the
+        // active scope row lock and exact user/server/membership check to fence departure or rejoin
+        // before taking the channel lock and applying the monotonic read update.
         if (scopes.size != 1) {
             throw ProjectionSynchronizationException()
         }
@@ -72,8 +71,7 @@ open class PostgresChannelReadStore(
         if (
             scope.membershipId != membershipId ||
                 scope.serverId != serverId ||
-                scope.userId != userId ||
-                scope.accessVersion != accessVersion
+                scope.userId != userId
         ) {
             throw ProjectionSynchronizationException()
         }
@@ -116,23 +114,19 @@ open class PostgresChannelReadStore(
         )
     }
 
-    private data class ScopeState(
-        val membershipId: UUID,
-        val serverId: UUID,
-        val userId: UUID,
-        val accessVersion: Long,
-    )
+    private data class ScopeState(val membershipId: UUID, val serverId: UUID, val userId: UUID)
 
     private data class ActivityState(val serverId: UUID, val deleted: Boolean)
 
     private companion object {
         private val ACTIVE_SCOPE_SQL =
             """
-            SELECT membership_id, server_id, user_id, access_version
+            SELECT membership_id, server_id, user_id
             FROM membership_read_scopes
             WHERE server_id = :serverId
               AND user_id = :userId
               AND is_active
+            ORDER BY access_version DESC, membership_id
             FOR UPDATE
             """
                 .trimIndent()
