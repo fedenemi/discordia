@@ -99,6 +99,21 @@ class ChannelReadWorkflowIntegrationTests {
     }
 
     @Test
+    fun serverWideVersionAdvanceStillReturnsOkAndRetryIsIdempotent() {
+        upstream.accessVersion.set(8)
+
+        performMarkRead().andExpect(status().isOk)
+        val originalVersion = readVersion()
+
+        upstream.accessVersion.set(9)
+        performMarkRead().andExpect(status().isOk)
+
+        assertEquals(42, readSequence())
+        assertEquals(originalVersion, readVersion())
+        assertEquals(MEMBERSHIP_ID, persistedMembershipId())
+    }
+
+    @Test
     @Timeout(15)
     fun activityArrivingAfterConfirmedCutoffRemainsUnread() {
         val start = CountDownLatch(1)
