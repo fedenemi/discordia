@@ -25,7 +25,7 @@ class MarkChannelReadServiceTests {
         assertEquals(ChannelAccessRequest(USER_ID, SERVER_ID, CHANNEL_ID), access.requests.single())
         assertEquals(SequenceRequest(SERVER_ID, CHANNEL_ID, 42), committed.requests.single())
         assertEquals(
-            StoreWrite(USER_ID, SERVER_ID, MEMBERSHIP_ID, 7, CHANNEL_ID, 42),
+            StoreWrite(USER_ID, SERVER_ID, MEMBERSHIP_ID, CHANNEL_ID, 42),
             store.writes.single(),
         )
     }
@@ -262,12 +262,11 @@ class MarkChannelReadServiceTests {
             userId: UUID,
             serverId: UUID,
             membershipId: UUID,
-            accessVersion: Long,
             channelId: UUID,
             sequence: Long,
         ): ChannelReadAdvanceResult {
             calls += "persistence"
-            writes += StoreWrite(userId, serverId, membershipId, accessVersion, channelId, sequence)
+            writes += StoreWrite(userId, serverId, membershipId, channelId, sequence)
             failure?.let { throw it }
             return result
         }
@@ -279,7 +278,6 @@ class MarkChannelReadServiceTests {
         val userId: UUID,
         val serverId: UUID,
         val membershipId: UUID,
-        val accessVersion: Long,
         val channelId: UUID,
         val sequence: Long,
     )
