@@ -80,7 +80,6 @@ fun interface ChannelReadStore {
         userId: UUID,
         serverId: UUID,
         membershipId: UUID,
-        accessVersion: Long,
         channelId: UUID,
         sequence: Long,
     ): ChannelReadAdvanceResult
@@ -167,7 +166,6 @@ class MarkChannelReadService(
                 userId = command.userId,
                 serverId = allowed.serverId,
                 membershipId = allowed.membershipId,
-                accessVersion = allowed.accessVersion,
                 channelId = command.channelId,
                 sequence = command.sequence,
             )
