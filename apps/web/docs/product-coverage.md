@@ -4,18 +4,18 @@ Source: [coursework statement](../../../../../Enunciado.md). The statement defin
 
 ## Mandatory-story traceability
 
-| Capability     | Mandatory stories                                                          | Planned Web surface                                 | Status  |
-| -------------- | -------------------------------------------------------------------------- | --------------------------------------------------- | ------- |
-| Users          | Registration; email/password login; password recovery                      | Gateway-backed registration, login, and recovery    | Pending |
-| Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending | Pending |
-| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations           | Pending |
-| Channels       | Create; edit; delete; organize in categories                               | Server management                                   | Pending |
-| Messaging      | Send channel message; history and reconnection                             | Mock channel conversation; live transport pending   | Pending |
-| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                             | Pending |
-| Roles          | Create; edit permissions; assign; default role                             | Server management                                   | Pending |
-| Moderation     | Ban; revoke ban                                                            | Member actions                                      | Pending |
-| Notifications  | View unread; mark read                                                     | Alerts                                              | Pending |
-| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                 | Pending |
+| Capability     | Mandatory stories                                                          | Planned Web surface                                  | Status  |
+| -------------- | -------------------------------------------------------------------------- | ---------------------------------------------------- | ------- |
+| Users          | Registration; email/password login; password recovery                      | Gateway-backed registration, login, and recovery     | Pending |
+| Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending  | Pending |
+| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations            | Pending |
+| Channels       | Create; edit; delete; organize in categories                               | Server management                                    | Pending |
+| Messaging      | Send channel message; history and reconnection                             | Gateway channel conversation; local runtime verified | Pending |
+| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                              | Pending |
+| Roles          | Create; edit permissions; assign; default role                             | Server management                                    | Pending |
+| Moderation     | Ban; revoke ban                                                            | Member actions                                       | Pending |
+| Notifications  | View unread; mark read                                                     | Alerts                                               | Pending |
+| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                  | Pending |
 
 The eight mockup screens visually cover authentication, servers, channels, chat, voice, and profile. They do not alone cover validation, DMs, roles, moderation, notifications, or administration.
 
@@ -54,28 +54,30 @@ Android acceptance of that handoff is still pending.
 
 ## Channel-message UI
 
-DIS-135 provides a Web text-channel route and accessible composer behind the
-shared `ChannelMessagesAdapter`. This UI-facing contract carries persisted and
-client message IDs, channel sequence and safe error meanings; it does not
-implement the Communications wire envelopes or browser authentication. The
-fixture lets tests exercise connection, sending, failure, retry and local
-subscribers without calling a backend. The shared implementation validates the
-2000-character Unicode boundary, retains a cryptographic client ID across
-unchanged retries, scopes messages to the selected server and channel, and
-orders and deduplicates acknowledgements and broadcasts by persisted ID,
-channel sequence, and author-scoped client ID. Adapter errors use fixed safe
-feedback, and connection failures keep the draft available for retry. The
-fixture applies author/client-ID idempotency across destinations while keeping
-message sequences and subscriber delivery scoped to each channel.
+The Web text-channel route uses a real Gateway adapter supplied by `main.tsx`.
+The browser authenticates `/ws` with the approved fixed protocol and in-memory
+JWT subprotocol. Shared code owns wire parsing, authorized history, subscription
+readiness, ten-second timeouts, validation, sequence ordering and ack/broadcast
+deduplication. Failed sends retain drafts and unchanged uncertain retries reuse
+the client message ID. Channel changes, logout and unmount cancel the old socket.
 
-This is not E2E messaging evidence. DIS-134 has wired the multi-instance path
-and DIS-150 supplies the real Servers access decision, so neither remains a
-blocker. The production adapter is intentionally absent until Gateway and
-Communications approve the browser-safe WebSocket credential transport in
-DIS-199. Live send/receive through Gateway, Communications and MongoDB with a
-second recipient remains unverified. DIS-138 muestra historial reciente, páginas
-anteriores y recuperación tras reconectar con una fixture; la verificación real
-en navegador sigue pendiente de DIS-199. La app móvil continúa en DIS-136.
+Tests inject fixtures explicitly or exercise the real adapter against a controlled
+WebSocket boundary. Such tests prove client behavior; complete delivery requires
+browser checks through Gateway, Communications and MongoDB with another recipient,
+reload, reconnect, denied access and connection failures. Android uses the same
+shared message lifecycle with its native bearer handshake.
+
+### Messaging verification
+
+On 2026-09-28, two browser clients exchanged messages in both directions through
+Gateway, real Servers channel decisions and two Communications instances. Messages
+survived reload; after a Gateway restart, one browser recovered a missed bearer-client
+message without duplicates while retaining its draft. The bearer probe also checked
+empty/null/oversized content, denied subscription, repeated client-ID idempotency and
+HTTP history. `npm run validate` passed: Shared 282, Web 83 and Mobile 64 tests, plus
+coverage, lint, types, Web build and Android/iOS exports. Notifications was not started
+in this disposable stack; its separate read-indicator warning did not prevent chat.
+Physical Android messaging acceptance remains pending.
 
 ## Own-profile UI
 
