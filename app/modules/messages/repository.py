@@ -23,6 +23,7 @@ from app.modules.messages.documents import (
 from app.modules.messages.exceptions import (
     ChannelDeletionContractError,
     ChannelStreamFencedError,
+    MessageDeleteUnavailableError,
     MessageEditUnavailableError,
     MessageNotFoundError,
     MessageValidationError,
@@ -30,6 +31,7 @@ from app.modules.messages.exceptions import (
 )
 from app.modules.messages.schemas import (
     ChannelHistoryResponse,
+    DeleteMessageCommand,
     EditMessageCommand,
     MessageResult,
     SendMessageCommand,
@@ -106,6 +108,94 @@ class MessageRepository:
             f"Failed to allocate sequence for channel {command.channel_id}"
         )
 
+    async def get_delete_target(self, channel_id: UUID, message_id: UUID) -> tuple[UUID, UUID]:
+        """Read only ownership and server scope for a current authorization decision.
+
+        The subsequent transaction rechecks the channel and message. This read does
+        not authorize a write or expose text to the caller; Servers remains the source
+        of current channel and moderation permission.
+        """
+        collection = self._database.messages.with_options(
+            read_preference=ReadPreference.PRIMARY,
+            read_concern=ReadConcern("majority"),
+        )
+        message = await collection.find_one(
+            {"_id": message_id, "channel_id": channel_id},
+            projection={"author_id": 1, "server_id": 1},
+        )
+        if message is None:
+            raise MessageNotFoundError("Message not found")
+        return message["author_id"], message["server_id"]
+
+    async def delete_message(self, command: DeleteMessageCommand) -> MessageResult:
+        """Commit one redaction or return its existing tombstone for a safe retry.
+
+        Every attempt writes the channel stream in the same transaction as the
+        message update. This conflicts with a concurrent channel-deletion fence,
+        preventing a deletion from committing against a stale active-stream view.
+        """
+        for attempt in range(1, MAX_TRANSACTION_ATTEMPTS + 1):
+            try:
+                return await self._execute_delete_transaction(command)
+            except OperationFailure as exc:
+                if not exc.has_error_label("TransientTransactionError"):
+                    raise
+                if attempt >= MAX_TRANSACTION_ATTEMPTS:
+                    raise MessageDeleteUnavailableError(
+                        "Message delete could not commit after concurrent writes"
+                    ) from exc
+                await asyncio.sleep(RETRY_BACKOFF_SECONDS * attempt)
+        raise MessageDeleteUnavailableError("Message delete could not commit")
+
+    async def _execute_delete_transaction(self, command: DeleteMessageCommand) -> MessageResult:
+        """Redact text and increment revision once, preserving an existing tombstone.
+
+        Advancing and restoring ``last_message_at`` creates a real stream write
+        without changing the creation-time bound. A no-op update would not reliably
+        conflict with the fence. Repeated authorized commands can republish the same
+        returned tombstone without changing its revision or original sequence.
+        """
+        async with (
+            self._client.start_session() as session,
+            await session.start_transaction(
+                read_concern=ReadConcern("snapshot"),
+                write_concern=WriteConcern("majority"),
+                read_preference=ReadPreference.PRIMARY,
+                max_commit_time_ms=3000,
+            ),
+        ):
+            original_timestamp, server_id = await self._advance_mutation_stream_guard(
+                session, command.channel_id
+            )
+
+            scope = {
+                "_id": command.message_id,
+                "channel_id": command.channel_id,
+                "server_id": server_id,
+            }
+            message = await self._database.messages.find_one_and_update(
+                {**scope, "deleted_at": None},
+                {
+                    "$set": {"content": None},
+                    "$currentDate": {"deleted_at": True},
+                    "$inc": {"revision": 1},
+                },
+                return_document=ReturnDocument.AFTER,
+                session=session,
+            )
+            if message is None:
+                message = await self._database.messages.find_one(
+                    {**scope, "deleted_at": {"$ne": None}}, session=session
+                )
+                if message is None:
+                    raise MessageNotFoundError("Message not found")
+            await self._database.channel_streams.update_one(
+                {"_id": command.channel_id, "deleted_at": None},
+                {"$set": {"last_message_at": original_timestamp}},
+                session=session,
+            )
+        return MessageResult.model_validate(message)
+
     async def edit_message(self, command: EditMessageCommand) -> MessageResult:
         """Commit an edit before a channel fence or reject it after the fence.
 
@@ -144,7 +234,9 @@ class MessageRepository:
                 max_commit_time_ms=3000,
             ),
         ):
-            original_timestamp = await self._advance_edit_stream_guard(session, command.channel_id)
+            original_timestamp, _ = await self._advance_mutation_stream_guard(
+                session, command.channel_id
+            )
             updated = await self._database.messages.find_one_and_update(
                 {
                     "_id": command.message_id,
@@ -169,14 +261,14 @@ class MessageRepository:
             )
         return MessageResult.model_validate(updated)
 
-    async def _advance_edit_stream_guard(
+    async def _advance_mutation_stream_guard(
         self, session: AsyncClientSession, channel_id: UUID
-    ) -> datetime | None:
+    ) -> tuple[datetime | None, UUID]:
         """Acquire the stream's real write conflict against the deletion fence.
 
         A same-value update could be optimized away, so advance the existing
         timestamp by at least one stored millisecond. The caller restores the
-        timestamp before committing; a failed edit rolls back this write.
+        timestamp before committing; a failed edit or delete rolls back this write.
         """
         stream = await self._database.channel_streams.find_one(
             {"_id": channel_id, "deleted_at": None}, session=session
@@ -194,7 +286,7 @@ class MessageRepository:
         )
         if guard.modified_count != 1:
             raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
-        return last_message_at
+        return last_message_at, stream["server_id"]
 
     async def get_channel_history(
         self,
