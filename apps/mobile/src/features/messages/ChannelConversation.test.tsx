@@ -2,6 +2,7 @@ import { act, createElement, type PropsWithChildren } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'expo-crypto';
+import { Platform } from 'react-native';
 import {
   type ChannelMessage,
   ChannelMessagesError,
@@ -83,6 +84,99 @@ async function settle(action: () => void) {
 }
 
 describe('Mobile channel conversation', () => {
+  it('keeps the compact header and composer outside the message scroll on Android', async () => {
+    const adapter: ChannelMessagesAdapter = {
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    };
+    const view: Root = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => {
+      view.render(
+        <ChannelConversation
+          serverName="Comunidad"
+          serverId="server-1"
+          channelName="general"
+          channelTopic="Un tema que se desplaza con los mensajes"
+          channelId="channel-1"
+          adapter={adapter}
+          back={vi.fn()}
+        />,
+      );
+    });
+
+    const keyboardView = view.container.queryAll(
+      node => node.type === 'KeyboardAvoidingView',
+    )[0];
+    const scroll = view.container.queryAll(node => node.type === 'ScrollView')[0];
+    expect(keyboardView?.props.behavior).toBeUndefined();
+    expect(scroll?.queryAll(node => node.type === 'TextInput')).toHaveLength(0);
+    expect(
+      scroll?.queryAll(
+        node => node.props.accessibilityLabel === 'Compositor de mensajes',
+      ),
+    ).toHaveLength(0);
+    expect(
+      scroll?.queryAll(
+        node => node.props.accessibilityLabel === 'Cabecera del canal #general',
+      ),
+    ).toHaveLength(0);
+    expect(
+      view.container.queryAll(
+        node => node.props.accessibilityLabel === 'Cabecera del canal #general',
+      ),
+    ).toHaveLength(1);
+    expect(
+      view.container.queryAll(
+        node => node.props.accessibilityLabel === 'Compositor de mensajes',
+      ),
+    ).toHaveLength(1);
+    expect(
+      text(view.container, 'Un tema que se desplaza con los mensajes'),
+    ).toBeDefined();
+    await act(async () => view.unmount());
+  });
+
+  it('keeps padding-based keyboard avoidance on iOS', async () => {
+    const platform = Platform as { OS: string };
+    const previousPlatform = platform.OS;
+    platform.OS = 'ios';
+    const adapter: ChannelMessagesAdapter = {
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    };
+    const view: Root = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => {
+        view.render(
+          <ChannelConversation
+            serverName="Comunidad"
+            serverId="server-1"
+            channelName="general"
+            channelId="channel-1"
+            adapter={adapter}
+            back={vi.fn()}
+          />,
+        );
+      });
+
+      const keyboardView = view.container.queryAll(
+        node => node.type === 'KeyboardAvoidingView',
+      )[0];
+      expect(keyboardView?.props.behavior).toBe('padding');
+      expect(
+        view.container.queryAll(node => node.type === 'ScrollView')[0]?.props
+          .automaticallyAdjustKeyboardInsets,
+      ).toBe(true);
+    } finally {
+      await act(async () => view.unmount());
+      platform.OS = previousPlatform;
+    }
+  });
+
   it('shows the channel topic without generic server copy or a character counter', async () => {
     const adapter: ChannelMessagesAdapter = {
       async connect(_context, listener) {

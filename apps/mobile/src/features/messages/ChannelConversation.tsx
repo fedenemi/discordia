@@ -62,23 +62,35 @@ export function ChannelConversation({
   return (
     <KeyboardAvoidingView
       style={styles.body}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View
+        accessibilityLabel={`Cabecera del canal #${channelName}`}
+        style={styles.messageCompactHeader}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Volver a ${serverName}`}
+          onPress={back}
+          style={({ pressed }) => [styles.messageCompactBack, pressed && styles.pressed]}>
+          <Text style={styles.messageCompactBackText}>‹ Volver</Text>
+        </Pressable>
+        <Text
+          accessibilityRole="header"
+          numberOfLines={1}
+          style={styles.messageCompactTitle}>
+          # {channelName}
+        </Text>
+      </View>
       <ScrollView
-        automaticallyAdjustKeyboardInsets
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.messageScrollContent}
         onLayout={read.onViewportLayout}
         onScroll={event => read.onScroll(event.nativeEvent.contentOffset.y)}
-        scrollEventThrottle={16}>
-        <ServerButton title={`Volver a ${serverName}`} onPress={back} />
-
+        scrollEventThrottle={16}
+        style={styles.messageScroll}>
         <View style={styles.messageHeading}>
           <View style={styles.messageHeadingCopy}>
-            <Text style={styles.eyebrow}>CANAL DE TEXTO</Text>
-            <Text accessibilityRole="header" style={styles.title}>
-              # {channelName}
-            </Text>
             {channelTopic ? <Text style={styles.text}>{channelTopic}</Text> : null}
           </View>
           <Text
@@ -182,7 +194,7 @@ export function ChannelConversation({
         </View>
       </ScrollView>
 
-      <View style={styles.messageComposer}>
+      <View accessibilityLabel="Compositor de mensajes" style={styles.messageComposer}>
         <Text nativeID="channel-message-label" style={styles.fieldLabel}>
           Mensaje para #{channelName}
         </Text>
