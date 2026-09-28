@@ -44,7 +44,7 @@ type AppProps = Readonly<{
   profileReader?: ProfileReader;
   profileUpdater?: ProfileUpdater;
   serversAdapter?: ServersAdapter;
-  messagesAdapter?: ChannelMessagesWithHistoryAdapter;
+  messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
   redeemInvitation?: InvitationRedemption;
