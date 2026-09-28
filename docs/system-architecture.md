@@ -199,3 +199,9 @@ commits may leave unreferenced objects, but cannot overwrite an existing avatar.
 Provider retention and Servers icon integration remain pending. See the Users
 [profile update decision](../../discordia-users/docs/adr/0008-profile-updates-and-avatar-storage.md)
 and [local configuration](../README.md#avatar-storage).
+
+Local Compose also provides a persistent, create-only image origin for browser
+avatar testing without Cloudinary credentials. Users alone sends authenticated
+uploads to it; browsers read the returned loopback URL. It substitutes only local
+storage and delivery, not Cloudinary's edge caching or transformations. Complete
+Cloudinary credentials select the external provider instead.

@@ -25,6 +25,9 @@ x-users-environment: &users-environment
   CLOUDINARY_CLOUD_NAME: ${USERS_CLOUDINARY_CLOUD_NAME:-}
   CLOUDINARY_API_KEY: ${USERS_CLOUDINARY_API_KEY:-}
   CLOUDINARY_API_SECRET: ${USERS_CLOUDINARY_API_SECRET:-}
+  CDN_UPLOAD_URL: http://cdn:8000
+  CDN_PUBLIC_URL: http://127.0.0.1:${CDN_HOST_PORT:-18009}
+  CDN_UPLOAD_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
   AUTH_PRIVATE_KEY_PATH: /run/discordia/users-auth-private-key.pem
   AUTH_KEY_ID: ${USERS_AUTH_KEY_ID:-discordia-local-1}
   AUTH_ISSUER: ${USERS_AUTH_ISSUER:-discordia-users}
@@ -86,6 +89,7 @@ x-servers-environment: &servers-environment
   DATABASE_NAME: ${SERVERS_DATABASE_NAME:?copy .env.example to .env}
   DATABASE_USER: ${SERVERS_DATABASE_USER:?copy .env.example to .env}
   DATABASE_PASSWORD: ${SERVERS_DATABASE_PASSWORD:?copy .env.example to .env}
+  INVITATIONS_LANDING_URL: ${SERVERS_INVITATIONS_LANDING_URL:-http://127.0.0.1:18008/invite}
   HEALTH_READINESS_TIMEOUT_SECONDS: ${SERVERS_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
   INTERNAL_SERVICE_AUTH_HEADER: ${INTERNAL_SERVICE_AUTH_HEADER:-X-Service-Authorization}
   INTERNAL_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
@@ -490,6 +494,30 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  cdn:
+    image: discordia-local-cdn:local
+    build:
+      context: ./local-cdn
+    environment:
+      CDN_UPLOAD_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${CDN_HOST_PORT:-18009}:8000"
+    volumes:
+      - cdn_data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).close()
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
   notifications:
     image: discordia-notifications:local
     build: *notifications-build
@@ -619,6 +647,17 @@ services:
       start_period: 10s
     secrets:
       - users_auth_public_key
+    depends_on:
+      users:
+        condition: service_healthy
+      servers:
+        condition: service_healthy
+      communications:
+        condition: service_healthy
+      communications-replica:
+        condition: service_healthy
+      notifications:
+        condition: service_healthy
     restart: unless-stopped
 
   web:
@@ -636,6 +675,9 @@ services:
       timeout: 3s
       retries: 5
       start_period: 5s
+    depends_on:
+      gateway:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
@@ -654,6 +696,9 @@ volumes:
   communications_mongodb_data:
     external: true
     name: discordia-local_communications_mongodb_data
+  cdn_data:
+    external: true
+    name: discordia-local_cdn_data
 
 secrets:
   users_auth_private_key:
