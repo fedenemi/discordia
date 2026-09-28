@@ -66,6 +66,19 @@ continues to use its injectable fixture. Mobile now reads protected history thro
 Gateway and requests replay from its last contiguous sequence. The first history
 read waits for Communications' `subscribed` acknowledgement, sent only after
 channel admission and recovery, to rule out a gap.
+
+Web voice channels offer an explicit join. The browser uses its in-memory
+access token for Gateway `/ws`, waits for Communications room admission, and
+exchanges WebRTC audio directly with other peers. It closes peer connections and
+microphone tracks on navigation, denial, or disconnection. The initial peer
+configuration has no STUN/TURN server. A local check with two separate Chrome
+processes and synthetic microphones confirmed bidirectional audio packets and
+track cleanup on navigation; listening with real devices remains to be checked.
+See [the Web voice decision](docs/adr/0011-web-voice-client.md).
+Local voice needs Gateway, Users, Servers with `connect_voice`, Communications,
+RabbitMQ, and browser microphone permission. Start the stack from
+`discordia-infra`; use HTTPS/WSS outside loopback development.
+
 Focused verification passed on 2026-09-25: shared hook tests (21) and
 Mobile adapter and conversation tests (19). Full `npm run validate` exited 0
 (Shared 186 tests, Web 56, Mobile 34; formatting, lint, typechecks, Web build and Android/iOS Expo
