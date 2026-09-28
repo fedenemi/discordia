@@ -419,6 +419,23 @@
   background: transparent;
   color: #c1bfff;
 }
+
+@media (min-width: 701px) {
+  .servers-shell {
+    height: 100dvh;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .servers-sidebar,
+  .servers-content {
+    min-height: 0;
+  }
+  .servers-content {
+    overflow-y: auto;
+  }
+}
+
 @media (max-width: 700px) {
   .servers-shell {
     grid-template-columns: minmax(0, 1fr);

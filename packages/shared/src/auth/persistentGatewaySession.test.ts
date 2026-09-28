@@ -44,6 +44,13 @@ function createPersistence(initial: typeof stored | null = stored) {
 afterEach(() => clearActiveSession());
 
 describe('persistent Gateway session', () => {
+  const profileReader = vi.fn().mockResolvedValue({
+    displayName: 'Perfil real',
+    avatarUrl: null,
+    description: null,
+    registeredAt: null,
+  });
+
   it('logs in with body delivery and persists the returned refresh token', async () => {
     const persistence = createPersistence(null);
     const fetchMock = vi
@@ -117,6 +124,77 @@ describe('persistent Gateway session', () => {
     );
   });
 
+  it('uses the authoritative profile name after login and retains it for restoration', async () => {
+    const persistence = createPersistence(null);
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse(sessionResponse(), 201));
+    const session = createPersistentGatewaySession({
+      apiBaseUrl: 'https://gateway.example.test',
+      fetch: fetchMock,
+      persistence,
+      profileReader,
+    });
+
+    await expect(
+      session.login({ email: 'user@example.test', password: 'secret' }),
+    ).resolves.toEqual({
+      email: 'user@example.test',
+      displayName: 'Perfil real',
+    });
+    expect(profileReader).toHaveBeenCalledWith(user);
+    expect(persistence.write).toHaveBeenLastCalledWith({
+      user: { email: 'user@example.test', displayName: 'Perfil real' },
+      refreshToken: 'next-refresh',
+    });
+  });
+
+  it('uses the authoritative profile name after registration', async () => {
+    const persistence = createPersistence(null);
+    const session = createPersistentGatewaySession({
+      apiBaseUrl: 'https://gateway.example.test',
+      fetch: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(jsonResponse(sessionResponse(), 201)),
+      persistence,
+      profileReader,
+    });
+
+    await expect(
+      session.register({
+        username: 'Nombre inicial',
+        email: 'user@example.test',
+        password: 'Password1',
+      }),
+    ).resolves.toEqual({
+      email: 'user@example.test',
+      displayName: 'Perfil real',
+    });
+    expect(persistence.write).toHaveBeenLastCalledWith({
+      user: { email: 'user@example.test', displayName: 'Perfil real' },
+      refreshToken: 'next-refresh',
+    });
+  });
+
+  it('keeps the provisional name when the profile cannot be read', async () => {
+    const persistence = createPersistence(null);
+    const session = createPersistentGatewaySession({
+      apiBaseUrl: 'https://gateway.example.test',
+      fetch: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(jsonResponse(sessionResponse(), 201)),
+      persistence,
+      profileReader: vi
+        .fn()
+        .mockRejectedValue(new Error('profile unavailable')),
+    });
+
+    await expect(
+      session.login({ email: 'user@example.test', password: 'secret' }),
+    ).resolves.toEqual(user);
+    expect(getActiveSession()?.accessToken).toBe('access-token');
+  });
+
   it('restores presentation identity only after refreshing the saved session', async () => {
     const persistence = createPersistence();
     const fetchMock = vi
@@ -140,6 +218,27 @@ describe('persistent Gateway session', () => {
         body: JSON.stringify({ refresh_token: 'stored-refresh' }),
       }),
     );
+  });
+
+  it('refreshes the restored presentation name from the profile', async () => {
+    const persistence = createPersistence();
+    const session = createPersistentGatewaySession({
+      apiBaseUrl: 'https://gateway.example.test',
+      fetch: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(jsonResponse(sessionResponse())),
+      persistence,
+      profileReader,
+    });
+
+    await expect(session.restore()).resolves.toEqual({
+      email: 'user@example.test',
+      displayName: 'Perfil real',
+    });
+    expect(getSessionState().user).toEqual({
+      email: 'user@example.test',
+      displayName: 'Perfil real',
+    });
   });
 
   it('clears a saved session when restoration fails', async () => {
