@@ -168,6 +168,45 @@ class CloudinarySettings(BaseModel):
         return True
 
 
+class LocalCdnSettings(BaseModel):
+    """Configure the development-only avatar origin without embedding a credential in URLs.
+
+    Users sends uploads over the Compose network, while browsers fetch immutable
+    images through the loopback address. Production must use an external provider;
+    the local origin has no TLS, replication, or provider retention policy.
+    """
+
+    upload_url: AnyHttpUrl | None = None
+    public_url: AnyHttpUrl | None = None
+    upload_credential: SecretStr = SecretStr("")
+
+    @property
+    def configured(self) -> bool:
+        """Require all local endpoints and the upload credential together."""
+        credential = self.upload_credential.get_secret_value()
+        if not any((self.upload_url, self.public_url, credential)):
+            return False
+        if not self.upload_url or not self.public_url or not credential.strip():
+            raise ValueError("Local CDN requires both URLs and an upload credential")
+        if (
+            self.upload_url.scheme != "http"
+            or self.upload_url.path != "/"
+            or self.upload_url.query
+            or self.upload_url.fragment
+            or self.upload_url.username
+            or self.upload_url.password
+            or self.public_url.scheme != "http"
+            or self.public_url.host not in {"localhost", "127.0.0.1"}
+            or self.public_url.path != "/"
+            or self.public_url.query
+            or self.public_url.fragment
+            or self.public_url.username
+            or self.public_url.password
+        ):
+            raise ValueError("Local CDN URLs must be credential-free HTTP base URLs")
+        return True
+
+
 class RecoverySettings(BaseModel):
     """Keep recovery issuance inert until dedicated envelope material is valid.
 
@@ -333,6 +372,7 @@ class Settings(BaseSettings):
     )
     health: HealthSettings = Field(default_factory=HealthSettings)
     cloudinary: CloudinarySettings = Field(default_factory=CloudinarySettings)
+    cdn: LocalCdnSettings = Field(default_factory=LocalCdnSettings)
 
     @model_validator(mode="after")
     def require_production_gateway_credential(self) -> "Settings":
@@ -342,4 +382,6 @@ class Settings(BaseSettings):
             and not self.gateway.service_credential.get_secret_value()
         ):
             raise ValueError("Production Users requires GATEWAY_SERVICE_CREDENTIAL")
+        if self.environment.casefold() in {"production", "render"} and self.cdn.configured:
+            raise ValueError("Production Users cannot use the local CDN")
         return self
