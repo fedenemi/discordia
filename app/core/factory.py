@@ -18,6 +18,7 @@ from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
 from app.integrations.object_storage.cloudinary_storage import CloudinaryAvatarStorage
+from app.integrations.object_storage.local_cdn_storage import LocalCdnAvatarStorage
 from app.integrations.object_storage.ports import AvatarUploadError
 from app.integrations.rabbitmq import RabbitMqIdentityEventPublisher
 from app.modules.identity.accounts.registration import (
@@ -140,7 +141,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             else None
         )
-        avatar_storage = CloudinaryAvatarStorage(resolved_settings.cloudinary)
+        if resolved_settings.cloudinary.configured:
+            avatar_storage = CloudinaryAvatarStorage(resolved_settings.cloudinary)
+        elif resolved_settings.cdn.configured:
+            avatar_storage = LocalCdnAvatarStorage(
+                resolved_settings.cdn, resolved_settings.cloudinary
+            )
+        else:
+            avatar_storage = CloudinaryAvatarStorage(resolved_settings.cloudinary)
         engine = create_database_engine(resolved_settings)
 
         application.state.settings = resolved_settings
