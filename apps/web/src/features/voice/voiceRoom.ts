@@ -1,0 +1,411 @@
+import {
+  getActiveSession,
+  parseVoiceEvent,
+  type VoiceEvent,
+  type VoiceParticipant,
+  type VoiceSignal,
+} from '@discordia/shared';
+
+export type VoiceRoomSnapshot = Readonly<{
+  status: 'idle' | 'microphone' | 'connecting' | 'joined' | 'error';
+  participants: readonly VoiceParticipant[];
+  remoteStreams: ReadonlyMap<string, MediaStream>;
+  connectedPeers: number;
+  error?: string;
+}>;
+
+type Peer = {
+  connection: RTCPeerConnection;
+  pendingIce: RTCIceCandidateInit[];
+};
+type RoomOptions = Readonly<{
+  apiBaseUrl: string;
+  serverId: string;
+  channelId: string;
+  refreshSession: () => Promise<void>;
+  onChange: (snapshot: VoiceRoomSnapshot) => void;
+}>;
+
+function socketUrl(apiBaseUrl: string): string {
+  const url = new URL('/ws', apiBaseUrl);
+  if (url.protocol === 'https:') url.protocol = 'wss:';
+  else if (url.protocol === 'http:') url.protocol = 'ws:';
+  else throw new Error('Unsupported Gateway URL');
+  return url.toString();
+}
+
+function microphoneError(error: unknown): string {
+  if (error instanceof DOMException && error.name === 'NotAllowedError') {
+    return 'Permití el micrófono en el navegador para entrar a voz.';
+  }
+  if (error instanceof DOMException && error.name === 'NotFoundError') {
+    return 'No encontramos un micrófono. Conectá uno y reintentá.';
+  }
+  return 'No pudimos abrir el micrófono. Revisá el dispositivo y reintentá.';
+}
+
+function serverError(code: string): string {
+  if (code === 'voice_forbidden')
+    return 'No tenés permiso para entrar a este canal de voz.';
+  if (code === 'voice_stale_participant')
+    return 'La participación anterior terminó. Volvé a entrar.';
+  if (code === 'voice_peer_unavailable')
+    return 'La otra persona ya no está disponible. Reintentá la llamada.';
+  return 'La sala de voz no está disponible. Reintentá más tarde.';
+}
+
+function leaveError(reason: string): string {
+  if (reason === 'access_revoked')
+    return 'Perdiste acceso a este canal de voz. Revisá tus permisos antes de volver a entrar.';
+  if (reason === 'channel_deleted')
+    return 'Este canal de voz ya no existe. Volvé al servidor.';
+  return 'Saliste de la sala de voz. Volvé a entrar.';
+}
+
+/**
+ * Own one browser voice attempt from the user's join action through cleanup.
+ * Gateway authenticates the socket, while Communications and Servers decide room
+ * admission. The temporary participant ID is used only for peer negotiation;
+ * it is never the login session ID. A socket close alone cannot stop established
+ * peer audio, so every exit path must also close peers and stop microphone tracks.
+ */
+export class WebVoiceRoom {
+  private socket?: WebSocket;
+  private microphone?: MediaStream;
+  private participantId?: string;
+  private joinRequestId?: string;
+  private participants: readonly VoiceParticipant[] = [];
+  private peers = new Map<string, Peer>();
+  private remoteStreams = new Map<string, MediaStream>();
+  private status: VoiceRoomSnapshot['status'] = 'idle';
+  private error?: string;
+  private active = false;
+  private timeout?: ReturnType<typeof setTimeout>;
+  private events: Promise<void> = Promise.resolve();
+  private seenSignalIds = new Set<string>();
+
+  constructor(private readonly options: RoomOptions) {}
+
+  /** Ask for audio only after a user action; admission still belongs to Servers. */
+  async join(): Promise<void> {
+    if (this.active) return;
+    this.active = true;
+    if (
+      !navigator.mediaDevices?.getUserMedia ||
+      !globalThis.RTCPeerConnection
+    ) {
+      this.fail('Este navegador no permite llamadas de voz.');
+      return;
+    }
+    this.update('microphone');
+    try {
+      const microphone = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: false,
+      });
+      if (!this.active) {
+        microphone.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      this.microphone = microphone;
+    } catch (error) {
+      this.fail(microphoneError(error));
+      return;
+    }
+    try {
+      await this.connect();
+    } catch {
+      this.fail(
+        'No pudimos abrir la conexión de voz. Revisá tu sesión y reintentá.',
+      );
+    }
+  }
+
+  /** Refresh only before a new handshake; an open socket is not reauthenticated. */
+  private async connect(): Promise<void> {
+    let session = getActiveSession();
+    if (
+      !session ||
+      Date.parse(session.accessTokenExpiresAt) <= Date.now() + 10_000
+    ) {
+      await this.options.refreshSession();
+      session = getActiveSession();
+    }
+    if (!this.active || !session?.accessToken)
+      throw new Error('Session unavailable');
+    this.socket = new WebSocket(socketUrl(this.options.apiBaseUrl), [
+      'discordia.auth.v1',
+      `discordia.jwt.${session.accessToken}`,
+    ]);
+    this.socket.addEventListener('open', () => {
+      if (this.socket?.protocol !== 'discordia.auth.v1') {
+        this.fail('Gateway no confirmó la conexión de voz.');
+      }
+    });
+    this.socket.addEventListener('message', (event) =>
+      this.queueEvent(event.data),
+    );
+    this.socket.addEventListener('error', () =>
+      this.fail('No pudimos abrir la conexión de voz.'),
+    );
+    this.socket.addEventListener('close', () => {
+      if (this.active)
+        this.fail('La conexión de voz se cerró. Volvé a entrar.');
+    });
+    this.update('connecting');
+    this.timeout = setTimeout(
+      () => this.fail('La sala no respondió. Reintentá la conexión.'),
+      10_000,
+    );
+  }
+
+  private queueEvent(raw: unknown): void {
+    const event = parseVoiceEvent(raw);
+    if (!event) return;
+    this.events = this.events
+      .then(() => this.handle(event))
+      .catch(() =>
+        this.fail('No pudimos negociar el audio. Reintentá la llamada.'),
+      );
+  }
+
+  private async handle(event: VoiceEvent): Promise<void> {
+    if (!this.active) return;
+    if (event.type === 'connected') {
+      this.joinRequestId = crypto.randomUUID();
+      this.send({
+        type: 'voice_join',
+        request_id: this.joinRequestId,
+        server_id: this.options.serverId,
+        channel_id: this.options.channelId,
+      });
+    } else if (event.type === 'voice_joined') {
+      if (event.request_id !== this.joinRequestId || !this.sameRoom(event))
+        return;
+      this.participantId = event.participant.participant_id;
+      this.participants = [event.participant];
+      clearTimeout(this.timeout);
+      this.update('joined');
+    } else if (event.type === 'voice_participants') {
+      if (!this.participantId || !this.sameRoom(event)) return;
+      await this.applyRoster(event.participants);
+    } else if (event.type === 'voice_signal') {
+      if (
+        !this.participantId ||
+        event.channel_id !== this.options.channelId ||
+        event.target_id !== this.participantId
+      )
+        return;
+      if (this.seenSignalIds.has(event.request_id)) return;
+      this.seenSignalIds.add(event.request_id);
+      if (this.seenSignalIds.size > 256) {
+        this.seenSignalIds.delete(this.seenSignalIds.values().next().value!);
+      }
+      await this.receiveSignal(event.participant_id, event.signal);
+    } else if (event.type === 'voice_left') {
+      if (event.participant_id === this.participantId)
+        this.fail(leaveError(event.reason));
+      else this.removePeer(event.participant_id);
+    } else if (
+      event.type === 'error' &&
+      event.code === 'voice_peer_unavailable' &&
+      this.participantId
+    ) {
+      // ICE can still be in flight when a peer leaves. The roster removes it.
+      return;
+    } else if (
+      event.type === 'error' &&
+      (!event.request_id ||
+        event.request_id === this.joinRequestId ||
+        this.participantId)
+    ) {
+      this.fail(serverError(event.code));
+    }
+  }
+
+  private sameRoom(event: { server_id: string; channel_id: string }): boolean {
+    return (
+      event.server_id === this.options.serverId &&
+      event.channel_id === this.options.channelId
+    );
+  }
+
+  /** Each snapshot replaces the room view; remote discovery can arrive later. */
+  private async applyRoster(
+    participants: readonly VoiceParticipant[],
+  ): Promise<void> {
+    const self = this.participantId;
+    if (!self) return;
+    this.participants = participants;
+    const others = new Set(
+      participants
+        .map((entry) => entry.participant_id)
+        .filter((id) => id !== self),
+    );
+    for (const id of this.peers.keys())
+      if (!others.has(id)) this.removePeer(id);
+    for (const id of others) {
+      if (this.peers.has(id)) continue;
+      this.makePeer(id);
+      if (self < id) await this.offer(id);
+    }
+    this.emit();
+  }
+
+  private makePeer(id: string): Peer {
+    const connection = new RTCPeerConnection({ iceServers: [] });
+    const peer = { connection, pendingIce: [] };
+    this.peers.set(id, peer);
+    this.microphone
+      ?.getAudioTracks()
+      .forEach((track) => connection.addTrack(track, this.microphone!));
+    connection.onicecandidate = ({ candidate }) => {
+      this.sendSignal(id, {
+        type: 'ice',
+        candidate: candidate?.candidate ?? '',
+        sdp_mid: candidate?.sdpMid ?? null,
+        sdp_mline_index: candidate?.sdpMLineIndex ?? null,
+      });
+    };
+    connection.ontrack = ({ streams, track }) => {
+      this.remoteStreams.set(id, streams[0] ?? new MediaStream([track]));
+      this.emit();
+    };
+    connection.onconnectionstatechange = () => {
+      if (!this.active || this.peers.get(id) !== peer) return;
+      if (connection.connectionState === 'failed') {
+        this.fail('No se pudo conectar el audio. Reintentá la llamada.');
+        return;
+      }
+      this.emit();
+    };
+    return peer;
+  }
+
+  private async offer(id: string): Promise<void> {
+    const peer = this.peers.get(id);
+    if (!peer) return;
+    const offer = await peer.connection.createOffer();
+    if (!this.active || this.peers.get(id) !== peer) return;
+    await peer.connection.setLocalDescription(offer);
+    if (offer.sdp && this.peers.get(id) === peer) {
+      this.sendSignal(id, { type: 'offer', sdp: offer.sdp });
+    }
+  }
+
+  /** Queue early ICE until SDP exists, then negotiate only the current peer. */
+  private async receiveSignal(id: string, signal: VoiceSignal): Promise<void> {
+    const peer = this.peers.get(id) ?? this.makePeer(id);
+    const connection = peer.connection;
+    if (signal.type === 'ice') {
+      const candidate = {
+        candidate: signal.candidate,
+        sdpMid: signal.sdp_mid ?? null,
+        sdpMLineIndex: signal.sdp_mline_index ?? null,
+      };
+      if (connection.remoteDescription)
+        await connection.addIceCandidate(candidate);
+      else peer.pendingIce.push(candidate);
+      return;
+    }
+    if (
+      signal.type === 'answer' &&
+      connection.signalingState !== 'have-local-offer'
+    )
+      return;
+    // The smaller participant initiates; the larger one answers. This avoids glare.
+    if (
+      signal.type === 'offer' &&
+      (this.participantId! < id || connection.signalingState !== 'stable')
+    )
+      return;
+    await connection.setRemoteDescription({
+      type: signal.type,
+      sdp: signal.sdp,
+    });
+    for (const candidate of peer.pendingIce.splice(0))
+      await connection.addIceCandidate(candidate);
+    if (signal.type === 'offer') {
+      const answer = await connection.createAnswer();
+      await connection.setLocalDescription(answer);
+      if (answer.sdp && this.peers.get(id) === peer) {
+        this.sendSignal(id, { type: 'answer', sdp: answer.sdp });
+      }
+    }
+  }
+
+  private sendSignal(targetId: string, signal: VoiceSignal): void {
+    if (!this.participantId || !this.peers.has(targetId)) return;
+    this.send({
+      type: 'voice_signal',
+      request_id: crypto.randomUUID(),
+      participant_id: this.participantId,
+      target_id: targetId,
+      signal,
+    });
+  }
+
+  private send(command: Record<string, unknown>): void {
+    if (this.socket?.readyState === WebSocket.OPEN)
+      this.socket.send(JSON.stringify(command));
+  }
+
+  private removePeer(id: string): void {
+    this.peers.get(id)?.connection.close();
+    this.peers.delete(id);
+    this.remoteStreams.delete(id);
+    this.emit();
+  }
+
+  private emit(): void {
+    this.options.onChange({
+      status: this.status,
+      participants: [...this.participants],
+      remoteStreams: new Map(this.remoteStreams),
+      connectedPeers: [...this.peers.values()].filter(
+        ({ connection }) => connection.connectionState === 'connected',
+      ).length,
+      error: this.error,
+    });
+  }
+
+  private update(status: VoiceRoomSnapshot['status']): void {
+    this.status = status;
+    this.emit();
+  }
+
+  private fail(message: string): void {
+    if (!this.active) return;
+    this.stop();
+    this.error = message;
+    this.update('error');
+  }
+
+  /** Stop local tracks immediately; the socket close also withdraws admission. */
+  close(): void {
+    this.stop();
+    this.error = undefined;
+    this.update('idle');
+  }
+
+  private stop(): void {
+    this.active = false;
+    clearTimeout(this.timeout);
+    if (this.participantId) {
+      this.send({
+        type: 'voice_leave',
+        request_id: crypto.randomUUID(),
+        participant_id: this.participantId,
+      });
+    }
+    this.socket?.close();
+    this.socket = undefined;
+    this.microphone?.getTracks().forEach((track) => track.stop());
+    this.microphone = undefined;
+    for (const id of this.peers.keys()) this.removePeer(id);
+    this.participantId = undefined;
+    this.participants = [];
+    this.remoteStreams.clear();
+    this.seenSignalIds.clear();
+  }
+}

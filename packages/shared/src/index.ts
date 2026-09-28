@@ -32,3 +32,4 @@ export * from './notifications/gatewayUnreadAdapter';
 export * from './notifications/useUnread';
 
 export { createGatewayChannelMessagesAdapter } from './messages/gatewayChannelMessagesAdapter';
+export * from './voice/voiceProtocol';
