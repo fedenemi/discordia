@@ -154,6 +154,25 @@ and only the stored author may change an active message. A failed live publish
 reports `delivery_unavailable` after the durable acknowledgement; reconnecting
 clients refresh history to reconcile edits older than their creation cursor.
 
+An authenticated author deletes one message with a WebSocket
+`{"type":"delete_message","channel_id":"<uuid>","message_id":"<uuid>"}` command.
+A member deleting another author's message also needs the current Servers-owned
+`manage_messages` decision for that channel. Servers does not yet implement that
+permission, so foreign-message deletion currently fails closed; DIS-234 adds its
+provider. The sender receives `message_delete_ack` with a content-free tombstone,
+and current subscribers receive `message_deleted` with the same message ID,
+original sequence, and incremented revision. Missing, foreign, and fenced targets
+receive `not_found`; lost view access receives `forbidden`. A repeated authorized
+command acknowledges and republishes the unchanged tombstone. Clients should
+discard duplicate or older revisions for the same message ID.
+
+The acknowledgement is attempted before transient fan-out, but a disconnected
+sender does not stop publication to other sessions. If fan-out fails after the
+database commit, the connected sender receives `delivery_unavailable`; another
+authorized attempt can retry publication. Other sessions reconcile by reconnecting
+or refreshing current history if delivery remains unavailable, especially when
+the deleted message precedes their creation-sequence cursor.
+
 Revocation queues are deliberately different: each configured Communications instance
 needs its own stable `RABBITMQ_REVOCATION_QUEUE_NAME`. Those queues are durable so a
 logout or membership-removal event waits through a temporary consumer restart. Never

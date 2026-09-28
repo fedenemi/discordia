@@ -30,6 +30,10 @@ class ChannelAccessVerifier(Protocol):
         """Require current voice admission for the requested server and channel."""
         ...
 
+    async def can_manage_messages(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
+        """Return Servers' current decision for deleting another member's message."""
+        ...
+
 
 class DefaultChannelAccessVerifier:
     """Default standalone channel access verifier.
@@ -51,6 +55,10 @@ class DefaultChannelAccessVerifier:
 
     async def can_connect_voice(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
         """Deny voice without Servers; standalone mode cannot establish channel kind."""
+        return False
+
+    async def can_manage_messages(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
+        """Deny foreign-message deletion without an authoritative Servers decision."""
         return False
 
 
@@ -135,6 +143,12 @@ class HttpServersChannelAccessVerifier:
         """
         return await self._check_access(
             user_id, channel_id, server_id=server_id, permission="connect_voice"
+        )
+
+    async def can_manage_messages(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
+        """Ask Servers for the channel-scoped moderation grant, failing closed."""
+        return await self._check_access(
+            user_id, channel_id, server_id=server_id, permission="manage_messages"
         )
 
 

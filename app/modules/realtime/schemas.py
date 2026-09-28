@@ -53,6 +53,30 @@ class EditMessageCommand(BaseModel):
         return validate_message_content(value)
 
 
+class DeleteMessageCommand(BaseModel):
+    """Request deletion of one channel message without client-supplied authority."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["delete_message"]
+    channel_id: UUID
+    message_id: UUID
+
+
+class MessageDeleteAckEvent(BaseModel):
+    """Return the durable tombstone after an initial delete or authorized retry."""
+
+    type: Literal["message_delete_ack"] = "message_delete_ack"
+    message: MessageResult
+
+    @model_validator(mode="after")
+    def validate_deleted_message(self) -> "MessageDeleteAckEvent":
+        """Never acknowledge an active message as deleted."""
+        if self.message.deleted_at is None:
+            raise ValueError("Delete acknowledgement requires a tombstone")
+        return self
+
+
 class ConnectedEvent(BaseModel):
     """Server event confirming WebSocket connection readiness."""
 
@@ -93,7 +117,7 @@ class MessageUpdatedEvent(BaseModel):
     """Describe an edit at the message's original channel sequence.
 
     The sequence identifies the existing row; it is not a new creation cursor.
-    The edit workflow will publish it; live delivery is already supported.
+    The edit workflow publishes it; live delivery preserves the original cursor.
     """
 
     type: Literal["message_updated"] = "message_updated"

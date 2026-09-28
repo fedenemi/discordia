@@ -293,7 +293,7 @@ async def test_restored_edit_guard_holds_fence_until_commit(
     fence_task = None
     try:
         async with client.start_session() as session, await session.start_transaction():
-            original = await repository._advance_edit_stream_guard(session, channel_id)
+            original, _ = await repository._advance_mutation_stream_guard(session, channel_id)
             await database.channel_streams.update_one(
                 {"_id": channel_id},
                 {"$set": {"last_message_at": original}},
