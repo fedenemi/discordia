@@ -115,6 +115,16 @@ class EditMessageCommand(BaseModel):
         return validate_message_content(value)
 
 
+class DeleteMessageCommand(BaseModel):
+    """Delete one message using identity supplied by the authenticated connection."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    channel_id: UUID
+    message_id: UUID
+    requester_id: UUID
+
+
 class MessageResult(BaseModel):
     """Expose the current message state while preserving its creation position.
 

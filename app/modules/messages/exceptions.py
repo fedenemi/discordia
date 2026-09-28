@@ -9,12 +9,20 @@ class MessageValidationError(MessageError):
     """Raised when a message command violates domain constraints."""
 
 
+class MessageAccessDeniedError(MessageError):
+    """Raised when current channel access does not permit a message mutation."""
+
+
 class MessageNotFoundError(MessageError):
-    """Hide whether an edit target is missing, deleted, or owned by another user."""
+    """Hide whether a mutation target is missing or owned by another user."""
 
 
 class MessageEditUnavailableError(MessageError):
     """Signal that repeated concurrent writes prevented an edit from committing."""
+
+
+class MessageDeleteUnavailableError(MessageError):
+    """Signal that concurrent writes prevented a delete transaction from committing."""
 
 
 class ChannelStreamFencedError(MessageError):
