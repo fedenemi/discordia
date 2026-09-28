@@ -30,11 +30,23 @@ bash "$script_dir/prepare-users-auth-keypair.sh" generate "$temporary_key_direct
 
 cat >"$override_file" <<YAML
 volumes:
+  users_postgres_data:
+    name: discordia-cors-users
+    external: false
+  servers_postgres_data:
+    name: discordia-cors-servers
+    external: false
   notifications_postgres_data:
     name: discordia-cors-notifications
     external: false
   rabbitmq_data:
     name: discordia-cors-rabbitmq
+    external: false
+  communications_mongodb_data:
+    name: discordia-cors-communications
+    external: false
+  cdn_data:
+    name: discordia-cors-cdn
     external: false
 secrets:
   users_auth_public_key:
