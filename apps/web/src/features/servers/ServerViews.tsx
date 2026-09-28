@@ -12,8 +12,10 @@ import {
   type InvitationsAdapter,
   type ServerUnreadSnapshot,
   type UnreadAdapter,
+  type RefreshSessionHandler,
 } from '@discordia/shared';
 import { ChannelConversation } from '../messages/ChannelConversation';
+import { VoiceChannel } from '../voice/VoiceChannel';
 import { CreateChannelForm } from './CreateChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
@@ -325,9 +327,6 @@ export function ServerDetails({
               setDeletingChannel(channel);
             }}
           />
-          <p className="servers-hint">
-            Las llamadas de voz estarán disponibles próximamente.
-          </p>
         </section>
       )}
     </>
@@ -340,6 +339,7 @@ export function ChannelRoute({
   serversAdapter,
   messagesAdapter,
   unreadAdapter,
+  refreshSession,
   back,
 }: {
   serverId: string;
@@ -347,6 +347,7 @@ export function ChannelRoute({
   serversAdapter: ServersAdapter;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   unreadAdapter?: UnreadAdapter;
+  refreshSession: RefreshSessionHandler;
   back: () => void;
 }) {
   const state = useServerDetail(serverId, serversAdapter);
@@ -371,11 +372,15 @@ export function ChannelRoute({
           <button onClick={back}>Volver al servidor</button>
         </div>
       )}
-      {channel?.kind === 'voice' && (
-        <div className="servers-error" role="alert">
-          <p>Las llamadas de voz estarán disponibles próximamente.</p>
-          <button onClick={back}>Volver al servidor</button>
-        </div>
+      {state.data && channel?.kind === 'voice' && (
+        <VoiceChannel
+          serverId={serverId}
+          channelId={channelId}
+          serverName={state.data.name}
+          channelName={channel.name}
+          refreshSession={refreshSession}
+          back={back}
+        />
       )}
     </>
   );
@@ -481,10 +486,15 @@ function ChannelGroups({
                       <span aria-hidden="true">→</span>
                     </button>
                   ) : (
-                    <>
+                    <button
+                      className="server-channel-button"
+                      onClick={() => openChannel(channel.id)}
+                      aria-label={`Abrir canal de voz ${channel.name}`}
+                    >
                       <span aria-hidden="true">◖◗</span>
                       <strong>{channel.name}</strong>
-                    </>
+                      <span aria-hidden="true">→</span>
+                    </button>
                   )}
                   {kind === 'text' && unreadChannels.has(channel.id) && (
                     <span className="channel-unread-badge">Sin leer</span>
