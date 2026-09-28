@@ -30,11 +30,23 @@ bash "$script_dir/prepare-users-auth-keypair.sh" generate "$temporary_key_direct
 
 cat >"$override_file" <<YAML
 volumes:
+  users_postgres_data:
+    name: discordia-cors-users
+    external: false
+  servers_postgres_data:
+    name: discordia-cors-servers
+    external: false
   notifications_postgres_data:
     name: discordia-cors-notifications
     external: false
   rabbitmq_data:
     name: discordia-cors-rabbitmq
+    external: false
+  communications_mongodb_data:
+    name: discordia-cors-communications
+    external: false
+  cdn_data:
+    name: discordia-cors-cdn
     external: false
 secrets:
   users_auth_public_key:
@@ -42,7 +54,9 @@ secrets:
 YAML
 
 "${compose[@]}" build gateway notifications
-"${compose[@]}" up --detach --wait gateway notifications
+"${compose[@]}" up --detach --wait notifications
+# Gateway CORS is owned by Kong, so this assertion does not need its backend services.
+"${compose[@]}" up --detach --wait --no-deps gateway
 bash "$script_dir/assert-gateway-cors.sh" "$gateway_url"
 
 curl --silent --show-error --dump-header "$direct_preflight_headers" --output /dev/null --request OPTIONS "$direct_url/api/v1/notifications" --header 'Origin: http://localhost:18008' --header 'Access-Control-Request-Method: POST' --header 'Access-Control-Request-Headers: Content-Type'

@@ -1,0 +1,122 @@
+"""Serve immutable local avatar objects and accept authenticated development uploads.
+
+This small origin stands in for the image delivery part of Cloudinary in Compose.
+It has no resizing, edge caching, replication, or deletion policy. Users validates
+decoded images before upload; this process independently bounds requests, checks
+their type, and never serves arbitrary filesystem paths.
+"""
+
+import hmac
+import os
+import re
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from uuid import uuid4
+
+DATA_DIRECTORY = Path("/data/avatars")
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+IMAGE_NAME = re.compile(rf"user-{UUID}-{UUID}\.(png|jpg|webp)\Z")
+CONTENT_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
+
+
+def valid_image(content: bytes, extension: str) -> bool:
+    """Reject a false media type even when a caller holds the upload credential."""
+    return {
+        "png": content.startswith(b"\x89PNG\r\n\x1a\n"),
+        "jpg": content.startswith(b"\xff\xd8\xff"),
+        "webp": content.startswith(b"RIFF") and content[8:12] == b"WEBP",
+    }[extension]
+
+
+class Handler(BaseHTTPRequestHandler):
+    """Expose public immutable reads and one private create-only upload route."""
+
+    def log_message(self, _format: str, *_args: object) -> None:
+        """Keep account-linked object names out of default request logs."""
+
+    def do_GET(self) -> None:
+        """Return health or a bounded image path from the persistent volume."""
+        if self.path == "/healthz":
+            self._reply(200)
+            return
+        if not self.path.startswith("/avatars/"):
+            self._reply(404)
+            return
+        name = self.path.removeprefix("/avatars/")
+        match = IMAGE_NAME.fullmatch(name)
+        if match is None:
+            self._reply(404)
+            return
+        try:
+            with (DATA_DIRECTORY / name).open("rb") as image:
+                size = os.fstat(image.fileno()).st_size
+                self.send_response(200)
+                self.send_header("Content-Type", CONTENT_TYPES[match.group(1)])
+                self.send_header("Content-Length", str(size))
+                self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                while chunk := image.read(64 * 1024):
+                    self.wfile.write(chunk)
+        except FileNotFoundError:
+            self._reply(404)
+
+    def do_POST(self) -> None:
+        """Write a newly named object only after credential and payload checks."""
+        if not self.path.startswith("/upload/"):
+            self._reply(404)
+            return
+        name = self.path.removeprefix("/upload/")
+        match = IMAGE_NAME.fullmatch(name)
+        if match is None:
+            self._reply(404)
+            return
+        supplied = self.headers.get("X-Discordia-Cdn-Authorization", "")
+        if not hmac.compare_digest(supplied, UPLOAD_CREDENTIAL):
+            self._reply(401)
+            return
+        try:
+            size = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            self._reply(400)
+            return
+        extension = match.group(1)
+        if (
+            not 0 < size <= MAX_IMAGE_BYTES
+            or self.headers.get("Transfer-Encoding")
+            or self.headers.get("Content-Type") != CONTENT_TYPES[extension]
+        ):
+            self._reply(400)
+            return
+        self.connection.settimeout(5)
+        content = self.rfile.read(size)
+        if len(content) != size or not valid_image(content, extension):
+            self._reply(400)
+            return
+        temporary = DATA_DIRECTORY / f".upload-{uuid4()}"
+        try:
+            with temporary.open("xb") as image:
+                image.write(content)
+                image.flush()
+                os.fsync(image.fileno())
+            os.link(temporary, DATA_DIRECTORY / name)
+        except FileExistsError:
+            self._reply(409)
+            return
+        finally:
+            temporary.unlink(missing_ok=True)
+        self._reply(201)
+
+    def _reply(self, status: int) -> None:
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+
+
+UPLOAD_CREDENTIAL = os.environ.get("CDN_UPLOAD_CREDENTIAL", "")
+if not UPLOAD_CREDENTIAL:
+    raise SystemExit("Local CDN requires an upload credential")
+
+ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
