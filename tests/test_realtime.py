@@ -826,6 +826,65 @@ def test_websocket_edit_ack_and_fanout_with_read_only_channel(override_message_s
         assert event["message"]["revision"] == 1
 
 
+def test_websocket_delete_ack_and_fanout(override_message_service) -> None:
+    """A delete command acknowledges its requester and reaches another live socket."""
+    channel_id, message_id = uuid4(), uuid4()
+    requester_id = UUID(DEFAULT_AUTH_HEADERS["X-Discordia-User-Id"])
+
+    async def delete(command, access_verifier):
+        assert command.requester_id == requester_id
+        assert command.channel_id == channel_id
+        assert command.message_id == message_id
+        return MessageResult(
+            id=message_id,
+            server_id=uuid4(),
+            channel_id=channel_id,
+            author_id=requester_id,
+            client_message_id=uuid4(),
+            sequence=7,
+            content=None,
+            created_at="2026-09-15T12:00:00Z",
+            deleted_at="2026-09-15T12:01:00Z",
+            revision=1,
+        )
+
+    override_message_service.delete_message.side_effect = delete
+    client = TestClient(app)
+    with (
+        client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as requester,
+        client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as subscriber,
+    ):
+        assert requester.receive_json()["type"] == "connected"
+        assert subscriber.receive_json()["type"] == "connected"
+        requester.send_json({"type": "subscribe", "channel_id": str(channel_id)})
+        assert requester.receive_json()["type"] == "subscribed"
+        subscriber.send_json({"type": "subscribe", "channel_id": str(channel_id)})
+        assert subscriber.receive_json()["type"] == "subscribed"
+
+        requester.send_json(
+            {
+                "type": "delete_message",
+                "channel_id": str(channel_id),
+                "message_id": str(message_id),
+            }
+        )
+        ack = requester.receive_json()
+        requester_event = requester.receive_json()
+        event = subscriber.receive_json()
+        assert ack["type"] == "message_delete_ack"
+        assert requester_event["type"] == "message_deleted"
+        assert event["type"] == "message_deleted"
+        assert event["channel_id"] == str(channel_id)
+        assert requester_event == event
+        assert ack["message"] == event["message"]
+        assert event["message"]["id"] == str(message_id)
+        assert event["message"]["content"] is None
+        assert event["message"]["deleted_at"] is not None
+        assert event["message"]["revision"] == 1
+
+    override_message_service.delete_message.assert_awaited_once()
+
+
 def test_websocket_edit_rechecks_view_access_after_subscribe(override_message_service) -> None:
     """A prior subscription does not authorize an edit after view access is lost."""
 
