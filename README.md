@@ -146,6 +146,14 @@ transaction, concurrency, error, and session-invalidation rationale.
 
 ## Profiles and avatar uploads
 
+Local Infra Compose provides a small image origin for avatar testing without a
+Cloudinary account. It sends uploads through `CDN_UPLOAD_URL` with the runtime-only
+`CDN_UPLOAD_CREDENTIAL` and persists browser URLs under `CDN_PUBLIC_URL`. All three
+must be configured together; the public URL must be loopback HTTP, and production
+rejects the local origin. A direct Users process with no storage configuration can
+still edit profile text but cannot upload an avatar. Complete Cloudinary credentials
+take precedence over the local origin when both are supplied.
+
 Gateway-authenticated `GET /api/v1/users/me/profile` returns `name`, `avatar`,
 `description`, and `registered_at`. `PATCH` at the same path accepts multipart
 fields `name`, `description`, and `avatar`. Omitted fields remain unchanged;
@@ -160,8 +168,8 @@ profile write. Missing profiles return 404 and provider failures return a safe
 
 Set all three `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and
 `CLOUDINARY_API_SECRET` for a direct local Users process. For Compose, use the
-`USERS_CLOUDINARY_*` names in Infra's ignored `.env`. All blank disables uploads
-without disabling authentication or text editing; partial credentials fail startup.
+`USERS_CLOUDINARY_*` names in Infra's ignored `.env`. Leaving them blank in
+Compose selects the local image origin; partial credentials fail startup.
 Never expose these secrets to clients. The SDK has a two-second socket timeout
 and two concurrent upload slots per process. No external upload is retried
 implicitly. Real provider access is not needed by CI.
