@@ -78,6 +78,18 @@ A native bearer client delivered to Web and verified idempotent retry, invalid
 content, denied subscription and authorized history. Physical Android acceptance
 remains pending; a bearer probe and Expo exports do not prove device behavior.
 
+Web voice channels offer an explicit join. The browser uses its in-memory
+access token for Gateway `/ws`, waits for Communications room admission, and
+exchanges WebRTC audio directly with other peers. It closes peer connections and
+microphone tracks on navigation, denial, or disconnection. The initial peer
+configuration has no STUN/TURN server. A local check with two separate Chrome
+processes and synthetic microphones confirmed bidirectional audio packets and
+track cleanup on navigation; listening with real devices remains to be checked.
+See [the Web voice decision](docs/adr/0011-web-voice-client.md).
+Local voice needs Gateway, Users, Servers with `connect_voice`, Communications,
+RabbitMQ, and browser microphone permission. Start the stack from
+`discordia-infra`; use HTTPS/WSS outside loopback development.
+
 Web renders server and text-channel unread indicators from the DIS-156 Notifications
 snapshot through Gateway. Indicator failures retain the server navigation and expose a
 separate retry. Automated adapter and presentation evidence is available; local live

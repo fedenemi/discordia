@@ -72,6 +72,18 @@ Fixtures establish UI behavior only. Runtime acceptance must exercise browser
 protocol negotiation, authorized history, delivery between connected clients,
 reload and reconnect through Gateway, Communications and MongoDB.
 
+## Voice
+
+Voice uses the browser handshake now. A person explicitly joins from the voice
+screen; Communications checks Servers' `connect_voice` decision, then WebRTC
+carries audio between peers. Web closes peer connections and local tracks on
+navigation, disconnection, or failed admission. The initial local configuration
+has no STUN/TURN server. Two local Chrome processes with synthetic microphones
+exchanged audio packets in both directions; leaving closed the peer connection
+and ended the local track. This does not prove audible playback on physical
+devices. See [ADR 0011](../../../docs/adr/0011-web-voice-client.md)
+and the Communications [voice protocol](../../../../discordia-communications/docs/voice-protocol.md).
+
 ## Invitation management
 
 Web creates, lists, and revokes invitations through the DIS-124 Gateway contract:
@@ -130,19 +142,19 @@ service code.
 
 ## Transport decision
 
-| Need                                              | Intended transport                                            | Current state                                             |
-| ------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------- |
-| Sign in, register, or recover access              | Versioned HTTP through the gateway                            | Integrated through Gateway                                |
-| Read the current profile                          | Versioned HTTP through the gateway                            | Integrated and verified locally                           |
-| Save the current profile                          | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                     |
-| Create or open a server                           | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter                  |
-| Create text or voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and verified locally                           |
-| Load server and channel unread indicators         | Versioned HTTP through the gateway                            | Web integrated; live verification pending                 |
-| Change a role or load a remote list or history    | Versioned HTTP through the gateway                            | Frontend integration pending                              |
-| Deliver a live channel message                    | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required |
-| Deliver presence, room changes, or call signaling | Authenticated WebSocket through the gateway to Communications | Protocol pending                                          |
-| Send audio, video, or screen frames               | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending                 |
-| Notify a user away from the app                   | Notification provider owned by Notifications                  | Push and browser delivery contract pending                |
+| Need                                           | Intended transport                                            | Current state                                             |
+| ---------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------- |
+| Sign in, register, or recover access           | Versioned HTTP through the gateway                            | Integrated through Gateway                                |
+| Read the current profile                       | Versioned HTTP through the gateway                            | Integrated and verified locally                           |
+| Save the current profile                       | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                     |
+| Create or open a server                        | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter                  |
+| Create text or voice channel metadata          | Versioned HTTP through the gateway                            | Integrated and verified locally                           |
+| Load server and channel unread indicators      | Versioned HTTP through the gateway                            | Web integrated; live verification pending                 |
+| Change a role or load a remote list or history | Versioned HTTP through the gateway                            | Frontend integration pending                              |
+| Deliver a live channel message                 | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required |
+| Deliver voice room changes and call signaling  | Authenticated WebSocket through the gateway to Communications | Web wired and locally verified                            |
+| Send audio frames                              | Peer-to-peer WebRTC                                           | Two local browsers received RTP; STUN/TURN pending        |
+| Notify a user away from the app                | Notification provider owned by Notifications                  | Push and browser delivery contract pending                |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.

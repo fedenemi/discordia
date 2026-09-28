@@ -230,6 +230,7 @@ export function App({
       <ServersScreen
         key={auth.sessionKey}
         user={auth.user}
+        refreshSession={refreshSession}
         profile={() => navigate('/profile')}
         logout={() => void auth.logOut()}
         logoutBusy={auth.busy}
