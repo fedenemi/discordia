@@ -41,7 +41,6 @@ open class PostgresMarkAllReadStore(
             MarkAllReadScope(
                 serverId = result.getObject("server_id", UUID::class.java),
                 membershipId = result.getObject("membership_id", UUID::class.java),
-                accessVersion = result.getLong("access_version"),
             )
         }
     }
@@ -53,27 +52,26 @@ open class PostgresMarkAllReadStore(
             MapSqlParameterSource()
                 .addValue("userId", batch.userId)
                 .addValue("serverId", batch.serverId)
-                .addValue("membershipId", batch.membershipId)
-                .addValue("accessVersion", batch.accessVersion)
 
-        val scope =
-            jdbc
-                .query(ACTIVE_SCOPE_LOCK_SQL, scopeParameters) { result, _ ->
-                    ScopeState(
-                        membershipId = result.getObject("membership_id", UUID::class.java),
-                        serverId = result.getObject("server_id", UUID::class.java),
-                        userId = result.getObject("user_id", UUID::class.java),
-                        accessVersion = result.getLong("access_version"),
-                    )
-                }
-                .singleOrNull()
+        val scopes =
+            jdbc.query(ACTIVE_SCOPE_LOCK_SQL, scopeParameters) { result, _ ->
+                ScopeState(
+                    membershipId = result.getObject("membership_id", UUID::class.java),
+                    serverId = result.getObject("server_id", UUID::class.java),
+                    userId = result.getObject("user_id", UUID::class.java),
+                )
+            }
 
+        // Servers' access version is server-wide, while this scope records the last event applied
+        // to one member, so an unrelated membership change must not block this batch. Lock active
+        // scopes for the user and server, then require exactly the requested membership incarnation
+        // to keep departure and rejoin fenced while read progress is advanced.
+        val scope = scopes.singleOrNull()
         if (
             scope == null ||
                 scope.membershipId != batch.membershipId ||
                 scope.serverId != batch.serverId ||
-                scope.userId != batch.userId ||
-                scope.accessVersion != batch.accessVersion
+                scope.userId != batch.userId
         ) {
             throw ProjectionSynchronizationException()
         }
@@ -105,12 +103,7 @@ open class PostgresMarkAllReadStore(
         }
     }
 
-    private data class ScopeState(
-        val membershipId: UUID,
-        val serverId: UUID,
-        val userId: UUID,
-        val accessVersion: Long,
-    )
+    private data class ScopeState(val membershipId: UUID, val serverId: UUID, val userId: UUID)
 
     private data class CapturedActivity(val channelId: UUID, val sequence: Long)
 
@@ -119,7 +112,7 @@ open class PostgresMarkAllReadStore(
 
         private val FIRST_SCOPE_PAGE_SQL =
             """
-            SELECT membership_id, server_id, access_version
+            SELECT membership_id, server_id
             FROM membership_read_scopes
             WHERE user_id = :userId
               AND is_active
@@ -130,7 +123,7 @@ open class PostgresMarkAllReadStore(
 
         private val NEXT_SCOPE_PAGE_SQL =
             """
-            SELECT membership_id, server_id, access_version
+            SELECT membership_id, server_id
             FROM membership_read_scopes
             WHERE user_id = :userId
               AND is_active
@@ -140,16 +133,15 @@ open class PostgresMarkAllReadStore(
             """
                 .trimIndent()
 
-        /** Locks the exact active scope before any activity row is locked or read is written. */
+        /** Locks active identity scopes before activity rows, in membership-event lock order. */
         private val ACTIVE_SCOPE_LOCK_SQL =
             """
-            SELECT membership_id, server_id, user_id, access_version
+            SELECT membership_id, server_id, user_id
             FROM membership_read_scopes
-            WHERE membership_id = :membershipId
-              AND server_id = :serverId
+            WHERE server_id = :serverId
               AND user_id = :userId
-              AND access_version = :accessVersion
               AND is_active
+            ORDER BY access_version DESC, membership_id
             FOR UPDATE
             """
                 .trimIndent()
