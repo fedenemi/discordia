@@ -156,8 +156,10 @@ type Request = {
 };
 
 /** One bounded attempt, with cancellation and no automatic command replay.
- * A timeout/cancel is not a rollback: Servers may have committed already.
- * Read the body inside the deadline and check the login again before returning it.
+ * Check `.aborted` before fetch and after parsing because React Native may not
+ * implement `AbortSignal.throwIfAborted()`. Cancellation cannot roll back a
+ * committed creation, so its result remains uncertain; recheck the login before
+ * returning any response.
  */
 async function request(
   fetcher: typeof fetch,
@@ -171,7 +173,7 @@ async function request(
   if (input.signal.aborted) cancel();
   const timeout = setTimeout(cancel, REQUEST_TIMEOUT_MS);
   try {
-    controller.signal.throwIfAborted();
+    if (controller.signal.aborted) throw new Error('Request aborted');
     const response = await fetcher(url + input.path, {
       method: input.method,
       signal: controller.signal,
@@ -190,7 +192,7 @@ async function request(
       throw responseError(response.status, input.method === 'POST');
     const value: unknown =
       response.status === 204 ? undefined : await response.json();
-    controller.signal.throwIfAborted();
+    if (controller.signal.aborted) throw new Error('Request aborted');
     requireSession(session.identity);
     return value;
   } catch (error) {
