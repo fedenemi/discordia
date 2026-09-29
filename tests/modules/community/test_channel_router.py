@@ -149,6 +149,26 @@ class TestCreateChannelEndpoint:
         assert response.json()["detail"] == "Server not found"
 
     @patch("app.modules.community.router.create_channel", new_callable=AsyncMock)
+    async def test_returns_safe_403_for_member_without_permission(
+        self,
+        mock_create: AsyncMock,
+        client: AsyncClient,
+    ) -> None:
+        mock_create.side_effect = HTTPException(
+            status_code=403, detail="Missing required permission"
+        )
+
+        response = await client.post(
+            f"/api/v1/servers/{uuid4()}/channels",
+            json={"name": "private", "kind": "text"},
+            headers={"X-Discordia-User-Id": str(uuid4())},
+        )
+
+        assert response.status_code == 403
+        assert response.json() == {"detail": "Missing required permission"}
+        mock_create.assert_awaited_once()
+
+    @patch("app.modules.community.router.create_channel", new_callable=AsyncMock)
     async def test_propagates_409_conflict(
         self,
         mock_create: AsyncMock,
