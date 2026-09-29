@@ -74,6 +74,56 @@ describe('invitation input contract', () => {
 });
 
 describe('Gateway invitation boundary', () => {
+  it('lists, creates, and revokes when throwIfAborted is unavailable', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      AbortSignal.prototype,
+      'throwIfAborted',
+    );
+    Object.defineProperty(AbortSignal.prototype, 'throwIfAborted', {
+      configurable: true,
+      value: undefined,
+    });
+    try {
+      fetcher
+        .mockResolvedValueOnce(page())
+        .mockResolvedValueOnce(
+          Response.json(
+            { invitation: metadata, invite_url: inviteUrl },
+            { status: 201 },
+          ),
+        )
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      const adapter = client();
+
+      await expect(adapter.list(server, null, signal())).resolves.toMatchObject(
+        {
+          invitations: [{ id }],
+        },
+      );
+      await expect(
+        adapter.create(server, { expiresAt: null, maxUses: null }, signal()),
+      ).resolves.toMatchObject({ invitation: { id }, inviteUrl });
+      await expect(
+        adapter.revoke(server, id, signal()),
+      ).resolves.toBeUndefined();
+      expect(fetcher.mock.calls.map(([, init]) => init?.method)).toEqual([
+        'GET',
+        'POST',
+        'DELETE',
+      ]);
+    } finally {
+      if (descriptor)
+        Object.defineProperty(
+          AbortSignal.prototype,
+          'throwIfAborted',
+          descriptor,
+        );
+      else
+        delete (AbortSignal.prototype as { throwIfAborted?: unknown })
+          .throwIfAborted;
+    }
+  });
+
   it('sends the approved create body and only the current bearer header', async () => {
     fetcher.mockResolvedValue(
       Response.json(
@@ -301,5 +351,27 @@ describe('Gateway invitation boundary', () => {
       ),
     ).rejects.toMatchObject({ code: 'creation_uncertain' });
     expect(fetcher).not.toHaveBeenCalled();
+  });
+  it('rejects a cancelled creation while reading its response', async () => {
+    const controller = new AbortController();
+    const response = Response.json(
+      { invitation: metadata, invite_url: inviteUrl },
+      { status: 201 },
+    );
+    vi.spyOn(response, 'json').mockImplementation(async () => {
+      controller.abort();
+      return { invitation: metadata, invite_url: inviteUrl };
+    });
+    fetcher.mockResolvedValue(response);
+
+    await expect(
+      client().create(
+        server,
+        { expiresAt: null, maxUses: null },
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ code: 'creation_uncertain' });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(response.json).toHaveBeenCalledOnce();
   });
 });

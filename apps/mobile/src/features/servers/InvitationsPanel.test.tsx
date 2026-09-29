@@ -96,6 +96,50 @@ afterEach(() => {
 });
 
 describe('Mobile invitation management', () => {
+  it('keeps a listed invitation after failed revocation and removes it after confirmation', async () => {
+    authenticate();
+    let listed = [invitation];
+    let revokeAttempts = 0;
+    const adapter: InvitationsAdapter = {
+      list: vi.fn(async () => ({ invitations: listed, nextCursor: null })),
+      create: vi.fn(),
+      revoke: vi.fn(async () => {
+        if (++revokeAttempts === 1) throw new InvitationError('network_error');
+        listed = [];
+      }),
+    };
+    const view: Root = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => {
+      view.render(<InvitationsPanel serverId="server-1" adapter={adapter} />);
+    });
+
+    await settle(() => press(view.container, 'Administrar invitaciones'));
+    expect(adapter.list).toHaveBeenCalledWith('server-1', null, expect.any(AbortSignal));
+    expect(text(view.container, 'Invitación 11111111')).toBeDefined();
+
+    await settle(() => press(view.container, 'Revocar invitación 11111111'));
+    await settle(() => press(view.container, 'Confirmar revocación'));
+    expect(adapter.revoke).toHaveBeenCalledTimes(1);
+    expect(text(view.container, 'Invitación 11111111')).toBeDefined();
+
+    await settle(() => press(view.container, 'Confirmar revocación'));
+    expect(adapter.revoke).toHaveBeenCalledTimes(2);
+    expect(adapter.revoke).toHaveBeenCalledWith(
+      'server-1',
+      invitation.id,
+      expect.any(AbortSignal),
+    );
+    expect(text(view.container, 'Invitación 11111111')).toBeUndefined();
+    expect(
+      text(
+        view.container,
+        'Invitación revocada. El enlace ya no permite nuevos ingresos.',
+      ),
+    ).toBeDefined();
+
+    await act(async () => view.unmount());
+  });
+
   it('creates, shares, and revokes a one-time invitation link', async () => {
     authenticate();
     const adapter: InvitationsAdapter = {
