@@ -151,9 +151,13 @@ same server-then-invitation lock order.
 ### Bound remote work and discard stale results
 
 Each HTTP attempt has a 15-second deadline, includes no reserved identity header,
-and requests no browser caching. There is no automatic command replay. Closing the
-screen aborts its requests and prevents late results from updating another screen.
-Aborting a request only stops local waiting; it cannot roll back a committed mutation.
+and requests no browser caching. The adapter checks `controller.signal.aborted` before
+calling `fetch` and again after parsing the response body. It uses this property
+instead of `AbortSignal.throwIfAborted()`, which may be unavailable in React Native.
+There is no automatic command replay. Closing the screen aborts its requests and
+prevents late results from updating another screen. Aborting a request only stops local
+waiting; it cannot roll back a committed mutation, so a canceled creation can remain
+uncertain.
 
 Lists load 20 rows at a time, with an explicit Load more action and the server-provided
 cursor. Refresh replaces the snapshot. Transient failures preserve previously loaded
@@ -303,3 +307,20 @@ redemption, production deployment, or an on-device Mobile invitation interface.
   bundle is valid and the Mobile interaction is component-tested, but the native share
   sheet and integrated Gateway flow still require a physical Android check before a
   production acceptance claim.
+
+### Invitation management Android verification — 2026-09-29
+
+- The adapter regression coverage simulates `AbortSignal.throwIfAborted()` being
+  unavailable for list, create, and revoke, and cancels a create while its response is
+  being read. The Mobile panel coverage checks that a listed invitation remains after
+  a failed revoke and disappears after a confirmed revoke.
+- With Node 22.22.3 and npm 11.19.0, `npm run validate` exited 0: formatting, lint,
+  typechecks, Shared 290 tests, Web 91 tests, Mobile 69 tests, Web build, and Android/iOS
+  exports passed. WSL `git diff --check` also exited 0. Exports are bundle evidence,
+  not on-device request evidence.
+- The API 36 emulator appeared in `adb devices -l`, but the local command runner
+  rejected the Expo development-server launch and ADB shell commands did not respond.
+  No invitation interaction or Gateway request was verified on the emulator. No physical
+  Android device was connected. Displayed list/link behavior, revocation, and
+  cancellation/session-change behavior remain unverified on Android; the physical
+  Android acceptance gate remains pending.
