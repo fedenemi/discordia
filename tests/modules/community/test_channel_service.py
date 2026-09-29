@@ -16,6 +16,15 @@ from app.modules.community.service import create_channel
 class TestCreateChannelService:
     """Verify service decisions for channel creation."""
 
+    @pytest.fixture(autouse=True)
+    def permission_lookup(self):
+        with patch(
+            "app.modules.community.repository.get_effective_permissions",
+            new_callable=AsyncMock,
+        ) as lookup:
+            lookup.return_value = (True, set())
+            yield lookup
+
     @patch("app.modules.community.repository.create_channel")
     @patch("app.modules.community.repository.find_channel_by_name", return_value=None)
     @patch("app.modules.community.repository.find_server_for_member")
@@ -24,6 +33,7 @@ class TestCreateChannelService:
         mock_find_server: AsyncMock,
         mock_find_channel: AsyncMock,
         mock_create_channel: AsyncMock,
+        permission_lookup: AsyncMock,
     ) -> None:
         session = AsyncMock()
         user_id = uuid4()
@@ -61,6 +71,7 @@ class TestCreateChannelService:
         assert response.created_at == now
 
         mock_find_server.assert_awaited_once_with(session, user_id, server_id)
+        permission_lookup.assert_awaited_once_with(session, server_id, user_id)
         mock_find_channel.assert_awaited_once_with(session, server_id, None, "announcements")
         mock_create_channel.assert_awaited_once_with(
             session,
@@ -82,6 +93,7 @@ class TestCreateChannelService:
         mock_find_category: AsyncMock,
         mock_find_channel: AsyncMock,
         mock_create_channel: AsyncMock,
+        permission_lookup: AsyncMock,
     ) -> None:
         session = AsyncMock()
         user_id = uuid4()
@@ -114,6 +126,7 @@ class TestCreateChannelService:
         assert response.id == channel_id
         assert response.category_id == category_id
         assert response.kind == "voice"
+        permission_lookup.assert_awaited_once_with(session, server_id, user_id)
         mock_find_category.assert_awaited_once_with(session, server_id, category_id)
         mock_find_channel.assert_awaited_once_with(session, server_id, category_id, "voice-chat")
         session.commit.assert_awaited_once()
@@ -122,6 +135,7 @@ class TestCreateChannelService:
     async def test_hides_server_from_non_member(
         self,
         mock_find_server: AsyncMock,
+        permission_lookup: AsyncMock,
     ) -> None:
         session = AsyncMock()
         user_id = uuid4()
@@ -134,6 +148,87 @@ class TestCreateChannelService:
         assert exc_info.value.status_code == 404
         assert exc_info.value.detail == "Server not found"
         mock_find_server.assert_awaited_once_with(session, user_id, server_id)
+        permission_lookup.assert_not_awaited()
+        session.commit.assert_not_awaited()
+
+    @pytest.mark.parametrize("permission", ["manage_channels", "administrator"])
+    @patch("app.modules.community.repository.create_channel")
+    @patch("app.modules.community.repository.find_channel_by_name", return_value=None)
+    @patch("app.modules.community.repository.find_server_for_member")
+    async def test_member_with_channel_management_grant_can_create(
+        self,
+        mock_find_server: AsyncMock,
+        mock_find_channel: AsyncMock,
+        mock_create_channel: AsyncMock,
+        permission: str,
+        permission_lookup: AsyncMock,
+    ) -> None:
+        session = AsyncMock()
+        user_id, server_id = uuid4(), uuid4()
+        mock_find_server.return_value = SimpleNamespace(id=server_id)
+        permission_lookup.return_value = (False, {permission})
+        mock_create_channel.return_value = SimpleNamespace(
+            id=uuid4(),
+            server_id=server_id,
+            category_id=None,
+            name="team-chat",
+            kind="text",
+            topic="",
+            version=1,
+            created_at=datetime.now(UTC),
+        )
+
+        response = await create_channel(
+            session, user_id, server_id, CreateChannelRequest(name="team-chat", kind="text")
+        )
+
+        assert response.name == "team-chat"
+        permission_lookup.assert_awaited_once_with(session, server_id, user_id)
+        mock_find_channel.assert_awaited_once()
+        mock_create_channel.assert_awaited_once()
+        session.commit.assert_awaited_once()
+
+    @patch("app.modules.community.repository.create_channel")
+    @patch("app.modules.community.repository.find_channel_by_name", return_value=None)
+    @patch("app.modules.community.repository.find_category_by_id")
+    @patch("app.modules.community.repository.find_server_for_member")
+    async def test_member_without_grant_is_denied_before_channel_lookups(
+        self,
+        mock_find_server: AsyncMock,
+        mock_find_category: AsyncMock,
+        mock_find_channel: AsyncMock,
+        mock_create_channel: AsyncMock,
+        permission_lookup: AsyncMock,
+    ) -> None:
+        session = AsyncMock()
+        user_id, server_id, category_id = uuid4(), uuid4(), uuid4()
+        mock_find_server.return_value = SimpleNamespace(id=server_id)
+        permission_lookup.return_value = (False, set())
+        mock_create_channel.return_value = SimpleNamespace(
+            id=uuid4(),
+            server_id=server_id,
+            category_id=category_id,
+            name="private",
+            kind="voice",
+            topic="",
+            version=1,
+            created_at=datetime.now(UTC),
+        )
+
+        with pytest.raises(HTTPException) as exc_info:
+            await create_channel(
+                session,
+                user_id,
+                server_id,
+                CreateChannelRequest(name="private", kind="voice", category_id=category_id),
+            )
+
+        assert exc_info.value.status_code == 403
+        assert exc_info.value.detail == "Missing required permission"
+        permission_lookup.assert_awaited_once_with(session, server_id, user_id)
+        mock_find_category.assert_not_awaited()
+        mock_find_channel.assert_not_awaited()
+        mock_create_channel.assert_not_awaited()
         session.commit.assert_not_awaited()
 
     @patch("app.modules.community.repository.find_category_by_id", return_value=None)
