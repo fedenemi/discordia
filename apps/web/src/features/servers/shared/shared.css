@@ -1,0 +1,24 @@
+/* apps/web/src/features/servers/shared/shared.css */
+
+/* NOTA: ReadFeedback usa la clase "servers-feedback" (role="status") pero no
+   había ninguna regla para ella en el CSS original — quedaba sin estilo.
+   La dejo declarada para que la completes con el estilo que quieras. */
+.servers-feedback {
+}
+
+.unread-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: -20px 0 28px;
+  color: #c8c7dc;
+}
+.unread-feedback-error {
+  justify-content: space-between;
+  padding: 12px 14px;
+  border: 1px solid #6d5560;
+  border-radius: 10px;
+  background: #2b2028;
+}

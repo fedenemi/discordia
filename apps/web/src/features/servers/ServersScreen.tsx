@@ -1,3 +1,4 @@
+// apps/web/src/features/servers/my-servers/ServersScreen.tsx
 import { useEffect, useRef, useState } from 'react';
 import {
   type AuthenticatedUser,
@@ -8,13 +9,11 @@ import {
   type ChannelMessagesWithHistoryAdapter,
   mockChannelMessagesAdapter,
 } from '@discordia/shared';
-import {
-  ServerList,
-  ServerDetails,
-  CreateServer,
-  ChannelRoute,
-} from './ServerViews';
 import './servers.css';
+import { CreateServer } from './my-servers/CreateServer';
+import { ServerDetails } from './server-details/ServerDetails';
+import { ServerList } from './my-servers/ServerList';
+import { ChannelRoute } from './ServerViews';
 
 type Props = Readonly<{
   user: AuthenticatedUser;

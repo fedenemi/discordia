@@ -1,3 +1,6 @@
+// apps/web/src/features/servers/server-details/CreateChannelForm.tsx
+
+import './server-details.css';
 import {
   useCreateChannel,
   type ServerChannel,

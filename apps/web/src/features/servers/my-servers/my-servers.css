@@ -1,0 +1,114 @@
+/* apps/web/src/features/servers/my-servers/my-servers.css */
+.servers-empty {
+  border: 1px dashed #414159;
+  border-radius: 20px;
+  background: #171723;
+  padding: 56px 24px;
+  text-align: center;
+}
+.servers-empty > p {
+  max-width: 410px;
+  margin: 0 auto 28px;
+}
+.servers-empty-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  background: #292746;
+  border-radius: 24px;
+  color: #b1aeff;
+  font-size: 38px;
+}
+.servers-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  gap: 24px;
+}
+.server-card {
+  border: 1px solid #313146;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #1a1a29;
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    transform 150ms ease,
+    box-shadow 150ms ease;
+}
+.server-card:hover {
+  border-color: #4a4968;
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgb(0 0 0 / 20%);
+}
+
+.server-card:focus-visible {
+  outline: 2px solid #b1aeff;
+  outline-offset: 2px;
+}
+
+.server-cover {
+  height: 140px;
+  background:
+    radial-gradient(ellipse at top right, #675da0, transparent),
+    linear-gradient(135deg, #282647, #323654);
+  display: grid;
+  place-items: center;
+}
+.server-cover > span {
+  font-size: 36px;
+  font-weight: 800;
+  color: #eeeaff;
+}
+.server-card-body {
+  padding: 20px;
+}
+.server-card h2 {
+  margin: 0;
+  font-size: 19px;
+}
+.server-card p {
+  font-size: 13px;
+}
+
+.server-form-card {
+  max-width: 640px;
+  margin: auto;
+}
+.server-form-card form {
+  margin-top: 30px;
+  padding: 28px;
+  border: 1px solid #333347;
+  border-radius: 18px;
+  background: #191925;
+}
+.server-form-card label {
+  display: block;
+  font-weight: 600;
+  margin: 26px 0 10px;
+}
+.server-form-card input {
+  width: 100%;
+  min-height: 50px;
+  border: 1px solid #505068;
+  border-radius: 10px;
+  background: #10101a;
+  color: #f5f5fa;
+  padding: 12px;
+  font: inherit;
+}
+.server-form-card input[aria-invalid='true'] {
+  border-color: #ff939f;
+}
+.server-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 28px;
+}
+@media (max-width: 700px) {
+  .server-form-card form {
+    padding: 20px;
+  }
+}

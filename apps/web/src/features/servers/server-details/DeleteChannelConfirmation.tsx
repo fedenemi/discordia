@@ -1,3 +1,6 @@
+// apps/web/src/features/servers/server-details/DeleteChannelConfirmation.tsx
+
+import './server-details.css';
 import {
   useDeleteChannel,
   type ServerChannel,

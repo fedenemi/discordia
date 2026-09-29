@@ -1,3 +1,4 @@
+/* apps/web/src/features/servers/servers.css */
 .servers-shell {
   min-height: 100dvh;
   display: grid;
@@ -122,172 +123,6 @@
 .servers-shell .servers-primary:hover {
   background: #7372e7;
 }
-.servers-empty {
-  border: 1px dashed #414159;
-  border-radius: 20px;
-  background: #171723;
-  padding: 56px 24px;
-  text-align: center;
-}
-.servers-empty > p {
-  max-width: 410px;
-  margin: 0 auto 28px;
-}
-.servers-empty-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 76px;
-  height: 76px;
-  background: #292746;
-  border-radius: 24px;
-  color: #b1aeff;
-  font-size: 38px;
-}
-.servers-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
-  gap: 24px;
-}
-.server-card {
-  border: 1px solid #313146;
-  border-radius: 16px;
-  overflow: hidden;
-  background: #1a1a29;
-}
-.server-cover {
-  height: 140px;
-  background:
-    radial-gradient(ellipse at top right, #675da0, transparent),
-    linear-gradient(135deg, #282647, #323654);
-  display: grid;
-  place-items: center;
-}
-.server-cover > span {
-  font-size: 36px;
-  font-weight: 800;
-  color: #eeeaff;
-}
-.server-card-body {
-  padding: 20px;
-}
-.server-card h2 {
-  margin: 0;
-  font-size: 19px;
-}
-.server-unread-badge,
-.channel-unread-badge {
-  display: inline-flex;
-  align-items: center;
-  width: fit-content;
-  border: 1px solid #817ff0;
-  border-radius: 999px;
-  padding: 4px 9px;
-  background: #302e62;
-  color: #efefff;
-  font-size: 12px;
-  font-weight: 700;
-}
-.server-unread-badge {
-  margin-top: 10px;
-}
-.channel-unread-badge {
-  margin-left: auto;
-}
-.unread-feedback {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin: -20px 0 28px;
-  color: #c8c7dc;
-}
-.unread-feedback-error {
-  justify-content: space-between;
-  padding: 12px 14px;
-  border: 1px solid #6d5560;
-  border-radius: 10px;
-  background: #2b2028;
-}
-.server-card p {
-  font-size: 13px;
-}
-.server-card button {
-  width: 100%;
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-.server-form-card {
-  max-width: 640px;
-  margin: auto;
-}
-.server-form-card form {
-  margin-top: 30px;
-  padding: 28px;
-  border: 1px solid #333347;
-  border-radius: 18px;
-  background: #191925;
-}
-.server-form-card label {
-  display: block;
-  font-weight: 600;
-  margin: 26px 0 10px;
-}
-.server-form-card input {
-  width: 100%;
-  min-height: 50px;
-  border: 1px solid #505068;
-  border-radius: 10px;
-  background: #10101a;
-  color: #f5f5fa;
-  padding: 12px;
-  font: inherit;
-}
-.server-form-card input[aria-invalid='true'] {
-  border-color: #ff939f;
-}
-.channel-form-card {
-  margin-bottom: 28px;
-  padding: 24px;
-  border: 1px solid #3f3f59;
-  border-radius: 16px;
-  background: #191925;
-}
-.channel-form-card h2 {
-  margin-bottom: 8px;
-}
-.channel-form-card form {
-  display: grid;
-  margin-top: 20px;
-}
-.channel-form-card label {
-  margin: 18px 0 8px;
-  font-weight: 600;
-}
-.channel-form-card input,
-.channel-form-card select,
-.channel-form-card textarea {
-  width: 100%;
-  min-height: 48px;
-  border: 1px solid #505068;
-  border-radius: 10px;
-  background: #10101a;
-  color: #f5f5fa;
-  padding: 12px;
-  font: inherit;
-}
-.channel-form-card textarea {
-  resize: vertical;
-}
-.channel-form-card [aria-invalid='true'] {
-  border-color: #ff939f;
-}
-.server-detail-actions {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
 .servers-shell .servers-success {
   margin: 0 0 24px;
   padding: 14px 16px;
@@ -296,27 +131,9 @@
   background: #18342b;
   color: #baf4d7;
 }
-.server-icon-preview {
-  display: inline-grid;
-  place-items: center;
-  min-width: 64px;
-  height: 64px;
-  border-radius: 18px;
-  background: #353156;
-  color: #e2dcff;
-  font-size: 23px;
-  font-weight: 700;
-}
 .servers-shell .servers-hint {
   color: #b3b3c6;
   font-size: 13px;
-}
-.server-form-actions {
-  display: flex;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 28px;
 }
 .servers-shell .servers-field-error,
 .servers-shell .servers-error {
@@ -335,66 +152,6 @@
   margin-bottom: 22px;
   color: #c1bfff;
 }
-.server-channel-groups {
-  display: grid;
-  gap: 24px;
-  margin-bottom: 24px;
-}
-.server-channel-groups section {
-  background: #191925;
-  border: 1px solid #303044;
-  border-radius: 16px;
-  padding: 24px;
-}
-.server-channel-groups h2 {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: #b3b3c6;
-}
-.server-channel-groups ul {
-  list-style: none;
-  padding: 0;
-  margin-bottom: 0;
-}
-.server-channel-groups li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  padding: 14px;
-  background: #26253e;
-  border-radius: 8px;
-}
-.server-channel-delete {
-  margin-left: auto;
-}
-.server-delete-confirmation {
-  border: 1px solid #92525d;
-  background: #38212c;
-  border-radius: 12px;
-  padding: 20px;
-  margin-bottom: 20px;
-}
-.server-delete-confirmation form {
-  display: grid;
-  gap: 12px;
-}
-.server-delete-confirmation input {
-  width: 100%;
-  max-width: 320px;
-  min-height: 48px;
-  border: 1px solid #92525d;
-  border-radius: 10px;
-  background: #10101a;
-  color: #f5f5fa;
-  padding: 12px;
-  font: inherit;
-}
-.server-delete-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-}
 .servers-shell .servers-danger {
   background: #a52e44;
   color: #fff;
@@ -402,23 +159,37 @@
 .servers-shell .servers-danger:hover {
   background: #b94259;
 }
-.server-channel-groups .server-channel-button {
-  flex: 1;
-  width: auto;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+
+/* Compartido entre my-servers (ServerCard, ServerNameField) y
+   server-details (ServerDetails header, ChannelGroups) */
+.server-icon-preview {
+  display: inline-grid;
+  place-items: center;
+  min-width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  background: #353156;
+  color: #e2dcff;
+  font-size: 23px;
+  font-weight: 700;
+}
+.server-unread-badge,
+.channel-unread-badge {
+  display: inline-flex;
   align-items: center;
-  gap: 16px;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  text-align: left;
+  width: fit-content;
+  border: 1px solid #817ff0;
+  border-radius: 999px;
+  padding: 4px 9px;
+  background: #302e62;
+  color: #efefff;
+  font-size: 12px;
+  font-weight: 700;
 }
-.server-channel-groups .server-channel-button:hover {
-  background: transparent;
-  color: #c1bfff;
+.server-unread-badge {
+  margin-top: 10px;
 }
+
 @media (max-width: 700px) {
   .servers-shell {
     grid-template-columns: minmax(0, 1fr);
@@ -452,12 +223,5 @@
   }
   .servers-content {
     padding: 24px 18px;
-  }
-  .server-form-card form {
-    padding: 20px;
-  }
-  .server-detail-actions {
-    width: 100%;
-    justify-content: space-between;
   }
 }

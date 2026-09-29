@@ -45,15 +45,15 @@ export function ChannelConversation({
 
   return (
     <section className="messages-view">
-      <button className="servers-back" onClick={back}>
-        ← {serverName}
-      </button>
       <header className="messages-heading">
         <div>
-          <p className="servers-eyebrow">CANAL DE TEXTO</p>
-          <h1># {channelName}</h1>
+          <div className="messages-title">
+            <p className="servers-eyebrow">CANAL DE TEXTO</p>
+            <h2># {channelName}</h2>
+          </div>
           <p>Conversá con las personas de {serverName}.</p>
         </div>
+
         <span
           className={`messages-status messages-status--${conversation.status}`}
           role="status"

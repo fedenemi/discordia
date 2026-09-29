@@ -65,9 +65,9 @@ export function ServerList({
             {...unread}
             active={Boolean(unreadAdapter && state.data.length)}
           />
-          {Boolean(unreadAdapter?.markAll) && Boolean(state.data.length) && (
+          {/* {Boolean(unreadAdapter?.markAll) && Boolean(state.data.length) && (
             <MarkAllRead {...unread} />
-          )}
+          )} */}
         </View>
       }
       ListEmptyComponent={
@@ -174,9 +174,9 @@ export function ServerDetails({
       <ServerButton title="Volver a mis servidores" onPress={back} />
       <ReadFeedback {...state} />
       <UnreadFeedback {...unread} active={Boolean(unreadAdapter && state.data)} />
-      {Boolean(unreadAdapter?.markAll) && Boolean(state.data) && (
+      {/* {Boolean(unreadAdapter?.markAll) && Boolean(state.data) && (
         <MarkAllRead {...unread} />
-      )}
+      )} */}
       {state.data && (
         <>
           <Text style={styles.eyebrow}>TU SERVIDOR</Text>
