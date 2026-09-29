@@ -146,6 +146,13 @@ tombstones, and a newer membership ID deactivates older scopes and deletes their
 identity reuse and conflicting equal versions are rejected. Presence events do
 not create per-channel rows and treat owners and ordinary members identically.
 
+Servers' current `access_version` is server-wide. A membership scope stores the
+version of the last event applied to that member, so an unrelated member joining
+can advance Servers' version without changing this scope. The current server-wide
+version is validated when Notifications reads the Servers response, but it is not
+a membership identity token and need not equal the version stored on an active
+membership row.
+
 ## Per-channel mark-read
 
 `PUT /api/v1/notifications/servers/{server_id}/channels/{channel_id}/read-progress` accepts:
@@ -176,20 +183,25 @@ Outbound requests use only the configured service-authentication credential; no
 client bearer, session, security-version, or Gateway headers are forwarded. The
 external checks complete before the Notifications transaction.
 
-Read progress is scoped to the active membership ID and access version. Repeated,
-equal, or lower requests return the existing higher `read_sequence` without
-rewriting `read_at`. The database update is conditional, so progress never moves
-backward and a message arriving after the viewed cutoff remains unread. Responses
-use sanitized Problem Details: malformed input is `400`, authentication/context
+Read progress is scoped to exactly one active user/server membership ID; a newer
+membership incarnation cannot write through an older ID. Repeated, equal, or
+lower requests return the existing higher `read_sequence` without rewriting
+`read_at`. The database update is conditional, so progress never moves backward
+and a message arriving after the viewed cutoff remains unread. Responses use
+sanitized Problem Details: malformed input is `400`, authentication/context
 failure is `401`, inaccessible/missing/deleted channels are `404`, uncommitted
 future sequences are `409`, and upstream or local projection synchronization
 failures are `503`.
 
-The transaction locks the active membership scope before the channel advisory lock,
-locks the existing live activity row for the requested server, and permits a
-Communications-confirmed sequence to exceed the event-driven local high-water
-while that projection catches up. No activity placeholder is created when the row
-has not arrived; the request fails retryably without mutation.
+Servers' `access_version` is server-wide, while the local membership scope records
+the last event applied to one member; Notifications validates the Servers response
+but does not require those versions to match. The transaction locks and requires
+exactly one active scope for the same user and server with the membership ID
+returned by Servers, then takes the channel advisory lock and locks the existing
+live activity row for that server. It permits a Communications-confirmed sequence
+to exceed the event-driven local high-water while that projection catches up. No
+activity placeholder is created when the row has not arrived; the request fails
+retryably without mutation.
 
 The Servers and Communications URLs, endpoint paths, bounded timeouts, response
 limit, and service credential are runtime configuration. When enabled, the
@@ -276,11 +288,13 @@ Details. The service emits no CORS approval headers.
 Notifications traverses active local membership scopes with bounded keyset pages.
 For each server it first completes the paged Servers visibility decision, then
 splits the allowed text-channel IDs into batches of at most 100. Each batch
-locks and verifies the active membership ID and access version, captures the
-positive live same-server activity sequences, and conditionally advances
-membership-scoped `channel_reads`. Activity arriving after that capture remains
-unread; equal, older, and repeated requests preserve the higher sequence and
-`read_at`.
+locks and verifies the single active membership ID for the same user and server,
+captures the positive live same-server activity sequences, and conditionally
+advances membership-scoped `channel_reads`. Activity arriving after that capture
+remains unread; equal, older, and repeated requests preserve the higher sequence
+and `read_at`. Servers' positive, consistent `access_version` response remains
+validated, but its server-wide current value does not need to equal the event
+version stored on this member's scope.
 
 Servers denial skips that server without a write. Each batch commits separately,
 so a later provider or projection failure returns `503` while earlier progress

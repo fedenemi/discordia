@@ -6,22 +6,16 @@ import java.util.UUID
 data class MarkAllReadCommand(val userId: UUID)
 
 /** Active local membership scope returned by the bounded scope traversal. */
-data class MarkAllReadScope(val serverId: UUID, val membershipId: UUID, val accessVersion: Long) {
-    init {
-        require(accessVersion > 0) { "access_version must be positive" }
-    }
-}
+data class MarkAllReadScope(val serverId: UUID, val membershipId: UUID)
 
 /** One membership-scoped batch of channels whose projected cutoffs should be advanced. */
 data class MarkAllReadBatch(
     val userId: UUID,
     val serverId: UUID,
     val membershipId: UUID,
-    val accessVersion: Long,
     val channelIds: List<UUID>,
 ) {
     init {
-        require(accessVersion > 0) { "access_version must be positive" }
         require(channelIds.isNotEmpty()) { "channel batch must not be empty" }
         require(channelIds.size <= MAX_CHANNEL_BATCH_SIZE) {
             "channel batch must contain at most $MAX_CHANNEL_BATCH_SIZE channels"
@@ -96,7 +90,6 @@ class MarkAllRead(
                                 userId = userId,
                                 serverId = scope.serverId,
                                 membershipId = decision.membershipId,
-                                accessVersion = decision.accessVersion,
                                 channelIds = channelIds,
                             )
                         )

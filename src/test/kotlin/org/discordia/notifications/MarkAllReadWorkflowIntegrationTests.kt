@@ -203,17 +203,34 @@ class MarkAllReadWorkflowIntegrationTests {
     }
 
     @Test
-    fun allowedMembershipIdentityOrVersionAheadOfProjectionCannotMutate() {
+    fun allowedDifferentMembershipCannotMutate() {
         seedScope(SERVER_ONE, MEMBERSHIP_ONE)
         val visible = channel(121)
         seedActivity(SERVER_ONE, visible, 8)
-        listOf(REJOIN_MEMBERSHIP to 7L, MEMBERSHIP_ONE to 8L, MEMBERSHIP_ONE to 6L).forEach {
-            (membership, version) ->
-            upstream.reset()
-            upstream.page(SERVER_ONE, null, membership, listOf(visible), version = version)
-            assertSafeProblem(503)
-            assertEquals(0, countReads())
-        }
+        upstream.page(SERVER_ONE, null, REJOIN_MEMBERSHIP, listOf(visible), version = 8)
+
+        assertSafeProblem(503)
+        assertEquals(0, countReads())
+    }
+
+    @Test
+    fun serverWideVersionAdvanceDoesNotBlockMarkAllOrRewriteRetry() {
+        seedScope(SERVER_ONE, MEMBERSHIP_ONE, version = 7)
+        val visible = channel(123)
+        seedActivity(SERVER_ONE, visible, 8)
+        upstream.page(SERVER_ONE, null, MEMBERSHIP_ONE, listOf(visible), version = 8)
+
+        markAll().andExpect(status().isNoContent)
+        val original = read(visible)
+        assertEquals(8L, original?.sequence)
+
+        upstream.reset()
+        upstream.page(SERVER_ONE, null, MEMBERSHIP_ONE, listOf(visible), version = 9)
+        markAll().andExpect(status().isNoContent)
+        assertEquals(original, read(visible), "retry must preserve read_at and row version")
+
+        advanceActivity(visible, 9)
+        assertSnapshot(SERVER_ONE, listOf(visible))
     }
 
     @Test

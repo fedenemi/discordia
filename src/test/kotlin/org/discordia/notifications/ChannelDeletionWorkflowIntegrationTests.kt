@@ -247,7 +247,7 @@ class ChannelDeletionWorkflowIntegrationTests {
                     Callable {
                         start.await()
                         try {
-                            readStore.advance(userId, SERVER_ID, membershipId, 3, channelId, 8)
+                            readStore.advance(userId, SERVER_ID, membershipId, channelId, 8)
                         } catch (_: ChannelNotFoundException) {
                             // The fence may win the race with this previously authorized read.
                         }
@@ -270,7 +270,7 @@ class ChannelDeletionWorkflowIntegrationTests {
         assertEquals(0, readCount(channelId))
         val (membershipId, userId) = memberships.first()
         assertFailsWith<ChannelNotFoundException> {
-            readStore.advance(userId, SERVER_ID, membershipId, 3, channelId, 9)
+            readStore.advance(userId, SERVER_ID, membershipId, channelId, 9)
         }
         assertEquals(0, readCount(channelId))
     }

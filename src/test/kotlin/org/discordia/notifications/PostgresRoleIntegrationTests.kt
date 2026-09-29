@@ -248,10 +248,10 @@ class PostgresRoleIntegrationTests {
         val transactions = TransactionTemplate(JdbcTransactionManager(runtimeDataSource))
 
         val inserted = transactions.execute {
-            store.advance(USER_ID, SERVER_ID, MEMBERSHIP_ID, 7, CHANNEL_ID, 42)
+            store.advance(USER_ID, SERVER_ID, MEMBERSHIP_ID, CHANNEL_ID, 42)
         }
         val advanced = transactions.execute {
-            store.advance(USER_ID, SERVER_ID, MEMBERSHIP_ID, 7, CHANNEL_ID, 43)
+            store.advance(USER_ID, SERVER_ID, MEMBERSHIP_ID, CHANNEL_ID, 43)
         }
 
         assertEquals(ChannelReadAdvanceOutcome.ADVANCED, inserted.outcome)
