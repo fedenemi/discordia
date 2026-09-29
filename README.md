@@ -94,6 +94,11 @@ server names or membership lists are cached in the client as authority.
 with `name` and/or `topic` plus the last observed `version`. A successful update
 increments the version and returns the complete channel; a stale version or a
 duplicate name in the same category returns `409` without overwriting data.
+Owners and members with `manage_channels` or `administrator` can create text and
+voice channels with `POST /api/v1/servers/{server_id}/channels`, which returns
+`201` with the created channel. A member without either grant receives
+`403 {"detail":"Missing required permission"}` and no channel is created. A
+non-member continues to receive `404 {"detail":"Server not found"}`.
 Render production also requires the runtime-only `GATEWAY_SERVICE_CREDENTIAL`;
 direct public API requests without Kong's matching header are rejected while
 health probes stay public.
