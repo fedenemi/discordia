@@ -58,6 +58,15 @@ being silently overwritten. Name uniqueness remains scoped to the channel's
 existing category; the database constraint closes races after the service-level
 check.
 
+`POST /api/v1/servers/{server_id}/channels` creates text or voice channel
+metadata for the current owner or a member with `manage_channels` or
+`administrator`. The service checks membership first, so non-members retain
+`404 {"detail":"Server not found"}` and cannot discover the server through
+this endpoint. It checks the current permission grants before category or name
+lookups and before writing; a member without either grant receives
+`403 {"detail":"Missing required permission"}` with no channel persisted.
+Navigation data does not authorize this mutation: Servers rechecks current
+membership and grants when the request is handled.
 
 ## Internal channel-access provider
 
