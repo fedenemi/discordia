@@ -123,6 +123,7 @@ async def get_server_navigation_endpoint(
         "and unauthorized requests."
     ),
     responses={
+        403: {"description": "Missing required permission"},
         404: {"description": "Server or category not found"},
         409: {"description": "Channel name already exists in this scope"},
     },
