@@ -318,9 +318,11 @@ redemption, production deployment, or an on-device Mobile invitation interface.
   typechecks, Shared 290 tests, Web 91 tests, Mobile 69 tests, Web build, and Android/iOS
   exports passed. WSL `git diff --check` also exited 0. Exports are bundle evidence,
   not on-device request evidence.
-- The API 36 emulator appeared in `adb devices -l`, but the local command runner
-  rejected the Expo development-server launch and ADB shell commands did not respond.
-  No invitation interaction or Gateway request was verified on the emulator. No physical
-  Android device was connected. Displayed list/link behavior, revocation, and
-  cancellation/session-change behavior remain unverified on Android; the physical
-  Android acceptance gate remains pending.
+- The API 36 emulator ran the Mobile app against the local Gateway at
+  `http://127.0.0.1:18006` through ADB reverse. A disposable local account and test
+  server were created from the app. The invitation panel loaded the empty list,
+  displayed the created invitation after the Gateway response, then displayed the
+  confirmed revocation result and refreshed to an empty list. Android list/create/revoke
+  passed on the API 36 emulator.
+- No physical Android device was connected. On-device cancellation/session-change
+  behavior and physical-device acceptance remain unverified.
