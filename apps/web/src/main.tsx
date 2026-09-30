@@ -1,5 +1,8 @@
+// apps/web/src/main.tsx
+
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { BrowserRouter } from 'react-router-dom';
 import {
   clearActiveSession,
   createGatewayLogin,
@@ -85,20 +88,22 @@ async function start(rootElement: HTMLElement) {
 
   createRoot(rootElement).render(
     <StrictMode>
-      <App
-        login={login}
-        register={register}
-        logout={logout}
-        refreshSession={refreshSession}
-        recoveryAdapter={gatewayPasswordRecovery}
-        profileReader={gatewayProfileReader}
-        profileUpdater={gatewayProfileUpdater}
-        serversAdapter={gatewayServersAdapter}
-        invitationsAdapter={gatewayInvitationsAdapter}
-        unreadAdapter={gatewayUnreadAdapter}
-        redeemInvitation={redeemInvitation}
-        initialInviteToken={initialInviteToken}
-      />
+      <BrowserRouter>
+        <App
+          login={login}
+          register={register}
+          logout={logout}
+          refreshSession={refreshSession}
+          recoveryAdapter={gatewayPasswordRecovery}
+          profileReader={gatewayProfileReader}
+          profileUpdater={gatewayProfileUpdater}
+          serversAdapter={gatewayServersAdapter}
+          invitationsAdapter={gatewayInvitationsAdapter}
+          unreadAdapter={gatewayUnreadAdapter}
+          redeemInvitation={redeemInvitation}
+          initialInviteToken={initialInviteToken}
+        />
+      </BrowserRouter>
     </StrictMode>,
   );
 }

@@ -83,6 +83,7 @@
 }
 .servers-content {
   padding: clamp(24px, 5vw, 72px);
+  padding-top: 10px;
   min-width: 0;
 }
 .servers-content:focus {

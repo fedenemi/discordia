@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
 import {
   RecoveryScreen,
   ResetPasswordScreen,
@@ -6,7 +7,6 @@ import {
 import {
   useAuthSession,
   type PasswordRecoveryAdapter,
-  type RecoveryCredentials,
   type LoginHandler,
   type LogoutHandler,
   type RefreshSessionHandler,
@@ -23,16 +23,22 @@ import { AuthScreen } from './features/auth/AuthScreen';
 import { RegisterScreen } from './features/auth/RegisterScreen';
 import {
   consumeRecoveryCredentials,
-  consumeInvitationToken,
-  routeFromPathname,
   type AuthRoute,
 } from './features/auth/routing';
 import { ProfileScreen } from './features/profile/ProfileScreen';
-import { ServersScreen } from './features/servers/ServersScreen';
+import { ServersLayout } from './features/servers/ServersLayout';
+import {
+  ServerListRoute,
+  CreateServerRoute,
+  ServerDetailsRoute,
+} from './features/servers/ServerRoutes';
 import {
   AndroidInvitationLink,
   JoinInvitationScreen,
 } from './features/servers/JoinInvitationScreen';
+import { ROUTES, serverPath } from './core/navigation/routes';
+import { RequireAuth, RequireGuest } from './core/navigation/guards';
+import { useInvitationFlow } from './features/invitations/useInvitationFlow';
 import './styles.css';
 
 type AppProps = Readonly<{
@@ -51,34 +57,10 @@ type AppProps = Readonly<{
   initialInviteToken?: string;
 }>;
 
-function useNavigation() {
-  const [route, setRoute] = useState(() =>
-    routeFromPathname(window.location.pathname),
-  );
-  useEffect(() => {
-    const update = () => setRoute(routeFromPathname(window.location.pathname));
-    window.addEventListener('popstate', update);
-    return () => window.removeEventListener('popstate', update);
-  }, []);
-  function navigate(next: AuthRoute, replace = false) {
-    window.history[replace ? 'replaceState' : 'pushState'](null, '', next);
-    setRoute(next);
-  }
-  function openServer(id: string) {
-    window.history.replaceState(
-      null,
-      '',
-      `/home#server/${encodeURIComponent(id)}`,
-    );
-    setRoute('/home');
-  }
-  return { route, navigate, openServer };
-}
-
 function useSessionLifecycle(
   logout: LogoutHandler,
   refreshSession: RefreshSessionHandler,
-  navigate: (route: AuthRoute, replace?: boolean) => void,
+  goTo: (route: AuthRoute, replace?: boolean) => void,
 ) {
   const { user, session, logOut: clearSession } = useAuthSession();
   const [busy, setBusy] = useState(false);
@@ -92,11 +74,11 @@ function useSessionLifecycle(
     const timeout = window.setTimeout(() => {
       void refreshSession().catch(() => {
         clearSession();
-        navigate('/login', true);
+        goTo(ROUTES.LOGIN, true);
       });
     }, delay);
     return () => window.clearTimeout(timeout);
-  }, [session, clearSession, refreshSession, navigate]);
+  }, [session, clearSession, refreshSession, goTo]);
   async function logOut() {
     if (busy) return;
     setBusy(true);
@@ -104,7 +86,7 @@ function useSessionLifecycle(
     try {
       await logout();
       clearSession();
-      navigate('/login', true);
+      goTo(ROUTES.LOGIN, true);
     } catch {
       setError('No pudimos cerrar la sesión. Intentá nuevamente.');
     } finally {
@@ -122,6 +104,125 @@ function useSessionLifecycle(
   };
 }
 
+function AuthLayout({
+  children,
+  invitePrompt,
+  onCancelInvite,
+}: Readonly<{
+  children: ReactNode;
+  invitePrompt?: string;
+  onCancelInvite?: () => void;
+}>) {
+  return (
+    <main className="auth-shell">
+      <aside aria-label="Presentación de Discordia" className="auth-pitch">
+        <p className="auth-pitch__eyebrow">Tu comunidad, en un solo lugar</p>
+        <h2>Volvé a la conversación.</h2>
+        <p>Campañas, partidas y amigos te esperan en Discordia.</p>
+        {invitePrompt && onCancelInvite && (
+          <>
+            <p>Iniciá sesión para confirmar tu ingreso al servidor.</p>
+            <AndroidInvitationLink token={invitePrompt} />
+            <button
+              className="text-link"
+              onClick={onCancelInvite}
+              type="button"
+            >
+              Cancelar invitación
+            </button>
+          </>
+        )}
+      </aside>
+      {children}
+    </main>
+  );
+}
+
+/** Layout route para /login, /register, /recover, /reset-password. */
+function GuestLayoutRoute() {
+  return (
+    <AuthLayout>
+      <Outlet />
+    </AuthLayout>
+  );
+}
+
+function InviteRoute({
+  isAuthenticated,
+  invite,
+  redeemInvitation,
+  login,
+  onJoined,
+}: Readonly<{
+  isAuthenticated: boolean;
+  invite: ReturnType<typeof useInvitationFlow>;
+  redeemInvitation?: InvitationRedemption;
+  login: LoginHandler;
+  onJoined: (serverId: string) => void;
+}>) {
+  const navigate = useNavigate();
+
+  if (!invite.pendingInvite) {
+    return (
+      <main className="auth-shell invite-shell">
+        <section className="auth-card invite-card">
+          <h1>Invitación no válida</h1>
+          <p>El enlace está incompleto o ya no está disponible.</p>
+          <div className="invite-actions">
+            <button
+              onClick={() =>
+                navigate(isAuthenticated ? ROUTES.HOME : ROUTES.LOGIN, {
+                  replace: true,
+                })
+              }
+            >
+              Continuar
+            </button>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  if (isAuthenticated && redeemInvitation) {
+    return (
+      <JoinInvitationScreen
+        token={invite.pendingInvite}
+        redeem={redeemInvitation}
+        onJoined={onJoined}
+        onCancel={invite.leaveInvite}
+        onLogin={() => {
+          invite.clearInvite();
+          navigate(ROUTES.LOGIN);
+        }}
+      />
+    );
+  }
+
+  if (isAuthenticated && !redeemInvitation) {
+    return (
+      <main className="auth-shell invite-shell">
+        <section className="auth-card invite-card">
+          <h1>Invitación no disponible</h1>
+          <p>No pudimos abrir esta invitación ahora.</p>
+          <div className="invite-actions">
+            <button onClick={invite.leaveInvite}>Mis servidores</button>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <AuthLayout
+      invitePrompt={invite.pendingInvite}
+      onCancelInvite={invite.leaveInvite}
+    >
+      <AuthScreen login={login} navigate={() => navigate(ROUTES.LOGIN)} />
+    </AuthLayout>
+  );
+}
+
 export function App({
   login,
   register,
@@ -137,146 +238,149 @@ export function App({
   redeemInvitation,
   initialInviteToken,
 }: AppProps) {
-  const { route, navigate, openServer } = useNavigation();
-  const [inviteToken, setInviteToken] = useState(
-    () => initialInviteToken ?? consumeInvitationToken(),
+  const routerNavigate = useNavigate();
+  function goTo(route: AuthRoute, replace = false) {
+    routerNavigate(route, { replace });
+  }
+
+  const auth = useSessionLifecycle(logout, refreshSession, goTo);
+  const isAuthenticated = Boolean(auth.user);
+  const invite = useInvitationFlow(
+    auth.sessionKey,
+    isAuthenticated,
+    initialInviteToken,
   );
-  const inviteSession = useRef<string | undefined>(undefined);
-  const [recoveryCredentials] = useState<RecoveryCredentials | undefined>(() =>
-    consumeRecoveryCredentials(),
-  );
-  const auth = useSessionLifecycle(logout, refreshSession, navigate);
-  const availableInvite =
-    inviteToken &&
-    (inviteSession.current === undefined ||
-      inviteSession.current === auth.sessionKey)
-      ? inviteToken
-      : undefined;
-  useEffect(() => {
-    if (
-      availableInvite &&
-      auth.user &&
-      auth.sessionKey &&
-      !inviteSession.current
-    )
-      inviteSession.current = auth.sessionKey;
-  }, [availableInvite, auth.user, auth.sessionKey]);
-  function leaveInvite() {
-    setInviteToken(undefined);
-    navigate(auth.user ? '/home' : '/login', true);
-  }
-  if (route === '/invite' && auth.user && availableInvite && redeemInvitation) {
-    return (
-      <JoinInvitationScreen
-        key={auth.sessionKey}
-        token={availableInvite}
-        redeem={redeemInvitation}
-        onJoined={(id) => {
-          setInviteToken(undefined);
-          openServer(id);
-        }}
-        onCancel={leaveInvite}
-        onLogin={() => {
-          setInviteToken(undefined);
-          navigate('/login');
-        }}
-      />
+
+  // Igual que el viejo authNavigate: si el destino es /home y hay una
+  // invitación pendiente, mandamos a /invite en su lugar.
+  function authNavigate(route: AuthRoute, replace = false) {
+    goTo(
+      route === ROUTES.HOME && invite.pendingInvite ? ROUTES.INVITE : route,
+      replace,
     );
   }
-  if (route === '/invite' && !availableInvite) {
-    return (
-      <main className="auth-shell invite-shell">
-        <section className="auth-card invite-card">
-          <h1>Invitación no válida</h1>
-          <p>El enlace está incompleto o ya no está disponible.</p>
-          <div className="invite-actions">
-            <button
-              onClick={() => navigate(auth.user ? '/home' : '/login', true)}
-            >
-              Continuar
-            </button>
-          </div>
-        </section>
-      </main>
-    );
-  }
-  if (route === '/invite' && auth.user && !redeemInvitation) {
-    return (
-      <main className="auth-shell invite-shell">
-        <section className="auth-card invite-card">
-          <h1>Invitación no disponible</h1>
-          <p>No pudimos abrir esta invitación ahora.</p>
-          <div className="invite-actions">
-            <button onClick={leaveInvite}>Mis servidores</button>
-          </div>
-        </section>
-      </main>
-    );
-  }
-  if (route === '/profile' && auth.user) {
-    return (
-      <ProfileScreen
-        onBack={() => navigate('/home')}
-        onLogout={() => void auth.logOut()}
-        logoutBusy={auth.busy}
-        logoutError={auth.error}
-        reader={profileReader}
-        updater={profileUpdater}
-      />
-    );
-  }
-  if (route === '/home' && auth.user) {
-    return (
-      <ServersScreen
-        key={auth.sessionKey}
-        user={auth.user}
-        profile={() => navigate('/profile')}
-        logout={() => void auth.logOut()}
-        logoutBusy={auth.busy}
-        logoutError={auth.error}
-        adapter={serversAdapter}
-        messagesAdapter={messagesAdapter}
-        invitationsAdapter={invitationsAdapter}
-        unreadAdapter={unreadAdapter}
-      />
-    );
-  }
-  const authRoute = route === '/home' || route === '/invite' ? '/login' : route;
-  const authNavigate = (next: AuthRoute, replace = false) =>
-    navigate(next === '/home' && availableInvite ? '/invite' : next, replace);
-  let screen = <AuthScreen login={login} navigate={authNavigate} />;
-  if (authRoute === '/register') {
-    screen = <RegisterScreen navigate={authNavigate} register={register} />;
-  }
-  if (authRoute === '/recover') {
-    screen = <RecoveryScreen adapter={recoveryAdapter} navigate={navigate} />;
-  }
-  if (authRoute === '/reset-password') {
-    screen = (
-      <ResetPasswordScreen
-        adapter={recoveryAdapter}
-        credentials={recoveryCredentials}
-        navigate={navigate}
-      />
-    );
-  }
+
   return (
-    <main className="auth-shell">
-      <aside aria-label="Presentación de Discordia" className="auth-pitch">
-        <p className="auth-pitch__eyebrow">Tu comunidad, en un solo lugar</p>
-        <h2>Volvé a la conversación.</h2>
-        <p>Campañas, partidas y amigos te esperan en Discordia.</p>
-        {route === '/invite' && availableInvite && (
-          <>
-            <p>Iniciá sesión para confirmar tu ingreso al servidor.</p>
-            <AndroidInvitationLink token={availableInvite} />
-            <button className="text-link" onClick={leaveInvite} type="button">
-              Cancelar invitación
-            </button>
-          </>
-        )}
-      </aside>
-      {screen}
-    </main>
+    <Routes>
+      <Route
+        path={ROUTES.INVITE}
+        element={
+          <InviteRoute
+            isAuthenticated={isAuthenticated}
+            invite={invite}
+            redeemInvitation={redeemInvitation}
+            login={login}
+            onJoined={(serverId) => {
+              invite.clearInvite();
+              routerNavigate(serverPath(serverId), { replace: true });
+            }}
+          />
+        }
+      />
+
+      <Route
+        element={
+          <RequireGuest
+            isAuthenticated={isAuthenticated}
+            redirectTo={invite.postLoginDestination}
+          />
+        }
+      >
+        <Route element={<GuestLayoutRoute />}>
+          <Route
+            path={ROUTES.LOGIN}
+            element={<AuthScreen login={login} navigate={authNavigate} />}
+          />
+          <Route
+            path={ROUTES.REGISTER}
+            element={
+              <RegisterScreen navigate={authNavigate} register={register} />
+            }
+          />
+          <Route
+            path={ROUTES.RECOVER}
+            element={
+              <RecoveryScreen adapter={recoveryAdapter} navigate={goTo} />
+            }
+          />
+          <Route
+            path={ROUTES.RESET_PASSWORD}
+            element={
+              <ResetPasswordScreen
+                adapter={recoveryAdapter}
+                credentials={consumeRecoveryCredentials()}
+                navigate={goTo}
+              />
+            }
+          />
+        </Route>
+      </Route>
+
+      <Route element={<RequireAuth isAuthenticated={isAuthenticated} />}>
+        <Route
+          path={ROUTES.PROFILE}
+          element={
+            auth.user && (
+              <ProfileScreen
+                onBack={() => goTo(ROUTES.HOME)}
+                onLogout={() => void auth.logOut()}
+                logoutBusy={auth.busy}
+                logoutError={auth.error}
+                reader={profileReader}
+                updater={profileUpdater}
+              />
+            )
+          }
+        />
+
+        <Route
+          path={ROUTES.HOME}
+          element={
+            auth.user && (
+              <ServersLayout
+                key={auth.sessionKey}
+                user={auth.user}
+                profile={() => goTo(ROUTES.PROFILE)}
+                logout={() => void auth.logOut()}
+                logoutBusy={auth.busy}
+                logoutError={auth.error}
+              />
+            )
+          }
+        >
+          <Route
+            index
+            element={
+              <ServerListRoute
+                adapter={serversAdapter}
+                unreadAdapter={unreadAdapter}
+              />
+            }
+          />
+          <Route
+            path="create"
+            element={<CreateServerRoute adapter={serversAdapter} />}
+          />
+          <Route
+            path="server/:serverId"
+            element={
+              <ServerDetailsRoute
+                adapter={serversAdapter}
+                messagesAdapter={messagesAdapter}
+                invitationsAdapter={invitationsAdapter}
+                unreadAdapter={unreadAdapter}
+              />
+            }
+          />
+        </Route>
+      </Route>
+
+      <Route
+        path="*"
+        element={
+          <Navigate to={isAuthenticated ? ROUTES.HOME : ROUTES.LOGIN} replace />
+        }
+      />
+    </Routes>
   );
 }

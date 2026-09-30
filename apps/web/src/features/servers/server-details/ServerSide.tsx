@@ -1,5 +1,10 @@
-import { ServerDetail, serverInitials } from '@discordia/shared';
+import {
+  ServerDetail,
+  serverInitials,
+  ServersAdapter,
+} from '@discordia/shared';
 import { Home, Plus, Trash2 } from 'lucide-react';
+import { CreateChannelButton } from './CreateChannelButton';
 
 type ServerTab = { type: 'home' } | { type: 'channel'; channelId: string };
 
@@ -14,6 +19,7 @@ interface ServerSideProps {
   onDeleteChannel: (channelId: string) => void;
   back: () => void;
   createChannel: () => void;
+  adapter: ServersAdapter;
 }
 
 export default function ServerSide({
@@ -24,6 +30,7 @@ export default function ServerSide({
   onDeleteChannel,
   back,
   createChannel,
+  adapter,
 }: ServerSideProps) {
   return (
     <aside className="server-side">
@@ -59,6 +66,14 @@ export default function ServerSide({
         <div className="server-side-section">
           <div className="server-side-section-header">
             <h3>Canales</h3>
+
+            <CreateChannelButton
+              serverId={server.id}
+              adapter={adapter}
+              created={(channel) =>
+                onTabChange({ type: 'channel', channelId: channel.id })
+              }
+            />
 
             <button
               type="button"

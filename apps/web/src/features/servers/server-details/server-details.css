@@ -537,3 +537,23 @@
     justify-content: space-between;
   }
 }
+
+.create-channel-dialog {
+  width: min(92vw, 520px);
+  max-height: 90vh;
+  padding: 0;
+  border: 1px solid #37374d;
+  border-radius: 16px;
+  background: #191925;
+  color: #f5f5fa;
+}
+
+.create-channel-dialog::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+.create-channel-dialog .channel-form-card {
+  margin: 0;
+  border: 0;
+  border-radius: 16px;
+}

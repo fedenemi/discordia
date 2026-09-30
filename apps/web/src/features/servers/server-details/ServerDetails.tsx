@@ -11,7 +11,6 @@ import {
   useServerDetail,
   useServerUnreadSnapshots,
 } from '@discordia/shared';
-import { Home, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { CreateChannelForm } from './CreateChannelForm';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
@@ -32,21 +31,27 @@ export function ServerDetails({
   adapter,
   messagesAdapter,
   back,
+  activeChannelId,
   openChannel,
+  goHome,
   invitationsAdapter,
   unreadAdapter,
 }: AdapterProps & {
   id: string;
   back: () => void;
+  /** Canal actualmente seleccionado, derivado de la URL. undefined = tab "home". */
+  activeChannelId?: string;
+  /** Navega a la URL de un canal puntual. No cambia estado local. */
   openChannel: (channelId: string) => void;
+  /** Navega de vuelta a la URL del servidor sin canal (tab "home"). */
+  goHome: () => void;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
 }) {
   const state = useServerDetail(id, adapter);
   const unread = useServerUnreadSnapshots([id], unreadAdapter);
 
-  const [tab, setTab] = useState<ServerTab>({ type: 'home' });
-  const [creatingChannel, setCreatingChannel] = useState(false);
+  // const [creatingChannel, setCreatingChannel] = useState(false);
   const [confirmation, setConfirmation] = useState('');
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(
     null,
@@ -57,6 +62,10 @@ export function ServerDetails({
     state.data?.channels.filter(
       (channel) => !deletedIds.includes(channel.id),
     ) ?? [];
+
+  const tab: ServerTab = activeChannelId
+    ? { type: 'channel', channelId: activeChannelId }
+    : { type: 'home' };
 
   const selectedChannel =
     tab.type === 'channel'
@@ -83,14 +92,27 @@ export function ServerDetails({
     }
   }, [deletingChannel, state.data, state.loading, state.error]);
 
+  // Si el canal de la URL ya no existe (se borró, o cambiaron los
+  // permisos), volvemos a "home" navegando -- no hay estado local que
+  // corregir, la URL es la fuente de verdad.
   useEffect(() => {
     if (
-      tab.type === 'channel' &&
-      !channels.some((channel) => channel.id === tab.channelId)
+      activeChannelId &&
+      state.data &&
+      !state.loading &&
+      !state.error &&
+      !channels.some((channel) => channel.id === activeChannelId)
     ) {
-      setTab({ type: 'home' });
+      goHome();
     }
-  }, [tab, channels]);
+  }, [
+    activeChannelId,
+    state.data,
+    state.loading,
+    state.error,
+    channels,
+    goHome,
+  ]);
 
   if (!state.data) {
     return (
@@ -104,7 +126,6 @@ export function ServerDetails({
 
   const selectChannel = (channelId: string) => {
     setConfirmation('');
-    setTab({ type: 'channel', channelId });
     openChannel(channelId);
   };
 
@@ -116,7 +137,11 @@ export function ServerDetails({
         activeTab={tab}
         onTabChange={(newTab) => {
           setConfirmation('');
-          setTab(newTab);
+          if (newTab.type === 'home') {
+            goHome();
+          } else {
+            selectChannel(newTab.channelId);
+          }
         }}
         onDeleteChannel={(channelId) => {
           const channel = channels.find((c) => c.id === channelId);
@@ -128,8 +153,9 @@ export function ServerDetails({
         back={back}
         createChannel={() => {
           setConfirmation('');
-          setCreatingChannel(true);
+          // setCreatingChannel(true);
         }}
+        adapter={adapter}
       />
 
       <main className="server-content">
@@ -139,7 +165,7 @@ export function ServerDetails({
           </p>
         )}
 
-        {creatingChannel && (
+        {/* {creatingChannel && (
           <CreateChannelForm
             serverId={server.id}
             adapter={adapter}
@@ -150,7 +176,7 @@ export function ServerDetails({
               state.retry();
             }}
           />
-        )}
+        )} */}
 
         {deletingChannel && (
           <DeleteChannelConfirmation
@@ -167,11 +193,8 @@ export function ServerDetails({
                 `Canal ${deletingChannel.name} retirado. Su historial se está borrando.`,
               );
 
-              if (
-                tab.type === 'channel' &&
-                tab.channelId === deletingChannel.id
-              ) {
-                setTab({ type: 'home' });
+              if (activeChannelId === deletingChannel.id) {
+                goHome();
               }
 
               state.retry();
@@ -215,7 +238,7 @@ export function ServerDetails({
               channelId={selectedChannel.id}
               adapter={messagesAdapter}
               unreadAdapter={unreadAdapter}
-              back={() => setTab({ type: 'home' })}
+              back={goHome}
             />
           ) : (
             <section className="server-channel-content">
@@ -231,37 +254,6 @@ export function ServerDetails({
               </div>
             </section>
           ))}
-
-        {/* {tab.type === 'channel' && selectedChannel && (
-          <section className="server-channel-content">
-            <header className="server-channel-header">
-              <div>
-                <span className="server-channel-title-icon">#</span>
-                <h2>{selectedChannel.name}</h2>
-              </div>
-
-              {server.canDeleteChannels && (
-                <button
-                  type="button"
-                  className="server-channel-header-delete"
-                  onClick={() => {
-                    setConfirmation('');
-                    setDeletingChannel(selectedChannel);
-                  }}
-                  aria-label={`Eliminar canal ${selectedChannel.name}`}
-                  title={`Eliminar ${selectedChannel.name}`}
-                >
-                  <Trash2 size={18} aria-hidden="true" />
-                </button>
-              )}
-            </header>
-            <div className="server-channel-chat-placeholder">
-              <p>
-                Chat de <strong>#{selectedChannel.name}</strong>
-              </p>
-            </div>
-          </section>
-        )} */}
       </main>
     </div>
   );
