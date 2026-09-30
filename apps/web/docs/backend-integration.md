@@ -35,6 +35,29 @@ results for the person to inspect by refreshing the server list. The response
 acknowledges the immediate access fence; Communications and Notifications purge
 their data asynchronously. See [the UI decision](../../../docs/adr/0001-channel-deletion-ui.md).
 
+## Registration response recovery
+
+The shared Gateway registration client treats only an exact `504` from
+`POST /api/v1/users` as an uncertain result. It does not infer that an account was
+created and does not repeat that mutating request. Instead, it performs exactly one
+existing `POST /api/v1/users/sessions` login with the submitted email and password.
+Web keeps the normal `cookie` refresh-token delivery and sends that login with
+`credentials: include`.
+
+Recovery succeeds only when the login response supplies a complete valid session. The
+shared registration adapter activates that recovered session through the normal session
+lifecycle; it cannot reconstruct the initial session whose credential-bearing `201`
+never reached the browser. If login fails or its response is malformed, the adapter
+returns `registration_uncertain`, keeps local session state empty, and tells the
+person to try login before attempting registration again.
+
+This behavior is deliberately not a general error retry. `500`, `502`, and `503` do
+not cause a login attempt, while `409 email_in_use` and the established `422`
+registration outcomes keep their current presentation. The Web client adds no direct
+Users call, browser-visible secret, endpoint, or public environment variable. The
+Gateway edge policy and the cross-client rationale are recorded in
+[Gateway ADR 0005](../../../../discordia-gateway/docs/adr/0005-registration-outcome-recovery.md).
+
 ## Channel messaging
 
 Web uses `createWebChannelMessagesAdapter` with `VITE_API_BASE_URL`. It derives

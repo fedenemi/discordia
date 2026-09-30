@@ -47,13 +47,20 @@ export function validateProfileEdit(
   }
 
   if (values.avatar) {
+    const mimeType =
+      'data' in values.avatar
+        ? values.avatar.data.type
+        : values.avatar.mimeType;
     if (
       !PROFILE_AVATAR_TYPES.includes(
-        values.avatar.data.type as (typeof PROFILE_AVATAR_TYPES)[number],
+        mimeType as (typeof PROFILE_AVATAR_TYPES)[number],
       )
     ) {
       errors.avatar = 'Elegí una imagen JPG, PNG o WebP.';
-    } else if (values.avatar.data.size > PROFILE_AVATAR_MAX_BYTES) {
+    } else if (
+      'data' in values.avatar &&
+      values.avatar.data.size > PROFILE_AVATAR_MAX_BYTES
+    ) {
       errors.avatar = 'La imagen puede pesar hasta 5 MB.';
     }
   }

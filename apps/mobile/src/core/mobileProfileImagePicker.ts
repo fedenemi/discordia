@@ -20,7 +20,6 @@ type Picker = Pick<
 
 type Options = Readonly<{
   picker?: Picker;
-  fetch?: typeof fetch;
 }>;
 
 function defaultFileName(mimeType: string): string {
@@ -31,7 +30,6 @@ function defaultFileName(mimeType: string): string {
 
 export async function pickMobileProfileAvatar({
   picker = ImagePicker,
-  fetch: fetchImplementation = globalThis.fetch,
 }: Options = {}): Promise<ProfileAvatarUpload | undefined> {
   const permission = await picker.requestMediaLibraryPermissionsAsync();
   if (!permission.granted) {
@@ -47,17 +45,14 @@ export async function pickMobileProfileAvatar({
 
   const asset = result.assets[0];
   if (!asset) throw new ProfileImagePickerError('unavailable');
-  try {
-    const response = await fetchImplementation(asset.uri);
-    const source = await response.blob();
-    const mimeType = asset.mimeType || source.type;
-    const data =
-      source.type === mimeType ? source : new Blob([source], { type: mimeType });
-    return {
-      data,
-      fileName: asset.fileName || defaultFileName(mimeType),
-    };
-  } catch {
+  const mimeType = asset.mimeType;
+  if (!mimeType) {
     throw new ProfileImagePickerError('unavailable');
   }
+
+  return {
+    uri: asset.uri,
+    mimeType,
+    fileName: asset.fileName || defaultFileName(mimeType),
+  };
 }

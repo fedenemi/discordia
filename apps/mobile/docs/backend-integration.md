@@ -256,6 +256,39 @@ the access token one minute early, and logout revokes the server session before
 clearing local state. Successful registration enters that same lifecycle instead
 of creating a separate client-side session path.
 
+All lifecycle operations from one `createPersistentGatewaySession` instance are
+serialized: login, registration, restoration, refresh, logout, and local clearing
+share an instance-local queue. A refresh reads the persisted token when its turn
+starts and holds the turn through the Gateway rotation and persistence, so a
+later refresh reads the replacement token. Profile enrichment and its identity
+write also finish within the login, registration, or restoration turn. This
+prevents concurrent use of the same one-use refresh token and stale profile
+writes within that instance. It does not coordinate another process, device,
+session instance, or external SecureStore writer.
+
+Home and Profile can each schedule a refresh timer for the shared session. Before
+refreshing, each timer checks that its captured `(userId, sessionId)` is still
+active; a timer for a replaced session has no effect. A failed refresh causes
+Shared to attempt clearing persisted credentials and always clear the
+in-memory session; a storage cleanup error does not replace the original refresh
+error. The Mobile lifecycle clears the pending invitation and navigates to login
+only if no active session remains when it handles the rejection, so an older
+refresh cannot redirect a newer login. Effect cleanup cancels its timer. Logout
+is serialized behind a pending refresh, reads the current token, and revokes the
+Gateway session before clearing local state. If revocation fails, the local
+session and invitation stay available and the existing error feedback is shown.
+Logout completion also checks for a newer active session before navigating or
+clearing the invitation.
+
+Automated Shared and Mobile tests exercise the operation ordering and lifecycle
+guards with controlled asynchronous work. Android and iOS Expo exports verify
+bundle generation, not runtime behavior on a device. Mobile session acceptance
+still requires testing against the integrated Gateway on physical Android,
+including repeated Home/Profile renewals, restoration after closing and reopening
+the app, logout during a pending renewal, and a genuinely expired or revoked
+session. Record response statuses and session continuity without tokens or other
+credentials.
+
 Profile editing requests photo-library permission only when image selection is
 initiated. The selected local asset is converted to the shared avatar upload
 model and sent with supplied text fields as multipart data. A successful response

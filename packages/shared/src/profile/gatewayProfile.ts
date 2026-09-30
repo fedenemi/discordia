@@ -1,5 +1,10 @@
 import { getActiveSession } from '../auth/activeSession';
-import type { OwnProfile, ProfileReader, ProfileUpdater } from './profile';
+import type {
+  OwnProfile,
+  ProfileAvatarUpload,
+  ProfileReader,
+  ProfileUpdater,
+} from './profile';
 
 const OWN_PROFILE_PATH = '/api/v1/users/me/profile';
 
@@ -23,7 +28,22 @@ export class GatewayProfileError extends Error {
 
 type GatewayProfileOptions = Readonly<{
   fetch?: typeof fetch;
+  appendAvatar?: (form: FormData, avatar: ProfileAvatarUpload) => void;
 }>;
+
+function appendBrowserAvatar(
+  form: FormData,
+  avatar: ProfileAvatarUpload,
+): void {
+  if (!('data' in avatar)) {
+    throw new GatewayProfileError(
+      'invalid_profile',
+      'No pudimos preparar la imagen seleccionada.',
+    );
+  }
+
+  form.append('avatar', avatar.data, avatar.fileName);
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -107,7 +127,10 @@ export function createGatewayProfileReader(
 /** Persist supplied profile fields through the authenticated Gateway route. */
 export function createGatewayProfileUpdater(
   apiBaseUrl: string,
-  { fetch: fetchImplementation = globalThis.fetch }: GatewayProfileOptions = {},
+  {
+    fetch: fetchImplementation = globalThis.fetch,
+    appendAvatar = appendBrowserAvatar,
+  }: GatewayProfileOptions = {},
 ): ProfileUpdater {
   const profileUrl = `${apiBaseUrl.replace(/\/$/, '')}${OWN_PROFILE_PATH}`;
 
@@ -126,7 +149,7 @@ export function createGatewayProfileUpdater(
       form.append('description', input.description);
     }
     if (input.avatar) {
-      form.append('avatar', input.avatar.data, input.avatar.fileName);
+      appendAvatar(form, input.avatar);
     }
 
     let response: Response;

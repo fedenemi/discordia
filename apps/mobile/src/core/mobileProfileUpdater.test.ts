@@ -8,6 +8,10 @@ import {
 import { createMobileProfileUpdater } from './createMobileProfileUpdater';
 
 vi.mock('expo-secure-store', () => ({}));
+vi.mock('expo-file-system', () => ({
+  File: class {},
+  UploadType: { MULTIPART: 1 },
+}));
 
 afterEach(clearActiveSession);
 
@@ -62,5 +66,34 @@ describe('Mobile profile updater', () => {
 
     await expect(updateProfile({ displayName: 'Saved remotely' })).resolves.toBe(profile);
     expect(getSessionState().user?.displayName).toBe('Saved remotely');
+  });
+
+  it('uses the native upload path for an image-picker URI', async () => {
+    const profile = {
+      displayName: 'Alex',
+      avatarUrl: 'http://cdn.test/avatar.png',
+      description: null,
+      registeredAt: null,
+    };
+    const updater = vi.fn();
+    const nativeAvatarUpdater = vi.fn().mockResolvedValue(profile);
+    const updateProfile = createMobileProfileUpdater('https://gateway.test', {
+      nativeAvatarUpdater,
+      storage: { clear: vi.fn(), read: vi.fn(), write: vi.fn() },
+      updater,
+    });
+
+    await expect(
+      updateProfile({
+        avatar: {
+          fileName: 'avatar.png',
+          mimeType: 'image/png',
+          uri: 'file:///cache/avatar.png',
+        },
+      }),
+    ).resolves.toBe(profile);
+
+    expect(nativeAvatarUpdater).toHaveBeenCalledOnce();
+    expect(updater).not.toHaveBeenCalled();
   });
 });
