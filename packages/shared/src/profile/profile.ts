@@ -10,10 +10,16 @@ export type OwnProfile = Readonly<{
 
 export type ProfileReader = (user: AuthenticatedUser) => Promise<OwnProfile>;
 
-export type ProfileAvatarUpload = Readonly<{
-  data: Blob;
-  fileName: string;
-}>;
+export type ProfileAvatarUpload =
+  | Readonly<{
+      data: Blob;
+      fileName: string;
+    }>
+  | Readonly<{
+      uri: string;
+      mimeType: string;
+      fileName: string;
+    }>;
 
 export type ProfileUpdateInput = Readonly<{
   displayName?: string;
