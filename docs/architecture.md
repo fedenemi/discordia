@@ -52,6 +52,13 @@ Registration returns the same access token and exclusive cookie/body refresh del
 as login, but only after the transaction commits. The registration rationale is
 maintained in [ADR 0003](adr/0003-account-registration.md).
 
+If a response is lost after that commit, Users cannot reconstruct the initial refresh
+credential because it stores only its hash. The client may use the existing login
+contract to obtain a distinct session for the same account; this does not create
+another user or profile and does not change the `409`/`422` registration contract.
+Gateway and the shared client restrict that recovery to the documented registration
+timeout boundary in [Gateway ADR 0005](../../discordia-gateway/docs/adr/0005-registration-outcome-recovery.md).
+
 Registration policy, HTTP translation, schemas, and atomic persistence live together
 under `identity/accounts`. Login and later session-lifecycle policy, transport, schemas,
 and SQL live under `identity/sessions`; `delivery.py` owns the cookie/body credential
