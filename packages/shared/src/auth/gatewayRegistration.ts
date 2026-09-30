@@ -38,6 +38,11 @@ const REGISTRATION_ERRORS: Partial<
     code: 'registration_failed',
     message: 'Revisá los datos ingresados e intentá nuevamente.',
   },
+  registration_uncertain: {
+    code: 'registration_uncertain',
+    message:
+      'No pudimos confirmar la creación de la cuenta. Intentá iniciar sesión antes de volver a registrarte.',
+  },
 };
 
 export type GatewayRegistrationResult = Readonly<{
