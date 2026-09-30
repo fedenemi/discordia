@@ -2,6 +2,7 @@ import {
   createGatewayProfileUpdater,
   getSessionState,
   setAuthenticatedUser,
+  type ProfileAvatarUpload,
   type ProfileUpdater,
 } from '@discordia/shared';
 
@@ -12,10 +13,27 @@ type Options = Readonly<{
   storage?: MobileSessionStorage;
 }>;
 
+function appendMobileAvatar(form: FormData, avatar: ProfileAvatarUpload): void {
+  if ('data' in avatar) {
+    form.append('avatar', avatar.data, avatar.fileName);
+    return;
+  }
+
+  // React Native's FormData serializes this native file descriptor into a file
+  // part. A Blob created from file:// does not reliably preserve that payload.
+  form.append('avatar', {
+    uri: avatar.uri,
+    type: avatar.mimeType,
+    name: avatar.fileName,
+  } as never);
+}
+
 export function createMobileProfileUpdater(
   apiBaseUrl: string,
   {
-    updater = createGatewayProfileUpdater(apiBaseUrl),
+    updater = createGatewayProfileUpdater(apiBaseUrl, {
+      appendAvatar: appendMobileAvatar,
+    }),
     storage = mobileSessionStorage,
   }: Options = {},
 ): ProfileUpdater {
