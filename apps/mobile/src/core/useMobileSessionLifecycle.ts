@@ -1,12 +1,24 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 
-import { useAuthSession } from '@discordia/shared';
+import { getActiveSession, useAuthSession } from '@discordia/shared';
 
 import { mobileGatewaySession } from './mobileGatewaySession';
 import { clearNativeInvitation } from './nativeInvitation';
 import { sessionRefreshDelay } from './sessionTiming';
 
+/**
+ * Schedule Mobile refresh and logout effects for the shared active session.
+ * Home and Profile can each own a timer, so a timer checks its captured
+ * (userId, sessionId) before asking Shared to refresh. Shared serializes the
+ * storage and Gateway work and clears failed refreshes; this hook navigates to
+ * login only when that rejection leaves no active session. The identity check
+ * prevents an old timer or logout completion from redirecting a newer login.
+ * Effect cleanup cancels each timer. Failed remote logout keeps the session and
+ * invitation state so the screen can show its existing error feedback. These
+ * checks cover this process's shared session state, not other devices or
+ * external SecureStore writers.
+ */
 export function useMobileSessionLifecycle() {
   const { session } = useAuthSession();
   const [logoutBusy, setLogoutBusy] = useState(false);
@@ -16,8 +28,16 @@ export function useMobileSessionLifecycle() {
     if (!session) return;
 
     const timeout = setTimeout(() => {
-      void mobileGatewaySession.refresh().catch(async () => {
-        await mobileGatewaySession.clearLocal().catch(() => undefined);
+      const activeSession = getActiveSession();
+      if (
+        activeSession?.identity.userId !== session.identity.userId ||
+        activeSession?.identity.sessionId !== session.identity.sessionId
+      ) {
+        return;
+      }
+
+      void mobileGatewaySession.refresh().catch(() => {
+        if (getActiveSession()) return;
         clearNativeInvitation();
         router.replace('/');
       });
@@ -32,6 +52,7 @@ export function useMobileSessionLifecycle() {
     setLogoutError('');
     try {
       await mobileGatewaySession.logout();
+      if (getActiveSession()) return;
       clearNativeInvitation();
       router.replace('/');
     } catch {
