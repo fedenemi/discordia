@@ -53,6 +53,13 @@ for _ in {1..30}; do
   sleep 1
 done
 
+test "$(docker exec "$render_container" \
+  grep -F -c 'https://users.example.test' /tmp/discordia-kong.yaml)" = '3'
+if docker exec "$render_container" \
+  grep -F 'http://users:8000' /tmp/discordia-kong.yaml >/dev/null; then
+  echo "Render configuration retained a Compose-only Users URL" >&2
+  exit 1
+fi
 docker exec "$render_container" \
   grep -F 'url: https://communications.example.test' /tmp/discordia-kong.yaml >/dev/null
 if docker exec "$render_container" \
