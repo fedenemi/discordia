@@ -142,17 +142,26 @@ async def create_channel(
     server_id: UUID,
     request: CreateChannelRequest,
 ) -> ChannelDetailResponse:
-    """Create a new text or voice channel for an authorized member.
+    """Create a channel only after checking current membership permissions.
 
-    Rejects requests from non-members with 404 (anti-discovery policy),
-    missing categories with 404, and duplicate names within the category
-    scope with 409.
+    Membership is checked first so non-members keep the existing 404 response
+    and cannot use the endpoint to discover a server. The owner is exempt;
+    other members need ``manage_channels`` or ``administrator``. Check that
+    grant before category or name lookups and before writing, so a denied
+    member receives 403 without persisting a channel. Authorized requests keep
+    the existing category 404 and duplicate-name 409 behavior.
     """
     server = await repository.find_server_for_member(session, user_id, server_id)
     if server is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Server not found",
+        )
+
+    is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
+    if not is_owner and not permissions & _CHANNEL_MANAGEMENT_PERMISSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Missing required permission"
         )
 
     if request.category_id is not None:
@@ -163,6 +172,22 @@ async def create_channel(
                 detail="Category not found",
             )
 
+    return await _create_channel_with_unique_name(session, server_id, request)
+
+
+async def _create_channel_with_unique_name(
+    session: AsyncSession,
+    server_id: UUID,
+    request: CreateChannelRequest,
+) -> ChannelDetailResponse:
+    """Insert and commit a channel while preserving scoped name uniqueness.
+
+    The lookup returns a stable 409 for an existing name, but concurrent
+    requests can both pass it. The database uniqueness constraint closes that
+    race; on conflict, roll back the operation before returning the same safe
+    409 so no partial channel is committed. The successful ORM row is validated
+    into the existing response schema through its attributes.
+    """
     existing = await repository.find_channel_by_name(
         session, server_id, request.category_id, request.name
     )
@@ -189,16 +214,7 @@ async def create_channel(
             detail="Channel name already exists in this scope",
         ) from exc
 
-    return ChannelDetailResponse(
-        id=channel.id,
-        server_id=channel.server_id,
-        category_id=channel.category_id,
-        name=channel.name,
-        kind=channel.kind,
-        topic=channel.topic,
-        version=channel.version,
-        created_at=channel.created_at,
-    )
+    return ChannelDetailResponse.model_validate(channel, from_attributes=True)
 
 
 async def update_channel(
