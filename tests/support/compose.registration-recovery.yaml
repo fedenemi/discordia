@@ -1,0 +1,49 @@
+services:
+  users-migrations:
+    build:
+      context: ${DIS264_USERS_CONTEXT}
+      dockerfile: Dockerfile
+  users:
+    build:
+      context: ${DIS264_USERS_CONTEXT}
+      dockerfile: Dockerfile
+  registration-timeout-proxy:
+    image: discordia-users:test
+    entrypoint: ["python", "/test-support/registration-timeout-proxy.py"]
+    environment:
+      UPSTREAM_BASE_URL: http://users:8000
+      REGISTRATION_HOLD_SECONDS: "16"
+    volumes:
+      - ${DIS264_GATEWAY_CONTEXT}/tests/support/registration-timeout-proxy.py:/test-support/registration-timeout-proxy.py:ro
+    depends_on:
+      users:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=3).close()
+      interval: 2s
+      timeout: 4s
+      retries: 15
+      start_period: 1s
+  gateway:
+    build:
+      context: ${DIS264_GATEWAY_CONTEXT}
+      dockerfile: Dockerfile
+    environment:
+      DISCORDIA_ENVIRONMENT: production
+      DISCORDIA_USERS_BASE_URL: http://registration-timeout-proxy:8000
+      DISCORDIA_SERVERS_BASE_URL: http://identity-echo:8000
+      DISCORDIA_COMMUNICATIONS_BASE_URL: http://identity-echo:8000
+      DISCORDIA_NOTIFICATIONS_BASE_URL: http://identity-echo:8000
+      DISCORDIA_AUTH_PUBLIC_KEY_PATH: /run/secrets/users_auth_public_key
+      DISCORDIA_AUTH_KEY_ID: ${USERS_AUTH_KEY_ID:-discordia-local-1}
+      DISCORDIA_CORS_ORIGINS: http://127.0.0.1:18008
+      DISCORDIA_BACKEND_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL}
+    depends_on:
+      registration-timeout-proxy:
+        condition: service_healthy
