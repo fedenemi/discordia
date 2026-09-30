@@ -96,9 +96,11 @@ event delivery—is what makes the next Gateway validation fail immediately.
 A WebSocket starts as an HTTP upgrade, so Gateway applies the same Bearer and
 Users validation before returning 101. After upgrade Kong proxies bytes; it does
 not understand each application message and cannot re-run HTTP access policy.
-Domain authorization remains in Communications. Closing already-connected sockets
-after revocation requires the later revocation-event consumer defined outside
-DIS-99.
+Domain authorization remains in Communications. Its implemented revocation consumer
+closes sockets belonging to the revoked session on each instance after receiving
+`users.session_revoked.v1` through RabbitMQ. That closure is asynchronous; rejecting
+new handshakes uses current Users state and does not wait for the event. See
+[Communications enforcement](../../discordia-communications/docs/architecture.md#access-loss-and-revocation-enforcement).
 
 Native clients may supply `Authorization` during the handshake. Browsers pass
 `["discordia.auth.v1", "discordia.jwt." + accessToken]` as the second argument to
@@ -123,7 +125,6 @@ everyone out and prevents authentication from swallowing domain authorization.
 
 ## Deliberately deferred decisions
 
-- Connected-socket revocation after a session changes.
 - Shared rate-limit storage before horizontal Gateway scaling.
 - Production secret distribution and deployment topology.
 - MFA, device/session management, federation, and logout-all-devices.

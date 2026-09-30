@@ -61,9 +61,9 @@ mismatches. Both responses are non-cacheable; only 401 carries
 `WWW-Authenticate: Bearer`.
 
 Gateway authenticates a WebSocket at its HTTP upgrade. It cannot inspect future
-application messages after the connection becomes a byte tunnel, and DIS-146
-explicitly leaves connected-socket closure to later realtime work. Communications
-must still authorize channel operations and later consume revocation signaling.
+application messages after the connection becomes a byte tunnel. Communications
+owns channel authorization and connected-socket closure through revocation events;
+Gateway does not repeat HTTP authentication on each frame.
 
 ## Alternatives rejected
 
@@ -91,8 +91,9 @@ must still authorize channel operations and later consume revocation signaling.
   request or connection attempt and makes those operations depend on Users.
 - Services can trust the reserved headers only when network policy prevents
   bypassing Gateway; they still own authorization.
-- WebSocket sessions can become stale after upgrade until later revocation-driven
-  socket closure is implemented.
+- WebSocket sessions can become stale after upgrade until revocation-driven
+  socket closure arrives. Communications now implements that asynchronous consumer;
+  see its [revocation enforcement](../../../discordia-communications/docs/architecture.md#access-loss-and-revocation-enforcement).
 - The single-node local rate limiter resets on restart. Horizontal Gateway scaling
   requires shared counters or another explicit policy.
 - Deployment must mount the public verification key into Gateway. Only Users may

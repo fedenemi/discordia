@@ -32,6 +32,11 @@ docker run --rm --entrypoint kong discordia-gateway:local \
   config parse /etc/kong/kong.yaml
 bash tests/run-unit.sh discordia-gateway:local
 
+# Run from the DIS-264 Gateway worktree after the sibling Users worktree exists.
+bash tests/assert-registration-recovery-contract.sh \
+  ../../../discordia-infra/.env.test.example \
+  ../../../discordia-infra/compose.test.yaml
+
 cd ../discordia-infra
 bash scripts/assert-gateway-session-contract.sh .env.test.example compose.test.yaml
 
@@ -44,6 +49,14 @@ bash tests/assert-browser-websocket-contract.sh
 
 The integration commands create isolated key material and temporary databases,
 exercise the real Users and Gateway images, and remove their stacks afterward.
+`assert-registration-recovery-contract.sh` builds the supplied Gateway and Users
+contexts; the local command defaults to their DIS-264 worktrees. It proves both a
+registration response delivered before the dedicated timeout and the recovery path
+when a committed response arrives too late: one subsequent login obtains a distinct
+usable session without replaying registration. It also checks the preserved duplicate
+result and the absence of credential-bearing values in service logs. Gateway CI runs
+the same contract with its checked-out revisions; neither result is evidence that a
+deployment has run it.
 
 ## Render configuration
 
@@ -65,6 +78,11 @@ Nginx worker environment so the custom plugin can read it at request time. A
 remote `DISCORDIA_COMMUNICATIONS_BASE_URL` also replaces the local two-instance
 Compose upstream entirely, preventing Compose-only DNS names from reaching a
 Render deployment.
+
+`DISCORDIA_USERS_BASE_URL` replaces every Users upstream, including the dedicated
+registration service. The registration timeout policy therefore adds no environment
+variable and cannot leave that service pointed at the local Compose hostname in a
+Render configuration.
 
 ## Run
 
