@@ -202,10 +202,7 @@ async def test_lost_registration_response_can_be_recovered_by_login_without_dupl
     user_id = UUID(recovered_session["identity"]["user_id"])
     try:
         assert recovered_session["identity"]["user_id"] == initial_session["identity"]["user_id"]
-        assert (
-            recovered_session["identity"]["session_id"]
-            != initial_session["identity"]["session_id"]
-        )
+        assert recovered_session["identity"]["session_id"] != initial_session["identity"]["session_id"]
         assert recovered_session["access_token"] != initial_session["access_token"]
         assert recovered_session["refresh_token"] != initial_session["refresh_token"]
 
