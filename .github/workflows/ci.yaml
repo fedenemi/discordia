@@ -61,6 +61,14 @@ jobs:
           path: discordia/discordia-infra
           persist-credentials: false
 
+      - name: Verify registration outcome recovery through Gateway
+        run: >-
+          bash tests/assert-registration-recovery-contract.sh
+          ../discordia-infra/.env.test.example
+          ../discordia-infra/compose.test.yaml
+          .
+          ../discordia-users
+
       - name: Verify the real session lifecycle through Gateway
         working-directory: discordia/discordia-infra
         run: bash scripts/assert-gateway-session-contract.sh .env.test.example compose.test.yaml
