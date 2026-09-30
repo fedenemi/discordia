@@ -23,6 +23,73 @@ function jsonResponse(body: unknown, status = 201): Response {
 }
 
 describe('createGatewaySessionClient', () => {
+  it('recovers an uncertain registration with one body-token login', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({}, 504))
+      .mockResolvedValueOnce(jsonResponse(sessionResponse));
+    const client = createGatewaySessionClient({
+      refreshTokenDelivery: 'body',
+      apiBaseUrl: 'https://gateway.example.test',
+      fetch: fetchMock,
+    });
+
+    await expect(
+      client.registerAccount({
+        username: 'New User',
+        email: 'new@example.test',
+        password: 'Password1',
+      }),
+    ).resolves.toMatchObject({
+      accessToken: 'signed-access-token',
+      refreshToken: 'opaque-refresh-token',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'https://gateway.example.test/api/v1/users',
+      'https://gateway.example.test/api/v1/users/sessions',
+    ]);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      'https://gateway.example.test/api/v1/users/sessions',
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: 'new@example.test',
+          password: 'Password1',
+          refresh_token_delivery: 'body',
+        }),
+      },
+    );
+  });
+
+  it('requires the recovered mobile session to include a refresh token', async () => {
+    const { refresh_token: _refreshToken, ...incompleteResponse } =
+      sessionResponse;
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({}, 504))
+      .mockResolvedValueOnce(jsonResponse(incompleteResponse));
+    const client = createGatewaySessionClient({
+      refreshTokenDelivery: 'body',
+      apiBaseUrl: 'https://gateway.example.test',
+      fetch: fetchMock,
+    });
+
+    await expect(
+      client.registerAccount({
+        username: 'New User',
+        email: 'new@example.test',
+        password: 'Password1',
+      }),
+    ).rejects.toMatchObject({ code: 'registration_uncertain' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('requests response-body delivery through the gateway', async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
