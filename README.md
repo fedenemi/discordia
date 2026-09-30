@@ -22,6 +22,17 @@ In another terminal, run `npm run dev:mobile` for Expo or `npm run android` to o
 
 Web and Mobile login, registration, password-recovery request, and password reset call their approved Users contracts through the configured Gateway. Recovery proof is read from the email-link fragment, removed from platform navigation, kept only in memory, and never creates a session after reset. Mobile requests response-body refresh-token delivery, keeps the refresh token in the native secure store, restores and renews the session through the Gateway, and revokes it before local logout. The email opens Web at `/password-recovery`; that page can explicitly pass the proof to Mobile through `discordia://reset-password`. Physical-device acceptance of the handoff remains pending. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
 
+Registration normally activates the session returned by `POST /api/v1/users`. If that
+specific request receives Gateway `504`, the shared client treats its outcome as
+uncertain and makes exactly one login request with the submitted email, password, and
+the platform's existing cookie or response-body delivery. It accepts recovery only
+after validating the complete new session and never repeats registration. A failed or
+malformed recovery login leaves no active session and presents
+`registration_uncertain`, directing the person to try login before registering again.
+Other `5xx` results do not trigger recovery; `409 email_in_use` and the existing
+`422` validation results retain their meanings. The original committed session, if
+any, cannot be recovered because its credentials never reached the client.
+
 After login, registration, or session restoration, both clients read the authenticated profile and use its authoritative name as the visible account label. If that profile read is temporarily unavailable, the valid session remains usable with its existing label.
 
 Web and Mobile server creation, server-detail navigation, and paginated member

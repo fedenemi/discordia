@@ -28,6 +28,7 @@ export type GatewaySessionErrorCode =
   | 'invalid_email'
   | 'weak_password'
   | 'invalid_display_name'
+  | 'registration_uncertain'
   | 'unexpected_response'
   | 'network_error';
 
@@ -107,6 +108,13 @@ function unexpectedResponse(): GatewaySessionError {
   );
 }
 
+function registrationUncertain(): GatewaySessionError {
+  return new GatewaySessionError(
+    'registration_uncertain',
+    'No pudimos confirmar la creación de la cuenta.',
+  );
+}
+
 async function readSession(
   response: Response,
   delivery: RefreshTokenDelivery,
@@ -163,6 +171,72 @@ async function readRegistrationSession(
   throw unexpectedResponse();
 }
 
+async function requestSession(
+  fetchImplementation: typeof fetch,
+  sessionUrl: string,
+  refreshTokenDelivery: RefreshTokenDelivery,
+  input: LoginInput,
+): Promise<AuthenticatedSession> {
+  let response: Response;
+  try {
+    response = await fetchImplementation(sessionUrl, {
+      method: 'POST',
+      ...(refreshTokenDelivery === 'cookie'
+        ? { credentials: 'include' as const }
+        : {}),
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        email: input.email,
+        password: input.password,
+        refresh_token_delivery: refreshTokenDelivery,
+      }),
+    });
+  } catch {
+    throw new GatewaySessionError(
+      'network_error',
+      'No pudimos comunicarnos con el servidor.',
+    );
+  }
+
+  return readSession(response, refreshTokenDelivery);
+}
+
+/**
+ * Recovers only the uncertain outcome that a Gateway 504 can represent after
+ * Users committed registration. It never repeats the registration request,
+ * because replaying a mutation could create or report a conflicting account.
+ *
+ * A recovered result is accepted only when a single new login returns a fully
+ * valid session through the requested credential-delivery mode. This cannot
+ * recover the original session: its credentials were lost with the timed-out
+ * response and were never delivered to the client.
+ */
+async function recoverRegistrationAfterGatewayTimeout(
+  registrationResponse: Response,
+  input: RegisterInput,
+  fetchImplementation: typeof fetch,
+  sessionUrl: string,
+  refreshTokenDelivery: RefreshTokenDelivery,
+): Promise<AuthenticatedSession> {
+  if (registrationResponse.status !== 504) {
+    return readRegistrationSession(registrationResponse, refreshTokenDelivery);
+  }
+
+  try {
+    return await requestSession(
+      fetchImplementation,
+      sessionUrl,
+      refreshTokenDelivery,
+      input,
+    );
+  } catch {
+    throw registrationUncertain();
+  }
+}
+
 export function createGatewaySessionClient({
   apiBaseUrl,
   refreshTokenDelivery,
@@ -200,34 +274,21 @@ export function createGatewaySessionClient({
         );
       }
 
-      return readRegistrationSession(response, refreshTokenDelivery);
+      return recoverRegistrationAfterGatewayTimeout(
+        response,
+        input,
+        fetchImplementation,
+        sessionUrl,
+        refreshTokenDelivery,
+      );
     },
     async createSession(input) {
-      let response: Response;
-      try {
-        response = await fetchImplementation(sessionUrl, {
-          method: 'POST',
-          ...(refreshTokenDelivery === 'cookie'
-            ? { credentials: 'include' as const }
-            : {}),
-          headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            email: input.email,
-            password: input.password,
-            refresh_token_delivery: refreshTokenDelivery,
-          }),
-        });
-      } catch {
-        throw new GatewaySessionError(
-          'network_error',
-          'No pudimos comunicarnos con el servidor.',
-        );
-      }
-
-      return readSession(response, refreshTokenDelivery);
+      return requestSession(
+        fetchImplementation,
+        sessionUrl,
+        refreshTokenDelivery,
+        input,
+      );
     },
     async refreshSession(refreshToken) {
       let response: Response;
