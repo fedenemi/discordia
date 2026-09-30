@@ -13,7 +13,6 @@ type Props = Readonly<{
   adapter: ServersAdapter;
   cancel: () => void;
   deleted: () => void;
-  refresh: () => void;
 }>;
 
 export function DeleteChannelConfirmation({
@@ -22,13 +21,13 @@ export function DeleteChannelConfirmation({
   adapter,
   cancel,
   deleted,
-  refresh,
 }: Props) {
   const form = useDeleteChannel(serverId, channel, deleted, adapter);
   const title =
     channel.kind === 'text'
       ? `¿Eliminar #${channel.name}?`
       : `¿Eliminar el canal de voz ${channel.name}?`;
+
   return (
     <section
       className="server-delete-confirmation"
@@ -65,9 +64,6 @@ export function DeleteChannelConfirmation({
         <div className="server-delete-actions">
           <button type="button" onClick={cancel} disabled={form.busy}>
             Cancelar
-          </button>
-          <button type="button" onClick={refresh} disabled={form.busy}>
-            Actualizar canales
           </button>
           <button type="submit" className="servers-danger" disabled={form.busy}>
             {form.busy ? 'Eliminando canal…' : 'Eliminar canal'}

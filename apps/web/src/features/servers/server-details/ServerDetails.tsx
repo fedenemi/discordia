@@ -12,10 +12,7 @@ import {
   useServerUnreadSnapshots,
 } from '@discordia/shared';
 import { useEffect, useState } from 'react';
-import { CreateChannelForm } from './CreateChannelForm';
-import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { InvitationsPanel } from '../InvitationsPanel';
-import ChannelGroups from './ChannelGroups';
 import ServerSide from './ServerSide';
 import { ChannelConversation } from '../../messages/ChannelConversation';
 
@@ -39,11 +36,8 @@ export function ServerDetails({
 }: AdapterProps & {
   id: string;
   back: () => void;
-  /** Canal actualmente seleccionado, derivado de la URL. undefined = tab "home". */
   activeChannelId?: string;
-  /** Navega a la URL de un canal puntual. No cambia estado local. */
   openChannel: (channelId: string) => void;
-  /** Navega de vuelta a la URL del servidor sin canal (tab "home"). */
   goHome: () => void;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
@@ -51,7 +45,6 @@ export function ServerDetails({
   const state = useServerDetail(id, adapter);
   const unread = useServerUnreadSnapshots([id], unreadAdapter);
 
-  // const [creatingChannel, setCreatingChannel] = useState(false);
   const [confirmation, setConfirmation] = useState('');
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(
     null,
@@ -92,9 +85,9 @@ export function ServerDetails({
     }
   }, [deletingChannel, state.data, state.loading, state.error]);
 
-  // Si el canal de la URL ya no existe (se borró, o cambiaron los
-  // permisos), volvemos a "home" navegando -- no hay estado local que
-  // corregir, la URL es la fuente de verdad.
+  // If the channel in the URL no longer exists (it was deleted, or the
+  // permissions changed), we go back to "home" by navigating -- there is
+  // no local state to fix; the URL is the source of truth.
   useEffect(() => {
     if (
       activeChannelId &&
@@ -143,19 +136,18 @@ export function ServerDetails({
             selectChannel(newTab.channelId);
           }
         }}
-        onDeleteChannel={(channelId) => {
-          const channel = channels.find((c) => c.id === channelId);
-          if (channel) {
-            setConfirmation('');
-            setDeletingChannel(channel);
+        back={back}
+        adapter={adapter}
+        onChannelCreated={() => {
+          void state.retry();
+        }}
+        onChannelDeleted={(channelId) => {
+          setDeletedIds((current) => [...current, channelId]);
+
+          if (tab.type === 'channel' && tab.channelId === channelId) {
+            goHome();
           }
         }}
-        back={back}
-        createChannel={() => {
-          setConfirmation('');
-          // setCreatingChannel(true);
-        }}
-        adapter={adapter}
       />
 
       <main className="server-content">
@@ -163,43 +155,6 @@ export function ServerDetails({
           <p className="servers-success" role="status">
             {confirmation}
           </p>
-        )}
-
-        {/* {creatingChannel && (
-          <CreateChannelForm
-            serverId={server.id}
-            adapter={adapter}
-            cancel={() => setCreatingChannel(false)}
-            created={(channel) => {
-              setCreatingChannel(false);
-              setConfirmation(`Canal ${channel.name} creado.`);
-              state.retry();
-            }}
-          />
-        )} */}
-
-        {deletingChannel && (
-          <DeleteChannelConfirmation
-            key={deletingChannel.id}
-            serverId={server.id}
-            channel={deletingChannel}
-            adapter={adapter}
-            cancel={() => setDeletingChannel(null)}
-            refresh={state.retry}
-            deleted={() => {
-              setDeletedIds((ids) => [...ids, deletingChannel.id]);
-              setDeletingChannel(null);
-              setConfirmation(
-                `Canal ${deletingChannel.name} retirado. Su historial se está borrando.`,
-              );
-
-              if (activeChannelId === deletingChannel.id) {
-                goHome();
-              }
-
-              state.retry();
-            }}
-          />
         )}
 
         {tab.type === 'home' && (

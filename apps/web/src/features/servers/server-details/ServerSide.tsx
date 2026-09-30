@@ -1,25 +1,24 @@
 import {
+  ServerChannel,
   ServerDetail,
   serverInitials,
   ServersAdapter,
 } from '@discordia/shared';
-import { Home, Plus, Trash2 } from 'lucide-react';
+import { Home } from 'lucide-react';
 import { CreateChannelButton } from './CreateChannelButton';
+import { DeleteChannelButton } from './DeleteChannelButton';
 
 type ServerTab = { type: 'home' } | { type: 'channel'; channelId: string };
 
 interface ServerSideProps {
   server: ServerDetail;
-  channels: {
-    id: string;
-    name: string;
-  }[];
+  channels: ServerChannel[];
   activeTab: ServerTab;
   onTabChange: (tab: ServerTab) => void;
-  onDeleteChannel: (channelId: string) => void;
   back: () => void;
-  createChannel: () => void;
   adapter: ServersAdapter;
+  onChannelCreated: (channel: ServerChannel) => void;
+  onChannelDeleted: (channelId: string) => void;
 }
 
 export default function ServerSide({
@@ -27,10 +26,10 @@ export default function ServerSide({
   channels,
   activeTab,
   onTabChange,
-  onDeleteChannel,
   back,
-  createChannel,
   adapter,
+  onChannelCreated,
+  onChannelDeleted,
 }: ServerSideProps) {
   return (
     <aside className="server-side">
@@ -70,20 +69,14 @@ export default function ServerSide({
             <CreateChannelButton
               serverId={server.id}
               adapter={adapter}
-              created={(channel) =>
-                onTabChange({ type: 'channel', channelId: channel.id })
-              }
+              created={(channel) => {
+                onChannelCreated(channel);
+                onTabChange({
+                  type: 'channel',
+                  channelId: channel.id,
+                });
+              }}
             />
-
-            <button
-              type="button"
-              className="server-side-add"
-              onClick={createChannel}
-              aria-label="Crear canal"
-              title="Crear canal"
-            >
-              <Plus size={16} aria-hidden="true" />
-            </button>
           </div>
 
           <div className="server-channel-list">
@@ -122,15 +115,12 @@ export default function ServerSide({
                     </button>
 
                     {server.canDeleteChannels && (
-                      <button
-                        type="button"
-                        className="server-channel-delete"
-                        onClick={() => onDeleteChannel(channel.id)}
-                        aria-label={`Eliminar canal ${channel.name}`}
-                        title={`Eliminar ${channel.name}`}
-                      >
-                        <Trash2 size={15} aria-hidden="true" />
-                      </button>
+                      <DeleteChannelButton
+                        serverId={server.id}
+                        channel={channel}
+                        adapter={adapter}
+                        deleted={() => onChannelDeleted(channel.id)}
+                      />
                     )}
                   </div>
                 );

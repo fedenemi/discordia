@@ -35,6 +35,11 @@ export function CreateChannelButton({ serverId, adapter, created }: Props) {
         ref={dialogRef}
         className="create-channel-dialog"
         onCancel={close}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) {
+            close();
+          }
+        }}
       >
         <CreateChannelForm
           serverId={serverId}
