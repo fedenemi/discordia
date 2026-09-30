@@ -91,6 +91,22 @@ The router shares one response-delivery function between login and registration 
 exclusive refresh delivery and cookie policy are one security contract. Registration
 does not change JWT claims, token lifetimes, refresh rotation, validation, or logout.
 
+### Lost response recovery
+
+Returning credentials only after the transaction commits means a response can still be
+lost after an account, profile, and initial session are durable. Users cannot reissue
+that initial refresh credential: the database keeps only its SHA-256 lookup hash, not
+the client value. A transport timeout therefore cannot be safely translated inside
+Users into either a second registration response or a successful duplicate result.
+
+When Gateway reports the specific registration `504` boundary, the client may use the
+existing login contract once with the same credentials. Login creates a distinct
+session for the same account and delivers its own credentials under the normal
+cookie/body rules. This recovery belongs to the Gateway/client boundary; it adds no
+Users endpoint, stored registration response, or special duplicate-account behavior.
+The Gateway timeout and client restrictions are maintained in Gateway
+[ADR 0005](../../../discordia-gateway/docs/adr/0005-registration-outcome-recovery.md).
+
 ### Module placement
 
 Registration has independent reasons to change at its application, HTTP, schema, and
@@ -127,6 +143,9 @@ login, avoiding duplicate cookie policy and router-to-router coupling.
   edge-abuse control.
 - Successful registration has the same availability dependencies as login: Users,
   PostgreSQL, and local access-token signing material.
+- A client that lost a committed registration response may receive a separate normal
+  login session. The initial session remains inaccessible to that client and follows
+  its ordinary expiry/revocation lifecycle; no second account or profile is created.
 - The existing schema and runtime grants are sufficient, so there is no migration,
   configuration change, or data backfill.
 - Email verification, stronger password scoring, MFA, username uniqueness, and client UI
@@ -137,4 +156,6 @@ login, avoiding duplicate cookie policy and router-to-router coupling.
 Unit tests cover normalization, each password rule, malformed emails, hashing order,
 duplicate translation, safe HTTP errors, and exclusive refresh delivery. PostgreSQL
 tests verify the stored Argon2id password and hashed refresh token, the real HTTP flow,
-single-winner concurrent registration, and rollback when session insertion fails.
+single-winner concurrent registration, rollback when session insertion fails, and that
+a subsequent login for a registered account produces a distinct session without a
+second user or profile.
