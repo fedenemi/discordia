@@ -134,20 +134,6 @@ services:
               limit_by: ip
               policy: local
               fault_tolerant: false
-      - name: users-registration
-        paths:
-          - ~/api/v1/users$
-        regex_priority: 100
-        methods:
-          - POST
-        strip_path: false
-        plugins:
-          - name: rate-limiting
-            config:
-              minute: 10
-              limit_by: ip
-              policy: local
-              fault_tolerant: false
       - name: users-password-recovery-requests
         paths:
           - ~/api/v1/users/password-recovery-requests$
@@ -191,6 +177,29 @@ services:
           limit_by: ip
           policy: local
           fault_tolerant: false
+
+  - name: users-registration
+    url: http://users:8000
+    connect_timeout: 5000
+    read_timeout: 15000
+    write_timeout: 5000
+    retries: 0
+    routes:
+      - name: users-registration
+        paths:
+          - ~/api/v1/users$
+        regex_priority: 100
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 10
+              limit_by: ip
+              policy: local
+              fault_tolerant: false
+    plugins: *standard-rate-limit
 
   - name: servers
     url: http://servers:8000

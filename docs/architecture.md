@@ -83,6 +83,50 @@ answer browser preflights. Public routes still pass through trusted-header
 replacement: public means no access JWT is required, not that clients may bypass
 Gateway or provide identity themselves.
 
+## Registration outcome recovery
+
+`POST /api/v1/users` has its own `users-registration` service. Its connection and
+write timeouts remain five seconds, its read timeout is fifteen seconds, and its
+retry count is zero. The exact `POST` route retains the existing ten-per-minute,
+per-IP limit, public-route handling, and Users request/response contract.
+
+Registration is a mutation. If Users commits the account, profile, and initial
+session but its `201` reaches Kong after the read deadline, Gateway returns `504`
+without knowing whether the transaction committed. Kong must not replay that request:
+a second registration would make a delivery failure look like a duplicate-account
+result or, in a weaker downstream implementation, risk another mutation.
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Gateway
+    participant Users
+
+    Client->>Gateway: POST /api/v1/users
+    Gateway->>Users: Forward registration once
+    Users->>Users: Commit account, profile, and initial session
+    Users-->>Gateway: 201 with initial session
+    Gateway--xClient: 504 after the read deadline
+    Client->>Gateway: POST /api/v1/users/sessions once
+    Gateway->>Users: Authenticate the same credentials
+    Users-->>Gateway: 201 with a new session
+    Gateway-->>Client: Usable session
+```
+
+The client-owned recovery is deliberately narrow. The shared Web/Mobile client makes
+one login only after the exact registration `504`, validates the complete session
+using its requested cookie or response-body delivery, and never submits another
+registration request. A failed or malformed recovery login becomes
+`registration_uncertain`; it does not activate a local session. Other `5xx` results
+do not trigger login, while `409 email_in_use` and the established `422` results keep
+their existing meanings.
+
+Users stores only a hash of the initial refresh credential, so neither Gateway nor a
+client can reconstruct the session whose response was lost. A successful recovery
+creates a distinct normal login session; the inaccessible initial session follows its
+ordinary lifetime. No endpoint, payload, or status code changes. The durable
+alternative analysis is in [ADR 0005](adr/0005-registration-outcome-recovery.md).
+
 ## Routing boundary
 
 | Public path | Owner | Notes |
