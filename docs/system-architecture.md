@@ -44,6 +44,7 @@ flowchart TB
   gateway -->|HTTP routes| notifications
 
   broker["RabbitMQ · provisioned"]
+  unreadBus["discordia.notifications.unread<br/>planned durable topic exchange"]
   users -->|Password-recovery email work| broker
   users -. "Other security events" .-> broker
   servers -->|Committed membership joins| broker
@@ -53,6 +54,11 @@ flowchart TB
   notifications -->|Channel-state purge receipt| broker
   broker -->|Message-created channel activity| notifications
   communications <-->|Transient per-channel realtime fan-out| broker
+  notifications -. "Planned unread outbox invalidations and checkpoints" .-> unreadBus
+  unreadBus -. "Planned queue bound per active process" .-> communications
+  communications -. "Planned subscribe / invalidate controls<br/>over existing /ws" .-> gateway
+  gateway -. "Existing /ws route; planned unread controls" .-> web
+  gateway -. "Existing /ws route; planned unread controls" .-> mobile
   broker -->|Membership access projection| notifications
   broker -->|Password-recovery email work| notifications
   broker -->|Channel deletion request| notifications
@@ -95,7 +101,7 @@ flowchart TB
   class gateway,users,servers,communications,notifications,broker foundation;
   class usersDb,serversDb,communicationsDb,notificationsDb database;
   class cloudinary,localCdn imageStorage;
-  class web,mobile,backoffice,smtp,observability,voice,traversal planned;
+  class web,mobile,backoffice,smtp,observability,voice,traversal,unreadBus planned;
 ```
 
 Solid edges show implemented paths; dotted edges show planned business
@@ -227,6 +233,12 @@ Local Compose maps the three `SERVERS_CLOUDINARY_*` values only into Servers;
 when they are blank, Servers uses the shared authenticated local image origin.
 See the Servers [creation decision](../../discordia-servers/docs/adr/0005-server-icon-creation.md)
 and [local setup](../README.md#image-storage).
+
+The planned live unread path is not implemented or deployed by DIS-272. Its normative
+wire fields, publication recovery, and fixtures live in the
+[live unread notification contract](contracts/unread-notifications-v1.md) and
+[ADR 0006](adr/0006-live-unread-notifications.md). The diagram's dotted unread edges
+show the agreed design over existing infrastructure, not current runtime behavior.
 
 Local Compose also provides a persistent, create-only image origin for browser
 avatar and server-icon testing without Cloudinary credentials. Users and Servers
