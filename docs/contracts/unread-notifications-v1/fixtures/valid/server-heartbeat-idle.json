@@ -1,0 +1,8 @@
+{
+  "type": "notification.heartbeat.v1",
+  "subscription_id": "30000000-0000-4000-8000-000000000001",
+  "publisher_epoch": "40000000-0000-4000-8000-000000000002",
+  "heartbeat_seq": "1",
+  "delivery_seq": "0",
+  "healthy": true
+}
