@@ -5,6 +5,7 @@ from typing import Annotated
 
 from pydantic import (
     AliasChoices,
+    AnyHttpUrl,
     BaseModel,
     Field,
     HttpUrl,
@@ -128,6 +129,28 @@ class InvitationSettings(BaseModel):
         return value
 
 
+class CloudinarySettings(BaseModel):
+    """Credentials for the preferred server icon object store."""
+
+    cloud_name: str = Field(min_length=1)
+    api_key: SecretStr
+    api_secret: SecretStr
+
+    @field_validator("cloud_name")
+    @classmethod
+    def cloud_name_must_be_nonblank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Cloudinary cloud name must not be blank")
+        return value.strip()
+
+    @field_validator("api_key", "api_secret")
+    @classmethod
+    def credential_must_be_nonblank(cls, value: SecretStr) -> SecretStr:
+        if not value.get_secret_value().strip():
+            raise ValueError("Cloudinary credentials must not be blank")
+        return value
+
+
 class RabbitMqSettings(BaseModel):
     """Configure the local durable channel-deletion transport.
 
@@ -209,13 +232,78 @@ class Settings(BaseSettings):
     internal: InternalServiceSettings | None = None
     invitations: InvitationSettings = Field(default_factory=InvitationSettings)
     rabbitmq: RabbitMqSettings | None = None
+    cloudinary: CloudinarySettings | None = None
+    cdn_upload_url: AnyHttpUrl | None = None
+    cdn_public_url: AnyHttpUrl | None = None
+    cdn_upload_credential: SecretStr | None = None
+
+    @field_validator("cloudinary", mode="before")
+    @classmethod
+    def empty_cloudinary_configuration_is_disabled(cls, value):
+        if (
+            isinstance(value, dict)
+            and value
+            and all(
+                item is None
+                or (isinstance(item, str) and not item.strip())
+                or (isinstance(item, SecretStr) and not item.get_secret_value().strip())
+                for item in value.values()
+            )
+        ):
+            return None
+        return value
+
+    @field_validator("cdn_upload_url", "cdn_public_url")
+    @classmethod
+    def local_cdn_url_must_be_safe(cls, value: AnyHttpUrl | None) -> AnyHttpUrl | None:
+        if value is None:
+            return None
+        local_host = value.host in {"localhost", "127.0.0.1", "[::1]"} or (
+            "." not in value.host and re.fullmatch(r"[A-Za-z0-9-]+", value.host) is not None
+        )
+        if (
+            value.username is not None
+            or value.password is not None
+            or value.query is not None
+            or value.fragment is not None
+            or (value.scheme != "https" and not local_host)
+        ):
+            raise ValueError(
+                "Local CDN URLs must omit credentials, queries, and fragments; "
+                "HTTP URLs need a local host"
+            )
+        return value
+
+    @field_validator("cdn_upload_credential")
+    @classmethod
+    def local_cdn_credential_must_be_nonblank(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and (
+            not value.get_secret_value().strip()
+            or "\r" in value.get_secret_value()
+            or "\n" in value.get_secret_value()
+        ):
+            raise ValueError("Local CDN credential must be nonblank and single-line")
+        return value
 
     @model_validator(mode="after")
-    def require_production_gateway_credential(self) -> "Settings":
-        """Fail closed when a public production backend cannot authenticate Kong."""
+    def validate_runtime_credentials(self) -> "Settings":
+        """Validate production ingress and keep each icon provider configuration complete."""
         if (
             self.environment.casefold() in {"production", "render"}
             and not self.gateway.service_credential.get_secret_value()
         ):
             raise ValueError("Production Servers requires GATEWAY_SERVICE_CREDENTIAL")
+        local_cdn_values = (
+            self.cdn_upload_url,
+            self.cdn_public_url,
+            self.cdn_upload_credential,
+        )
+        if any(value is not None for value in local_cdn_values) and not all(
+            value is not None for value in local_cdn_values
+        ):
+            raise ValueError("Local CDN configuration requires all three CDN_* values")
+        if self.environment.casefold() in {"production", "render"} and all(
+            value is not None for value in local_cdn_values
+        ):
+            raise ValueError("Local CDN server icon storage is unavailable in production")
         return self

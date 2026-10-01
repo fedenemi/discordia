@@ -6,6 +6,12 @@ from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.integrations.object_storage.ports import (
+    ServerIconStorage,
+    ServerIconStorageError,
+    ServerIconStorageUnavailableError,
+    ValidatedServerIcon,
+)
 from app.modules.community import repository
 from app.modules.community.schemas import (
     ChannelAccessDecisionRequest,
@@ -38,9 +44,8 @@ async def create_server(
 
     ``user_id`` plus the client ``request_id`` identifies a sequential retry. A found
     server returns its stored result; otherwise bootstrap and commit happen atomically.
-    The database uniqueness constraint prevents duplicate roots, but this service does
-    not yet translate a simultaneous insert conflict into a replay response, so the
-    current idempotency guarantee is narrower than full concurrent duplicate handling.
+    If a concurrent request wins the named owner/request uniqueness constraint, the
+    loser reloads that committed result after rollback and returns the same response.
 
     The returned flag is true only for the transaction committed by this call. A new
     server stages the owner's membership event in the same transaction so Notifications
@@ -54,16 +59,117 @@ async def create_server(
         channels = await repository.find_channels_by_server(session, existing.id)
         return _build_response(existing, channels), False
 
-    result = await repository.create_server_atomically(
-        session,
-        name=request.name,
-        icon_url=request.icon_url,
-        user_id=user_id,
-        request_id=request.request_id,
-    )
-    await session.commit()
+    try:
+        result = await repository.create_server_atomically(
+            session,
+            name=request.name,
+            icon_url=request.icon_url,
+            user_id=user_id,
+            request_id=request.request_id,
+        )
+        await session.commit()
+    except IntegrityError as error:
+        await session.rollback()
+        if not _is_creation_request_conflict(error):
+            raise
+        existing = await repository.find_server_by_creation_request(
+            session, user_id, request.request_id
+        )
+        if existing is None:
+            raise
+        channels = await repository.find_channels_by_server(session, existing.id)
+        return _build_response(existing, channels), False
 
     return _build_response(result.server, result.channels), True
+
+
+async def create_server_with_icon(
+    session: AsyncSession,
+    user_id: UUID,
+    request: CreateServerRequest,
+    icon: ValidatedServerIcon | None,
+    storage: ServerIconStorage | None,
+) -> tuple[CreateServerResponse, bool]:
+    """Coordinate icon storage with the existing atomic server bootstrap.
+
+    The provider write is external to the database transaction. Resolve a completed
+    owner/request replay first so sequential retries do not upload again; otherwise
+    store the immutable validated bytes and pass only its public URL to
+    ``create_server``, which atomically creates the server, membership, roles,
+    channels, and outbox event. A concurrent winner can still make a second upload
+    orphaned, and an uncertain provider response can do the same; unique object IDs
+    make those objects non-overwriting. Provider failures are surfaced before any
+    server transaction starts, while database rollback behavior stays in
+    ``create_server``.
+    """
+    if icon is None:
+        return await create_server(session, user_id, request)
+
+    replay = await find_server_creation_replay(session, user_id, request.request_id)
+    if replay is not None:
+        return replay, False
+    if storage is None:
+        raise ServerIconStorageUnavailableError("No server icon provider is configured")
+
+    try:
+        icon_url = await storage.upload(icon)
+    except (ServerIconStorageError, ServerIconStorageUnavailableError):
+        raise
+    except Exception as error:
+        raise ServerIconStorageError("Server icon upload failed") from error
+
+    return await create_server(
+        session,
+        user_id,
+        request.model_copy(update={"icon_url": icon_url}),
+    )
+
+
+async def find_server_creation_replay(
+    session: AsyncSession,
+    user_id: UUID,
+    request_id: UUID,
+) -> CreateServerResponse | None:
+    """Resolve an owner/request replay and end its read transaction before I/O.
+
+    A replay returns the committed response and does not bind the new payload to the
+    existing server. Rolling back the read transaction releases its connection
+    before the caller performs a potentially slow provider request.
+    """
+    existing = await repository.find_server_by_creation_request(session, user_id, request_id)
+    response = None
+    if existing is not None:
+        channels = await repository.find_channels_by_server(session, existing.id)
+        response = _build_response(existing, channels)
+    await session.rollback()
+    return response
+
+
+def _is_creation_request_conflict(error: IntegrityError) -> bool:
+    """Identify only the idempotency constraint among wrapped DB failures.
+
+    Other integrity failures may indicate schema or data problems and must continue
+    through the normal error path instead of being misreported as a successful
+    replay. Driver exceptions may wrap the named constraint through cause/context
+    chains, so inspect those links while avoiding cycles.
+    """
+    pending = [getattr(error, "orig", error)]
+    seen: set[int] = set()
+    while pending:
+        candidate = pending.pop()
+        if id(candidate) in seen:
+            continue
+        seen.add(id(candidate))
+        if (
+            getattr(candidate, "constraint_name", None)
+            == "uq_servers_created_by_user_id_creation_request_id"
+        ):
+            return True
+        for attribute in ("orig", "__cause__", "__context__"):
+            nested = getattr(candidate, attribute, None)
+            if nested is not None:
+                pending.append(nested)
+    return False
 
 
 async def get_server_navigation(
