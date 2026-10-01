@@ -83,6 +83,7 @@ vi.mock('../../core/mobileServersAdapter', () => ({
 vi.mock('./CreateChannelForm', () => ({ CreateChannelForm: () => null }));
 vi.mock('./DeleteChannelConfirmation', () => ({ DeleteChannelConfirmation: () => null }));
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
+vi.mock('../voice/VoiceChannel', () => ({ VoiceChannel: () => null }));
 
 const firstServer = { id: 'server-1', name: 'La Taberna' };
 const secondServer = { id: 'server-2', name: 'El Refugio' };
