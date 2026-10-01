@@ -22,9 +22,11 @@
     "validate": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {
+    "@discordia/shared": "*",
     "expo": "^57.0.0",
     "expo-constants": "~57.0.17",
     "expo-crypto": "~57.0.3",
+    "expo-file-system": "57.0.7",
     "expo-image-picker": "~57.0.19",
     "expo-linking": "~57.0.9",
     "expo-router": "~57.0.18",
@@ -33,12 +35,11 @@
     "expo-status-bar": "~57.0.1",
     "react": "19.2.3",
     "react-native": "0.86.3",
+    "react-native-gesture-handler": "~2.32.0",
+    "react-native-reanimated": "4.5.1",
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "~4.26.0",
-    "@discordia/shared": "*",
-    "react-native-reanimated": "4.5.1",
-    "react-native-worklets": "0.10.1",
-    "react-native-gesture-handler": "~2.32.0"
+    "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
     "eslint": "9.39.5",
