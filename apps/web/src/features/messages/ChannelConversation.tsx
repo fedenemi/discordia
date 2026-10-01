@@ -1,3 +1,5 @@
+// apps/web/src/features/messages/ChannelConversation.tsx
+
 import {
   CHANNEL_MESSAGE_MAX_LENGTH,
   useChannelMessages,
@@ -5,6 +7,7 @@ import {
   type UnreadAdapter,
 } from '@discordia/shared';
 import { useViewedReadProgress } from './useViewedReadProgress';
+import { useLayoutEffect, useRef } from 'react';
 import './messages.css';
 
 type Props = Readonly<{
@@ -14,7 +17,6 @@ type Props = Readonly<{
   channelId: string;
   adapter: ChannelMessagesWithHistoryAdapter;
   unreadAdapter?: UnreadAdapter;
-  back: () => void;
 }>;
 
 const statusText = {
@@ -31,7 +33,6 @@ export function ChannelConversation({
   channelId,
   adapter,
   unreadAdapter,
-  back,
 }: Props) {
   const conversation = useChannelMessages(serverId, channelId, adapter);
   const viewed = useViewedReadProgress({
@@ -42,6 +43,32 @@ export function ChannelConversation({
     adapter: unreadAdapter,
   });
   const remaining = CHANNEL_MESSAGE_MAX_LENGTH - [...conversation.draft].length;
+
+  const endRef = useRef<HTMLDivElement>(null);
+  const nearBottomRef = useRef(true);
+  const lastIdRef = useRef<unknown>(null);
+  const lastChannelRef = useRef(channelId);
+
+  useLayoutEffect(() => {
+    const list = endRef.current?.parentElement;
+    if (!list) return;
+
+    if (lastChannelRef.current !== channelId) {
+      lastChannelRef.current = channelId;
+      lastIdRef.current = null;
+      nearBottomRef.current = true;
+    }
+
+    const last = conversation.messages.at(-1);
+    const isFirstLoad = lastIdRef.current === null;
+    const hasNewLast = last !== undefined && last.id !== lastIdRef.current;
+
+    if (hasNewLast && (isFirstLoad || last.own || nearBottomRef.current)) {
+      list.scrollTop = list.scrollHeight;
+    }
+
+    lastIdRef.current = last?.id ?? null;
+  }, [conversation.messages, channelId]);
 
   return (
     <section className="messages-view">
@@ -96,6 +123,11 @@ export function ChannelConversation({
         ref={viewed.listRef}
         className="messages-list"
         aria-label={`Mensajes de ${channelName}`}
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          nearBottomRef.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
       >
         {conversation.hasPrevious && (
           <button
@@ -140,6 +172,7 @@ export function ChannelConversation({
             </article>
           ))
         )}
+        <div ref={endRef} aria-hidden="true" />
       </div>
 
       <form

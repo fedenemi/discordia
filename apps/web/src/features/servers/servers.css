@@ -116,7 +116,7 @@
   font-size: 11px;
   letter-spacing: 0.15em;
 }
-.servers-shell .servers-primary {
+.servers-primary {
   background: #6160db;
   border-color: #8281f2;
   font-weight: 700;
@@ -225,4 +225,19 @@
   .servers-content {
     padding: 24px 18px;
   }
+}
+
+.servers-sidebar nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.servers-nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
 }

@@ -26,7 +26,9 @@ import {
   type AuthRoute,
 } from './features/auth/routing';
 import { ProfileScreen } from './features/profile/ProfileScreen';
-import { ServersLayout } from './features/servers/ServersLayout';
+import { AppLayout } from './features/AppLayout';
+import { ChatsScreen } from './features/chats/ChatsScreen';
+import { NotificationsScreen } from './features/notifications-inbox/NotificationsScreen';
 import {
   ServerListRoute,
   CreateServerRoute,
@@ -318,29 +320,23 @@ export function App({
 
       <Route element={<RequireAuth isAuthenticated={isAuthenticated} />}>
         <Route
-          path={ROUTES.PROFILE}
+          path={`${ROUTES.HOME}/server/:serverId`}
           element={
-            auth.user && (
-              <ProfileScreen
-                onBack={() => goTo(ROUTES.HOME)}
-                onLogout={() => void auth.logOut()}
-                logoutBusy={auth.busy}
-                logoutError={auth.error}
-                reader={profileReader}
-                updater={profileUpdater}
-              />
-            )
+            <ServerDetailsRoute
+              adapter={serversAdapter}
+              messagesAdapter={messagesAdapter}
+              invitationsAdapter={invitationsAdapter}
+              unreadAdapter={unreadAdapter}
+            />
           }
         />
 
         <Route
-          path={ROUTES.HOME}
           element={
             auth.user && (
-              <ServersLayout
+              <AppLayout
                 key={auth.sessionKey}
                 user={auth.user}
-                profile={() => goTo(ROUTES.PROFILE)}
                 logout={() => void auth.logOut()}
                 logoutBusy={auth.busy}
                 logoutError={auth.error}
@@ -348,27 +344,36 @@ export function App({
             )
           }
         >
+          <Route path={ROUTES.HOME} element={<Outlet />}>
+            <Route
+              index
+              element={
+                <ServerListRoute
+                  adapter={serversAdapter}
+                  unreadAdapter={unreadAdapter}
+                />
+              }
+            />
+            <Route
+              path="create"
+              element={<CreateServerRoute adapter={serversAdapter} />}
+            />
+          </Route>
+          <Route path={ROUTES.CHATS} element={<ChatsScreen />} />
           <Route
-            index
-            element={
-              <ServerListRoute
-                adapter={serversAdapter}
-                unreadAdapter={unreadAdapter}
-              />
-            }
+            path={ROUTES.NOTIFICATIONS}
+            element={<NotificationsScreen />}
           />
           <Route
-            path="create"
-            element={<CreateServerRoute adapter={serversAdapter} />}
-          />
-          <Route
-            path="server/:serverId"
+            path={ROUTES.PROFILE}
             element={
-              <ServerDetailsRoute
-                adapter={serversAdapter}
-                messagesAdapter={messagesAdapter}
-                invitationsAdapter={invitationsAdapter}
-                unreadAdapter={unreadAdapter}
+              <ProfileScreen
+                onBack={() => goTo(ROUTES.HOME)}
+                onLogout={() => void auth.logOut()}
+                logoutBusy={auth.busy}
+                logoutError={auth.error}
+                reader={profileReader}
+                updater={profileUpdater}
               />
             }
           />

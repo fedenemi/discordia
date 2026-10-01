@@ -1,3 +1,4 @@
+/* apps/web/src/styles.css */
 :root {
   color: #f7f8fa;
   background: #0c0d16;
@@ -405,4 +406,39 @@ input:focus-visible {
     scroll-behavior: auto !important;
     transition: none !important;
   }
+}
+
+dialog {
+  border: 0;
+  outline: none;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #3f3f59 transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: #3f3f59;
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: #575775;
 }

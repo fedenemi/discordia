@@ -1,6 +1,8 @@
 // apps/web/src/features/servers/server-details/ServerDetails.tsx
 
+import '../servers.css';
 import './server-details.css';
+
 import {
   ChannelMessagesWithHistoryAdapter,
   InvitationsAdapter,
@@ -193,7 +195,6 @@ export function ServerDetails({
               channelId={selectedChannel.id}
               adapter={messagesAdapter}
               unreadAdapter={unreadAdapter}
-              back={goHome}
             />
           ) : (
             <section className="server-channel-content">

@@ -40,7 +40,7 @@ export function DeleteChannelButton({
 
       <dialog
         ref={dialogRef}
-        className="create-channel-dialog"
+        className="dialog"
         onCancel={close}
         onClick={(event) => {
           if (event.target === event.currentTarget) {

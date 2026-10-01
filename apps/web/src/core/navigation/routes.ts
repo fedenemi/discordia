@@ -8,6 +8,8 @@ export const ROUTES = {
   INVITE: '/invite',
   PROFILE: '/profile',
   HOME: '/home',
+  CHATS: '/chats',
+  NOTIFICATIONS: '/notifications',
 } as const;
 
 export const HOME_CHILD_SEGMENTS = {

@@ -69,6 +69,7 @@ export function ServerDetailsRoute({
   const activeChannelId = searchParams.get('channel') ?? undefined;
 
   return (
+    // <div className="servers-shell">
     <ServerDetails
       id={serverId}
       adapter={adapter}
@@ -80,5 +81,6 @@ export function ServerDetailsRoute({
       invitationsAdapter={invitationsAdapter}
       unreadAdapter={unreadAdapter}
     />
+    // </div>
   );
 }
