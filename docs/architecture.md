@@ -42,6 +42,38 @@ summaries. It uses the existing `(user_id, joined_at, id)` index for keyset page
 the cursor is a position, not permission. Each page rechecks membership, so a
 removed member cannot keep discovering a server from an earlier list response.
 
+### Platform staff discovery
+
+`GET /api/v1/servers/admin` is a separate global read capability, not a broader
+mode of member navigation. Gateway already strips client identity headers and
+injects Users-confirmed `X-Discordia-Is-Staff` on every protected request. Servers
+validates exactly one canonical `true` or `false` header within its existing trusted
+ingress, then authorizes staff in `community/administration.py` before any database
+lookup. Ownership and community role grants do not confer platform staff authority.
+No additional Users call or Gateway routing change is required.
+
+`community/administration_repository.py` implements the service's narrow persistence
+contract. It selects up to `limit + 1` servers before joining and counting current
+membership rows in the same SQLAlchemy statement. This avoids per-server queries,
+unbounded total counts and inflated counts from role/channel joins. Counts include
+owners and do not depend on another service's user account state. The statement
+snapshot is consistent for that response; it does not freeze the platform across pages.
+
+The query uses literal lowercase prefix matching and the existing name-prefix index.
+PostgreSQL lowercases both the name and the search pattern with the database collation,
+avoiding differences from Python Unicode casing. Wildcard and escape characters in
+the user prefix are escaped before adding the trailing wildcard. Creation order uses
+the existing `(created_at, id)` index, descending, and the membership index supports page counts.
+A cursor is an existing server UUID resolved under the same search, not an authorization
+capability. Invalid or removed anchors require a fresh first page with `422`.
+
+The route is declared before the UUID detail route. Domain errors are mapped globally
+to safe `403`/`422` responses; administrative identity and query errors are also
+non-cacheable. Responses expose only IDs, names, current member counts, creation
+timestamps and continuation. See [the administrative contract](../README.md#administrative-server-listing)
+for parameters, examples and the isolated Gateway integration runner. Backoffice
+consumes this capability; no administrative UI or new service boundary is introduced.
+
 `GET /api/v1/servers/{server_id}` returns each channel's current `topic` and
 optimistic `version`, plus `can_delete_channels` for the current member. Servers
 derives this presentation capability from ownership, `manage_channels`, or
