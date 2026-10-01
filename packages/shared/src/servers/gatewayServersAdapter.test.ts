@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createGatewayServersAdapter } from './gatewayServersAdapter';
+import { ServerError } from './servers';
 
 const creationResponse = {
   server: {
@@ -43,6 +44,149 @@ const detail = {
   ],
 };
 
+const requestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const createInput = { name: 'La Taberna', requestId };
+
+describe('Optional server icon transport (DIS-265)', () => {
+  const iconUrl =
+    'https://res.cloudinary.com/test-cloud/image/upload/server-icons/icon.png';
+  const withIcon = {
+    ...creationResponse,
+    server: { ...creationResponse.server, icon_url: iconUrl },
+  };
+
+  it('uses multipart, the caller request ID and bearer without fixing the boundary', async () => {
+    const { adapter, fetch } = setup(jsonResponse(withIcon, 201));
+    const data = new Blob(['fixture'], { type: 'image/png' });
+    await expect(
+      adapter.create({
+        ...createInput,
+        icon: {
+          kind: 'web',
+          data,
+          fileName: 'icon.png',
+          mimeType: data.type,
+          size: data.size,
+        },
+      }),
+    ).resolves.toMatchObject({ iconUrl });
+    const [url, options] = fetch.mock.calls[0];
+    expect(url).toBe('https://gateway.example.test/api/v1/servers');
+    expect(options?.method).toBe('POST');
+    const headers = new Headers(options?.headers);
+    expect(headers.get('Authorization')).toBe('Bearer access-token');
+    expect(headers.has('Content-Type')).toBe(false);
+    expect(headers.has('X-Discordia-User-Id')).toBe(false);
+    const body = options?.body as FormData;
+    expect(body).toBeInstanceOf(FormData);
+    expect(body.get('name')).toBe(createInput.name);
+    expect(body.get('request_id')).toBe(requestId);
+    expect(body.has('icon_url')).toBe(false);
+    const file = body.get('icon') as File;
+    expect(file.name).toBe('icon.png');
+    expect(file.type).toBe('image/png');
+    expect(await file.text()).toBe('fixture');
+  });
+
+  it('preserves the returned icon in create, a fresh member list and detail', async () => {
+    const first = setup(jsonResponse(withIcon, 201));
+    expect((await first.adapter.create(createInput)).iconUrl).toBe(iconUrl);
+    const fresh = setup(
+      jsonResponse({ servers: [withIcon.server], next_cursor: null }),
+    );
+    expect((await fresh.adapter.list()).servers[0].iconUrl).toBe(iconUrl);
+    fresh.fetch.mockResolvedValueOnce(
+      jsonResponse({ ...withIcon, can_delete_channels: true }),
+    );
+    expect((await fresh.adapter.open(detail.id)).iconUrl).toBe(iconUrl);
+  });
+
+  it.each([422, 502, 503])(
+    'hides private provider errors for HTTP %s',
+    async (status) => {
+      const { adapter } = setup(
+        jsonResponse({ detail: 'private-provider-secret' }, status),
+      );
+      let failure: unknown;
+      try {
+        await adapter.create(createInput);
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure).toBeInstanceOf(ServerError);
+      if (!(failure instanceof ServerError)) {
+        throw new Error('Expected a safe server error');
+      }
+      expect(failure.message.trim().length).toBeGreaterThan(0);
+      expect(failure.message).not.toContain('private-provider-secret');
+    },
+  );
+
+  it.each([502, 503])(
+    'keeps a generic Gateway HTTP %s outcome uncertain',
+    async (status) => {
+      const { adapter } = setup(
+        jsonResponse(
+          {
+            message: 'private-upstream-detail: invalid or interrupted response',
+          },
+          status,
+        ),
+      );
+      const failure = await adapter.create(createInput).catch((error) => error);
+      expect(failure).toBeInstanceOf(ServerError);
+      expect(failure.outcomeUncertain).toBe(true);
+      expect(failure.message.trim().length).toBeGreaterThan(0);
+      expect(failure.message).not.toContain('private-upstream-detail');
+    },
+  );
+
+  it.each([502, 503])(
+    'keeps an unreadable Gateway HTTP %s outcome uncertain',
+    async (status) => {
+      const { adapter } = setup(
+        new Response('<html>private-upstream-detail</html>', {
+          status,
+          headers: { 'Content-Type': 'text/html' },
+        }),
+      );
+      const failure = await adapter.create(createInput).catch((error) => error);
+      expect(failure).toBeInstanceOf(ServerError);
+      expect(failure.outcomeUncertain).toBe(true);
+      expect(failure.message).not.toContain('private-upstream-detail');
+    },
+  );
+
+  it.each([
+    [502, 'Server icon upload failed'],
+    [503, 'Server icon uploads are unavailable'],
+  ] as const)(
+    'recognizes the Servers no-creation rejection for HTTP %s',
+    async (status, detail) => {
+      const { adapter } = setup(jsonResponse({ detail }, status));
+      await expect(adapter.create(createInput)).rejects.toMatchObject({
+        name: 'ServerError',
+        outcomeUncertain: false,
+      });
+    },
+  );
+
+  it('reuses the supplied ID after a lost response instead of creating another UUID', async () => {
+    const { adapter, fetch } = setup();
+    fetch.mockRejectedValueOnce(new TypeError('private network failure'));
+    await expect(adapter.create(createInput)).rejects.toThrow();
+    await adapter.create(createInput);
+    const bodies = fetch.mock.calls.map(([, options]) =>
+      JSON.parse(options?.body as string),
+    );
+    expect(bodies.map((body) => body.request_id)).toEqual([
+      requestId,
+      requestId,
+    ]);
+    expect(bodies[1]).toEqual(bodies[0]);
+  });
+});
+
 const createdChannelResponse = {
   id: '66666666-6666-4666-8666-666666666666',
   server_id: creationResponse.server.id,
@@ -70,7 +214,6 @@ function setup(response = jsonResponse(creationResponse, 201)) {
   }));
   const adapter = createGatewayServersAdapter({
     apiBaseUrl: 'https://gateway.example.test/',
-    createRequestId: () => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     fetch,
     getAuthorization,
   });
@@ -81,7 +224,7 @@ describe('Gateway Servers adapter', () => {
   it('creates a server through the Gateway', async () => {
     const { adapter, fetch } = setup();
 
-    await expect(adapter.create('La Taberna')).resolves.toEqual(detail);
+    await expect(adapter.create(createInput)).resolves.toEqual(detail);
 
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       'https://gateway.example.test/api/v1/servers',
@@ -134,7 +277,7 @@ describe('Gateway Servers adapter', () => {
 
   it('accepts an idempotent creation response', async () => {
     const { adapter } = setup(jsonResponse(creationResponse, 200));
-    await expect(adapter.create('La Taberna')).resolves.toEqual(detail);
+    await expect(adapter.create(createInput)).resolves.toEqual(detail);
   });
 
   it('opens a server through its protected navigation route', async () => {

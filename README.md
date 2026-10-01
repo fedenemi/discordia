@@ -36,9 +36,23 @@ any, cannot be recovered because its credentials never reached the client.
 After login, registration, or session restoration, both clients read the authenticated profile and use its authoritative name as the visible account label. If that profile read is temporarily unavailable, the valid session remains usable with its existing label.
 
 Web and Mobile server creation, server-detail navigation, and paginated member
-server lists use protected Servers contracts through the Gateway. The list is
-loaded from current membership on each visit, including after a reload or a
-new login. Server icon upload remains pending its Infra dependency.
+server lists use protected Servers contracts through the Gateway. Creation
+supports an optional icon upload; iconless requests keep the existing JSON
+contract, while selected files use multipart through the same adapter. Returned
+icon URLs appear in server navigation and detail.
+
+DIS-265 passed local Verification 13 on 2026-10-01. App validation passed
+with Node 22.22.3/npm 11.19.0: Shared 323 tests (89.57% coverage), Web 99
+(88.56%), Mobile 90, lint, typecheck, and Web plus Android/iOS exports.
+The Web Docker build passed. The rebuilt Android release APK passed AC1–AC4
+on Android 16/API 36 with React Compiler and Hermes enabled, including
+PNG/JPEG/WebP creation, icon persistence after restart, iconless initials,
+invalid-file rejection, and provider failure with unchanged database snapshots.
+The native adapter now uses Expo File objects compatible with Expo 57 fetch;
+the picker validates original assets without invoking the unsafe native cropper.
+See [server acceptance evidence](docs/servers-ui.md) for APK identity,
+checks, and limits. Physical-device, production, and remote CI checks remain
+separate.
 
 Web and Mobile channel creation use the merged DIS-121 contract through the
 same protected Gateway adapter. Both clients support text/voice metadata and

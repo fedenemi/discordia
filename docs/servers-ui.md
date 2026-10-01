@@ -8,8 +8,10 @@ paginated member lists.
 
 Both clients preserve their real Gateway login lifecycle. Server creation and
 navigation call Servers only through the Gateway.
-Initials are example icons; file picking, upload and file validation are pending
-DIS-105 and are not evidence that the complete DIS-23 criteria are satisfied.
+Optional icon selection, preview, upload, and stored-icon rendering are now
+implemented by DIS-265. Initials remain the fallback when no icon is selected or
+an image cannot load. The complete DIS-23 criteria remain broader than server
+creation and are not satisfied by this feature alone.
 Chat and voice controls are not implemented in this slice.
 
 ## Integration boundary
@@ -26,6 +28,100 @@ screens must not invent endpoints or enforce domain authorization.
 Name validation follows the current Servers schema (nonblank printable text,
 at most 100 Unicode code points). The initial text channel is named `general` and
 the voice channel is named `general-voice`.
+
+## Optional server icons (DIS-265)
+
+The protected `POST /api/v1/servers` route keeps its existing JSON request
+format and behavior for clients that create a server without a file. A selected
+icon uses `multipart/form-data` with `name`, `request_id`, and the optional
+`icon` file part. This multipart form does not accept a client-supplied icon
+URL. The server response still contains `icon_url`; list and detail responses
+map it to the shared `iconUrl` field.
+
+The accepted formats are JPEG, PNG, and WebP, up to 5 MiB. The client checks the
+reported MIME type and byte size for early feedback. The Servers validator
+checks the decoded format and dimensions, verifies the container, and fully
+decodes the image before storage. The latest targeted Servers run passed the
+truncated-image regression. Invalid input returns a safe validation error; a
+missing icon-storage provider returns 503 and provider failure returns 502.
+Iconless creation does not require an image provider.
+
+Web uses a file input and an object-URL preview, releasing preview URLs when the
+selection changes or the form closes. Android uses Expo Image Picker and asks
+for photo-library permission only after **Elegir imagen** is pressed. Cancelling
+the picker keeps the prior selection; **Quitar imagen** returns to initials.
+Both clients show the stored icon in server cards and detail and use initials if
+the image cannot be loaded.
+
+An unsupported, oversized, or otherwise invalid selection sets a form-level
+icon error and blocks creation on both clients. The person must choose a valid
+replacement or press **Descartar selección** to clear the rejected candidate;
+discarding it permits iconless creation. **Quitar imagen** removes a valid
+selection. A rejected file therefore cannot silently turn an attempted icon
+upload into an iconless server.
+
+Each logical create request keeps one request UUID and a snapshot of its name
+and selected file. A transport failure, malformed success response, or generic
+Gateway 502/503 is treated as uncertain: the form blocks edits and a retry uses
+the same UUID and snapshot, or the person can return to the list to inspect the
+result. HTTP 422 is confirmed; for 502/503, only the exact pre-creation Servers
+details are treated as confirmed. Token renewal does not retire an in-flight
+request because the hook compares stable user/session identity; an account or
+session change does. Safe client errors do not display provider details.
+
+Servers uploads the immutable image before committing the server bootstrap.
+Server, owner membership, default role, default channels, and the membership
+event remain one database transaction, so an upload failure cannot leave a
+partial server. A database failure after a successful upload may leave an
+unreferenced image; the provider uses unique names and no overwrite, and this
+feature does not clean up those objects. Cancellation of synchronous provider
+work uses a shared shielded worker helper that retains the slot, and Cloudinary's
+source stream, until the worker exits. The latest focused Servers run passed the
+cancellation/concurrency regressions for both provider adapters.
+
+## DIS-265 verification status — 2026-10-01 closeout
+
+**Result: APPROVED for local verification.** Verification 13 completed the
+pending Docker, PostgreSQL, Gateway, and Android checks. The earlier hook-order
+and formatting findings remain resolved. Two native defects found during
+acceptance were repaired and retested: Expo 57 fetch rejected RN URI multipart
+objects, and the native cropper crashed while decoding an unsupported SVG.
+Mobile now appends an `expo-file-system` `File` (direct dependency 57.0.7) and
+selects original assets with editing disabled, preserving their MIME and size
+for validation before upload. Cropping is not part of this creation flow.
+
+| Check                                                                              | Executed result                                                                                                                                |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| App `npx --yes npm@11.19.0 run validate`, Node 22.22.3                             | Exit 0; format, lint, typecheck, 323 Shared tests (89.57% coverage), 99 Web tests (88.56%), 90 Mobile tests, Web build and Android/iOS exports |
+| App audit                                                                          | Exit 0; 14 moderate findings, no high or critical findings                                                                                     |
+| Web Docker build                                                                   | Exit 0                                                                                                                                         |
+| Servers `TEST_DATABASE_ENV_FILE=... VALIDATION_IMAGE=... bash scripts/validate.sh` | Exit 0; isolated PostgreSQL test database, 366 tests, zero skipped, 90.39% coverage, lock, lint, format, Docker build and container checks     |
+| Infra Compose configuration and contract, shell/Python syntax, network-probe tests | Exit 0; seven probe tests                                                                                                                      |
+| Infra `assert-server-icon-flow.sh` with modified worktree contexts                 | Global exit 0; create/replay, origin restart/read, provider failure with no rows, recovery and session rejection                               |
+| Android release bundle and `:app:assembleRelease`, Java 21                         | Both exit 0; regenerated bundle, current endpoint and 129 Mobile/Shared files plus lockfile verified against the worktree                      |
+
+Android acceptance used `DIS265_API36_verification`, Android 16/API 36,
+headless `-gpu host`, ADB/UI Automator, synthetic accounts, and an isolated
+Gateway/Servers/local-CDN project. React Compiler and Hermes remained enabled.
+The final APK SHA-256 is
+`836a09fb8d5dd024df0a2f0c21fd9d8ca5cceae1c152be34e4f876f4e6d14b86`.
+
+| Criterion                                        | Android release evidence                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AC1: selection and preview                       | PNG, JPEG and WebP previewed; replacement and name editing completed without the prior crash. Final captures 117, 124, 132, 140 and 146.                                                                                                                                                                              |
+| AC2: creation, navigation and persistence        | All three formats uploaded and opened their server detail. PNG remained visible in the server list after force-stop/relaunch. Final captures 135–136, 141 and 147.                                                                                                                                                    |
+| AC3: cancellation, removal and iconless creation | Cancelling preserved the PNG preview; replacing it with JPEG and removing it restored initials. Iconless creation displayed AN. Captures 122, 124–126; initial empty-selection cancellation also captured in 27.                                                                                                      |
+| AC4: invalid files and provider failure          | SVG and GIF showed safe format rejection; an original PNG over 5 MiB showed the size error. Seven database table counts stayed unchanged at 9 servers. A paused CDN showed safe upload feedback, kept all counts unchanged at 10 servers, and resumed creation after recovery. Final captures 107, 110, 114, 134–135. |
+
+Commands, exit codes, screenshots, logs, database snapshots, APKs and before/after
+scope snapshots are retained in the Verification 13 evidence directory. Prior
+Web manual acceptance from Verification 8 is retained; this pass reran the Web
+suite and Docker build. The emulator and this run's containers were stopped;
+verification image volumes were preserved. No open DIS-265 repair finding
+remains. APIs and production environment contracts are unchanged; the only
+new dependency edge is the existing Expo File System version. New migrations:
+App 0, Servers 0, Infra 0. A physical phone, production, remote CI, publishing,
+and Linear changes were not part of this local acceptance.
 
 ## Mobile Gateway integration — 2026-09-18
 
@@ -44,7 +140,8 @@ the voice channel is named `general-voice`.
   returned `200`, and both default channels were persisted and returned.
 - A physical Android run verified login, explicit creation, navigation to the
   created server and both default channels.
-- Icon selection/upload remains out of scope while DIS-105 is unresolved.
+- Icon selection/upload was still out of scope at the time of this 2026-09-18
+  integration; DIS-265 now documents the current contract above.
 
 ## Web Gateway integration — 2026-09-18
 
@@ -59,7 +156,8 @@ the voice channel is named `general-voice`.
   rendered, and returning to the list kept the created server in the session.
 - At the time of this integration, the list was scoped to current-session
   creations. The current member-list contract above replaces it.
-- Icon selection/upload remains pending DIS-105.
+- Icon selection/upload was still pending at the time of this 2026-09-18
+  integration; DIS-265 now documents the current contract above.
 
 ## Local review
 

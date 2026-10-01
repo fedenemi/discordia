@@ -29,6 +29,10 @@ vi.mock('expo-router', () => ({
   useFocusEffect: (callback: () => void) => focus.callbacks.add(callback),
 }));
 vi.mock('expo-crypto', () => ({ randomUUID: vi.fn() }));
+vi.mock('expo-image-picker', () => ({
+  requestMediaLibraryPermissionsAsync: vi.fn(),
+  launchImageLibraryAsync: vi.fn(),
+}));
 
 vi.mock('react-native', () => {
   function host(name: string) {
