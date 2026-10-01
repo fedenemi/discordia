@@ -31,6 +31,11 @@ WebRTC media flows between clients. Communications supplies the authenticated
 WebSocket signaling channel; the mobile client owns device permissions, media
 capture, peer connections, and user-facing call controls.
 
+The voice implementation uses the shared room protocol and native WebRTC in
+`src/features/voice`. Its lifetime follows route focus and foreground AppState;
+leaving either closes capture and peers. See [native setup](voice.md) and
+[ADR 0012](../../../docs/adr/0012-android-voice-client.md).
+
 ## Configuration and secrets
 
 Expo embeds every `EXPO_PUBLIC_` value in the application bundle. These values

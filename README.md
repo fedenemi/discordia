@@ -103,6 +103,14 @@ Local voice needs Gateway, Users, Servers with `connect_voice`, Communications,
 RabbitMQ, and browser microphone permission. Start the stack from
 `discordia-infra`; use HTTPS/WSS outside loopback development.
 
+Android voice uses the same room protocol through the native bearer handshake.
+It requires a development build with native WebRTC and microphone permission;
+Expo Go cannot run voice. Leaving the route or backgrounding closes the call,
+and returning requires explicit join. Native APK compilation and audible
+Android–Android / Web–Android acceptance are pending. See
+[Android setup](apps/mobile/docs/voice.md) and
+[the Android decision](docs/adr/0012-android-voice-client.md).
+
 Web renders server and text-channel unread indicators from the DIS-156 Notifications
 snapshot through Gateway. Indicator failures retain the server navigation and expose a
 separate retry. Automated adapter and presentation evidence is available; local live
