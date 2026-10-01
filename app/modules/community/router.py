@@ -3,12 +3,19 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import FormData, UploadFile
 
 from app.db.session import get_session
+from app.integrations.object_storage.ports import (
+    ServerIconStorage,
+    ServerIconStorageError,
+    ServerIconStorageUnavailableError,
+    ValidatedServerIcon,
+)
 from app.modules.community.deps import get_current_user_id, get_invitation_service
 from app.modules.community.invitations import InvitationService, InvitationUnavailableError
 from app.modules.community.schemas import (
@@ -29,9 +36,14 @@ from app.modules.community.schemas import (
     ServerNavigationResponse,
     UpdateChannelRequest,
 )
+from app.modules.community.server_icons import (
+    MAX_SERVER_ICON_BYTES,
+    InvalidServerIconError,
+    validate_server_icon,
+)
 from app.modules.community.service import (
     create_channel,
-    create_server,
+    create_server_with_icon,
     delete_channel,
     get_server_navigation,
     list_member_servers,
@@ -54,22 +66,188 @@ DbSession = Annotated[AsyncSession, Depends(get_session)]
         "with baseline permissions, and default text/voice channels. "
         "Idempotent via the client-supplied request_id."
     ),
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {"schema": CreateServerRequest.model_json_schema()},
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["name", "request_id"],
+                        "properties": {
+                            "name": {"type": "string", "maxLength": 100},
+                            "request_id": {"type": "string", "format": "uuid"},
+                            "icon": {"type": "string", "format": "binary"},
+                        },
+                    }
+                },
+            },
+        }
+    },
 )
 async def create_server_endpoint(
-    body: CreateServerRequest,
+    request: Request,
     user_id: CurrentUserId,
     session: DbSession,
 ) -> JSONResponse | CreateServerResponse:
-    """Create a server or return the existing one for a duplicate request."""
-    response, created = await create_server(session, user_id, body)
+    """Create through the JSON or multipart HTTP transport contract."""
+    return await _handle_server_creation(request, user_id, session)
 
+
+async def _handle_server_creation(
+    request: Request,
+    user_id: UUID,
+    session: AsyncSession,
+) -> JSONResponse | CreateServerResponse:
+    """Parse one transport representation and delegate creation coordination."""
+    media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media_type == "application/json" or media_type.endswith("+json"):
+        parsed = await _parse_json_server_request(request)
+        if isinstance(parsed, JSONResponse):
+            return parsed
+        body, icon = parsed, None
+    elif media_type == "multipart/form-data":
+        parsed = await _parse_multipart_server_request(request)
+        if isinstance(parsed, JSONResponse):
+            return parsed
+        body, icon = parsed
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Expected a JSON or multipart server creation request",
+        )
+
+    try:
+        storage: ServerIconStorage | None = getattr(request.app.state, "server_icon_storage", None)
+        response, created = await create_server_with_icon(
+            session,
+            user_id,
+            body,
+            icon,
+            storage,
+        )
+    except ServerIconStorageUnavailableError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Server icon uploads are unavailable",
+        ) from error
+    except ServerIconStorageError as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Server icon upload failed",
+        ) from error
+    return _creation_response(response, created)
+
+
+async def _parse_json_server_request(
+    request: Request,
+) -> CreateServerRequest | JSONResponse:
+    """Validate JSON input while returning only safe body-level error details."""
+    try:
+        return CreateServerRequest.model_validate(await request.json())
+    except (ValueError, UnicodeDecodeError, ValidationError) as error:
+        return _invalid_create_request(error)
+
+
+def _parse_multipart_fields(
+    form: FormData,
+) -> tuple[CreateServerRequest, UploadFile | None]:
+    """Enforce the single-value multipart schema before reading image bytes."""
+    values: dict[str, list[object]] = {}
+    for key, value in form.multi_items():
+        if key not in {"name", "request_id", "icon"}:
+            raise HTTPException(status_code=422, detail="Invalid multipart server fields")
+        values.setdefault(key, []).append(value)
+    if (
+        len(values.get("name", [])) != 1
+        or len(values.get("request_id", [])) != 1
+        or len(values.get("icon", [])) > 1
+        or not isinstance(values["name"][0], str)
+        or not isinstance(values["request_id"][0], str)
+    ):
+        raise HTTPException(status_code=422, detail="Invalid multipart server fields")
+    body = CreateServerRequest.model_validate(
+        {"name": values["name"][0], "request_id": values["request_id"][0]}
+    )
+    upload = values.get("icon", [None])[0]
+    if upload is not None and not isinstance(upload, UploadFile):
+        raise HTTPException(status_code=422, detail="Invalid server icon upload")
+    return body, upload
+
+
+async def _read_server_icon(
+    upload: UploadFile | None,
+) -> ValidatedServerIcon | None:
+    """Bound multipart reads and validate bytes before service or provider access."""
+    if upload is None:
+        return None
+    try:
+        if upload.size is not None and upload.size > MAX_SERVER_ICON_BYTES:
+            raise InvalidServerIconError("Server icons must be no larger than 5 MiB")
+        content = await upload.read(MAX_SERVER_ICON_BYTES + 1)
+        return validate_server_icon(content, upload.content_type)
+    except InvalidServerIconError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(status_code=422, detail="The uploaded image is invalid") from error
+
+
+async def _parse_multipart_server_request(
+    request: Request,
+) -> tuple[CreateServerRequest, ValidatedServerIcon | None] | JSONResponse:
+    """Parse multipart fields and close temporary uploads after bounded reading.
+
+    Field names, multiplicity, and model validation are checked before bytes are
+    offered to storage. Temporary spooled files are closed on success and every
+    parse, validation, or upload error path.
+    """
+    form = await request.form(
+        max_files=1,
+        max_fields=3,
+        max_part_size=MAX_SERVER_ICON_BYTES + 1,
+    )
+    received_uploads = [value for _, value in form.multi_items() if isinstance(value, UploadFile)]
+    try:
+        try:
+            body, upload = _parse_multipart_fields(form)
+        except ValidationError as error:
+            return _invalid_create_request(error)
+        return body, await _read_server_icon(upload)
+    finally:
+        for upload in received_uploads:
+            await upload.close()
+
+
+def _creation_response(
+    response: CreateServerResponse,
+    created: bool,
+) -> JSONResponse | CreateServerResponse:
+    """Use HTTP 200 for either sequential or concurrent idempotent replay."""
     if not created:
         return JSONResponse(
             status_code=status.HTTP_200_OK,
             content=response.model_dump(mode="json"),
         )
-
     return response
+
+
+def _invalid_create_request(error: Exception) -> JSONResponse:
+    """Return safe validation details without echoing multipart or secret input."""
+    if isinstance(error, ValidationError):
+        details = [
+            {key: value for key, value in item.items() if key in {"loc", "msg", "type"}}
+            for item in error.errors(include_input=False, include_context=False)
+        ]
+    else:
+        details = [
+            {
+                "loc": ["body"],
+                "msg": "Invalid JSON body",
+                "type": "value_error",
+            }
+        ]
+    return JSONResponse(status_code=422, content={"detail": details})
 
 
 @router.get(
