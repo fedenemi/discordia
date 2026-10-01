@@ -169,8 +169,7 @@ class CreateServerRequest(BaseModel):
 
     The ``request_id`` is a client-generated UUID used for retry idempotency. A later
     retry by the same user returns the previously created server, and database
-    uniqueness prevents duplicate roots. The current service does not translate a
-    simultaneous insert conflict into that replay response.
+    uniqueness prevents duplicate roots even when requests race.
     """
 
     name: str = Field(min_length=1, max_length=100)
