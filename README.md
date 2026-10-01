@@ -113,6 +113,58 @@ Run the PostgreSQL integration test after starting the test environment from
 RUN_POSTGRES_INTEGRATION_TESTS=1 uv run pytest tests/integration
 ```
 
+## Server creation and optional icons
+
+`POST /api/v1/servers` keeps its existing JSON request and response contract.
+Clients may also send `multipart/form-data` with `name`, `request_id`, and an
+optional `icon` file; this form does not accept a client-supplied icon URL.
+Creation returns `201`, and a replay for the same authenticated user and
+request ID returns `200`. Both responses include the persisted `icon_url`,
+which also appears in list and detail results. A request without a file does not
+need an image provider.
+
+Server icons accept JPEG, PNG, or WebP, up to 5 MiB and 16 megapixels. The
+service checks decoded image format against the submitted MIME type and image
+dimensions before storage. The validator calls Pillow container verification
+and then decodes the image. The latest focused tests passed the truncated-PNG
+rejection case. Invalid requests return 422; an icon upload without a configured
+provider returns 503, and provider failures return 502. Provider failures happen
+before the server transaction, so they do not leave a partial server.
+
+The image is uploaded before the database transaction creates the server, owner
+membership, default role, default channels, and membership outbox event
+together. If that later transaction fails, the immutable image may remain
+unreferenced. Provider objects use unique names and are never overwritten; this
+flow does not delete orphaned objects or retry provider uploads.
+
+Both storage adapters call a shared worker helper that keeps the concurrency
+slot until synchronous provider work exits, including when the awaiting request
+is cancelled. Cloudinary's input stream remains open until then. The latest
+focused tests passed the cancellation/concurrency regressions for both adapters.
+
+## DIS-265 verification status — Verification 13
+
+`TEST_DATABASE_ENV_FILE=... VALIDATION_IMAGE=... bash scripts/validate.sh`
+was rerun with an isolated PostgreSQL 17.9 test database and uv 0.12.5 and
+exited 0. It completed lock and dependency checks, Ruff, formatting, 366 tests
+with zero skipped and 90.39% coverage, Docker build, and container checks.
+The runtime image runs as `app` and contains neither pytest nor Ruff.
+The isolated Infra Gateway icon-flow runner also exited 0 after releasing its
+Android acceptance hold. Create/replay, origin restart/read, provider failure
+without database rows, recovery, and rejected sessions passed. Android release
+acceptance exercised provider failure with unchanged counts in all seven
+snapshot tables and successful creation after recovery. This pass required no
+Servers source, API, configuration, or migration repair.
+
+For direct Servers runtimes, Cloudinary is selected by setting
+`CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and
+`CLOUDINARY_API_SECRET` together; a partial Cloudinary group fails startup.
+In non-production environments, the local
+origin may be configured with `CDN_UPLOAD_URL`, `CDN_PUBLIC_URL`, and
+`CDN_UPLOAD_CREDENTIAL`, also as a complete group. Cloudinary takes priority
+when configured. The local origin settings are rejected in production. See the
+[creation and icon decision](docs/adr/0005-server-icon-creation.md).
+
 ## Invitation links
 
 Set `INVITATIONS_LANDING_URL=https://discordia-app.onrender.com/invite` in the Servers
