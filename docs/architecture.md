@@ -110,6 +110,22 @@ on every request; it returns text channels only and is backed by the partial
 `ix_channels_server_text_created_at_id` keyset index. No channel overrides,
 role management, caching, events, or mutations belong to this boundary.
 
+The `manage_messages` decision requires a text channel and current membership in
+its owning server. Ordinary members need both visibility and an explicit moderation
+grant, which may come from different assigned roles; sending permission is not
+required. Owners and administrators bypass those grants, never server scope,
+membership, or channel kind. The existing query evaluates all of these conditions
+in one SQL statement without caching, so a removed permission, assignment, or
+membership is reflected by the next request. Its positive `access_version` describes
+the queried snapshot, not a lease against subsequent changes.
+
+Communications uses this decision only for deleting another author's message;
+it owns author checks, message state, and deletion. Servers never accepts a
+client assertion of moderation authority or a message author's identity as proof.
+The `role_permissions` vocabulary is extended by migration `0004_manage_messages`,
+which grants nothing automatically and refuses a downgrade while moderation grants
+remain. Role assignment and editing continue to use the existing permission model.
+
 La decisión `connect_voice` exige un canal de voz y, para miembros ordinarios,
 `view_channels` junto con `connect_voice`. Propietario y administrador conservan
 su excepción de permisos, nunca del tipo de canal. El resultado usa el contrato

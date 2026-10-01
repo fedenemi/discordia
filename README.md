@@ -40,6 +40,15 @@ omit `server_id`; Servers derives it from the channel and, when supplied,
 enforces that it matches. Servers evaluates current membership, ownership,
 role grants, and channel scope for every request.
 
+Communications requests `permission: "manage_messages"` before deleting another
+author's message. This decision requires a text channel and current membership.
+Ordinary members need both `view_channels` and `manage_messages`, possibly from
+different assigned roles; they do not need `send_messages`. Current owners and
+administrators bypass role grants, but never membership, server scope, or channel
+kind. Missing resources and denied permissions return the same
+`404 {"allowed": false}` response. Servers decides moderation authority;
+Communications owns message authorship and deletion.
+
 ## Migrations
 
 Apply migrations before starting the service:
@@ -48,6 +57,19 @@ Apply migrations before starting the service:
 uv run alembic upgrade head
 uv run alembic check
 ```
+
+Migration `0004_manage_messages` widens the role-permission check without granting
+moderation to any existing or default role. `/readyz` requires this revision.
+Coordinate the migration and Servers process replacement: the previous image
+requires `0003_owner_membership_backfill` and becomes unready after the upgrade.
+Communications already understands the request; moderation remains denied until
+the new Servers version and schema are available.
+
+To restore the previous image, first explicitly remove any `manage_messages`
+grants, downgrade to `0003_owner_membership_backfill`, then restart the previous
+Servers version. The downgrade fails transactionally while such grants exist,
+preserving both permissions and revision history. No new environment variable or
+dependency is required.
 
 Generate a revision after adding or changing models:
 

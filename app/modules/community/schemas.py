@@ -18,7 +18,7 @@ from pydantic import (
     model_validator,
 )
 
-AccessPermission = Literal["view_channels", "send_messages", "connect_voice"]
+AccessPermission = Literal["view_channels", "send_messages", "connect_voice", "manage_messages"]
 
 _CURSOR_PREFIX = "v1."
 _MAX_CURSOR_LENGTH = 512
@@ -96,9 +96,11 @@ class ChannelAccessDecisionRequest(BaseModel):
     permission: AccessPermission = Field(
         default="view_channels",
         description=(
-            "Single-channel decision: send_messages requires a text channel; connect_voice "
-            "requires a voice channel. Ordinary members need view_channels and the requested "
-            "permission; owners and administrators bypass grants, never channel kind."
+            "Single-channel decision: send_messages and manage_messages require a text channel; "
+            "connect_voice requires a voice channel. Ordinary members need view_channels and "
+            "the requested permission, possibly from different roles. Message moderation does "
+            "not require send_messages. Owners and administrators bypass grants, never channel "
+            "kind or current membership."
         ),
     )
     limit: StrictInt | None = Field(default=None, ge=1, le=100)
