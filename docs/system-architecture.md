@@ -44,6 +44,7 @@ flowchart TB
   gateway -->|HTTP routes| notifications
 
   broker["RabbitMQ · provisioned"]
+  unreadBus["discordia.notifications.unread<br/>planned durable topic exchange"]
   users -->|Password-recovery email work| broker
   users -. "Other security events" .-> broker
   servers -->|Committed membership joins| broker
@@ -53,6 +54,11 @@ flowchart TB
   notifications -->|Channel-state purge receipt| broker
   broker -->|Message-created channel activity| notifications
   communications <-->|Transient per-channel realtime fan-out| broker
+  notifications -. "Planned unread outbox invalidations and checkpoints" .-> unreadBus
+  unreadBus -. "Planned queue bound per active process" .-> communications
+  communications -. "Planned subscribe / invalidate controls<br/>over existing /ws" .-> gateway
+  gateway -. "Existing /ws route; planned unread controls" .-> web
+  gateway -. "Existing /ws route; planned unread controls" .-> mobile
   broker -->|Membership access projection| notifications
   broker -->|Password-recovery email work| notifications
   broker -->|Channel deletion request| notifications
@@ -84,7 +90,7 @@ flowchart TB
   classDef planned fill:#fff4d6,stroke:#b7791f,color:#553c13;
   class gateway,users,servers,communications,notifications,broker foundation;
   class usersDb,serversDb,communicationsDb,notificationsDb database;
-  class web,mobile,backoffice,smtp,objects,observability,voice,traversal planned;
+  class web,mobile,backoffice,smtp,objects,observability,voice,traversal,unreadBus planned;
 ```
 
 Solid edges show implemented routing/database wiring; dotted edges show planned
@@ -199,6 +205,12 @@ commits may leave unreferenced objects, but cannot overwrite an existing avatar.
 Provider retention and Servers icon integration remain pending. See the Users
 [profile update decision](../../discordia-users/docs/adr/0008-profile-updates-and-avatar-storage.md)
 and [local configuration](../README.md#avatar-storage).
+
+The planned live unread path is not implemented or deployed by DIS-272. Its normative
+wire fields, publication recovery, and fixtures live in the
+[live unread notification contract](contracts/unread-notifications-v1.md) and
+[ADR 0006](adr/0006-live-unread-notifications.md). The diagram's dotted unread edges
+show the agreed design over existing infrastructure, not current runtime behavior.
 
 Local Compose also provides a persistent, create-only image origin for browser
 avatar testing without Cloudinary credentials. Users alone sends authenticated
