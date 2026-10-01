@@ -9,9 +9,17 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_session
-from app.modules.community.deps import get_current_user_id, get_invitation_service
+from app.modules.community.administration import AdministrativeActor, list_administrative_servers
+from app.modules.community.administration_repository import SqlAlchemyAdministrativeServerRepository
+from app.modules.community.deps import (
+    get_administrative_actor,
+    get_current_user_id,
+    get_invitation_service,
+)
 from app.modules.community.invitations import InvitationService, InvitationUnavailableError
 from app.modules.community.schemas import (
+    AdminServerListQuery,
+    AdminServerListResponse,
     ChannelDeletionResponse,
     ChannelDetailResponse,
     CreateChannelRequest,
@@ -86,6 +94,35 @@ async def list_servers_endpoint(
 ) -> ServerListResponse:
     """Keep private navigation data out of shared HTTP caches."""
     result = await list_member_servers(session, user_id, query.limit, query.cursor)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.get(
+    "/admin",
+    response_model=AdminServerListResponse,
+    summary="List all platform servers for staff",
+    description=(
+        "List servers by descending creation time and UUID, with current member counts. "
+        "Search by literal case-insensitive name prefix. Restart pagination after changing "
+        "the search or when the cursor's server no longer exists or matches."
+    ),
+    responses={401: {"description": "Invalid identity"}, 403: {"description": "Staff required"}},
+)
+async def list_administrative_servers_endpoint(
+    query: Annotated[AdminServerListQuery, Query()],
+    actor: Annotated[AdministrativeActor, Depends(get_administrative_actor)],
+    session: DbSession,
+    response: Response,
+) -> AdminServerListResponse:
+    """Delegate global staff authorization and keep the resulting page out of caches."""
+    result = await list_administrative_servers(
+        SqlAlchemyAdministrativeServerRepository(session),
+        actor,
+        limit=query.limit,
+        q=query.q,
+        cursor=query.cursor,
+    )
     response.headers["Cache-Control"] = "no-store"
     return result
 
