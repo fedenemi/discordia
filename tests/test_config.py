@@ -4,6 +4,81 @@ from pydantic import ValidationError
 from app.core.config import DatabaseMigrationSettings, DatabaseSettings, Settings
 
 
+@pytest.mark.parametrize(
+    "group",
+    [
+        ("CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"),
+        ("CDN_UPLOAD_URL", "CDN_PUBLIC_URL", "CDN_UPLOAD_CREDENTIAL"),
+    ],
+)
+@pytest.mark.parametrize("present", [(0,), (1,), (2,), (0, 1), (0, 2), (1, 2)])
+def test_icon_provider_rejects_partial_configuration(monkeypatch, group, present):
+    _set_runtime_environment(monkeypatch)
+    for name in (
+        *group,
+        "CLOUDINARY_CLOUD_NAME",
+        "CLOUDINARY_API_KEY",
+        "CLOUDINARY_API_SECRET",
+        "CDN_UPLOAD_URL",
+        "CDN_PUBLIC_URL",
+        "CDN_UPLOAD_CREDENTIAL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    values = (
+        ("test-cloud", "test-key", "test-secret")
+        if group[0].startswith("CLOUDINARY")
+        else (
+            "http://127.0.0.1:18009/upload",
+            "http://127.0.0.1:18009/server-icons",
+            "test-only-credential",
+        )
+    )
+    for index in present:
+        monkeypatch.setenv(group[index], values[index])
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+@pytest.mark.parametrize("environment", ["production", "render"])
+def test_local_icon_provider_is_forbidden_in_production(monkeypatch, environment):
+    _set_runtime_environment(monkeypatch)
+    monkeypatch.setenv("DISCORDIA_ENVIRONMENT", environment)
+    monkeypatch.setenv("GATEWAY_SERVICE_CREDENTIAL", "test-only-gateway")
+    monkeypatch.setenv("CDN_UPLOAD_URL", "http://127.0.0.1:18009/upload")
+    monkeypatch.setenv("CDN_PUBLIC_URL", "http://127.0.0.1:18009/server-icons")
+    monkeypatch.setenv("CDN_UPLOAD_CREDENTIAL", "test-only-credential")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "ftp://127.0.0.1/upload",
+        "http://user:password@127.0.0.1/upload",
+        "http://127.0.0.1/upload?credential=private",
+        "http://127.0.0.1/upload#fragment",
+    ],
+)
+def test_local_icon_configuration_rejects_unsafe_urls(monkeypatch, url):
+    _set_runtime_environment(monkeypatch)
+    monkeypatch.setenv("CDN_UPLOAD_URL", url)
+    monkeypatch.setenv("CDN_PUBLIC_URL", "http://127.0.0.1:18009/server-icons")
+    monkeypatch.setenv("CDN_UPLOAD_CREDENTIAL", "test-only-credential")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+def test_icon_credentials_are_masked_in_settings_representation(monkeypatch):
+    _set_runtime_environment(monkeypatch)
+    monkeypatch.setenv("CLOUDINARY_CLOUD_NAME", "test-cloud")
+    monkeypatch.setenv("CLOUDINARY_API_KEY", "test-only-key")
+    monkeypatch.setenv("CLOUDINARY_API_SECRET", "test-only-secret")
+    settings = Settings(_env_file=None)
+    assert "test-only-secret" not in repr(settings)
+    assert "test-only-key" not in repr(settings)
+
+
 def _set_runtime_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Provide the unrelated required database settings for config tests."""
     monkeypatch.setenv("DATABASE_HOST", "servers-db")
