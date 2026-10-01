@@ -290,8 +290,10 @@ and [Database roles](docs/database-roles.md) for the operational boundaries. The
 [repository workflow](docs/repository-workflow.md) defines the shared branch, pull
 request, and CI rules; [engineering standards](docs/engineering-standards.md)
 define the shared architecture guardrails. [System architecture](docs/system-architecture.md)
-records service ownership and communication boundaries. Architecture decisions
-are recorded under `docs/adr`, including the
+records service ownership and communication boundaries. The
+[agreed but not-yet-implemented live unread notification contract](docs/contracts/unread-notifications-v1.md)
+and its [decision record](docs/adr/0006-live-unread-notifications.md) record the
+selected design; other architecture decisions are recorded under `docs/adr`, including the
 [local Users signing-key handoff](docs/adr/0003-local-users-signing-key-handoff.md) and
 [local password-recovery wiring](docs/adr/0004-local-password-recovery-wiring.md).
 [Work templates](docs/templates.md) provide the
