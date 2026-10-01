@@ -34,7 +34,10 @@ beforeEach(() => {
   setAuthenticatedUser(user);
   window.history.replaceState(null, '', '/home');
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 function show(
   adapter: ServersAdapter = mockServersAdapter,
   messagesAdapter: ChannelMessagesWithHistoryAdapter = mockChannelMessagesAdapter,
@@ -57,6 +60,208 @@ function show(
 function click(name: string) {
   fireEvent.click(screen.getByRole('button', { name }));
 }
+
+describe('Optional Web server icon (DIS-265)', () => {
+  function service() {
+    return {
+      ...mockServersAdapter,
+      list: vi.fn().mockResolvedValue({ servers: [], nextCursor: null }),
+      create: vi.fn().mockResolvedValue(serverDetail),
+      open: vi.fn().mockResolvedValue(serverDetail),
+    };
+  }
+
+  function picker() {
+    const button = screen.getByRole('button', { name: 'Elegir imagen' });
+    const input = button
+      .closest('form')
+      ?.querySelector<HTMLInputElement>('input[type="file"]');
+    if (!input) throw new Error('The image action must own a file input');
+    return input;
+  }
+
+  function select(file?: File) {
+    click('Elegir imagen');
+    fireEvent.change(picker(), { target: { files: file ? [file] : [] } });
+  }
+
+  it('previews, replaces, preserves on cancel, removes and releases owned URLs', async () => {
+    const create = vi
+      .fn()
+      .mockReturnValueOnce('blob:first')
+      .mockReturnValueOnce('blob:second');
+    const revoke = vi.fn();
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = create;
+        static revokeObjectURL = revoke;
+      },
+    );
+    const adapter = service();
+    show(adapter);
+    click('＋ Crear servidor');
+    expect(picker().type).toBe('file');
+    select(new File(['first'], 'first.png', { type: 'image/png' }));
+    expect(document.querySelector('img[src="blob:first"]')).not.toBeNull();
+    select();
+    expect(document.querySelector('img[src="blob:first"]')).not.toBeNull();
+    expect(revoke).not.toHaveBeenCalled();
+    select(new File(['second'], 'second.webp', { type: 'image/webp' }));
+    expect(revoke).toHaveBeenCalledWith('blob:first');
+    expect(document.querySelector('img[src="blob:second"]')).not.toBeNull();
+    click('Quitar imagen');
+    expect(revoke).toHaveBeenCalledWith('blob:second');
+    expect(document.querySelector('img[src^="blob:"]')).toBeNull();
+    expect(adapter.create).not.toHaveBeenCalled();
+  });
+
+  it('releases a selected preview when leaving the creation form', () => {
+    const revoke = vi.fn();
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = vi.fn().mockReturnValue('blob:owned');
+        static revokeObjectURL = revoke;
+      },
+    );
+    show(service());
+    click('＋ Crear servidor');
+    select(new File(['fixture'], 'icon.png', { type: 'image/png' }));
+    click('Cancelar');
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:owned');
+  });
+
+  it('creates with initials when the image is omitted or removed', async () => {
+    const adapter = service();
+    show(adapter);
+    click('＋ Crear servidor');
+    fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
+      target: { value: 'La Taberna' },
+    });
+    expect(screen.getByText('LA')).toBeInTheDocument();
+    click('Crear servidor');
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    expect(adapter.create).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'La Taberna' }),
+    );
+    expect(adapter.create.mock.calls[0][0].icon).toBeUndefined();
+  });
+
+  it.each([
+    new File(['fixture'], 'icon.gif', { type: 'image/gif' }),
+    new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'large.png', {
+      type: 'image/png',
+    }),
+  ])(
+    'shows safe feedback for an unsupported or oversized selection',
+    async (file) => {
+      vi.stubGlobal(
+        'URL',
+        class extends URL {
+          static createObjectURL = vi.fn().mockReturnValue('blob:corrected');
+          static revokeObjectURL = vi.fn();
+        },
+      );
+      const adapter = service();
+      show(adapter);
+      click('＋ Crear servidor');
+      select(file);
+      fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
+        target: { value: 'La Taberna' },
+      });
+      click('Crear servidor');
+      expect(
+        screen.getAllByRole('alert').some((node) => Boolean(node.textContent)),
+      ).toBe(true);
+      expect(adapter.create).not.toHaveBeenCalled();
+
+      select(new File(['fixture'], 'corrected.png', { type: 'image/png' }));
+      click('Crear servidor');
+      await screen.findByRole('heading', { name: 'La Taberna' });
+      expect(adapter.create).toHaveBeenCalledOnce();
+      expect(adapter.create.mock.calls[0][0].icon).toMatchObject({
+        fileName: 'corrected.png',
+        mimeType: 'image/png',
+      });
+    },
+  );
+
+  it('allows an iconless creation after explicitly removing a rejected selection', async () => {
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = vi.fn().mockReturnValue('blob:selected');
+        static revokeObjectURL = vi.fn();
+      },
+    );
+    const adapter = service();
+    show(adapter);
+    click('＋ Crear servidor');
+    fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
+      target: { value: 'La Taberna' },
+    });
+    select(new File(['fixture'], 'original.png', { type: 'image/png' }));
+    select(new File(['fixture'], 'rejected.gif', { type: 'image/gif' }));
+    click('Crear servidor');
+    expect(adapter.create).not.toHaveBeenCalled();
+    click('Descartar selección');
+    expect(document.querySelector('img[src^="blob:"]')).toBeNull();
+    click('Crear servidor');
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    expect(adapter.create).toHaveBeenCalledOnce();
+    expect(adapter.create.mock.calls[0][0].icon).toBeUndefined();
+  });
+
+  it('keeps the preview and safe feedback after upload failure without navigating', async () => {
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = vi.fn().mockReturnValue('blob:retry');
+        static revokeObjectURL = vi.fn();
+      },
+    );
+    const adapter = service();
+    adapter.create.mockRejectedValueOnce(new Error('private-provider-secret'));
+    show(adapter);
+    click('＋ Crear servidor');
+    fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
+      target: { value: 'La Taberna' },
+    });
+    select(new File(['fixture'], 'icon.png', { type: 'image/png' }));
+    click('Crear servidor');
+    await screen.findByText(/No pudimos/);
+    expect(
+      screen.queryByText('private-provider-secret'),
+    ).not.toBeInTheDocument();
+    expect(document.querySelector('img[src="blob:retry"]')).not.toBeNull();
+    expect(
+      screen.getByRole('heading', { name: 'Crear servidor' }),
+    ).toBeInTheDocument();
+  });
+
+  it('renders stored icons in list and detail and falls back to initials on image failure', async () => {
+    const iconUrl = 'https://images.example.test/server.png';
+    const adapter = service();
+    adapter.list.mockResolvedValue({
+      servers: [{ ...serverDetail, iconUrl }],
+      nextCursor: null,
+    });
+    adapter.open.mockResolvedValue({ ...serverDetail, iconUrl });
+    show(adapter);
+    await screen.findByRole('button', { name: 'Abrir La Taberna' });
+    const cardImage = document.querySelector(`img[src="${iconUrl}"]`);
+    expect(cardImage).not.toBeNull();
+    fireEvent.error(cardImage!);
+    expect(screen.getByText('LA')).toBeInTheDocument();
+    click('Abrir La Taberna');
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    const detailImage = document.querySelector(`img[src="${iconUrl}"]`);
+    expect(detailImage).not.toBeNull();
+    fireEvent.error(detailImage!);
+    expect(screen.getByText('LA')).toBeInTheDocument();
+  });
+});
 
 describe('Server UI journey', () => {
   it('creates from an empty list, opens default channels and navigates back', async () => {
