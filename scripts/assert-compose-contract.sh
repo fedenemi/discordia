@@ -163,10 +163,11 @@ test "$(value '.services.notifications.ports[0].target')" = '8080'
 
 echo 'Compose contract assertions passed.'
 
-# Storage credentials belong only to the Users runtime, never clients or migrations.
+# Storage credentials belong only to Users and Servers runtimes.
 for variable in CLOUDINARY_CLOUD_NAME CLOUDINARY_API_KEY CLOUDINARY_API_SECRET; do
   test "$(jq -r --arg variable "$variable" '.services.users.environment[$variable]' <<<"$config")" = ''
+  test "$(jq -r --arg variable "$variable" '.services.servers.environment[$variable]' <<<"$config")" = ''
   jq -e --arg variable "$variable" \
-    '[.services | to_entries[] | select(.key != "users") | .value.environment // {} | has($variable)] | any | not' \
+    '[.services | to_entries[] | select(.key != "users" and .key != "servers") | .value.environment // {} | has($variable)] | any | not' \
     <<<"$config" >/dev/null
 done
