@@ -110,6 +110,51 @@ newest membership first, in pages of up to 100. Pass the returned `next_cursor`
 as `cursor` for the next page; a missing or foreign cursor is rejected. No
 server names or membership lists are cached in the client as authority.
 
+### Administrative server listing
+
+Staff uses `GET /api/v1/servers/admin` through Gateway. The endpoint lists all
+existing servers, including communities the staff user has never joined. Gateway
+supplies current `X-Discordia-Is-Staff` from Users session validation; server owners
+and community administrators without global staff authority receive `403`.
+Clients must not supply these trusted headers themselves. A missing, duplicate,
+or noncanonical staff header is rejected with `401`. Direct service access still
+requires network isolation or the existing `GATEWAY_SERVICE_CREDENTIAL` protection.
+
+Query parameters:
+
+- `q`: optional literal name prefix, case-insensitive, with surrounding whitespace
+  removed; an empty prefix lists all servers. Maximum length is 100 characters.
+  For example, `q=dis` matches `Discordia`, while `q=cord` does not. `%`, `_`, and
+  backslash are literal characters, not search wildcards.
+- `limit`: page size, default 50, minimum 1 and maximum 100.
+- `cursor`: the UUID returned as `next_cursor` from the preceding page.
+
+Results are ordered by descending creation time and UUID. Each server summary
+contains `id`, `name`, `member_count`, and `created_at`.
+
+`member_count` includes the owner and every current membership row, independently
+of role assignments and the user's global account state. No private messages,
+membership details, or user profiles are returned. Metadata and counts share one
+database statement snapshot; separate requests reflect intervening committed changes.
+Responses, including expected administrative errors, use `Cache-Control: no-store`.
+
+Restart from the first page when changing `q`. An unknown cursor, or one whose server
+was removed or no longer matches the search, returns `422`; restart rather than retrying
+that cursor. A last page has `next_cursor: null`, and an empty result has `servers: []`.
+Existing indexes support this contract; no new migration or environment variable is needed.
+
+Verify real login, paging, forged-header rejection and loss of staff authority with:
+
+```bash
+bash scripts/assert-admin-server-list-contract.sh \
+  ../discordia-infra/.env.test.example ../discordia-infra/compose.test.yaml
+```
+
+The runner builds real Users, Gateway and Servers in its own Compose project, uses
+ephemeral databases and dynamically allocated ports, and stops its own containers
+afterward. Session credentials stay out of output. The Backoffice screen is delivered
+separately by DIS-242; Web and Android do not consume this administrative endpoint.
+
 `GET /api/v1/servers/{server_id}` returns each channel's current `topic` and
 `version`. Authorized owners, administrators, and members with
 `manage_channels` can send `PATCH /api/v1/servers/{server_id}/channels/{channel_id}`
