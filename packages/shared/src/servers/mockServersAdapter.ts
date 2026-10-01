@@ -4,7 +4,9 @@ import {
   normalizeChannelInput,
   validateChannelName,
   validateChannelTopic,
+  validateServerIcon,
   validateServerName,
+  type CreateServerInput,
   type CreateChannelInput,
   type ServerDetail,
   type ServersAdapter,
@@ -48,14 +50,16 @@ export const mockServersAdapter: ServersAdapter = {
     if (!server) throw new ServerError('Este servidor no está disponible.');
     return server;
   },
-  async create(name) {
-    const error = validateServerName(name);
-    if (error) throw new ServerError(error);
+  async create(input: CreateServerInput) {
+    const nameError = validateServerName(input.name);
+    if (nameError) throw new ServerError(nameError);
+    const iconError = input.icon ? validateServerIcon(input.icon) : undefined;
+    if (iconError) throw new ServerError(iconError);
     await waitForSession();
     const id = `demo-server-${++nextId}`;
     const server: ServerDetail = {
       id,
-      name: name.trim(),
+      name: input.name.trim(),
       canDeleteChannels: true,
       channels: [
         { id: `${id}-text`, name: 'general', kind: 'text' },
