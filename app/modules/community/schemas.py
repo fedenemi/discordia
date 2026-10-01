@@ -262,6 +262,34 @@ class ServerNavigationResponse(BaseModel):
     can_delete_channels: bool
 
 
+class AdminServerListQuery(BaseModel):
+    """Bound administrative discovery and normalize its literal name prefix."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    q: str = Field(default="", max_length=100, description="Case-insensitive name prefix.")
+    limit: int = Field(default=50, ge=1, le=100)
+    cursor: UUID | None = None
+
+    @field_validator("q")
+    @classmethod
+    def normalize_prefix(cls, value: str) -> str:
+        """An empty or whitespace-only prefix requests the complete bounded list."""
+        return value.strip()
+
+
+class AdminServerSummary(BaseModel):
+    id: UUID
+    name: str
+    member_count: int = Field(ge=0)
+    created_at: AwareDatetime
+
+
+class AdminServerListResponse(BaseModel):
+    servers: list[AdminServerSummary]
+    next_cursor: UUID | None
+
+
 class ServerListQuery(BaseModel):
     """Bound each member's navigation list to one database-backed page."""
 
