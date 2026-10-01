@@ -25,6 +25,31 @@ Users: registration, login, recovery, federated login, PIN registration, 2FA. Pr
 
 A story is done only when its frontend and owning backend flow jointly satisfy the statement criteria, relevant loading/empty/error states exist, and browser evidence or automated tests cover the flow. Theme and locale are verified when internationalization is included. Gateway integration requires an approved contract.
 
+## Server creation with optional icon (DIS-265)
+
+Web server creation offers an optional JPEG, PNG, or WebP file up to 5 MiB.
+The form previews a selected file, supports replacement and removal, and releases
+its object URL when no longer needed. A successful response supplies the stored
+icon URL for server cards and detail; missing or failed images fall back to
+initials. Iconless creation continues to use the existing JSON request.
+
+Automated coverage is authored in apps/web/src/features/servers/ServersScreen.test.tsx
+and the shared server adapter and hook suites. Verification 13 passed App
+validation with Node 22.22.3/npm 11.19.0: Web 99 tests (88.56% coverage),
+Shared 323 (89.57%), Mobile 90, format, lint, typecheck, Web build and Android/iOS
+exports. The Web Docker build exited 0.
+
+Verification 8 confirmed the hidden input is 1 px wide with zero min-height,
+padding, and border; at 320 px the document scroll width is 320 px. Manual
+Gateway-backed Web checks created a server with an icon and confirmed the
+stored image after reload and new authentication. Iconless creation showed
+initials; provider failure preserved the form and preview and created no partial
+database rows. Verification 13 accepted AC1–AC4 on a rebuilt Android 16/API 36
+release APK, including native safe-error feedback and unchanged database
+snapshots. See [server acceptance evidence](../../../docs/servers-ui.md) for
+APK identity and local-verification limits. The broader Servers story row above
+stays pending.
+
 ## Registration integration
 
 The Web registration form calls `POST /api/v1/users` through the Gateway with
