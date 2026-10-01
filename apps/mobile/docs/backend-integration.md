@@ -16,8 +16,8 @@ paginated membership list use the versioned Servers contracts through the Gatewa
 Creation keeps the existing JSON request when no image is selected and uses
 multipart through Gateway for an optional JPEG, PNG, or WebP icon up to 5 MiB.
 The icon picker and UI are implemented; automated and Web flows verify the
-Gateway/storage integration. End-to-end Mobile and physical Android acceptance
-remain pending. Mobile channel creation uses the merged
+Gateway/storage integration. Android 16/API 36 release-APK acceptance passed
+AC1–AC4; physical-device and production acceptance remain pending. Mobile channel creation uses the merged
 DIS-121 contract with shared validation and the production Gateway transport.
 That transport and the native screen were verified on physical Android against
 the local integrated stack. The authenticated own-profile route now reads and
@@ -137,8 +137,8 @@ service code.
 | Read server and text-channel unread snapshots      | Versioned HTTP through the gateway                            | DIS-156 snapshot integrated; physical Android pending                             |
 | Change a role or load another list                 | Versioned HTTP through the gateway                            | Contract pending                                                                  |
 | Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending                            |
-| Deliver presence, room changes, or call signaling  | Authenticated WebSocket through the gateway to Communications | Protocol pending                                                                  |
-| Send audio, video, or screen frames                | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending                                         |
+| Deliver voice-room changes and call signaling      | Authenticated WebSocket through the gateway to Communications | Native voice client implemented; physical acceptance pending                      |
+| Send voice audio                                   | Peer-to-peer native WebRTC                                    | No STUN/TURN; physical and cross-client audio pending                             |
 | Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending                                   |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
@@ -275,6 +275,12 @@ Before implementing a mobile WebSocket client, additionally agree on:
   payloads.
 
 ## Mobile-specific rules
+
+Voice uses Shared's validated room protocol and the existing Mobile session
+boundary. `connected` confirms socket readiness; `voice_joined` confirms admission
+after Servers' `connect_voice` decision. Native permission, capture and WebRTC
+stay in Mobile. Route blur, background, denied admission or lost connection stop
+capture and peers. See [voice setup and acceptance](voice.md).
 
 `EXPO_PUBLIC_API_BASE_URL` is the public gateway address embedded in the client
 build. A physical device cannot reach the development machine through its own

@@ -19,6 +19,7 @@ vi.mock('expo-image-picker', () => ({
 }));
 vi.mock('expo-crypto', () => ({ randomUUID: mocks.uuid }));
 vi.mock('expo-router', () => ({ useFocusEffect: vi.fn() }));
+vi.mock('../voice/VoiceChannel', () => ({ VoiceChannel: () => null }));
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
 vi.mock('../../components/ui/KeyboardAwareScrollView', () => ({
   KeyboardAwareScrollView: ({ children }: PropsWithChildren) =>

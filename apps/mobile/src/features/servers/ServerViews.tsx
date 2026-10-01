@@ -34,6 +34,7 @@ import {
   ServerIconPickerError,
 } from '../../core/mobileServerIconPicker';
 import { ChannelConversation } from '../messages/ChannelConversation';
+import { VoiceChannel } from '../voice/VoiceChannel';
 import { CreateChannelForm } from './CreateChannelForm';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { InvitationsPanel } from './InvitationsPanel';
@@ -307,17 +308,13 @@ export function ServerDetails({
                 .map(channel => (
                   <View key={channel.id} style={styles.channelRow}>
                     <Pressable
-                      accessibilityRole={kind === 'text' ? 'button' : undefined}
-                      accessibilityLabel={
-                        kind === 'text'
-                          ? `Abrir canal ${channel.name}${
-                              unread.snapshots[id]?.unreadChannelIds.includes(channel.id)
-                                ? ', actividad sin leer'
-                                : ''
-                            }`
-                          : undefined
-                      }
-                      disabled={kind !== 'text'}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Abrir canal ${channel.name}${
+                        kind === 'text' &&
+                        unread.snapshots[id]?.unreadChannelIds.includes(channel.id)
+                          ? ', actividad sin leer'
+                          : ''
+                      }`}
                       onPress={() => openChannel(channel.id)}
                       style={({ pressed }) => [
                         styles.channelButton,
@@ -330,11 +327,9 @@ export function ServerDetails({
                       unread.snapshots[id]?.unreadChannelIds.includes(channel.id) ? (
                         <UnreadBadge label="Sin leer" accessible={false} />
                       ) : null}
-                      {kind === 'text' && (
-                        <Text style={styles.channelArrow} accessibilityElementsHidden>
-                          →
-                        </Text>
-                      )}
+                      <Text style={styles.channelArrow} accessibilityElementsHidden>
+                        →
+                      </Text>
                     </Pressable>
                     {state.data?.canDeleteChannels && (
                       <ServerButton
@@ -351,7 +346,6 @@ export function ServerDetails({
                 ))}
             </View>
           ))}
-          <Text style={styles.hint}>Las llamadas estarán disponibles próximamente.</Text>
         </>
       )}
     </KeyboardAwareScrollView>
@@ -373,6 +367,18 @@ export function ChannelRoute({
 }) {
   const state = useServerDetail(serverId, mobileServersAdapter);
   const channel = state.data?.channels.find(({ id }) => id === channelId);
+
+  if (channel?.kind === 'voice') {
+    return (
+      <VoiceChannel
+        key={`${serverId}/${channelId}`}
+        serverId={serverId}
+        channelId={channelId}
+        channelName={channel.name}
+        back={back}
+      />
+    );
+  }
 
   if (state.data && channel?.kind === 'text') {
     return (
@@ -396,14 +402,6 @@ export function ChannelRoute({
         <View style={styles.errorBox}>
           <Text accessibilityRole="alert" style={styles.error}>
             Este canal no está disponible.
-          </Text>
-          <ServerButton title="Volver al servidor" onPress={back} />
-        </View>
-      )}
-      {channel?.kind === 'voice' && (
-        <View style={styles.errorBox}>
-          <Text accessibilityRole="alert" style={styles.error}>
-            Las llamadas de voz estarán disponibles próximamente.
           </Text>
           <ServerButton title="Volver al servidor" onPress={back} />
         </View>

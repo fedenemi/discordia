@@ -2,7 +2,7 @@ import { act, createElement, type PropsWithChildren } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ServerError, type ServerDetail } from '@discordia/shared';
-import { ServerDetails } from './ServerViews';
+import { ChannelRoute, ServerDetails } from './ServerViews';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -13,6 +13,9 @@ const adapter = vi.hoisted(() => ({
 
 vi.mock('../../core/mobileServersAdapter', () => ({ mobileServersAdapter: adapter }));
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
+vi.mock('../voice/VoiceChannel', () => ({
+  VoiceChannel: (props: Record<string, unknown>) => createElement('VoiceRoom', props),
+}));
 vi.mock('expo-router', () => ({ useFocusEffect: vi.fn() }));
 vi.mock('expo-crypto', () => ({ randomUUID: vi.fn() }));
 vi.mock('expo-image-picker', () => ({
@@ -104,7 +107,7 @@ beforeEach(() => {
 
 afterEach(() => vi.clearAllMocks());
 
-describe('Mobile channel deletion', () => {
+describe('Mobile server details and channel navigation', () => {
   it('renders the stored server icon and falls back to initials on failure', async () => {
     const uri = 'https://images.example.test/server.png';
     adapter.open.mockResolvedValue({ ...detail, iconUrl: uri });
@@ -114,6 +117,39 @@ describe('Mobile channel deletion', () => {
     expect(images[0].props.source).toEqual({ uri });
     await act(async () => images[0].props.onError());
     expect(findText(view.container, 'CO')).toBeDefined();
+    await act(async () => view.unmount());
+  });
+
+  it('opens voice navigation and supplies the selected room to the native screen', async () => {
+    adapter.open.mockResolvedValue({
+      ...detail,
+      channels: [{ id: 'voice-1', name: 'Sala', kind: 'voice' }],
+    });
+    const openChannel = vi.fn();
+    const view = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () =>
+      view.render(
+        <ServerDetails id="server-1" back={vi.fn()} openChannel={openChannel} />,
+      ),
+    );
+    await press(view.container, 'Abrir canal Sala');
+    expect(openChannel).toHaveBeenCalledWith('voice-1');
+    await act(async () =>
+      view.render(
+        <ChannelRoute
+          serverId="server-1"
+          channelId="voice-1"
+          messagesAdapter={{ connect: vi.fn() }}
+          back={vi.fn()}
+        />,
+      ),
+    );
+    const voice = view.container.queryAll(node => node.type === 'VoiceRoom')[0];
+    expect(voice.props).toMatchObject({
+      serverId: 'server-1',
+      channelId: 'voice-1',
+      channelName: 'Sala',
+    });
     await act(async () => view.unmount());
   });
   it('hides deletion without the current Servers capability', async () => {

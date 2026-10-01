@@ -153,8 +153,9 @@ pending for later user review.
 ## Channel-message UI
 
 DIS-136 provides a Mobile text-channel route and composer behind the shared
-`ChannelMessagesAdapter`. Text channels open from server detail; voice channels
-remain non-interactive. Mobile defaults to the native bearer-authenticated
+`ChannelMessagesAdapter`. Text channels open from server detail. Voice channels
+now open the native voice screen; see [voice setup and acceptance](voice.md).
+Mobile defaults to the native bearer-authenticated
 Gateway `/ws` adapter; fixture injection remains available for tests. Shared
 code owns validation, sequence ordering, and acknowledgement/broadcast
 deduplication. The screen presents connection, empty, validation, sending,
