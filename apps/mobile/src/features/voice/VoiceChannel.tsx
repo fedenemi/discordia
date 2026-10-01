@@ -1,0 +1,150 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { AppState, ScrollView, Text, View } from 'react-native';
+import { getActiveSession } from '@discordia/shared';
+import { loadMobileConfig } from '../../core/config';
+import { mobileGatewaySession } from '../../core/mobileGatewaySession';
+import { ServerButton } from '../servers/ServerControls';
+import { styles } from '../servers/styles';
+import { MobileVoiceRoom, type MobileVoiceSnapshot } from './mobileVoiceRoom';
+
+const initial: MobileVoiceSnapshot = {
+  status: 'idle',
+  participants: [],
+  connectedPeers: 0,
+};
+const labels = {
+  idle: 'Todavía no entraste a la sala.',
+  microphone: 'Preparando el micrófono…',
+  connecting: 'Esperando autorización de la sala…',
+  joined: 'En la sala. El audio se conecta con cada participante.',
+  error: 'La llamada se interrumpió.',
+};
+
+/** A route may stay mounted while covered; native audio follows visibility. */
+function useVoiceVisibility(close: (message?: string) => void) {
+  const visible = useRef(false);
+  const focused = useRef(false);
+  // Expo routes can remain mounted when covered. Focus, not just unmount, owns audio.
+  useFocusEffect(
+    useCallback(() => {
+      focused.current = true;
+      visible.current = AppState.currentState === 'active';
+      return () => {
+        focused.current = false;
+        visible.current = false;
+        close();
+      };
+    }, [close]),
+  );
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      visible.current = focused.current && state === 'active';
+      if (!visible.current)
+        close('La app pasó a segundo plano. Volvé a unirte para hablar.');
+    });
+    return () => {
+      subscription.remove();
+      close();
+    };
+  }, [close]);
+
+  return visible;
+}
+
+/** Replace the whole attempt on retry so old native completions cannot update it. */
+function useVoiceAttempt(serverId: string, channelId: string) {
+  const [snapshot, setSnapshot] = useState(initial);
+  const room = useRef<MobileVoiceRoom | undefined>(undefined);
+
+  const close = useCallback((message?: string) => {
+    room.current?.close(message);
+    room.current = undefined;
+  }, []);
+
+  const visible = useVoiceVisibility(close);
+
+  function join() {
+    if (!visible.current) return;
+    close();
+    const attempt = new MobileVoiceRoom({
+      apiBaseUrl: loadMobileConfig().apiBaseUrl,
+      serverId,
+      channelId,
+      refreshSession: mobileGatewaySession.refresh,
+      onChange: next => {
+        if (room.current === attempt) setSnapshot(next);
+      },
+    });
+    room.current = attempt;
+    void attempt.join();
+  }
+
+  return { snapshot, join, close };
+}
+
+type VoiceChannelProps = {
+  serverId: string;
+  channelId: string;
+  channelName: string;
+  back: () => void;
+};
+
+export function VoiceChannel(props: VoiceChannelProps) {
+  const { serverId, channelId, channelName, back } = props;
+  const { snapshot, join, close } = useVoiceAttempt(serverId, channelId);
+  const busy = snapshot.status === 'microphone' || snapshot.status === 'connecting';
+  const joined = snapshot.status === 'joined';
+
+  return (
+    <ScrollView contentContainerStyle={styles.content}>
+      <Text style={styles.eyebrow}>CANAL DE VOZ</Text>
+      <Text accessibilityRole="header" style={styles.title}>
+        {channelName}
+      </Text>
+      <Text accessibilityLiveRegion="polite" style={styles.text}>
+        {labels[snapshot.status]}
+      </Text>
+      {snapshot.error && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {snapshot.error}
+        </Text>
+      )}
+      {!joined && (
+        <ServerButton
+          primary
+          disabled={busy}
+          title={busy ? 'Conectando…' : 'Unirme a voz'}
+          onPress={join}
+        />
+      )}
+      {joined && <VoiceParticipants snapshot={snapshot} />}
+      <Text style={styles.hint}>
+        Salir de esta pantalla o dejar la app en segundo plano corta la llamada.
+      </Text>
+      <ServerButton
+        title="Volver al servidor"
+        onPress={() => {
+          close();
+          back();
+        }}
+      />
+    </ScrollView>
+  );
+}
+
+function VoiceParticipants({ snapshot }: { snapshot: MobileVoiceSnapshot }) {
+  const userId = getActiveSession()?.identity.userId;
+  return (
+    <View style={styles.cardBody}>
+      <Text style={styles.subtitle}>Participantes: {snapshot.participants.length}</Text>
+      <Text style={styles.hint}>Conexiones de audio: {snapshot.connectedPeers}</Text>
+      {snapshot.participants.map((participant, index) => (
+        <Text key={participant.participant_id} style={styles.text}>
+          {participant.user_id === userId ? 'Tu cuenta' : `Participante ${index + 1}`}
+        </Text>
+      ))}
+    </View>
+  );
+}
