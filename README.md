@@ -64,11 +64,11 @@ distribution so both engines do not compete for WSL's Docker socket.
 The generated environment enables local password recovery through Mailpit and
 Notifications read/unread routes. It maps invitation links to the local Web app.
 An existing `.env` keeps its current feature switches; set the corresponding
-values below if those flows should run. Avatar uploads use the local image origin
-at `http://127.0.0.1:18009`; its immutable files survive Compose restarts in
-`discordia-local_cdn_data`. This simulates upload and browser delivery, not edge
-caching or image transformations. Server icons and other pending product
-capabilities do not become available by starting Compose.
+values below if those flows should run. Avatar and server-icon uploads use the
+local image origin at `http://127.0.0.1:18009`; immutable files survive Compose
+restarts in `discordia-local_cdn_data`. Server icon creation is available in
+the local stack. This origin simulates upload and image delivery, not edge
+caching or image transformations.
 
 For manual credential and key management instead, use the steps below:
 
@@ -120,35 +120,44 @@ separate least-privileged producer and consumer identities.
 Published ports bind to `127.0.0.1` by default. Containers use Compose DNS names
 such as `users-db:5432`; host processes use the published ports below.
 
-## Avatar storage
+## Image storage
 
-Compose uses a local image origin for avatar uploads when Cloudinary credentials are
-blank. Users sends authenticated uploads over the private Compose network; browsers
-read images from the loopback `CDN_HOST_PORT` (default `18009`). The origin stores
-create-only objects in a persistent volume and serves them with their image content
-type. It has no resizing, global edge cache, or object deletion. The port is local
-to this computer, so another device cannot load these avatar URLs without changing
-the public address and network setup.
+Compose provides one local image origin for Users avatars and Servers icons.
+Each service sends authenticated uploads over the private Compose network.
+Public reads are limited to generated immutable names under `/avatars/` and
+`/server-icons/`; the response supplies the URL used by Web and Mobile. The
+origin stores both object types in `discordia-local_cdn_data` and serves the
+matching image content type. It does not resize images, provide a global edge
+cache, or delete objects. The host port uses loopback by default, so another
+device needs a reachable address or a local port-forward to load those URLs.
 
-To test the real provider instead, set `USERS_CLOUDINARY_CLOUD_NAME`,
-`USERS_CLOUDINARY_API_KEY`, and `USERS_CLOUDINARY_API_SECRET` together in the
-ignored `.env`. Use a dedicated development Cloudinary account. Compose passes
-them only to Users; never put them in Web/Mobile variables or commit the values.
-Complete Cloudinary credentials take precedence over the local origin. Partial
-configuration fails Users startup with a safe setup error. Test Compose leaves
-both upload providers disabled.
+For Cloudinary testing, set each service's complete credential group in the
+ignored `.env`: `USERS_CLOUDINARY_CLOUD_NAME`,
+`USERS_CLOUDINARY_API_KEY`, and `USERS_CLOUDINARY_API_SECRET` for avatars;
+`SERVERS_CLOUDINARY_CLOUD_NAME`, `SERVERS_CLOUDINARY_API_KEY`, and
+`SERVERS_CLOUDINARY_API_SECRET` for server icons. Use a dedicated development
+account. Compose passes each group only to its owning runtime, never to Web,
+Mobile, Gateway, or migration jobs. Complete credentials take priority over the
+local origin; a partial group fails that service's startup. Leaving the groups
+blank selects local storage. Test Compose leaves both Cloudinary groups blank
+and uses its own temporary image origin.
 
-After updating credentials, recreate Users with the reviewed Users image.
-Requests go through Gateway to `PATCH /api/v1/users/me/profile` using multipart
-fields `name`, `description`, and
-`avatar`. Only Users writes avatar objects; server-icon integration is still pending.
+Compose supplies Servers with private upload and public URL settings for the
+local origin and reuses the existing `INTERNAL_SERVICE_CREDENTIAL` for
+authenticated writes. For direct Servers runtimes, set the unprefixed
+`CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and
+`CLOUDINARY_API_SECRET` as a complete group, or configure the local-only
+`CDN_UPLOAD_URL`, `CDN_PUBLIC_URL`, and `CDN_UPLOAD_CREDENTIAL` together.
+Servers rejects local CDN settings in production. See the
+[Servers creation guide](../discordia-servers/README.md#server-creation-and-optional-icons)
+for the request contract, upload limits, and provider failure behavior.
 
-Rollback from Cloudinary to local storage: blank all three values and recreate
-Users. Existing public avatar URLs remain readable at their original provider;
-new uploads use the local origin. Uploads use unique
-IDs to protect existing images when a database commit fails; replaced or orphaned
-objects are retained until a separate retention policy is agreed. Production
-provisioning and deletion of provider assets are outside this local setup.
+After changing credentials, recreate the owning API with its reviewed image.
+Existing avatar and icon URLs remain at the provider that created them; new
+uploads use the selected provider. Unique create-only IDs prevent overwriting an
+existing object. A database failure after upload may leave an unreferenced
+object, and this local origin has no deletion policy. Production credentials,
+provider retention, and asset cleanup must be managed separately.
 
 ## Start
 
@@ -178,7 +187,7 @@ docker compose up -d --build gateway web
 | Notifications API | `http://127.0.0.1:18005` | `notifications-db:5432` |
 | Gateway | `http://127.0.0.1:18006` | Backend service URLs |
 | Web client | `http://127.0.0.1:18008` | Gateway public URL |
-| Local avatar origin | `http://127.0.0.1:18009` | `cdn:8000` |
+| Local image origin | `http://127.0.0.1:18009` | `cdn:8000` |
 
 RabbitMQ is published on `127.0.0.1:5672`. Mailpit accepts SMTP on
 `127.0.0.1:1025` and exposes its UI at `http://127.0.0.1:8025`.
@@ -272,6 +281,42 @@ It also runs Notifications' real HTTP adapter against Communications to confirm 
 committed sequence (`200`), a missing sequence (`409`), and rejection after the
 deletion fence. It uses a temporary Compose project and storage.
 See the [Servers deletion event decision](../../discordia-servers/docs/adr/0002-channel-deletion-events.md).
+
+Verify optional server-icon creation, replay, and storage persistence through
+Gateway with an isolated temporary Compose project:
+
+```bash
+bash scripts/assert-server-icon-flow.sh .env.test.example compose.test.yaml
+```
+
+The assertion is designed to use temporary service contexts and storage, create
+and replay through Gateway, restart the local image origin, verify the returned
+image URL, and cover provider failure and rejected sessions. The probe keeps its
+Compose context inside Infra and uses separate URL shapes for Users and Servers.
+Verification 8 passed all seven network-probe tests, including distinct network
+names for temporary projects and rejection of external networks. The full
+icon-flow probe reached approved assertions for create, sequential/concurrent
+replay, origin restart and image read, provider failure, recovery read, and
+logout/session rejection. Replay channels are normalized by ID. The provider
+failure test pauses the CDN to preserve DNS, confirms Servers returns 502, and
+checks that database row counts remain unchanged; the read succeeds after the
+CDN resumes.
+
+Verification 13 reran both Compose configuration checks, the Compose contract,
+all shell syntax checks, Python compilation, and all seven network-probe tests;
+each exited 0. The isolated Gateway runner used the modified Servers and local
+CDN worktree contexts and exited 0 after releasing the Android acceptance hold.
+All create/replay, origin restart/read, provider failure/recovery, and session
+rejection assertions passed. Native Android acceptance also verified unchanged
+counts in seven database tables during provider failure and successful recovery.
+The temporary project containers were removed and its CDN volume was preserved.
+This supersedes the interrupted global-result limitation from Verification 8.
+No Infra executable configuration, production variables, or migrations changed
+in this pass.
+
+The current workflow selects `feature/DIS-265` for that issue PR, the target
+branch for other pull requests, and `dev` for the configured push event. GitHub
+Actions has not been run for this revision.
 
 Stop test dependencies with:
 

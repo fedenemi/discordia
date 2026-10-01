@@ -9,13 +9,13 @@ the production deployment definition.
 | Component | Local dependency |
 | --- | --- |
 | Users | PostgreSQL; optional Cloudinary development account for avatars |
-| Servers | PostgreSQL |
+| Servers | PostgreSQL; optional Cloudinary or local image origin for server icons |
 | Communications (two instances) | MongoDB, RabbitMQ, Servers access decisions, Notifications sequence validation |
 | Notifications | PostgreSQL, RabbitMQ, Mailpit |
 | Gateway | Backend services, Users public verification key; rate-limit counters stay in Kong memory |
 | Web | Gateway public URL embedded in the build |
 | Backoffice | Gateway public URL embedded in the build |
-| Local avatar origin | Persistent create-only image storage for Users; browser delivery on loopback |
+| Local image origin | Persistent create-only avatar and server-icon storage; public image delivery on loopback |
 
 The mobile client runs through Expo outside Compose. WebRTC media travels
 between clients, so there is no Voice or LiveKit container.
@@ -29,8 +29,11 @@ application. For example:
 ```text
 USERS_DATABASE_USER -> DATABASE_USER inside Users
 INTERNAL_SERVICE_CREDENTIAL -> Servers.INTERNAL_SERVICE_CREDENTIAL,
-  Communications.SERVERS_SERVICE_CREDENTIAL, Communications.INTERNAL_SERVICE_CREDENTIAL, and
-  Notifications.CHANNEL_READ_SERVICE_CREDENTIAL
+  Communications.SERVERS_SERVICE_CREDENTIAL,
+  Communications.INTERNAL_SERVICE_CREDENTIAL,
+  Notifications.CHANNEL_READ_SERVICE_CREDENTIAL,
+  CDN.CDN_UPLOAD_CREDENTIAL, Users.CDN_UPLOAD_CREDENTIAL, and
+  Servers.CDN_UPLOAD_CREDENTIAL
 ```
 
 `scripts/local-up.sh` is the first-run entry point. It creates the ignored
@@ -42,11 +45,12 @@ four healthy APIs and both Communications instances; Web starts after Gateway.
 The local Servers invitation URL points to Web's `/invite` route.
 On WSL checkouts located on a Windows drive, generated keys live in the WSL
 user's Linux home because the key validators require restricted Unix modes.
-Users uses the local image origin when Cloudinary credentials are blank. The
-origin receives the existing development internal credential from Compose for
-uploads, while reads are public and limited to immutable avatar paths. Its named
-volume survives `docker compose down`; Cloudinary credentials, when configured,
-select the real provider instead.
+Users and Servers use the local image origin when their own Cloudinary
+credentials are blank. Each sends authenticated uploads through the private
+Compose network using the existing internal credential; public reads are limited
+to immutable `/avatars/` and `/server-icons/` paths. The named volume survives
+`docker compose down`. Complete service-specific Cloudinary credentials select
+the external provider instead.
 
 Containers use internal DNS names. Host processes use loopback ports. API and
 data bind addresses remain separate so exposing an API for mobile testing does
@@ -146,14 +150,43 @@ The isolated `scripts/assert-channel-deletion-flow.sh` test also calls the real
 Notifications HTTP adapter against Communications before deletion (committed and
 missing sequence decisions) and after the deletion fence, using only the temporary
 test Compose API port.
+The isolated `scripts/assert-server-icon-flow.sh` test is intended to create and
+replay a server through Gateway, check image reads after restarting the local
+origin, and verify provider-failure and session-rejection behavior with temporary
+storage. Its current probe keeps the Compose context inside Infra and separates
+Users' base URLs from Servers' route URLs. Verification 8 passed all seven
+network-isolation tests, including distinct resolved network names for
+temporary projects and rejection of external networks. The Gateway icon-flow
+assertions passed for create, replay, origin restart/read, provider failure,
+read after recovery, and logout/session rejection. The provider-failure case
+pauses the CDN to preserve DNS, receives a confirmed Servers 502, and leaves
+database row counts unchanged. Verification 8's wrapper exit was unavailable
+because of an interruption during cleanup. Verification 10 reran the flow and
+the wrapper exited 0 after the cleanup hold was released; all assertions passed.
+The temporary project containers were removed and its CDN volume was preserved.
+See the [verification notes](../README.md#integration-tests).
 
-## Avatar storage
+## Image storage
 
-When Cloudinary credentials are blank, Users uploads avatars to the local image
-origin in Compose. For real provider testing, set
-`USERS_CLOUDINARY_CLOUD_NAME`, `USERS_CLOUDINARY_API_KEY`, and
-`USERS_CLOUDINARY_API_SECRET` in the ignored local `.env`. Compose supplies those
-credentials only to Users; migration jobs, Gateway, clients, and other services
-receive none of them. All three values must be set together.
-See [setup and rollback](../README.md#avatar-storage). Servers icon integration,
-production provisioning, and provider retention remain separate work.
+Compose uses one local image origin for Users avatars and Servers icons. It accepts
+authenticated writes from each owning API and serves public reads only for
+generated immutable names under `/avatars/` and `/server-icons/`. Both types
+use the existing persistent `/data/avatars` volume; the origin adds no resizing,
+edge caching, or deletion policy.
+
+For provider testing, set `USERS_CLOUDINARY_CLOUD_NAME`,
+`USERS_CLOUDINARY_API_KEY`, and `USERS_CLOUDINARY_API_SECRET` together for
+Users, or `SERVERS_CLOUDINARY_CLOUD_NAME`, `SERVERS_CLOUDINARY_API_KEY`, and
+`SERVERS_CLOUDINARY_API_SECRET` together for Servers in the ignored local
+`.env`. Compose passes each credential group only to the owning API. A complete
+Cloudinary group takes priority; a blank group uses the local origin, and a
+partial group fails that API's startup. Tests leave both groups blank and use
+temporary storage.
+
+Compose wires Servers to the local origin with its internal upload URL, public
+`CDN_HOST_PORT` URL, and the shared `INTERNAL_SERVICE_CREDENTIAL`. A direct
+Servers runtime uses unprefixed `CLOUDINARY_*` settings for Cloudinary or the
+complete non-production `CDN_UPLOAD_URL`, `CDN_PUBLIC_URL`, and
+`CDN_UPLOAD_CREDENTIAL` group for the local origin. See the
+[image storage setup and rollback](../README.md#image-storage) and the
+[Servers creation guide](../../discordia-servers/README.md#server-creation-and-optional-icons).

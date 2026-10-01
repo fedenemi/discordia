@@ -1,9 +1,9 @@
-"""Serve immutable local avatar objects and accept authenticated development uploads.
+"""Serve immutable local avatar and server icon objects for development.
 
 This small origin stands in for the image delivery part of Cloudinary in Compose.
-It has no resizing, edge caching, replication, or deletion policy. Users validates
-decoded images before upload; this process independently bounds requests, checks
-their type, and never serves arbitrary filesystem paths.
+It has no resizing, edge caching, replication, or deletion policy. Users and
+Servers validate decoded images before upload; this process independently bounds
+requests, checks their type, and never serves arbitrary filesystem paths.
 """
 
 import hmac
@@ -16,7 +16,9 @@ from uuid import uuid4
 DATA_DIRECTORY = Path("/data/avatars")
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-IMAGE_NAME = re.compile(rf"user-{UUID}-{UUID}\.(png|jpg|webp)\Z")
+IMAGE_NAME = re.compile(rf"(?:user|server)-{UUID}-{UUID}\.(png|jpg|webp)\Z")
+AVATAR_NAME = re.compile(rf"user-{UUID}-{UUID}\.(png|jpg|webp)\Z")
+SERVER_ICON_NAME = re.compile(rf"server-{UUID}-{UUID}\.(png|jpg|webp)\Z")
 CONTENT_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
 
 
@@ -40,11 +42,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/healthz":
             self._reply(200)
             return
-        if not self.path.startswith("/avatars/"):
+        if self.path.startswith("/avatars/"):
+            name = self.path.removeprefix("/avatars/")
+            match = AVATAR_NAME.fullmatch(name)
+        elif self.path.startswith("/server-icons/"):
+            name = self.path.removeprefix("/server-icons/")
+            match = SERVER_ICON_NAME.fullmatch(name)
+        else:
             self._reply(404)
             return
-        name = self.path.removeprefix("/avatars/")
-        match = IMAGE_NAME.fullmatch(name)
         if match is None:
             self._reply(404)
             return
@@ -114,6 +120,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
 
+
+DATA_DIRECTORY.mkdir(parents=True, exist_ok=True)
 
 UPLOAD_CREDENTIAL = os.environ.get("CDN_UPLOAD_CREDENTIAL", "")
 if not UPLOAD_CREDENTIAL:
