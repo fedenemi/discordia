@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
+  validateServerIcon,
   useCreateServer,
   useServerList,
   useServerDetail,
   useServerUnreadSnapshots,
   serverInitials,
+  type ServerIconUpload,
   type ServerDetail,
   type ServerChannel,
+  type ServerSummary,
   type ServersAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
@@ -156,6 +159,16 @@ export function CreateServer({
   created: (server: ServerDetail) => void;
 }) {
   const form = useCreateServer(created, adapter);
+  const [previewUrl, setPreviewUrl] = useState<string>();
+  useEffect(() => {
+    if (!form.icon || form.icon.kind !== 'web') {
+      setPreviewUrl(undefined);
+      return;
+    }
+    const url = URL.createObjectURL(form.icon.data);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [form.icon]);
   return (
     <section className="server-form-card">
       <button className="servers-back" onClick={cancel} disabled={form.busy}>
@@ -171,7 +184,7 @@ export function CreateServer({
           void form.submit();
         }}
       >
-        <ServerNameField form={form} />
+        <ServerNameField form={form} previewUrl={previewUrl} />
         {form.error && (
           <p className="servers-error" role="alert">
             {form.error}
@@ -186,7 +199,11 @@ export function CreateServer({
             className="servers-primary"
             disabled={form.busy}
           >
-            {form.busy ? 'Creando…' : 'Crear servidor'}
+            {form.busy
+              ? 'Creando…'
+              : form.uncertain
+                ? 'Reintentar creación'
+                : 'Crear servidor'}
           </button>
         </div>
       </form>
@@ -259,7 +276,11 @@ export function ServerDetails({
             </div>
             <div className="server-detail-actions">
               <span className="server-icon-preview" aria-hidden="true">
-                {serverInitials(state.data.name)}
+                <ServerIconImage
+                  key={state.data.iconUrl ?? state.data.name}
+                  src={state.data.iconUrl}
+                  name={state.data.name}
+                />
               </span>
               <button
                 className="servers-primary"
@@ -391,14 +412,19 @@ function ServerCard({
   open,
   unread,
 }: {
-  server: ServerDetail | { id: string; name: string };
+  server: ServerSummary;
   open: (id: string) => void;
   unread?: ServerUnreadSnapshot;
 }) {
   return (
     <article className="server-card">
       <div className="server-cover" aria-hidden="true">
-        <span>{serverInitials(server.name)}</span>
+        <ServerIconImage
+          key={server.iconUrl ?? server.name}
+          src={server.iconUrl}
+          name={server.name}
+          inCover
+        />
       </div>
       <div className="server-card-body">
         <h2>{server.name}</h2>
@@ -419,18 +445,79 @@ function ServerCard({
 
 function ServerNameField({
   form,
+  previewUrl,
 }: {
   form: ReturnType<typeof useCreateServer>;
+  previewUrl?: string;
 }) {
+  const input = useRef<HTMLInputElement>(null);
+  function selectIcon(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    const icon: ServerIconUpload = {
+      kind: 'web',
+      data: file,
+      fileName: file.name || 'server-icon',
+      mimeType: file.type,
+      size: file.size,
+    };
+    const validationError = validateServerIcon(icon);
+    if (validationError) {
+      form.rejectIconSelection(validationError);
+      return;
+    }
+    form.setIcon(icon);
+  }
+
   return (
     <>
       {' '}
       <div className="server-icon-preview" aria-hidden="true">
-        {serverInitials(form.name) || 'DS'}
+        <ServerIconImage
+          key={previewUrl ?? form.name}
+          src={previewUrl}
+          name={form.name}
+        />
       </div>
-      <p className="servers-hint">
-        Ícono de ejemplo. Por ahora se usan las iniciales del nombre.
-      </p>
+      <input
+        id="server-icon-file"
+        ref={input}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        className="server-icon-file-input"
+        onChange={selectIcon}
+        disabled={form.busy || form.uncertain}
+      />
+      <label className="server-icon-file-label" htmlFor="server-icon-file">
+        Imagen del servidor
+      </label>
+      <div className="server-icon-actions">
+        <button
+          type="button"
+          onClick={() => input.current?.click()}
+          disabled={form.busy || form.uncertain}
+        >
+          Elegir imagen
+        </button>
+        {(form.icon || form.iconError) && (
+          <button
+            type="button"
+            onClick={() => {
+              form.setIcon(undefined);
+            }}
+            disabled={form.busy || form.uncertain}
+          >
+            {form.icon ? 'Quitar imagen' : 'Descartar selección'}
+          </button>
+        )}
+      </div>
+      <p className="servers-hint">Opcional. JPEG, PNG o WebP; hasta 5 MiB.</p>
+      {form.iconError && (
+        <p className="server-icon-error" role="alert">
+          {form.iconError}
+        </p>
+      )}
       <label htmlFor="server-name">Nombre del servidor</label>
       <input
         id="server-name"
@@ -438,7 +525,7 @@ function ServerNameField({
         autoComplete="off"
         placeholder="Por ejemplo, La Taberna de Rol"
         value={form.name}
-        disabled={form.busy}
+        disabled={form.busy || form.uncertain}
         aria-invalid={Boolean(form.nameError)}
         aria-describedby="server-name-hint server-name-error"
         onChange={(event) => form.setName(event.target.value)}
@@ -450,6 +537,40 @@ function ServerNameField({
         {form.nameError}
       </p>{' '}
     </>
+  );
+}
+
+function ServerIconImage({
+  src,
+  name,
+  inCover = false,
+}: {
+  src?: string | null;
+  name: string;
+  inCover?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  return src && !failed ? (
+    <img
+      src={src}
+      alt=""
+      onError={() => setFailed(true)}
+      className={
+        inCover
+          ? 'server-icon-image server-icon-image-cover'
+          : 'server-icon-image'
+      }
+    />
+  ) : (
+    <span
+      className={
+        inCover
+          ? 'server-icon-fallback server-icon-fallback-cover'
+          : 'server-icon-fallback'
+      }
+    >
+      {serverInitials(name) || 'DS'}
+    </span>
   );
 }
 
