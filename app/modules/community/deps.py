@@ -9,6 +9,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_session
+from app.modules.community.administration import AdministrativeActor
 from app.modules.community.invitations import (
     InvalidInvitationExpiryError,
     InvitationLinksDisabledError,
@@ -38,6 +39,27 @@ async def get_current_user_id(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid user identity",
         ) from None
+
+
+async def get_administrative_actor(
+    request: Request,
+    user_id: Annotated[UUID, Depends(get_current_user_id)],
+    staff_header: Annotated[
+        str | None,
+        Header(alias="X-Discordia-Is-Staff", description="Current staff identity set by Gateway."),
+    ] = None,
+) -> AdministrativeActor:
+    """Accept exactly one canonical staff header within the trusted Gateway ingress.
+
+    Gateway strips client versions and supplies Users' current boolean. Reject
+    duplicates and missing or permissively truthy values instead of allowing an
+    ambiguous identity to authorize enumeration. Network isolation or the existing
+    ingress credential must prevent direct callers from impersonating Gateway.
+    """
+    values = request.headers.getlist("X-Discordia-Is-Staff")
+    if len(values) != 1 or staff_header not in {"true", "false"}:
+        raise HTTPException(status_code=401, detail="Invalid staff identity")
+    return AdministrativeActor(user_id=user_id, is_staff=staff_header == "true")
 
 
 def require_internal_service_credential(request: Request) -> None:
