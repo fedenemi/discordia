@@ -1,8 +1,9 @@
 # Servers architecture
 
-Servers owns community servers, memberships, invitations, categories, text and
-voice channels, roles, permissions, moderation, and ownership transfers. It is
-the source of truth for whether a user may access a community resource.
+Servers owns community servers and their icon references, memberships,
+invitations, categories, text and voice channels, roles, permissions, moderation,
+and ownership transfers. It is the source of truth for whether a user may access
+a community resource.
 
 Users owns identity and global account state. Communications owns message
 history, realtime connections, and voice signaling. Notifications owns delivery.
@@ -58,6 +59,24 @@ being silently overwritten. Name uniqueness remains scoped to the channel's
 existing category; the database constraint closes races after the service-level
 check.
 
+
+## Server creation and icon storage
+
+`POST /api/v1/servers` accepts the existing JSON body and an optional multipart
+form containing `name`, `request_id`, and an icon file. The multipart form
+cannot supply an `icon_url`. The router validates the image before storage;
+the community service and repository still own the bootstrap transaction and
+persist the returned immutable URL in Servers' existing `icon_url` column.
+
+An upload provider is called only when a multipart request contains an icon.
+Servers can use Cloudinary or the local development image origin through the
+`ServerIconStorage` boundary. The provider upload precedes the database commit;
+the server, owner membership, default role, channels, and membership outbox event
+remain atomic within PostgreSQL. A successful external upload followed by a
+failed database transaction can leave an unreferenced object. Unique object
+names prevent overwriting stored icons; automatic orphan cleanup is not part of
+this boundary. See the [creation and icon decision](adr/0005-server-icon-creation.md)
+for validation, replay, provider selection, and failure semantics.
 
 ## Internal channel-access provider
 
