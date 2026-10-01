@@ -286,15 +286,17 @@ def _channel_access_filter(permission: str):
     than the creator identity, so a completed transfer is reflected
     immediately. Other members must have current role grants; ``administrator``
     bypasses permission-specific grants. Ordinary members need visibility plus
-    the requested send or voice-connect grant, possibly from different roles:
-    knowing a hidden channel's ID must not authorize entry. Channel kind is a
-    separate constraint, so even an owner cannot connect to a text channel.
+    the requested send, voice-connect, or message-moderation grant, possibly
+    from different roles: knowing a hidden channel's ID must not authorize
+    entry or moderation. Moderation does not require the ability to send.
+    Channel kind is a separate constraint, so even an owner cannot moderate
+    messages in a voice channel or connect to a text channel.
     """
 
     owner = Membership.id == Server.owner_membership_id
     administrator = _permission_grant_exists(Membership.id, Server.id, "administrator")
     view_channels = _permission_grant_exists(Membership.id, Server.id, "view_channels")
-    if permission in ("send_messages", "connect_voice"):
+    if permission in ("send_messages", "connect_voice", "manage_messages"):
         requested_grant = _permission_grant_exists(Membership.id, Server.id, permission)
         return or_(owner, administrator, and_(view_channels, requested_grant))
     return or_(owner, administrator, view_channels)
@@ -322,7 +324,7 @@ async def find_internal_channel_access(
     access_conditions = [_channel_access_filter(permission)]
     if server_id is not None:
         access_conditions.append(Server.id == server_id)
-    if permission == "send_messages":
+    if permission in ("send_messages", "manage_messages"):
         access_conditions.append(Channel.kind == "text")
     elif permission == "connect_voice":
         access_conditions.append(Channel.kind == "voice")

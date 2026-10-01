@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0003_owner_membership_backfill"
+EXPECTED_DATABASE_REVISION = "0004_manage_messages"
 
 SCHEMA_READINESS_QUERY = """
     SELECT

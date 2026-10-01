@@ -267,7 +267,7 @@ class RolePermission(Base):
         CheckConstraint(
             "permission IN ('view_channels', 'send_messages', 'connect_voice', 'speak', "
             "'create_invites', 'manage_channels', 'manage_roles', 'ban_members', "
-            "'administrator')",
+            "'manage_messages', 'administrator')",
             name="permission",
         ),
     )
