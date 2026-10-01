@@ -42,6 +42,37 @@ describe('Gateway account registration', () => {
     expect(getActiveSession()?.accessToken).toBe('access');
   });
 
+  it('activates only a completely validated recovery session', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 504 }))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ access_token: 'incomplete' }), {
+            status: 201,
+          }),
+        ),
+    );
+
+    const request = createGatewayRegistration(
+      'https://gateway.example.test',
+      'cookie',
+    )({
+      username: 'New User',
+      email: 'new@example.test',
+      password: 'Password1',
+    });
+
+    await expect(request).rejects.toMatchObject({
+      code: 'registration_uncertain',
+    });
+    await expect(request).rejects.toThrow(
+      'No pudimos confirmar la creación de la cuenta. Intentá iniciar sesión antes de volver a registrarte.',
+    );
+    expect(getActiveSession()).toBeUndefined();
+  });
+
   it.each([
     [409, 'email_in_use', 'Ese correo electrónico ya está en uso.'],
     [422, 'invalid_email', 'Ingresá un correo electrónico válido.'],

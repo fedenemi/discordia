@@ -6,8 +6,10 @@ import {
   type ServersAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type UnreadAdapter,
+  type RefreshSessionHandler,
 } from '@discordia/shared';
 import { ChannelConversation } from '../messages/ChannelConversation';
+import { VoiceChannel } from '../voice/VoiceChannel';
 
 function ReadFeedback({
   loading,
@@ -69,6 +71,7 @@ export function ChannelRoute({
   serversAdapter,
   messagesAdapter,
   unreadAdapter,
+  refreshSession,
   back,
 }: {
   serverId: string;
@@ -76,6 +79,7 @@ export function ChannelRoute({
   serversAdapter: ServersAdapter;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   unreadAdapter?: UnreadAdapter;
+  refreshSession: RefreshSessionHandler;
   back: () => void;
 }) {
   const state = useServerDetail(serverId, serversAdapter);
@@ -91,7 +95,6 @@ export function ChannelRoute({
           channelId={channelId}
           adapter={messagesAdapter}
           unreadAdapter={unreadAdapter}
-          back={back}
         />
       )}
       {state.data && !channel && (
@@ -100,11 +103,15 @@ export function ChannelRoute({
           <button onClick={back}>Volver al servidor</button>
         </div>
       )}
-      {channel?.kind === 'voice' && (
-        <div className="servers-error" role="alert">
-          <p>Las llamadas de voz estarán disponibles próximamente.</p>
-          <button onClick={back}>Volver al servidor</button>
-        </div>
+      {state.data && channel?.kind === 'voice' && (
+        <VoiceChannel
+          serverId={serverId}
+          channelId={channelId}
+          serverName={state.data.name}
+          channelName={channel.name}
+          refreshSession={refreshSession}
+          back={back}
+        />
       )}
     </>
   );

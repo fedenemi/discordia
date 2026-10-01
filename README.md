@@ -22,6 +22,19 @@ In another terminal, run `npm run dev:mobile` for Expo or `npm run android` to o
 
 Web and Mobile login, registration, password-recovery request, and password reset call their approved Users contracts through the configured Gateway. Recovery proof is read from the email-link fragment, removed from platform navigation, kept only in memory, and never creates a session after reset. Mobile requests response-body refresh-token delivery, keeps the refresh token in the native secure store, restores and renews the session through the Gateway, and revokes it before local logout. The email opens Web at `/password-recovery`; that page can explicitly pass the proof to Mobile through `discordia://reset-password`. Physical-device acceptance of the handoff remains pending. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
 
+Registration normally activates the session returned by `POST /api/v1/users`. If that
+specific request receives Gateway `504`, the shared client treats its outcome as
+uncertain and makes exactly one login request with the submitted email, password, and
+the platform's existing cookie or response-body delivery. It accepts recovery only
+after validating the complete new session and never repeats registration. A failed or
+malformed recovery login leaves no active session and presents
+`registration_uncertain`, directing the person to try login before registering again.
+Other `5xx` results do not trigger recovery; `409 email_in_use` and the existing
+`422` validation results retain their meanings. The original committed session, if
+any, cannot be recovered because its credentials never reached the client.
+
+After login, registration, or session restoration, both clients read the authenticated profile and use its authoritative name as the visible account label. If that profile read is temporarily unavailable, the valid session remains usable with its existing label.
+
 Web and Mobile server creation, server-detail navigation, and paginated member
 server lists use protected Servers contracts through the Gateway. The list is
 loaded from current membership on each visit, including after a reload or a
@@ -49,31 +62,46 @@ boundary, secret handling, retry choices, and current limitations.
 
 Web and Mobile expose text-channel conversation screens using the shared
 message validation, ordering and acknowledgement/broadcast deduplication
-contract. Mobile now defaults to a native bearer-authenticated Gateway `/ws`
-adapter; it subscribes after Communications reports `connected`, sends messages
-with stable client IDs, and preserves drafts after unacknowledged failures.
+contract. Web and Mobile default to real Gateway `/ws` adapters. Web offers
+`discordia.auth.v1` and `discordia.jwt.<access-token>` as ordered subprotocols;
+Gateway strips the credential and selects only the fixed protocol. Native uses
+the bearer header. The shared socket adapter subscribes after Communications
+reports `connected`, sends messages with stable client IDs, and preserves drafts
+after unacknowledged failures.
 Mobile gets IDs from Expo Crypto's native `randomUUID()`; the shared browser
 default remains for Web. Each socket attempt is aborted on unmount, channel
 change, retry, or terminal failure. Validation errors leave the connection
 usable for a corrected draft; forbidden access is terminal and disables the
 composer. If Communications sends `message_ack` before `delivery_unavailable`,
-Mobile keeps the acknowledged message visible. That error has no message ID and
+Both clients keep the acknowledged message visible. That error has no message ID and
 also reports subscription or stream failures, so the app closes the connection
 and shows neutral feedback; a different send awaiting acknowledgement keeps its
 draft and client ID as uncertain across reconnect. `connected` reports socket
-readiness only; Communications remains authoritative for channel access. Web
-continues to use its injectable fixture. Mobile now reads protected history through
-Gateway and requests replay from its last contiguous sequence. The first history
+readiness only; Communications remains authoritative for channel access. Both
+clients retain injectable fixtures for tests and read protected history through
+Gateway, requesting replay from the last contiguous sequence. The first history
 read waits for Communications' `subscribed` acknowledgement, sent only after
 channel admission and recovery, to rule out a gap.
-Focused verification passed on 2026-09-25: shared hook tests (21) and
-Mobile adapter and conversation tests (19). Full `npm run validate` exited 0
-(Shared 186 tests, Web 56, Mobile 34; formatting, lint, typechecks, Web build and Android/iOS Expo
-exports). The physical Android cross-client acceptance gate is pending. On
-2026-09-25,
-`docker info --format '{{.ServerVersion}}'` exited 0 and reported Docker
-29.7.2; `adb devices -l` exited 0 and listed no devices. Tests and Expo exports
-do not prove live message delivery.
+On 2026-09-28, `npm run validate` exited 0 (Shared 282 tests, Web 83,
+Mobile 64; formatting, lint, typechecks, coverage, Web build and Android/iOS
+exports). Two browser clients exchanged live messages through real Gateway,
+Servers and two Communications instances. Reload preserved history. After a
+Gateway restart, reconnect recovered a missed message while retaining the draft.
+A native bearer client delivered to Web and verified idempotent retry, invalid
+content, denied subscription and authorized history. Physical Android acceptance
+remains pending; a bearer probe and Expo exports do not prove device behavior.
+
+Web voice channels offer an explicit join. The browser uses its in-memory
+access token for Gateway `/ws`, waits for Communications room admission, and
+exchanges WebRTC audio directly with other peers. It closes peer connections and
+microphone tracks on navigation, denial, or disconnection. The initial peer
+configuration has no STUN/TURN server. A local check with two separate Chrome
+processes and synthetic microphones confirmed bidirectional audio packets and
+track cleanup on navigation; listening with real devices remains to be checked.
+See [the Web voice decision](docs/adr/0011-web-voice-client.md).
+Local voice needs Gateway, Users, Servers with `connect_voice`, Communications,
+RabbitMQ, and browser microphone permission. Start the stack from
+`discordia-infra`; use HTTPS/WSS outside loopback development.
 
 Web renders server and text-channel unread indicators from the DIS-156 Notifications
 snapshot through Gateway. Indicator failures retain the server navigation and expose a
@@ -99,6 +127,11 @@ default.
 ## Shared logic and platform UI
 
 Add business rules, services, types and stateful form behavior to `packages/shared/src`. Both UIs use the same login, registration, recovery and reset hooks. They only bind fields, display feedback and navigate. Home reads the shared session store; logout clears both user and any Gateway tokens.
+
+Fresh login form state starts with empty email and password fields. Existing
+browser and native autofill hints remain on the platform fields; whether a
+password manager or operating system fills them is controlled by that platform
+and sits outside the app's initial-state guarantee.
 
 Keep DOM events, browser history, native controls, permissions, styles and routing inside the relevant application. Shared source must not import React DOM, React Native, Expo Router or read platform environment variables. Expo animation dependencies are pinned to the versions included in its SDK to avoid incompatible native modules. React is a peer dependency of the shared package; both apps use the Expo-compatible React 19.2.3 version.
 

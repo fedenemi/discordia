@@ -325,6 +325,7 @@ export function App({
             <ServerDetailsRoute
               adapter={serversAdapter}
               messagesAdapter={messagesAdapter}
+              refreshSession={refreshSession}
               invitationsAdapter={invitationsAdapter}
               unreadAdapter={unreadAdapter}
             />

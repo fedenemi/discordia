@@ -47,6 +47,7 @@ function show(
       logout={vi.fn()}
       logoutBusy={false}
       logoutError=""
+      refreshSession={vi.fn().mockResolvedValue(undefined)}
       adapter={adapter}
       unreadAdapter={unreadAdapter}
       messagesAdapter={messagesAdapter}
@@ -175,6 +176,34 @@ describe('Server UI journey', () => {
     expect(screen.getAllByText('Hola desde Web')).toHaveLength(1);
     click('← Comunidad');
     await screen.findByRole('heading', { name: 'Comunidad' });
+  });
+
+  it('opens voice as an explicit action from the existing channel navigation', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      list: vi
+        .fn()
+        .mockResolvedValue({ servers: [serverDetail], nextCursor: null }),
+      open: vi.fn().mockResolvedValue(serverDetail),
+    };
+    show(adapter);
+    click(
+      await screen
+        .findByRole('button', { name: 'Abrir La Taberna' })
+        .then((button) => button.getAttribute('aria-label')!),
+    );
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    click('Abrir canal de voz general-voice');
+    expect(
+      await screen.findByRole('heading', { name: 'general-voice' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Unirme a voz' }),
+    ).toBeInTheDocument();
+    click('← La Taberna');
+    expect(
+      await screen.findByRole('heading', { name: 'La Taberna' }),
+    ).toBeInTheDocument();
   });
 
   it('keeps the draft when the channel denies sending', async () => {

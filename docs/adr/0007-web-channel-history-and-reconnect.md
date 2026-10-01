@@ -1,13 +1,29 @@
-# ADR 0007: Historial y reconexión de mensajes en Web
+# ADR 0007: Web channel history and reconnect
 
-## Decisión
+## Decision
 
-Web carga el historial persistido mediante el adapter de lectura y recibe los mensajes nuevos por la conexión en vivo. Abre la suscripción antes de pedir la primera página: así, lo que llega durante la lectura se fusiona con el historial sin dejar un intervalo sin cubrir.
+Web loads persisted history through the read adapter and receives new messages
+through the live connection. It opens the subscription before requesting the
+first page, so messages arriving during that read merge with history without
+leaving a gap.
 
-La paginación pide secuencias **anteriores** a la más antigua de la página. Al reconectar, Web pide secuencias **posteriores** a la última secuencia contigua conocida. Fusiona historial, reproducción y eventos en vivo por identidad y secuencia del canal. Si falla la primera página, no establece un cursor de recuperación y ofrece reintentar la lectura.
+Pagination requests sequences **before** the oldest one on the page. On
+reconnect, Web requests sequences **after** the last known contiguous sequence.
+It merges history, replay, and live events by message identity and channel
+sequence. If the first page fails, it does not establish a recovery cursor and
+offers to retry the read.
 
-## Motivo y consecuencias
+## Reason and consequences
 
-Usar solo el último evento recibido podría saltar un mensaje si los eventos llegan fuera de orden. Cargar historial antes de suscribirse también dejaría una ventana entre la respuesta HTTP y la conexión en vivo. Los cursores separados hacen explícitas ambas direcciones de lectura.
+Using only the last received event could skip a message when events arrive out
+of order. Loading history before subscribing would also leave a gap between the
+HTTP response and the live connection. Separate cursors make both reading
+directions explicit.
 
-La UI y sus pruebas usan una fixture. La conexión real del navegador sigue pendiente del transporte de credenciales aprobado en DIS-199. Además, el protocolo actual confirma que abrió el WebSocket, pero no confirma que terminó la suscripción al canal: el adapter real necesitará esa señal para respetar el orden decidido aquí. Estas pruebas no demuestran autorización, persistencia ni entrega entre instancias.
+Web defaults to the real browser adapter. Tests can explicitly inject a fixture.
+The Gateway browser handshake carries the short-lived access token in the
+approved subprotocol list. The shared socket adapter distinguishes `connected`
+(socket readiness) from `subscribed` (channel admission and replay complete),
+and resolves the connection only after the latter. The history hook therefore
+cannot start its first HTTP read during pending channel admission. Authorization,
+persistence, and delivery still require integrated runtime verification.

@@ -6,6 +6,7 @@ export type AuthErrorCode =
   | 'invalid_display_name'
   | 'login_failed'
   | 'registration_failed'
+  | 'registration_uncertain'
   | 'recovery_failed'
   | 'recovery_rate_limited'
   | 'recovery_unavailable'

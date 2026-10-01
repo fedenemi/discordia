@@ -155,6 +155,35 @@ describe('Gateway own-profile updater', () => {
     });
   });
 
+  it('delegates avatar serialization to a platform adapter', async () => {
+    const fetchImplementation = vi.fn().mockResolvedValue(
+      response({
+        name: 'Alex',
+        avatar: null,
+        description: '',
+        registered_at: '2026-09-01T12:00:00Z',
+      }),
+    );
+    const appendAvatar = vi.fn((form: FormData) => {
+      form.append('avatar', 'native-file');
+    });
+    const updateProfile = createGatewayProfileUpdater('https://gateway.test', {
+      fetch: fetchImplementation,
+      appendAvatar,
+    });
+    const avatar = {
+      uri: 'file:///avatar.png',
+      mimeType: 'image/png',
+      fileName: 'avatar.png',
+    } as const;
+
+    await expect(updateProfile({ avatar })).resolves.toMatchObject({
+      displayName: 'Alex',
+    });
+
+    expect(appendAvatar).toHaveBeenCalledWith(expect.any(FormData), avatar);
+  });
+
   it.each([
     ['invalid profile data', response({}, 422), 'invalid_profile'],
     ['an unavailable avatar provider', response({}, 502), 'avatar_unavailable'],

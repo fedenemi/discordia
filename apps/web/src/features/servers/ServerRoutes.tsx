@@ -1,4 +1,5 @@
 // apps/web/src/features/servers/ServerRoutes.tsx
+
 import {
   Navigate,
   useNavigate,
@@ -12,6 +13,7 @@ import {
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type UnreadAdapter,
+  type RefreshSessionHandler,
 } from '@discordia/shared';
 import { ServerDetails } from './server-details/ServerDetails';
 import { ServerList } from './my-servers/ServerList';
@@ -52,11 +54,13 @@ export function CreateServerRoute({
 export function ServerDetailsRoute({
   adapter = mockServersAdapter,
   messagesAdapter = mockChannelMessagesAdapter,
+  refreshSession,
   invitationsAdapter,
   unreadAdapter,
 }: Readonly<{
   adapter?: ServersAdapter;
   messagesAdapter?: ChannelMessagesWithHistoryAdapter;
+  refreshSession: RefreshSessionHandler;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
 }>) {
@@ -69,18 +73,17 @@ export function ServerDetailsRoute({
   const activeChannelId = searchParams.get('channel') ?? undefined;
 
   return (
-    // <div className="servers-shell">
     <ServerDetails
       id={serverId}
       adapter={adapter}
       messagesAdapter={messagesAdapter}
       activeChannelId={activeChannelId}
+      refreshSession={refreshSession}
       back={() => navigate(ROUTES.HOME)}
       openChannel={(channelId) => setSearchParams({ channel: channelId })}
       goHome={() => setSearchParams({})}
       invitationsAdapter={invitationsAdapter}
       unreadAdapter={unreadAdapter}
     />
-    // </div>
   );
 }

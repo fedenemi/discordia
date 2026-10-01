@@ -1,22 +1,21 @@
 // apps/web/src/features/servers/server-details/ServerDetails.tsx
 
-import '../servers.css';
 import './server-details.css';
-
 import {
-  ChannelMessagesWithHistoryAdapter,
   InvitationsAdapter,
-  ServerChannel,
   serverInitials,
   ServersAdapter,
+  ChannelMessagesWithHistoryAdapter,
   UnreadAdapter,
   useServerDetail,
   useServerUnreadSnapshots,
+  type RefreshSessionHandler,
 } from '@discordia/shared';
 import { useEffect, useState } from 'react';
 import { InvitationsPanel } from '../InvitationsPanel';
 import ServerSide from './ServerSide';
 import { ChannelConversation } from '../../messages/ChannelConversation';
+import { VoiceChannel } from '../../voice/VoiceChannel';
 
 type AdapterProps = {
   adapter: ServersAdapter;
@@ -33,6 +32,7 @@ export function ServerDetails({
   activeChannelId,
   openChannel,
   goHome,
+  refreshSession,
   invitationsAdapter,
   unreadAdapter,
 }: AdapterProps & {
@@ -41,6 +41,7 @@ export function ServerDetails({
   activeChannelId?: string;
   openChannel: (channelId: string) => void;
   goHome: () => void;
+  refreshSession: RefreshSessionHandler;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
 }) {
@@ -48,9 +49,6 @@ export function ServerDetails({
   const unread = useServerUnreadSnapshots([id], unreadAdapter);
 
   const [confirmation, setConfirmation] = useState('');
-  const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(
-    null,
-  );
   const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
 
   const channels =
@@ -67,29 +65,6 @@ export function ServerDetails({
       ? channels.find((channel) => channel.id === tab.channelId)
       : undefined;
 
-  useEffect(() => {
-    if (
-      deletingChannel &&
-      state.data &&
-      !state.loading &&
-      !state.error &&
-      (!state.data.canDeleteChannels ||
-        !state.data.channels.some(
-          (channel) => channel.id === deletingChannel.id,
-        ))
-    ) {
-      setDeletingChannel(null);
-      setConfirmation(
-        state.data.canDeleteChannels
-          ? 'El canal ya no aparece en este servidor.'
-          : 'Tus permisos cambiaron. Ya no podés eliminar canales acá.',
-      );
-    }
-  }, [deletingChannel, state.data, state.loading, state.error]);
-
-  // If the channel in the URL no longer exists (it was deleted, or the
-  // permissions changed), we go back to "home" by navigating -- there is
-  // no local state to fix; the URL is the source of truth.
   useEffect(() => {
     if (
       activeChannelId &&
@@ -119,11 +94,6 @@ export function ServerDetails({
 
   const server = state.data;
 
-  const selectChannel = (channelId: string) => {
-    setConfirmation('');
-    openChannel(channelId);
-  };
-
   return (
     <div className="server-layout">
       <ServerSide
@@ -135,20 +105,22 @@ export function ServerDetails({
           if (newTab.type === 'home') {
             goHome();
           } else {
-            selectChannel(newTab.channelId);
+            openChannel(newTab.channelId);
           }
         }}
         back={back}
         adapter={adapter}
-        onChannelCreated={() => {
-          void state.retry();
+        onChannelCreated={(channel) => {
+          setConfirmation(`Canal ${channel.name} creado.`);
+          state.retry();
         }}
         onChannelDeleted={(channelId) => {
-          setDeletedIds((current) => [...current, channelId]);
-
-          if (tab.type === 'channel' && tab.channelId === channelId) {
+          setDeletedIds((ids) => [...ids, channelId]);
+          setConfirmation('Canal retirado. Su historial se está borrando.');
+          if (activeChannelId === channelId) {
             goHome();
           }
+          state.retry();
         }}
       />
 
@@ -179,36 +151,29 @@ export function ServerDetails({
                 adapter={invitationsAdapter}
               />
             )}
-
-            <p className="servers-hint">
-              Las llamadas de voz estarán disponibles próximamente.
-            </p>
           </section>
         )}
+
         {tab.type === 'channel' &&
           selectedChannel &&
           (selectedChannel.kind === 'text' ? (
             <ChannelConversation
-              serverName={state.data.name}
-              serverId={state.data.id}
+              serverName={server.name}
+              serverId={server.id}
               channelName={selectedChannel.name}
               channelId={selectedChannel.id}
               adapter={messagesAdapter}
               unreadAdapter={unreadAdapter}
             />
           ) : (
-            <section className="server-channel-content">
-              <header className="server-channel-header">
-                <div>
-                  <p className="servers-eyebrow">CANAL DE VOZ</p>
-                  <h1>{selectedChannel.name}</h1>
-                </div>
-              </header>
-
-              <div className="server-channel-chat-placeholder">
-                <p>Los canales de voz todavía no están implementados.</p>
-              </div>
-            </section>
+            <VoiceChannel
+              serverId={server.id}
+              channelId={selectedChannel.id}
+              serverName={server.name}
+              channelName={selectedChannel.name}
+              refreshSession={refreshSession}
+              back={goHome}
+            />
           ))}
       </main>
     </div>

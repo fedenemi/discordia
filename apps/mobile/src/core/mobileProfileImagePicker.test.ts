@@ -24,12 +24,7 @@ describe('Mobile profile image picker', () => {
         ],
       }),
     };
-    const avatar = await pickMobileProfileAvatar({
-      picker: picker as never,
-      fetch: vi
-        .fn()
-        .mockResolvedValue(new Response(new Blob(['image'], { type: 'image/png' }))),
-    });
+    const avatar = await pickMobileProfileAvatar({ picker: picker as never });
 
     expect(picker.requestMediaLibraryPermissionsAsync).toHaveBeenCalledOnce();
     expect(picker.launchImageLibraryAsync).toHaveBeenCalledWith({
@@ -37,8 +32,11 @@ describe('Mobile profile image picker', () => {
       allowsEditing: true,
       quality: 1,
     });
-    expect(avatar).toMatchObject({ fileName: 'avatar.png' });
-    expect(avatar?.data.type).toBe('image/png');
+    expect(avatar).toEqual({
+      uri: 'file:///avatar.png',
+      mimeType: 'image/png',
+      fileName: 'avatar.png',
+    });
   });
 
   it('returns nothing when selection is cancelled', async () => {

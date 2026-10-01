@@ -25,10 +25,11 @@ import { App } from './App';
 import { consumeInvitationToken } from './features/auth/routing';
 import { loadWebConfig } from './core/config';
 import { createWebProfileUpdater } from './core/webProfileUpdater';
+import { createWebSessionIdentityResolver } from './core/webSessionIdentity';
 import { createWebServersAdapter } from './core/webServersAdapter';
+import { createWebChannelMessagesAdapter } from './core/webChannelMessagesAdapter';
 import {
   forgetSessionUser,
-  rememberSessionUser,
   restoreSessionUser,
 } from './core/sessionUserStorage';
 
@@ -46,8 +47,11 @@ const gatewayRegister = createGatewayRegistration(apiBaseUrl, 'cookie');
 const gatewayPasswordRecovery = createGatewayPasswordRecovery(apiBaseUrl);
 const gatewayLogout = createGatewayLogout(apiBaseUrl);
 const gatewayRefreshSession = createGatewayRefresh(apiBaseUrl);
+const webChannelMessagesAdapter = createWebChannelMessagesAdapter(apiBaseUrl);
 const gatewayServersAdapter = createWebServersAdapter(apiBaseUrl);
 const gatewayProfileReader = createGatewayProfileReader(apiBaseUrl);
+const resolveWebSessionIdentity =
+  createWebSessionIdentityResolver(gatewayProfileReader);
 const gatewayProfileUpdater = createWebProfileUpdater(apiBaseUrl);
 const gatewayInvitationsAdapter = createGatewayInvitationsAdapter({
   apiBaseUrl,
@@ -57,14 +61,12 @@ const redeemInvitation = createGatewayInvitationRedemption(apiBaseUrl);
 
 const login: LoginHandler = async (input) => {
   const user = await gatewayLogin(input);
-  rememberSessionUser(user);
-  return user;
+  return resolveWebSessionIdentity(user);
 };
 
 const register: RegisterHandler = async (input) => {
   const user = await gatewayRegister(input);
-  rememberSessionUser(user);
-  return user;
+  return resolveWebSessionIdentity(user);
 };
 
 const logout: LogoutHandler = async () => {
@@ -83,8 +85,9 @@ const refreshSession: RefreshSessionHandler = async () => {
 
 async function start(rootElement: HTMLElement) {
   const restoredUser = await restoreSessionUser(refreshSession);
-  if (restoredUser) setAuthenticatedUser(restoredUser);
-  else clearActiveSession();
+  if (restoredUser) {
+    setAuthenticatedUser(await resolveWebSessionIdentity(restoredUser));
+  } else clearActiveSession();
 
   createRoot(rootElement).render(
     <StrictMode>
@@ -98,6 +101,7 @@ async function start(rootElement: HTMLElement) {
           profileReader={gatewayProfileReader}
           profileUpdater={gatewayProfileUpdater}
           serversAdapter={gatewayServersAdapter}
+          messagesAdapter={webChannelMessagesAdapter}
           invitationsAdapter={gatewayInvitationsAdapter}
           unreadAdapter={gatewayUnreadAdapter}
           redeemInvitation={redeemInvitation}

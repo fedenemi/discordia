@@ -5,9 +5,11 @@ import {
   type ProfileUpdater,
 } from '@discordia/shared';
 
+import { createMobileNativeProfileUploader } from './mobileNativeProfileUploader';
 import { mobileSessionStorage, type MobileSessionStorage } from './mobileSessionStorage';
 
 type Options = Readonly<{
+  nativeAvatarUpdater?: ProfileUpdater;
   updater?: ProfileUpdater;
   storage?: MobileSessionStorage;
 }>;
@@ -15,12 +17,16 @@ type Options = Readonly<{
 export function createMobileProfileUpdater(
   apiBaseUrl: string,
   {
+    nativeAvatarUpdater = createMobileNativeProfileUploader(apiBaseUrl),
     updater = createGatewayProfileUpdater(apiBaseUrl),
     storage = mobileSessionStorage,
   }: Options = {},
 ): ProfileUpdater {
   return async input => {
-    const profile = await updater(input);
+    const profile =
+      input.avatar && !('data' in input.avatar)
+        ? await nativeAvatarUpdater(input)
+        : await updater(input);
     const currentUser = getSessionState().user;
     if (!currentUser) return profile;
 

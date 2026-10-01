@@ -1,13 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Image,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Image, Pressable, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   PROFILE_DESCRIPTION_MAX_LENGTH,
@@ -19,6 +11,8 @@ import {
   type ProfileReader,
   type ProfileUpdater,
 } from '@discordia/shared';
+import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScrollView';
+import { MobileBottomNavigation } from '../../components/ui/MobileBottomNavigation';
 import {
   profileDescription,
   profileInitials,
@@ -329,12 +323,9 @@ export function ProfileScreen({
 }: Props) {
   return (
     <SafeAreaView style={styles.safe}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled">
+      <KeyboardAwareScrollView contentContainerStyle={styles.content}>
         <View style={styles.header}>
           <Text style={styles.brand}>Discordia / Perfil</Text>
-          <ProfileButton title="Volver al inicio" onPress={back} />
         </View>
         <View style={styles.card}>
           <View style={styles.cover}>
@@ -357,7 +348,13 @@ export function ProfileScreen({
             onPress={logout}
           />
         </View>
-      </ScrollView>
+      </KeyboardAwareScrollView>
+      <MobileBottomNavigation
+        active="profile"
+        navigate={destination => {
+          if (destination === 'servers') back();
+        }}
+      />
     </SafeAreaView>
   );
 }

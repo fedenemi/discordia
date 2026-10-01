@@ -9,6 +9,7 @@ import {
 import {
   clearActiveSession,
   mockAuthAdapter,
+  mockChannelMessagesAdapter,
   setAuthenticatedUser,
   setActiveSession,
   type OwnProfile,
@@ -38,6 +39,7 @@ function openProfile(
 ) {
   return render(
     <App
+      messagesAdapter={mockChannelMessagesAdapter}
       login={vi.fn().mockResolvedValue(user)}
       register={vi.fn().mockResolvedValue(user)}
       logout={logout}
@@ -287,6 +289,7 @@ it('retains session refresh and returns to login on expiry', async () => {
   const refresh = vi.fn().mockRejectedValue(new Error('expired'));
   render(
     <App
+      messagesAdapter={mockChannelMessagesAdapter}
       login={vi.fn()}
       register={vi.fn()}
       logout={vi.fn()}

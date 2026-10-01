@@ -10,10 +10,16 @@ export type OwnProfile = Readonly<{
 
 export type ProfileReader = (user: AuthenticatedUser) => Promise<OwnProfile>;
 
-export type ProfileAvatarUpload = Readonly<{
-  data: Blob;
-  fileName: string;
-}>;
+export type ProfileAvatarUpload =
+  | Readonly<{
+      data: Blob;
+      fileName: string;
+    }>
+  | Readonly<{
+      uri: string;
+      mimeType: string;
+      fileName: string;
+    }>;
 
 export type ProfileUpdateInput = Readonly<{
   displayName?: string;
@@ -22,6 +28,22 @@ export type ProfileUpdateInput = Readonly<{
 }>;
 
 export type ProfileUpdater = (input: ProfileUpdateInput) => Promise<OwnProfile>;
+
+/**
+ * Replace a provisional session label with the profile name Users owns.
+ * Login responses deliberately contain session credentials and identity claims,
+ * not mutable profile fields. Clients can use a provisional label while they
+ * establish a session, then call this function after the authenticated profile
+ * read succeeds. Callers decide how to handle a failed read so that a temporary
+ * profile outage does not silently change their session lifecycle.
+ */
+export async function resolveProfileUser(
+  user: AuthenticatedUser,
+  reader: ProfileReader,
+): Promise<AuthenticatedUser> {
+  const profile = await reader(user);
+  return { ...user, displayName: profile.displayName };
+}
 
 /** Stateless fixture retained for isolated component and native UI work. */
 export const readMockProfile: ProfileReader = async (user) => {

@@ -9,13 +9,8 @@ import { destinationAfterAuthentication } from '../../core/nativeInvitation';
 type AuthScreenProps = Readonly<{ login: LoginHandler }>;
 
 export function AuthScreen({ login }: AuthScreenProps) {
-  const { values, setField, errors, formError, busy, submit } = useLoginForm(
-    login,
-    () => router.replace(destinationAfterAuthentication()),
-    {
-      email: 'aperezr@fi.uba.ar',
-      password: 'Contraseña1234',
-    },
+  const { values, setField, errors, formError, busy, submit } = useLoginForm(login, () =>
+    router.replace(destinationAfterAuthentication()),
   );
   const { email, password } = values;
 

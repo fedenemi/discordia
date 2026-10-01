@@ -2,6 +2,7 @@ import { act, createElement, type PropsWithChildren } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'expo-crypto';
+import { Platform } from 'react-native';
 import {
   type ChannelMessage,
   ChannelMessagesError,
@@ -37,6 +38,7 @@ vi.mock('react-native', () => {
       currentState: 'active',
       addEventListener: () => ({ remove: () => undefined }),
     },
+    Keyboard: { addListener: () => ({ remove: () => undefined }) },
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
     Platform: { OS: 'android' },
     Pressable: host('Pressable'),
@@ -62,7 +64,7 @@ function text(root: TestInstance, value: string) {
 function press(root: TestInstance, label: string) {
   const target = root
     .queryAll(node => typeof node.props.onPress === 'function')
-    .find(node => text(node, label));
+    .find(node => node.props.accessibilityLabel === label || text(node, label));
   const onPress: unknown = target?.props.onPress;
   if (typeof onPress !== 'function') throw new Error(`Button not found: ${label}`);
   onPress();
@@ -83,6 +85,143 @@ async function settle(action: () => void) {
 }
 
 describe('Mobile channel conversation', () => {
+  it('keeps the composer outside the message scroll and fills the chat viewport on Android', async () => {
+    const adapter: ChannelMessagesAdapter = {
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    };
+    const view: Root = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => {
+      view.render(
+        <ChannelConversation
+          serverName="Comunidad"
+          serverId="server-1"
+          channelName="general"
+          channelTopic="Un tema que no debe ocupar el chat"
+          channelId="channel-1"
+          adapter={adapter}
+          back={vi.fn()}
+        />,
+      );
+    });
+
+    const keyboardView = view.container.queryAll(
+      node => node.type === 'KeyboardAvoidingView',
+    )[0];
+    const scroll = view.container.queryAll(node => node.type === 'ScrollView')[0];
+    expect(keyboardView?.props.behavior).toBe('height');
+    expect(keyboardView?.props.keyboardVerticalOffset).toBe(-12);
+    expect(scroll?.queryAll(node => node.type === 'TextInput')).toHaveLength(0);
+    expect(
+      scroll?.queryAll(
+        node => node.props.accessibilityLabel === 'Compositor de mensajes',
+      ),
+    ).toHaveLength(0);
+    expect(
+      view.container.queryAll(node => node.props.accessibilityLabel === 'Canal #general'),
+    ).toHaveLength(1);
+    expect(
+      scroll?.queryAll(node => node.props.accessibilityLabel === 'Canal #general'),
+    ).toHaveLength(0);
+    expect(
+      view.container.queryAll(
+        node => node.props.accessibilityLabel === 'Volver a Comunidad',
+      ),
+    ).toHaveLength(1);
+    expect(text(view.container, 'Conectado')).toBeDefined();
+    expect(
+      view.container.queryAll(
+        node => node.props.accessibilityLabel === 'Compositor de mensajes',
+      ),
+    ).toHaveLength(1);
+    expect(text(view.container, 'Un tema que no debe ocupar el chat')).toBeUndefined();
+    expect(text(view.container, 'Mensaje para #general')).toBeUndefined();
+    await act(async () => view.unmount());
+  });
+
+  it('keeps padding-based keyboard avoidance on iOS', async () => {
+    const platform = Platform as { OS: string };
+    const previousPlatform = platform.OS;
+    platform.OS = 'ios';
+    const adapter: ChannelMessagesAdapter = {
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    };
+    const view: Root = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => {
+        view.render(
+          <ChannelConversation
+            serverName="Comunidad"
+            serverId="server-1"
+            channelName="general"
+            channelId="channel-1"
+            adapter={adapter}
+            back={vi.fn()}
+          />,
+        );
+      });
+
+      const keyboardView = view.container.queryAll(
+        node => node.type === 'KeyboardAvoidingView',
+      )[0];
+      expect(keyboardView?.props.behavior).toBe('padding');
+      expect(keyboardView?.props.keyboardVerticalOffset).toBe(0);
+      expect(
+        view.container.queryAll(node => node.type === 'ScrollView')[0]?.props
+          .automaticallyAdjustKeyboardInsets,
+      ).toBe(true);
+    } finally {
+      await act(async () => view.unmount());
+      platform.OS = previousPlatform;
+    }
+  });
+
+  it('keeps a compact channel header without topic or composer copy', async () => {
+    const adapter: ChannelMessagesAdapter = {
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    };
+    const view: Root = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => {
+      view.render(
+        <ChannelConversation
+          serverName="Comunidad"
+          serverId="server-1"
+          channelName="random"
+          channelTopic="Charlas sin tema fijo"
+          channelId="channel-1"
+          adapter={adapter}
+          back={vi.fn()}
+        />,
+      );
+    });
+
+    expect(text(view.container, 'Charlas sin tema fijo')).toBeUndefined();
+    expect(text(view.container, '# random')).toBeDefined();
+    expect(
+      text(view.container, 'Conversá con las personas de Comunidad.'),
+    ).toBeUndefined();
+    expect(
+      view.container.queryAll(node =>
+        node.children.some(child =>
+          typeof child === 'string' ? child.includes('caracteres disponibles') : false,
+        ),
+      ),
+    ).toHaveLength(0);
+    const send = view.container
+      .queryAll(node => node.props.accessibilityLabel === 'Enviar mensaje')
+      .at(0);
+    expect(send && text(send, '➤')).toBeDefined();
+    await act(async () => view.unmount());
+  });
+
   it('shows recent history and loads older messages through the shared cursor', async () => {
     const message = (sequence: number): ChannelMessage => ({
       id: `message-${sequence}`,
@@ -179,7 +318,7 @@ describe('Mobile channel conversation', () => {
     expect(text(view.container, 'No tenés permiso para usar este canal.')).toBeDefined();
     const sendButton = view.container
       .queryAll(node => typeof node.props.onPress === 'function')
-      .find(node => text(node, 'Enviar mensaje'));
+      .find(node => node.props.accessibilityLabel === 'Enviar mensaje');
     expect(sendButton?.props.disabled).toBe(true);
     expect(text(view.container, 'Reintentar conexión')).toBeUndefined();
     await settle(() => press(view.container, 'Enviar mensaje'));
@@ -226,7 +365,7 @@ describe('Mobile channel conversation', () => {
     expect(close).toHaveBeenCalledOnce();
     const sendButton = view.container
       .queryAll(node => typeof node.props.onPress === 'function')
-      .find(node => text(node, 'Enviar mensaje'));
+      .find(node => node.props.accessibilityLabel === 'Enviar mensaje');
     expect(sendButton?.props.disabled).toBe(true);
 
     await act(async () => view.unmount());
@@ -343,7 +482,7 @@ describe('Mobile channel conversation', () => {
     expect(input(view.container).props.value).toBe('');
     const sendButton = view.container
       .queryAll(node => typeof node.props.onPress === 'function')
-      .find(node => text(node, 'Enviar mensaje'));
+      .find(node => node.props.accessibilityLabel === 'Enviar mensaje');
     expect(sendButton?.props.disabled).toBe(true);
     await act(async () => view.unmount());
   });

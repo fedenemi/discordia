@@ -57,25 +57,125 @@ describe('createGatewaySessionClient', () => {
     );
   });
 
-  it('preserves stable registration policy errors', async () => {
+  it('recovers an uncertain registration with exactly one cookie login', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({}, 504))
+      .mockResolvedValueOnce(jsonResponse(sessionResponse));
     const client = createGatewaySessionClient({
       refreshTokenDelivery: 'cookie',
       apiBaseUrl: 'https://gateway.example.test',
-      fetch: vi
-        .fn<typeof fetch>()
-        .mockResolvedValue(
-          jsonResponse({ code: 'email_in_use', message: 'safe' }, 409),
-        ),
+      fetch: fetchMock,
     });
 
     await expect(
       client.registerAccount({
-        username: 'User',
-        email: 'used@example.test',
+        username: 'New User',
+        email: 'new@example.test',
         password: 'Password1',
       }),
-    ).rejects.toMatchObject({ code: 'email_in_use' });
+    ).resolves.toMatchObject({ accessToken: 'signed-access-token' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'https://gateway.example.test/api/v1/users',
+      'https://gateway.example.test/api/v1/users/sessions',
+    ]);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      'https://gateway.example.test/api/v1/users/sessions',
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: 'new@example.test',
+          password: 'Password1',
+          refresh_token_delivery: 'cookie',
+        }),
+      },
+    );
   });
+
+  it('reports an uncertain result when the recovery login rejects the credentials', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({}, 504))
+      .mockResolvedValueOnce(jsonResponse({}, 401));
+    const client = createGatewaySessionClient({
+      refreshTokenDelivery: 'cookie',
+      apiBaseUrl: 'https://gateway.example.test',
+      fetch: fetchMock,
+    });
+
+    await expect(
+      client.registerAccount({
+        username: 'New User',
+        email: 'new@example.test',
+        password: 'Password1',
+      }),
+    ).rejects.toMatchObject({ code: 'registration_uncertain' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(
+      fetchMock.mock.calls.filter(([url]) =>
+        url.toString().endsWith('/api/v1/users'),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it.each([500, 502, 503])(
+    'does not attempt registration recovery for status %s',
+    async (status) => {
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(jsonResponse({}, status));
+      const client = createGatewaySessionClient({
+        refreshTokenDelivery: 'cookie',
+        apiBaseUrl: 'https://gateway.example.test',
+        fetch: fetchMock,
+      });
+
+      await expect(
+        client.registerAccount({
+          username: 'New User',
+          email: 'new@example.test',
+          password: 'Password1',
+        }),
+      ).rejects.toMatchObject({ code: 'unexpected_response' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    [409, 'email_in_use'],
+    [422, 'invalid_email'],
+    [422, 'weak_password'],
+    [422, 'invalid_display_name'],
+    [422, 'invalid_request'],
+  ] as const)(
+    'preserves status %s registration error %s',
+    async (status, code) => {
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(jsonResponse({ code, message: 'safe' }, status));
+      const client = createGatewaySessionClient({
+        refreshTokenDelivery: 'cookie',
+        apiBaseUrl: 'https://gateway.example.test',
+        fetch: fetchMock,
+      });
+
+      await expect(
+        client.registerAccount({
+          username: 'User',
+          email: 'used@example.test',
+          password: 'Password1',
+        }),
+      ).rejects.toMatchObject({ code });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('requests browser-cookie delivery through the gateway', async () => {
     const fetchMock = vi
