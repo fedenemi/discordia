@@ -18,6 +18,10 @@ vi.mock('../voice/VoiceChannel', () => ({
 }));
 vi.mock('expo-router', () => ({ useFocusEffect: vi.fn() }));
 vi.mock('expo-crypto', () => ({ randomUUID: vi.fn() }));
+vi.mock('expo-image-picker', () => ({
+  requestMediaLibraryPermissionsAsync: vi.fn(),
+  launchImageLibraryAsync: vi.fn(),
+}));
 vi.mock('react-native', () => {
   function host(name: string) {
     return function Host({
@@ -29,6 +33,7 @@ vi.mock('react-native', () => {
   }
   return {
     ActivityIndicator: host('ActivityIndicator'),
+    Image: host('Image'),
     FlatList: host('FlatList'),
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
     Modal: host('Modal'),
@@ -102,7 +107,19 @@ beforeEach(() => {
 
 afterEach(() => vi.clearAllMocks());
 
-describe('Mobile channel deletion', () => {
+describe('Mobile server details and channel navigation', () => {
+  it('renders the stored server icon and falls back to initials on failure', async () => {
+    const uri = 'https://images.example.test/server.png';
+    adapter.open.mockResolvedValue({ ...detail, iconUrl: uri });
+    const view = await render();
+    const images = view.container.queryAll(node => node.type === 'Image');
+    expect(images).toHaveLength(1);
+    expect(images[0].props.source).toEqual({ uri });
+    await act(async () => images[0].props.onError());
+    expect(findText(view.container, 'CO')).toBeDefined();
+    await act(async () => view.unmount());
+  });
+
   it('opens voice navigation and supplies the selected room to the native screen', async () => {
     adapter.open.mockResolvedValue({
       ...detail,

@@ -18,9 +18,12 @@ session on logout. Recovery calls the public Gateway request and reset routes;
 the reset proof is consumed from the email-link fragment and removed from browser
 navigation before use. The same page can explicitly hand the proof to the Android
 app through its native scheme. A successful reset returns to login without creating a
-session. Web also creates and opens servers through the protected
-Gateway routes with the active access token. Web channel creation also uses the
-protected Servers route through that adapter. The authenticated profile screen
+session. Web creates and opens servers through the protected Gateway routes
+with the active access token. Server creation keeps the JSON contract when no
+file is selected and uses multipart through the same adapter for an optional
+JPEG, PNG, or WebP icon (up to 5 MiB). The adapter maps returned `icon_url`
+values into list and detail data. Web channel creation also uses the protected
+Servers route through that adapter. The authenticated profile screen
 calls `GET /api/v1/users/me/profile` through the Gateway with the current access
 token and saves supplied name, description or avatar fields with multipart
 `PATCH` at the same path. Users now consumes the trusted identity supplied by
@@ -57,6 +60,44 @@ registration outcomes keep their current presentation. The Web client adds no di
 Users call, browser-visible secret, endpoint, or public environment variable. The
 Gateway edge policy and the cross-client rationale are recorded in
 [Gateway ADR 0005](../../../../discordia-gateway/docs/adr/0005-registration-outcome-recovery.md).
+
+## Server creation and optional icons
+
+The shared adapter sends server creation through Gateway with the active bearer
+token. It preserves the existing JSON request for iconless creation and sends
+`name`, `request_id`, and `icon` as multipart when a file is selected; the
+browser creates the multipart boundary. The form validates the published MIME
+and 5 MiB limit before sending. The Servers service validates decoded content,
+integrity, and the 16-megapixel dimension limit before contacting storage.
+
+The returned `icon_url` is parsed into `iconUrl` for server cards and detail.
+The UI falls back to initials when the image is absent or fails to load. The
+selected image is previewed with a browser object URL, which is released when
+replaced or when the form closes. The shared form keeps the same request UUID,
+name, and image snapshot after an uncertain result; users can retry that same
+request or return to the list to inspect the result. Confirmed validation and
+storage rejections allow correction. Error messages do not expose provider
+details. A locally rejected image blocks creation until it is replaced or
+discarded; discarding the rejected candidate restores the iconless JSON path.
+
+Servers owns image validation, storage selection, and the persisted URL. A
+configured provider is required only when a file is uploaded; iconless creation
+continues to work without one. The storage upload precedes database creation,
+so a provider rejection creates no server. A later database failure can retain
+an unreferenced immutable object. The Verification 13 Web suite passed 99 tests with 88.56% coverage, including
+the corrected discard-button assertion. App validation also passed Shared
+(323 tests, 89.57% coverage), Mobile (90 tests), format, lint, typecheck, and
+Web plus Android/iOS exports, using Node 22.22.3/npm 11.19.0. The Web Docker
+build exited 0.
+
+Verification 8 confirmed the hidden input is 1 px wide with zero min-height,
+padding, and border at 320 px; the document scroll width is 320 px. Manual Web
+checks created a server with an icon, then confirmed the server and persisted
+CDN image after reload and new authentication. An iconless server rendered
+initials; a real origin failure showed safe feedback while preserving the form
+and preview without partial database rows. Verification 13 also accepted AC1–AC4 on a rebuilt Android 16/API 36 release
+APK. See [server acceptance evidence](../../../docs/servers-ui.md) for its
+identity, native captures and local-verification limits.
 
 ## Channel messaging
 
@@ -165,19 +206,19 @@ service code.
 
 ## Transport decision
 
-| Need                                           | Intended transport                                            | Current state                                             |
-| ---------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------- |
-| Sign in, register, or recover access           | Versioned HTTP through the gateway                            | Integrated through Gateway                                |
-| Read the current profile                       | Versioned HTTP through the gateway                            | Integrated and verified locally                           |
-| Save the current profile                       | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                     |
-| Create or open a server                        | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter                  |
-| Create text or voice channel metadata          | Versioned HTTP through the gateway                            | Integrated and verified locally                           |
-| Load server and channel unread indicators      | Versioned HTTP through the gateway                            | Web integrated; live verification pending                 |
-| Change a role or load a remote list or history | Versioned HTTP through the gateway                            | Frontend integration pending                              |
-| Deliver a live channel message                 | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required |
-| Deliver voice room changes and call signaling  | Authenticated WebSocket through the gateway to Communications | Web wired and locally verified                            |
-| Send audio frames                              | Peer-to-peer WebRTC                                           | Two local browsers received RTP; STUN/TURN pending        |
-| Notify a user away from the app                | Notification provider owned by Notifications                  | Push and browser delivery contract pending                |
+| Need                                           | Intended transport                                            | Current state                                                          |
+| ---------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Sign in, register, or recover access           | Versioned HTTP through the gateway                            | Integrated through Gateway                                             |
+| Read the current profile                       | Versioned HTTP through the gateway                            | Integrated and verified locally                                        |
+| Save the current profile                       | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                                  |
+| Create or open a server                        | Versioned HTTP through the gateway                            | Web/Gateway icon storage verified; physical Android acceptance pending |
+| Create text or voice channel metadata          | Versioned HTTP through the gateway                            | Integrated and verified locally                                        |
+| Load server and channel unread indicators      | Versioned HTTP through the gateway                            | Web integrated; live verification pending                              |
+| Change a role or load a remote list or history | Versioned HTTP through the gateway                            | Frontend integration pending                                           |
+| Deliver a live channel message                 | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required              |
+| Deliver voice room changes and call signaling  | Authenticated WebSocket through the gateway to Communications | Web wired and locally verified                                         |
+| Send audio frames                              | Peer-to-peer WebRTC                                           | Two local browsers received RTP; STUN/TURN pending                     |
+| Notify a user away from the app                | Notification provider owned by Notifications                  | Push and browser delivery contract pending                             |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.

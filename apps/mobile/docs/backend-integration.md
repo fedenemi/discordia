@@ -12,8 +12,12 @@ wiring, gateway routing infrastructure, and approved Users session and recovery
 contracts. Mobile registration, login, refresh, restoration, logout, recovery
 request, and password reset now use those contracts through the Gateway. Mobile
 server creation, navigation, and the
-paginated membership list use the versioned Servers contracts through the Gateway;
-server icon upload is still pending. Mobile channel creation uses the merged
+paginated membership list use the versioned Servers contracts through the Gateway.
+Creation keeps the existing JSON request when no image is selected and uses
+multipart through Gateway for an optional JPEG, PNG, or WebP icon up to 5 MiB.
+The icon picker and UI are implemented; automated and Web flows verify the
+Gateway/storage integration. Android 16/API 36 release-APK acceptance passed
+AC1–AC4; physical-device and production acceptance remain pending. Mobile channel creation uses the merged
 DIS-121 contract with shared validation and the production Gateway transport.
 That transport and the native screen were verified on physical Android against
 the local integrated stack. The authenticated own-profile route now reads and
@@ -63,6 +67,43 @@ refresh, failure, and live-verification rules.
 Other product HTTP endpoints, public OpenAPI documents, and other authenticated
 realtime protocols remain pending.
 
+## Server creation and optional icons
+
+Mobile sends iconless server creation through the existing JSON contract. With a
+selected image, the shared Gateway adapter sends `name`, `request_id`, and an
+`icon` part using an `expo-file-system` `File` in `FormData`. Expo 57 fetch
+requires a Blob-compatible file rather than an RN URI object; the adapter leaves
+multipart boundary generation to the platform. The request UUID and a snapshot of the name and
+image are reused after an uncertain response; confirmed validation or storage
+rejections allow the form to be corrected.
+An invalid local selection blocks creation until it is replaced or explicitly
+discarded; discarding the rejected candidate permits iconless creation.
+
+Expo Image Picker requests photo-library permission only after **Elegir imagen**
+is pressed. Cancellation preserves the previous selection, while
+**Quitar imagen** removes it. Native editing is disabled so original MIME and
+size are validated before any format conversion; the unsupported-image cropper
+is never invoked. If the picker omits MIME type or file size, Mobile
+reads the selected URI to obtain file metadata and rejects the selection if it
+still cannot establish a supported type and size. The client checks JPEG, PNG,
+WebP, and the 5 MiB limit. The Servers service independently verifies decoded
+content, integrity, and dimensions up to 16 megapixels.
+
+Servers owns storage and returns the public `icon_url`; the shared adapter maps
+it to `iconUrl` for cards and detail. An absent or failed image uses initials.
+The provider is consulted only for a selected file, so iconless creation remains
+available without storage configuration. Verification 13 passed local Android
+AC1–AC4 with the refreshed release APK, React Compiler and Hermes enabled:
+supported-format previews and uploads, cancellation/replacement/removal,
+iconless initials, persistence after restart, invalid and oversized rejection,
+and provider failure with safe feedback, unchanged database snapshots, and
+recovery. See [the acceptance record](../../../docs/servers-ui.md) for the APK
+hash, captured cases and check results. The Mobile suite passed 90 tests,
+including four compiled hook regressions, actual Expo multipart conversion
+regressions, and original-format picker validation. App validation and the Web
+Docker build passed with Node 22.22.3/npm 11.19.0. Physical-device acceptance is
+separate.
+
 ## Backend boundary
 
 | Concern                                                 | Owner          | Mobile client responsibility                                                          |
@@ -82,23 +123,23 @@ service code.
 
 ## Transport decision
 
-| Need                                               | Intended transport                                            | Current state                                                |
-| -------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
-| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts                 |
-| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending                 |
-| Create and open a server                           | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending                    |
-| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android                  |
-| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending              |
-| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending              |
-| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                   |
-| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                   |
-| Load channel history and older pages               | Versioned HTTP through the gateway                            | Mobile adapter implemented; Android acceptance pending       |
-| Read server and text-channel unread snapshots      | Versioned HTTP through the gateway                            | DIS-156 snapshot integrated; physical Android pending        |
-| Change a role or load another list                 | Versioned HTTP through the gateway                            | Contract pending                                             |
-| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending       |
-| Deliver voice-room changes and call signaling      | Authenticated WebSocket through the gateway to Communications | Native voice client implemented; physical acceptance pending |
-| Send voice audio                                   | Peer-to-peer native WebRTC                                    | No STUN/TURN; physical and cross-client audio pending        |
-| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending              |
+| Need                                               | Intended transport                                            | Current state                                                                     |
+| -------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts                                      |
+| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending                                      |
+| Create and open a server                           | Versioned HTTP through the gateway                            | Accepted locally on Android 16/API 36; physical-phone acceptance remains separate |
+| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android                                       |
+| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending                                   |
+| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending                                   |
+| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                        |
+| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                        |
+| Load channel history and older pages               | Versioned HTTP through the gateway                            | Mobile adapter implemented; Android acceptance pending                            |
+| Read server and text-channel unread snapshots      | Versioned HTTP through the gateway                            | DIS-156 snapshot integrated; physical Android pending                             |
+| Change a role or load another list                 | Versioned HTTP through the gateway                            | Contract pending                                                                  |
+| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending                            |
+| Deliver voice-room changes and call signaling      | Authenticated WebSocket through the gateway to Communications | Native voice client implemented; physical acceptance pending                      |
+| Send voice audio                                   | Peer-to-peer native WebRTC                                    | No STUN/TURN; physical and cross-client audio pending                             |
+| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending                                   |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.

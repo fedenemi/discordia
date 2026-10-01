@@ -1,13 +1,18 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
+import { randomUUID } from 'expo-crypto';
 import {
   ActivityIndicator,
   FlatList,
+  Image,
   Pressable,
   ScrollView,
   Text,
   TextInput,
   View,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
 } from 'react-native';
 import {
   useCreateServer,
@@ -18,11 +23,16 @@ import {
   type ChannelMessagesAdapter,
   type ServerChannel,
   type ServerDetail,
+  type ServerSummary,
   type ServerUnreadSnapshot,
   type UnreadAdapter,
 } from '@discordia/shared';
 import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScrollView';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
+import {
+  pickMobileServerIcon,
+  ServerIconPickerError,
+} from '../../core/mobileServerIconPicker';
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { VoiceChannel } from '../voice/VoiceChannel';
 import { CreateChannelForm } from './CreateChannelForm';
@@ -106,7 +116,27 @@ export function CreateServer({
   cancel: () => void;
   created: (server: ServerDetail) => void;
 }) {
-  const form = useCreateServer(created, mobileServersAdapter);
+  const form = useCreateServer(created, mobileServersAdapter, randomUUID);
+  const [pickerError, setPickerError] = useState('');
+
+  async function chooseIcon() {
+    setPickerError('');
+    try {
+      const selected = await pickMobileServerIcon();
+      if (selected) form.setIcon(selected);
+    } catch (failure) {
+      if (failure instanceof ServerIconPickerError && failure.code === 'invalid_image') {
+        form.rejectIconSelection(failure.message);
+        return;
+      }
+      setPickerError(
+        failure instanceof ServerIconPickerError
+          ? failure.message
+          : 'No pudimos preparar la imagen seleccionada.',
+      );
+    }
+  }
+
   return (
     <KeyboardAwareScrollView contentContainerStyle={styles.content}>
       <ServerButton
@@ -120,12 +150,34 @@ export function CreateServer({
       </Text>
       <Text style={styles.text}>Empezá con un canal de texto y uno de voz.</Text>
       <View style={styles.form}>
-        <View style={styles.preview} accessible={false}>
-          <Text style={styles.initials}>{serverInitials(form.name) || 'DS'}</Text>
-        </View>
-        <Text style={styles.hint}>
-          Ícono de ejemplo. Por ahora se usan las iniciales del nombre.
-        </Text>
+        <ServerIcon
+          key={form.icon?.kind === 'native' ? form.icon.uri : 'server-preview'}
+          name={form.name}
+          uri={form.icon?.kind === 'native' ? form.icon.uri : undefined}
+          containerStyle={styles.preview}
+          textStyle={styles.initials}
+        />
+        <Text style={styles.hint}>Opcional. JPEG, PNG o WebP; hasta 5 MiB.</Text>
+        <ServerButton
+          title="Elegir imagen"
+          disabled={form.busy || form.uncertain}
+          onPress={() => void chooseIcon()}
+        />
+        {(form.icon || form.iconError) && (
+          <ServerButton
+            title={form.icon ? 'Quitar imagen' : 'Descartar selección'}
+            disabled={form.busy || form.uncertain}
+            onPress={() => {
+              form.setIcon(undefined);
+              setPickerError('');
+            }}
+          />
+        )}
+        {Boolean(pickerError || form.iconError) && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {pickerError || form.iconError}
+          </Text>
+        )}
         <ServerNameField form={form} />
         {Boolean(form.error) && (
           <Text accessibilityRole="alert" style={styles.error}>
@@ -133,7 +185,13 @@ export function CreateServer({
           </Text>
         )}
         <ServerButton
-          title={form.busy ? 'Creando…' : 'Crear servidor'}
+          title={
+            form.busy
+              ? 'Creando…'
+              : form.uncertain
+                ? 'Reintentar creación'
+                : 'Crear servidor'
+          }
           primary
           disabled={form.busy}
           onPress={() => void form.submit()}
@@ -173,6 +231,13 @@ export function ServerDetails({
       )}
       {state.data && (
         <>
+          <ServerIcon
+            key={state.data.iconUrl ?? state.data.name}
+            name={state.data.name}
+            uri={state.data.iconUrl}
+            containerStyle={styles.detailIcon}
+            textStyle={styles.detailIconText}
+          />
           <Text style={styles.eyebrow}>TU SERVIDOR</Text>
           <Text accessibilityRole="header" style={styles.title}>
             {state.data.name}
@@ -350,15 +415,19 @@ function ServerCard({
   open,
   unread,
 }: {
-  server: { id: string; name: string };
+  server: ServerSummary;
   open: (id: string) => void;
   unread?: ServerUnreadSnapshot;
 }) {
   return (
     <View style={styles.card}>
-      <View style={styles.cover} accessible={false}>
-        <Text style={styles.initials}>{serverInitials(server.name)}</Text>
-      </View>
+      <ServerIcon
+        key={server.iconUrl ?? server.name}
+        name={server.name}
+        uri={server.iconUrl}
+        containerStyle={styles.cover}
+        textStyle={styles.initials}
+      />
       <View style={styles.cardBody}>
         <Text accessibilityRole="header" style={styles.subtitle}>
           {server.name}
@@ -498,7 +567,7 @@ function ServerNameField({ form }: { form: ReturnType<typeof useCreateServer> })
         autoFocus
         value={form.name}
         onChangeText={form.setName}
-        editable={!form.busy}
+        editable={!form.busy && !form.uncertain}
         placeholder="Por ejemplo, La Taberna de Rol"
         placeholderTextColor="#A6A6B8"
         style={[styles.input, Boolean(form.nameError) && styles.invalid]}
@@ -512,5 +581,34 @@ function ServerNameField({ form }: { form: ReturnType<typeof useCreateServer> })
         </Text>
       )}
     </>
+  );
+}
+
+function ServerIcon({
+  name,
+  uri,
+  containerStyle,
+  textStyle,
+}: {
+  name: string;
+  uri?: string | null;
+  containerStyle: StyleProp<ViewStyle>;
+  textStyle: StyleProp<TextStyle>;
+}) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <View style={[containerStyle, styles.iconFrame]} accessible={false}>
+      {uri && !failed ? (
+        <Image
+          source={{ uri }}
+          style={styles.iconImage}
+          resizeMode="cover"
+          accessible={false}
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <Text style={textStyle}>{serverInitials(name) || 'DS'}</Text>
+      )}
+    </View>
   );
 }

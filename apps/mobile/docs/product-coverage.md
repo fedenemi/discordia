@@ -30,6 +30,28 @@ Communications to replay after its last contiguous sequence on reconnect.
 The first history read still needs a confirmed channel subscription to prove
 there is no gap; physical Android acceptance remains pending.
 
+## Server creation with optional icon (DIS-265)
+
+Mobile server creation offers an optional JPEG, PNG, or WebP icon up to 5 MiB.
+Expo Image Picker is launched only after an explicit selection action, and the
+app validates file metadata before sending. Cancelling preserves the existing
+selection; a separate action removes it. Stored icon URLs render in server
+cards and detail with initials as the fallback.
+
+Verification 13 passed AC1–AC4 locally with a rebuilt Android 16/API 36 release
+APK, React Compiler and Hermes enabled. It covered PNG/JPEG/WebP previews and
+creation, replacement, cancellation, removal, iconless initials, navigation and
+persistence after restart, GIF/SVG and oversized input, and provider failure
+with safe feedback, unchanged database snapshots and recovery. Original assets
+are selected without cropping and uploaded as Expo File objects compatible with
+Expo 57 fetch. See [server acceptance](../../../docs/servers-ui.md) for the APK
+identity, evidence and limits.
+
+App validation passed with Node 22.22.3/npm 11.19.0: Shared 323 tests (89.57%
+coverage), Web 99 (88.56%), Mobile 90, formatting, lint, typecheck, Web build,
+and Android/iOS exports. The Web Docker build also passed. Physical-phone
+acceptance remains separate. The broader Servers story row above stays pending.
+
 ## Password recovery integration
 
 The recovery form calls `POST /api/v1/users/password-recovery-requests` through
