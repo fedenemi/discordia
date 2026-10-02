@@ -2,7 +2,7 @@
 
 [Persistence index](../persistence-design.md) · [System architecture](../system-architecture.md)
 
-All 24 business tables and three collections below are implemented. Arrows point
+All 25 business tables and three collections below are implemented. Arrows point
 from referencing records to their source: **solid = internal SQL FK**;
 **dotted = logical reference, never a cross-database FK**. Representative external
 references are shown; repeated server IDs and actor references are omitted for clarity.
@@ -77,10 +77,13 @@ flowchart LR
     job["recovery_email_jobs<br/>PK source event_id · unique reset_id"]
     attempt["email_delivery_attempts<br/>PK id · FK job_id"]
     ack["channel_deletion_acks<br/>PK id · unique channel_id"]
+    outbox["unread_publication_outbox<br/>logical scope IDs · epoch / revision"]
     reads -->|same server| scope
     reads -->|same server| activity
     attempt --> job
     ack --> activity
+    outbox -. "channel scope · no FK" .-> activity
+    outbox -. "membership scope · no FK" .-> scope
   end
 
   mem -. user_id .-> u
@@ -98,7 +101,7 @@ flowchart LR
   class u,p,sess,reset,audit,io identityNode;
   class srv,mem,inv,cat,ch,role,perm,grant,ban,transfer,deletion,co communityNode;
   class stream,msg,mo historyNode;
-  class activity,scope,reads,job,attempt,ack deliveryNode;
+  class activity,scope,reads,job,attempt,ack,outbox deliveryNode;
 ```
 
 IDs are immutable UUIDs. Tombstones and historical references survive removal of
@@ -107,6 +110,10 @@ and the Notifications channel-activity and membership consumers are implemented;
 trusted-header per-channel read-progress persistence is implemented against the
 Servers access provider and Communications committed-sequence contract, while
 Gateway identity, DIS-99, DIS-150, and other cross-service effects remain pending.
+
+The Notifications unread outbox points to server, channel, user, and membership
+scopes with logical identifiers; it has no foreign keys to those records or to
+the local activity/read-scope rows.
 
 Exact fields, uniqueness, defaults and retention are linked from the owning pages:
 [Users](users.md), [Servers](servers.md), [Communications](communications.md),
