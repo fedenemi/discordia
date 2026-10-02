@@ -58,14 +58,17 @@ class UnreadPublicationRabbitAdapterTests {
 
     @Test
     fun onlyAckWithSpecificNoRouteReturnIsAnAllowedNoRecipientResult() {
-        listOf(312 to UnreadPublishResult.NO_ROUTE, 313 to UnreadPublishResult.RETRYABLE_FAILURE)
-            .forEach { (code, expected) ->
+        listOf(
+                Triple(312, "NO_ROUTE: no queue is bound", UnreadPublishResult.NO_ROUTE),
+                Triple(313, "NO_CONSUMERS", UnreadPublishResult.RETRYABLE_FAILURE),
+            )
+            .forEach { (code, replyText, expected) ->
                 val template = template { correlation, message ->
                     correlation.setReturned(
                         ReturnedMessage(
                             message,
                             code,
-                            if (code == 312) "NO_ROUTE" else "NO_CONSUMERS",
+                            replyText,
                             "discordia.notifications.unread",
                             "notifications.unread.changed.v1",
                         )
