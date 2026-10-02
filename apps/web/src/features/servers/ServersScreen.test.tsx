@@ -1,3 +1,4 @@
+// apps/web/src/features/servers/server-details/ServersScreen.test.tsx
 import {
   cleanup,
   fireEvent,

@@ -1,5 +1,6 @@
-// apps/web/src/features/servers/ServerRoutes.tsx
+// apps/web/src/features/servers/server-details/ServerDetailsScreen.tsx
 
+import './server-details.css';
 import {
   Navigate,
   useNavigate,
@@ -15,43 +16,10 @@ import {
   type UnreadAdapter,
   type RefreshSessionHandler,
 } from '@discordia/shared';
-import { ServerDetails } from './server-details/ServerDetails';
-import { ServerList } from './my-servers/ServerList';
-import { CreateServer } from './my-servers/CreateServer';
-import { ROUTES, serverPath } from '../../core/navigation/routes';
+import { ROUTES } from '../../../core/navigation/routes';
+import { ServerDetails } from './ServerDetails';
 
-export function ServerListRoute({
-  adapter = mockServersAdapter,
-  unreadAdapter,
-}: Readonly<{
-  adapter?: ServersAdapter;
-  unreadAdapter?: UnreadAdapter;
-}>) {
-  const navigate = useNavigate();
-  return (
-    <ServerList
-      adapter={adapter}
-      unreadAdapter={unreadAdapter}
-      create={() => navigate(`${ROUTES.HOME}/create`)}
-      open={(id) => navigate(serverPath(id))}
-    />
-  );
-}
-
-export function CreateServerRoute({
-  adapter = mockServersAdapter,
-}: Readonly<{ adapter?: ServersAdapter }>) {
-  const navigate = useNavigate();
-  return (
-    <CreateServer
-      adapter={adapter}
-      cancel={() => navigate(ROUTES.HOME)}
-      created={(server) => navigate(serverPath(server.id), { replace: true })}
-    />
-  );
-}
-
-export function ServerDetailsRoute({
+export function ServerDetailsScreen({
   adapter = mockServersAdapter,
   messagesAdapter = mockChannelMessagesAdapter,
   refreshSession,

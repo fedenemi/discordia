@@ -1,3 +1,5 @@
+// apps/web/src/features/servers/server-details/CreateChannelButton.tsx
+
 import { useRef } from 'react';
 import { Plus } from 'lucide-react';
 import { type ServerChannel, type ServersAdapter } from '@discordia/shared';

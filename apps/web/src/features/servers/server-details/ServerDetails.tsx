@@ -16,6 +16,8 @@ import { InvitationsPanel } from '../InvitationsPanel';
 import ServerSide from './ServerSide';
 import { ChannelConversation } from '../../messages/ChannelConversation';
 import { VoiceChannel } from '../../voice/VoiceChannel';
+import { ReadFeedback } from '../../notifications-inbox/UnreadFeedback';
+import MarkAllRead from './MarkAllRead';
 
 type AdapterProps = {
   adapter: ServersAdapter;
@@ -110,6 +112,7 @@ export function ServerDetails({
         }}
         back={back}
         adapter={adapter}
+        unreadChannelIds={unread.snapshots[id]?.unreadChannelIds}
         onChannelCreated={(channel) => {
           setConfirmation(`Canal ${channel.name} creado.`);
           state.retry();
@@ -144,6 +147,11 @@ export function ServerDetails({
                 {serverInitials(server.name)}
               </span>
             </header>
+            <MarkAllRead
+              state={unread}
+              available={Boolean(unreadAdapter?.markAll)}
+            />
+            <br />
 
             {invitationsAdapter && (
               <InvitationsPanel
@@ -157,14 +165,17 @@ export function ServerDetails({
         {tab.type === 'channel' &&
           selectedChannel &&
           (selectedChannel.kind === 'text' ? (
-            <ChannelConversation
-              serverName={server.name}
-              serverId={server.id}
-              channelName={selectedChannel.name}
-              channelId={selectedChannel.id}
-              adapter={messagesAdapter}
-              unreadAdapter={unreadAdapter}
-            />
+            <>
+              <ReadFeedback {...state} />
+              <ChannelConversation
+                serverName={server.name}
+                serverId={server.id}
+                channelName={selectedChannel.name}
+                channelId={selectedChannel.id}
+                adapter={messagesAdapter}
+                unreadAdapter={unreadAdapter}
+              />
+            </>
           ) : (
             <VoiceChannel
               serverId={server.id}

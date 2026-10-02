@@ -1,3 +1,5 @@
+// apps/web/src/features/servers/server-details/ServerSide.tsx
+
 import {
   ServerChannel,
   ServerDetail,
@@ -19,6 +21,9 @@ interface ServerSideProps {
   adapter: ServersAdapter;
   onChannelCreated: (channel: ServerChannel) => void;
   onChannelDeleted: (channelId: string) => void;
+  /** IDs de canales con actividad sin leer. Es un flag por canal, no un
+   * contador -- useServerUnreadSnapshots no expone cantidad de mensajes. */
+  unreadChannelIds?: readonly string[];
 }
 
 export default function ServerSide({
@@ -30,6 +35,7 @@ export default function ServerSide({
   adapter,
   onChannelCreated,
   onChannelDeleted,
+  unreadChannelIds,
 }: ServerSideProps) {
   return (
     <aside className="server-side">
@@ -87,6 +93,8 @@ export default function ServerSide({
                 const isActive =
                   activeTab.type === 'channel' &&
                   activeTab.channelId === channel.id;
+                const hasUnread =
+                  unreadChannelIds?.includes(channel.id) ?? false;
 
                 return (
                   <div
@@ -113,6 +121,10 @@ export default function ServerSide({
                         {channel.name}
                       </span>
                     </button>
+
+                    {hasUnread && (
+                      <span className="channel-unread-badge">Sin leer</span>
+                    )}
 
                     {server.canDeleteChannels && (
                       <DeleteChannelButton

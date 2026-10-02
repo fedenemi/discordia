@@ -8,6 +8,11 @@ import {
   useServerUnreadSnapshots,
 } from '@discordia/shared';
 import ServerCard from './ServerCard';
+import {
+  ReadFeedback,
+  UnreadFeedback,
+} from '../../notifications-inbox/UnreadFeedback';
+import { Plus } from 'lucide-react';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -35,15 +40,14 @@ export function ServerList({
           <p>Un lugar para encontrarte con tu gente.</p>
         </div>
         <button className="servers-primary" onClick={create}>
-          ＋ Crear servidor
+          <Plus /> Crear servidor
         </button>
       </header>
-      {/* <ReadFeedback {...state} /> */}
-      {/* <MarkAllRead state={unread} available={Boolean(unreadAdapter?.markAll)} /> */}
-      {/* <UnreadFeedback
+      <ReadFeedback {...state} />
+      <UnreadFeedback
         {...unread}
         active={Boolean(unreadAdapter && state.data.length)}
-      /> */}
+      />
       {state.data?.length === 0 && !state.loading && (
         <section className="servers-empty">
           <span className="servers-empty-icon" aria-hidden="true">

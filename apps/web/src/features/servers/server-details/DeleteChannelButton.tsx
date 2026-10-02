@@ -1,3 +1,5 @@
+// apps/web/src/features/servers/server-details/DeleteChannelButton.tsx
+
 import { useRef } from 'react';
 import { Trash2 } from 'lucide-react';
 import { type ServerChannel, type ServersAdapter } from '@discordia/shared';

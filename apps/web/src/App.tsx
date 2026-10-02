@@ -30,11 +30,6 @@ import { AppLayout } from './features/AppLayout';
 import { ChatsScreen } from './features/chats/ChatsScreen';
 import { NotificationsScreen } from './features/notifications-inbox/NotificationsScreen';
 import {
-  ServerListRoute,
-  CreateServerRoute,
-  ServerDetailsRoute,
-} from './features/servers/ServerRoutes';
-import {
   AndroidInvitationLink,
   JoinInvitationScreen,
 } from './features/servers/JoinInvitationScreen';
@@ -42,6 +37,9 @@ import { ROUTES, serverPath } from './core/navigation/routes';
 import { RequireAuth, RequireGuest } from './core/navigation/guards';
 import { useInvitationFlow } from './features/invitations/useInvitationFlow';
 import './styles.css';
+import { MyServersScreen } from './features/servers/my-servers/MyServersScreen';
+import { CreateServerScreen } from './features/servers/my-servers/CreateServerScreen';
+import { ServerDetailsScreen } from './features/servers/server-details/ServerDetailsScreen';
 
 type AppProps = Readonly<{
   login: LoginHandler;
@@ -322,7 +320,7 @@ export function App({
         <Route
           path={`${ROUTES.HOME}/server/:serverId`}
           element={
-            <ServerDetailsRoute
+            <ServerDetailsScreen
               adapter={serversAdapter}
               messagesAdapter={messagesAdapter}
               refreshSession={refreshSession}
@@ -349,7 +347,7 @@ export function App({
             <Route
               index
               element={
-                <ServerListRoute
+                <MyServersScreen
                   adapter={serversAdapter}
                   unreadAdapter={unreadAdapter}
                 />
@@ -357,7 +355,7 @@ export function App({
             />
             <Route
               path="create"
-              element={<CreateServerRoute adapter={serversAdapter} />}
+              element={<CreateServerScreen adapter={serversAdapter} />}
             />
           </Route>
           <Route path={ROUTES.CHATS} element={<ChatsScreen />} />
