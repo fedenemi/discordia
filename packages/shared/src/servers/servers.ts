@@ -15,6 +15,7 @@ export type ServerChannel = Readonly<{
   kind: ChannelKind;
   topic?: string;
   categoryId?: string;
+  version?: number;
 }>;
 export type ServerDetail = ServerSummary &
   Readonly<{
@@ -30,6 +31,12 @@ export type CreateChannelInput = Readonly<{
   categoryId?: string;
 }>;
 
+export type UpdateChannelInput = Readonly<{
+  name?: string;
+  topic?: string;
+  version: number;
+}>;
+
 export type ServersAdapter = Readonly<{
   list(cursor?: string | null): Promise<ServerPage>;
   open(id: string): Promise<ServerDetail>;
@@ -37,6 +44,11 @@ export type ServersAdapter = Readonly<{
   createChannel(
     serverId: string,
     input: CreateChannelInput,
+  ): Promise<ServerChannel>;
+  updateChannel(
+    serverId: string,
+    channelId: string,
+    input: UpdateChannelInput,
   ): Promise<ServerChannel>;
   deleteChannel(
     serverId: string,
@@ -92,6 +104,18 @@ export function normalizeChannelInput(
     kind: input.kind,
     ...(topic ? { topic } : {}),
     ...(input.categoryId ? { categoryId: input.categoryId } : {}),
+  };
+}
+
+export function normalizeUpdateChannelInput(
+  input: UpdateChannelInput,
+): UpdateChannelInput {
+  return {
+    ...(input.name !== undefined
+      ? { name: input.name.trim().toLowerCase() }
+      : {}),
+    ...(input.topic !== undefined ? { topic: input.topic.trim() } : {}),
+    version: input.version,
   };
 }
 
