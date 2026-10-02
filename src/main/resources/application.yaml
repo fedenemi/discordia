@@ -77,6 +77,8 @@ discordia:
     max-response-bytes: ${CHANNEL_READ_MAX_RESPONSE_BYTES:16384}
     service-auth-header: ${CHANNEL_READ_SERVICE_AUTH_HEADER:X-Service-Authorization}
     service-credential: ${CHANNEL_READ_SERVICE_CREDENTIAL:}
+  unread-live:
+    enabled: ${UNREAD_LIVE_ENABLED:false}
   recovery-email:
     enabled: ${RECOVERY_EMAIL_ENABLED:false}
     from-address: ${RECOVERY_EMAIL_FROM:}
