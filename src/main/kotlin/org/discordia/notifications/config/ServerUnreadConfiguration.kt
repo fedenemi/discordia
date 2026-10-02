@@ -10,6 +10,7 @@ import org.discordia.notifications.application.MarkAllReadStore
 import org.discordia.notifications.application.ServerUnreadHandler
 import org.discordia.notifications.application.ServerUnreadStore
 import org.discordia.notifications.application.ServerUnreadVisibilityPort
+import org.discordia.notifications.application.UnreadPublicationStore
 import org.discordia.notifications.integration.HttpServerUnreadVisibilityAdapter
 import org.discordia.notifications.integration.InternalRequestAuthenticator
 import org.discordia.notifications.persistence.PostgresMarkAllReadStore
@@ -89,8 +90,14 @@ class ServerUnreadConfiguration {
         havingValue = "true",
     )
     @ConditionalOnMissingBean(MarkAllReadStore::class)
-    fun postgresMarkAllReadStore(dataSource: DataSource): MarkAllReadStore =
-        PostgresMarkAllReadStore(NamedParameterJdbcTemplate(dataSource))
+    fun postgresMarkAllReadStore(
+        dataSource: DataSource,
+        unreadPublicationStore: UnreadPublicationStore,
+    ): MarkAllReadStore =
+        PostgresMarkAllReadStore(
+            jdbc = NamedParameterJdbcTemplate(dataSource),
+            unreadPublications = unreadPublicationStore,
+        )
 
     /** Creates the global mark-all coordinator only when both existing gates are enabled. */
     @Bean
