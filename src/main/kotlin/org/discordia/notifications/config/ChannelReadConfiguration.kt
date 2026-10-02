@@ -8,6 +8,7 @@ import org.discordia.notifications.application.ChannelReadStore
 import org.discordia.notifications.application.CommittedChannelSequencePort
 import org.discordia.notifications.application.MarkChannelReadHandler
 import org.discordia.notifications.application.MarkChannelReadService
+import org.discordia.notifications.application.UnreadPublicationStore
 import org.discordia.notifications.integration.HttpChannelAccessDecisionAdapter
 import org.discordia.notifications.integration.HttpCommittedChannelSequenceAdapter
 import org.discordia.notifications.integration.InternalRequestAuthenticator
@@ -29,8 +30,14 @@ class ChannelReadConfiguration {
     /** Creates the transactional persistence boundary unless a fixture supplies one. */
     @Bean
     @ConditionalOnMissingBean(ChannelReadStore::class)
-    fun postgresChannelReadStore(dataSource: DataSource): ChannelReadStore =
-        PostgresChannelReadStore(NamedParameterJdbcTemplate(dataSource))
+    fun postgresChannelReadStore(
+        dataSource: DataSource,
+        unreadPublicationStore: UnreadPublicationStore,
+    ): ChannelReadStore =
+        PostgresChannelReadStore(
+            jdbc = NamedParameterJdbcTemplate(dataSource),
+            unreadPublications = unreadPublicationStore,
+        )
 
     /** Creates the bounded client shared by both internal dependency adapters. */
     @Bean
