@@ -2,12 +2,13 @@
 
 [Persistence index](../persistence-design.md) · PostgreSQL / JPA / Flyway · [service README](../../../discordia-notifications/README.md)
 
-This milestone implements the Notifications V1 PostgreSQL schema, strict event
-contracts, bounded dependency probes, operational configuration, the
-message-created channel-activity workflow, the membership read-scope projection,
-the authenticated per-channel and global read-progress boundaries, and the
-per-server unread snapshot boundary. The real Gateway, Servers, and
-Communications integrations remain cross-service completion gates.
+Notifications implements the V1/V2 PostgreSQL schema, strict event contracts,
+bounded dependency probes, operational configuration, the message-created
+channel-activity workflow, the membership read-scope projection, authenticated
+per-channel and global read progress, the per-server unread snapshot, and an
+optional unread invalidation publisher backed by a transactional outbox. The
+Communications consumer and client delivery remain cross-service completion
+gates.
 
 ## Implemented model
 
@@ -15,6 +16,7 @@ The owning code is the source of exact column mappings:
 
 - [JPA models](../../../discordia-notifications/src/main/kotlin/org/discordia/notifications/model/)
 - [Flyway V1](../../../discordia-notifications/src/main/resources/db/migration/V1__notification_schema.sql)
+- [Flyway V2](../../../discordia-notifications/src/main/resources/db/migration/V2__unread_publication_outbox.sql)
 - [event contracts](../../../discordia-notifications/src/main/kotlin/org/discordia/notifications/contract/)
 
 | Table | Purpose | Important invariant |
@@ -25,14 +27,18 @@ The owning code is the source of exact column mappings:
 | `recovery_email_jobs` | Deduplicated protected recovery work | Fingerprint is 32 bytes; attempts are bounded; completed payloads are erased |
 | `email_delivery_attempts` | Controlled delivery outcomes | Attempt number is 1–5; only job-attempt cleanup cascades |
 | `channel_deletion_acks` | Stable deletion acknowledgement publication | One acknowledgement per channel/server pair |
+| `unread_publication_outbox` | Coalesced unread invalidations and checkpoint recovery metadata | Logical scope key has no foreign keys; pending/active scopes stay, retired resolved rows expire after 24 hours |
 
-Runtime grants are limited to DML on the six application tables and `SELECT` on
-`flyway_schema_history`. Parent deletes are restricted; only delivery attempts
-cascade from their recovery job. Bootstrap can be run again against retained data:
+The additive V2 migration creates the outbox without changing V1. Runtime grants
+are limited to DML on the seven application tables and `SELECT` on
+`flyway_schema_history`; the runtime role has no DDL access. Parent deletes are
+restricted by the V1 foreign keys; only delivery attempts cascade from their
+recovery job. V2 stores logical server, channel, user, and membership identifiers
+without foreign keys, so cleanup and replay safety do not depend on source rows
+that belong to another service. Bootstrap can be run again against retained data:
 it preserves migration ownership, removes runtime history mutation privileges, and
-re-grants read-only history access.
-Lifecycle flags, timestamps, payload pairs, and status combinations are schema
-invariants; runtime terminal transitions remain planned below.
+re-grants read-only history access. V1/V2 constraints protect scope, revision,
+retry, checkpoint, and publication-state combinations.
 
 ## Contracts and strict JSON
 
@@ -193,60 +199,74 @@ Kong is the sole CORS authority. Notifications has no MVC CORS mapping and no
 `@CrossOrigin`; direct browser preflight is not approved by the service. Browser
 traffic uses the gateway’s explicit origin, method, header, and credential policy.
 
+### Implemented unread invalidation publication
+
+The five transactional writers record an outbox scope only when authoritative
+state changes: channel activity advances, a channel read advances, a mark-all
+batch changes at least one read, a membership event applies, or a new channel
+deletion fence commits. The outbox write shares the source transaction, so a
+rollback cannot publish a false invalidation. Duplicate, stale, and no-op writes
+do not increase a scope revision.
+
+V2 keeps one row per logical change/server/channel/recipient/membership scope.
+Repeated changes coalesce into a higher revision and a new publication ID while
+preserving the scope epoch; confirming an older revision cannot clear a newer
+one. The row stores identifiers and publication/retry metadata, not message
+bodies or read values. Exact event fields and routing are defined once in the
+[unread notifications contract](../contracts/unread-notifications-v1.md), with
+the selected alternatives and consequences in [ADR 0006](../adr/0006-live-unread-notifications.md).
+
+The publisher is opt-in through `UNREAD_LIVE_ENABLED`, which defaults to
+`false`; this gate controls publication and checkpoints, while transactional
+outbox writes remain active. A single publisher owns a PostgreSQL session
+advisory lock and uses a new epoch after taking ownership. Broker confirmation
+can precede the database status update, so a restart can publish the same ID and
+revision again. Confirmation does not prove Communications or a client received
+the invalidation; snapshots remain authoritative. The service
+[README](../../../discordia-notifications/README.md#live-unread-invalidation-publication)
+describes publisher retries, checkpoints, poison scopes, capacity, and
+retention.
+
+The outbox admits up to 100,000 unresolved scopes. Admission is serialized in
+the writer transaction; a full outbox rejects a new pending scope without
+committing the source change, while an already-pending scope may still advance.
+HTTP callers receive a sanitized 503. Event consumers retain capacity-blocked
+deliveries for a later retry after their bounded retry schedule. The worker does
+not purge pending rows or active scopes. Resolved metadata for retired scopes is
+removed in batches of at most 100 after 24 hours; a recreated scope receives a
+new epoch.
+
 ## Readiness and operations
 
 `/livez` is dependency-independent. `/readyz` retains the existing response body
-and returns `200` only when PostgreSQL responds, Flyway version `1` succeeded, all
-six tables exist, a fresh bounded RabbitMQ handshake succeeds, both the
-channel-activity and membership listeners have active consumers, and a bounded SMTP greeting/quit
-exchange succeeds. Dependency, listener, or deadline failures return `503`.
+and returns `200` only when PostgreSQL responds, Flyway versions `1` and `2`
+succeeded, all seven tables and both V2 outbox indexes exist, a fresh bounded
+RabbitMQ handshake succeeds, the channel-activity, channel-deletion, and
+membership listeners have active consumers, and—when recovery email is
+enabled—the recovery listener and bounded SMTP greeting/quit exchange succeed.
+Dependency, listener, or deadline failures return `503`.
 Probe connections, statements, sockets, and executor tasks are closed or cancelled
 on success, failure, timeout, and shutdown.
 
 Flyway runs only in the migration profile. JPA uses `ddl-auto: validate` and
 `open-in-view: false`. Compose starts database, bootstrap, migration, then API;
 a failed migration blocks the API. Notifications binds `0.0.0.0` in the container,
-while published ports remain loopback-bound by default.
+while published ports remain loopback-bound by default. Readiness requires V2
+even when `UNREAD_LIVE_ENABLED` is false because source writers always use the
+outbox.
 
-## Planned and deferred
+## Deferred scope
 
-The rules below are remaining planned workflows. The current milestone provides
-the schema, contracts, bootstrap permissions, probes, channel-activity and
-membership consumers, per-channel mark-read persistence, global mark-all read,
-and the unread snapshot boundary; other handlers, consumers, publishers,
-repositories, workers, and encryption/delivery adapters remain deferred.
+Channel deletion, recovery-email delivery, and unread invalidation publication
+are implemented by Notifications. Their service behavior is documented in the
+[Notifications README](../../../discordia-notifications/README.md), while the
+live unread wire contract and decision remain in the links above. The publisher
+is opt-in; Communications subscription and Web/Android delivery remain pending.
 
-### Planned deletion workflows
-
-- Channel deletion will persist its fence, remove reads in bounded batches, clear
-  activity only after the purge, and publish `notifications.channel_state_deleted.v1`
-  with a stable acknowledgement ID. The same fence rule applies to membership removal.
-
-### Planned recovery delivery and encryption
-
-- Recovery events will deduplicate by event ID and reset ID and compare immutable
-  envelope fingerprints; conflicting duplicates will fail. The job commits before
-  broker acknowledgement, and expiry remains owned by Users (maximum one hour).
-- A future adapter will use maintained AES-256-GCM APIs, a fresh nonce, a versioned
-  dedicated key, and authenticated metadata containing user/reset/event IDs and
-  expiry. Plaintext email and tokens will never be persisted or logged.
-- Workers will claim with `FOR UPDATE SKIP LOCKED`, allocate an attempt and lease
-  in one transaction, perform bounded SMTP I/O outside it, and let only the
-  matching lease complete the attempt. Abandoned leases become `unknown`.
-- Retries will be limited to five, use exponential backoff capped at 15 minutes,
-  and never outlive expiry. Permanent failures stop immediately. Ciphertext and
-  key references will be erased on sent, failed, and expired transitions.
-- `sent` will mean SMTP acceptance, not inbox delivery. Lost confirmation may
-  duplicate an email; the same Message-ID and single-use link should be reused.
-
-### Planned retention and remaining scope
-
-Read progress will last for a live membership/channel, with minimal terminal
-tombstones for replay safety. Published acknowledgements and terminal jobs are
-planned for seven-day retention; cleanup must erase expired protected payloads
-even during broker outages and must use bounded batches.
+Read progress remains scoped to a live membership/channel, with minimal
+deletion tombstones for replay safety. A separate cleanup policy for published
+deletion acknowledgements and terminal recovery jobs remains pending; the unread
+outbox uses the 24-hour retired-scope policy described above.
 
 Push delivery/devices, notification-center history, preferences, muting, mentions,
-DMs, and other optional notification features remain deferred. The Users recovery
-contract, Servers access versions, Communications sequences, and gateway CORS
-policy are cross-service prerequisites for the planned workflows.
+DMs, and other optional notification features remain deferred.
