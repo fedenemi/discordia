@@ -8,14 +8,23 @@ import org.discordia.notifications.application.MarkAllReadBatch
 import org.discordia.notifications.application.MarkAllReadScope
 import org.discordia.notifications.application.MarkAllReadStore
 import org.discordia.notifications.application.ProjectionSynchronizationException
+import org.discordia.notifications.application.UnreadPublicationScope
+import org.discordia.notifications.application.UnreadPublicationStore
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.transaction.annotation.Transactional
 
-/** PostgreSQL boundary for keyset scope traversal and membership-scoped mark-all batches. */
+/**
+ * PostgreSQL boundary for keyset scope traversal and membership-scoped mark-all batches.
+ *
+ * Each batch keeps the current membership lock ahead of its activity cutoff locks. Read upserts and
+ * at most one server/user/membership invalidation commit together; an empty or already-read batch
+ * is quiet, while outbox saturation rolls back only this batch and preserves earlier batches.
+ */
 open class PostgresMarkAllReadStore(
     private val jdbc: NamedParameterJdbcTemplate,
     private val clock: Clock = Clock.systemUTC(),
+    private val unreadPublications: UnreadPublicationStore? = null,
 ) : MarkAllReadStore {
     /** Reads one bounded active-scope page without holding locks during provider I/O. */
     @Transactional(readOnly = true)
@@ -90,15 +99,30 @@ open class PostgresMarkAllReadStore(
         if (captured.isEmpty()) return
 
         val readAt = clock.instant().atOffset(ZoneOffset.UTC)
+        var advanced = false
         captured.forEach { activity ->
-            jdbc.update(
-                UPSERT_READ_SQL,
-                MapSqlParameterSource()
-                    .addValue("membershipId", batch.membershipId)
-                    .addValue("channelId", activity.channelId)
-                    .addValue("serverId", batch.serverId)
-                    .addValue("sequence", activity.sequence)
-                    .addValue("readAt", readAt, Types.TIMESTAMP_WITH_TIMEZONE),
+            val changed =
+                jdbc.query(
+                    UPSERT_READ_SQL,
+                    MapSqlParameterSource()
+                        .addValue("membershipId", batch.membershipId)
+                        .addValue("channelId", activity.channelId)
+                        .addValue("serverId", batch.serverId)
+                        .addValue("sequence", activity.sequence)
+                        .addValue("readAt", readAt, Types.TIMESTAMP_WITH_TIMEZONE),
+                ) { result, _ ->
+                    result.getLong("read_sequence")
+                }
+            if (changed.isNotEmpty()) advanced = true
+        }
+        if (advanced) {
+            unreadPublications?.record(
+                UnreadPublicationScope(
+                    change = "mark_all_batch",
+                    serverId = batch.serverId,
+                    recipientUserId = batch.userId,
+                    membershipId = batch.membershipId,
+                )
             )
         }
     }
@@ -170,6 +194,7 @@ open class PostgresMarkAllReadStore(
             SET read_sequence = EXCLUDED.read_sequence,
                 read_at = EXCLUDED.read_at
             WHERE EXCLUDED.read_sequence > channel_reads.read_sequence
+            RETURNING read_sequence
             """
                 .trimIndent()
     }
