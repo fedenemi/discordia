@@ -21,7 +21,7 @@ class SchemaHealthIndicator(
     private val properties: DatabaseProperties,
 ) : HealthIndicator {
 
-    /** Returns `UP` only when migration version 1 succeeded and all required tables exist. */
+    /** Returns `UP` only when V1/V2, all seven tables, and both outbox indexes are present. */
     override fun health(): Health =
         runCatching {
                 dataSource.connection.use { connection ->
@@ -35,44 +35,64 @@ class SchemaHealthIndicator(
 }
 
 /**
- * Checks the Flyway history and complete set of notification runtime tables.
+ * Checks Flyway V1/V2 history, every runtime table, and both required unread outbox indexes in one
+ * bounded query so readiness stays down for partially migrated schemas.
  *
  * @param queryTimeoutSeconds positive JDBC query timeout in whole seconds.
- * @return whether the required migration and tables are present.
+ * @return whether the complete schema contract is present.
  */
 private fun Connection.readinessQuery(queryTimeoutSeconds: Int): Boolean {
-    prepareStatement(
-            """
-            SELECT
-                EXISTS (
-                    SELECT 1
-                    FROM flyway_schema_history
-                    WHERE version = '1' AND success
-                ),
-                (
-                    SELECT count(*) = 6
-                    FROM information_schema.tables
-                    WHERE table_schema = 'public'
-                      AND table_name IN (
-                          'channel_activity',
-                          'membership_read_scopes',
-                          'channel_reads',
-                          'recovery_email_jobs',
-                          'email_delivery_attempts',
-                          'channel_deletion_acks'
-                      )
-                )
-            """
-                .trimIndent()
-        )
-        .use { statement ->
-            statement.queryTimeout = queryTimeoutSeconds
-            statement.executeQuery().use { result ->
-                result.next()
-                return result.getBoolean(1) && result.getBoolean(2)
-            }
+    prepareStatement(SCHEMA_READINESS_SQL).use { statement ->
+        statement.queryTimeout = queryTimeoutSeconds
+        statement.executeQuery().use { result ->
+            result.next()
+            return result.getBoolean(1) &&
+                result.getBoolean(2) &&
+                result.getBoolean(3) &&
+                result.getBoolean(4)
         }
+    }
 }
+
+private val SCHEMA_READINESS_SQL =
+    """
+    SELECT
+        EXISTS (
+            SELECT 1
+            FROM flyway_schema_history
+            WHERE version = '1' AND success
+        ),
+        EXISTS (
+            SELECT 1
+            FROM flyway_schema_history
+            WHERE version = '2' AND success
+        ),
+        (
+            SELECT count(*) = 7
+            FROM information_schema.tables
+            WHERE table_schema = 'public'
+              AND table_name IN (
+                  'channel_activity',
+                  'membership_read_scopes',
+                  'channel_reads',
+                  'recovery_email_jobs',
+                  'email_delivery_attempts',
+                  'channel_deletion_acks',
+                  'unread_publication_outbox'
+              )
+        ),
+        (
+            SELECT count(*) = 2
+            FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = 'unread_publication_outbox'
+              AND indexname IN (
+                  'ix_unread_publication_pending',
+                  'ix_unread_publication_retention'
+              )
+        )
+    """
+        .trimIndent()
 
 /** Rounds a duration up to a positive whole-second JDBC query timeout. */
 private fun java.time.Duration.toQueryTimeoutSeconds(): Int =
