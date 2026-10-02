@@ -1,11 +1,11 @@
 # discordia-notifications
 
-Notifications contains the V1 PostgreSQL persistence model, strict versioned event
-contracts, the bounded Spring Boot platform foundation, channel-activity and
-membership event projections, monotonic per-channel read progress, and protected
-password-recovery email delivery with durable bounded retries. Channel deletion
-requests fence activity and reads before bounded cleanup and a durable completion
-acknowledgement.
+Notifications contains the V1/V2 PostgreSQL persistence model, strict versioned
+event contracts, the bounded Spring Boot platform foundation, channel-activity
+and membership event projections, monotonic per-channel read progress, protected
+password-recovery email delivery, and a transactional outbox for live unread
+invalidations. Channel deletion requests fence activity and reads before bounded
+cleanup and a durable completion acknowledgement.
 
 ## Requirements
 
@@ -38,6 +38,7 @@ load `.env` files automatically. Start from [.env.example](.env.example).
 | `CHANNEL_READ_ENABLED` | `false` | Enables authenticated read progress; together with `CHANNEL_UNREAD_ENABLED`, enables global mark-all |
 | `CHANNEL_UNREAD_ENABLED` | `false` | Enables the authenticated per-server unread snapshot; together with `CHANNEL_READ_ENABLED`, enables global mark-all |
 | `CHANNEL_UNREAD_DEADLINE_SECONDS` | `4` | Overall bound for the complete paged Servers visibility operation |
+| `UNREAD_LIVE_ENABLED` | `false` | Enables unread publication and checkpoints; transactional outbox writes remain active while disabled |
 | `SERVERS_CHANNEL_ACCESS_PATH` | `/internal/v1/channel-access-decisions` | Servers access-decision path |
 | `COMMUNICATIONS_COMMITTED_SEQUENCE_PATH` | `/internal/v1/channel-sequence-validations` | Communications exact-sequence path |
 | `CHANNEL_READ_CONNECT_TIMEOUT_SECONDS` | `2` | Channel-read provider connect bound |
@@ -72,6 +73,9 @@ without that header is rejected; health probes remain public.
 
 The six V1 tables and their named constraints, indexes, and runtime grants are
 owned by [V1__notification_schema.sql](src/main/resources/db/migration/V1__notification_schema.sql).
+The additive [V2__unread_publication_outbox.sql](src/main/resources/db/migration/V2__unread_publication_outbox.sql)
+migration adds the durable unread publication outbox. Apply all pending migrations
+before starting the new API; V2 does not change V1.
 JPA maps them under
 [`org.discordia.notifications.model`](src/main/kotlin/org/discordia/notifications/model/).
 The API keeps `ddl-auto: validate`, `open-in-view: false`, and Flyway disabled.
@@ -276,6 +280,64 @@ default. Production enables it only after verifying the Gateway identity boundar
 visibility provider, and the channel-activity projection; channel-read writes remain a separate
 feature gate.
 
+The response is not truncated. More than 10,000 unread channel IDs or a serialized
+response larger than 512 KiB returns sanitized `503` Problem Details with
+`code: "snapshot_scope_too_large"`. The byte limit is checked on the exact JSON
+bytes returned to the caller.
+
+## Live unread invalidation publication
+
+Notifications records an invalidation in the same PostgreSQL transaction as each
+committed change to channel activity, per-channel read progress, a mark-all batch,
+membership, or a channel deletion fence. No-op, stale, or rolled-back writes do
+not publish a signal. The outbox coalesces each logical scope: a newer change
+advances its revision and replaces its publication ID while preserving the
+scope epoch. The message carries invalidation metadata only; it contains no
+message body, read sequence, or credential. The complete version-one wire
+contract and decision are maintained in the Infra
+[unread notifications contract](../discordia-infra/docs/contracts/unread-notifications-v1.md)
+and [ADR 0006](../discordia-infra/docs/adr/0006-live-unread-notifications.md).
+
+The publisher sends persistent messages to the durable
+`discordia.notifications.unread` topic exchange using the contract's changed
+and checkpoint routing keys. One Notifications process owns publication at a
+time through a PostgreSQL session advisory lock. A single-threaded 250 ms
+fixed-delay scan loop publishes one due scope per pass, outside the writer
+transaction. A new publisher epoch starts after ownership is reacquired.
+
+The publisher waits up to two seconds for a correlated RabbitMQ confirmation.
+An ACK without a return is confirmed; the contract also permits the exact
+`NO_ROUTE` return when no Communications queue is bound. NACKs, timeouts,
+unexpected returns, and uncertain transport results leave the changed scope or
+checkpoint pending.
+Confirmation does not prove that Communications consumed the message or that a
+client refreshed its snapshot. A crash after broker confirmation but before the
+database update can resend the same publication ID and revision, so consumers
+must tolerate duplicates. The unread snapshot endpoint remains authoritative.
+
+Retry deadlines use 250 ms, 1 s, 4 s, 16 s, then 30 s with ±20% jitter and a
+30-second maximum. A source checkpoint is attempted every two seconds from a
+PostgreSQL snapshot. It reports the publisher epoch and heartbeat sequence,
+whether all preceding work is caught up, and the oldest pending age capped at
+60 seconds. While it still owns that publisher epoch, a retry keeps the
+checkpoint ID and sequence. After five permanent serialization failures for a
+scope, the worker confirms a false checkpoint
+before recording that revision as dead-lettered; it does not mark that revision
+as normally published.
+
+The outbox admits at most 100,000 unresolved logical scopes. A write that would
+create a new pending scope at capacity is rejected atomically: HTTP writes return
+a sanitized 503, while event consumers retain the delivery for a later retry.
+Existing pending scopes can still coalesce newer changes. Pending work is never
+purged. Resolved retired scopes are removed in bounded batches after 24 hours;
+active scopes stay stored, and a later recreation receives a new epoch.
+
+Keep `UNREAD_LIVE_ENABLED=false` until Notifications, the Communications
+consumer, and Web/Android delivery have been deployed and verified. This setting
+controls only the publisher loop and checkpoints; transactional outbox writes
+remain on. Apply V2 before the new runtime. To stop publication during rollback,
+turn the flag off and retain the additive V2 schema and pending metadata.
+
 ## Global mark-all read
 
 `POST /api/v1/notifications/read-all` marks the current projected activity in
@@ -307,13 +369,17 @@ DIS-150 and DIS-99.
 ## Health
 
 `/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`
-only when the process is live, Flyway version 1 succeeded, all six V1 tables are
-present, PostgreSQL responds, a fresh bounded RabbitMQ handshake succeeds, the
+only when the process is live, Flyway versions 1 and 2 succeeded, all seven
+application tables and both unread-outbox indexes are present, PostgreSQL
+responds, a fresh bounded RabbitMQ handshake succeeds, the
 channel-activity, channel-deletion, and membership listeners have active
 consumers, an enabled recovery listener is consuming, and—when recovery email is
 enabled—the SMTP greeting/quit exchange succeeds. Dependency,
 schema, listener, and deadline failures return `503 {"status":"unavailable"}`.
 Probe resources close on every outcome.
+
+The V2 schema and index checks remain required when `UNREAD_LIVE_ENABLED` is
+false because every writer records into the outbox.
 
 Actuator exposes health functionality only. Shutdown is graceful and bounded;
 virtual threads remain enabled and readiness executor tasks are awaited during
@@ -332,8 +398,21 @@ outside this milestone.
 docker build --tag discordia-notifications:local .
 ```
 
-The build includes unit, MVC, mapping, migration-role, and Docker/Testcontainers
-integration coverage when Docker is available. The channel-activity integration
-suite uses real PostgreSQL and RabbitMQ containers. Recovery workflow coverage adds
-real AES-GCM processing and a GreenMail SMTP server. The adjacent
+For the unread publication change, run the focused database, broker, snapshot,
+role, and readiness coverage before the full repository checks:
+
+    java -version
+    docker info --format '{{.Name}}'
+    ./gradlew test --tests '*Unread*' --tests '*MigrationIntegrationTests' --tests '*PostgresRoleIntegrationTests' --tests '*Readiness*IntegrationTests' --no-daemon
+    ./gradlew ktfmtCheck test jacocoTestCoverageVerification --no-daemon
+    ./gradlew build --no-daemon
+    docker build --tag discordia-notifications:local .
+    git diff --check
+
+The integration suites require real PostgreSQL 17 and RabbitMQ 4; a suite skipped
+because Docker is unavailable is not completed verification. The build also
+includes unit, MVC, mapping, migration-role, and Docker/Testcontainers integration
+coverage. The channel-activity integration suite uses real PostgreSQL and RabbitMQ
+containers. Recovery workflow coverage adds real AES-GCM processing and a GreenMail
+SMTP server. The adjacent
 [`discordia-infra`](../discordia-infra/README.md) repository owns Compose.
