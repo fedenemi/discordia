@@ -328,3 +328,120 @@ async def test_rabbitmq_revocation_consumer_discards_missing_session_id() -> Non
     await consumer._on_message(message)
 
     handler.handle_session_revocation.assert_not_awaited()
+
+
+async def test_unread_visibility_aggregates_all_current_pages_without_changing_chat_api():
+    """T4 / AC2: reuse the authenticated endpoint and retain membership evidence."""
+    import httpx
+
+    from tests.unread_support import CHANNEL, MEMBERSHIP, SERVER, USER, ServersHTTP
+
+    authority = ServersHTTP()
+    extra = uuid4()
+    common = {
+        "allowed": True,
+        "server_id": str(SERVER),
+        "membership_id": str(MEMBERSHIP),
+        "access_version": 9,
+    }
+    authority.responses = [
+        httpx.Response(
+            200,
+            json={
+                **common,
+                "text_channel_ids": [str(CHANNEL)],
+                "next_cursor": "opaque-position",
+            },
+        ),
+        httpx.Response(
+            200,
+            json={
+                **common,
+                "text_channel_ids": [str(extra)],
+                "next_cursor": None,
+            },
+        ),
+    ]
+    try:
+        decision = await authority.verifier.get_server_visibility(USER, SERVER)
+        assert decision.server_id == SERVER and decision.membership_id == MEMBERSHIP
+        assert decision.access_version == 9
+        assert set(decision.text_channel_ids) == {CHANNEL, extra}
+        assert authority.calls[1]["cursor"] == "opaque-position"
+        assert all(body["limit"] == 100 for body in authority.calls)
+        assert await authority.verifier.can_view_channel(USER, CHANNEL, SERVER)
+        assert await authority.verifier.can_send_message(USER, CHANNEL, SERVER)
+        full = await authority.verifier.get_channel_decision(USER, CHANNEL, SERVER)
+        assert full.membership_id == MEMBERSHIP and full.text_channel is True
+    finally:
+        await authority.client.aclose()
+
+
+async def test_unread_authority_distinguishes_denial_from_unavailable_provider():
+    """T4 / AC2: fail closed without treating an unavailable provider as departure."""
+    from app.integrations.channel_access import ChannelAccessUnavailable
+    from tests.unread_support import CHANNEL, SERVER, USER, ServersHTTP
+
+    authority = ServersHTTP()
+    key = (str(USER), str(SERVER))
+    try:
+        authority.denied.add(key)
+        assert await authority.verifier.get_server_visibility(USER, SERVER) is None
+        assert await authority.verifier.get_channel_decision(USER, CHANNEL, SERVER) is None
+        authority.denied.clear()
+        authority.unavailable.add(key)
+        with pytest.raises(ChannelAccessUnavailable):
+            await authority.verifier.get_server_visibility(USER, SERVER)
+        with pytest.raises(ChannelAccessUnavailable):
+            await authority.verifier.get_channel_decision(USER, CHANNEL, SERVER)
+        assert await authority.verifier.can_view_channel(USER, CHANNEL, SERVER) is False
+    finally:
+        await authority.client.aclose()
+
+
+@pytest.mark.parametrize(
+    "failure", ["membership", "access-version", "server", "cursor", "oversize"]
+)
+async def test_unread_visibility_never_admits_inconsistent_or_unbounded_pages(failure):
+    import httpx
+
+    from app.integrations.channel_access import ChannelAccessUnavailable
+    from tests.unread_support import CHANNEL, MEMBERSHIP, SERVER, USER, ServersHTTP
+
+    authority = ServersHTTP()
+    page = {
+        "allowed": True,
+        "server_id": str(SERVER),
+        "membership_id": str(MEMBERSHIP),
+        "access_version": 1,
+        "text_channel_ids": [str(CHANNEL)],
+        "next_cursor": "same-position",
+    }
+    final = {**page, "next_cursor": None}
+    if failure == "membership":
+        final["membership_id"] = str(uuid4())
+    elif failure == "access-version":
+        final["access_version"] = 2
+    elif failure == "server":
+        final["server_id"] = str(uuid4())
+    elif failure == "cursor":
+        final["next_cursor"] = "same-position"
+    else:
+        final["text_channel_ids"] = [str(uuid4()) for _ in range(101)]
+    authority.responses = [httpx.Response(200, json=page), httpx.Response(200, json=final)]
+    try:
+        with pytest.raises(ChannelAccessUnavailable):
+            await authority.verifier.get_server_visibility(USER, SERVER)
+        assert len(authority.calls) <= 3
+    finally:
+        await authority.client.aclose()
+
+
+async def test_standalone_chat_fallback_cannot_authorize_unread_scopes():
+    """The permissive messaging fallback is not a Notifications authority."""
+    from app.integrations.channel_access import ChannelAccessUnavailable
+
+    verifier = DefaultChannelAccessVerifier()
+    assert await verifier.can_view_channel(uuid4(), uuid4()) is True
+    with pytest.raises(ChannelAccessUnavailable):
+        await verifier.get_server_visibility(uuid4(), uuid4())

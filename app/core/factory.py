@@ -32,6 +32,7 @@ from app.integrations.rabbitmq import (
     RabbitMQEventPublisher,
     RabbitMQRevocationConsumer,
 )
+from app.integrations.unread import MemoryUnreadConsumer, RabbitMQUnreadConsumer
 from app.modules.messages.deletion import ChannelDeletionHandler
 from app.modules.messages.exceptions import (
     ChannelStreamFencedError,
@@ -48,8 +49,175 @@ from app.modules.messages.repository import MessageRepository
 from app.modules.messages.router import router as messages_router
 from app.modules.realtime.adapter import FanoutAdapter, MemoryFanoutAdapter
 from app.modules.realtime.manager import ConnectionManager
+from app.modules.realtime.notification_feed import NotificationFeed
 from app.modules.realtime.router import router as realtime_router
 from app.modules.realtime.voice import VoiceRooms
+
+
+def _configure_mongodb(application: FastAPI, settings: Settings) -> None:
+    """Create the shared lazy client and majority-read/write database handle."""
+    client = create_mongo_client(settings.mongodb)
+    database = client.get_database(
+        settings.mongodb.name,
+        read_preference=ReadPreference.PRIMARY,
+        read_concern=ReadConcern("majority"),
+        write_concern=WriteConcern("majority"),
+    )
+    application.state.settings = settings
+    application.state.mongo_client = client
+    application.state.mongo_database = database
+
+
+def _configure_channel_access(application: FastAPI, settings: Settings) -> None:
+    """Create one bounded HTTP client and the configured Servers verifier."""
+    client = httpx.AsyncClient()
+    verifier: ChannelAccessVerifier
+    if settings.servers.base_url:
+        verifier = HttpServersChannelAccessVerifier(settings.servers, client=client)
+    else:
+        verifier = DefaultChannelAccessVerifier()
+    set_channel_access_verifier(verifier)
+    application.state.channel_access_verifier = verifier
+    application.state.http_client = client
+
+
+def _configure_message_runtime(application: FastAPI, settings: Settings) -> None:
+    """Build durable message, outbox, deletion, and external-event resources."""
+    publisher: EventPublisher
+    if settings.rabbitmq is not None:
+        publisher = RabbitMQEventPublisher(settings.rabbitmq)
+    else:
+        publisher = MemoryEventPublisher()
+    outbox = OutboxProcessor(
+        database=application.state.mongo_database,
+        publisher=publisher,
+        events_exchange=(
+            settings.rabbitmq.events_exchange
+            if settings.rabbitmq is not None
+            else "discordia.events"
+        ),
+        poll_interval_seconds=settings.outbox.poll_interval_seconds,
+        lease_duration_seconds=settings.outbox.lease_duration_seconds,
+        batch_size=settings.outbox.batch_size,
+        max_attempts=settings.outbox.max_attempts,
+    )
+    repository = MessageRepository(
+        database=application.state.mongo_database,
+        client=application.state.mongo_client,
+    )
+    deletion_handler = ChannelDeletionHandler(repository)
+    if settings.rabbitmq is not None:
+        event_consumer = RabbitMQEventConsumer(settings.rabbitmq, handler=deletion_handler)
+    else:
+        event_consumer = MemoryEventConsumer(handler=deletion_handler)
+    application.state.event_publisher = publisher
+    application.state.outbox_processor = outbox
+    application.state.message_repository = repository
+    application.state.channel_deletion_handler = deletion_handler
+    application.state.event_consumer = event_consumer
+
+
+def _configure_realtime_runtime(application: FastAPI, settings: Settings) -> None:
+    """Wire process fan-out, authenticated socket ownership, and unread consumers."""
+    if settings.rabbitmq is not None:
+        adapter: FanoutAdapter = RabbitMQFanoutAdapter(settings.rabbitmq)
+    else:
+        adapter = MemoryFanoutAdapter()
+    manager = ConnectionManager(adapter, repository=application.state.message_repository)
+    voice_adapter = (
+        RabbitMQFanoutAdapter(settings.rabbitmq, topic_prefix="voice")
+        if settings.rabbitmq is not None
+        else MemoryFanoutAdapter()
+    )
+    manager.voice = VoiceRooms(voice_adapter, application.state.channel_access_verifier, manager)
+    application.state.voice_adapter = voice_adapter
+    feed = NotificationFeed(manager, application.state.channel_access_verifier)
+    if settings.rabbitmq is not None:
+        unread_consumer = RabbitMQUnreadConsumer(settings.rabbitmq, feed=feed)
+        revocation_consumer = RabbitMQRevocationConsumer(settings.rabbitmq, handler=manager)
+    else:
+        unread_consumer = MemoryUnreadConsumer(feed=feed)
+        revocation_consumer = MemoryRevocationConsumer(handler=manager)
+    application.state.fanout_adapter = adapter
+    application.state.connection_manager = manager
+    application.state.notification_feed = feed
+    application.state.unread_consumer = unread_consumer
+    application.state.revocation_consumer = revocation_consumer
+
+
+def _configure_runtime(application: FastAPI, settings: Settings) -> None:
+    """Construct every process resource before startup begins."""
+    _configure_mongodb(application, settings)
+    _configure_channel_access(application, settings)
+    _configure_message_runtime(application, settings)
+    _configure_realtime_runtime(application, settings)
+
+
+async def _start_runtime(application: FastAPI) -> None:
+    """Start publishers and consumers before the app begins accepting traffic."""
+    application.state.outbox_processor.start()
+    await application.state.fanout_adapter.start()
+    await application.state.connection_manager.voice.start()
+    await application.state.revocation_consumer.start()
+    await application.state.event_consumer.start()
+    await application.state.unread_consumer.start()
+    await application.state.notification_feed.start()
+
+
+async def _stop_runtime(application: FastAPI) -> None:
+    """Stop callbacks before their shared sockets, brokers, HTTP client, and database."""
+    stops = (
+        application.state.unread_consumer.stop,
+        application.state.event_consumer.stop,
+        application.state.revocation_consumer.stop,
+        application.state.connection_manager.close,
+        application.state.fanout_adapter.close,
+        application.state.outbox_processor.stop,
+        application.state.event_publisher.close,
+        application.state.http_client.aclose,
+        application.state.mongo_client.close,
+    )
+    first_error: Exception | None = None
+    for stop in stops:
+        try:
+            await stop()
+        except Exception as exc:
+            first_error = first_error or exc
+    if first_error is not None:
+        raise first_error
+
+
+@asynccontextmanager
+async def _application_lifespan(
+    application: FastAPI, settings: Settings | None
+) -> AsyncIterator[None]:
+    """Own one configured process from resource creation through ordered shutdown."""
+    resolved_settings = settings or Settings()
+    _configure_runtime(application, resolved_settings)
+    try:
+        await _start_runtime(application)
+        yield
+    finally:
+        await _stop_runtime(application)
+
+
+class _DummyDeletionHandler:
+    """Supply an inert channel-deletion boundary to clients that skip lifespan."""
+
+    async def handle_channel_deletion(self, envelope: object) -> None:
+        """Accept no external events in the pre-lifespan in-memory adapter."""
+
+
+def _configure_default_adapters(application: FastAPI) -> None:
+    """Install in-memory adapters for isolated clients before process startup."""
+    manager = ConnectionManager(MemoryFanoutAdapter())
+    application.state.connection_manager = manager
+    application.state.fanout_adapter = manager.adapter
+    application.state.revocation_consumer = MemoryRevocationConsumer(manager)
+    feed = NotificationFeed(manager, DefaultChannelAccessVerifier())
+    application.state.notification_feed = feed
+    application.state.unread_consumer = MemoryUnreadConsumer(feed)
+    application.state.event_consumer = MemoryEventConsumer(_DummyDeletionHandler())
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -62,143 +230,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-        """Own startup ordering and teardown for every external boundary.
-
-        MongoDB, HTTP authorization, durable event publication, realtime fan-out, and
-        revocation consumption have separate resources even when they share a provider.
-        Startup occurs inside ``try`` so partial initialization still reaches cleanup.
-        Shutdown reverses active work before closing adapters: revocation callbacks and
-        socket listeners stop before broker connections, and database resources close
-        last after background publication has ended.
-        """
-        resolved_settings = settings or Settings()
-        client = create_mongo_client(resolved_settings.mongodb)
-
-        database = client.get_database(
-            resolved_settings.mongodb.name,
-            read_preference=ReadPreference.PRIMARY,
-            read_concern=ReadConcern("majority"),
-            write_concern=WriteConcern("majority"),
-        )
-        application.state.settings = resolved_settings
-        application.state.mongo_client = client
-        application.state.mongo_database = database
-
-        verifier: ChannelAccessVerifier
-        http_client = httpx.AsyncClient()
-        if resolved_settings.servers.base_url:
-            verifier = HttpServersChannelAccessVerifier(
-                resolved_settings.servers,
-                client=http_client,
-            )
-        else:
-            verifier = DefaultChannelAccessVerifier()
-        set_channel_access_verifier(verifier)
-        application.state.channel_access_verifier = verifier
-        application.state.http_client = http_client
-
-        publisher: EventPublisher
-        if resolved_settings.rabbitmq is not None:
-            publisher = RabbitMQEventPublisher(resolved_settings.rabbitmq)
-        else:
-            publisher = MemoryEventPublisher()
-
-        outbox_processor = OutboxProcessor(
-            database=database,
-            publisher=publisher,
-            events_exchange=(
-                resolved_settings.rabbitmq.events_exchange
-                if resolved_settings.rabbitmq is not None
-                else "discordia.events"
-            ),
-            poll_interval_seconds=resolved_settings.outbox.poll_interval_seconds,
-            lease_duration_seconds=resolved_settings.outbox.lease_duration_seconds,
-            batch_size=resolved_settings.outbox.batch_size,
-            max_attempts=resolved_settings.outbox.max_attempts,
-        )
-        application.state.event_publisher = publisher
-        application.state.outbox_processor = outbox_processor
-
-        repository = MessageRepository(database=database, client=client)
-        application.state.message_repository = repository
-
-        fanout_adapter: FanoutAdapter
-        if resolved_settings.rabbitmq is not None:
-            fanout_adapter = RabbitMQFanoutAdapter(resolved_settings.rabbitmq)
-        else:
-            fanout_adapter = MemoryFanoutAdapter()
-        connection_manager = ConnectionManager(fanout_adapter, repository=repository)
-        voice_adapter = (
-            RabbitMQFanoutAdapter(resolved_settings.rabbitmq, topic_prefix="voice")
-            if resolved_settings.rabbitmq is not None
-            else MemoryFanoutAdapter()
-        )
-        connection_manager.voice = VoiceRooms(voice_adapter, verifier, connection_manager)
-        application.state.voice_adapter = voice_adapter
-        application.state.fanout_adapter = fanout_adapter
-        application.state.connection_manager = connection_manager
-        revocation_consumer: RabbitMQRevocationConsumer | MemoryRevocationConsumer
-        if resolved_settings.rabbitmq is not None:
-            revocation_consumer = RabbitMQRevocationConsumer(
-                resolved_settings.rabbitmq,
-                handler=connection_manager,
-            )
-        else:
-            revocation_consumer = MemoryRevocationConsumer(
-                handler=connection_manager,
-            )
-        application.state.revocation_consumer = revocation_consumer
-
-        channel_deletion_handler = ChannelDeletionHandler(repository)
-        application.state.channel_deletion_handler = channel_deletion_handler
-
-        event_consumer: RabbitMQEventConsumer | MemoryEventConsumer
-        if resolved_settings.rabbitmq is not None:
-            event_consumer = RabbitMQEventConsumer(
-                resolved_settings.rabbitmq,
-                handler=channel_deletion_handler,
-            )
-        else:
-            event_consumer = MemoryEventConsumer(
-                handler=channel_deletion_handler,
-            )
-        application.state.event_consumer = event_consumer
-
-        try:
-            outbox_processor.start()
-            await fanout_adapter.start()
-            await connection_manager.voice.start()
-            await revocation_consumer.start()
-            await event_consumer.start()
+        """Tie HTTP acceptance to the complete process resource lifecycle."""
+        async with _application_lifespan(application, settings):
             yield
-        finally:
-            await event_consumer.stop()
-            await revocation_consumer.stop()
-            await connection_manager.close()
-            await fanout_adapter.close()
-            await outbox_processor.stop()
-            await publisher.close()
-            await http_client.aclose()
-            await client.close()
 
     application = FastAPI(
         title="Discordia Communications",
         version="0.1.0",
         lifespan=lifespan,
     )
-    # Starlette permits test clients that do not enter the lifespan context. Keep
-    # those isolated transport tests process-local; a running application replaces
-    # this manager with its configured adapter before it accepts real traffic.
-    dummy_manager = ConnectionManager(MemoryFanoutAdapter())
-    application.state.connection_manager = dummy_manager
-    application.state.fanout_adapter = dummy_manager.adapter
-    application.state.revocation_consumer = MemoryRevocationConsumer(dummy_manager)
-
-    class _DummyDeletionHandler:
-        async def handle_channel_deletion(self, envelope: object) -> None:
-            pass
-
-    application.state.event_consumer = MemoryEventConsumer(_DummyDeletionHandler())
+    _configure_default_adapters(application)
     application.add_middleware(
         GatewayServiceAuthMiddleware,
         settings=settings.gateway if settings is not None else GatewayIngressSettings(),

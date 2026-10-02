@@ -23,9 +23,15 @@ from app.modules.messages.exceptions import (
 from app.modules.messages.schemas import DeleteMessageCommand, MessageResult
 from app.modules.messages.service import MessageService
 from app.modules.realtime.adapter import FanoutPublishError
+from app.modules.realtime.manager import ConnectionManager
 from app.modules.realtime.router import _handle_delete_message
 from app.modules.realtime.schemas import DeleteMessageCommand as RealtimeDeleteMessageCommand
 from app.modules.realtime.schemas import MessageDeleteAckEvent
+
+
+class _WebSocketStub:
+    def __init__(self, send_json: AsyncMock) -> None:
+        self.send_json = send_json
 
 
 def _tombstone(channel_id: UUID, message_id: UUID, author_id: UUID) -> MessageResult:
@@ -125,13 +131,13 @@ async def test_delete_denies_lost_access_and_foreign_message() -> None:
 async def test_delete_retry_republishes_same_tombstone_after_fanout_failure() -> None:
     requester_id, channel_id, message_id = (uuid4() for _ in range(3))
     tombstone = _tombstone(channel_id, message_id, requester_id)
-    websocket = SimpleNamespace(send_json=AsyncMock())
+    websocket = _WebSocketStub(AsyncMock())
     verifier = SimpleNamespace()
     service = SimpleNamespace(delete_message=AsyncMock(return_value=tombstone))
     adapter = SimpleNamespace(
         publish=AsyncMock(side_effect=[FanoutPublishError("broker unavailable"), None])
     )
-    manager = SimpleNamespace(adapter=adapter)
+    manager = ConnectionManager(adapter)
     command = {
         "type": "delete_message",
         "channel_id": str(channel_id),
@@ -171,7 +177,7 @@ async def test_delete_retry_republishes_same_tombstone_after_fanout_failure() ->
 )
 async def test_delete_transport_maps_safe_errors(failure: Exception, code: str) -> None:
     requester_id, channel_id, message_id = (uuid4() for _ in range(3))
-    websocket = SimpleNamespace(send_json=AsyncMock())
+    websocket = _WebSocketStub(AsyncMock())
     service = SimpleNamespace(delete_message=AsyncMock(side_effect=failure))
     adapter = SimpleNamespace(publish=AsyncMock())
 
@@ -181,7 +187,7 @@ async def test_delete_transport_maps_safe_errors(failure: Exception, code: str) 
         {"type": "delete_message", "channel_id": str(channel_id), "message_id": str(message_id)},
         SimpleNamespace(),
         service,
-        SimpleNamespace(adapter=adapter),
+        ConnectionManager(adapter),
     )
 
     assert websocket.send_json.await_args.args[0]["code"] == code
@@ -196,7 +202,7 @@ async def test_standalone_verifier_does_not_grant_moderation() -> None:
 @pytest.mark.asyncio
 async def test_delete_publishes_after_requester_socket_closes() -> None:
     requester_id, channel_id, message_id = (uuid4() for _ in range(3))
-    websocket = SimpleNamespace(send_json=AsyncMock(side_effect=WebSocketDisconnect(code=1006)))
+    websocket = _WebSocketStub(AsyncMock(side_effect=WebSocketDisconnect(code=1006)))
     service = SimpleNamespace(
         delete_message=AsyncMock(return_value=_tombstone(channel_id, message_id, requester_id))
     )
@@ -214,7 +220,7 @@ async def test_delete_publishes_after_requester_socket_closes() -> None:
             command,
             SimpleNamespace(),
             service,
-            SimpleNamespace(adapter=adapter),
+            ConnectionManager(adapter),
         )
     adapter.publish.assert_awaited_once()
 

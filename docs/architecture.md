@@ -14,6 +14,8 @@ the same client lifecycle. It does not transport media.
 - Servers owns channels, memberships, roles, and permission truth.
 - Communications enforces an approved access decision before admitting a client
   to a text or voice channel.
+- Notifications owns unread state and its HTTP snapshots. Communications relays
+  only live invalidations to authorized sockets; it does not calculate unread state.
 
 Authorization data must never be accepted from an untrusted client. The exact
 contract with Servers must be defined before implementing channel admission. A
@@ -92,6 +94,89 @@ Channel operations are verified via the `ChannelAccessVerifier` port:
 
 In integrated environments, `HttpServersChannelAccessVerifier` checks permissions against Servers at `POST /internal/v1/channel-access-decisions`. Standalone development uses `DefaultChannelAccessVerifier`.
 
+### Live unread notification delivery
+
+Notifications publishes committed unread invalidations and source checkpoints to
+the durable topic exchange `discordia.notifications.unread`. Each Communications
+process binds both exact v1 routing keys to its own exclusive, auto-delete queue
+named `discordia.communications.unread.v1.<process-epoch-uuid>`. This is broadcast
+fan-out: a shared competing queue could send a signal to a process that does not own
+the affected socket. The process queue rejects publishes at 4,096 queued messages.
+
+The authenticated `/ws` feed accepts notification subscribe, unsubscribe, receipt
+ACK, and resync controls independently of chat channel subscriptions. A subscription
+contains server scopes, at most 100 per request and 500 active per socket. Communications
+uses only Gateway-injected user and session identity, then asks Servers for current
+visibility. It checks channel activity against the current channel decision; read and
+mark-all events are restricted to the authenticated recipient and current membership
+incarnation. Membership events with an old incarnation are ignored. A channel fence
+is considered only for channels that were in the socket's admitted visibility page.
+Visibility pages are refreshed every 30 seconds, grouped by user and server, with at
+most eight concurrent Servers requests per process. A timeout fails closed and marks
+the scope degraded; it is not treated as confirmed access loss. Confirmed loss removes
+the affected server scope. While a scope is degraded, ordinary invalidations for it
+are suppressed until a fresh visibility page resolves the authorization barrier. A
+current allowed page emits a new invalidation; confirmed loss revokes the scope, and
+another timeout leaves it degraded.
+
+The feed carries no unread count, unread channel list, or internal event revision. It
+sends generic invalidations or recovery controls so Web and Android can read the existing
+Notifications snapshot. The first `ready` follows current authorization and queue
+binding and is sent before state controls, but it does not signal that a snapshot has
+loaded. A receipt ACK advances only counters the client actually received; it does
+not mean the snapshot sweep completed. Communications shares one socket write lock
+with chat to keep frames from interleaving.
+
+All notification feed replies, including `ready`, `error`, and `unsubscribed`, use a
+four-second write deadline. If a socket stalls, Communications closes and removes it;
+this bounds how long a reply can hold the feed admission lock and lets other sessions
+continue after cleanup. A `caught_up=false` source checkpoint starts an all-scope
+reconciliation. The first later caught-up checkpoint queues a final all-scope recovery
+barrier, which waits behind any outstanding recovery receipt. Each recovery has its
+own receipt ACK before later state controls resume; the client still keeps the relevant
+scopes dirty until the authoritative snapshot sweep finishes.
+
+```mermaid
+flowchart LR
+  notifications["Notifications<br/>committed invalidations and checkpoints"]
+    --> exchange["RabbitMQ topic exchange<br/>discordia.notifications.unread"]
+  exchange --> processQueue["Exclusive queue per Communications process"]
+  processQueue --> consumer["Serial unread consumer"]
+  consumer --> feed["Feed selects local socket recipients"]
+  feed -->|current access decision| servers["Servers"]
+  feed --> delivery["Bounded per-socket writer"]
+  delivery --> ws["Authenticated Gateway /ws"]
+  ws --> clients["Web and Android"]
+  clients -->|authoritative snapshot GET| gateway["Gateway"]
+  gateway --> notifications
+```
+
+Each socket coalesces at most 64 distinct pending server invalidations and has one
+reserved recovery control. Overflow, source gaps, queue loss, and stale checkpoints
+lead to bounded snapshot reconciliation rather than durable event replay. Source
+heartbeats are forwarded every two seconds once a checkpoint has arrived; a source
+checkpoint older than four seconds marks delivery unhealthy. Pending consumer
+callbacks, queue backlog, and retry/failure state also make socket heartbeats unhealthy.
+While a recovery frame awaits receipt ACK, later state changes coalesce by server
+scope. Failure to write or ACK recovery within four seconds closes the socket so
+reconnect performs a new authorized baseline.
+
+Each consumer processes messages serially with prefetch one and up to five delivery
+attempts (immediately, then after 250 ms, 1 s, 4 s, and 16 s). Terminal local poison
+records only safe metadata in the durable queue
+`discordia.communications.unread.v1.failed`, retained for seven days, and registers
+recovery controls before ACKing or skipping the original message. It never stores the
+event body in the failure queue. Notifications owns the publisher gate; keep
+`NOTIFICATIONS_UNREAD_LIVE_ENABLED` disabled until the full service and client path
+is ready for DIS-273. Disabling the gate stops new live publication while preserving
+the authoritative HTTP snapshots. Communications introduces no new environment
+variables or database migrations for this feed.
+
+The fixed [v1 contract](https://github.com/discordia-is2/discordia-infra/blob/ae630383c8287a2204487adbb9fda75be6c3a359/docs/contracts/unread-notifications-v1.md)
+defines the wire fields, complete recipient rules, recovery timelines, and bounds.
+The [accepted ADR 0006](https://github.com/discordia-is2/discordia-infra/blob/ae630383c8287a2204487adbb9fda75be6c3a359/docs/adr/0006-live-unread-notifications.md)
+records why the path reuses the authenticated socket and a dedicated exchange.
+
 ### Notifications exact-sequence validation
 
 Notifications first checks the user's channel access with Servers, then calls
@@ -145,13 +230,21 @@ Media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
 
 ## Health and lifecycle
 
-`/livez` checks only the process. `/readyz` checks both the RabbitMQ fan-out connection
-and a writable replica-set primary, required collection names and the expected
+`/livez` checks only the process. `/readyz` checks the RabbitMQ fan-out connection,
+the unread, revocation, and domain-event consumer bindings, and a writable replica-set
+primary, required collection names and the expected
 migration history (`0001_message_storage`, then `0002_message_mutations`) within a
 deadline; it does not audit validators or indexes. An
 optional configured replica-set name pins its identity; omitting the name permits
 discovery, not standalone operation. The in-memory standalone adapter has no external
 readiness dependency.
+
+Readiness passively confirms that the local unread queue still exists and has an
+active consumer. On queue loss or broker reconnection, readiness fails, participating
+sockets close, and the consumer recreates its process queue before readiness returns.
+Backlog and callback retry/failure state degrade socket heartbeats even when the
+consumer remains bound. Readiness does not require a current Notifications publisher
+checkpoint; the per-socket heartbeat reports source freshness and local delivery health.
 
 The application owns one lazy lifespan client and closes it on shutdown. Each
 readiness probe creates and closes a separate client with shorter timeout caps;

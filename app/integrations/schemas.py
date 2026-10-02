@@ -22,3 +22,13 @@ class ChannelAccessDecisionResponse(BaseModel):
     membership_id: UUID | None = None
     access_version: int | None = None
     text_channel: bool = True
+
+
+class ChannelVisibilityResponse(BaseModel):
+    """Aggregate current visible text channels for one server membership."""
+
+    server_id: UUID
+    membership_id: UUID
+    access_version: int
+    text_channel_ids: list[UUID]
+    next_cursor: str | None = None
