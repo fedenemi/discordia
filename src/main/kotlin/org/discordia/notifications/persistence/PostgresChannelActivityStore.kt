@@ -7,6 +7,8 @@ import java.util.UUID
 import org.discordia.notifications.application.ChannelActivityStore
 import org.discordia.notifications.application.ChannelActivityUpdateOutcome
 import org.discordia.notifications.application.ChannelServerConflictException
+import org.discordia.notifications.application.UnreadPublicationScope
+import org.discordia.notifications.application.UnreadPublicationStore
 import org.springframework.context.annotation.Profile
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
@@ -18,12 +20,16 @@ import org.springframework.transaction.annotation.Transactional
  * PostgreSQL implementation of [ChannelActivityStore].
  *
  * Updates are serialized per channel with a transaction-scoped advisory lock. The high-water mark
- * advances only for a greater sequence belonging to the same server and a nondeleted channel.
+ * advances only for a greater sequence belonging to the same server and a nondeleted channel. A
+ * successful insert or advance records its metadata-only unread scope before this transaction can
+ * commit; a duplicate or fenced event creates no publication revision.
  */
 @Repository
 @Profile("!migration")
-class PostgresChannelActivityStore(private val jdbcTemplate: NamedParameterJdbcTemplate) :
-    ChannelActivityStore {
+class PostgresChannelActivityStore(
+    private val jdbcTemplate: NamedParameterJdbcTemplate,
+    private val unreadPublications: UnreadPublicationStore? = null,
+) : ChannelActivityStore {
     /**
      * Atomically inserts or advances a channel-activity high-water mark.
      *
@@ -59,6 +65,7 @@ class PostgresChannelActivityStore(private val jdbcTemplate: NamedParameterJdbcT
             check(jdbcTemplate.update(INSERT_SQL, parameters) == 1) {
                 "Channel activity insert did not create one row"
             }
+            recordPublication(serverId, channelId)
             return ChannelActivityUpdateOutcome.INSERTED
         }
 
@@ -72,7 +79,19 @@ class PostgresChannelActivityStore(private val jdbcTemplate: NamedParameterJdbcT
         check(jdbcTemplate.update(ADVANCE_SQL, parameters) == 1) {
             "Locked channel activity row did not advance"
         }
+        recordPublication(serverId, channelId)
         return ChannelActivityUpdateOutcome.ADVANCED
+    }
+
+    /** Joins the scope row to the activity transaction so rollback cannot leave a false signal. */
+    private fun recordPublication(serverId: UUID, channelId: UUID) {
+        unreadPublications?.record(
+            UnreadPublicationScope(
+                change = "channel_activity",
+                serverId = serverId,
+                channelId = channelId,
+            )
+        )
     }
 
     private fun acquireChannelLock(parameters: MapSqlParameterSource) {
