@@ -123,7 +123,12 @@ class UnreadPublicationRestartIntegrationTests {
     fun realMandatoryNoRouteIsAnExplicitAllowedOutcome() {
         val work = database.transaction { store.record(activityScope()) }
         rawConnection().use { connection ->
-            connection.createChannel().use { it.exchangeDeclare(EXCHANGE, "topic", true) }
+            connection.createChannel().use { channel ->
+                // Each test reuses this broker, so clear bindings left by any earlier test.
+                channel.exchangeDeclare(EXCHANGE, "topic", true)
+                channel.exchangeDelete(EXCHANGE)
+                channel.exchangeDeclare(EXCHANGE, "topic", true)
+            }
         }
         adapter().use {
             assertEquals(UnreadPublishResult.NO_ROUTE, it.publisher.publishChanged(work))
