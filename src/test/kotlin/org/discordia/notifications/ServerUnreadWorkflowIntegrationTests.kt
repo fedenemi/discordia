@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.discordia.testconfig.DisabledRabbitListenersTestConfiguration
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -21,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.DynamicPropertyRegistry
@@ -52,6 +54,7 @@ import tools.jackson.databind.json.JsonMapper
         ]
 )
 @AutoConfigureMockMvc
+@Import(DisabledRabbitListenersTestConfiguration::class)
 @Testcontainers(disabledWithoutDocker = true)
 class ServerUnreadWorkflowIntegrationTests {
 
@@ -446,6 +449,7 @@ class ServerUnreadWorkflowIntegrationTests {
         ]
 )
 @AutoConfigureMockMvc
+@Import(DisabledRabbitListenersTestConfiguration::class)
 @Testcontainers(disabledWithoutDocker = true)
 class ServerUnreadDisabledIntegrationTests {
     @Autowired private lateinit var mockMvc: MockMvc
