@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.PropertyNamingStrategies
 import tools.jackson.databind.annotation.JsonNaming
 
@@ -39,7 +40,10 @@ data class ServerUnreadResponse(
     havingValue = "true",
 )
 @RequestMapping("/api/v1/notifications")
-class ServerUnreadController(private val handler: ServerUnreadHandler) {
+class ServerUnreadController(
+    private val handler: ServerUnreadHandler,
+    private val objectMapper: ObjectMapper = ObjectMapper(),
+) {
 
     @GetMapping(
         path = ["/servers/{server_id}/unread"],
@@ -48,18 +52,25 @@ class ServerUnreadController(private val handler: ServerUnreadHandler) {
     fun getUnread(
         @PathVariable("server_id") rawServerId: String,
         @RequestHeader(name = TRUSTED_USER_ID_HEADER, required = false) rawTrustedUserId: String?,
-    ): ResponseEntity<ServerUnreadResponse> {
+    ): ResponseEntity<ByteArray> {
         val serverId = parseCanonicalServerId(rawServerId)
         val userId = parseTrustedUserId(rawTrustedUserId)
         val snapshot = handler.getUnread(GetServerUnreadRequest(userId, serverId))
 
-        return ResponseEntity.ok(
+        if (snapshot.unreadChannelIds.size > MAX_UNREAD_CHANNEL_IDS) {
+            throw SnapshotScopeTooLargeException()
+        }
+        val response =
             ServerUnreadResponse(
                 serverId = snapshot.serverId,
                 hasUnread = snapshot.hasUnread,
                 unreadChannelIds = snapshot.unreadChannelIds,
             )
-        )
+        val body = objectMapper.writeValueAsBytes(response)
+        if (body.size > MAX_SNAPSHOT_BYTES) {
+            throw SnapshotScopeTooLargeException()
+        }
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body)
     }
 
     private fun parseCanonicalServerId(raw: String): UUID {
@@ -99,6 +110,14 @@ class ServerUnreadErrorHandling {
     fun unauthenticated(): ProblemDetail =
         problem(HttpStatus.UNAUTHORIZED, "Authentication required")
 
+    @ExceptionHandler(SnapshotScopeTooLargeException::class)
+    fun snapshotTooLarge(): ProblemDetail =
+        problem(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "Unread snapshot is temporarily too large",
+            "snapshot_scope_too_large",
+        )
+
     @ExceptionHandler(ServerUnreadAccessDeniedException::class)
     fun notFound(): ProblemDetail = problem(HttpStatus.NOT_FOUND, "Server not found")
 
@@ -109,12 +128,20 @@ class ServerUnreadErrorHandling {
     fun unavailable(): ProblemDetail =
         problem(HttpStatus.SERVICE_UNAVAILABLE, "Dependency unavailable")
 
-    private fun problem(status: HttpStatus, title: String): ProblemDetail =
+    private fun problem(status: HttpStatus, title: String, code: String? = null): ProblemDetail =
         ProblemDetail.forStatusAndDetail(status, title).also {
             it.title = title
             it.detail = title
+            code?.let { value -> it.setProperty("code", value) }
         }
 }
 
+/** Stable retryable failure when the complete authoritative snapshot exceeds its wire bounds. */
+class SnapshotScopeTooLargeException :
+    RuntimeException("Unread snapshot exceeds its contract bound")
+
 /** Raised when the public server path is not a canonical UUID. */
 class MalformedServerUnreadRequestException : RuntimeException("Malformed request")
+
+private const val MAX_UNREAD_CHANNEL_IDS = 10_000
+private const val MAX_SNAPSHOT_BYTES = 512 * 1024
