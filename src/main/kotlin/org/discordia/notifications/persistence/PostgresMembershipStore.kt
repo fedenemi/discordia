@@ -8,6 +8,8 @@ import java.util.UUID
 import org.discordia.notifications.application.MembershipStateConflictException
 import org.discordia.notifications.application.MembershipStore
 import org.discordia.notifications.application.MembershipUpdateOutcome
+import org.discordia.notifications.application.UnreadPublicationScope
+import org.discordia.notifications.application.UnreadPublicationStore
 import org.springframework.context.annotation.Profile
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
@@ -19,10 +21,15 @@ import org.springframework.transaction.annotation.Transactional
  *
  * Events are serialized by server/user identity and membership ID. Access versions order state
  * changes, while removals and newer incarnations fence stale scopes and delete their channel reads.
+ * Only an applied event records a user-scoped invalidation, in the same transaction, so duplicate
+ * and obsolete deliveries stay quiet and capacity failure cannot commit a membership change alone.
  */
 @Repository
 @Profile("!migration")
-class PostgresMembershipStore(private val jdbc: NamedParameterJdbcTemplate) : MembershipStore {
+class PostgresMembershipStore(
+    private val jdbc: NamedParameterJdbcTemplate,
+    private val unreadPublications: UnreadPublicationStore? = null,
+) : MembershipStore {
     /**
      * Applies one membership state transition while fencing stale incarnations and their reads.
      *
@@ -79,6 +86,7 @@ class PostgresMembershipStore(private val jdbc: NamedParameterJdbcTemplate) : Me
             if (!present) {
                 deleteReads(listOf(membershipId), serverId)
             }
+            recordPublication(serverId, userId, membershipId)
             return MembershipUpdateOutcome.APPLIED
         }
 
@@ -90,7 +98,20 @@ class PostgresMembershipStore(private val jdbc: NamedParameterJdbcTemplate) : Me
         }
 
         jdbc.update(INSERT_SCOPE_SQL, parameters)
+        recordPublication(serverId, userId, membershipId)
         return MembershipUpdateOutcome.APPLIED
+    }
+
+    /** Adds only the trusted identity and membership incarnation to the coalescing scope. */
+    private fun recordPublication(serverId: UUID, userId: UUID, membershipId: UUID) {
+        unreadPublications?.record(
+            UnreadPublicationScope(
+                change = "membership",
+                serverId = serverId,
+                recipientUserId = userId,
+                membershipId = membershipId,
+            )
+        )
     }
 
     /** Rounds an event timestamp the same way PostgreSQL/PGJDBC stores timestamptz values. */
