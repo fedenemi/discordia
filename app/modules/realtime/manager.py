@@ -30,6 +30,7 @@ from app.modules.realtime.schemas import (
 
 if TYPE_CHECKING:
     from app.modules.messages.repository import MessageRepository
+    from app.modules.realtime.notification_feed import NotificationFeed
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +103,8 @@ class ConnectionManager:
         self._user_sockets: defaultdict[UUID, set[WebSocket]] = defaultdict(set)
         self._session_sockets: defaultdict[tuple[UUID, UUID], set[WebSocket]] = defaultdict(set)
         self._socket_identities: dict[WebSocket, tuple[UUID, UUID]] = {}
+        self._socket_write_locks: dict[WebSocket, asyncio.Lock] = {}
+        self.notification_feed: NotificationFeed | None = None
 
     def connect(self, websocket: WebSocket, user_id: UUID, session_id: UUID) -> None:
         """Index an accepted socket under Gateway's trusted user and session identity.
@@ -114,6 +117,29 @@ class ConnectionManager:
         self._user_sockets[user_id].add(websocket)
         self._session_sockets[(user_id, session_id)].add(websocket)
         self._socket_identities[websocket] = (user_id, session_id)
+        self._socket_write_locks.setdefault(websocket, asyncio.Lock())
+
+    def socket_identity(self, websocket: WebSocket) -> tuple[UUID, UUID] | None:
+        """Return only the Gateway identity already recorded for an accepted socket."""
+        return self._socket_identities.get(websocket)
+
+    def connected_sockets(self) -> list[WebSocket]:
+        """Snapshot accepted local sockets for process-owned notification selection."""
+        return list(self._socket_identities)
+
+    def write_lock_for(self, websocket: WebSocket) -> asyncio.Lock:
+        """Return the one write-ordering boundary shared by chat and notifications.
+
+        A WebSocket is a single ordered transport even when it carries independent
+        channel and unread controls. Sharing the lock prevents concurrent JSON writes
+        from interleaving frames or reordering a recovery handoff with chat delivery.
+        """
+        return self._socket_write_locks.setdefault(websocket, asyncio.Lock())
+
+    async def send_json(self, websocket: WebSocket, value: object) -> None:
+        """Serialize router-owned envelopes with live chat and notification writes."""
+        async with self.write_lock_for(websocket):
+            await websocket.send_json(value)
 
     def _forget_socket_identity(self, websocket: WebSocket) -> None:
         """Remove one socket from both revocation indexes atomically in this task.
@@ -141,8 +167,11 @@ class ConnectionManager:
         subscriber. Such failures are allowed to propagate so callers do not mistake
         an incomplete resource release for a clean disconnect.
         """
+        if self.notification_feed is not None:
+            await self.notification_feed.disconnect(websocket)
         self._forget_socket_identity(websocket)
         await self.unsubscribe_all(websocket)
+        self._socket_write_locks.pop(websocket, None)
 
     async def _evict_sockets(self, sockets: list[WebSocket]) -> None:
         """Close selected sockets while keeping failed cleanup retryable.
@@ -156,18 +185,21 @@ class ConnectionManager:
         for ws in sockets:
             cleanup_succeeded = False
             try:
+                if self.notification_feed is not None:
+                    await self.notification_feed.disconnect(ws)
                 await self.unsubscribe_all(ws)
                 cleanup_succeeded = True
             except Exception as exc:
                 cleanup_error = cleanup_error or exc
             try:
                 err = ErrorEvent(code="forbidden", message="Access revoked")
-                await ws.send_json(err.model_dump(mode="json"))
+                await self.send_json(ws, err.model_dump(mode="json"))
                 await ws.close(code=1008)
             except (WebSocketDisconnect, RuntimeError):
                 pass
             if cleanup_succeeded:
                 self._forget_socket_identity(ws)
+                self._socket_write_locks.pop(ws, None)
         if cleanup_error is not None:
             raise cleanup_error
 
@@ -216,7 +248,7 @@ class ConnectionManager:
             event = ChannelDeletedErrorEvent(channel_id=channel_id).model_dump(mode="json")
             for sub in list(channel_subs.values()):
                 with suppress(WebSocketDisconnect, RuntimeError):
-                    await sub.websocket.send_json(event)
+                    await self.send_json(sub.websocket, event)
 
     def is_subscribed(self, websocket: WebSocket, channel_id: UUID) -> bool:
         """Probe whether one socket is currently actively subscribed to a channel."""
@@ -256,6 +288,7 @@ class ConnectionManager:
             self._subscriptions[channel_id][websocket] = _LocalSubscription(
                 websocket=websocket,
                 recovering=recovering,
+                delivery_lock=self.write_lock_for(websocket),
             )
             if channel_id not in self._listener_tasks:
                 self._listener_tasks[channel_id] = asyncio.create_task(
@@ -362,7 +395,9 @@ class ConnectionManager:
                                     "Live delivery gap detected; recover from your last sequence"
                                 ),
                             )
-                            await subscription.websocket.send_json(error.model_dump(mode="json"))
+                            await self.send_json(
+                                subscription.websocket, error.model_dump(mode="json")
+                            )
                         await self.unsubscribe(subscription.websocket, channel_id)
                     except (WebSocketDisconnect, RuntimeError) as exc:
                         logger.warning(
@@ -396,7 +431,7 @@ class ConnectionManager:
             ).model_dump(mode="json")
             for subscription in subscriptions:
                 with suppress(WebSocketDisconnect, RuntimeError):
-                    await subscription.websocket.send_json(error)
+                    await self.send_json(subscription.websocket, error)
         finally:
             if self._listener_tasks.get(channel_id) is asyncio.current_task():
                 self._listener_tasks.pop(channel_id, None)
@@ -472,13 +507,16 @@ class ConnectionManager:
         then the factory closes the adapter connection. Awaiting cancellation prevents
         listener finalizers from racing a connection that has already been destroyed.
         """
+        if self.notification_feed is not None:
+            await self.notification_feed.close()
         tasks = list(self._listener_tasks.values())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
         self._listener_tasks.clear()
         self._subscriptions.clear()
         self._user_sockets.clear()
         self._session_sockets.clear()
         self._socket_identities.clear()
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        self._socket_write_locks.clear()
