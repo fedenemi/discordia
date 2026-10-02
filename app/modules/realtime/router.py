@@ -7,6 +7,7 @@ ownership to :class:`ConnectionManager`. It never treats a valid session as chan
 permission and never treats RabbitMQ as message history.
 """
 
+import json
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -58,6 +59,77 @@ from app.modules.realtime.voice_schemas import VoiceCommand, VoiceJoin, VoiceLea
 router = APIRouter(tags=["realtime"])
 
 
+def _notification_control_hint(raw: bytes) -> bool:
+    """Route notification frames through strict byte validation before ordinary JSON."""
+    if len(raw) > 8 * 1024:
+        return b"notification." in raw
+    try:
+        value = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, RecursionError):
+        return b"notification." in raw
+    kind = value.get("type") if isinstance(value, dict) else None
+    if isinstance(kind, str):
+        return kind.startswith("notification.")
+    return b"notification." in raw
+
+
+def _raw_websocket_frame(message: dict[str, Any]) -> bytes:
+    """Preserve WebSocket frame bytes for the notification parser's size and UTF-8 checks."""
+    raw = message.get("bytes")
+    if isinstance(raw, bytes):
+        return raw
+    text = message.get("text")
+    if isinstance(text, str):
+        return text.encode("utf-8")
+    return b""
+
+
+async def _receive_command_frame(
+    websocket: WebSocket, manager: ConnectionManager
+) -> tuple[dict[str, Any] | None, bool]:
+    """Read one raw frame, routing notification controls before chat command decoding."""
+    incoming = await websocket.receive()
+    if incoming["type"] == "websocket.disconnect":
+        return None, False
+    raw = _raw_websocket_frame(incoming)
+    if _notification_control_hint(raw):
+        feed = manager.notification_feed
+        if feed is None:
+            await websocket.close(code=1008)
+            return None, False
+        return None, await feed.handle_control(websocket, raw)
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, TypeError, UnicodeDecodeError, RecursionError):
+        err = ErrorEvent(code="invalid_json", message="Payload must be valid JSON")
+        await manager.send_json(websocket, err.model_dump(mode="json"))
+        return None, True
+    if not isinstance(data, dict):
+        err = ErrorEvent(code="invalid_payload", message="Payload must be a JSON object")
+        await manager.send_json(websocket, err.model_dump(mode="json"))
+        return None, True
+    return data, True
+
+
+async def _dispatch_chat_command(
+    websocket: WebSocket,
+    current_user_id: UUID,
+    data: dict[str, Any],
+    access_verifier: ChannelAccessVerifier,
+    message_service: MessageService,
+    manager: ConnectionManager,
+) -> bool:
+    """Keep the raw notification parser while dispatching every existing chat command."""
+    return await _dispatch_command(
+        websocket,
+        current_user_id,
+        data,
+        access_verifier,
+        message_service,
+        manager,
+    )
+
+
 def get_connection_manager(websocket: WebSocket) -> ConnectionManager:
     """Return the process manager whose resources share this app lifespan.
 
@@ -91,12 +163,12 @@ async def _handle_subscribe(
         cmd = SubscribeCommand.model_validate(data)
     except ValidationError as e:
         err = ErrorEvent(code="invalid_format", message=str(e))
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return True
 
     if not await access_verifier.can_view_channel(current_user_id, cmd.channel_id):
         err = ErrorEvent(code="forbidden", message="Access denied to channel")
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return True
 
     try:
@@ -109,14 +181,14 @@ async def _handle_subscribe(
             code="already_subscribed",
             message="Already subscribed to channel",
         )
-        await websocket.send_json(error.model_dump(mode="json"))
+        await manager.send_json(websocket, error.model_dump(mode="json"))
         return True
     except FanoutSubscriptionError:
         error = ErrorEvent(
             code="delivery_unavailable",
             message="Live channel subscription is temporarily unavailable",
         )
-        await websocket.send_json(error.model_dump(mode="json"))
+        await manager.send_json(websocket, error.model_dump(mode="json"))
         return True
 
     try:
@@ -127,7 +199,7 @@ async def _handle_subscribe(
                 code="invalid_cursor",
                 message="Recovery cursor is ahead of durable channel history",
             )
-            await websocket.send_json(error.model_dump(mode="json"))
+            await manager.send_json(websocket, error.model_dump(mode="json"))
             return True
 
         if cmd.after is not None:
@@ -148,7 +220,7 @@ async def _handle_subscribe(
                         if msg.deleted_at is not None
                         else ChannelMessageEvent(channel_id=cmd.channel_id, message=msg)
                     )
-                    await websocket.send_json(event.model_dump(mode="json"))
+                    await manager.send_json(websocket, event.model_dump(mode="json"))
                 cursor = missed[-1].sequence
 
         if not manager.is_subscribed(websocket, cmd.channel_id):
@@ -164,11 +236,11 @@ async def _handle_subscribe(
         # This is the boundary clients need before reading their first HTTP page:
         # admission and durable replay are complete, and live delivery is active.
         subscribed = SubscribedEvent(channel_id=cmd.channel_id)
-        await websocket.send_json(subscribed.model_dump(mode="json"))
+        await manager.send_json(websocket, subscribed.model_dump(mode="json"))
     except ChannelStreamFencedError:
         await manager.unsubscribe(websocket, cmd.channel_id)
         err = ErrorEvent(code="not_found", message="Channel not found or deleted")
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         await websocket.close(code=1008)
         return False
     except RuntimeError:
@@ -177,7 +249,7 @@ async def _handle_subscribe(
             code="delivery_unavailable",
             message="Channel recovery is temporarily unavailable",
         )
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return True
 
     return True
@@ -200,14 +272,14 @@ async def _handle_send_message(
         cmd = SendMessageCommand.model_validate(data)
     except ValidationError as e:
         err = ErrorEvent(code="invalid_format", message=str(e))
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return
 
     if not await access_verifier.can_send_message(
         current_user_id, cmd.channel_id, server_id=cmd.server_id
     ):
         err = ErrorEvent(code="forbidden", message="Access denied to channel")
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return
 
     internal_cmd = InternalSendMessageCommand(
@@ -222,11 +294,11 @@ async def _handle_send_message(
         result = await message_service.persist_channel_message(internal_cmd)
     except (MessageValidationError, SequenceAllocationError) as e:
         err = ErrorEvent(code="validation_error", message=str(e))
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return
     except ChannelStreamFencedError:
         err = ErrorEvent(code="not_found", message="Channel not found or deleted")
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return
 
     ack = MessageAckEvent(client_message_id=cmd.client_message_id, message=result)
@@ -260,11 +332,11 @@ async def _handle_edit_message(
         cmd = EditMessageCommand.model_validate(data)
     except ValidationError:
         err = ErrorEvent(code="invalid_format", message="Invalid edit message command")
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return
     if not await access_verifier.can_view_channel(current_user_id, cmd.channel_id):
         err = ErrorEvent(code="forbidden", message="Access denied to channel")
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return
 
     internal_cmd = InternalEditMessageCommand(
@@ -277,11 +349,11 @@ async def _handle_edit_message(
         result = await message_service.edit_message(internal_cmd)
     except (MessageNotFoundError, ChannelStreamFencedError):
         err = ErrorEvent(code="not_found", message="Message not found")
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return
     except MessageEditUnavailableError:
         err = ErrorEvent(code="edit_unavailable", message="Message edit temporarily unavailable")
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return
 
     await _publish_edited_message(websocket, cmd.channel_id, result, manager)
@@ -323,7 +395,7 @@ async def _acknowledge_and_publish(
     """
     disconnected = False
     try:
-        await websocket.send_json(acknowledgement)
+        await manager.send_json(websocket, acknowledgement)
     except (WebSocketDisconnect, RuntimeError):
         disconnected = True
 
@@ -333,7 +405,7 @@ async def _acknowledge_and_publish(
         if not disconnected:
             err = ErrorEvent(code="delivery_unavailable", message=delivery_error)
             try:
-                await websocket.send_json(err.model_dump(mode="json"))
+                await manager.send_json(websocket, err.model_dump(mode="json"))
             except (WebSocketDisconnect, RuntimeError):
                 disconnected = True
 
@@ -361,13 +433,14 @@ async def _handle_voice(websocket: WebSocket, data: dict[str, Any], manager: Con
             await manager.voice.signal(websocket, command)
     except (ValidationError, VoiceError) as exc:
         code = exc.code if isinstance(exc, VoiceError) else "invalid_voice_command"
-        await websocket.send_json(
+        await manager.send_json(
+            websocket,
             {
                 "type": "error",
                 "code": code,
                 "message": "Voice command rejected",
                 "request_id": request_id,
-            }
+            },
         )
 
 
@@ -403,7 +476,7 @@ async def _dispatch_command(
         return False
     else:
         error = ErrorEvent(code="unknown_command", message=f"Unknown command type: {command_type}")
-        await websocket.send_json(error.model_dump(mode="json"))
+        await manager.send_json(websocket, error.model_dump(mode="json"))
     return True
 
 
@@ -425,7 +498,7 @@ async def _handle_delete_message(
         cmd = DeleteMessageCommand.model_validate(data)
     except ValidationError:
         err = ErrorEvent(code="invalid_format", message="Invalid delete message command")
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return
     internal_cmd = InternalDeleteMessageCommand(
         channel_id=cmd.channel_id,
@@ -445,7 +518,7 @@ async def _handle_delete_message(
     else:
         await _publish_deleted_message(websocket, cmd.channel_id, result, manager)
         return
-    await websocket.send_json(err.model_dump(mode="json"))
+    await manager.send_json(websocket, err.model_dump(mode="json"))
 
 
 async def _publish_deleted_message(
@@ -495,24 +568,22 @@ async def websocket_connection(
 
     await websocket.accept()
     manager.connect(websocket, current_user_id, current_session_id)
-    await websocket.send_json(ConnectedEvent().model_dump(mode="json"))
+    await manager.send_json(websocket, ConnectedEvent().model_dump(mode="json"))
 
     try:
         while True:
-            try:
-                data = await websocket.receive_json()
-            except (ValueError, KeyError):
-                err = ErrorEvent(code="invalid_json", message="Payload must be valid JSON")
-                await websocket.send_json(err.model_dump(mode="json"))
+            data, should_continue = await _receive_command_frame(websocket, manager)
+            if not should_continue:
+                break
+            if data is None:
                 continue
-
-            if not isinstance(data, dict):
-                err = ErrorEvent(code="invalid_payload", message="Payload must be a JSON object")
-                await websocket.send_json(err.model_dump(mode="json"))
-                continue
-
-            if not await _dispatch_command(
-                websocket, current_user_id, data, access_verifier, message_service, manager
+            if not await _dispatch_chat_command(
+                websocket,
+                current_user_id,
+                data,
+                access_verifier,
+                message_service,
+                manager,
             ):
                 break
 

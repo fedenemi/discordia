@@ -34,6 +34,11 @@ DEFAULT_AUTH_HEADERS = {
 }
 
 
+class _WebSocketStub:
+    def __init__(self, send_json: AsyncMock) -> None:
+        self.send_json = send_json
+
+
 def test_mutation_events_keep_original_identity_and_hide_deleted_text() -> None:
     message_id = uuid4()
     channel_id = uuid4()
@@ -725,7 +730,7 @@ async def test_disconnected_sender_does_not_block_live_publication(
         edited_at=datetime.now(UTC) if command_type == "edit_message" else None,
         revision=1 if command_type == "edit_message" else 0,
     )
-    websocket = SimpleNamespace(send_json=AsyncMock(side_effect=disconnect_error))
+    websocket = _WebSocketStub(AsyncMock(side_effect=disconnect_error))
     verifier = SimpleNamespace(
         can_send_message=AsyncMock(return_value=True), can_view_channel=AsyncMock(return_value=True)
     )
@@ -738,7 +743,7 @@ async def test_disconnected_sender_does_not_block_live_publication(
             side_effect=FanoutPublishError("broker unavailable") if publish_fails else None
         )
     )
-    manager = SimpleNamespace(adapter=adapter)
+    manager = ConnectionManager(adapter)
     command = {
         "type": command_type,
         "channel_id": str(channel_id),

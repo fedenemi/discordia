@@ -42,6 +42,18 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      rabbitmq:
+        image: rabbitmq:4.3.5-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: discordia_notifications_test
+          RABBITMQ_DEFAULT_PASS: communications-rabbitmq-test-only
+        ports:
+          - 5673:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - name: Check out repository
@@ -63,6 +75,16 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --all-groups
 
+      - name: Configure isolated RabbitMQ integration tests
+        run: |
+          cat > .env.test <<'EOF'
+          RABBITMQ_HOST=127.0.0.1
+          RABBITMQ_PORT=5673
+          RABBITMQ_USER=discordia_notifications_test
+          RABBITMQ_PASSWORD=communications-rabbitmq-test-only
+          RABBITMQ_VIRTUAL_HOST=/
+          EOF
+
       - name: Provision least-privilege database users
         run: |
           database_container="$(docker ps --quiet --filter ancestor=mongo:8.0.29-noble)"
@@ -83,6 +105,15 @@ jobs:
 
       - name: Run tests with coverage
         run: uv run pytest -W default --cov=app --cov-report=term-missing
+
+      - name: Run RabbitMQ integration tests
+        env:
+          RUN_RABBITMQ_INTEGRATION_TESTS: "1"
+          TEST_DATABASE_ENV_FILE: .env.test
+        run: >-
+          uv run pytest -W default
+          tests/integration/test_unread_fanout.py
+          tests/integration/test_realtime_fanout.py
 
       - name: Build runtime image
         run: docker build --tag discordia-communications:ci .

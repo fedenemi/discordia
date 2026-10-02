@@ -103,6 +103,72 @@ and distributes live events through RabbitMQ when `RABBITMQ_*` is configured. Di
 URLs bypass Gateway authentication and are diagnostic only; application clients must
 use the gateway.
 
+### Live unread updates
+
+The live unread feed uses the same Gateway-authenticated `/ws` connection as chat.
+Its server scopes are independent of the currently selected chat channel. A client
+subscribes to server IDs in pages of at most 100; one socket can keep at most 500
+server scopes active. Communications takes the user and session only from Gateway
+headers and checks current channel visibility with Servers before delivering a
+signal. A client-supplied server ID selects a scope; it never supplies a recipient
+identity.
+
+Notifications remains the unread authority. Communications forwards invalidations,
+scope revocations, recovery requests, and feed heartbeats, but no counts or unread
+channel lists. `notification.ready.v1` means the requested scopes were authorized
+and the process queue is bound; it does not mean the client's snapshot has loaded.
+Clients refresh the existing Notifications snapshot after an invalidation or recovery
+request. Receipt ACKs confirm that a control frame arrived, not that snapshot recovery
+finished. RabbitMQ does not retain client replay history: after disconnect or a lost
+process queue, a new authenticated subscription starts from a fresh snapshot baseline.
+
+Each Communications process consumes its own exclusive, auto-delete queue from the
+durable `discordia.notifications.unread` topic exchange. The exact bindings are
+`notifications.unread.changed.v1` and `notifications.unread.checkpoint.v1`; a shared
+competing queue would leave sockets on other processes without a copy. The process
+queue rejects new publishes at 4,096 queued messages rather than dropping the oldest.
+Its per-socket writer coalesces up to 64 distinct pending server scopes and reserves
+a recovery control for overflow or delivery gaps. A recovery control pauses later
+state controls until receipt ACK. If it cannot be written or ACKed within four
+seconds, Communications closes the socket. When Notifications publishes source
+checkpoints, Communications forwards socket heartbeats every two seconds. A source
+checkpoint older than four seconds marks the socket feed unhealthy and starts bounded
+snapshot recovery. A false source checkpoint starts an all-scope reconciliation; the
+first later caught-up checkpoint starts a final all-scope reconciliation. Each recovery
+control has its own receipt ACK, and the ACK still does not mean the snapshot reads
+finished.
+
+Feed replies such as `ready`, `error`, and `unsubscribed` also have a four-second write
+deadline. If a socket stalls, Communications closes and removes it so it cannot hold
+feed admission indefinitely. In RabbitMQ mode, `/readyz` confirms that the process
+queue and its consumer still exist. Queue loss makes readiness fail, closes existing
+feed sockets, and triggers consumer recovery before new subscriptions can establish a
+fresh baseline. The readiness check does not require a current Notifications
+checkpoint. Socket heartbeats also report local queue backlog and pending or failed
+consumer callbacks as unhealthy.
+
+If a current Servers check times out, Communications stops ordinary delivery for that
+server scope until a fresh visibility page resolves it. An allowed page triggers a new
+snapshot invalidation; confirmed access loss revokes the scope. A timeout by itself
+does not revoke access.
+
+Notifications needs broker write permission on `discordia.notifications.unread`.
+Communications needs permission to declare and consume its process queues, bind them
+to that exchange, and write failure metadata to the durable
+`discordia.communications.unread.v1.failed` queue. Consumer failures are retried up
+to five attempts; the failure queue stores only a safe event ID, type, and failure
+code for seven days, never the event body.
+
+Keep Notifications' `NOTIFICATIONS_UNREAD_LIVE_ENABLED` gate disabled until the
+compatible Notifications, Communications, Web, and Android versions are ready and
+DIS-273 accepts the full path. HTTP snapshots remain available while live publication
+is disabled. For rollback, disable live publication before reverting Communications;
+this change adds no Communications environment variables or migrations. DIS-270
+reuses the existing `RABBITMQ_*` and `SERVERS_*` configuration. See the fixed
+[unread v1 contract](https://github.com/discordia-is2/discordia-infra/blob/ae630383c8287a2204487adbb9fda75be6c3a359/docs/contracts/unread-notifications-v1.md)
+and [ADR 0006](https://github.com/discordia-is2/discordia-infra/blob/ae630383c8287a2204487adbb9fda75be6c3a359/docs/adr/0006-live-unread-notifications.md)
+for the normative controls, limits, and decision rationale.
+
 ### Notifications sequence validation
 
 Notifications calls `POST /internal/v1/channel-sequence-validations` with the
@@ -190,8 +256,16 @@ uv run ruff format --check .
 uv run pytest --cov=app --cov-report=term-missing
 ```
 
-Prepare the isolated replica set and run its bootstrap using the
-[Infra test setup](../discordia-infra/README.md#integration-tests). Tests load
+Prepare the isolated replica set and RabbitMQ using the
+[Infra test setup](../discordia-infra/README.md#integration-tests). From the
+Discordia workspace root, start the test dependencies and bootstrap the database:
+
+```bash
+docker compose --env-file discordia-infra/.env.test -f discordia-infra/compose.test.yaml up -d --wait communications-db-test rabbitmq-test
+docker compose --env-file discordia-infra/.env.test -f discordia-infra/compose.test.yaml run --rm communications-db-bootstrap-test
+```
+
+Tests load
 `../discordia-infra/.env.test` by default, or `TEST_DATABASE_ENV_FILE` when set,
 with the `COMMUNICATIONS_` variable prefix. They require a database name ending
 in `_test` at `127.0.0.1:57018` and use replica set
@@ -201,7 +275,7 @@ Tests mutate isolated data; never substitute development settings.
 Then run:
 
 ```bash
-RUN_MONGODB_INTEGRATION_TESTS=1 uv run pytest tests/integration
+TEST_DATABASE_ENV_FILE=/absolute/path/to/discordia-infra/.env.test RUN_MONGODB_INTEGRATION_TESTS=1 RUN_RABBITMQ_INTEGRATION_TESTS=1 uv run pytest tests/integration
 ```
 
 The Infra multi-instance assertion is the maintained end-to-end verification through

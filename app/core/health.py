@@ -134,6 +134,11 @@ async def _broker_is_ready(request: Request) -> bool:
                 and not await request.app.state.revocation_consumer.is_ready()
             ):
                 return False
+            if (
+                hasattr(request.app.state, "unread_consumer")
+                and not await request.app.state.unread_consumer.is_ready()
+            ):
+                return False
             return not (
                 hasattr(request.app.state, "event_consumer")
                 and not await request.app.state.event_consumer.is_ready()
