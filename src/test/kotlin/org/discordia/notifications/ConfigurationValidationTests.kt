@@ -6,6 +6,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.discordia.notifications.application.MarkChannelReadHandler
+import org.discordia.notifications.application.UnreadPublicationStore
 import org.discordia.notifications.config.ChannelReadConfiguration
 import org.discordia.notifications.config.ChannelReadProperties
 import org.discordia.notifications.config.DatabaseProperties
@@ -36,6 +37,10 @@ class ConfigurationValidationTests {
                 MarkChannelReadController::class.java,
             )
             .withBean(DataSource::class.java, { mock(DataSource::class.java) })
+            .withBean(
+                UnreadPublicationStore::class.java,
+                { mock(UnreadPublicationStore::class.java) },
+            )
             .withBean(ObjectMapper::class.java, { JsonMapper.builder().build() })
 
     @Test
