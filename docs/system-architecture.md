@@ -27,11 +27,11 @@ flowchart TB
     users["Users<br/>Sessions and password recovery implemented;<br/>other identity flows pending"]
     servers["Servers<br/>Communities and access"]
     communications["Communications · 2 local instances<br/>Messages and signaling"]
-    notifications["Notifications<br/>Channel activity, membership projections, per-channel and global trusted-header read progress,<br/>and recovery email delivery implemented;<br/>provider switch disabled until prerequisites"]
+    notifications["Notifications<br/>Channel activity, membership and read projections,<br/>recovery email, and opt-in unread invalidation publishing implemented"]
     usersDb[("Users PostgreSQL<br/>6 tables")]
     serversDb[("Servers PostgreSQL<br/>12 tables")]
     communicationsDb[("Communications MongoDB<br/>3 collections")]
-    notificationsDb[("Notifications PostgreSQL<br/>6 tables")]
+    notificationsDb[("Notifications PostgreSQL<br/>7 tables")]
     users --> usersDb
     servers --> serversDb
     communications --> communicationsDb
@@ -44,7 +44,7 @@ flowchart TB
   gateway -->|HTTP routes| notifications
 
   broker["RabbitMQ · provisioned"]
-  unreadBus["discordia.notifications.unread<br/>planned durable topic exchange"]
+  unreadBus["discordia.notifications.unread<br/>durable topic exchange"]
   users -->|Password-recovery email work| broker
   users -. "Other security events" .-> broker
   servers -->|Committed membership joins| broker
@@ -54,7 +54,7 @@ flowchart TB
   notifications -->|Channel-state purge receipt| broker
   broker -->|Message-created channel activity| notifications
   communications <-->|Transient per-channel realtime fan-out| broker
-  notifications -. "Planned unread outbox invalidations and checkpoints" .-> unreadBus
+  notifications -->|Committed unread scope invalidations and checkpoints<br/>publisher opt-in| unreadBus
   unreadBus -. "Planned queue bound per active process" .-> communications
   communications -. "Planned subscribe / invalidate controls<br/>over existing /ws" .-> gateway
   gateway -. "Existing /ws route; planned unread controls" .-> web
@@ -88,9 +88,9 @@ flowchart TB
   classDef foundation fill:#e6f4ea,stroke:#287a45,color:#153b24;
   classDef database fill:#e7f0ff,stroke:#3465a4,color:#183153;
   classDef planned fill:#fff4d6,stroke:#b7791f,color:#553c13;
-  class gateway,users,servers,communications,notifications,broker foundation;
+  class gateway,users,servers,communications,notifications,broker,unreadBus foundation;
   class usersDb,serversDb,communicationsDb,notificationsDb database;
-  class web,mobile,backoffice,smtp,objects,observability,voice,traversal,unreadBus planned;
+  class web,mobile,backoffice,smtp,objects,observability,voice,traversal planned;
 ```
 
 Solid edges show implemented routing/database wiring; dotted edges show planned
@@ -166,9 +166,9 @@ plus the
   while per-channel read progress calls the authenticated Communications
   `POST /internal/v1/channel-sequence-validations` endpoint. A positive result
   reflects one primary MongoDB transaction snapshot and is not a lease against a
-  later deletion. Per-channel and unread feature switches remain disabled until
-  the producer and consumer are deployed and verified with the remaining rollout
-  prerequisites.
+  later deletion. Per-channel read progress and the server-unread snapshot retain
+  their own feature switches and Gateway/provider prerequisites; those routes are
+  separate from the live-unread publication flag.
 - Communications owns the authenticated WebSocket connection used for messaging
   and WebRTC signaling.
 - Audio, video, and screen media travel directly between clients through
@@ -206,11 +206,15 @@ Provider retention and Servers icon integration remain pending. See the Users
 [profile update decision](../../discordia-users/docs/adr/0008-profile-updates-and-avatar-storage.md)
 and [local configuration](../README.md#avatar-storage).
 
-The planned live unread path is not implemented or deployed by DIS-272. Its normative
-wire fields, publication recovery, and fixtures live in the
+Notifications records committed unread scope changes in its PostgreSQL outbox and
+publishes invalidations and source checkpoints to the durable unread exchange
+when `UNREAD_LIVE_ENABLED` is true; it defaults to false. The publisher emits
+scope metadata only, and snapshots remain the authoritative unread state. The
+versioned wire contract and recovery decision are documented in the
 [live unread notification contract](contracts/unread-notifications-v1.md) and
-[ADR 0006](adr/0006-live-unread-notifications.md). The diagram's dotted unread edges
-show the agreed design over existing infrastructure, not current runtime behavior.
+[ADR 0006](adr/0006-live-unread-notifications.md). Communications queue
+consumption and Web/Android delivery remain pending; those edges stay dotted
+until their integrations are implemented and verified.
 
 Local Compose also provides a persistent, create-only image origin for browser
 avatar testing without Cloudinary credentials. Users alone sends authenticated
