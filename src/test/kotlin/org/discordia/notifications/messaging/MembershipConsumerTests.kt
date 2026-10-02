@@ -7,10 +7,12 @@ import org.discordia.notifications.application.MembershipHandler
 import org.discordia.notifications.application.MembershipUpdateOutcome
 import org.discordia.notifications.application.PermanentMembershipException
 import org.discordia.notifications.contract.MembershipChangedEvent
+import org.discordia.testconfig.DisabledRabbitListenersTestConfiguration
 import org.junit.jupiter.api.Test
 import org.springframework.amqp.AmqpRejectAndDontRequeueException
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
 import org.springframework.dao.TransientDataAccessResourceException
 import tools.jackson.databind.ObjectMapper
 
@@ -33,6 +35,7 @@ import tools.jackson.databind.ObjectMapper
             "spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access=false",
         ]
 )
+@Import(DisabledRabbitListenersTestConfiguration::class)
 class MembershipConsumerTests {
 
     @Autowired private lateinit var objectMapper: ObjectMapper

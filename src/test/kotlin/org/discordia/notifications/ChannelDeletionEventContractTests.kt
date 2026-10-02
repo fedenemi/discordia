@@ -10,9 +10,11 @@ import org.discordia.notifications.contract.ChannelStateDeletedEvent
 import org.discordia.notifications.contract.ChannelStateDeletedPayload
 import org.discordia.notifications.contract.EventEnvelope
 import org.discordia.notifications.contract.EventTypes
+import org.discordia.testconfig.DisabledRabbitListenersTestConfiguration
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
 import tools.jackson.core.type.TypeReference
 import tools.jackson.databind.ObjectMapper
 
@@ -35,6 +37,7 @@ import tools.jackson.databind.ObjectMapper
             "spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access=false",
         ]
 )
+@Import(DisabledRabbitListenersTestConfiguration::class)
 class ChannelDeletionEventContractTests {
 
     @Autowired private lateinit var mapper: ObjectMapper

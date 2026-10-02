@@ -9,6 +9,8 @@ import org.discordia.notifications.application.ChannelDeletionAcknowledgement
 import org.discordia.notifications.application.ChannelDeletionConflictException
 import org.discordia.notifications.application.ChannelDeletionStore
 import org.discordia.notifications.application.PendingChannelDeletion
+import org.discordia.notifications.application.UnreadPublicationScope
+import org.discordia.notifications.application.UnreadPublicationStore
 import org.springframework.context.annotation.Profile
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
@@ -16,18 +18,25 @@ import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 
 /**
- * PostgreSQL boundary for tombstoning channels, deleting reads, and persisting a deletion outbox.
+ * PostgreSQL boundary for tombstoning channels, deleting reads, and persisting deletion metadata.
+ * The first committed fence records one channel-scoped unread invalidation under the same channel
+ * lock; exact replays and later cleanup do not emit another revision.
  */
 @Repository
 @Profile("!migration")
-open class PostgresChannelDeletionStore(private val jdbc: NamedParameterJdbcTemplate) :
-    ChannelDeletionStore {
+open class PostgresChannelDeletionStore(
+    private val jdbc: NamedParameterJdbcTemplate,
+    private val unreadPublications: UnreadPublicationStore? = null,
+) : ChannelDeletionStore {
 
     /**
      * Serializes against message and read activity, then inserts or terminally marks one channel.
      * The source event ID and requested timestamp distinguish a replay from a conflicting delete;
-     * the existing schema has no access-version column, so the validated version is not retained.
+     * the existing schema has no access-version column, so the validated version is not retained. A
+     * newly applied fence and its unread scope share this transaction, so saturation preserves the
+     * input delivery for retry instead of leaving a fence without its invalidation metadata.
      */
+    @Transactional
     override fun recordFence(eventId: UUID, serverId: UUID, channelId: UUID, requestedAt: Instant) {
         val normalizedRequestedAt = requestedAt.truncatedTo(ChronoUnit.MICROS)
         val parameters =
@@ -41,13 +50,14 @@ open class PostgresChannelDeletionStore(private val jdbc: NamedParameterJdbcTemp
                     java.sql.Types.TIMESTAMP_WITH_TIMEZONE,
                 )
 
-        if (
-            jdbc
-                .query(FENCE_SQL, parameters) { result, _ ->
-                    result.getObject("channel_id", UUID::class.java)
-                }
-                .isNotEmpty()
-        ) {
+        if (applyFence(parameters)) {
+            unreadPublications?.record(
+                UnreadPublicationScope(
+                    change = "channel_fenced",
+                    serverId = serverId,
+                    channelId = channelId,
+                )
+            )
             return
         }
 
@@ -73,6 +83,18 @@ open class PostgresChannelDeletionStore(private val jdbc: NamedParameterJdbcTemp
         }
         throw ChannelDeletionConflictException("Channel is owned by another server or delete event")
     }
+
+    /**
+     * Applies the channel lock and upsert inside [recordFence]'s transaction. A returned row means
+     * this call changed an unfenced channel, so any configured unread scope must be persisted
+     * before the transaction commits.
+     */
+    private fun applyFence(parameters: MapSqlParameterSource): Boolean =
+        jdbc
+            .query(FENCE_SQL, parameters) { result, _ ->
+                result.getObject("channel_id", UUID::class.java)
+            }
+            .isNotEmpty()
 
     /** Reads a page without claiming work; each candidate is rechecked when cleaned. */
     @Transactional(readOnly = true)

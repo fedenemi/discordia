@@ -7,9 +7,11 @@ import kotlin.test.assertFails
 import org.discordia.notifications.contract.EventEnvelope
 import org.discordia.notifications.contract.EventTypes
 import org.discordia.notifications.contract.MessageCreatedPayload
+import org.discordia.testconfig.DisabledRabbitListenersTestConfiguration
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
 import tools.jackson.databind.ObjectMapper
 
 @SpringBootTest(
@@ -32,6 +34,7 @@ import tools.jackson.databind.ObjectMapper
             "spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access=false",
         ]
 )
+@Import(DisabledRabbitListenersTestConfiguration::class)
 class EventContractTests {
 
     @Autowired private lateinit var objectMapper: ObjectMapper

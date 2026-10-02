@@ -3,6 +3,7 @@ package org.discordia.notifications
 import org.discordia.notifications.health.RabbitHealthIndicator
 import org.discordia.notifications.health.SchemaHealthIndicator
 import org.discordia.notifications.health.SmtpHealthIndicator
+import org.discordia.testconfig.DisabledRabbitListenersTestConfiguration
 import org.discordia.testconfig.ReadinessFailureTestConfiguration
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -37,7 +38,7 @@ import org.springframework.test.web.servlet.get
         ]
 )
 @AutoConfigureMockMvc
-@Import(ReadinessFailureTestConfiguration::class)
+@Import(ReadinessFailureTestConfiguration::class, DisabledRabbitListenersTestConfiguration::class)
 class ReadinessFailureIntegrationTests {
 
     @Autowired private lateinit var mockMvc: MockMvc

@@ -1,5 +1,6 @@
 package org.discordia.notifications.config
 
+import org.discordia.notifications.application.UnreadPublicationCapacityException
 import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpStatus
 import org.springframework.http.ProblemDetail
@@ -26,6 +27,11 @@ class SafeErrorHandling {
     @ExceptionHandler(HttpMediaTypeNotSupportedException::class)
     fun unsupportedMediaType(): ProblemDetail =
         problem(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type")
+
+    /** Returns a retryable, sanitized response when durable unread-scope admission is full. */
+    @ExceptionHandler(UnreadPublicationCapacityException::class)
+    fun unreadPublicationCapacity(): ProblemDetail =
+        problem(HttpStatus.SERVICE_UNAVAILABLE, "Notification state is temporarily unavailable")
 
     /** Builds a sanitized problem response with matching title and detail. */
     private fun problem(status: HttpStatus, title: String): ProblemDetail =

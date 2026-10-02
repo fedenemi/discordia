@@ -16,6 +16,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.ApplicationContext
+import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.test.web.servlet.MockMvc
@@ -28,11 +29,33 @@ import org.testcontainers.utility.DockerImageName
 
 @SpringBootTest(webEnvironment = WebEnvironment.MOCK)
 @AutoConfigureMockMvc
-@Testcontainers(disabledWithoutDocker = true)
+@Testcontainers
 class ReadinessIntegrationTests {
 
     @Autowired lateinit var mockMvc: MockMvc
     @Autowired lateinit var applicationContext: ApplicationContext
+    @Autowired lateinit var jdbc: JdbcTemplate
+
+    @Test
+    fun missingUnreadIndexReturnsUnavailableEvenWhenLivePublicationIsDisabled() {
+        val index = "ix_unread_publication_pending"
+        val definition =
+            jdbc.queryForObject(
+                "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = ?",
+                String::class.java,
+                index,
+            )!!
+        jdbc.execute("DROP INDEX $index")
+        try {
+            mockMvc.get("/readyz").andExpect {
+                status { isServiceUnavailable() }
+                content { json("""{"status":"unavailable"}""") }
+            }
+            mockMvc.get("/livez").andExpect { status { isOk() } }
+        } finally {
+            jdbc.execute(definition)
+        }
+    }
 
     @Test
     fun reportsReadyWhenAllDependenciesRespond() {
@@ -112,7 +135,7 @@ class ReadinessIntegrationTests {
         @Container
         @JvmField
         val postgres =
-            PostgreSQLContainer(DockerImageName.parse("postgres:18.6-bookworm"))
+            PostgreSQLContainer(DockerImageName.parse("postgres:17-bookworm"))
                 .withDatabaseName("discordia_notifications_test")
 
         @Container

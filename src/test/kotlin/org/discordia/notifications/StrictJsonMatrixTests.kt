@@ -14,9 +14,11 @@ import org.discordia.notifications.contract.MessageCreatedPayload
 import org.discordia.notifications.contract.PasswordRecoveryRequestedPayload
 import org.discordia.notifications.contract.ProtectedRecoveryEnvelope
 import org.discordia.notifications.model.RecoveryEmailJobStatus
+import org.discordia.testconfig.DisabledRabbitListenersTestConfiguration
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
 import tools.jackson.core.type.TypeReference
 import tools.jackson.databind.ObjectMapper
 
@@ -40,6 +42,7 @@ import tools.jackson.databind.ObjectMapper
             "spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access=false",
         ]
 )
+@Import(DisabledRabbitListenersTestConfiguration::class)
 class StrictJsonMatrixTests {
 
     @Autowired private lateinit var objectMapper: ObjectMapper
