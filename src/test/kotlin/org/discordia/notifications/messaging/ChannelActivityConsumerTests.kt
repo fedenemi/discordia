@@ -6,10 +6,12 @@ import kotlin.test.assertSame
 import org.discordia.notifications.application.ChannelActivityHandler
 import org.discordia.notifications.application.ChannelActivityUpdateOutcome
 import org.discordia.notifications.application.PermanentChannelActivityException
+import org.discordia.testconfig.DisabledRabbitListenersTestConfiguration
 import org.junit.jupiter.api.Test
 import org.springframework.amqp.AmqpRejectAndDontRequeueException
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
 import org.springframework.dao.TransientDataAccessResourceException
 import tools.jackson.databind.ObjectMapper
 
@@ -32,6 +34,7 @@ import tools.jackson.databind.ObjectMapper
             "spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access=false",
         ]
 )
+@Import(DisabledRabbitListenersTestConfiguration::class)
 class ChannelActivityConsumerTests {
 
     @Autowired private lateinit var objectMapper: ObjectMapper
