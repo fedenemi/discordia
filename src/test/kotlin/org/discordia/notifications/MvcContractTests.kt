@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotBlank
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import org.discordia.testconfig.DisabledRabbitListenersTestConfiguration
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -45,7 +46,7 @@ import org.springframework.web.bind.annotation.RestController
         ]
 )
 @AutoConfigureMockMvc
-@Import(MvcContractTestConfiguration::class)
+@Import(MvcContractTestConfiguration::class, DisabledRabbitListenersTestConfiguration::class)
 class MvcContractTests {
 
     @Autowired private lateinit var mockMvc: MockMvc
