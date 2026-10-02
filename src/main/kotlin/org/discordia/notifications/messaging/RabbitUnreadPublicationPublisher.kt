@@ -21,9 +21,10 @@ import org.springframework.stereotype.Component
  * Publishes persistent unread metadata and waits for RabbitMQ's correlated routing confirmation.
  *
  * `mandatory` routing comes from the shared, already-configured RabbitTemplate. Only an ACK with no
- * return is a routed success; the specific `NO_ROUTE` return is an allowed absence of active
- * Communications queues. Nacks, other returns, timeouts, and transport uncertainty remain
- * retryable. The broker never receives message bodies, unread values, or credentials.
+ * return is a routed success; an AMQP 312 return for this exchange and routing key is an allowed
+ * absence of active Communications queues. Nacks, other returns, timeouts, and transport
+ * uncertainty remain retryable. The broker never receives message bodies, unread values, or
+ * credentials.
  */
 @Component
 @Profile("!migration")
@@ -99,7 +100,6 @@ class RabbitUnreadPublicationPublisher(
             val returned = correlation.returned ?: return UnreadPublishResult.CONFIRMED
             if (
                 returned.replyCode == NO_ROUTE_REPLY_CODE &&
-                    returned.replyText == NO_ROUTE_REPLY_TEXT &&
                     returned.exchange == UnreadPublicationTopology.EXCHANGE &&
                     returned.routingKey == routingKey
             ) {
@@ -119,6 +119,5 @@ class RabbitUnreadPublicationPublisher(
         const val CHANGED_TYPE = "notifications.unread.changed.v1"
         const val CONFIRM_DEADLINE_MILLIS = 2_000L
         const val NO_ROUTE_REPLY_CODE = 312
-        const val NO_ROUTE_REPLY_TEXT = "NO_ROUTE"
     }
 }
