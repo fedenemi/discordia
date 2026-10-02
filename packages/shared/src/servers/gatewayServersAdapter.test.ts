@@ -195,6 +195,64 @@ describe('Gateway Servers adapter', () => {
     );
   });
 
+  it('sends one versioned channel update and returns the refreshed channel', async () => {
+    const channelId = creationResponse.channels[0].id;
+    const updatedResponse = {
+      ...createdChannelResponse,
+      id: channelId,
+      name: 'anuncios',
+      topic: 'Solo anuncios',
+      version: 2,
+    };
+    const { adapter, fetch } = setup(jsonResponse(updatedResponse));
+    await expect(
+      adapter.updateChannel(creationResponse.server.id, channelId, {
+        name: ' Anuncios ',
+        topic: ' Solo anuncios ',
+        version: 1,
+      }),
+    ).resolves.toEqual({
+      id: channelId,
+      name: 'anuncios',
+      kind: 'text',
+      topic: 'Solo anuncios',
+      version: 2,
+    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `https://gateway.example.test/api/v1/servers/${creationResponse.server.id}/channels/${channelId}`,
+      {
+        method: 'PATCH',
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer access-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          version: 1,
+          name: 'anuncios',
+          topic: 'Solo anuncios',
+        }),
+      },
+    );
+  });
+
+  it.each([
+    [401, 'La sesión terminó. Volvé a iniciar sesión.'],
+    [403, 'No tenés permiso para editar canales acá.'],
+    [404, 'El canal ya no está disponible.'],
+    [409, 'El canal fue modificado por otra persona. Actualizá y volvé a intentar.'],
+    [422, 'Revisá los datos del canal e intentá nuevamente.'],
+    [500, 'No pudimos guardar los cambios. Intentá nuevamente.'],
+  ])('maps channel update status %i to a safe message', async (status, message) => {
+    const { adapter } = setup(jsonResponse({}, status));
+    await expect(
+      adapter.updateChannel(detail.id, 'channel-1', {
+        name: 'noticias',
+        version: 1,
+      }),
+    ).rejects.toThrow(message);
+  });
+
   it('sends one confirmed deletion and checks the acknowledged channel', async () => {
     const channelId = creationResponse.channels[0].id;
     const { adapter, fetch } = setup(

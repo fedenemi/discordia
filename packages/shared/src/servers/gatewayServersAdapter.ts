@@ -1,11 +1,13 @@
 import {
   ServerError,
   normalizeChannelInput,
+  normalizeUpdateChannelInput,
   type CreateChannelInput,
   type ServerChannel,
   type ServerDetail,
   type ServerPage,
   type ServersAdapter,
+  type UpdateChannelInput,
 } from './servers';
 
 const SERVERS_PATH = '/api/v1/servers';
@@ -104,13 +106,30 @@ function deletionResponseError(status: number): ServerError {
   );
 }
 
+function updateResponseError(status: number): ServerError {
+  if (status === 401)
+    return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+  if (status === 403)
+    return new ServerError('No tenés permiso para editar canales acá.');
+  if (status === 404)
+    return new ServerError('El canal ya no está disponible.');
+  if (status === 409)
+    return new ServerError(
+      'El canal fue modificado por otra persona. Actualizá y volvé a intentar.',
+    );
+  if (status === 422)
+    return new ServerError('Revisá los datos del canal e intentá nuevamente.');
+  return new ServerError('No pudimos guardar los cambios. Intentá nuevamente.');
+}
+
 function parseChannel(value: unknown): ServerDetail['channels'][number] {
   if (
     !isRecord(value) ||
     typeof value.id !== 'string' ||
     typeof value.name !== 'string' ||
     (value.kind !== 'text' && value.kind !== 'voice') ||
-    (value.topic !== undefined && typeof value.topic !== 'string')
+    (value.topic !== undefined && typeof value.topic !== 'string') ||
+    (value.version !== undefined && typeof value.version !== 'number')
   ) {
     throw unexpectedResponse();
   }
@@ -119,6 +138,7 @@ function parseChannel(value: unknown): ServerDetail['channels'][number] {
     name: value.name,
     kind: value.kind,
     ...(value.topic ? { topic: value.topic } : {}),
+    ...(typeof value.version === 'number' ? { version: value.version } : {}),
   };
 }
 
@@ -236,6 +256,18 @@ async function readCreatedChannel(response: Response) {
   }
 }
 
+async function readUpdatedChannel(response: Response) {
+  if (response.status !== 200) {
+    throw updateResponseError(response.status);
+  }
+  try {
+    return parseCreatedChannel(await response.json());
+  } catch (error) {
+    if (error instanceof ServerError) throw error;
+    throw unexpectedResponse();
+  }
+}
+
 export function createGatewayServersAdapter({
   apiBaseUrl,
   createRequestId = randomRequestId,
@@ -330,6 +362,25 @@ export function createGatewayServersAdapter({
         },
       );
       return readCreatedChannel(response);
+    },
+    async updateChannel(
+      serverId: string,
+      channelId: string,
+      input: UpdateChannelInput,
+    ) {
+      const normalized = normalizeUpdateChannelInput(input);
+      const body: Record<string, unknown> = { version: normalized.version };
+      if (normalized.name !== undefined) body.name = normalized.name;
+      if (normalized.topic !== undefined) body.topic = normalized.topic;
+      const response = await authorizedFetch(
+        `${serversUrl}/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      );
+      return readUpdatedChannel(response);
     },
     /** Bound one destructive attempt; a timeout does not prove rollback. */
     async deleteChannel(serverId, channelId, confirmName) {
