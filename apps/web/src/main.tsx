@@ -26,6 +26,7 @@ import { createWebProfileUpdater } from './core/webProfileUpdater';
 import { createWebSessionIdentityResolver } from './core/webSessionIdentity';
 import { createWebServersAdapter } from './core/webServersAdapter';
 import { createWebChannelMessagesAdapter } from './core/webChannelMessagesAdapter';
+import { createWebVoicePresenceAdapter } from './core/webVoicePresenceAdapter';
 import { createWebUnreadLiveAdapter } from './core/webUnreadLiveAdapter';
 import { WebUnreadLifecycle } from './core/WebUnreadLifecycle';
 import {
@@ -48,6 +49,7 @@ const gatewayPasswordRecovery = createGatewayPasswordRecovery(apiBaseUrl);
 const gatewayLogout = createGatewayLogout(apiBaseUrl);
 const gatewayRefreshSession = createGatewayRefresh(apiBaseUrl);
 const webChannelMessagesAdapter = createWebChannelMessagesAdapter(apiBaseUrl);
+const webVoicePresenceAdapter = createWebVoicePresenceAdapter(apiBaseUrl);
 const gatewayServersAdapter = createWebServersAdapter(apiBaseUrl);
 const gatewayProfileReader = createGatewayProfileReader(apiBaseUrl);
 const resolveWebSessionIdentity =
@@ -107,6 +109,7 @@ async function start(rootElement: HTMLElement) {
           profileUpdater={gatewayProfileUpdater}
           serversAdapter={gatewayServersAdapter}
           messagesAdapter={webChannelMessagesAdapter}
+          voicePresenceAdapter={webVoicePresenceAdapter}
           invitationsAdapter={gatewayInvitationsAdapter}
           unreadAdapter={gatewayUnreadAdapter}
           redeemInvitation={redeemInvitation}
