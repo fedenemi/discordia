@@ -36,6 +36,9 @@ The voice implementation uses the shared room protocol and native WebRTC in
 leaving either closes capture and peers. See [native setup](voice.md) and
 [ADR 0012](../../../docs/adr/0012-android-voice-client.md).
 
+La navegación observa participantes mientras tiene foco y está en primer plano.
+Véanse el [flujo compartido y sus decisiones](../../../docs/voice-presence.md).
+
 ## Configuration and secrets
 
 Expo embeds every `EXPO_PUBLIC_` value in the application bundle. These values
