@@ -182,11 +182,14 @@ real Users, Gateway, two Communications processes, MongoDB, and RabbitMQ.
 
 ## Voice signaling
 
-The existing `/ws` accepts `voice_join`, `voice_leave` and directed `voice_signal`
+The existing `/ws` accepts `voice_join`, `voice_leave`, directed `voice_signal`,
+and observer `voice_watch` / `voice_unwatch`
 commands. Read [the protocol](docs/voice-protocol.md) and
 [room decision](docs/adr/0003-transient-voice-rooms.md). Servers must support
-`connect_voice`; without that provider, voice fails closed. No microphone state,
-outsider presence, media transport, new database or migration is added.
+`connect_voice`; without that provider, voice fails closed. Observers instead require
+`view_channels` on a voice channel and receive current ID rosters without joining.
+No microphone state, media transport, new database or migration is added.
+See [observer decisions](docs/adr/0004-authorized-voice-observers.md).
 
 Run `RUN_RABBITMQ_INTEGRATION_TESTS=1 uv run pytest tests/integration/test_voice_fanout.py`
 against the isolated broker to verify discovery, offer/answer/ICE, switching and
@@ -197,3 +200,10 @@ Users, Gateway, Servers and two Communications instances, checks their distinct
 voice broker bindings, and exchanges synthetic signals through authenticated
 WebSockets. It requires a Servers checkout with the `connect_voice` provider.
 It does not prove audible WebRTC media, which remains a client verification.
+
+Run `VOICE_FLOW_PROBE=voice_observers_probe.py bash tests/integration/assert-voice-flow.sh`
+for real observer verification. The disposable Servers database fixtures remove
+`connect_voice` while retaining visibility, then remove visibility: this demonstrates
+observation without admission and cleanup after role loss. Two Communications voice
+bindings are checked, alongside initial empty presence, remote join, switch, inaccessible
+and text channels, and logout. Existing deployments are not changed.
