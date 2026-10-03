@@ -311,3 +311,22 @@ async def test_disjoint_concurrent_updates_preserve_both_fields(runtime_engine):
         assert profile.description == "New Bio"
     finally:
         await _cleanup_user_and_profile(runtime_engine, user_id)
+
+
+@pytest.mark.integration
+async def test_name_lookup_returns_current_minimal_profiles(runtime_engine):
+    first, second, unknown = uuid4(), uuid4(), uuid4()
+    await _seed_user_and_profile(runtime_engine, first, name="Original")
+    await _seed_user_and_profile(runtime_engine, second, name="Other")
+    service = _profile_service(runtime_engine)
+    try:
+        assert await service.get_profile_names([second, unknown, first, second]) == {
+            second: "Other",
+            first: "Original",
+        }
+        await service.edit_my_profile(first, name="Renamed", description=None, avatar_bytes=None)
+        assert await service.get_profile_names([first]) == {first: "Renamed"}
+        assert await service.get_profile_names([unknown]) == {}
+    finally:
+        await _cleanup_user_and_profile(runtime_engine, first)
+        await _cleanup_user_and_profile(runtime_engine, second)
