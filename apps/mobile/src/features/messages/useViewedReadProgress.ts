@@ -1,6 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { AppState, type LayoutChangeEvent } from 'react-native';
-import { unreadErrorMessage, type UnreadAdapter } from '@discordia/shared';
+import {
+  unreadErrorMessage,
+  useOptionalNotificationSession,
+  type UnreadAdapter,
+} from '@discordia/shared';
 
 type MessageLayout = { y: number; height: number };
 type Args = Readonly<{
@@ -77,56 +89,108 @@ function useVisibleSequence(cap?: number) {
   };
 }
 
-/** A failed write stays visible until manual retry. A later viewed boundary
- * may still advance safely; Notifications owns authorization and stored state.
+type MarkReadState = Readonly<{
+  request: MutableRefObject<AbortController | null>;
+  active: boolean;
+  acknowledged: number;
+  failed: number;
+  setAcknowledged: Dispatch<SetStateAction<number>>;
+  setFailed: Dispatch<SetStateAction<number>>;
+  setError: Dispatch<SetStateAction<string>>;
+  invalidate?: (serverId: string) => void;
+}>;
+
+/**
+ * A successful viewed-through write invalidates the server snapshot so unread
+ * badges reconcile from authoritative state. A failed boundary is not retried
+ * automatically, though a later visible boundary may proceed; unmount aborts the
+ * request and discards its late result.
  */
+function submitReadMutation(
+  perform: () => Promise<number>,
+  boundary: number,
+  controller: AbortController,
+  serverId: string,
+  state: MarkReadState,
+) {
+  state.setError('');
+  void perform()
+    .then(sequence => {
+      if (!controller.signal.aborted) {
+        state.setAcknowledged(old => Math.max(old, sequence));
+        state.invalidate?.(serverId);
+      }
+    })
+    .catch((failure: unknown) => {
+      if (!controller.signal.aborted) {
+        state.setFailed(boundary);
+        state.setError(unreadErrorMessage(failure));
+      }
+    })
+    .finally(() => {
+      if (state.request.current === controller) state.request.current = null;
+    });
+}
+
+function startVisibleReadMutation(args: Args, visible: number, state: MarkReadState) {
+  if (
+    !state.active ||
+    !args.adapter?.markChannel ||
+    state.request.current ||
+    visible <= state.acknowledged ||
+    visible <= state.failed
+  )
+    return;
+  const controller = new AbortController();
+  state.request.current = controller;
+  submitReadMutation(
+    () =>
+      args.adapter!.markChannel!(
+        args.serverId,
+        args.channelId,
+        visible,
+        controller.signal,
+      ),
+    visible,
+    controller,
+    args.serverId,
+    state,
+  );
+}
+
 function useMarkRead(args: Args, visible: number, active: boolean) {
+  const notificationSession = useOptionalNotificationSession();
+  const invalidate = notificationSession?.invalidate;
   const [acknowledged, setAcknowledged] = useState(0);
   const [failed, setFailed] = useState(0);
   const [error, setError] = useState('');
   const request = useRef<AbortController | null>(null);
+  // Abort on unmount so a detached channel cannot publish mutation results.
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
-    if (
-      !active ||
-      !args.adapter?.markChannel ||
-      request.current ||
-      visible <= acknowledged ||
-      visible <= failed
-    )
-      return;
-    const controller = new AbortController();
-    request.current = controller;
-    setError('');
-    void args.adapter
-      .markChannel(args.serverId, args.channelId, visible, controller.signal)
-      .then(sequence => {
-        if (!controller.signal.aborted) setAcknowledged(old => Math.max(old, sequence));
-      })
-      .catch((failure: unknown) => {
-        if (!controller.signal.aborted) {
-          setFailed(visible);
-          setError(unreadErrorMessage(failure));
-        }
-      })
-      .finally(() => {
-        if (request.current === controller) request.current = null;
-      });
+    startVisibleReadMutation(args, visible, {
+      request,
+      active,
+      acknowledged,
+      failed,
+      setAcknowledged,
+      setFailed,
+      setError,
+      invalidate,
+    });
   }, [
     active,
     args.adapter,
     args.serverId,
     args.channelId,
+    invalidate,
     visible,
     acknowledged,
     failed,
+    args,
   ]);
-  return {
-    error,
-    retry: () => {
-      setFailed(0);
-    },
-  };
+  const retry = useCallback(() => setFailed(0), []);
+  return { error, retry };
 }
 
 export function useViewedReadProgress(args: Args) {
