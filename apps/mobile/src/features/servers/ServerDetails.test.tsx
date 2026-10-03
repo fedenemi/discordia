@@ -8,6 +8,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const adapter = vi.hoisted(() => ({
   open: vi.fn(),
+  updateChannel: vi.fn(),
   deleteChannel: vi.fn(),
 }));
 
@@ -81,6 +82,16 @@ async function enterName(root: TestInstance, name: string) {
       );
     if (!input) throw new Error('Confirmation field not found');
     input.props.onChangeText(name);
+  });
+}
+
+async function enterEditField(root: TestInstance, label: string, value: string) {
+  await act(async () => {
+    const input = root
+      .queryAll(node => node.type === 'TextInput')
+      .find(node => node.props.accessibilityLabel === label);
+    if (!input) throw new Error(`Field not found: ${label}`);
+    input.props.onChangeText(value);
   });
 }
 
@@ -198,6 +209,30 @@ describe('Mobile channel deletion', () => {
       ),
     ).toHaveLength(0);
     expect(adapter.deleteChannel).not.toHaveBeenCalled();
+    await act(async () => view.unmount());
+  });
+
+  it('edits a channel and refreshes server details', async () => {
+    const view = await render();
+    await press(view.container, 'Editar canal de texto general');
+    expect(findText(view.container, 'Editar general')).toBeDefined();
+    await press(view.container, 'Cancelar');
+    expect(findText(view.container, 'Editar general')).toBeUndefined();
+    expect(adapter.updateChannel).not.toHaveBeenCalled();
+
+    await press(view.container, 'Editar canal de texto general');
+    await enterEditField(view.container, 'Nombre del canal', 'anuncios');
+    await enterEditField(view.container, 'Tema del canal', 'Nuevos avisos');
+    const updatedChannel = { ...channel, name: 'anuncios', topic: 'Nuevos avisos', version: 2 };
+    adapter.updateChannel.mockResolvedValue(updatedChannel);
+    adapter.open.mockResolvedValue({ ...detail, channels: [updatedChannel] });
+    await press(view.container, 'Guardar cambios');
+    expect(adapter.updateChannel).toHaveBeenCalledWith('server-1', 'channel-1', {
+      name: 'anuncios',
+      topic: 'Nuevos avisos',
+      version: 1,
+    });
+    expect(findText(view.container, 'Canal anuncios actualizado.')).toBeDefined();
     await act(async () => view.unmount());
   });
 });
