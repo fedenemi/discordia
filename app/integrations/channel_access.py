@@ -61,6 +61,10 @@ class ChannelAccessVerifier(Protocol):
         """Return a complete current text-channel visibility page or confirmed denial."""
         ...
 
+    async def can_observe_voice(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
+        """Require visibility of a voice channel without granting voice admission."""
+        ...
+
 
 class DefaultChannelAccessVerifier:
     """Default standalone channel access verifier.
@@ -104,6 +108,10 @@ class DefaultChannelAccessVerifier:
         """Refuse to manufacture a visibility page without the Servers authority."""
         raise ChannelAccessUnavailable("current Servers visibility is unavailable")
 
+    async def can_observe_voice(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
+        """Deny observation without an authoritative channel-kind decision."""
+        return False
+
 
 class HttpServersChannelAccessVerifier:
     """Channel access verifier making HTTP queries to the Servers internal API."""
@@ -125,6 +133,7 @@ class HttpServersChannelAccessVerifier:
         channel_id: UUID,
         server_id: UUID | None = None,
         permission: str | None = None,
+        require_voice: bool = False,
     ) -> bool:
         """Require a current decision without borrowing ownership of the HTTP client.
 
@@ -153,7 +162,7 @@ class HttpServersChannelAccessVerifier:
             if response.status_code == 200:
                 decision = ChannelAccessDecisionResponse.model_validate(response.json())
                 return decision.allowed and (
-                    permission != "connect_voice"
+                    not (require_voice or permission == "connect_voice")
                     or (decision.server_id == server_id and not decision.text_channel)
                 )
             if response.status_code not in (403, 404):
@@ -423,6 +432,17 @@ class HttpServersChannelAccessVerifier:
         """Ask Servers for the channel-scoped moderation grant, failing closed."""
         return await self._check_access(
             user_id, channel_id, server_id=server_id, permission="manage_messages"
+        )
+
+    async def can_observe_voice(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
+        """Use Servers visibility, while requiring the matching server and voice kind.
+
+        Watching the channel does not require or imply connect_voice. A generic text
+        visibility response, malformed decision or unavailable provider fails closed.
+        The existing HTTP contract already returns the needed kind and server facts.
+        """
+        return await self._check_access(
+            user_id, channel_id, server_id=server_id, permission="view_channels", require_voice=True
         )
 
 

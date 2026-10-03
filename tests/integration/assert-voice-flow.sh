@@ -72,8 +72,9 @@ bash "$infra/database-init/mongodb/prepare-keyfile.sh" generate "$temporary/comm
 "${compose[@]}" up --detach --build --wait users servers communications communications-replica
 "${compose[@]}" up --detach --build --wait gateway
 "${compose[@]}" run --rm --no-deps -T --entrypoint python \
-  --volume "$repo/tests/integration/voice_flow_probe.py:/voice-probe.py:ro" \
-  --volume "$temporary/state:/voice-state" communications /voice-probe.py \
+  --volume "$repo/tests/integration:/voice-support:ro" \
+  --volume "$temporary/state:/voice-state" communications \
+  "/voice-support/${VOICE_FLOW_PROBE:-voice_flow_probe.py}" \
   > "$temporary/probe.log" 2>&1 &
 probe_pid=$!
 for (( attempt=0; attempt<120; attempt++ )); do
@@ -83,10 +84,36 @@ for (( attempt=0; attempt<120; attempt++ )); do
 done
 test -f "$temporary/state/ready"
 channel_id=$(cat "$temporary/state/channel")
+if [[ "${VOICE_FLOW_PROBE:-}" == 'voice_observers_probe.py' ]]; then
+  server_id=$(cat "$temporary/state/server")
+  "${compose[@]}" exec -T servers-db-test psql \
+    --username discordia_servers_test_admin --dbname discordia_servers_test \
+    --set ON_ERROR_STOP=1 --set server_id="$server_id" <<'SQL' >/dev/null
+DELETE FROM role_permissions
+WHERE role_id = (SELECT default_role_id FROM servers WHERE id = :'server_id')
+  AND permission = 'connect_voice';
+SQL
+fi
 bindings=$("${compose[@]}" exec -T rabbitmq-test rabbitmqctl -q list_bindings source_name routing_key | \
   awk -v key="voice.$channel_id" '$1 == "discordia.realtime.test" && $2 == key { count++ } END { print count+0 }')
 test "$bindings" -eq 2
 touch "$temporary/state/continue"
+if [[ "${VOICE_FLOW_PROBE:-}" == 'voice_observers_probe.py' ]]; then
+  for (( attempt=0; attempt<120; attempt++ )); do
+    [[ ! -f "$temporary/state/revoke" ]] || break
+    if ! kill -0 "$probe_pid" 2>/dev/null; then wait "$probe_pid"; exit 1; fi
+    sleep 0.5
+  done
+  test -f "$temporary/state/revoke"
+  "${compose[@]}" exec -T servers-db-test psql \
+    --username discordia_servers_test_admin --dbname discordia_servers_test \
+    --set ON_ERROR_STOP=1 --set server_id="$server_id" <<'SQL' >/dev/null
+DELETE FROM role_permissions
+WHERE role_id = (SELECT default_role_id FROM servers WHERE id = :'server_id')
+  AND permission = 'view_channels';
+SQL
+  touch "$temporary/state/revoked"
+fi
 wait "$probe_pid"
 cat "$temporary/probe.log"
 echo 'Real Users/Gateway/Servers, two Communications processes and RabbitMQ: passed.'

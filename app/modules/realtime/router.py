@@ -54,7 +54,13 @@ from app.modules.realtime.schemas import (
     SubscribedEvent,
 )
 from app.modules.realtime.voice import VoiceError
-from app.modules.realtime.voice_schemas import VoiceCommand, VoiceJoin, VoiceLeave
+from app.modules.realtime.voice_schemas import (
+    VoiceCommand,
+    VoiceJoin,
+    VoiceLeave,
+    VoiceUnwatch,
+    VoiceWatch,
+)
 
 router = APIRouter(tags=["realtime"])
 
@@ -429,6 +435,10 @@ async def _handle_voice(websocket: WebSocket, data: dict[str, Any], manager: Con
             await manager.voice.join(websocket, command)
         elif isinstance(command, VoiceLeave):
             await manager.voice.leave(websocket, command)
+        elif isinstance(command, VoiceWatch):
+            await manager.voice.watch(websocket, command)
+        elif isinstance(command, VoiceUnwatch):
+            await manager.voice.unwatch(websocket, command)
         else:
             await manager.voice.signal(websocket, command)
     except (ValidationError, VoiceError) as exc:
@@ -470,7 +480,13 @@ async def _dispatch_command(
         await _handle_delete_message(
             websocket, user_id, data, access_verifier, message_service, manager
         )
-    elif command_type in ("voice_join", "voice_leave", "voice_signal"):
+    elif command_type in (
+        "voice_join",
+        "voice_leave",
+        "voice_signal",
+        "voice_watch",
+        "voice_unwatch",
+    ):
         await _handle_voice(websocket, data, manager)
     elif command_type == "websocket.disconnect":
         return False

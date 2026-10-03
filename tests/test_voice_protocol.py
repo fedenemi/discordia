@@ -80,6 +80,75 @@ async def test_voice_adapter_requires_explicit_voice_decision(status, body, allo
     assert await DefaultChannelAccessVerifier().can_connect_voice(user, channel, server) is False
 
 
+@pytest.mark.parametrize(
+    "status,body,allowed",
+    [
+        (200, {"allowed": True, "text_channel": False}, True),
+        (200, {"allowed": True, "text_channel": True}, False),
+        (200, {"allowed": True}, False),
+        (404, {"allowed": False}, False),
+        (503, {}, False),
+    ],
+)
+async def test_observer_adapter_uses_visibility_and_requires_voice_kind(status, body, allowed):
+    import json
+
+    user, server, channel = uuid4(), uuid4(), uuid4()
+
+    async def handle(request):
+        assert json.loads(request.content) == {
+            "user_id": str(user),
+            "channel_id": str(channel),
+            "server_id": str(server),
+            "permission": "view_channels",
+        }
+        return httpx.Response(status, json=body | {"server_id": str(server)})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        verifier = HttpServersChannelAccessVerifier(
+            ServersSettings(base_url="http://servers.test", service_credential="isolated-test"),
+            client=client,
+        )
+        assert await verifier.can_observe_voice(user, channel, server) is allowed
+    assert await DefaultChannelAccessVerifier().can_observe_voice(user, channel, server) is False
+
+
+def test_observer_frames_cannot_declare_presence_or_identity():
+    base = {
+        "type": "voice_watch",
+        "request_id": str(uuid4()),
+        "server_id": str(uuid4()),
+        "channel_id": str(uuid4()),
+    }
+    for kind in ["voice_watch", "voice_unwatch"]:
+        assert VoiceCommand.validate_python(base | {"type": kind}).type == kind
+        for field in ["participants", "user_id", "session_id", "signal"]:
+            with pytest.raises(ValidationError):
+                VoiceCommand.validate_python(base | {"type": kind, field: []})
+
+
+def test_websocket_watch_and_unwatch_are_independent_of_join():
+    app = create_app()
+    manager = ConnectionManager(MemoryFanoutAdapter())
+    verifier = AsyncMock()
+    verifier.can_observe_voice.return_value = True
+    verifier.can_connect_voice.return_value = False
+    manager.voice = VoiceRooms(MemoryFanoutAdapter(), verifier, manager)
+    app.state.connection_manager = manager
+    app.dependency_overrides[get_message_service] = lambda: AsyncMock()
+    headers = {"X-Discordia-User-Id": str(uuid4()), "X-Discordia-Session-Id": str(uuid4())}
+    base = {"request_id": str(uuid4()), "server_id": str(uuid4()), "channel_id": str(uuid4())}
+    with TestClient(app).websocket_connect("/ws", headers=headers) as socket:
+        assert socket.receive_json()["type"] == "connected"
+        socket.send_json(base | {"type": "voice_watch"})
+        event = socket.receive_json()
+        assert event["type"] == "voice_presence" and event["participants"] == []
+        assert not manager.voice.participants
+        socket.send_json(base | {"type": "voice_unwatch"})
+        assert socket.receive_json()["type"] == "voice_unwatched"
+    verifier.can_connect_voice.assert_not_awaited()
+
+
 def test_websocket_voice_admission_leave_and_safe_validation_errors():
     app = create_app()
     manager = ConnectionManager(MemoryFanoutAdapter())
