@@ -175,6 +175,7 @@ describe('Gateway Servers adapter', () => {
       name: 'noticias',
       kind: 'text',
       topic: 'Novedades del servidor',
+      version: 1,
     });
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       `https://gateway.example.test/api/v1/servers/${creationResponse.server.id}/channels`,

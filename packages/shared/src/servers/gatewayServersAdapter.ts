@@ -214,7 +214,8 @@ function parseCreatedChannel(value: unknown): ServerChannel {
     typeof value.topic !== 'string' ||
     (value.category_id !== null &&
       value.category_id !== undefined &&
-      typeof value.category_id !== 'string')
+      typeof value.category_id !== 'string') ||
+    (value.version !== undefined && typeof value.version !== 'number')
   ) {
     throw unexpectedResponse();
   }
@@ -226,6 +227,7 @@ function parseCreatedChannel(value: unknown): ServerChannel {
     ...(typeof value.category_id === 'string'
       ? { categoryId: value.category_id }
       : {}),
+    ...(typeof value.version === 'number' ? { version: value.version } : {}),
   };
 }
 

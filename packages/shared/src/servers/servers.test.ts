@@ -158,11 +158,11 @@ describe('Server fixtures and validation', () => {
     await mockServersAdapter.deleteChannel(
       created.id,
       channel.id,
-      channel.name,
+      updated.name,
     );
     expect(
       (await mockServersAdapter.open(created.id)).channels,
-    ).not.toContainEqual(channel);
+    ).not.toContainEqual(updated);
     expect((await mockServersAdapter.list()).servers).toHaveLength(1);
     clearActiveSession();
     setAuthenticatedUser({ displayName: 'Other', email: 'other@example.test' });
