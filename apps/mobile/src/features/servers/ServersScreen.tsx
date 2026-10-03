@@ -6,9 +6,12 @@ import {
   type ChannelMessagesAdapter,
   type ServerDetail,
   type UnreadAdapter,
+  type VoicePresenceAdapter,
 } from '@discordia/shared';
 import { mobileChannelMessagesAdapter } from '../../core/mobileChannelMessagesAdapter';
 import { mobileUnreadAdapter } from '../../core/mobileUnreadAdapter';
+import { mobileVoicePresenceAdapter } from '../../core/mobileVoicePresenceAdapter';
+import { mobileGatewaySession } from '../../core/mobileGatewaySession';
 import { MobileBottomNavigation } from '../../components/ui/MobileBottomNavigation';
 import { ChannelRoute, CreateServer, ServerDetails, ServerList } from './ServerViews';
 import { styles } from './styles';
@@ -18,11 +21,13 @@ export function ServersScreen({
   profile,
   messagesAdapter = mobileChannelMessagesAdapter,
   unreadAdapter = mobileUnreadAdapter,
+  voicePresenceAdapter = mobileVoicePresenceAdapter,
 }: {
   user: AuthenticatedUser;
   profile: () => void;
   messagesAdapter?: ChannelMessagesAdapter;
   unreadAdapter?: UnreadAdapter;
+  voicePresenceAdapter?: VoicePresenceAdapter;
 }) {
   const { view, server, channel } = useLocalSearchParams<{
     view?: string;
@@ -67,6 +72,8 @@ export function ServersScreen({
             back={back}
             openChannel={openChannel}
             unreadAdapter={unreadAdapter}
+            voicePresenceAdapter={voicePresenceAdapter}
+            refreshSession={mobileGatewaySession.refresh}
           />
         ) : (
           <ServerList create={create} open={open} unreadAdapter={unreadAdapter} />
