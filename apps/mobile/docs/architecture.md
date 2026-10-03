@@ -36,11 +36,13 @@ capture, peer connections, and user-facing call controls.
 Expo embeds every `EXPO_PUBLIC_` value in the application bundle. These values
 may contain public endpoints but never credentials, tokens, or private keys.
 
-The current backend foundation does not yet expose product HTTP contracts or an
-authenticated realtime protocol. Build navigable UI against feature-local
-fixtures first, then replace those adapters only when a gateway contract is
-approved. See [Mobile backend integration](backend-integration.md) for
-transport, contract, mock, and native-lifecycle rules.
+The client now uses approved Gateway contracts for integrated capabilities,
+including the DIS-272 unread controls over the existing authenticated `/ws`
+route. Those controls only invalidate or request reconciliation; Notifications'
+HTTP snapshot remains the badge authority. Other product HTTP routes and
+realtime capabilities remain pending their owning contracts. See [Mobile backend
+integration](backend-integration.md) for transport, contract, mock, and
+native-lifecycle rules.
 
 Android Studio and a physical Android device are the supported native validation
 targets for the required delivery.
@@ -52,7 +54,10 @@ select an image; denial leaves text editing and the existing profile usable.
 ## Shared implementation
 
 Business types, validation, form state, mock adapters, Gateway transport and
-session state live in `packages/shared` at the repository root. Platform feature
-folders contain screens and presentation components. Route files compose those
-screens and provide platform navigation. Read the root README for current demo
-limitations and commands.
+session state live in `packages/shared` at the repository root. `RootLayout`
+mounts `NotificationSessionProvider` above the Expo Router stack; the shared
+coordinator owns unread snapshots and the session-wide feed, while a native
+lifecycle adapter suspends it in the background and resumes it in the foreground.
+Platform feature folders contain screens and presentation components. Route files
+compose those screens and provide platform navigation. Read the root README for
+current demo limitations and commands.
