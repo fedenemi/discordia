@@ -1,9 +1,97 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createElement, type PropsWithChildren } from 'react';
+import { clearActiveSession, setActiveSession } from '../auth/activeSession';
+import { NotificationSessionProvider } from './notificationSession';
+import {
+  liveHarness,
+  serverId,
+  otherServerId,
+  session,
+  snapshot,
+} from './unreadLive.test-support';
 import { UnreadError, type UnreadAdapter } from './unread';
 import { useServerUnreadSnapshots } from './useUnread';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearActiveSession();
+});
+
+describe('shared unread consumers (T3 / AC1–4)', () => {
+  it('shares one live owner across consumers and retains scopes when one route leaves', async () => {
+    setActiveSession(session);
+    const live = liveHarness();
+    const adapter: UnreadAdapter = {
+      readServer: vi.fn(async (id) => snapshot(id)),
+    };
+    function wrapper({ children }: PropsWithChildren) {
+      return createElement(NotificationSessionProvider, {
+        adapter,
+        liveAdapter: live.adapter,
+        children,
+      });
+    }
+    const { result, rerender, unmount } = renderHook(
+      ({ ids }) => ({
+        list: useServerUnreadSnapshots(ids, adapter),
+        detail: useServerUnreadSnapshots([serverId], adapter),
+      }),
+      { initialProps: { ids: [serverId, otherServerId] }, wrapper },
+    );
+    expect(adapter.readServer).not.toHaveBeenCalled();
+    await act(async () => {
+      live.ready();
+      live.heartbeat();
+    });
+    await waitFor(() =>
+      expect(Object.keys(result.current.list.snapshots)).toHaveLength(2),
+    );
+    expect(adapter.readServer).toHaveBeenCalledTimes(2);
+    expect(live.adapter.connect).toHaveBeenCalledTimes(1);
+    rerender({ ids: [otherServerId] });
+    await act(async () => live.invalidate('1', serverId));
+    await waitFor(() => expect(adapter.readServer).toHaveBeenCalledTimes(3));
+    expect(result.current.detail.snapshots[serverId]).toEqual(snapshot());
+    expect(live.attempts[0].connection.close).not.toHaveBeenCalled();
+    unmount();
+    expect(live.attempts[0].signal.aborted).toBe(true);
+  });
+
+  it('updates consumers automatically from the live invalidation without retry or rerender', async () => {
+    setActiveSession(session);
+    const live = liveHarness();
+    const adapter: UnreadAdapter = {
+      readServer: vi
+        .fn<UnreadAdapter['readServer']>()
+        .mockResolvedValueOnce(snapshot())
+        .mockResolvedValue(snapshot(serverId, true)),
+    };
+    function wrapper({ children }: PropsWithChildren) {
+      return createElement(NotificationSessionProvider, {
+        adapter,
+        liveAdapter: live.adapter,
+        children,
+      });
+    }
+    const { result } = renderHook(
+      () => useServerUnreadSnapshots([serverId], adapter),
+      { wrapper },
+    );
+    await act(async () => {
+      live.ready();
+      live.heartbeat();
+    });
+    await waitFor(() =>
+      expect(result.current.snapshots[serverId]?.hasUnread).toBe(false),
+    );
+    await act(async () => live.invalidate('1'));
+    await waitFor(() =>
+      expect(result.current.snapshots[serverId]?.hasUnread).toBe(true),
+    );
+    expect(adapter.readServer).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe('unread snapshot state', () => {
   it('refreshes snapshots after mark-all, including a partial failure', async () => {
