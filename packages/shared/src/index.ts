@@ -28,7 +28,11 @@ export * from './invitations/gatewayInvitationsAdapter';
 export * from './invitations/redeemInvitation';
 export * from './invitations/hooks';
 export * from './notifications/unread';
+export * from './notifications/unreadLive';
 export * from './notifications/gatewayUnreadAdapter';
+export * from './notifications/gatewayUnreadLiveAdapter';
+export * from './notifications/notificationSession.types';
+export * from './notifications/notificationSession';
 export * from './notifications/useUnread';
 
 export { createGatewayChannelMessagesAdapter } from './messages/gatewayChannelMessagesAdapter';

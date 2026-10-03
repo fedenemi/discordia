@@ -5,12 +5,25 @@ import {
   type UnreadAdapter,
 } from './unread';
 
-const REQUEST_TIMEOUT_MS = 15_000;
+const SNAPSHOT_TIMEOUT_MS = 4_000;
+const WRITE_TIMEOUT_MS = 15_000;
+const MAX_SNAPSHOT_BYTES = 512 * 1024;
+const MAX_UNREAD_CHANNELS = 10_000;
 const canonicalUuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function assertNotAborted(signal: AbortSignal) {
   if (signal.aborted) throw new UnreadError('network_error');
+}
+
+function utf8Length(value: string) {
+  let bytes = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const point = value.codePointAt(index)!;
+    if (point > 0xffff) index += 1;
+    bytes += point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4;
+  }
+  return bytes;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -26,6 +39,7 @@ function parseSnapshot(
     value.server_id !== expectedServerId ||
     typeof value.has_unread !== 'boolean' ||
     !Array.isArray(value.unread_channel_ids) ||
+    value.unread_channel_ids.length > MAX_UNREAD_CHANNELS ||
     !value.unread_channel_ids.every(
       (id) => typeof id === 'string' && canonicalUuid.test(id),
     )
@@ -48,6 +62,30 @@ function parseSnapshot(
     hasUnread: value.has_unread,
     unreadChannelIds,
   };
+}
+
+async function parseSnapshotBody(
+  response: Response,
+  signal: AbortSignal,
+): Promise<unknown> {
+  try {
+    const advertisedLength = response.headers.get('Content-Length');
+    if (
+      advertisedLength !== null &&
+      Number(advertisedLength) > MAX_SNAPSHOT_BYTES
+    ) {
+      throw new UnreadError('unexpected_response');
+    }
+    const body = await response.text();
+    if (utf8Length(body) > MAX_SNAPSHOT_BYTES) {
+      throw new UnreadError('unexpected_response');
+    }
+    return JSON.parse(body) as unknown;
+  } catch (error) {
+    if (signal.aborted) throw new UnreadError('network_error');
+    if (error instanceof UnreadError) throw error;
+    throw new UnreadError('unexpected_response');
+  }
 }
 
 function responseError(status: number): UnreadError {
@@ -89,6 +127,23 @@ function requireSession(expected?: { userId: string; sessionId: string }) {
   return session;
 }
 
+function requestFailure(
+  error: unknown,
+  startedWith: ReturnType<typeof requireSession>,
+) {
+  const current = requireSession(startedWith.identity);
+  if (error instanceof UnreadError) {
+    if (
+      error.code === 'session_expired' &&
+      current.accessToken !== startedWith.accessToken
+    ) {
+      return new UnreadError('network_error');
+    }
+    return error;
+  }
+  return new UnreadError('network_error');
+}
+
 export function createGatewayUnreadAdapter({
   apiBaseUrl,
   fetch: fetcher = globalThis.fetch,
@@ -113,7 +168,7 @@ export function createGatewayUnreadAdapter({
     const cancel = () => controller.abort();
     signal.addEventListener('abort', cancel, { once: true });
     if (signal.aborted) cancel();
-    const timeout = setTimeout(cancel, REQUEST_TIMEOUT_MS);
+    const timeout = setTimeout(cancel, WRITE_TIMEOUT_MS);
     try {
       assertNotAborted(controller.signal);
       const response = await fetcher(path, {
@@ -142,9 +197,7 @@ export function createGatewayUnreadAdapter({
       requireSession(session.identity);
       return value;
     } catch (error) {
-      requireSession(session.identity);
-      if (error instanceof UnreadError) throw error;
-      throw new UnreadError('network_error');
+      throw requestFailure(error, session);
     } finally {
       clearTimeout(timeout);
       signal.removeEventListener('abort', cancel);
@@ -157,7 +210,7 @@ export function createGatewayUnreadAdapter({
       const cancel = () => controller.abort();
       signal.addEventListener('abort', cancel, { once: true });
       if (signal.aborted) cancel();
-      const timeout = setTimeout(cancel, REQUEST_TIMEOUT_MS);
+      const timeout = setTimeout(cancel, SNAPSHOT_TIMEOUT_MS);
       try {
         assertNotAborted(controller.signal);
         const response = await fetcher(
@@ -174,19 +227,12 @@ export function createGatewayUnreadAdapter({
         );
         requireSession(session.identity);
         if (response.status !== 200) throw responseError(response.status);
-        let value: unknown;
-        try {
-          value = await response.json();
-        } catch {
-          throw new UnreadError('unexpected_response');
-        }
+        const value = await parseSnapshotBody(response, controller.signal);
         assertNotAborted(controller.signal);
         requireSession(session.identity);
         return parseSnapshot(value, serverId);
       } catch (error) {
-        requireSession(session.identity);
-        if (error instanceof UnreadError) throw error;
-        throw new UnreadError('network_error');
+        throw requestFailure(error, session);
       } finally {
         clearTimeout(timeout);
         signal.removeEventListener('abort', cancel);
