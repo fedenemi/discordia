@@ -1,5 +1,6 @@
 import {
   cleanup,
+  act,
   fireEvent,
   render,
   screen,
@@ -9,6 +10,9 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import {
   clearActiveSession,
   setAuthenticatedUser,
+  setActiveSession,
+  NotificationSessionProvider,
+  UnreadError,
   ServerError,
   ChannelMessagesError,
   mockServersAdapter,
@@ -16,17 +20,30 @@ import {
   type ChannelMessagesWithHistoryAdapter,
   type ServersAdapter,
   type UnreadAdapter,
+  type UnreadLiveAdapter,
 } from '@discordia/shared';
+import {
+  liveHarness,
+  session,
+} from '../../../../../packages/shared/src/notifications/unreadLive.test-support';
 import { ServersScreen } from './ServersScreen';
 
 const user = { displayName: 'Demo', email: 'demo@example.test' };
 const serverDetail = {
-  id: 'server-1',
+  id: '10000000-0000-4000-8000-000000000001',
   name: 'La Taberna',
   canDeleteChannels: true,
   channels: [
-    { id: 'text-1', name: 'general', kind: 'text' as const },
-    { id: 'voice-1', name: 'general-voice', kind: 'voice' as const },
+    {
+      id: '11000000-0000-4000-8000-000000000001',
+      name: 'general',
+      kind: 'text' as const,
+    },
+    {
+      id: '11000000-0000-4000-8000-000000000003',
+      name: 'general-voice',
+      kind: 'voice' as const,
+    },
   ],
 };
 beforeEach(() => {
@@ -35,12 +52,25 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/home');
 });
 afterEach(cleanup);
+async function waitForScopes(
+  live: ReturnType<typeof liveHarness>,
+  ids: string[],
+) {
+  await waitFor(() => {
+    expect(live.adapter.connect).toHaveBeenCalledTimes(1);
+    expect(live.attempts[0].connection.setScopes).toHaveBeenLastCalledWith(
+      expect.arrayContaining(ids),
+      expect.any(String),
+    );
+  });
+}
 function show(
   adapter: ServersAdapter = mockServersAdapter,
   messagesAdapter: ChannelMessagesWithHistoryAdapter = mockChannelMessagesAdapter,
   unreadAdapter?: UnreadAdapter,
+  liveAdapter?: UnreadLiveAdapter,
 ) {
-  render(
+  const content = (
     <ServersScreen
       user={user}
       profile={vi.fn()}
@@ -51,7 +81,19 @@ function show(
       adapter={adapter}
       unreadAdapter={unreadAdapter}
       messagesAdapter={messagesAdapter}
-    />,
+    />
+  );
+  render(
+    liveAdapter && unreadAdapter ? (
+      <NotificationSessionProvider
+        adapter={unreadAdapter}
+        liveAdapter={liveAdapter}
+      >
+        {content}
+      </NotificationSessionProvider>
+    ) : (
+      content
+    ),
   );
 }
 function click(name: string) {
@@ -59,6 +101,266 @@ function click(name: string) {
 }
 
 describe('Server UI journey', () => {
+  it('updates an unchanged list automatically for a nonselected server (T5 / AC2,3)', async () => {
+    setActiveSession(session);
+    const live = liveHarness();
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      list: vi.fn().mockResolvedValue({
+        servers: [
+          serverDetail,
+          {
+            id: '10000000-0000-4000-8000-000000000002',
+            name: 'Otra comunidad',
+          },
+        ],
+        nextCursor: null,
+      }),
+    };
+    let unread = false;
+    const readServer = vi.fn<UnreadAdapter['readServer']>(async (id) => ({
+      serverId: id,
+      hasUnread: id === '10000000-0000-4000-8000-000000000002' && unread,
+      unreadChannelIds:
+        id === '10000000-0000-4000-8000-000000000002' && unread
+          ? ['11000000-0000-4000-8000-000000000002']
+          : [],
+    }));
+    show(adapter, undefined, { readServer }, live.adapter);
+    await screen.findByRole('button', { name: 'Abrir Otra comunidad' });
+    await waitForScopes(live, [
+      serverDetail.id,
+      '10000000-0000-4000-8000-000000000002',
+    ]);
+    expect(readServer).not.toHaveBeenCalled();
+    await act(async () => {
+      live.ready();
+      live.heartbeat();
+    });
+    await waitFor(() => expect(readServer).toHaveBeenCalledTimes(2));
+    unread = true;
+    await act(async () =>
+      live.invalidate('1', '10000000-0000-4000-8000-000000000002'),
+    );
+    expect(await screen.findByText('Actividad sin leer')).toBeInTheDocument();
+    expect(readServer).toHaveBeenCalledTimes(3);
+    expect(adapter.list).toHaveBeenCalledTimes(1);
+    expect(live.adapter.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the feed through conversation navigation and updates a nonselected text channel (T5 / AC2,3)', async () => {
+    setActiveSession(session);
+    const live = liveHarness();
+    const detail = {
+      ...serverDetail,
+      channels: [
+        ...serverDetail.channels,
+        {
+          id: '11000000-0000-4000-8000-000000000002',
+          name: 'noticias',
+          kind: 'text' as const,
+        },
+      ],
+    };
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      list: vi.fn().mockResolvedValue({ servers: [detail], nextCursor: null }),
+      open: vi.fn().mockResolvedValue(detail),
+    };
+    let unread = false;
+    const readServer = vi.fn<UnreadAdapter['readServer']>(async (id) => ({
+      serverId: id,
+      hasUnread: unread,
+      unreadChannelIds: unread
+        ? [
+            '11000000-0000-4000-8000-000000000002',
+            '11000000-0000-4000-8000-000000000003',
+          ]
+        : [],
+    }));
+    show(adapter, undefined, { readServer }, live.adapter);
+    await screen.findByRole('button', { name: 'Abrir La Taberna' });
+    await waitForScopes(live, [serverDetail.id]);
+    await act(async () => {
+      live.ready();
+      live.heartbeat();
+    });
+    await waitFor(() => expect(readServer).toHaveBeenCalledTimes(1));
+    click('Abrir La Taberna');
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    click('Abrir canal general');
+    await screen.findByRole('heading', { name: '# general' });
+    unread = true;
+    await act(async () => live.invalidate('1', serverDetail.id));
+    await waitFor(() => expect(readServer).toHaveBeenCalledTimes(2));
+    click('← La Taberna');
+    expect(
+      await screen.findByRole('button', {
+        name: 'Abrir canal noticias, sin leer',
+      }),
+    ).toBeEnabled();
+    expect(screen.getAllByText('Sin leer')).toHaveLength(1);
+    expect(
+      screen.getByRole('button', { name: 'Abrir canal de voz general-voice' }),
+    ).toBeEnabled();
+    expect(screen.getByText('Actividad sin leer')).toBeInTheDocument();
+    expect(live.adapter.connect).toHaveBeenCalledTimes(1);
+    expect(live.attempts[0].connection.close).not.toHaveBeenCalled();
+  });
+
+  it('adds live scopes from pagination without evicting the first loaded page (T5 / AC1,3)', async () => {
+    setActiveSession(session);
+    const live = liveHarness();
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      list: vi
+        .fn()
+        .mockResolvedValueOnce({
+          servers: [serverDetail],
+          nextCursor: 'page-2',
+        })
+        .mockResolvedValueOnce({
+          servers: [
+            {
+              id: '10000000-0000-4000-8000-000000000002',
+              name: 'Otra comunidad',
+            },
+          ],
+          nextCursor: null,
+        }),
+    };
+    let firstUnread = false;
+    const readServer = vi.fn<UnreadAdapter['readServer']>(async (id) => ({
+      serverId: id,
+      hasUnread: id === serverDetail.id && firstUnread,
+      unreadChannelIds:
+        id === serverDetail.id && firstUnread
+          ? ['11000000-0000-4000-8000-000000000001']
+          : [],
+    }));
+    show(adapter, undefined, { readServer }, live.adapter);
+    await screen.findByRole('button', { name: 'Abrir La Taberna' });
+    await waitForScopes(live, [serverDetail.id]);
+    await act(async () => {
+      live.ready();
+      live.heartbeat();
+    });
+    click('Cargar más servidores');
+    await screen.findByRole('button', { name: 'Abrir Otra comunidad' });
+    await waitForScopes(live, [
+      serverDetail.id,
+      '10000000-0000-4000-8000-000000000002',
+    ]);
+    await act(async () => live.ready());
+    firstUnread = true;
+    await act(async () => live.invalidate('1', serverDetail.id));
+    expect(await screen.findByText('Actividad sin leer')).toBeInTheDocument();
+    expect(live.adapter.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains stale badges with accessible feedback, then hides revoked badges without blocking navigation (T5 / AC5,6)', async () => {
+    setActiveSession(session);
+    const live = liveHarness();
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      list: vi
+        .fn()
+        .mockResolvedValue({ servers: [serverDetail], nextCursor: null }),
+      open: vi.fn().mockResolvedValue(serverDetail),
+    };
+    const readServer = vi
+      .fn<UnreadAdapter['readServer']>()
+      .mockResolvedValueOnce({
+        serverId: serverDetail.id,
+        hasUnread: true,
+        unreadChannelIds: ['11000000-0000-4000-8000-000000000001'],
+      })
+      .mockRejectedValue(new UnreadError('service_unavailable'));
+    show(adapter, undefined, { readServer }, live.adapter);
+    await screen.findByRole('button', { name: 'Abrir La Taberna' });
+    await waitForScopes(live, [serverDetail.id]);
+    await act(async () => {
+      live.ready();
+      live.heartbeat();
+    });
+    await screen.findByText('Actividad sin leer');
+    await act(async () => live.recover('1'));
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole('status')
+          .some((node) => /desactualiz|recuper/i.test(node.textContent ?? '')),
+      ).toBe(true),
+    );
+    expect(screen.getByText('Actividad sin leer')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Abrir La Taberna/ }),
+    ).toBeEnabled();
+    await act(async () =>
+      live.emit({
+        type: 'notification.scope_revoked.v1',
+        subscription_id: '30000000-0000-4000-8000-000000000001',
+        server_id: serverDetail.id,
+        delivery_seq: '2',
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText('Actividad sin leer')).toBeNull(),
+    );
+    click('Abrir La Taberna');
+    expect(
+      await screen.findByRole('heading', { name: 'La Taberna' }),
+    ).toBeInTheDocument();
+  });
+
+  it('reconciles a partial mark-all error and a later arrival through the live owner (T5 / AC3,6)', async () => {
+    setActiveSession(session);
+    const live = liveHarness();
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      list: vi
+        .fn()
+        .mockResolvedValue({ servers: [serverDetail], nextCursor: null }),
+    };
+    const readServer = vi
+      .fn<UnreadAdapter['readServer']>()
+      .mockResolvedValueOnce({
+        serverId: serverDetail.id,
+        hasUnread: true,
+        unreadChannelIds: ['11000000-0000-4000-8000-000000000001'],
+      })
+      .mockResolvedValueOnce({
+        serverId: serverDetail.id,
+        hasUnread: false,
+        unreadChannelIds: [],
+      })
+      .mockResolvedValue({
+        serverId: serverDetail.id,
+        hasUnread: true,
+        unreadChannelIds: ['11000000-0000-4000-8000-000000000001'],
+      });
+    const markAll = vi.fn(async () => {
+      throw new UnreadError('service_unavailable');
+    });
+    show(adapter, undefined, { readServer, markAll }, live.adapter);
+    await screen.findByRole('button', { name: 'Abrir La Taberna' });
+    await waitForScopes(live, [serverDetail.id]);
+    await act(async () => {
+      live.ready();
+      live.heartbeat();
+    });
+    await screen.findByText('Actividad sin leer');
+    click('Marcar todo como leído');
+    await screen.findByText(/No pudimos terminar de marcar todo/);
+    await waitFor(() =>
+      expect(screen.queryByText('Actividad sin leer')).toBeNull(),
+    );
+    await act(async () => live.invalidate('1', serverDetail.id));
+    expect(await screen.findByText('Actividad sin leer')).toBeInTheDocument();
+    expect(
+      screen.getByText(/No pudimos terminar de marcar todo/),
+    ).toBeInTheDocument();
+  });
   it('creates from an empty list, opens default channels and navigates back', async () => {
     show();
     expect(screen.getByRole('status')).toBeInTheDocument();
@@ -208,9 +510,15 @@ describe('Server UI journey', () => {
 
   it('keeps the draft when the channel denies sending', async () => {
     const server = {
-      id: 'server-1',
+      id: '10000000-0000-4000-8000-000000000001',
       name: 'Servidor',
-      channels: [{ id: 'channel-1', name: 'general', kind: 'text' as const }],
+      channels: [
+        {
+          id: '11000000-0000-4000-8000-000000000001',
+          name: 'general',
+          kind: 'text' as const,
+        },
+      ],
     };
     const serversAdapter: ServersAdapter = {
       list: vi.fn().mockResolvedValue({
@@ -266,11 +574,18 @@ describe('Server UI journey', () => {
       list: vi
         .fn()
         .mockResolvedValueOnce({
-          servers: [{ id: 'server-1', name: 'La Taberna' }],
+          servers: [
+            { id: '10000000-0000-4000-8000-000000000001', name: 'La Taberna' },
+          ],
           nextCursor: 'cursor-1',
         })
         .mockResolvedValueOnce({
-          servers: [{ id: 'server-2', name: 'Otra comunidad' }],
+          servers: [
+            {
+              id: '10000000-0000-4000-8000-000000000002',
+              name: 'Otra comunidad',
+            },
+          ],
           nextCursor: null,
         }),
     };
@@ -328,7 +643,11 @@ describe('Server UI journey', () => {
           new ServerError('Ya existe un canal con ese nombre.'),
         ),
     };
-    window.history.replaceState(null, '', '/home#server/server-1');
+    window.history.replaceState(
+      null,
+      '',
+      '/home#server/10000000-0000-4000-8000-000000000001',
+    );
     show(adapter);
     await screen.findByRole('heading', { name: 'La Taberna' });
     click('＋ Crear canal');
@@ -358,7 +677,7 @@ describe('Server UI journey', () => {
       readServer: vi.fn(async (id) => ({
         serverId: id,
         hasUnread: true,
-        unreadChannelIds: ['text-1'],
+        unreadChannelIds: ['11000000-0000-4000-8000-000000000001'],
       })),
     };
     show(adapter, undefined, unreadAdapter);
@@ -390,7 +709,7 @@ describe('Server UI journey', () => {
       .mockResolvedValueOnce({
         serverId: serverDetail.id,
         hasUnread: true,
-        unreadChannelIds: ['text-1'],
+        unreadChannelIds: ['11000000-0000-4000-8000-000000000001'],
       });
     show(adapter, undefined, { readServer });
     await waitFor(() => expect(readServer).toHaveBeenCalledTimes(1));
@@ -443,7 +762,11 @@ describe('Server UI journey', () => {
         .fn()
         .mockResolvedValue({ ...serverDetail, canDeleteChannels: false }),
     };
-    window.history.replaceState(null, '', '/home#server/server-1');
+    window.history.replaceState(
+      null,
+      '',
+      '/home#server/10000000-0000-4000-8000-000000000001',
+    );
     show(adapter);
     await screen.findByRole('heading', { name: 'La Taberna' });
     expect(
@@ -463,7 +786,11 @@ describe('Server UI journey', () => {
           channels = channels.filter((channel) => channel.id !== channelId);
         }),
     };
-    window.history.replaceState(null, '', '/home#server/server-1');
+    window.history.replaceState(
+      null,
+      '',
+      '/home#server/10000000-0000-4000-8000-000000000001',
+    );
     show(adapter);
     await screen.findByRole('heading', { name: 'La Taberna' });
     click('Eliminar canal de texto general');
@@ -496,8 +823,8 @@ describe('Server UI journey', () => {
       screen.getByRole('heading', { name: 'La Taberna' }),
     ).toBeInTheDocument();
     expect(adapter.deleteChannel).toHaveBeenCalledExactlyOnceWith(
-      'server-1',
-      'text-1',
+      '10000000-0000-4000-8000-000000000001',
+      '11000000-0000-4000-8000-000000000001',
       'general',
     );
   });
@@ -514,7 +841,11 @@ describe('Server UI journey', () => {
           new ServerError('Ya no tenés permiso para eliminar canales acá.'),
         ),
     };
-    window.history.replaceState(null, '', '/home#server/server-1');
+    window.history.replaceState(
+      null,
+      '',
+      '/home#server/10000000-0000-4000-8000-000000000001',
+    );
     show(adapter);
     await screen.findByRole('heading', { name: 'La Taberna' });
     click('Eliminar canal de texto general');
