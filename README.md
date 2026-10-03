@@ -146,6 +146,27 @@ transaction, concurrency, error, and session-invalidation rationale.
 
 ## Profiles and avatar uploads
 
+Authenticated `POST /api/v1/users/profile-names` accepts `{"user_ids": ["<UUID>"]}`
+with 1–50 entries, including duplicates. It returns a JSON list of only
+`{"user_id": "<UUID>", "name": "<current name>"}` pairs, once per known ID in
+first-requested order. Unknown IDs are omitted; all unknown returns `[]`.
+Invalid/empty/oversized batches and extra fields receive a safe 422 response.
+Responses use `Cache-Control: no-store`.
+
+Names are visible to any account with a currently valid Gateway-authenticated
+session, including accounts without a shared channel. This route does not reveal
+voice presence or grant channel access; Communications/Servers own those checks.
+Use user IDs from authorized presence, not temporary participant or session IDs.
+There is no name search or full public-profile endpoint. See
+[ADR 0009](docs/adr/0009-authenticated-profile-name-lookup.md).
+
+From this repository, `bash tests/integration/assert-profile-names-flow.sh`
+builds an isolated Compose stack and checks lookup using a real admitted voice
+participant's user ID, cross-account visibility, renamed profiles, batch limits,
+forged identity and rejection after logout. It requires Docker and the sibling
+Infra, Gateway, Servers and Communications checkouts. It uses disposable test
+credentials and cleans up its own stack without changing existing deployments.
+
 Local Infra Compose provides a small image origin for avatar testing without a
 Cloudinary account. It sends uploads through `CDN_UPLOAD_URL` with the runtime-only
 `CDN_UPLOAD_CREDENTIAL` and persists browser URLs under `CDN_PUBLIC_URL`. All three

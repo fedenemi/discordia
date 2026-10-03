@@ -16,6 +16,21 @@ class ProfileRepository:
         """Keep the session factory without owning its lifecycle."""
         self._session_factory = session_factory
 
+    async def find_names(self, user_ids: list[UUID]) -> dict[UUID, str]:
+        """Read current names in one query without loading private account fields.
+
+        The service bounds and deduplicates IDs before this operation. PostgreSQL
+        supplies one statement snapshot; closing the operation-scoped session
+        leaves detached pairs, with no promise of freshness after the read.
+        Missing profiles are omitted, and no channel authorization is inferred.
+        """
+        statement = select(Profile.user_id, Profile.display_name).where(
+            Profile.user_id.in_(user_ids)
+        )
+        async with self._session_factory() as session:
+            rows = (await session.execute(statement)).all()
+        return {row.user_id: row.display_name for row in rows}
+
     async def find_by_user_id(self, user_id: UUID) -> ProfileRecord | None:
         """Return the profile and registration date for one user."""
         statement = (

@@ -26,6 +26,10 @@ class ProfileRepository(Protocol):
 
     async def find_by_user_id(self, user_id: UUID) -> ProfileRecord | None: ...
 
+    async def find_names(self, user_ids: list[UUID]) -> dict[UUID, str]:
+        """Read only ID/name pairs for a bounded set, omitting absent profiles."""
+        ...
+
     async def update(
         self,
         user_id: UUID,
