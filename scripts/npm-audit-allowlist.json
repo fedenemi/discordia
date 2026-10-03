@@ -1,0 +1,18 @@
+{
+  "https://github.com/advisories/GHSA-vfj7-8cjw-p6xm": {
+    "package": "braces",
+    "severity": "high",
+    "range": "<=3.0.3",
+    "installedVersion": "3.0.3",
+    "requiresBreakingFix": true,
+    "reason": "No patched npm release is available; upstream tracking is https://github.com/micromatch/braces/issues/73. Remove this exception when braces publishes a fixed release."
+  },
+  "https://github.com/advisories/GHSA-86w9-cpqp-85rv": {
+    "package": "node-forge",
+    "severity": "high",
+    "range": "<=1.4.0",
+    "installedVersion": "1.4.0",
+    "requiresBreakingFix": true,
+    "reason": "No patched npm release is available; upstream fix is tracked at https://github.com/digitalbazaar/forge/pull/1152. Remove this exception when node-forge publishes a fixed release."
+  }
+}
