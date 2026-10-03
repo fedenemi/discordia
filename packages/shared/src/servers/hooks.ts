@@ -11,6 +11,7 @@ import {
   type ServerPage,
   type ServerSummary,
   type ServersAdapter,
+  type UpdateChannelInput,
 } from './servers';
 
 /** Ignores stale reads after navigation and retains loaded content during retry. */
@@ -299,4 +300,68 @@ export function useDeleteChannel(
   }
 
   return { confirmation, setConfirmation, error, busy, submit };
+}
+
+export function useUpdateChannel(
+  serverId: string,
+  channel: ServerChannel,
+  onUpdated: (channel: ServerChannel) => void,
+  adapter: ServersAdapter = mockServersAdapter,
+) {
+  const [name, setName] = useState(channel.name);
+  const [topic, setTopic] = useState(channel.topic ?? '');
+  const [nameError, setNameError] = useState<string>();
+  const [topicError, setTopicError] = useState<string>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  async function submit() {
+    if (submitting.current) return;
+    const invalidName = validateChannelName(name);
+    const invalidTopic = validateChannelTopic(topic);
+    setNameError(invalidName);
+    setTopicError(invalidTopic);
+    setError('');
+    if (invalidName || invalidTopic) return;
+    const input: UpdateChannelInput = {
+      version: channel.version ?? 1,
+      ...(name !== channel.name ? { name } : {}),
+      ...(topic !== (channel.topic ?? '') ? { topic } : {}),
+    };
+    if (input.name === undefined && input.topic === undefined) {
+      setError('No hay cambios para guardar.');
+      return;
+    }
+    submitting.current = true;
+    setBusy(true);
+    try {
+      const updated = await adapter.updateChannel(serverId, channel.id, input);
+      if (mounted.current) onUpdated(updated);
+    } catch (failure) {
+      if (mounted.current) setError(serverErrorMessage(failure));
+    } finally {
+      submitting.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  return {
+    name,
+    setName,
+    topic,
+    setTopic,
+    nameError,
+    topicError,
+    error,
+    busy,
+    submit,
+  };
 }
