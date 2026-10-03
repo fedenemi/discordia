@@ -20,6 +20,8 @@ npm run dev:web
 
 In another terminal, run `npm run dev:mobile` for Expo or `npm run android` to open Android. Install dependencies only at the repository root. Each application imports `@discordia/shared` directly; it does not need a separate shared-package build.
 
+The root install applies two version-pinned security backports for transitive packages without published fixes. The audit gate runs regression checks against the installed code before accepting those advisories; remove each backport and its exact audit exception when a fixed upstream version is adopted.
+
 Web and Mobile login, registration, password-recovery request, and password reset call their approved Users contracts through the configured Gateway. Recovery proof is read from the email-link fragment, removed from platform navigation, kept only in memory, and never creates a session after reset. Mobile requests response-body refresh-token delivery, keeps the refresh token in the native secure store, restores and renews the session through the Gateway, and revokes it before local logout. The email opens Web at `/password-recovery`; that page can explicitly pass the proof to Mobile through `discordia://reset-password`. Physical-device acceptance of the handoff remains pending. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
 
 Registration normally activates the session returned by `POST /api/v1/users`. If that

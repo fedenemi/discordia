@@ -5,7 +5,7 @@
     "range": "<=3.0.3",
     "installedVersion": "3.0.3",
     "requiresBreakingFix": true,
-    "reason": "No patched npm release is available; upstream tracking is https://github.com/micromatch/braces/issues/73. Remove this exception when braces publishes a fixed release."
+    "reason": "The install-time parser depth guard and regression checks are maintained in scripts/npm-security-patches.mjs while upstream has no fixed release (https://github.com/micromatch/braces/issues/73). Remove this exception when adopting a published fix."
   },
   "https://github.com/advisories/GHSA-86w9-cpqp-85rv": {
     "package": "node-forge",
@@ -13,6 +13,6 @@
     "range": "<=1.4.0",
     "installedVersion": "1.4.0",
     "requiresBreakingFix": true,
-    "reason": "No patched npm release is available; upstream fix is tracked at https://github.com/digitalbazaar/forge/pull/1152. Remove this exception when node-forge publishes a fixed release."
+    "reason": "The install-time DigestInfo child-count backport and regression checks are maintained in scripts/npm-security-patches.mjs, following the upstream fix at https://github.com/digitalbazaar/forge/pull/1152. Remove this exception when adopting a published fix."
   }
 }
