@@ -20,7 +20,7 @@ from app.core.config import CloudinarySettings
 from app.integrations.object_storage.ports import AvatarUploadError
 from app.modules.profile.images import validate_avatar
 from app.modules.profile.repository import ProfileRecord
-from app.modules.profile.schemas import ProfileResponse
+from app.modules.profile.schemas import ProfileNameResponse, ProfileNamesRequest, ProfileResponse
 from app.modules.profile.service import (
     ProfileNotFoundError,
     ProfileService,
@@ -75,6 +75,25 @@ def _to_response(profile: ProfileRecord) -> ProfileResponse:
         description=profile.description,
         registered_at=profile.registered_at,
     )
+
+
+@router.post("/profile-names", status_code=status.HTTP_200_OK)
+async def get_profile_names(
+    body: ProfileNamesRequest,
+    response: Response,
+    user_id: Annotated[UUID, Depends(get_authenticated_user_id)],
+    service: Annotated[ProfileService, Depends(get_profile_service)],
+) -> list[ProfileNameResponse]:
+    """Resolve explicit IDs for any authenticated account, without channel checks.
+
+    Gateway verifies the current session and replaces public identity headers;
+    the ingress middleware protects that trust on public backend deployments.
+    Names are visible across accounts; this route does not reveal presence or
+    grant channel access. Unknown IDs are omitted and responses are not cached.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    names = await service.get_profile_names(body.user_ids)
+    return [ProfileNameResponse(user_id=target_id, name=name) for target_id, name in names.items()]
 
 
 @router.get(
