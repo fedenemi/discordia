@@ -540,4 +540,54 @@ describe('Server UI journey', () => {
       screen.queryByRole('button', { name: 'Eliminar canal de texto general' }),
     ).toBeNull();
   });
+  it('edits a channel name and topic and refreshes navigation with updated data', async () => {
+    let channels = [{ ...serverDetail.channels[0], topic: 'Tema original', version: 1 }, serverDetail.channels[1]];
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi
+        .fn()
+        .mockImplementation(async () => ({ ...serverDetail, channels })),
+      updateChannel: vi
+        .fn()
+        .mockImplementation(async (_serverId, channelId, input) => {
+          const updated = {
+            ...channels.find((ch) => ch.id === channelId)!,
+            name: input.name ?? 'general',
+            topic: input.topic,
+            version: (input.version ?? 1) + 1,
+          };
+          channels = channels.map((ch) => (ch.id === channelId ? updated : ch));
+          return updated;
+        }),
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    click('Editar canal de texto general');
+    expect(screen.getByRole('heading', { name: 'Editar general' })).toBeInTheDocument();
+    click('Cancelar');
+    expect(screen.queryByRole('heading', { name: 'Editar general' })).toBeNull();
+    expect(adapter.updateChannel).not.toHaveBeenCalled();
+
+    click('Editar canal de texto general');
+    fireEvent.change(screen.getByLabelText('Nombre del canal'), {
+      target: { value: 'anuncios' },
+    });
+    fireEvent.change(screen.getByLabelText('Tema (opcional)'), {
+      target: { value: 'Anuncios importantes' },
+    });
+    click('Guardar cambios');
+    expect(
+      await screen.findByText('Canal anuncios actualizado.'),
+    ).toBeInTheDocument();
+    expect(adapter.updateChannel).toHaveBeenCalledExactlyOnceWith(
+      'server-1',
+      'text-1',
+      {
+        name: 'anuncios',
+        topic: 'Anuncios importantes',
+        version: 1,
+      },
+    );
+  });
 });

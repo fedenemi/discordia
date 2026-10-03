@@ -17,6 +17,7 @@ import {
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { VoiceChannel } from '../voice/VoiceChannel';
 import { CreateChannelForm } from './CreateChannelForm';
+import { EditChannelForm } from './EditChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 
@@ -215,6 +216,9 @@ export function ServerDetails({
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(
     null,
   );
+  const [editingChannel, setEditingChannel] = useState<ServerChannel | null>(
+    null,
+  );
   const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
   useEffect(() => {
     if (
@@ -234,7 +238,24 @@ export function ServerDetails({
           : 'Tus permisos cambiaron. Ya no podés eliminar canales acá.',
       );
     }
-  }, [deletingChannel, state.data, state.loading, state.error]);
+    if (
+      editingChannel &&
+      state.data &&
+      !state.loading &&
+      !state.error &&
+      (!state.data.canDeleteChannels ||
+        !state.data.channels.some(
+          (channel) => channel.id === editingChannel.id,
+        ))
+    ) {
+      setEditingChannel(null);
+      setConfirmation(
+        state.data.canDeleteChannels
+          ? 'El canal ya no aparece en este servidor.'
+          : 'Tus permisos cambiaron. Ya no podés editar canales acá.',
+      );
+    }
+  }, [deletingChannel, editingChannel, state.data, state.loading, state.error]);
   return (
     <>
       <button className="servers-back" onClick={back}>
@@ -307,6 +328,20 @@ export function ServerDetails({
               }}
             />
           )}
+          {editingChannel && (
+            <EditChannelForm
+              key={editingChannel.id}
+              serverId={state.data.id}
+              channel={editingChannel}
+              adapter={adapter}
+              cancel={() => setEditingChannel(null)}
+              updated={(channel) => {
+                setEditingChannel(null);
+                setConfirmation(`Canal ${channel.name} actualizado.`);
+                state.retry();
+              }}
+            />
+          )}
           {invitationsAdapter && (
             <InvitationsPanel
               serverId={state.data.id}
@@ -325,6 +360,10 @@ export function ServerDetails({
             onDelete={(channel) => {
               setConfirmation('');
               setDeletingChannel(channel);
+            }}
+            onEdit={(channel) => {
+              setConfirmation('');
+              setEditingChannel(channel);
             }}
           />
         </section>
@@ -458,10 +497,12 @@ function ChannelGroups({
   unread,
   openChannel,
   onDelete,
+  onEdit,
 }: {
   server: ServerDetail;
   unread?: ServerUnreadSnapshot;
   onDelete: (channel: ServerChannel) => void;
+  onEdit: (channel: ServerChannel) => void;
   openChannel: (channelId: string) => void;
 }) {
   const unreadChannels = new Set(unread?.unreadChannelIds ?? []);
@@ -498,6 +539,15 @@ function ChannelGroups({
                   )}
                   {kind === 'text' && unreadChannels.has(channel.id) && (
                     <span className="channel-unread-badge">Sin leer</span>
+                  )}
+                  {server.canDeleteChannels && (
+                    <button
+                      className="server-channel-edit"
+                      aria-label={`Editar canal de ${kind === 'text' ? 'texto' : 'voz'} ${channel.name}`}
+                      onClick={() => onEdit(channel)}
+                    >
+                      Editar
+                    </button>
                   )}
                   {server.canDeleteChannels && (
                     <button
