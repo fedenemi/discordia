@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearActiveSession, setActiveSession } from '../auth/activeSession';
 import { createGatewayUnreadAdapter } from './gatewayUnreadAdapter';
+import { wireFixture } from './unreadLive.fixtures.test-support';
 
 const serverId = '11111111-1111-4111-8111-111111111111';
 const channelId = '22222222-2222-4222-8222-222222222222';
@@ -27,9 +28,155 @@ beforeEach(() => {
   fetcher.mockReset();
   setActiveSession(session);
 });
-afterEach(() => clearActiveSession());
+afterEach(() => {
+  clearActiveSession();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe('Gateway unread boundary', () => {
+  it('accepts the canonical DIS-272 HTTP snapshot unchanged (T1 / AC1,2)', async () => {
+    const body = wireFixture('valid/http-server-unread-snapshot.json');
+    fetcher.mockResolvedValueOnce(Response.json(body));
+    await expect(
+      client().readServer(body.server_id as string, signal()),
+    ).resolves.toEqual({
+      serverId: body.server_id,
+      hasUnread: body.has_unread,
+      unreadChannelIds: body.unread_channel_ids,
+    });
+  });
+  it('aborts unread GET at four seconds while preserving the existing write deadline (T2 / AC4)', async () => {
+    vi.useFakeTimers();
+    fetcher.mockImplementation(
+      (_url, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener(
+            'abort',
+            () => reject(new Error('aborted')),
+            { once: true },
+          );
+        }),
+    );
+    const adapter = client();
+    const read = expect(
+      adapter.readServer(serverId, signal()),
+    ).rejects.toMatchObject({ code: 'network_error' });
+    const write = expect(adapter.markAll!(signal())).rejects.toMatchObject({
+      code: 'network_error',
+    });
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(fetcher.mock.calls[1][1]?.signal?.aborted).toBe(false);
+    await read;
+    await vi.advanceTimersByTimeAsync(11000);
+    await write;
+  });
+
+  it('accepts 10000 sorted channel IDs but rejects 10001 without truncating (T2 / AC4)', async () => {
+    const ids = Array.from(
+      { length: 10001 },
+      (_, index) =>
+        `22222222-2222-4222-8222-${String(index).padStart(12, '0')}`,
+    );
+    fetcher.mockResolvedValueOnce(
+      Response.json({
+        server_id: serverId,
+        has_unread: true,
+        unread_channel_ids: ids.slice(0, 10000),
+      }),
+    );
+    expect(
+      (await client().readServer(serverId, signal())).unreadChannelIds,
+    ).toHaveLength(10000);
+    fetcher.mockResolvedValueOnce(
+      Response.json({
+        server_id: serverId,
+        has_unread: true,
+        unread_channel_ids: ids,
+      }),
+    );
+    await expect(client().readServer(serverId, signal())).rejects.toMatchObject(
+      { code: 'unexpected_response' },
+    );
+  });
+
+  it.each([true, false])(
+    'rejects responses above 512 KiB with Content-Length present=%s (T2 / AC4)',
+    async (advertised) => {
+      const body =
+        ' '.repeat(512 * 1024) +
+        JSON.stringify({
+          server_id: serverId,
+          has_unread: false,
+          unread_channel_ids: [],
+        });
+      fetcher.mockResolvedValueOnce(
+        new Response(body, {
+          headers: advertised
+            ? {
+                'Content-Length': String(body.length),
+                'Content-Type': 'application/json',
+              }
+            : { 'Content-Type': 'application/json' },
+        }),
+      );
+      await expect(
+        client().readServer(serverId, signal()),
+      ).rejects.toMatchObject({ code: 'unexpected_response' });
+    },
+  );
+
+  it('accepts the exact 512 KiB limit and counts actual bytes despite an understated header', async () => {
+    const json = JSON.stringify({
+      server_id: serverId,
+      has_unread: false,
+      unread_channel_ids: [],
+    });
+    const body = ' '.repeat(512 * 1024 - json.length) + json;
+    fetcher.mockResolvedValueOnce(new Response(body));
+    await expect(
+      client().readServer(serverId, signal()),
+    ).resolves.toMatchObject({ hasUnread: false });
+    fetcher.mockResolvedValueOnce(
+      new Response(` ${body}`, { headers: { 'Content-Length': '1' } }),
+    );
+    await expect(client().readServer(serverId, signal())).rejects.toMatchObject(
+      { code: 'unexpected_response' },
+    );
+  });
+
+  it('keeps snapshot_scope_too_large a safe retryable failure (T2 / AC6)', async () => {
+    fetcher.mockResolvedValueOnce(
+      Response.json(
+        { code: 'snapshot_scope_too_large', detail: 'private' },
+        { status: 503 },
+      ),
+    );
+    await expect(client().readServer(serverId, signal())).rejects.toMatchObject(
+      { code: 'service_unavailable', message: 'service_unavailable' },
+    );
+  });
+
+  it('uses the current renewed token and rejects completion after logout (T2 / AC5)', async () => {
+    setActiveSession({ ...session, accessToken: 'renewed-test-token' });
+    fetcher.mockImplementation(async () => {
+      clearActiveSession();
+      return Response.json({
+        server_id: serverId,
+        has_unread: false,
+        unread_channel_ids: [],
+      });
+    });
+    await expect(client().readServer(serverId, signal())).rejects.toMatchObject(
+      { code: 'session_expired' },
+    );
+    expect(fetcher.mock.calls[0][1]?.headers).toMatchObject({
+      Authorization: 'Bearer renewed-test-token',
+    });
+  });
   it('marks an exact viewed sequence through Gateway and reads the effective progress', async () => {
     fetcher.mockResolvedValue(
       Response.json({
