@@ -522,16 +522,27 @@ function UnreadFeedback({
   error,
   retry,
   active,
+  health,
 }: {
   loading: boolean;
   error: string;
   retry: () => void;
   active: boolean;
+  health: ReturnType<typeof useServerUnreadSnapshots>['health'];
 }) {
   if (!active) return null;
   return (
     <div className={`unread-feedback${error ? ' unread-feedback-error' : ''}`}>
       {loading && <span role="status">Actualizando actividad sin leer…</span>}
+      {health === 'stale' && (
+        <span role="status">
+          La actividad sin leer está desactualizada. Los indicadores pueden
+          tardar en actualizarse.
+        </span>
+      )}
+      {health === 'recovering' && (
+        <span role="status">Recuperando la actividad sin leer…</span>
+      )}
       {error && <span role="alert">{error}</span>}
       <button onClick={retry} disabled={loading}>
         {error ? 'Reintentar indicadores' : 'Actualizar indicadores'}
