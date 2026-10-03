@@ -30,6 +30,8 @@ from app.modules.realtime.voice_schemas import (
     VoiceJoin,
     VoiceLeave,
     VoiceSignal,
+    VoiceUnwatch,
+    VoiceWatch,
 )
 
 if TYPE_CHECKING:
@@ -39,6 +41,7 @@ logger = logging.getLogger(__name__)
 HEARTBEAT_SECONDS = 5.0
 PRESENCE_TTL_SECONDS = 15.0
 SOCKET_WRITE_SECONDS = 2.0
+MAX_WATCHED_CHANNELS = 50
 
 
 class VoiceError(Exception):
@@ -77,6 +80,7 @@ class Room:
 
     server_id: UUID
     local: dict[WebSocket, LocalParticipant] = field(default_factory=dict)
+    observers: set[WebSocket] = field(default_factory=set)
     remote: dict[UUID, RemotePresence] = field(default_factory=dict)
     sequences: dict[UUID, int] = field(default_factory=dict)
     listener: asyncio.Task | None = None
@@ -114,6 +118,127 @@ class VoiceRooms:
         await self.adapter.start()
         self._heartbeat = asyncio.create_task(self._run_heartbeat())
 
+    async def watch(self, websocket: WebSocket, command: VoiceWatch) -> None:
+        """Bind authorized observation without creating or moving a participant.
+
+        A socket watches at most fifty channels, independently of its joined room.
+        Bind before discovery so remote replies cannot fall into a setup gap. The
+        first roster confirms a watch, not globally complete presence; permission
+        and socket identity are rechecked after external awaits before disclosure.
+        """
+        async with self._lock:
+            identity = self.connections.identity_for(websocket)
+            if identity is None or not await self.verifier.can_observe_voice(
+                identity[0], command.channel_id, command.server_id
+            ):
+                raise VoiceError("voice_forbidden")
+            if self.connections.identity_for(websocket) != identity:
+                raise VoiceError("voice_forbidden")
+            watched = [key for key, room in self.rooms.items() if websocket in room.observers]
+            if command.channel_id not in watched and len(watched) >= MAX_WATCHED_CHANNELS:
+                raise VoiceError("voice_watch_limit")
+            await self._prepare_room(command.channel_id, command.server_id)
+            room = self.rooms[command.channel_id]
+            if self.connections.identity_for(websocket) != identity:
+                if not room.local and not room.observers:
+                    await self._release_room(command.channel_id)
+                raise VoiceError("voice_forbidden")
+            room.observers.add(websocket)
+            try:
+                await self._publish_presence(command.channel_id, request_snapshot=True)
+                await self._send_observer(websocket, command.channel_id, command.request_id)
+            except FanoutPublishError:
+                await self._fail_room(command.channel_id)
+                raise VoiceError("voice_unavailable") from None
+
+    async def unwatch(self, websocket: WebSocket, command: VoiceUnwatch) -> None:
+        """Retry stopping a watch safely without affecting voice or text admission."""
+        async with self._lock:
+            if self.connections.identity_for(websocket) is None:
+                raise VoiceError("voice_forbidden")
+            room = self.rooms.get(command.channel_id)
+            if room and room.server_id != command.server_id:
+                raise VoiceError("voice_forbidden")
+            await self._drop_watch(
+                websocket,
+                command.channel_id,
+                "unwatched",
+                request_id=command.request_id,
+                server_id=command.server_id,
+            )
+
+    async def _drop_watch(
+        self,
+        websocket: WebSocket,
+        channel_id: UUID,
+        reason: str,
+        *,
+        request_id: UUID | None = None,
+        server_id: UUID | None = None,
+    ) -> None:
+        """Forget observation before I/O, and release only a recipient-free room.
+
+        A withdrawal asks clients to discard the channel roster; an empty authorized
+        room is a different event. Cleanup never removes another watch or a joined
+        participant. Failed broker teardown uses the existing retry fence.
+        """
+        room = self.rooms.get(channel_id)
+        if room:
+            room.observers.discard(websocket)
+            server_id = room.server_id
+        event = {
+            "type": "voice_unwatched",
+            "server_id": str(server_id),
+            "channel_id": str(channel_id),
+            "reason": reason,
+        }
+        if request_id is not None:
+            event["request_id"] = str(request_id)
+        with suppress(WebSocketDisconnect, RuntimeError):
+            await self._send(websocket, event)
+        if room and not room.local and not room.observers:
+            await self._release_room(channel_id)
+
+    async def _send_observer(
+        self,
+        websocket: WebSocket,
+        channel_id: UUID,
+        request_id: UUID | None = None,
+    ) -> None:
+        """Disclose a roster only after current visibility and identity checks.
+
+        Servers failure and role loss both withdraw the watch, not the login session.
+        Full replacements tolerate duplicate announcements and represent the final
+        departure with an empty list. Observers receive no session IDs or signals.
+        """
+        room = self.rooms.get(channel_id)
+        if room is None or websocket not in room.observers:
+            return
+        identity = self.connections.identity_for(websocket)
+        allowed = bool(
+            identity
+            and await self.verifier.can_observe_voice(identity[0], channel_id, room.server_id)
+            and self.connections.identity_for(websocket) == identity
+        )
+        if not allowed:
+            await self._drop_watch(websocket, channel_id, "access_revoked")
+            return
+        event = {
+            "type": "voice_presence",
+            "server_id": str(room.server_id),
+            "channel_id": str(channel_id),
+            "participants": [
+                p.model_dump(mode="json")
+                for p in sorted(self._roster(channel_id).values(), key=lambda p: p.participant_id)
+            ],
+        }
+        if request_id is not None:
+            event["request_id"] = str(request_id)
+        try:
+            await self._send(websocket, event)
+        except (WebSocketDisconnect, RuntimeError):
+            await self._drop_watch(websocket, channel_id, "disconnected")
+
     async def join(self, websocket: WebSocket, command: VoiceJoin) -> None:
         """Authorize destination before releasing the old room; reject stale identity.
 
@@ -136,7 +261,10 @@ class VoiceRooms:
                 return
             await self._prepare_room(command.channel_id, command.server_id)
             if self.connections.identity_for(websocket) != identity:
-                if not self.rooms[command.channel_id].local:
+                if (
+                    not self.rooms[command.channel_id].local
+                    and not self.rooms[command.channel_id].observers
+                ):
                     await self._release_room(command.channel_id)
                 raise VoiceError("voice_forbidden")
             if previous:
@@ -226,8 +354,11 @@ class VoiceRooms:
             )
 
     async def disconnect(self, websocket: WebSocket, reason: str = "disconnected") -> None:
-        """Remove local presence immediately; a lost departure expires remotely."""
+        """Remove both participation and watches; a lost departure expires remotely."""
         async with self._lock:
+            for channel_id, room in list(self.rooms.items()):
+                if websocket in room.observers:
+                    await self._drop_watch(websocket, channel_id, reason)
             participant = self.participants.get(websocket)
             if participant:
                 await self._remove(participant, reason)
@@ -237,6 +368,8 @@ class VoiceRooms:
         async with self._lock:
             room = self.rooms.get(channel_id)
             if room:
+                for websocket in list(room.observers):
+                    await self._drop_watch(websocket, channel_id, "channel_deleted")
                 for participant in list(room.local.values()):
                     await self._remove(participant, "channel_deleted")
 
@@ -273,7 +406,7 @@ class VoiceRooms:
         except FanoutPublishError:
             await self._fail_room(participant.channel_id)
             return
-        if room.local:
+        if room.local or room.observers:
             await self._send_roster(participant.channel_id)
         else:
             await self._release_room(participant.channel_id)
@@ -336,7 +469,12 @@ class VoiceRooms:
         return participants
 
     async def _send_roster(self, channel_id: UUID) -> None:
-        """Send room-only presence; outsiders and text subscribers receive nothing."""
+        """Send participant rosters and separately authorize each observer delivery.
+
+        Watches never add a participant or grant access to signals. Recheck current
+        visibility before emitting any observer IDs, including broker-triggered
+        updates, rather than retaining a grant from the initial watch forever.
+        """
         room = self.rooms[channel_id]
         roster = sorted(self._roster(channel_id).values(), key=lambda p: p.participant_id)
         event = {
@@ -351,6 +489,8 @@ class VoiceRooms:
             except (WebSocketDisconnect, RuntimeError):
                 # Remove on the next tick without recursively broadcasting rosters.
                 self.connections.forget_identity(participant.websocket)
+        for websocket in list(room.observers):
+            await self._send_observer(websocket, channel_id)
 
     async def _publish_presence(self, channel_id: UUID, *, request_snapshot: bool = False) -> None:
         """Publish a complete process snapshot; sequences fence delayed duplicates."""
@@ -490,7 +630,11 @@ class VoiceRooms:
                         "reason": "unavailable",
                     },
                 )
-        await self._release_room(channel_id)
+        room.local.clear()
+        for websocket in list(room.observers):
+            await self._drop_watch(websocket, channel_id, "unavailable")
+        if channel_id in self.rooms:
+            await self._release_room(channel_id)
 
     async def _release_room(self, channel_id: UUID) -> None:
         """Cancel the listener before releasing its transient queue.
@@ -528,6 +672,9 @@ class VoiceRooms:
             self._heartbeat.cancel()
             await asyncio.gather(self._heartbeat, return_exceptions=True)
         async with self._lock:
+            for channel_id, room in list(self.rooms.items()):
+                for websocket in list(room.observers):
+                    await self._drop_watch(websocket, channel_id, "shutdown")
             for participant in list(self.participants.values()):
                 await self._remove(participant, "shutdown")
         await self.adapter.close()

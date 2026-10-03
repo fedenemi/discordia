@@ -2,7 +2,7 @@
 
 Voice extends the existing authenticated `/ws` connection. Gateway's handshake
 identifies the user and login session; Communications asks Servers for current
-`connect_voice` access. Text commands and history are unchanged. Web and Android
+channel access: `connect_voice` to join, `view_channels` to observe. Text commands and history are unchanged. Web and Android
 consume this same protocol; clients own microphones, peer connections and media.
 
 ## Client commands
@@ -14,6 +14,8 @@ All commands require a UUID `request_id` and reject unknown fields.
 | `voice_join` | `server_id`, `channel_id` (UUIDs) | `voice_joined`, then roster updates |
 | `voice_leave` | `participant_id` (UUID) | `voice_left`, including when already absent |
 | `voice_signal` | own `participant_id`, peer `target_id` (UUIDs), `signal` | Directed `voice_signal` at the peer; no delivery acknowledgement |
+| `voice_watch` | `server_id`, `channel_id` (UUIDs) | Initial `voice_presence`, then replacement rosters |
+| `voice_unwatch` | `server_id`, `channel_id` (UUIDs) | Retryable `voice_unwatched` acknowledgement |
 
 `signal` is exactly one of:
 
@@ -39,12 +41,45 @@ not media; do not store or log them. UUIDs and exact shapes are defined by
 | `voice_left` | `participant_id`, `reason`; `request_id` only for an explicit leave |
 | `voice_signal` | original `request_id`, `channel_id`, sender `participant_id`, `target_id`, `signal` |
 | `error` | `request_id`, `code`, safe `message` |
+| `voice_presence` | `server_id`, `channel_id`, `participants: [{participant_id, user_id}]`; `request_id` on initial watch reply |
+| `voice_unwatched` | `server_id`, `channel_id`, `reason`; `request_id` on explicit unwatch |
 
 Invalid commands have a null `request_id`; errors never echo raw input.
 Codes are `invalid_voice_command`, `voice_forbidden`, `voice_unavailable`,
-`voice_stale_participant`, and `voice_peer_unavailable`. Leave reasons are
+`voice_stale_participant`, `voice_peer_unavailable`, and `voice_watch_limit`. Leave reasons are
 `left`, `switched`, `disconnected`, `access_revoked`, `channel_deleted`,
 `unavailable`, and `shutdown`.
+
+## Authorized observers
+
+Watching uses the existing authenticated socket and requires current Servers
+`view_channels`, the matching server and a voice channel. It does not require or
+grant `connect_voice`, create a participant, subscribe to text history or forward
+signals. Client commands cannot supply identity or participants.
+
+Watch up to 50 channels per socket. Repeat a watch to obtain a fresh acknowledgement
+without adding another subscription. Every `voice_presence` replaces that channel's
+list, including `[]` for an empty room or the final departure. Lists contain no name,
+email or login session ID. Resolve names through the separate Users contract using
+`user_id`; distinct tabs/devices may share one user ID.
+
+Bind before distributed discovery; an initial roster can be incomplete. Updates and
+identical rosters can follow. Observation uses the existing process snapshots and
+leases, so lost announcements are repaired without client polling or history replay.
+The existing heartbeat still rechecks permissions because role changes have no event.
+
+Before every observer delivery, recheck visibility and socket identity after HTTP
+awaits. Loss of visibility, provider failure, deletion or broker failure emits
+`voice_unwatched`; clients must discard the affected roster. Reasons are `unwatched`,
+`access_revoked`, `channel_deleted`, `unavailable`, `disconnected` and `shutdown`.
+Permission/provider loss withdraws that watch without ending login. Logout or
+membership revocation uses the existing durable enforcement path and closes the socket.
+
+Unwatching is retryable and affects only that channel's observation, leaving joined
+voice and text subscriptions intact. A disconnect clears all watches. Reconnection
+requires fresh watches; there is no replay cursor. Room broker resources remain until
+both the last participant and last observer leave. A transport failure requires a
+fresh watch. See [ADR 0004](adr/0004-authorized-voice-observers.md).
 
 ## Client lifecycle
 

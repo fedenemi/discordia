@@ -10,6 +10,7 @@ from app.integrations.fanout import RabbitMQFanoutAdapter
 from app.modules.realtime.voice_schemas import IceSignal
 from tests.integration.test_realtime_fanout import _settings
 from tests.test_voice import Access, connect, eventually, join_command, process, signal
+from tests.test_voice_observers import ObserverAccess, rosters, unwatch_command, watch_command
 
 pytestmark = [
     pytest.mark.integration,
@@ -54,6 +55,35 @@ async def test_voice_discovery_switch_and_signals_across_broker():
         await asyncio.sleep(0.05)
         assert channel in b.rooms and bob in b.participants
         await text.close()
+    finally:
+        await first.close()
+        await second.close()
+
+
+async def test_observer_on_one_broker_connection_sees_other_instance_and_final_empty():
+    settings, access = _settings(), ObserverAccess()
+    first, a = process(RabbitMQFanoutAdapter(settings, topic_prefix="voice"), access)
+    second, b = process(RabbitMQFanoutAdapter(settings, topic_prefix="voice"), access)
+    observer, user, session = connect(first)
+    participant, _, _ = connect(second)
+    server, channel, destination = uuid4(), uuid4(), uuid4()
+    access.denied.add((user, channel))
+    await a.start()
+    await b.start()
+    try:
+        await a.watch(observer, watch_command(server, channel))
+        await a.watch(observer, watch_command(server, destination))
+        assert not a.participants
+        await b.join(participant, join_command(server, channel))
+        await eventually(lambda: bool(rosters(observer, channel)[-1]["participants"]))
+        await b.join(participant, join_command(server, destination))
+        await eventually(lambda: bool(rosters(observer, destination)[-1]["participants"]))
+        assert rosters(observer, channel)[-1]["participants"] == []
+        await second.disconnect(participant)
+        await eventually(lambda: rosters(observer, destination)[-1]["participants"] == [])
+        await a.unwatch(observer, unwatch_command(server, destination))
+        await first.handle_session_revocation(user, session)
+        assert not a.rooms and observer.closed
     finally:
         await first.close()
         await second.close()

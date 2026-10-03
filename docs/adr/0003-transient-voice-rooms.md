@@ -37,7 +37,8 @@ and have timeouts, so they can delay that pass.
 Clients must close WebRTC connections when participation ends. The backend
 neither carries nor directly terminates peer-to-peer audio. We do not reserve
 seven places across processes; seven remains the intended group size in ADR 0001.
-Microphone state, outside observers, and client audio are separate work. No new
+Outside observers now reuse these rosters under [ADR 0004](0004-authorized-voice-observers.md).
+Microphone state and client audio are separate work. No new
 dependencies, migrations, or secrets are required.
 
 The [voice protocol](../voice-protocol.md) defines commands, errors, and limits.

@@ -284,6 +284,15 @@ Voice shares authenticated sockets and revocation enforcement with text, while
 adapter uses `voice.<channel-id>` routes so SDP/ICE cannot enter text history or
 sequence recovery. No voice state is written to MongoDB.
 
+`voice_watch` / `voice_unwatch` extend the same room coordinator with independent
+observer subscriptions. Servers `view_channels`, matching server and voice kind
+authorize observation; `connect_voice` remains admission only. Current visibility
+and socket identity are checked before every `voice_presence` delivery and during
+maintenance. Complete per-channel rosters include final empty lists; names remain
+owned by Users. Room bindings survive while either observers or participants remain.
+Observers cannot send or receive peer signals. See
+[ADR 0004](adr/0004-authorized-voice-observers.md) and the observer protocol section.
+
 Each process announces its local participants. Snapshot discovery and timed
 renewal converge remote rosters; expiry clears silent instances. This is eventual
 presence, not a shared transactional roster. The clients close media when voice
