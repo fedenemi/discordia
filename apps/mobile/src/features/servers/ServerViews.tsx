@@ -45,7 +45,6 @@ export function ServerList({
     unreadAdapter,
   );
   useRefreshAfterFirstFocus(state.retry);
-  useRefreshAfterFirstFocus(unread.retry);
   return (
     <FlatList
       contentContainerStyle={styles.content}
@@ -161,7 +160,6 @@ export function ServerDetails({
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(null);
   const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
   useRefreshAfterFirstFocus(state.retry);
-  useRefreshAfterFirstFocus(unread.retry);
   return (
     <KeyboardAwareScrollView contentContainerStyle={styles.content}>
       <ServerButton title="Volver a mis servidores" onPress={back} />
@@ -405,39 +403,21 @@ function UnreadBadge({
   );
 }
 
-function UnreadFeedback({
-  loading,
-  error,
-  retry,
-  active,
-}: {
+type UnreadFeedbackProps = Readonly<{
   loading: boolean;
   error: string;
   retry: () => void;
   active: boolean;
-}) {
+  health: ReturnType<typeof useServerUnreadSnapshots>['health'];
+}>;
+
+function UnreadFeedback({ loading, error, retry, active, health }: UnreadFeedbackProps) {
   if (!active) return null;
   return (
     <View style={[styles.unreadFeedback, Boolean(error) && styles.errorBox]}>
-      {loading && (
-        <View accessibilityLiveRegion="polite" style={styles.unreadFeedback}>
-          <ActivityIndicator color="#ABA8FF" />
-          <Text style={styles.text}>Actualizando actividad sin leer…</Text>
-        </View>
-      )}
-      {error ? (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {error}
-        </Text>
-      ) : null}
+      <UnreadFeedbackStatus loading={loading} error={error} health={health} />
       <ServerButton
-        title={
-          error
-            ? 'Reintentar indicadores'
-            : loading
-              ? 'Actualizando indicadores…'
-              : 'Actualizar indicadores'
-        }
+        title={unreadRefreshTitle(error, loading)}
         accessibilityLabel={
           error ? 'Reintentar actividad sin leer' : 'Actualizar actividad sin leer'
         }
@@ -446,6 +426,45 @@ function UnreadFeedback({
       />
     </View>
   );
+}
+
+function UnreadFeedbackStatus({
+  loading,
+  error,
+  health,
+}: Pick<UnreadFeedbackProps, 'loading' | 'error' | 'health'>) {
+  return (
+    <>
+      {loading && (
+        <View accessibilityLiveRegion="polite" style={styles.unreadFeedback}>
+          <ActivityIndicator color="#ABA8FF" />
+          <Text style={styles.text}>Actualizando actividad sin leer…</Text>
+        </View>
+      )}
+      {health === 'stale' ? (
+        <Text accessibilityLiveRegion="polite" style={styles.text}>
+          La actividad sin leer está desactualizada. Los indicadores pueden tardar en
+          actualizarse.
+        </Text>
+      ) : null}
+      {health === 'recovering' ? (
+        <Text accessibilityLiveRegion="polite" style={styles.text}>
+          Recuperando la actividad sin leer…
+        </Text>
+      ) : null}
+      {error ? (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+      ) : null}
+    </>
+  );
+}
+
+function unreadRefreshTitle(error: string, loading: boolean) {
+  if (error) return 'Reintentar indicadores';
+  if (loading) return 'Actualizando indicadores…';
+  return 'Actualizar indicadores';
 }
 
 function MarkAllRead({
