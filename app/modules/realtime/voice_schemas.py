@@ -28,6 +28,20 @@ class VoiceLeave(VoiceModel):
     participant_id: UUID
 
 
+class VoiceWatch(VoiceModel):
+    type: Literal["voice_watch"]
+    request_id: UUID
+    server_id: UUID
+    channel_id: UUID
+
+
+class VoiceUnwatch(VoiceModel):
+    type: Literal["voice_unwatch"]
+    request_id: UUID
+    server_id: UUID
+    channel_id: UUID
+
+
 class DescriptionSignal(VoiceModel):
     type: Literal["offer", "answer"]
     sdp: str = Field(min_length=1, max_length=16384)
@@ -52,7 +66,10 @@ class VoiceSignal(VoiceModel):
 
 
 VoiceCommand = TypeAdapter(
-    Annotated[VoiceJoin | VoiceLeave | VoiceSignal, Field(discriminator="type")]
+    Annotated[
+        VoiceJoin | VoiceLeave | VoiceSignal | VoiceWatch | VoiceUnwatch,
+        Field(discriminator="type"),
+    ]
 )
 
 
