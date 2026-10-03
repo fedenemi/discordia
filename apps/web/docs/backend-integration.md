@@ -10,22 +10,24 @@ publishes an approved, versioned contract.
 Discordia already has persistence models, migrations, health checks, local
 Compose wiring, gateway routing and approved login, registration, recovery,
 session, and own-profile contracts. Web calls `POST /api/v1/users/sessions` and
-`POST /api/v1/users`
-through the Gateway and asks Users to deliver the refresh token in an HttpOnly
-cookie. Web renews that session before access-token expiry, verifies the cookie
-before restoring presentation identity on reload, and remotely revokes the
-session on logout. Recovery calls the public Gateway request and reset routes;
-the reset proof is consumed from the email-link fragment and removed from browser
-navigation before use. The same page can explicitly hand the proof to the Android
-app through its native scheme. A successful reset returns to login without creating a
-session. Web also creates and opens servers through the protected
-Gateway routes with the active access token. Web channel creation also uses the
-protected Servers route through that adapter. The authenticated profile screen
-calls `GET /api/v1/users/me/profile` through the Gateway with the current access
-token and saves supplied name, description or avatar fields with multipart
-`PATCH` at the same path. Users now consumes the trusted identity supplied by
-Gateway, so no direct-service workaround is needed. Other product HTTP
-integrations and the authenticated realtime protocol are still pending.
+`POST /api/v1/users` through the Gateway and asks Users to deliver the refresh
+token in an HttpOnly cookie. Web renews that session before access-token expiry,
+verifies the cookie before restoring presentation identity on reload, and
+remotely revokes the session on logout. Recovery calls the public Gateway
+request and reset routes; the reset proof is consumed from the email-link
+fragment and removed from browser navigation before use. The same page can
+explicitly hand the proof to the Android app through its native scheme. A
+successful reset returns to login without creating a session. Web also creates
+and opens servers through the protected Gateway routes with the active access
+token. Web channel creation uses the protected Servers route through that
+adapter. The authenticated profile screen calls
+`GET /api/v1/users/me/profile` through the Gateway with the current access token
+and saves supplied name, description or avatar fields with multipart `PATCH` at
+the same path. Users now consumes the trusted identity supplied by Gateway, so
+no direct-service workaround is needed. Other product HTTP integrations remain
+pending. The DIS-272 unread controls are integrated through the existing
+authenticated Gateway `/ws`; service-to-Web acceptance remains with DIS-273,
+and other realtime capabilities remain pending.
 
 Web channel deletion uses the protected Servers DELETE route through the same
 adapter. Server navigation includes `can_delete_channels`, a current presentation
@@ -134,17 +136,54 @@ native `discordia://invite` route. See the [Web joining decision](../../../docs/
 
 ## Unread indicators
 
-Web consumes `GET /api/v1/notifications/servers/{server_id}/unread` through
-Gateway. The snapshot contains only the aggregate server flag and visible unread
-text-channel IDs. Notifications remains authoritative; Web does not calculate
-read state from message fixtures. A failed indicator request keeps server
-navigation available, retains successful partial snapshots, and offers an
-independent retry. Screens refresh on entry and provide manual refresh while
-open; a failed server read no longer displays its previous indicator. See the
-[unread decision](../../../docs/adr/0006-web-unread-indicators.md). The adapter and
-presentation have automated coverage, while
-live local verification still requires the Notifications unread feature and its
-providers to be enabled.
+`NotificationSessionProvider` is mounted once around `App` in `main.tsx`, above
+route changes. It retains the server scopes represented by loaded navigation
+pages, so opening a detail or conversation does not close the unread feed. Web
+uses a session-wide Gateway `/ws` connection that is separate from the message
+socket and reuses the approved browser handshake:
+`discordia.auth.v1` followed by `discordia.jwt.<current-access-token>`. The
+access token stays out of the URL; refresh cookies remain exclusive to HTTP
+session renewal. The provider waits for a matching `notification.ready.v1`
+before reading a baseline. Live controls carry invalidation and recovery hints
+only; Notifications snapshots remain authoritative for the aggregate server
+flag and visible text-channel IDs. A successful viewed-read write dirties its
+server; signals during a read coalesce into one serialized follow-up. Mark-all
+reconciles represented scopes after success or failure while preserving its
+error feedback. Chat activity never computes or clears unread state.
+
+Reads have four-second deadlines and up to three ordinary retries after 250 ms,
+1 s, and 4 s. A recovery pass reads each selected scope once; a failed pass
+waits for another recovery signal or an explicit retry. Reads are serialized per
+server and capped at eight concurrent unread GETs. The live adapter caps a
+session at 500 server scopes and pages commands at 100 IDs; excess scope
+admission reports an update error. Malformed controls fail safely. Control
+frames over 8 KiB and snapshots over 512 KiB or 10,000 channel IDs are rejected
+rather than truncated. Command responses have a four-second deadline and three
+retries after 250 ms, 1 s, and 4 s. Reconnects wait 250 ms, 1 s, and 4 s, then
+at least 30 s between attempts. A four-second heartbeat gap, publisher change,
+delivery gap, or recovery control starts bounded reconciliation; healthy idle
+heartbeats cause no unread GET.
+
+If live readiness is unavailable, Web makes at most one fallback snapshot read
+per represented scope and reports degraded freshness. It does not poll. After
+bounded retries, an existing snapshot remains available as stale; a scope
+without a snapshot shows an error. Manual retry is available. Confirmed denial or
+`provider_unavailable` hides the affected scope until it can be authorized and
+reconciled. A focus event can retry degraded state without replacing a healthy
+feed. After access-token renewal, a replacement connection obtains readiness
+and fresh snapshots for its accepted scopes before it is promoted and the old
+connection is retired. Logout or session replacement closes sockets, cancels
+reads, clears snapshots, and ignores late results.
+
+The HTTP snapshot path and fields are unchanged. Older services can still
+supply a snapshot while the live feed is degraded. DIS-271 adds no App
+environment variables or migrations. Automated client tests cover parsing,
+readiness, races, coalescing, session and browser lifecycle, and indicator
+interactions; they do not prove the deployed Notifications-to-WebSocket path.
+DIS-273 owns real-stack Web and Android acceptance, including the parent target
+of at most five seconds from committed Notifications state to badge update. See
+[ADR 0006](../../../docs/adr/0006-web-unread-indicators.md) and the
+[canonical unread contract](../../../../discordia-infra/docs/contracts/unread-notifications-v1.md).
 
 ## Backend boundary
 
@@ -154,7 +193,7 @@ providers to be enabled.
 | Identity, sessions, recovery, profile                   | Users          | Render contract results; Users remains authoritative.                                    |
 | Servers, channels, roles, memberships, permissions      | Servers        | Hide unavailable actions when useful, but never treat a UI check as authorization.       |
 | Message history, presence, realtime and voice signaling | Communications | Connect only through its approved gateway contract.                                      |
-| Notification state, preferences and delivery            | Notifications  | Present the state exposed by its contract; delivery is not a browser business operation. |
+| Notification state, preferences and delivery            | Notifications  | Render approved HTTP snapshot data; live controls carry invalidation and recovery hints. |
 | Audio, video and screen media                           | Client peers   | Use WebRTC once signaling is approved; media never travels through a backend service.    |
 
 Backend implementation languages are not frontend dependencies. Users, Servers,
@@ -172,7 +211,7 @@ service code.
 | Save the current profile                       | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                     |
 | Create or open a server                        | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter                  |
 | Create text or voice channel metadata          | Versioned HTTP through the gateway                            | Integrated and verified locally                           |
-| Load server and channel unread indicators      | Versioned HTTP through the gateway                            | Web integrated; live verification pending                 |
+| Load server and channel unread indicators      | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending             |
 | Change a role or load a remote list or history | Versioned HTTP through the gateway                            | Frontend integration pending                              |
 | Deliver a live channel message                 | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required |
 | Deliver voice room changes and call signaling  | Authenticated WebSocket through the gateway to Communications | Web wired and locally verified                            |
