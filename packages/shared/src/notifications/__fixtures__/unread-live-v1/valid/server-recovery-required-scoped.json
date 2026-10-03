@@ -1,0 +1,7 @@
+{
+  "type": "notification.recovery_required.v1",
+  "subscription_id": "30000000-0000-4000-8000-000000000001",
+  "server_ids": ["10000000-0000-4000-8000-000000000001"],
+  "reason": "source_gap",
+  "delivery_seq": "9"
+}
