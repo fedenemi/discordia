@@ -1078,7 +1078,10 @@ describe('Server UI journey', () => {
     ).toBeNull();
   });
   it('edits a channel name and topic and refreshes navigation with updated data', async () => {
-    let channels = [{ ...serverDetail.channels[0], topic: 'Tema original', version: 1 }, serverDetail.channels[1]];
+    let channels = [
+      { ...serverDetail.channels[0], topic: 'Tema original', version: 1 },
+      serverDetail.channels[1],
+    ];
     const adapter: ServersAdapter = {
       ...mockServersAdapter,
       open: vi
@@ -1101,9 +1104,13 @@ describe('Server UI journey', () => {
     show(adapter);
     await screen.findByRole('heading', { name: 'La Taberna' });
     click('Editar canal de texto general');
-    expect(screen.getByRole('heading', { name: 'Editar general' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Editar general' }),
+    ).toBeInTheDocument();
     click('Cancelar');
-    expect(screen.queryByRole('heading', { name: 'Editar general' })).toBeNull();
+    expect(
+      screen.queryByRole('heading', { name: 'Editar general' }),
+    ).toBeNull();
     expect(adapter.updateChannel).not.toHaveBeenCalled();
 
     click('Editar canal de texto general');

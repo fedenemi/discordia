@@ -84,6 +84,5 @@ The implementation follows the merged DIS-219 Servers contract:
 - Client validation enforces non-empty names, character length limits, and prevents
   submitting without changes (no-op guard).
 - Submitting sends the channel's current `version`. If another member edited the channel
-  concurrently, the `409` conflict response informs the user: *"El canal fue modificado por otra persona. Actualizá y volvé a intentar."*
+  concurrently, the `409` conflict response informs the user: _"El canal fue modificado por otra persona. Actualizá y volvé a intentar."_
 - A successful update closes the form, announces success, and refreshes server navigation.
-

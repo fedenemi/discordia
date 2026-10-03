@@ -64,8 +64,18 @@ export const mockServersAdapter: ServersAdapter = {
       name: input.name.trim(),
       canDeleteChannels: true,
       channels: [
-        { id: `${id}-text`, name: 'general', kind: 'text' as const, version: 1 },
-        { id: `${id}-voice`, name: 'general-voice', kind: 'voice' as const, version: 1 },
+        {
+          id: `${id}-text`,
+          name: 'general',
+          kind: 'text' as const,
+          version: 1,
+        },
+        {
+          id: `${id}-voice`,
+          name: 'general-voice',
+          kind: 'voice' as const,
+          version: 1,
+        },
       ],
     };
     servers = [...servers, server];
@@ -102,9 +112,11 @@ export const mockServersAdapter: ServersAdapter = {
     return channel;
   },
   async updateChannel(serverId, channelId, input: UpdateChannelInput) {
-    const nameError = input.name !== undefined ? validateChannelName(input.name) : undefined;
+    const nameError =
+      input.name !== undefined ? validateChannelName(input.name) : undefined;
     if (nameError) throw new ServerError(nameError);
-    const topicError = input.topic !== undefined ? validateChannelTopic(input.topic) : undefined;
+    const topicError =
+      input.topic !== undefined ? validateChannelTopic(input.topic) : undefined;
     if (topicError) throw new ServerError(topicError);
     await waitForSession();
     const server = servers.find((item) => item.id === serverId);
@@ -126,7 +138,8 @@ export const mockServersAdapter: ServersAdapter = {
           other.name.toLowerCase() === newName.toLowerCase() &&
           other.categoryId === channel.categoryId,
       );
-      if (duplicate) throw new ServerError('Ya existe un canal con ese nombre.');
+      if (duplicate)
+        throw new ServerError('Ya existe un canal con ese nombre.');
     }
     const updated = {
       ...channel,

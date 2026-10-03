@@ -275,7 +275,12 @@ describe('Mobile server details and channel navigation', () => {
     await press(view.container, 'Editar canal de texto general');
     await enterEditField(view.container, 'Nombre del canal', 'anuncios');
     await enterEditField(view.container, 'Tema del canal', 'Nuevos avisos');
-    const updatedChannel = { ...channel, name: 'anuncios', topic: 'Nuevos avisos', version: 2 };
+    const updatedChannel = {
+      ...channel,
+      name: 'anuncios',
+      topic: 'Nuevos avisos',
+      version: 2,
+    };
     adapter.updateChannel.mockResolvedValue(updatedChannel);
     adapter.open.mockResolvedValue({ ...detail, channels: [updatedChannel] });
     await press(view.container, 'Guardar cambios');

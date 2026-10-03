@@ -21,10 +21,7 @@ export function EditChannelForm({
 }: Props) {
   const form = useUpdateChannel(serverId, channel, updated, adapter);
   return (
-    <section
-      className="channel-form-card"
-      aria-labelledby="edit-channel-title"
-    >
+    <section className="channel-form-card" aria-labelledby="edit-channel-title">
       <div>
         <p className="servers-eyebrow">EDITAR CANAL</p>
         <h2 id="edit-channel-title">Editar {channel.name}</h2>
@@ -51,7 +48,11 @@ export function EditChannelForm({
         <p id="edit-channel-name-hint" className="servers-hint">
           Hasta 100 caracteres. Se guardará en minúsculas.
         </p>
-        <p id="edit-channel-name-error" className="servers-field-error" role="alert">
+        <p
+          id="edit-channel-name-error"
+          className="servers-field-error"
+          role="alert"
+        >
           {form.nameError}
         </p>
 
@@ -98,4 +99,3 @@ export function EditChannelForm({
     </section>
   );
 }
-

@@ -24,9 +24,7 @@ export function EditChannelForm({ serverId, channel, adapter, cancel, updated }:
         <Text accessibilityRole="header" style={styles.subtitle}>
           Editar {channel.name}
         </Text>
-        <Text style={styles.text}>
-          Modificá el nombre o el tema de este canal.
-        </Text>
+        <Text style={styles.text}>Modificá el nombre o el tema de este canal.</Text>
       </View>
 
       <Text nativeID="edit-channel-name-label" style={styles.fieldLabel}>
@@ -97,4 +95,3 @@ export function EditChannelForm({ serverId, channel, adapter, cancel, updated }:
     </View>
   );
 }
-

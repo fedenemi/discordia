@@ -162,8 +162,7 @@ function updateResponseError(status: number): ServerError {
     return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
   if (status === 403)
     return new ServerError('No tenés permiso para editar canales acá.');
-  if (status === 404)
-    return new ServerError('El canal ya no está disponible.');
+  if (status === 404) return new ServerError('El canal ya no está disponible.');
   if (status === 409)
     return new ServerError(
       'El canal fue modificado por otra persona. Actualizá y volvé a intentar.',

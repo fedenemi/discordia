@@ -142,11 +142,15 @@ describe('Server fixtures and validation', () => {
         kind: 'voice',
       }),
     ).rejects.toThrow('Ya existe un canal');
-    const updated = await mockServersAdapter.updateChannel(created.id, channel.id, {
-      name: 'avisos',
-      topic: 'Nuevos avisos',
-      version: channel.version ?? 1,
-    });
+    const updated = await mockServersAdapter.updateChannel(
+      created.id,
+      channel.id,
+      {
+        name: 'avisos',
+        topic: 'Nuevos avisos',
+        version: channel.version ?? 1,
+      },
+    );
     expect(updated).toMatchObject({
       name: 'avisos',
       kind: 'text',
@@ -942,7 +946,11 @@ describe('Shared server screen behavior', () => {
   it('validates channel updates, checks for changes, and sends the optimistic version', async () => {
     const service = adapter();
     const updated = vi.fn();
-    const channel = { ...fixture.channels[0], topic: 'Original topic', version: 1 };
+    const channel = {
+      ...fixture.channels[0],
+      topic: 'Original topic',
+      version: 1,
+    };
     const form = renderHook(() =>
       useUpdateChannel('server-1', channel, updated, service),
     );
@@ -975,12 +983,21 @@ describe('Shared server screen behavior', () => {
       void form.result.current.submit(); // double-submit check
     });
     expect(service.updateChannel).toHaveBeenCalledTimes(1);
-    expect(service.updateChannel).toHaveBeenLastCalledWith('server-1', 'text-1', {
+    expect(service.updateChannel).toHaveBeenLastCalledWith(
+      'server-1',
+      'text-1',
+      {
+        name: 'nuevo-general',
+        topic: 'Nuevo topic',
+        version: 1,
+      },
+    );
+    const updatedChannel = {
+      ...channel,
       name: 'nuevo-general',
       topic: 'Nuevo topic',
-      version: 1,
-    });
-    const updatedChannel = { ...channel, name: 'nuevo-general', topic: 'Nuevo topic', version: 2 };
+      version: 2,
+    };
     await act(async () => {
       complete(updatedChannel);
       await pending;
