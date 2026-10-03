@@ -22,6 +22,7 @@
     "lint": "npm run lint --workspaces",
     "test": "npm run test --workspaces",
     "test:coverage": "npm run test:coverage --workspace=@discordia/shared && npm run test:coverage --workspace=discordia-web && npm run test --workspace=discordia-mobile",
+    "postinstall": "node scripts/apply-npm-security-patches.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "validate": "npm run format:check && npm run lint && npm run typecheck && npm run test:coverage && npm run build"

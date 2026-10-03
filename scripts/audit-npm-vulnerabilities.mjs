@@ -1,5 +1,14 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { verifyNpmSecurityPatches } from './npm-security-patches.mjs';
+
+try {
+  verifyNpmSecurityPatches();
+} catch (error) {
+  console.error('Local npm security backports failed verification:');
+  console.error(error.message);
+  process.exit(1);
+}
 
 const allowlist = JSON.parse(
   readFileSync(new URL('./npm-audit-allowlist.json', import.meta.url), 'utf8'),
@@ -98,8 +107,9 @@ function traceHighAdvisories(packageName, seen = new Set()) {
       via.severity === exception.severity &&
       via.range === exception.range &&
       requiresBreakingFix &&
-      paths.length > 0 &&
-      versions.every((version) => version === exception.installedVersion);
+      paths.length === 1 &&
+      paths[0] === `node_modules/${exception.package}` &&
+      versions[0] === exception.installedVersion;
 
     if (!matchesException) {
       unknown.push(
@@ -141,7 +151,7 @@ if (acceptedAdvisories.size === 0) {
   console.log('npm audit found no high or critical vulnerabilities.');
 } else {
   console.log(
-    'npm audit high-severity check passed with these upstream-fix exceptions:',
+    'npm audit high-severity check passed after regression checks for these patched package versions:',
   );
   for (const url of acceptedAdvisories) {
     const exception = allowlist[url];
