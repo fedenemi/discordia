@@ -1,6 +1,6 @@
 // apps/web/src/features/servers/my-servers/CreateServerScreen.tsx
 
-import 'my-servers.css';
+import './my-servers.css';
 
 import { useNavigate } from 'react-router-dom';
 import { mockServersAdapter, ServersAdapter } from '@discordia/shared';
