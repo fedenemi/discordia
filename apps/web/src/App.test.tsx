@@ -91,6 +91,7 @@ describe('Web authentication journey', () => {
       list: vi.fn(),
       create: vi.fn(),
       createChannel: vi.fn(),
+      updateChannel: vi.fn(),
       deleteChannel: vi.fn(),
       open: vi.fn().mockResolvedValue({
         id: serverId,
@@ -345,6 +346,7 @@ describe('Web authentication journey', () => {
       create: vi.fn(),
       open: vi.fn(),
       createChannel: vi.fn(),
+      updateChannel: vi.fn(),
       deleteChannel: vi.fn(),
     };
     render(
@@ -390,6 +392,7 @@ describe('Web authentication journey', () => {
       }),
       create: vi.fn(),
       createChannel: vi.fn(),
+      updateChannel: vi.fn(),
       deleteChannel: vi.fn().mockImplementation(
         () =>
           new Promise<void>((resolve) => {

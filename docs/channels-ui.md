@@ -54,3 +54,36 @@ through the Gateway before the browser journey. Mobile uses that same shared
 Gateway adapter and contract. Physical Android acceptance then confirmed that an
 authenticated user could open a server, create a channel and see the successful
 result through the integrated local stack.
+
+## Channel editing UI handoff (DIS-220)
+
+DIS-220 adds Web and Mobile channel editing on top of the Servers PATCH contract
+delivered in DIS-219. Shared code owns the input types, normalization, optimistic
+concurrency token, mock behavior, and Gateway transport; each client owns its form,
+accessibility attributes, validation feedback, and refreshed presentation.
+
+### Reviewed contract
+
+The implementation follows the merged DIS-219 Servers contract:
+
+- `PATCH /api/v1/servers/{server_id}/channels/{channel_id}` through the Gateway;
+- `name`: optional, normalized to lowercase, at most 100 Unicode code points;
+- `topic`: optional, at most 1024 Unicode code points;
+- `version`: required integer for optimistic concurrency control;
+- successful update returns `200` with the updated channel detail including the new version;
+- missing server or channel returns `404`;
+- missing `manage_channels`, `administrator`, or ownership permission returns `403`;
+- name collision within scope or stale version conflict returns `409`;
+- invalid input returns `422`.
+
+### Web and Mobile behavior
+
+- Editing starts from an existing channel in the server navigation when the member has
+  channel management permissions (`canDeleteChannels`).
+- The form pre-fills the current channel name and topic.
+- Client validation enforces non-empty names, character length limits, and prevents
+  submitting without changes (no-op guard).
+- Submitting sends the channel's current `version`. If another member edited the channel
+  concurrently, the `409` conflict response informs the user: *"El canal fue modificado por otra persona. Actualizá y volvé a intentar."*
+- A successful update closes the form, announces success, and refreshes server navigation.
+

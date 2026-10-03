@@ -37,6 +37,7 @@ import { ChannelConversation } from '../messages/ChannelConversation';
 import { VoiceChannel } from '../voice/VoiceChannel';
 import { CreateChannelForm } from './CreateChannelForm';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
+import { EditChannelForm } from './EditChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
 import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
@@ -217,6 +218,7 @@ export function ServerDetails({
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [confirmation, setConfirmation] = useState('');
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(null);
+  const [editingChannel, setEditingChannel] = useState<ServerChannel | null>(null);
   const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
   useRefreshAfterFirstFocus(state.retry);
   return (
@@ -294,6 +296,20 @@ export function ServerDetails({
               }}
             />
           )}
+          {editingChannel && (
+            <EditChannelForm
+              key={editingChannel.id}
+              serverId={state.data.id}
+              channel={editingChannel}
+              adapter={mobileServersAdapter}
+              cancel={() => setEditingChannel(null)}
+              updated={channel => {
+                setEditingChannel(null);
+                setConfirmation(`Canal ${channel.name} actualizado.`);
+                state.retry();
+              }}
+            />
+          )}
           {(['text', 'voice'] as const).map(kind => (
             <View key={kind} style={styles.channelGroup}>
               <Text accessibilityRole="header" style={styles.eyebrow}>
@@ -329,6 +345,16 @@ export function ServerDetails({
                         →
                       </Text>
                     </Pressable>
+                    {state.data?.canDeleteChannels && (
+                      <ServerButton
+                        title="Editar"
+                        accessibilityLabel={`Editar canal de ${kind === 'text' ? 'texto' : 'voz'} ${channel.name}`}
+                        onPress={() => {
+                          setConfirmation('');
+                          setEditingChannel(channel);
+                        }}
+                      />
+                    )}
                     {state.data?.canDeleteChannels && (
                       <ServerButton
                         title="Eliminar"

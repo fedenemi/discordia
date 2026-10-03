@@ -14,11 +14,13 @@ import {
   useCreateServer,
   useServerDetail,
   useServerList,
+  useUpdateChannel,
 } from './hooks';
 import {
   ServerError,
   type CreateServerInput,
   normalizeChannelInput,
+  normalizeUpdateChannelInput,
   serverInitials,
   validateChannelName,
   validateChannelTopic,
@@ -40,6 +42,7 @@ const adapter = (): ServersAdapter => ({
   open: vi.fn().mockResolvedValue(fixture),
   create: vi.fn().mockResolvedValue(fixture),
   createChannel: vi.fn().mockResolvedValue(fixture.channels[0]),
+  updateChannel: vi.fn().mockResolvedValue(fixture.channels[0]),
   deleteChannel: vi.fn().mockResolvedValue(undefined),
 });
 beforeEach(() => {
@@ -89,6 +92,17 @@ describe('Server fixtures and validation', () => {
       kind: 'text',
       topic: 'Charlas generales',
     });
+    expect(
+      normalizeUpdateChannelInput({
+        name: ' Anuncios ',
+        topic: '  Solo anuncios  ',
+        version: 1,
+      }),
+    ).toEqual({
+      name: 'anuncios',
+      topic: 'Solo anuncios',
+      version: 1,
+    });
   });
   it('creates once, opens both channels and clears data across logout', async () => {
     expect(await mockServersAdapter.list()).toEqual({
@@ -128,17 +142,34 @@ describe('Server fixtures and validation', () => {
         kind: 'voice',
       }),
     ).rejects.toThrow('Ya existe un canal');
+    const updated = await mockServersAdapter.updateChannel(created.id, channel.id, {
+      name: 'avisos',
+      topic: 'Nuevos avisos',
+      version: channel.version ?? 1,
+    });
+    expect(updated).toMatchObject({
+      name: 'avisos',
+      kind: 'text',
+      topic: 'Nuevos avisos',
+      version: 2,
+    });
+    await expect(
+      mockServersAdapter.updateChannel(created.id, channel.id, {
+        name: 'avisos',
+        version: 1,
+      }),
+    ).rejects.toThrow('El canal fue modificado por otra persona');
     await expect(
       mockServersAdapter.deleteChannel(created.id, channel.id, 'wrong'),
     ).rejects.toThrow('no coincide');
     await mockServersAdapter.deleteChannel(
       created.id,
       channel.id,
-      channel.name,
+      updated.name,
     );
     expect(
       (await mockServersAdapter.open(created.id)).channels,
-    ).not.toContainEqual(channel);
+    ).not.toContainEqual(updated);
     expect((await mockServersAdapter.list()).servers).toHaveLength(1);
     clearActiveSession();
     setAuthenticatedUser({ displayName: 'Other', email: 'other@example.test' });
@@ -907,5 +938,53 @@ describe('Shared server screen behavior', () => {
       await pending;
     });
     expect(deleted).toHaveBeenCalledOnce();
+  });
+  it('validates channel updates, checks for changes, and sends the optimistic version', async () => {
+    const service = adapter();
+    const updated = vi.fn();
+    const channel = { ...fixture.channels[0], topic: 'Original topic', version: 1 };
+    const form = renderHook(() =>
+      useUpdateChannel('server-1', channel, updated, service),
+    );
+    // Initial submission without changes is rejected as no-op
+    await act(async () => form.result.current.submit());
+    expect(service.updateChannel).not.toHaveBeenCalled();
+    expect(form.result.current.error).toBe('No hay cambios para guardar.');
+
+    // Invalid name
+    act(() => form.result.current.setName('   '));
+    await act(async () => form.result.current.submit());
+    expect(service.updateChannel).not.toHaveBeenCalled();
+    expect(form.result.current.nameError).toBeTruthy();
+
+    // Valid update with optimistic version
+    act(() => {
+      form.result.current.setName('nuevo-general');
+      form.result.current.setTopic('Nuevo topic');
+    });
+    let complete!: (ch: ServerDetail['channels'][number]) => void;
+    vi.mocked(service.updateChannel).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    let pending!: Promise<void>;
+    act(() => {
+      pending = form.result.current.submit();
+      void form.result.current.submit(); // double-submit check
+    });
+    expect(service.updateChannel).toHaveBeenCalledTimes(1);
+    expect(service.updateChannel).toHaveBeenLastCalledWith('server-1', 'text-1', {
+      name: 'nuevo-general',
+      topic: 'Nuevo topic',
+      version: 1,
+    });
+    const updatedChannel = { ...channel, name: 'nuevo-general', topic: 'Nuevo topic', version: 2 };
+    await act(async () => {
+      complete(updatedChannel);
+      await pending;
+    });
+    expect(updated).toHaveBeenCalledExactlyOnceWith(updatedChannel);
   });
 });
