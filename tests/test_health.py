@@ -95,7 +95,7 @@ def test_readyz_returns_ok_and_terminates_probe_connection(
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-    assert health.EXPECTED_DATABASE_REVISION == "0004_manage_messages"
+    assert health.EXPECTED_DATABASE_REVISION == "0005_server_suspension"
     assert connector.calls == 1
     assert connector.last_kwargs["timeout"] == settings.health.readiness_timeout_seconds
     assert connector.last_kwargs["command_timeout"] == settings.health.readiness_timeout_seconds
