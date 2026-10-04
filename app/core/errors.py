@@ -16,6 +16,14 @@ from app.modules.community.administration import (
 )
 
 
+def _is_administrative_path(request: Request) -> bool:
+    """Identify staff-only server routes whose identity failures must not be cached."""
+    path = request.url.path
+    return path == "/api/v1/servers/admin" or (
+        path.startswith("/api/v1/servers/") and path.endswith("/suspension")
+    )
+
+
 async def _staff_required(request: Request, error: StaffRequiredError) -> JSONResponse:
     """Deny enumeration without changing the meaning of an authenticated session."""
     return JSONResponse(
@@ -37,7 +45,7 @@ async def _invalid_cursor(request: Request, error: InvalidServerListCursorError)
 async def _http_error(request: Request, error: HTTPException):
     """Preserve HTTP errors and make administrative identity denials non-cacheable."""
     response = await http_exception_handler(request, error)
-    if request.url.path == "/api/v1/servers/admin":
+    if _is_administrative_path(request):
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -45,7 +53,7 @@ async def _http_error(request: Request, error: HTTPException):
 async def _validation_error(request: Request, error: RequestValidationError):
     """Keep invalid administrative query responses out of shared caches too."""
     response = await request_validation_exception_handler(request, error)
-    if request.url.path == "/api/v1/servers/admin":
+    if _is_administrative_path(request):
         response.headers["Cache-Control"] = "no-store"
     return response
 

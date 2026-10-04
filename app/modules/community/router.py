@@ -42,6 +42,8 @@ from app.modules.community.schemas import (
     ServerListQuery,
     ServerListResponse,
     ServerNavigationResponse,
+    ServerSuspensionResponse,
+    SuspendServerRequest,
     UpdateChannelRequest,
 )
 from app.modules.community.server_icons import (
@@ -57,6 +59,8 @@ from app.modules.community.service import (
     list_member_servers,
     update_channel,
 )
+from app.modules.community.suspension import reactivate_server, suspend_server
+from app.modules.community.suspension_repository import SqlAlchemyServerSuspensionRepository
 
 router = APIRouter()
 
@@ -300,6 +304,64 @@ async def list_administrative_servers_endpoint(
         limit=query.limit,
         q=query.q,
         cursor=query.cursor,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.post(
+    "/{server_id}/suspension",
+    response_model=ServerSuspensionResponse,
+    summary="Suspend a server without deleting its content",
+    description=(
+        "Require the shared platform staff identity, deny member access, and publish an "
+        "access-version change for active downstream sessions. Repeating a suspension is "
+        "idempotent and does not create another event."
+    ),
+    responses={
+        401: {"description": "Invalid identity"},
+        403: {"description": "Staff required"},
+        404: {"description": "Server not found"},
+    },
+)
+async def suspend_server_endpoint(
+    server_id: UUID,
+    body: SuspendServerRequest,
+    actor: Annotated[AdministrativeActor, Depends(get_administrative_actor)],
+    session: DbSession,
+    response: Response,
+) -> ServerSuspensionResponse:
+    """Run a staff suspension through the common actor contract from DIS-241."""
+    result = await suspend_server(
+        SqlAlchemyServerSuspensionRepository(session), actor, server_id, body.reason
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.delete(
+    "/{server_id}/suspension",
+    response_model=ServerSuspensionResponse,
+    summary="Reactivate a suspended server",
+    description=(
+        "Restore member access without recreating or modifying channels, roles, or "
+        "memberships. Repeating a reactivation is idempotent."
+    ),
+    responses={
+        401: {"description": "Invalid identity"},
+        403: {"description": "Staff required"},
+        404: {"description": "Server not found"},
+    },
+)
+async def reactivate_server_endpoint(
+    server_id: UUID,
+    actor: Annotated[AdministrativeActor, Depends(get_administrative_actor)],
+    session: DbSession,
+    response: Response,
+) -> ServerSuspensionResponse:
+    """Run reactivation with the same staff identity and access-event contract."""
+    result = await reactivate_server(
+        SqlAlchemyServerSuspensionRepository(session), actor, server_id
     )
     response.headers["Cache-Control"] = "no-store"
     return result
