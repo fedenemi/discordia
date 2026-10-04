@@ -8,7 +8,6 @@ from fastapi import (
     Depends,
     File,
     Form,
-    HTTPException,
     Request,
     Response,
     UploadFile,
@@ -17,6 +16,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 
 from app.core.config import CloudinarySettings
+from app.core.gateway_auth import get_authenticated_user_id
 from app.integrations.object_storage.ports import AvatarUploadError
 from app.modules.profile.images import validate_avatar
 from app.modules.profile.repository import ProfileRecord
@@ -41,31 +41,6 @@ def get_profile_service(request: Request) -> ProfileService:
 def get_avatar_settings(request: Request) -> CloudinarySettings:
     """Return the avatar format/size policy wired at startup."""
     return request.app.state.settings.cloudinary
-
-
-def get_authenticated_user_id(request: Request) -> UUID:
-    """Consume the identity Gateway verified against the current Users session.
-
-    Gateway strips public identity headers and Authorization before injecting its
-    validated user ID. Public deployments also require the existing Gateway
-    ingress credential middleware;
-    checking a JWT here would both break proxied requests and omit revocation.
-    Missing, duplicated, and noncanonical identities fail closed.
-    """
-    values = request.headers.getlist("X-Discordia-User-Id")
-    try:
-        if len(values) != 1:
-            raise ValueError
-        user_id = UUID(values[0])
-        if str(user_id) != values[0]:
-            raise ValueError
-        return user_id
-    except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required.",
-            headers={"Cache-Control": "no-store"},
-        ) from None
 
 
 def _to_response(profile: ProfileRecord) -> ProfileResponse:

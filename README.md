@@ -144,6 +144,54 @@ mismatched links share one `400 invalid_recovery_link` result. See the
 [password-reset decision record](docs/adr/0006-password-reset-consumption.md) for the
 transaction, concurrency, error, and session-invalidation rationale.
 
+## Administrative user listing
+
+Staff uses `GET /api/v1/users/admin` through Gateway. Users authorizes global
+staff before querying accounts; community roles do not grant this capability.
+Gateway validates the current session and supplies canonical identity headers.
+Direct public deployments require the existing `GATEWAY_SERVICE_CREDENTIAL`;
+local runtimes without it must retain network isolation.
+
+Query parameters:
+
+- `q`: optional literal email **or** display-name prefix, case-insensitive, with
+  surrounding whitespace removed. Maximum length is 254 characters. Empty input
+  lists all accounts. `q=ada` matches `Ada Lovelace` or `ada@example.test`, but
+  `q=lovelace` does not match that name. `%`, `_`, and backslash are literal.
+- `status`: optional `active` or `suspended`; combined with the search prefix.
+- `limit`: default 50, minimum 1, maximum 100.
+- `cursor`: the UUID returned as `next_cursor` from the previous page.
+
+The response is `{"users": [...], "next_cursor": "<UUID>"}`. Each summary contains
+only `id`, `email`, `name`, `status`, and `created_at`. It never includes passwords,
+sessions, recovery data, security versions, or audit history. Results use descending
+creation time and UUID; there is no total count. The final page has
+`next_cursor: null`; no matches returns `users: []`.
+
+Restart pagination after changing `q` or `status`. An unknown cursor, or an anchor
+that no longer matches because of a profile rename or account-state change, returns
+`422`. Each read reflects current committed data; pages do not freeze a cross-request
+snapshot. Missing/ambiguous identity returns `401`, non-staff returns
+`403 {"detail": "Platform staff required"}`, and stale cursors return
+`422 {"detail": "Invalid user list cursor"}`. Invalid/unknown query parameters use
+Users' scrubbed `422 invalid_request` response. Success and expected errors use
+`Cache-Control: no-store`.
+
+Existing account creation/status and email/name prefix indexes support this contract.
+No new migration, environment variable, dependency, or Gateway route is required.
+Backoffice consumes the API in DIS-244; suspension remains separate work in DIS-237.
+
+Verify real login, filters, paging, forged-header rejection, loss of staff authority,
+logout and suspended-actor rejection with this isolated runner:
+
+```bash
+bash tests/integration/assert-admin-users-flow.sh
+```
+
+It builds real Users and Gateway, uses disposable databases and dynamic ports,
+and removes only its own stack. PostgreSQL repository cases also run under
+`RUN_POSTGRES_INTEGRATION_TESTS=1` with the existing integration fixtures.
+
 ## Profiles and avatar uploads
 
 Authenticated `POST /api/v1/users/profile-names` accepts `{"user_ids": ["<UUID>"]}`
