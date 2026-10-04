@@ -55,6 +55,29 @@ SQL
 
 stage=list-and-forgery
 "${compose[@]}" exec -T users python /test-support/admin_users_probe.py verify
+stage=reactivation-session
+"${compose[@]}" exec -T users python /test-support/reactivation_probe.py capture
+# Fixture-only suspension leaves old sessions unrevoked to prove reactivation
+# cannot rehabilitate their refresh credentials even without DIS-237.
+"${compose[@]}" exec -T users-db-test sh -c \
+  'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL' >/dev/null
+UPDATE users SET status = 'suspended', security_version = security_version + 1
+WHERE id = '00000000-0000-4000-8000-000000000244';
+SQL
+stage=reactivation
+"${compose[@]}" exec -T users python /test-support/reactivation_probe.py verify
+"${compose[@]}" exec -T users-db-test sh -c \
+  'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL' >/dev/null
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM account_actions
+      WHERE user_id = '00000000-0000-4000-8000-000000000244'
+      AND actor_user_id = '00000000-0000-4000-8000-000000000243'
+      AND action = 'reactivated' AND security_version = 3) <> 1 THEN
+    RAISE EXCEPTION 'Expected one attributed reactivation';
+  END IF;
+END $$;
+SQL
 stage=revoke-staff
 "${compose[@]}" exec -T users-db-test sh -c \
   'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL' >/dev/null
@@ -73,4 +96,4 @@ stage=suspend-actor
 UPDATE users SET status = 'suspended' WHERE id = '00000000-0000-4000-8000-000000000243';
 SQL
 "${compose[@]}" exec -T users python /test-support/admin_users_probe.py suspended
-echo 'Administrative users Gateway contract passed.'
+echo 'Administrative users and reactivation Gateway contract passed.'
