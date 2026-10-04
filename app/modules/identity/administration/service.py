@@ -5,6 +5,7 @@ permission to enumerate private account emails. The narrow repository boundary
 keeps authorization and continuation policy independent of SQLAlchemy.
 """
 
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -97,3 +98,27 @@ class LockedAdministrativeAccount:
 
     status: AccountStatus
     security_version: int
+
+
+class AccountReactivationRepository(Protocol):
+    """Own one atomic transition without choosing administrative policy.
+
+    The account lock precedes session writes, matching login, refresh and reset.
+    Audit and outbox rows commit with the state change or roll back with it.
+    """
+
+    def transaction(self) -> AbstractAsyncContextManager: ...
+
+    async def lock_account(self, user_id: UUID) -> LockedAdministrativeAccount | None: ...
+
+    async def activate_account(self, user_id: UUID, changed_at: datetime) -> None: ...
+
+    async def revoke_sessions(self, user_id: UUID, revoked_at: datetime) -> list[UUID]: ...
+
+    def record_reactivation(
+        self, user_id: UUID, actor_id: UUID, security_version: int, changed_at: datetime
+    ) -> None: ...
+
+    def add_revocation_event(
+        self, user_id: UUID, session_id: UUID, revoked_at: datetime
+    ) -> None: ...
