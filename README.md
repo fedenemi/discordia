@@ -20,6 +20,8 @@ npm run dev:web
 
 In another terminal, run `npm run dev:mobile` for Expo or `npm run android` to open Android. Install dependencies only at the repository root. Each application imports `@discordia/shared` directly; it does not need a separate shared-package build.
 
+The root install applies two version-pinned security backports for transitive packages without published fixes. The audit gate runs regression checks against the installed code before accepting those advisories; remove each backport and its exact audit exception when a fixed upstream version is adopted.
+
 Web and Mobile login, registration, password-recovery request, and password reset call their approved Users contracts through the configured Gateway. Recovery proof is read from the email-link fragment, removed from platform navigation, kept only in memory, and never creates a session after reset. Mobile requests response-body refresh-token delivery, keeps the refresh token in the native secure store, restores and renews the session through the Gateway, and revokes it before local logout. The email opens Web at `/password-recovery`; that page can explicitly pass the proof to Mobile through `discordia://reset-password`. Physical-device acceptance of the handoff remains pending. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
 
 Registration normally activates the session returned by `POST /api/v1/users`. If that
@@ -36,9 +38,23 @@ any, cannot be recovered because its credentials never reached the client.
 After login, registration, or session restoration, both clients read the authenticated profile and use its authoritative name as the visible account label. If that profile read is temporarily unavailable, the valid session remains usable with its existing label.
 
 Web and Mobile server creation, server-detail navigation, and paginated member
-server lists use protected Servers contracts through the Gateway. The list is
-loaded from current membership on each visit, including after a reload or a
-new login. Server icon upload remains pending its Infra dependency.
+server lists use protected Servers contracts through the Gateway. Creation
+supports an optional icon upload; iconless requests keep the existing JSON
+contract, while selected files use multipart through the same adapter. Returned
+icon URLs appear in server navigation and detail.
+
+DIS-265 passed local Verification 13 on 2026-10-01. App validation passed
+with Node 22.22.3/npm 11.19.0: Shared 323 tests (89.57% coverage), Web 99
+(88.56%), Mobile 90, lint, typecheck, and Web plus Android/iOS exports.
+The Web Docker build passed. The rebuilt Android release APK passed AC1–AC4
+on Android 16/API 36 with React Compiler and Hermes enabled, including
+PNG/JPEG/WebP creation, icon persistence after restart, iconless initials,
+invalid-file rejection, and provider failure with unchanged database snapshots.
+The native adapter now uses Expo File objects compatible with Expo 57 fetch;
+the picker validates original assets without invoking the unsafe native cropper.
+See [server acceptance evidence](docs/servers-ui.md) for APK identity,
+checks, and limits. Physical-device, production, and remote CI checks remain
+separate.
 
 Web and Mobile channel creation use the merged DIS-121 contract through the
 same protected Gateway adapter. Both clients support text/voice metadata and
@@ -103,26 +119,41 @@ Local voice needs Gateway, Users, Servers with `connect_voice`, Communications,
 RabbitMQ, and browser microphone permission. Start the stack from
 `discordia-infra`; use HTTPS/WSS outside loopback development.
 
-Web renders server and text-channel unread indicators from the DIS-156 Notifications
-snapshot through Gateway. Indicator failures retain the server navigation and expose a
-separate retry. Automated adapter and presentation evidence is available; local live
-verification still requires the Notifications unread feature and its providers to be
-enabled.
+Android voice uses the same room protocol through the native bearer handshake.
+It requires a development build with native WebRTC and microphone permission;
+Expo Go cannot run voice. Leaving the route or backgrounding closes the call,
+and returning requires explicit join. Native APK compilation and audible
+Android–Android / Web–Android acceptance are pending. See
+[Android setup](apps/mobile/docs/voice.md) and
+[the Android decision](docs/adr/0012-android-voice-client.md).
 
-Mobile uses that snapshot for aggregate server-card and text-channel badges. It fetches
-on entry and when server navigation regains focus, skipping the first focus event after
-the entry read; **Actualizar indicadores** provides a manual refresh. Unread loading,
-errors, and retry stay separate from server loading, and navigation remains usable when
-an unread request fails. Successful server indicators remain visible if another
-server's request fails. Chat activity does not determine unread state; mention-specific
-indicators and mark-read behavior remain outside DIS-142. Component tests and Expo
-exports establish client behavior, not live delivery. The Mobile indicator suite (8
-tests) and shared unread adapter/hook suites (19 tests) passed. On 2026-09-25,
-`npm run validate` exited 0 with Node 22.22.3 and npm 11.19.0 (Shared 250 tests, Web
-74, Mobile 68, and Android/iOS Expo exports). WSL Docker showed Notifications and
-Gateway containers running, but `adb devices -l` listed only an emulator. The physical
-Android acceptance gate remains pending; the local unread endpoint is disabled by
-default.
+Web and Mobile unread badges share one `NotificationSessionProvider` mounted above
+route navigation. It owns one steady-state Gateway `/ws` feed for the authenticated
+session, retains represented server scopes across list, detail, and conversation
+transitions, and cancels the feed when the session ends or changes. Access-token renewal
+briefly allows a replacement feed to establish readiness and reconcile snapshots before
+the old feed closes. Mobile suspends the feed in the background and subscribes again
+when the app returns to the foreground.
+
+The feed carries invalidation and recovery controls only. Notifications' existing HTTP
+server snapshot through Gateway remains the only source for server and text-channel
+badge values; message activity and feed counters never determine unread state. A
+baseline follows matching `notification.ready.v1`, and a change that arrives during a
+snapshot read is reconciled by a serialized follow-up. Transient failures keep the last
+snapshot visible as stale. Confirmed denial or uncertain provider authorization hides
+the affected badges. Loading, stale, recovery, and error feedback stays separate from
+server navigation, with a retry or focus recovery action and no timer-driven unread GET
+loop.
+
+The client keeps the existing snapshot fields and Gateway addresses. DIS-271 adds no App
+environment variables or migrations. Automated Shared, Web, and Mobile tests cover the
+client parser, session races, recovery, lifecycle, and indicator behavior; they do not
+prove service-to-device delivery. DIS-273 owns the real-stack Web and Android acceptance,
+including the parent target of at most five seconds from committed Notifications state
+to badge update. That latency and physical Android behavior remain unverified here. See
+the [Web](apps/web/docs/backend-integration.md#unread-indicators) and
+[Mobile](apps/mobile/docs/backend-integration.md#unread-indicators) guides and the
+[canonical unread contract](../discordia-infra/docs/contracts/unread-notifications-v1.md).
 
 ## Shared logic and platform UI
 

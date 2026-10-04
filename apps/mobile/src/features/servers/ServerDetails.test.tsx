@@ -2,19 +2,27 @@ import { act, createElement, type PropsWithChildren } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ServerError, type ServerDetail } from '@discordia/shared';
-import { ServerDetails } from './ServerViews';
+import { ChannelRoute, ServerDetails } from './ServerViews';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const adapter = vi.hoisted(() => ({
   open: vi.fn(),
+  updateChannel: vi.fn(),
   deleteChannel: vi.fn(),
 }));
 
 vi.mock('../../core/mobileServersAdapter', () => ({ mobileServersAdapter: adapter }));
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
+vi.mock('../voice/VoiceChannel', () => ({
+  VoiceChannel: (props: Record<string, unknown>) => createElement('VoiceRoom', props),
+}));
 vi.mock('expo-router', () => ({ useFocusEffect: vi.fn() }));
 vi.mock('expo-crypto', () => ({ randomUUID: vi.fn() }));
+vi.mock('expo-image-picker', () => ({
+  requestMediaLibraryPermissionsAsync: vi.fn(),
+  launchImageLibraryAsync: vi.fn(),
+}));
 vi.mock('react-native', () => {
   function host(name: string) {
     return function Host({
@@ -26,6 +34,7 @@ vi.mock('react-native', () => {
   }
   return {
     ActivityIndicator: host('ActivityIndicator'),
+    Image: host('Image'),
     FlatList: host('FlatList'),
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
     Modal: host('Modal'),
@@ -84,6 +93,16 @@ async function enterName(root: TestInstance, name: string) {
   });
 }
 
+async function enterEditField(root: TestInstance, label: string, value: string) {
+  await act(async () => {
+    const input = root
+      .queryAll(node => node.type === 'TextInput')
+      .find(node => node.props.accessibilityLabel === label);
+    if (!input) throw new Error(`Field not found: ${label}`);
+    input.props.onChangeText(value);
+  });
+}
+
 async function render() {
   const view: Root = createRoot({ textComponentTypes: ['Text'] });
   await act(async () =>
@@ -99,7 +118,51 @@ beforeEach(() => {
 
 afterEach(() => vi.clearAllMocks());
 
-describe('Mobile channel deletion', () => {
+describe('Mobile server details and channel navigation', () => {
+  it('renders the stored server icon and falls back to initials on failure', async () => {
+    const uri = 'https://images.example.test/server.png';
+    adapter.open.mockResolvedValue({ ...detail, iconUrl: uri });
+    const view = await render();
+    const images = view.container.queryAll(node => node.type === 'Image');
+    expect(images).toHaveLength(1);
+    expect(images[0].props.source).toEqual({ uri });
+    await act(async () => images[0].props.onError());
+    expect(findText(view.container, 'CO')).toBeDefined();
+    await act(async () => view.unmount());
+  });
+
+  it('opens voice navigation and supplies the selected room to the native screen', async () => {
+    adapter.open.mockResolvedValue({
+      ...detail,
+      channels: [{ id: 'voice-1', name: 'Sala', kind: 'voice' }],
+    });
+    const openChannel = vi.fn();
+    const view = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () =>
+      view.render(
+        <ServerDetails id="server-1" back={vi.fn()} openChannel={openChannel} />,
+      ),
+    );
+    await press(view.container, 'Abrir canal Sala');
+    expect(openChannel).toHaveBeenCalledWith('voice-1');
+    await act(async () =>
+      view.render(
+        <ChannelRoute
+          serverId="server-1"
+          channelId="voice-1"
+          messagesAdapter={{ connect: vi.fn() }}
+          back={vi.fn()}
+        />,
+      ),
+    );
+    const voice = view.container.queryAll(node => node.type === 'VoiceRoom')[0];
+    expect(voice.props).toMatchObject({
+      serverId: 'server-1',
+      channelId: 'voice-1',
+      channelName: 'Sala',
+    });
+    await act(async () => view.unmount());
+  });
   it('hides deletion without the current Servers capability', async () => {
     adapter.open.mockResolvedValue({ ...detail, canDeleteChannels: false });
     const view = await render();
@@ -198,6 +261,35 @@ describe('Mobile channel deletion', () => {
       ),
     ).toHaveLength(0);
     expect(adapter.deleteChannel).not.toHaveBeenCalled();
+    await act(async () => view.unmount());
+  });
+
+  it('edits a channel and refreshes server details', async () => {
+    const view = await render();
+    await press(view.container, 'Editar canal de texto general');
+    expect(findText(view.container, 'Editar general')).toBeDefined();
+    await press(view.container, 'Cancelar');
+    expect(findText(view.container, 'Editar general')).toBeUndefined();
+    expect(adapter.updateChannel).not.toHaveBeenCalled();
+
+    await press(view.container, 'Editar canal de texto general');
+    await enterEditField(view.container, 'Nombre del canal', 'anuncios');
+    await enterEditField(view.container, 'Tema del canal', 'Nuevos avisos');
+    const updatedChannel = {
+      ...channel,
+      name: 'anuncios',
+      topic: 'Nuevos avisos',
+      version: 2,
+    };
+    adapter.updateChannel.mockResolvedValue(updatedChannel);
+    adapter.open.mockResolvedValue({ ...detail, channels: [updatedChannel] });
+    await press(view.container, 'Guardar cambios');
+    expect(adapter.updateChannel).toHaveBeenCalledWith('server-1', 'channel-1', {
+      name: 'anuncios',
+      topic: 'Nuevos avisos',
+      version: 1,
+    });
+    expect(findText(view.container, 'Canal anuncios actualizado.')).toBeDefined();
     await act(async () => view.unmount());
   });
 });

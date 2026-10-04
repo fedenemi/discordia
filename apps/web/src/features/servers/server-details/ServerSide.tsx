@@ -9,6 +9,7 @@ import {
 import { Home } from 'lucide-react';
 import { CreateChannelButton } from './CreateChannelButton';
 import { DeleteChannelButton } from './DeleteChannelButton';
+import { EditChannelButton } from './EditChannelButton';
 
 type ServerTab = { type: 'home' } | { type: 'channel'; channelId: string };
 
@@ -20,9 +21,8 @@ interface ServerSideProps {
   back: () => void;
   adapter: ServersAdapter;
   onChannelCreated: (channel: ServerChannel) => void;
+  onChannelUpdated?: (channel: ServerChannel) => void;
   onChannelDeleted: (channelId: string) => void;
-  /** IDs de canales con actividad sin leer. Es un flag por canal, no un
-   * contador -- useServerUnreadSnapshots no expone cantidad de mensajes. */
   unreadChannelIds?: readonly string[];
 }
 
@@ -34,6 +34,7 @@ export default function ServerSide({
   back,
   adapter,
   onChannelCreated,
+  onChannelUpdated,
   onChannelDeleted,
   unreadChannelIds,
 }: ServerSideProps) {
@@ -124,6 +125,17 @@ export default function ServerSide({
 
                     {hasUnread && (
                       <span className="channel-unread-badge">Sin leer</span>
+                    )}
+
+                    {server.canDeleteChannels && (
+                      <EditChannelButton
+                        serverId={server.id}
+                        channel={channel}
+                        adapter={adapter}
+                        updated={(updatedChannel) => {
+                          onChannelUpdated?.(updatedChannel);
+                        }}
+                      />
                     )}
 
                     {server.canDeleteChannels && (

@@ -1,11 +1,14 @@
 import {
   ServerError,
   normalizeChannelInput,
+  normalizeUpdateChannelInput,
+  type CreateServerInput,
   type CreateChannelInput,
   type ServerChannel,
   type ServerDetail,
   type ServerPage,
   type ServersAdapter,
+  type UpdateChannelInput,
 } from './servers';
 
 const SERVERS_PATH = '/api/v1/servers';
@@ -18,7 +21,7 @@ type GatewayAuthorization = Readonly<{
 
 type GatewayServersAdapterOptions = Readonly<{
   apiBaseUrl: string;
-  createRequestId?: () => string;
+  createMultipartFormData?: (input: CreateServerInput) => FormData;
   fetch?: typeof fetch;
   getAuthorization: () => GatewayAuthorization | undefined;
 }>;
@@ -27,22 +30,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function randomRequestId(): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return globalThis.crypto.randomUUID();
-  }
-
-  const hex = (length: number) =>
-    Array.from({ length }, () =>
-      Math.floor(Math.random() * 16).toString(16),
-    ).join('');
-  return `${hex(8)}-${hex(4)}-4${hex(3)}-${(
-    8 + Math.floor(Math.random() * 4)
-  ).toString(16)}${hex(3)}-${hex(12)}`;
-}
-
-function unexpectedResponse(): ServerError {
-  return new ServerError('El servidor devolvió una respuesta inesperada.');
+function unexpectedResponse(outcomeUncertain = false): ServerError {
+  return new ServerError(
+    'El servidor devolvió una respuesta inesperada.',
+    outcomeUncertain,
+  );
 }
 
 function responseError(status: number): ServerError {
@@ -63,6 +55,67 @@ function responseError(status: number): ServerError {
   return new ServerError(
     'No pudimos completar la operación. Intentá nuevamente.',
   );
+}
+
+async function hasExactServerDetail(
+  response: Response,
+  expectedDetail: string,
+): Promise<boolean> {
+  // These exact Servers errors are emitted before server creation. A generic
+  // Gateway/upstream 502 or 503 cannot prove rollback and must keep the request ID.
+  try {
+    const body: unknown = await response.clone().json();
+    return isRecord(body) && body.detail === expectedDetail;
+  } catch {
+    return false;
+  }
+}
+
+async function createResponseError(response: Response): Promise<ServerError> {
+  const { status } = response;
+  if (status === 401) {
+    return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+  }
+  if (status === 403) {
+    return new ServerError('No tenés permiso para crear servidores.');
+  }
+  if (status === 422) {
+    return new ServerError(
+      'Revisá los datos del servidor e intentá nuevamente.',
+    );
+  }
+  if (status === 502) {
+    return new ServerError(
+      'No pudimos subir la imagen en este momento. Intentá nuevamente.',
+      !(await hasExactServerDetail(response, 'Server icon upload failed')),
+    );
+  }
+  if (status === 503) {
+    return new ServerError(
+      'La carga de imágenes no está disponible por ahora.',
+      !(await hasExactServerDetail(
+        response,
+        'Server icon uploads are unavailable',
+      )),
+    );
+  }
+  return new ServerError(
+    'No pudimos completar la creación del servidor. Intentá nuevamente.',
+    status >= 500,
+  );
+}
+
+function defaultCreateMultipartFormData(input: CreateServerInput): FormData {
+  const form = new FormData();
+  form.append('name', input.name);
+  form.append('request_id', input.requestId);
+  if (input.icon) {
+    if (input.icon.kind !== 'web') {
+      throw new ServerError('No pudimos preparar la imagen seleccionada.');
+    }
+    form.append('icon', input.icon.data, input.icon.fileName);
+  }
+  return form;
 }
 
 function channelResponseError(status: number): ServerError {
@@ -104,13 +157,29 @@ function deletionResponseError(status: number): ServerError {
   );
 }
 
+function updateResponseError(status: number): ServerError {
+  if (status === 401)
+    return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+  if (status === 403)
+    return new ServerError('No tenés permiso para editar canales acá.');
+  if (status === 404) return new ServerError('El canal ya no está disponible.');
+  if (status === 409)
+    return new ServerError(
+      'El canal fue modificado por otra persona. Actualizá y volvé a intentar.',
+    );
+  if (status === 422)
+    return new ServerError('Revisá los datos del canal e intentá nuevamente.');
+  return new ServerError('No pudimos guardar los cambios. Intentá nuevamente.');
+}
+
 function parseChannel(value: unknown): ServerDetail['channels'][number] {
   if (
     !isRecord(value) ||
     typeof value.id !== 'string' ||
     typeof value.name !== 'string' ||
     (value.kind !== 'text' && value.kind !== 'voice') ||
-    (value.topic !== undefined && typeof value.topic !== 'string')
+    (value.topic !== undefined && typeof value.topic !== 'string') ||
+    (value.version !== undefined && typeof value.version !== 'number')
   ) {
     throw unexpectedResponse();
   }
@@ -119,6 +188,7 @@ function parseChannel(value: unknown): ServerDetail['channels'][number] {
     name: value.name,
     kind: value.kind,
     ...(value.topic ? { topic: value.topic } : {}),
+    ...(typeof value.version === 'number' ? { version: value.version } : {}),
   };
 }
 
@@ -194,7 +264,8 @@ function parseCreatedChannel(value: unknown): ServerChannel {
     typeof value.topic !== 'string' ||
     (value.category_id !== null &&
       value.category_id !== undefined &&
-      typeof value.category_id !== 'string')
+      typeof value.category_id !== 'string') ||
+    (value.version !== undefined && typeof value.version !== 'number')
   ) {
     throw unexpectedResponse();
   }
@@ -206,19 +277,24 @@ function parseCreatedChannel(value: unknown): ServerChannel {
     ...(typeof value.category_id === 'string'
       ? { categoryId: value.category_id }
       : {}),
+    ...(typeof value.version === 'number' ? { version: value.version } : {}),
   };
 }
 
 async function readDetail(
   response: Response,
   expectedStatuses: readonly number[],
+  serverCreation = false,
 ) {
   if (!expectedStatuses.includes(response.status)) {
-    throw responseError(response.status);
+    throw serverCreation
+      ? await createResponseError(response)
+      : responseError(response.status);
   }
   try {
     return parseDetail(await response.json());
   } catch (error) {
+    if (serverCreation) throw unexpectedResponse(true);
     if (error instanceof ServerError) throw error;
     throw unexpectedResponse();
   }
@@ -236,9 +312,21 @@ async function readCreatedChannel(response: Response) {
   }
 }
 
+async function readUpdatedChannel(response: Response) {
+  if (response.status !== 200) {
+    throw updateResponseError(response.status);
+  }
+  try {
+    return parseCreatedChannel(await response.json());
+  } catch (error) {
+    if (error instanceof ServerError) throw error;
+    throw unexpectedResponse();
+  }
+}
+
 export function createGatewayServersAdapter({
   apiBaseUrl,
-  createRequestId = randomRequestId,
+  createMultipartFormData = defaultCreateMultipartFormData,
   fetch: fetchImplementation = globalThis.fetch,
   getAuthorization,
 }: GatewayServersAdapterOptions): ServersAdapter {
@@ -264,7 +352,7 @@ export function createGatewayServersAdapter({
         },
       });
     } catch {
-      throw new ServerError('No pudimos comunicarnos con el servidor.');
+      throw new ServerError('No pudimos comunicarnos con el servidor.', true);
     }
   }
 
@@ -272,9 +360,10 @@ export function createGatewayServersAdapter({
     url: string,
     init: RequestInit,
     expectedStatuses: readonly number[],
+    serverCreation = false,
   ): Promise<ServerDetail> {
     const response = await authorizedFetch(url, init);
-    return readDetail(response, expectedStatuses);
+    return readDetail(response, expectedStatuses, serverCreation);
   }
 
   return {
@@ -298,21 +387,19 @@ export function createGatewayServersAdapter({
         [200],
       );
     },
-    async create(name) {
-      const server = await request(
-        serversUrl,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name,
-            icon_url: null,
-            request_id: createRequestId(),
-          }),
-        },
-        [200, 201],
-      );
-      return server;
+    async create(input) {
+      const init: RequestInit = input.icon
+        ? { method: 'POST', body: createMultipartFormData(input) }
+        : {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: input.name,
+              icon_url: null,
+              request_id: input.requestId,
+            }),
+          };
+      return request(serversUrl, init, [200, 201], true);
     },
     async createChannel(serverId, input: CreateChannelInput) {
       const channel = normalizeChannelInput(input);
@@ -330,6 +417,25 @@ export function createGatewayServersAdapter({
         },
       );
       return readCreatedChannel(response);
+    },
+    async updateChannel(
+      serverId: string,
+      channelId: string,
+      input: UpdateChannelInput,
+    ) {
+      const normalized = normalizeUpdateChannelInput(input);
+      const body: Record<string, unknown> = { version: normalized.version };
+      if (normalized.name !== undefined) body.name = normalized.name;
+      if (normalized.topic !== undefined) body.topic = normalized.topic;
+      const response = await authorizedFetch(
+        `${serversUrl}/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      );
+      return readUpdatedChannel(response);
     },
     /** Bound one destructive attempt; a timeout does not prove rollback. */
     async deleteChannel(serverId, channelId, confirmName) {

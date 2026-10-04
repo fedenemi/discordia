@@ -13,6 +13,7 @@ import {
   createGatewayPasswordRecovery,
   createGatewayInvitationsAdapter,
   createGatewayUnreadAdapter,
+  NotificationSessionProvider,
   createGatewayInvitationRedemption,
   setAuthenticatedUser,
   type LoginHandler,
@@ -28,6 +29,8 @@ import { createWebProfileUpdater } from './core/webProfileUpdater';
 import { createWebSessionIdentityResolver } from './core/webSessionIdentity';
 import { createWebServersAdapter } from './core/webServersAdapter';
 import { createWebChannelMessagesAdapter } from './core/webChannelMessagesAdapter';
+import { createWebUnreadLiveAdapter } from './core/webUnreadLiveAdapter';
+import { WebUnreadLifecycle } from './core/WebUnreadLifecycle';
 import {
   forgetSessionUser,
   restoreSessionUser,
@@ -57,6 +60,7 @@ const gatewayInvitationsAdapter = createGatewayInvitationsAdapter({
   apiBaseUrl,
 });
 const gatewayUnreadAdapter = createGatewayUnreadAdapter({ apiBaseUrl });
+const webUnreadLiveAdapter = createWebUnreadLiveAdapter(apiBaseUrl);
 const redeemInvitation = createGatewayInvitationRedemption(apiBaseUrl);
 
 const login: LoginHandler = async (input) => {
@@ -92,21 +96,27 @@ async function start(rootElement: HTMLElement) {
   createRoot(rootElement).render(
     <StrictMode>
       <BrowserRouter>
-        <App
-          login={login}
-          register={register}
-          logout={logout}
-          refreshSession={refreshSession}
-          recoveryAdapter={gatewayPasswordRecovery}
-          profileReader={gatewayProfileReader}
-          profileUpdater={gatewayProfileUpdater}
-          serversAdapter={gatewayServersAdapter}
-          messagesAdapter={webChannelMessagesAdapter}
-          invitationsAdapter={gatewayInvitationsAdapter}
-          unreadAdapter={gatewayUnreadAdapter}
-          redeemInvitation={redeemInvitation}
-          initialInviteToken={initialInviteToken}
-        />
+        <NotificationSessionProvider
+          adapter={gatewayUnreadAdapter}
+          liveAdapter={webUnreadLiveAdapter}
+        >
+          <WebUnreadLifecycle />
+          <App
+            login={login}
+            register={register}
+            logout={logout}
+            refreshSession={refreshSession}
+            recoveryAdapter={gatewayPasswordRecovery}
+            profileReader={gatewayProfileReader}
+            profileUpdater={gatewayProfileUpdater}
+            serversAdapter={gatewayServersAdapter}
+            messagesAdapter={webChannelMessagesAdapter}
+            invitationsAdapter={gatewayInvitationsAdapter}
+            unreadAdapter={gatewayUnreadAdapter}
+            redeemInvitation={redeemInvitation}
+            initialInviteToken={initialInviteToken}
+          />
+        </NotificationSessionProvider>
       </BrowserRouter>
     </StrictMode>,
   );

@@ -25,6 +25,15 @@ HTTP history, and the shared hook owns ordering, deduplication and reconnect
 cursors. Tests supply fixtures explicitly. See [Web backend integration](backend-integration.md)
 for authentication, transport and browser lifecycle rules.
 
+Unread indicators use the shared `NotificationSessionProvider`, mounted around the
+application before route navigation. It owns a separate session-wide notification
+feed and authoritative snapshot reads, so changing routes does not replace the unread
+subscription. Gateway feed controls invalidate scopes or request recovery; only the
+Notifications HTTP snapshot supplies badge values. The browser adapter reuses the
+approved Gateway WebSocket credential subprotocols. See the [backend integration
+guide](backend-integration.md#unread-indicators) and the canonical
+[unread contract](../../../../discordia-infra/docs/contracts/unread-notifications-v1.md).
+
 ## Shared implementation
 
 Business types, validation, form state, mock adapters, Gateway transport and

@@ -15,6 +15,7 @@ export type ServerChannel = Readonly<{
   kind: ChannelKind;
   topic?: string;
   categoryId?: string;
+  version?: number;
 }>;
 export type ServerDetail = ServerSummary &
   Readonly<{
@@ -23,6 +24,50 @@ export type ServerDetail = ServerSummary &
     canDeleteChannels?: boolean;
   }>;
 
+export type ServerIconUpload =
+  | Readonly<{
+      kind: 'web';
+      data: Blob;
+      fileName: string;
+      mimeType: string;
+      size: number;
+    }>
+  | Readonly<{
+      kind: 'native';
+      uri: string;
+      fileName: string;
+      mimeType: string;
+      size: number;
+    }>;
+
+export type CreateServerInput = Readonly<{
+  name: string;
+  requestId: string;
+  icon?: ServerIconUpload;
+}>;
+
+export const MAX_SERVER_ICON_BYTES = 5 * 1024 * 1024;
+const SERVER_ICON_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+]);
+
+/** Create a client id for one logical server creation, not for each retry. */
+export function createServerRequestId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+
+  const hex = (length: number) =>
+    Array.from({ length }, () =>
+      Math.floor(Math.random() * 16).toString(16),
+    ).join('');
+  return `${hex(8)}-${hex(4)}-4${hex(3)}-${(
+    8 + Math.floor(Math.random() * 4)
+  ).toString(16)}${hex(3)}-${hex(12)}`;
+}
+
 export type CreateChannelInput = Readonly<{
   name: string;
   kind: ChannelKind;
@@ -30,13 +75,24 @@ export type CreateChannelInput = Readonly<{
   categoryId?: string;
 }>;
 
+export type UpdateChannelInput = Readonly<{
+  name?: string;
+  topic?: string;
+  version: number;
+}>;
+
 export type ServersAdapter = Readonly<{
   list(cursor?: string | null): Promise<ServerPage>;
   open(id: string): Promise<ServerDetail>;
-  create(name: string): Promise<ServerDetail>;
+  create(input: CreateServerInput): Promise<ServerDetail>;
   createChannel(
     serverId: string,
     input: CreateChannelInput,
+  ): Promise<ServerChannel>;
+  updateChannel(
+    serverId: string,
+    channelId: string,
+    input: UpdateChannelInput,
   ): Promise<ServerChannel>;
   deleteChannel(
     serverId: string,
@@ -45,7 +101,15 @@ export type ServersAdapter = Readonly<{
   ): Promise<void>;
 }>;
 
-export class ServerError extends Error {}
+export class ServerError extends Error {
+  constructor(
+    message: string,
+    public readonly outcomeUncertain = false,
+  ) {
+    super(message);
+    this.name = 'ServerError';
+  }
+}
 
 /** Mirrors the existing Servers name contract, including Unicode code points. */
 export function validateServerName(value: string): string | undefined {
@@ -54,6 +118,20 @@ export function validateServerName(value: string): string | undefined {
     return 'El nombre puede tener hasta 100 caracteres.';
   if (/[^\S ]|[\p{C}\p{Zl}\p{Zp}]/u.test(value.trim())) {
     return 'Usá un nombre sin saltos de línea ni caracteres de control.';
+  }
+  return undefined;
+}
+
+/** Mirror the published upload limits before an image crosses the gateway. */
+export function validateServerIcon(icon: ServerIconUpload): string | undefined {
+  if (!SERVER_ICON_MIME_TYPES.has(icon.mimeType.trim().toLowerCase())) {
+    return 'Elegí una imagen JPEG, PNG o WebP.';
+  }
+  if (!Number.isSafeInteger(icon.size) || icon.size <= 0) {
+    return 'No pudimos leer el tamaño de la imagen.';
+  }
+  if (icon.size > MAX_SERVER_ICON_BYTES) {
+    return 'La imagen no puede superar 5 MiB.';
   }
   return undefined;
 }
@@ -92,6 +170,18 @@ export function normalizeChannelInput(
     kind: input.kind,
     ...(topic ? { topic } : {}),
     ...(input.categoryId ? { categoryId: input.categoryId } : {}),
+  };
+}
+
+export function normalizeUpdateChannelInput(
+  input: UpdateChannelInput,
+): UpdateChannelInput {
+  return {
+    ...(input.name !== undefined
+      ? { name: input.name.trim().toLowerCase() }
+      : {}),
+    ...(input.topic !== undefined ? { topic: input.topic.trim() } : {}),
+    version: input.version,
   };
 }
 

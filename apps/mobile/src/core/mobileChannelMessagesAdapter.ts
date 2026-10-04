@@ -8,7 +8,7 @@ type NativeWebSocketConstructor = new (
 ) => WebSocket;
 
 /** Native handshakes carry the in-memory bearer in a header, never in the URL. */
-function openNativeSocket(url: string, accessToken: string): WebSocket {
+export function openNativeSocket(url: string, accessToken: string): WebSocket {
   const NativeWebSocket = globalThis.WebSocket as unknown as NativeWebSocketConstructor;
   return new NativeWebSocket(url, [], {
     headers: { Authorization: `Bearer ${accessToken}` },

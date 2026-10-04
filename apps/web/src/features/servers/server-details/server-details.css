@@ -327,6 +327,7 @@
   background: #b1aeff;
 }
 
+.server-channel-edit,
 .server-channel-delete {
   display: grid;
   place-items: center;
@@ -338,9 +339,24 @@
   cursor: pointer;
 }
 
+.server-channel-edit {
+  color: #aaaabd;
+}
+
+.server-channel-delete {
+  color: #ff939f;
+}
+
+.server-channel-item:hover .server-channel-edit,
+.server-channel-item.is-active .server-channel-edit,
 .server-channel-item:hover .server-channel-delete,
 .server-channel-item.is-active .server-channel-delete {
   opacity: 1;
+}
+
+.server-channel-edit:hover {
+  background: #292746;
+  color: #eeeaff;
 }
 
 .server-channel-delete:hover {

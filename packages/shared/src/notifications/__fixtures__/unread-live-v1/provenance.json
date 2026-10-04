@@ -1,0 +1,72 @@
+{
+  "files": [
+    {
+      "path": "valid/client-ack-idle.json",
+      "sha256": "8bc1210a1f61a4ecefaed91bd4927e8bcf300c154be5f6c3081ab05e6b7e9d4f"
+    },
+    {
+      "path": "valid/client-ack-recovery-receipt.json",
+      "sha256": "cda4e90ed25aab940d70527a745bdf84de766eabebc2d2a57734aca1778fcb06"
+    },
+    {
+      "path": "valid/client-ack.json",
+      "sha256": "b0bdd588bd4aedb335dccaacb92123cfc729e0b37ef493192c6a0fde93e751bc"
+    },
+    {
+      "path": "valid/client-resync.json",
+      "sha256": "1dd35d1cb632b1a237ac90e809e5398889a23e0ad40794e7874c551692e55862"
+    },
+    {
+      "path": "valid/client-subscribe.json",
+      "sha256": "e28b213bfa5019d5480e15adcd5349fcdda05d1ac9151e4a70bcf06cafc8e7eb"
+    },
+    {
+      "path": "valid/client-unsubscribe.json",
+      "sha256": "eaddc4c1cc20cf050370b4c2ad59bc8bee44f0a2169065c8a22df5dcd0328f2e"
+    },
+    {
+      "path": "valid/http-server-unread-snapshot.json",
+      "sha256": "d3bff8cfc8b53baca20b2cc0e681e40b52f626fba06698d74fe5afb8b7ae42e5"
+    },
+    {
+      "path": "valid/server-error.json",
+      "sha256": "a6288e29662599641a4ca22656bbabd0351400e5833bc9a224c81d4774abda46"
+    },
+    {
+      "path": "valid/server-heartbeat-idle.json",
+      "sha256": "51335f69cbc9c07303593817b279d2abb686a716ef7976a01e78c1f7c066a3fd"
+    },
+    {
+      "path": "valid/server-heartbeat.json",
+      "sha256": "9ff4a8ce9097a1ed352185b51158f6f6aac0641be6307c41952e56d3c775abe7"
+    },
+    {
+      "path": "valid/server-invalidate.json",
+      "sha256": "1e38613dbbe1ab9682974bfe5c2d76d0f5c0f804738cd8f967c58ed359af8d08"
+    },
+    {
+      "path": "valid/server-ready.json",
+      "sha256": "efa12dd73a54bdc1643a5b1fd4f9e041d2f4196d7647c43ec6faaaa421ff0223"
+    },
+    {
+      "path": "valid/server-recovery-required-scoped.json",
+      "sha256": "c7ea4c633e959ffd5e01eaf23cc954086f45c4b5b24f7eedf61dba18f795633d"
+    },
+    {
+      "path": "valid/server-recovery-required.json",
+      "sha256": "c370f589474b05946ec2226e8e2e56b5a1b5f9281e797d2f0852553702581958"
+    },
+    {
+      "path": "valid/server-scope-revoked.json",
+      "sha256": "1d6d030065411a7b0eabd767ae8fc8c55f978eefaf6e673ba8dbfa3b980e9281"
+    },
+    {
+      "path": "valid/server-unsubscribed.json",
+      "sha256": "84c4e7517c7e453af4c978e5c8d2c1e8dcd07362b39a98bd882ffdc51db05563"
+    }
+  ],
+  "timelines_source_sha256": "bb342d48ec532c60573944c5cf3bcc997a27b310cb715bc867bba92dc048d555",
+  "source_repository": "discordia-infra",
+  "source_directory": "docs/contracts/unread-notifications-v1/fixtures",
+  "source_revision": "ae630383c8287a2204487adbb9fda75be6c3a359"
+}

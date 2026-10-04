@@ -1,13 +1,18 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
+import { randomUUID } from 'expo-crypto';
 import {
   ActivityIndicator,
   FlatList,
+  Image,
   Pressable,
   ScrollView,
   Text,
   TextInput,
   View,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
 } from 'react-native';
 import {
   useCreateServer,
@@ -18,14 +23,21 @@ import {
   type ChannelMessagesAdapter,
   type ServerChannel,
   type ServerDetail,
+  type ServerSummary,
   type ServerUnreadSnapshot,
   type UnreadAdapter,
 } from '@discordia/shared';
 import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScrollView';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
+import {
+  pickMobileServerIcon,
+  ServerIconPickerError,
+} from '../../core/mobileServerIconPicker';
 import { ChannelConversation } from '../messages/ChannelConversation';
+import { VoiceChannel } from '../voice/VoiceChannel';
 import { CreateChannelForm } from './CreateChannelForm';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
+import { EditChannelForm } from './EditChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
 import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
@@ -45,7 +57,6 @@ export function ServerList({
     unreadAdapter,
   );
   useRefreshAfterFirstFocus(state.retry);
-  useRefreshAfterFirstFocus(unread.retry);
   return (
     <FlatList
       contentContainerStyle={styles.content}
@@ -105,7 +116,27 @@ export function CreateServer({
   cancel: () => void;
   created: (server: ServerDetail) => void;
 }) {
-  const form = useCreateServer(created, mobileServersAdapter);
+  const form = useCreateServer(created, mobileServersAdapter, randomUUID);
+  const [pickerError, setPickerError] = useState('');
+
+  async function chooseIcon() {
+    setPickerError('');
+    try {
+      const selected = await pickMobileServerIcon();
+      if (selected) form.setIcon(selected);
+    } catch (failure) {
+      if (failure instanceof ServerIconPickerError && failure.code === 'invalid_image') {
+        form.rejectIconSelection(failure.message);
+        return;
+      }
+      setPickerError(
+        failure instanceof ServerIconPickerError
+          ? failure.message
+          : 'No pudimos preparar la imagen seleccionada.',
+      );
+    }
+  }
+
   return (
     <KeyboardAwareScrollView contentContainerStyle={styles.content}>
       <ServerButton
@@ -119,12 +150,34 @@ export function CreateServer({
       </Text>
       <Text style={styles.text}>Empezá con un canal de texto y uno de voz.</Text>
       <View style={styles.form}>
-        <View style={styles.preview} accessible={false}>
-          <Text style={styles.initials}>{serverInitials(form.name) || 'DS'}</Text>
-        </View>
-        <Text style={styles.hint}>
-          Ícono de ejemplo. Por ahora se usan las iniciales del nombre.
-        </Text>
+        <ServerIcon
+          key={form.icon?.kind === 'native' ? form.icon.uri : 'server-preview'}
+          name={form.name}
+          uri={form.icon?.kind === 'native' ? form.icon.uri : undefined}
+          containerStyle={styles.preview}
+          textStyle={styles.initials}
+        />
+        <Text style={styles.hint}>Opcional. JPEG, PNG o WebP; hasta 5 MiB.</Text>
+        <ServerButton
+          title="Elegir imagen"
+          disabled={form.busy || form.uncertain}
+          onPress={() => void chooseIcon()}
+        />
+        {(form.icon || form.iconError) && (
+          <ServerButton
+            title={form.icon ? 'Quitar imagen' : 'Descartar selección'}
+            disabled={form.busy || form.uncertain}
+            onPress={() => {
+              form.setIcon(undefined);
+              setPickerError('');
+            }}
+          />
+        )}
+        {Boolean(pickerError || form.iconError) && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {pickerError || form.iconError}
+          </Text>
+        )}
         <ServerNameField form={form} />
         {Boolean(form.error) && (
           <Text accessibilityRole="alert" style={styles.error}>
@@ -132,7 +185,13 @@ export function CreateServer({
           </Text>
         )}
         <ServerButton
-          title={form.busy ? 'Creando…' : 'Crear servidor'}
+          title={
+            form.busy
+              ? 'Creando…'
+              : form.uncertain
+                ? 'Reintentar creación'
+                : 'Crear servidor'
+          }
           primary
           disabled={form.busy}
           onPress={() => void form.submit()}
@@ -159,9 +218,9 @@ export function ServerDetails({
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [confirmation, setConfirmation] = useState('');
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(null);
+  const [editingChannel, setEditingChannel] = useState<ServerChannel | null>(null);
   const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
   useRefreshAfterFirstFocus(state.retry);
-  useRefreshAfterFirstFocus(unread.retry);
   return (
     <KeyboardAwareScrollView contentContainerStyle={styles.content}>
       <ServerButton title="Volver a mis servidores" onPress={back} />
@@ -172,6 +231,13 @@ export function ServerDetails({
       )} */}
       {state.data && (
         <>
+          <ServerIcon
+            key={state.data.iconUrl ?? state.data.name}
+            name={state.data.name}
+            uri={state.data.iconUrl}
+            containerStyle={styles.detailIcon}
+            textStyle={styles.detailIconText}
+          />
           <Text style={styles.eyebrow}>TU SERVIDOR</Text>
           <Text accessibilityRole="header" style={styles.title}>
             {state.data.name}
@@ -230,6 +296,20 @@ export function ServerDetails({
               }}
             />
           )}
+          {editingChannel && (
+            <EditChannelForm
+              key={editingChannel.id}
+              serverId={state.data.id}
+              channel={editingChannel}
+              adapter={mobileServersAdapter}
+              cancel={() => setEditingChannel(null)}
+              updated={channel => {
+                setEditingChannel(null);
+                setConfirmation(`Canal ${channel.name} actualizado.`);
+                state.retry();
+              }}
+            />
+          )}
           {(['text', 'voice'] as const).map(kind => (
             <View key={kind} style={styles.channelGroup}>
               <Text accessibilityRole="header" style={styles.eyebrow}>
@@ -242,17 +322,13 @@ export function ServerDetails({
                 .map(channel => (
                   <View key={channel.id} style={styles.channelRow}>
                     <Pressable
-                      accessibilityRole={kind === 'text' ? 'button' : undefined}
-                      accessibilityLabel={
-                        kind === 'text'
-                          ? `Abrir canal ${channel.name}${
-                              unread.snapshots[id]?.unreadChannelIds.includes(channel.id)
-                                ? ', actividad sin leer'
-                                : ''
-                            }`
-                          : undefined
-                      }
-                      disabled={kind !== 'text'}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Abrir canal ${channel.name}${
+                        kind === 'text' &&
+                        unread.snapshots[id]?.unreadChannelIds.includes(channel.id)
+                          ? ', actividad sin leer'
+                          : ''
+                      }`}
                       onPress={() => openChannel(channel.id)}
                       style={({ pressed }) => [
                         styles.channelButton,
@@ -265,12 +341,20 @@ export function ServerDetails({
                       unread.snapshots[id]?.unreadChannelIds.includes(channel.id) ? (
                         <UnreadBadge label="Sin leer" accessible={false} />
                       ) : null}
-                      {kind === 'text' && (
-                        <Text style={styles.channelArrow} accessibilityElementsHidden>
-                          →
-                        </Text>
-                      )}
+                      <Text style={styles.channelArrow} accessibilityElementsHidden>
+                        →
+                      </Text>
                     </Pressable>
+                    {state.data?.canDeleteChannels && (
+                      <ServerButton
+                        title="Editar"
+                        accessibilityLabel={`Editar canal de ${kind === 'text' ? 'texto' : 'voz'} ${channel.name}`}
+                        onPress={() => {
+                          setConfirmation('');
+                          setEditingChannel(channel);
+                        }}
+                      />
+                    )}
                     {state.data?.canDeleteChannels && (
                       <ServerButton
                         title="Eliminar"
@@ -286,7 +370,6 @@ export function ServerDetails({
                 ))}
             </View>
           ))}
-          <Text style={styles.hint}>Las llamadas estarán disponibles próximamente.</Text>
         </>
       )}
     </KeyboardAwareScrollView>
@@ -308,6 +391,18 @@ export function ChannelRoute({
 }) {
   const state = useServerDetail(serverId, mobileServersAdapter);
   const channel = state.data?.channels.find(({ id }) => id === channelId);
+
+  if (channel?.kind === 'voice') {
+    return (
+      <VoiceChannel
+        key={`${serverId}/${channelId}`}
+        serverId={serverId}
+        channelId={channelId}
+        channelName={channel.name}
+        back={back}
+      />
+    );
+  }
 
   if (state.data && channel?.kind === 'text') {
     return (
@@ -335,14 +430,6 @@ export function ChannelRoute({
           <ServerButton title="Volver al servidor" onPress={back} />
         </View>
       )}
-      {channel?.kind === 'voice' && (
-        <View style={styles.errorBox}>
-          <Text accessibilityRole="alert" style={styles.error}>
-            Las llamadas de voz estarán disponibles próximamente.
-          </Text>
-          <ServerButton title="Volver al servidor" onPress={back} />
-        </View>
-      )}
     </ScrollView>
   );
 }
@@ -352,15 +439,19 @@ function ServerCard({
   open,
   unread,
 }: {
-  server: { id: string; name: string };
+  server: ServerSummary;
   open: (id: string) => void;
   unread?: ServerUnreadSnapshot;
 }) {
   return (
     <View style={styles.card}>
-      <View style={styles.cover} accessible={false}>
-        <Text style={styles.initials}>{serverInitials(server.name)}</Text>
-      </View>
+      <ServerIcon
+        key={server.iconUrl ?? server.name}
+        name={server.name}
+        uri={server.iconUrl}
+        containerStyle={styles.cover}
+        textStyle={styles.initials}
+      />
       <View style={styles.cardBody}>
         <Text accessibilityRole="header" style={styles.subtitle}>
           {server.name}
@@ -405,39 +496,21 @@ function UnreadBadge({
   );
 }
 
-function UnreadFeedback({
-  loading,
-  error,
-  retry,
-  active,
-}: {
+type UnreadFeedbackProps = Readonly<{
   loading: boolean;
   error: string;
   retry: () => void;
   active: boolean;
-}) {
+  health: ReturnType<typeof useServerUnreadSnapshots>['health'];
+}>;
+
+function UnreadFeedback({ loading, error, retry, active, health }: UnreadFeedbackProps) {
   if (!active) return null;
   return (
     <View style={[styles.unreadFeedback, Boolean(error) && styles.errorBox]}>
-      {loading && (
-        <View accessibilityLiveRegion="polite" style={styles.unreadFeedback}>
-          <ActivityIndicator color="#ABA8FF" />
-          <Text style={styles.text}>Actualizando actividad sin leer…</Text>
-        </View>
-      )}
-      {error ? (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {error}
-        </Text>
-      ) : null}
+      <UnreadFeedbackStatus loading={loading} error={error} health={health} />
       <ServerButton
-        title={
-          error
-            ? 'Reintentar indicadores'
-            : loading
-              ? 'Actualizando indicadores…'
-              : 'Actualizar indicadores'
-        }
+        title={unreadRefreshTitle(error, loading)}
         accessibilityLabel={
           error ? 'Reintentar actividad sin leer' : 'Actualizar actividad sin leer'
         }
@@ -446,6 +519,45 @@ function UnreadFeedback({
       />
     </View>
   );
+}
+
+function UnreadFeedbackStatus({
+  loading,
+  error,
+  health,
+}: Pick<UnreadFeedbackProps, 'loading' | 'error' | 'health'>) {
+  return (
+    <>
+      {loading && (
+        <View accessibilityLiveRegion="polite" style={styles.unreadFeedback}>
+          <ActivityIndicator color="#ABA8FF" />
+          <Text style={styles.text}>Actualizando actividad sin leer…</Text>
+        </View>
+      )}
+      {health === 'stale' ? (
+        <Text accessibilityLiveRegion="polite" style={styles.text}>
+          La actividad sin leer está desactualizada. Los indicadores pueden tardar en
+          actualizarse.
+        </Text>
+      ) : null}
+      {health === 'recovering' ? (
+        <Text accessibilityLiveRegion="polite" style={styles.text}>
+          Recuperando la actividad sin leer…
+        </Text>
+      ) : null}
+      {error ? (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+      ) : null}
+    </>
+  );
+}
+
+function unreadRefreshTitle(error: string, loading: boolean) {
+  if (error) return 'Reintentar indicadores';
+  if (loading) return 'Actualizando indicadores…';
+  return 'Actualizar indicadores';
 }
 
 function MarkAllRead({
@@ -500,7 +612,7 @@ function ServerNameField({ form }: { form: ReturnType<typeof useCreateServer> })
         autoFocus
         value={form.name}
         onChangeText={form.setName}
-        editable={!form.busy}
+        editable={!form.busy && !form.uncertain}
         placeholder="Por ejemplo, La Taberna de Rol"
         placeholderTextColor="#A6A6B8"
         style={[styles.input, Boolean(form.nameError) && styles.invalid]}
@@ -514,5 +626,34 @@ function ServerNameField({ form }: { form: ReturnType<typeof useCreateServer> })
         </Text>
       )}
     </>
+  );
+}
+
+function ServerIcon({
+  name,
+  uri,
+  containerStyle,
+  textStyle,
+}: {
+  name: string;
+  uri?: string | null;
+  containerStyle: StyleProp<ViewStyle>;
+  textStyle: StyleProp<TextStyle>;
+}) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <View style={[containerStyle, styles.iconFrame]} accessible={false}>
+      {uri && !failed ? (
+        <Image
+          source={{ uri }}
+          style={styles.iconImage}
+          resizeMode="cover"
+          accessible={false}
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <Text style={textStyle}>{serverInitials(name) || 'DS'}</Text>
+      )}
+    </View>
   );
 }

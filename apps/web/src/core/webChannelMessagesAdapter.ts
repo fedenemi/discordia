@@ -6,7 +6,7 @@ import { createGatewayChannelMessagesAdapter } from '@discordia/shared';
  * proxying, and selects only discordia.auth.v1. Never place a token in the URL
  * or log the offered protocols; use TLS outside loopback development.
  */
-function openBrowserSocket(url: string, accessToken: string): WebSocket {
+export function openBrowserSocket(url: string, accessToken: string): WebSocket {
   return new WebSocket(url, [
     'discordia.auth.v1',
     `discordia.jwt.${accessToken}`,

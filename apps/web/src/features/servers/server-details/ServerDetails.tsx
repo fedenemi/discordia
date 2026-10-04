@@ -10,6 +10,7 @@ import {
   useServerDetail,
   useServerUnreadSnapshots,
   type RefreshSessionHandler,
+  ServerChannel,
 } from '@discordia/shared';
 import { useEffect, useState } from 'react';
 import { InvitationsPanel } from '../InvitationsPanel';
@@ -18,6 +19,7 @@ import { ChannelConversation } from '../../messages/ChannelConversation';
 import { VoiceChannel } from '../../voice/VoiceChannel';
 import { ReadFeedback } from '../../notifications-inbox/UnreadFeedback';
 import MarkAllRead from './MarkAllRead';
+import { EditChannelForm } from '../EditChannelForm';
 
 type AdapterProps = {
   adapter: ServersAdapter;
@@ -57,6 +59,9 @@ export function ServerDetails({
     state.data?.channels.filter(
       (channel) => !deletedIds.includes(channel.id),
     ) ?? [];
+  const [editingChannel, setEditingChannel] = useState<ServerChannel | null>(
+    null,
+  );
 
   const tab: ServerTab = activeChannelId
     ? { type: 'channel', channelId: activeChannelId }
@@ -125,6 +130,10 @@ export function ServerDetails({
           }
           state.retry();
         }}
+        onChannelUpdated={(channel) => {
+          setConfirmation('');
+          setEditingChannel(channel);
+        }}
       />
 
       <main className="server-content">
@@ -160,6 +169,21 @@ export function ServerDetails({
               />
             )}
           </section>
+        )}
+
+        {editingChannel && (
+          <EditChannelForm
+            key={editingChannel.id}
+            serverId={state.data.id}
+            channel={editingChannel}
+            adapter={adapter}
+            cancel={() => setEditingChannel(null)}
+            updated={(channel) => {
+              setEditingChannel(null);
+              setConfirmation(`Canal ${channel.name} actualizado.`);
+              state.retry();
+            }}
+          />
         )}
 
         {tab.type === 'channel' &&
