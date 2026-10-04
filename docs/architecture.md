@@ -42,21 +42,34 @@ summaries. It uses the existing `(user_id, joined_at, id)` index for keyset page
 the cursor is a position, not permission. Each page rechecks membership, so a
 removed member cannot keep discovering a server from an earlier list response.
 
-`GET /api/v1/servers/{server_id}` returns each channel's current `topic` and
-optimistic `version`, plus `can_delete_channels` for the current member. Servers
-derives this presentation capability from ownership, `manage_channels`, or
-`administrator`; channel mutations check the rule again because membership and
-roles may change after navigation is loaded. The response is
-`Cache-Control: no-store` because both channel visibility and this UI hint are
-specific to the current member.
+`GET /api/v1/servers/{server_id}` returns a server-owned navigation contract:
+`categories` plus channels that each carry `category_id`, current `topic`, and
+optimistic `version`, as well as `can_delete_channels` for the current member.
+Categories are listed in stable creation order so a client can reconstruct
+groups after a reload. General is synthetic rather than a `categories` row:
+`category_id: null` places a channel there. Servers derives the presentation
+capability from ownership, `manage_channels`, or `administrator`; channel
+mutations check the rule again because membership and roles may change after
+navigation is loaded. The response is `Cache-Control: no-store` because both
+channel visibility and this UI hint are specific to the current member.
 
-`PATCH /api/v1/servers/{server_id}/channels/{channel_id}` changes `name` and/or
-`topic` without moving the channel or changing its kind. The request includes
-the version observed in navigation. The repository updates only that version
-and increments it atomically, so a concurrent change returns `409` rather than
-being silently overwritten. Name uniqueness remains scoped to the channel's
-existing category; the database constraint closes races after the service-level
-check.
+`POST /api/v1/servers/{server_id}/categories` creates one normalized display
+name for an owner or a member with `manage_channels` or `administrator`.
+Membership is checked before the category name, preserving the ordinary
+`404` response for non-members. Category names are unique within a server: the
+service reports known duplicates and the database constraint translates a
+concurrent creation race to `409`.
+
+`PATCH /api/v1/servers/{server_id}/channels/{channel_id}` changes `name`,
+`topic`, and optionally placement without changing the channel kind. Omitted
+`category_id` preserves placement; a UUID must identify a category in the same
+server, while explicit `null` moves the channel to General. The service checks
+the final name and category scope before the repository applies all requested
+changes through one versioned update. That update increments the version, so a
+concurrent metadata or placement change returns `409` rather than being silently
+overwritten. Channel names remain unique in `(server_id, category_id)` and the
+database constraint closes races after the service-level check. Manual category
+or channel ordering is deliberately outside this capability.
 
 `POST /api/v1/servers/{server_id}/channels` creates text or voice channel
 metadata for the current owner or a member with `manage_channels` or
