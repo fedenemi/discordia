@@ -1,5 +1,6 @@
 """PostgreSQL integration tests for channel repository queries and persistence."""
 
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -9,8 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.modules.community.models import Category, Membership, Role, Server
 from app.modules.community.repository import (
+    create_category,
     create_channel,
+    find_categories_by_server,
     find_category_by_id,
+    find_category_by_name,
     find_channel_by_name,
     find_channels_by_server,
     update_channel,
@@ -57,6 +61,7 @@ async def _seed_test_server(
             id=category_id,
             server_id=server_id,
             name="Text Channels",
+            created_at=datetime(2020, 1, 1, tzinfo=UTC),
         )
     )
     return server_id, owner_user_id, category_id
@@ -78,6 +83,30 @@ async def test_find_category_by_id(database_connection: AsyncConnection) -> None
 
         # Category belonging to different server
         assert await find_category_by_id(session, other_server_id, category_id) is None
+
+
+@pytest.mark.integration
+async def test_create_and_find_categories_by_name_and_stable_order(
+    database_connection: AsyncConnection,
+) -> None:
+    server_id, _, seeded_category_id = await _seed_test_server(database_connection)
+
+    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        created = await create_category(
+            session,
+            server_id=server_id,
+            name="Voice Rooms",
+        )
+        found = await find_category_by_name(session, server_id, "Voice Rooms")
+        categories = await find_categories_by_server(session, server_id)
+
+    assert found is not None
+    assert found.id == created.id
+    assert found.server_id == server_id
+    assert [(category.created_at, category.id) for category in categories] == sorted(
+        (category.created_at, category.id) for category in categories
+    )
+    assert [category.id for category in categories] == [seeded_category_id, created.id]
 
 
 @pytest.mark.integration
@@ -207,3 +236,63 @@ async def test_update_channel_rejects_a_stale_version(
     assert updated.topic == "Second topic"
     assert updated.version == 2
     assert stale is None
+
+
+@pytest.mark.integration
+async def test_update_channel_moves_category_atomically_and_distinguishes_omission_from_null(
+    database_connection: AsyncConnection,
+) -> None:
+    server_id, _, source_category_id = await _seed_test_server(database_connection)
+
+    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        destination = await create_category(
+            session,
+            server_id=server_id,
+            name="Voice Rooms",
+        )
+        channel = await create_channel(
+            session,
+            server_id=server_id,
+            category_id=source_category_id,
+            name="lounge",
+            kind="voice",
+        )
+        moved = await update_channel(
+            session,
+            server_id=server_id,
+            channel_id=channel.id,
+            expected_version=1,
+            name=None,
+            topic=None,
+            category_id=destination.id,
+        )
+        assert moved is not None
+        assert moved.category_id == destination.id
+        assert moved.version == 2
+
+        metadata_only = await update_channel(
+            session,
+            server_id=server_id,
+            channel_id=channel.id,
+            expected_version=2,
+            name=None,
+            topic="Team voice",
+        )
+        assert metadata_only is not None
+        assert metadata_only.category_id == destination.id
+        assert metadata_only.topic == "Team voice"
+        assert metadata_only.version == 3
+
+        moved_to_general = await update_channel(
+            session,
+            server_id=server_id,
+            channel_id=channel.id,
+            expected_version=3,
+            name=None,
+            topic=None,
+            category_id=None,
+        )
+
+    assert moved_to_general is not None
+    assert moved_to_general.category_id is None
+    assert moved_to_general.version == 4
