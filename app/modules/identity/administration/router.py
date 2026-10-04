@@ -7,11 +7,16 @@ staff before any account lookup. Expected errors never echo query or account dat
 
 from typing import Annotated
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.gateway_auth import get_authenticated_user_id
+from app.db.session import get_session
+from app.modules.identity.administration.repository import SqlAlchemyAdministrativeUserRepository
+from app.modules.identity.administration.schemas import AdminUserListQuery, AdminUserListResponse
 from app.modules.identity.administration.service import (
     AdministrativeActor,
+    list_administrative_users,
 )
 
 router = APIRouter(prefix="/api/v1/users", tags=["administration"])
@@ -36,3 +41,32 @@ def get_administrative_actor(
             headers={"Cache-Control": "no-store"},
         )
     return AdministrativeActor(user_id=user_id, is_staff=staff_header == "true")
+
+
+@router.get(
+    "/admin",
+    response_model=AdminUserListResponse,
+    summary="List platform users for staff",
+    description=(
+        "Search by literal case-insensitive email or name prefix, optionally combined with "
+        "active/suspended status. Order is descending creation time and UUID. Restart pagination "
+        "after changing filters or when the cursor no longer exists or matches."
+    ),
+    responses={
+        401: {"description": "Invalid identity"},
+        403: {"description": "Platform staff required"},
+        422: {"description": "Invalid query or cursor"},
+    },
+)
+async def list_administrative_users_endpoint(
+    query: Annotated[AdminUserListQuery, Query()],
+    actor: Annotated[AdministrativeActor, Depends(get_administrative_actor)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    response: Response,
+) -> AdminUserListResponse:
+    """Delegate staff policy and return only the approved account summary projection."""
+    result = await list_administrative_users(
+        SqlAlchemyAdministrativeUserRepository(session), actor, query
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
