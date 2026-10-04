@@ -141,6 +141,43 @@ wired independently of issuance configuration so disabling new email work does n
 an already-issued one-hour link. The detailed contract, rejected alternatives, and code
 walkthrough are maintained in [ADR 0006](adr/0006-password-reset-consumption.md).
 
+## Administrative account discovery
+
+`identity/administration` owns `GET /api/v1/users/admin`, independently of account
+registration, own-profile editing and suspension. The service authorizes the
+Gateway-confirmed global staff actor before reading a cursor or accounts. Its
+`AdministrativeActor` and `StaffRequiredError` are the shared administrative
+contract for future account actions; no suspension behavior is implemented here.
+The shared canonical user-ID dependency lives beside ingress authentication in
+`core/gateway_auth.py` and is also used by profiles.
+
+Gateway already validates current sessions, removes forged identity headers and
+injects current staff state. Users requires one canonical staff boolean and user
+UUID within the existing trusted ingress. Missing/ambiguous headers fail closed;
+non-staff cannot enumerate emails. No JWT revalidation or second cross-service
+call is introduced. Direct access requires the configured ingress credential or
+local network isolation, exactly as existing profile routes do.
+
+The repository projects only account ID, email, display name, account state and
+creation time from Users-owned account/profile rows. Search is a literal,
+case-insensitive prefix of email OR display name, combined with optional state.
+PostgreSQL lowercases the pattern and display name under the same collation;
+already-normalized email stays bare to preserve its existing prefix index.
+Wildcard/escape characters are escaped, and a null character is rejected at
+transport. Existing indexes support the bounded query without a schema change.
+
+Pages select `limit + 1` rows ordered by descending `(created_at, id)` and expose
+only the requested page, with its final UUID as continuation when a lookahead
+exists. Cursor resolution applies the same search and state filters. Renaming,
+removing or changing state on an anchor can require a fresh first page with `422`.
+Cursor and page reads are separate statement snapshots and do not lock accounts
+or promise consistency across requests. There is no unbounded count, copied
+profile projection, N+1 lookup, or disclosure of credential/security/audit fields.
+
+The [administrative contract](../README.md#administrative-user-listing) documents
+parameters and safe, non-cacheable errors. The isolated Users/Gateway runner uses
+real authentication and existing routing, without changing other repositories.
+
 ## Persistence and lifecycle
 
 Users owns the `discordia_users` PostgreSQL database. API operations use the
