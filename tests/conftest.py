@@ -9,7 +9,12 @@ import pytest
 import pytest_asyncio
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy import pool
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    create_async_engine,
+)
 
 from app.core.config import (
     AuthenticationSettings,
@@ -136,6 +141,31 @@ async def runtime_engine(
     integration_database: IntegrationDatabase,
 ) -> AsyncIterator[AsyncEngine]:
     engine = create_database_engine(integration_database.runtime)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def migration_engine(
+    integration_database: IntegrationDatabase,
+) -> AsyncIterator[AsyncEngine]:
+    migration = integration_database.migration
+    engine = create_async_engine(
+        migration.url,
+        poolclass=pool.NullPool,
+        connect_args={
+            "timeout": migration.database_migration_connect_timeout_seconds,
+            "server_settings": {
+                "statement_timeout": str(
+                    int(migration.database_migration_statement_timeout_seconds * 1000)
+                ),
+                "lock_timeout": str(int(migration.database_migration_lock_timeout_seconds * 1000)),
+            },
+        },
+        hide_parameters=True,
+    )
     try:
         yield engine
     finally:
