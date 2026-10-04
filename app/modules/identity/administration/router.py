@@ -16,6 +16,7 @@ from app.db.session import get_session
 from app.modules.identity.administration.repository import SqlAlchemyAdministrativeUserRepository
 from app.modules.identity.administration.schemas import AdminUserListQuery, AdminUserListResponse
 from app.modules.identity.administration.service import (
+    AdministrativeAccountNotFoundError,
     AdministrativeActor,
     InvalidUserListCursorError,
     StaffRequiredError,
@@ -91,5 +92,16 @@ async def invalid_user_list_cursor_handler(
     return JSONResponse(
         status_code=422,
         content={"detail": "Invalid user list cursor"},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def administrative_account_not_found_handler(
+    _request: Request, _error: AdministrativeAccountNotFoundError
+) -> JSONResponse:
+    """Keep an authorized missing-target result stable and free of private data."""
+    return JSONResponse(
+        status_code=404,
+        content={"detail": "Account not found"},
         headers={"Cache-Control": "no-store"},
     )
