@@ -240,7 +240,12 @@ bash scripts/assert-gateway-session-contract.sh .env.test.example compose.test.y
 ```
 
 That assertion creates its own keypair and temporary Compose project, verifies login
-through immediate logout/revocation, and removes the isolated stack.
+through immediate logout/revocation, then verifies staff account suspension through
+Gateway. It proves that a client-supplied staff header cannot elevate a non-staff
+caller, that a repeated suspension is idempotent, and that the target's login, old
+access token, refresh credential, and profile requests are rejected. It also checks
+the committed Users status, security version, staff audit action, session revocation,
+and outbox counts before removing the isolated stack.
 
 Verify authenticated persisted delivery through Kong and two Communications
 processes:
@@ -252,7 +257,9 @@ bash scripts/assert-multi-instance-channel-messaging.sh .env.test.example compos
 The assertion uses temporary Users/MongoDB keys and storage, proves both processes
 own a RabbitMQ channel binding, checks durable writes and delivery to both clients,
 then covers authorization denial, genuinely missed-message recovery, new-handshake
-rejection, established-socket eviction, and broker readiness failure. See the
+rejection, staff-suspension revocation, and established-socket eviction on both
+Communications instances. It asserts the `forbidden` frame and close code `1008` for
+each established socket, plus broker readiness failure. See the
 [channel messaging walkthrough](docs/channel-messaging-walkthrough.md)
 and [multi-instance decision](docs/adr/0005-local-multi-instance-channel-messaging.md).
 

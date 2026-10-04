@@ -59,9 +59,25 @@ VALUES (
   'active',
   false,
   3
+), (
+  '00000000-0000-4000-8000-000000000010',
+  'staff@example.test',
+  :'password_hash',
+  'active',
+  true,
+  1
+), (
+  '00000000-0000-4000-8000-000000000011',
+  'suspension-target@example.test',
+  :'password_hash',
+  'active',
+  false,
+  1
 );
 INSERT INTO profiles (user_id, display_name, bio)
-VALUES ('00000000-0000-4000-8000-000000000001', 'Original name', 'Original bio');
+VALUES
+  ('00000000-0000-4000-8000-000000000001', 'Original name', 'Original bio'),
+  ('00000000-0000-4000-8000-000000000011', 'Suspension target', 'Target bio');
 SQL
 
 gateway_url="http://127.0.0.1:${GATEWAY_TEST_HOST_PORT:-18016}"
@@ -173,18 +189,64 @@ for variant in wrong_issuer wrong_audience expired stale_version wrong_key; do
     --header "Authorization: Bearer $token")" = '401'
 done
 
-"${compose[@]}" exec -T users-db-test \
-  psql --username "${USERS_DATABASE_ADMIN_USER:-discordia_users_test_admin}" \
-  --dbname "${USERS_DATABASE_NAME:-discordia_users_test}" \
-  --command "UPDATE users SET status = 'suspended' WHERE id = '00000000-0000-4000-8000-000000000001'" \
-  >/dev/null
+staff_login_response=$(curl --silent --show-error --fail-with-body \
+  --request POST "$gateway_url/api/v1/users/sessions" \
+  --header 'Content-Type: application/json' \
+  --data '{"email":"staff@example.test","password":"correct horse battery staple","refresh_token_delivery":"body"}')
+staff_access_token=$(jq -er '.access_token' <<<"$staff_login_response")
+suspension_target_login=$(curl --silent --show-error --fail-with-body \
+  --request POST "$gateway_url/api/v1/users/sessions" \
+  --header 'Content-Type: application/json' \
+  --data '{"email":"suspension-target@example.test","password":"correct horse battery staple","refresh_token_delivery":"body"}')
+suspension_target_access_token=$(jq -er '.access_token' <<<"$suspension_target_login")
+suspension_target_refresh_token=$(jq -er '.refresh_token' <<<"$suspension_target_login")
+suspension_url="$gateway_url/api/v1/users/admin/00000000-0000-4000-8000-000000000011/suspensions"
+
+# Kong must replace a client-supplied staff flag with the target's validated false value.
+test "$(request_status --request POST "$suspension_url" \
+  --header "Authorization: Bearer $suspension_target_access_token" \
+  --header 'X-Discordia-Is-Staff: true')" = '403'
+test "$(request_status --request POST "$suspension_url" \
+  --header "Authorization: Bearer $staff_access_token")" = '204'
+test "$(request_status --request POST "$suspension_url" \
+  --header "Authorization: Bearer $staff_access_token")" = '204'
+
+test "$(request_status --request POST "$gateway_url/api/v1/users/sessions" \
+  --header 'Content-Type: application/json' \
+  --data '{"email":"suspension-target@example.test","password":"correct horse battery staple","refresh_token_delivery":"body"}')" = '401'
 test "$(request_status "$gateway_url/api/v1/servers/test" \
-  --header "Authorization: Bearer $access_token")" = '401'
-"${compose[@]}" exec -T users-db-test \
+  --header "Authorization: Bearer $suspension_target_access_token")" = '401'
+test "$(request_status --request POST "$gateway_url/api/v1/users/sessions/refresh" \
+  --header 'Content-Type: application/json' \
+  --data "{\"refresh_token\":\"$suspension_target_refresh_token\"}")" = '401'
+test "$(request_status "$gateway_url/api/v1/users/me/profile" \
+  --header "Authorization: Bearer $suspension_target_access_token")" = '401'
+test "$(request_status --request PATCH "$gateway_url/api/v1/users/me/profile" \
+  --header "Authorization: Bearer $suspension_target_access_token" \
+  --form 'name=Must not change')" = '401'
+
+suspension_state=$("${compose[@]}" exec -T users-db-test \
   psql --username "${USERS_DATABASE_ADMIN_USER:-discordia_users_test_admin}" \
   --dbname "${USERS_DATABASE_NAME:-discordia_users_test}" \
-  --command "UPDATE users SET status = 'active' WHERE id = '00000000-0000-4000-8000-000000000001'" \
-  >/dev/null
+  --tuples-only --no-align --field-separator='|' <<'SQL'
+SELECT
+  status,
+  security_version,
+  (SELECT count(*) FROM account_actions
+   WHERE user_id = '00000000-0000-4000-8000-000000000011'
+     AND actor_user_id = '00000000-0000-4000-8000-000000000010'
+     AND action = 'suspended' AND origin = 'staff'),
+  (SELECT count(*) FROM sessions
+   WHERE user_id = '00000000-0000-4000-8000-000000000011'
+     AND revocation_reason = 'suspension'),
+  (SELECT count(*) FROM identity_outbox
+   WHERE user_id = '00000000-0000-4000-8000-000000000011'
+     AND event_type = 'users.session_revoked.v1')
+FROM users
+WHERE id = '00000000-0000-4000-8000-000000000011';
+SQL
+)
+test "$suspension_state" = 'suspended|2|1|1|1'
 
 test "$(request_status --request DELETE "$gateway_url/api/v1/users/sessions/current" \
   --header 'Content-Type: application/json' \

@@ -24,7 +24,7 @@ flowchart TB
   backoffice -. "HTTP integration" .-> gateway
 
   subgraph services["Business services · persistence and health implemented"]
-    users["Users<br/>Sessions and password recovery implemented;<br/>other identity flows pending"]
+    users["Users<br/>Sessions, administrative suspension, and password recovery implemented;<br/>other identity flows pending"]
     servers["Servers<br/>Communities and access"]
     communications["Communications · 2 local instances<br/>Messages and signaling"]
     notifications["Notifications<br/>Channel activity, membership and read projections,<br/>recovery email, and opt-in unread invalidation publishing implemented"]
@@ -46,6 +46,7 @@ flowchart TB
   broker["RabbitMQ · provisioned"]
   unreadBus["discordia.notifications.unread<br/>durable topic exchange"]
   users -->|Password-recovery email work| broker
+  users -->|Session-revocation events| broker
   users -. "Other security events" .-> broker
   servers -->|Committed membership joins| broker
   servers -. "Other access events" .-> broker
@@ -63,6 +64,7 @@ flowchart TB
   broker -->|Password-recovery email work| notifications
   broker -->|Channel deletion request| notifications
   broker -->|Channel deletion request| communications
+  broker -->|Session-revocation events| communications
   broker -->|Purge receipts| servers
   broker -. "Other security / access events" .-> communications
 
@@ -163,6 +165,12 @@ plus the
   whether the exact message is committed.
 - RabbitMQ carries asynchronous business events. Consumers must tolerate
   duplicates, retries, and out-of-order delivery.
+- Users writes a `users.session_revoked.v1` outbox row in the same transaction that
+  revokes a session, including staff account suspension. Its publisher sends the
+  event to Communications at least once; Communications evicts the matching
+  already-open socket idempotently. Gateway's uncached Users validation rejects new
+  protected requests and handshakes after the committed transition, while a broker
+  outage can delay eviction of a socket that was already established.
 - Servers publishes committed channel deletions from its outbox. Communications
   and Notifications consume separate durable request queues, purge their owned
   data, and publish separate receipts. Servers accepts a receipt only for its

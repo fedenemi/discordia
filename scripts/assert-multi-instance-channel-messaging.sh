@@ -62,6 +62,13 @@ VALUES (
   'active',
   false,
   1
+), (
+  '00000000-0000-4000-8000-000000000010',
+  'messaging-staff@example.test',
+  :'password_hash',
+  'active',
+  true,
+  1
 );
 SQL
 
@@ -71,7 +78,11 @@ login_response=$(curl --silent --show-error --fail-with-body \
   --header 'Content-Type: application/json' \
   --data '{"email":"messaging-learner@example.test","password":"correct horse battery staple","refresh_token_delivery":"body"}')
 access_token=$(jq -er '.access_token' <<<"$login_response")
-refresh_token=$(jq -er '.refresh_token' <<<"$login_response")
+staff_login_response=$(curl --silent --show-error --fail-with-body \
+  --request POST "$gateway_url/api/v1/users/sessions" \
+  --header 'Content-Type: application/json' \
+  --data '{"email":"messaging-staff@example.test","password":"correct horse battery staple","refresh_token_delivery":"body"}')
+staff_access_token=$(jq -er '.access_token' <<<"$staff_login_response")
 
 probe_log="$temporary_directory/probe.log"
 "${compose[@]}" run --rm -T --no-deps \
@@ -99,11 +110,11 @@ test "$binding_count" = '2'
 touch "$state_directory/continue"
 stage=message-delivery
 for _ in $(seq 1 150); do
-  [[ -e "$state_directory/ready-for-logout" ]] && break
+  [[ -e "$state_directory/ready-for-revocation" ]] && break
   kill -0 "$probe_pid" 2>/dev/null || { wait "$probe_pid"; exit 1; }
   sleep 0.1
 done
-test -e "$state_directory/ready-for-logout"
+test -e "$state_directory/ready-for-revocation"
 test -s "$state_directory/result.json"
 client_message_id=$(jq -er '.client_message_id' "$state_directory/result.json")
 test "$(jq -er '.sequence' "$state_directory/result.json")" = '2'
@@ -138,19 +149,20 @@ PY
 test "$persisted_count" = '1'
 
 stage=revocation
-curl --silent --show-error --fail-with-body --request DELETE \
-  "$gateway_url/api/v1/users/sessions/current" \
-  --header 'Content-Type: application/json' \
-  --data "{\"refresh_token\":\"$refresh_token\"}" >/dev/null
+curl --silent --show-error --fail-with-body --request POST \
+  "$gateway_url/api/v1/users/admin/00000000-0000-4000-8000-000000000001/suspensions" \
+  --header "Authorization: Bearer $staff_access_token" >/dev/null
 revoked_status=$(curl --silent --output /dev/null --write-out '%{http_code}' --http1.1 \
   "$gateway_url/ws" --header "Authorization: Bearer $access_token" \
   --header 'Connection: Upgrade' --header 'Upgrade: websocket' \
   --header 'Sec-WebSocket-Version: 13' \
   --header 'Sec-WebSocket-Key: ZGlzY29yZGlhLXRlc3Q=' || true)
 test "$revoked_status" = '401'
-touch "$state_directory/logout-complete"
+touch "$state_directory/revocation-complete"
 wait "$probe_pid"
-test "$(jq -er '.established_socket_revoked' "$state_directory/result.json")" = 'true'
+test "$(jq -er '.established_sockets_revoked' "$state_directory/result.json")" = '2'
+test "$(jq -er '.revocation_close_codes | sort | join(",")' \
+  "$state_directory/result.json")" = '1008,1008'
 
 stage=broker-readiness
 "${compose[@]}" stop rabbitmq-test >/dev/null
