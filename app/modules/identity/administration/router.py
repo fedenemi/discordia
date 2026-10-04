@@ -1,11 +1,14 @@
-"""Expose account discovery through Gateway-authenticated, non-cacheable HTTP.
+"""Expose account administration through Gateway-authenticated, non-cacheable HTTP.
 
 The existing ingress middleware authenticates Gateway on public deployments.
 This transport validates its identity headers; the application service authorizes
 staff before any account lookup. Expected errors never echo query or account data.
+Reactivation uses the same identity dependency and delegates transaction ownership
+to its persistence adapter rather than committing partial work in the router.
 """
 
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
@@ -13,7 +16,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.gateway_auth import get_authenticated_user_id
 from app.db.session import get_session
-from app.modules.identity.administration.repository import SqlAlchemyAdministrativeUserRepository
+from app.modules.identity.administration.repository import (
+    SqlAlchemyAccountReactivationRepository,
+    SqlAlchemyAdministrativeUserRepository,
+)
 from app.modules.identity.administration.schemas import AdminUserListQuery, AdminUserListResponse
 from app.modules.identity.administration.service import (
     AdministrativeAccountNotFoundError,
@@ -21,6 +27,7 @@ from app.modules.identity.administration.service import (
     InvalidUserListCursorError,
     StaffRequiredError,
     list_administrative_users,
+    reactivate_account,
 )
 
 router = APIRouter(prefix="/api/v1/users", tags=["administration"])
@@ -85,15 +92,30 @@ async def staff_required_handler(_request: Request, _error: StaffRequiredError) 
     )
 
 
-async def invalid_user_list_cursor_handler(
-    _request: Request, _error: InvalidUserListCursorError
-) -> JSONResponse:
-    """Require pagination restart without disclosing why the anchor disappeared."""
-    return JSONResponse(
-        status_code=422,
-        content={"detail": "Invalid user list cursor"},
-        headers={"Cache-Control": "no-store"},
-    )
+@router.post(
+    "/admin/{user_id}/reactivations",
+    status_code=204,
+    response_class=Response,
+    summary="Reactivate a suspended platform account",
+    description=(
+        "Staff only. Restore access and require a new login; old sessions remain invalid. "
+        "An already-active account is unchanged, including its current sessions and audit."
+    ),
+    responses={
+        401: {"description": "Invalid identity"},
+        403: {"description": "Platform staff required"},
+        404: {"description": "Account not found"},
+        422: {"description": "Invalid account identifier"},
+    },
+)
+async def reactivate_account_endpoint(
+    user_id: UUID,
+    actor: Annotated[AdministrativeActor, Depends(get_administrative_actor)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> Response:
+    """Delegate the atomic transition using the existing trusted staff identity."""
+    await reactivate_account(SqlAlchemyAccountReactivationRepository(session), actor, user_id)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 async def administrative_account_not_found_handler(
@@ -103,5 +125,16 @@ async def administrative_account_not_found_handler(
     return JSONResponse(
         status_code=404,
         content={"detail": "Account not found"},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def invalid_user_list_cursor_handler(
+    _request: Request, _error: InvalidUserListCursorError
+) -> JSONResponse:
+    """Require pagination restart without disclosing why the anchor disappeared."""
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "Invalid user list cursor"},
         headers={"Cache-Control": "no-store"},
     )
