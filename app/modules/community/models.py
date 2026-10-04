@@ -150,11 +150,19 @@ class Invitation(Base):
 
 
 class Category(Base):
-    """Optional display grouping scoped by stable ID to one community."""
+    """Name one optional, server-scoped grouping for navigation channels.
+
+    General deliberately has no category row: a channel with a null
+    ``category_id`` belongs to that synthetic grouping. Names remain unique per
+    server so navigation can address one category without ambiguous display
+    labels; the database constraint also closes concurrent creation races that
+    pass the service-level duplicate check.
+    """
 
     __tablename__ = "categories"
     __table_args__ = (
         UniqueConstraint("server_id", "id", name="uq_categories_server_id_id"),
+        UniqueConstraint("server_id", "name", name="uq_categories_server_id_name"),
         CheckConstraint("name = btrim(name) AND length(name) > 0", name="name_normalized"),
         Index("ix_categories_server_created_at_id", "server_id", "created_at", "id"),
     )
