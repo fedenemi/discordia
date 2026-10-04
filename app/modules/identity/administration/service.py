@@ -6,7 +6,14 @@ keeps authorization and continuation policy independent of SQLAlchemy.
 """
 
 from dataclasses import dataclass
+from datetime import datetime
+from typing import Protocol
 from uuid import UUID
+
+from app.modules.identity.administration.schemas import (
+    AccountStatus,
+    AdminUserSummary,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,9 +29,31 @@ class AdministrativeActor:
     is_staff: bool
 
 
+@dataclass(frozen=True, slots=True)
+class UserListPosition:
+    id: UUID
+    created_at: datetime
+
+
 class StaffRequiredError(Exception):
     """Reject authenticated actors without global platform staff authority."""
 
 
 class InvalidUserListCursorError(Exception):
     """Require a fresh page when the anchor no longer matches the current filters."""
+
+
+class AdministrativeUserRepository(Protocol):
+    """Read minimal account projections using identical cursor and page filters.
+
+    Page reads include one lookahead row, without a total count or credential data.
+    Each read reflects current committed state, not a frozen cross-request snapshot.
+    """
+
+    async def find_cursor(
+        self, cursor: UUID, q: str, status: AccountStatus | None
+    ) -> UserListPosition | None: ...
+
+    async def list_users(
+        self, limit: int, q: str, status: AccountStatus | None, position: UserListPosition | None
+    ) -> list[AdminUserSummary]: ...
