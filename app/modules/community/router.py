@@ -27,8 +27,10 @@ from app.modules.community.invitations import InvitationService, InvitationUnava
 from app.modules.community.schemas import (
     AdminServerListQuery,
     AdminServerListResponse,
+    CategoryDetailResponse,
     ChannelDeletionResponse,
     ChannelDetailResponse,
+    CreateCategoryRequest,
     CreateChannelRequest,
     CreatedInvitationResponse,
     CreateInvitationRequest,
@@ -50,6 +52,7 @@ from app.modules.community.server_icons import (
     validate_server_icon,
 )
 from app.modules.community.service import (
+    create_category,
     create_channel,
     create_server_with_icon,
     delete_channel,
@@ -328,6 +331,31 @@ async def get_server_navigation_endpoint(
 
 
 @router.post(
+    "/{server_id}/categories",
+    response_model=CategoryDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a server category",
+    description=(
+        "Create a category for an owner or member with manage_channels or "
+        "administrator. General remains the null category_id channel grouping."
+    ),
+    responses={
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server not found"},
+        409: {"description": "Category name already exists in this server"},
+    },
+)
+async def create_category_endpoint(
+    server_id: UUID,
+    body: CreateCategoryRequest,
+    user_id: CurrentUserId,
+    session: DbSession,
+) -> CategoryDetailResponse:
+    """Create one category through Servers' current authorization boundary."""
+    return await create_category(session, user_id, server_id, body)
+
+
+@router.post(
     "/{server_id}/channels",
     response_model=ChannelDetailResponse,
     status_code=status.HTTP_201_CREATED,
@@ -358,12 +386,13 @@ async def create_channel_endpoint(
     response_model=ChannelDetailResponse,
     summary="Update channel metadata",
     description=(
-        "Update a channel name and/or topic for an authorized member. "
-        "The supplied version prevents silently overwriting a concurrent change."
+        "Update a channel name, topic, and/or category for an authorized member. "
+        "An omitted category_id preserves placement; null moves the channel to "
+        "General. The supplied version prevents silently overwriting a concurrent change."
     ),
     responses={
         403: {"description": "Missing required permission"},
-        404: {"description": "Server or channel not found"},
+        404: {"description": "Server, channel, or category not found"},
         409: {"description": "Duplicate name or stale channel version"},
     },
 )

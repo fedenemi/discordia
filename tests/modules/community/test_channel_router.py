@@ -196,14 +196,24 @@ class TestUpdateChannelEndpoint:
         self, mock_update: AsyncMock, client: AsyncClient
     ) -> None:
         server_id, channel_id, user_id = uuid4(), uuid4(), uuid4()
-        mock_update.return_value = _channel_response(server_id, name="announcements")
+        category_id = uuid4()
+        mock_update.return_value = _channel_response(
+            server_id,
+            name="announcements",
+            category_id=category_id,
+        )
         mock_update.return_value.id = channel_id
         mock_update.return_value.topic = "Important updates"
         mock_update.return_value.version = 2
 
         response = await client.patch(
             f"/api/v1/servers/{server_id}/channels/{channel_id}",
-            json={"name": "Announcements", "topic": "Important updates", "version": 1},
+            json={
+                "name": "Announcements",
+                "topic": "Important updates",
+                "category_id": str(category_id),
+                "version": 1,
+            },
             headers={"X-Discordia-User-Id": str(user_id)},
         )
 
@@ -212,8 +222,30 @@ class TestUpdateChannelEndpoint:
         request = mock_update.await_args.args[4]
         assert request.name == "announcements"
         assert request.topic == "Important updates"
+        assert request.category_id == category_id
         assert request.version == 1
         mock_update.assert_awaited_once_with(ANY, user_id, server_id, channel_id, request)
+
+    @patch("app.modules.community.router.update_channel", new_callable=AsyncMock)
+    async def test_accepts_category_only_null_to_move_to_general(
+        self, mock_update: AsyncMock, client: AsyncClient
+    ) -> None:
+        server_id, channel_id, user_id = uuid4(), uuid4(), uuid4()
+        mock_update.return_value = _channel_response(server_id, category_id=None)
+        mock_update.return_value.id = channel_id
+        mock_update.return_value.version = 2
+
+        response = await client.patch(
+            f"/api/v1/servers/{server_id}/channels/{channel_id}",
+            json={"category_id": None, "version": 1},
+            headers={"X-Discordia-User-Id": str(user_id)},
+        )
+
+        assert response.status_code == 200
+        assert response.json()["category_id"] is None
+        request = mock_update.await_args.args[4]
+        assert request.category_id is None
+        assert "category_id" in request.model_fields_set
 
     @patch("app.modules.community.router.update_channel", new_callable=AsyncMock)
     async def test_requires_identity_and_at_least_one_change(

@@ -15,25 +15,33 @@ class TestGetServerNavigation:
 
     @patch("app.modules.community.repository.get_effective_permissions")
     @patch("app.modules.community.repository.find_channels_by_server")
+    @patch("app.modules.community.repository.find_categories_by_server")
     @patch("app.modules.community.repository.find_server_for_member")
     async def test_returns_navigation_data_for_a_member(
         self,
         mock_find_server: AsyncMock,
+        mock_find_categories: AsyncMock,
         mock_find_channels: AsyncMock,
         mock_permissions: AsyncMock,
     ) -> None:
         session = AsyncMock()
         user_id = uuid4()
         server_id = uuid4()
+        category_id = uuid4()
         channel_id = uuid4()
         mock_find_server.return_value = SimpleNamespace(
             id=server_id,
             name="Study Group",
             icon_url="https://cdn.example.com/study-group.png",
         )
+        mock_find_categories.return_value = [
+            SimpleNamespace(id=category_id, name="Study Rooms"),
+            SimpleNamespace(id=uuid4(), name="Voice"),
+        ]
         mock_find_channels.return_value = [
             SimpleNamespace(
                 id=channel_id,
+                category_id=category_id,
                 name="general",
                 kind="text",
                 topic="General discussion",
@@ -47,13 +55,16 @@ class TestGetServerNavigation:
         assert navigation.server.id == server_id
         assert navigation.server.name == "Study Group"
         assert navigation.server.icon_url == "https://cdn.example.com/study-group.png"
+        assert [category.name for category in navigation.categories] == ["Study Rooms", "Voice"]
         assert navigation.channels[0].id == channel_id
+        assert navigation.channels[0].category_id == category_id
         assert navigation.channels[0].name == "general"
         assert navigation.channels[0].kind == "text"
         assert navigation.channels[0].topic == "General discussion"
         assert navigation.channels[0].version == 3
         assert navigation.can_delete_channels is True
         mock_find_server.assert_awaited_once_with(session, user_id, server_id)
+        mock_find_categories.assert_awaited_once_with(session, server_id)
         mock_find_channels.assert_awaited_once_with(session, server_id)
         mock_permissions.assert_awaited_once_with(session, server_id, user_id)
 
@@ -67,10 +78,12 @@ class TestGetServerNavigation:
     )
     @patch("app.modules.community.repository.get_effective_permissions")
     @patch("app.modules.community.repository.find_channels_by_server", return_value=[])
+    @patch("app.modules.community.repository.find_categories_by_server", return_value=[])
     @patch("app.modules.community.repository.find_server_for_member")
     async def test_projects_the_current_delete_permission(
         self,
         mock_find_server: AsyncMock,
+        mock_find_categories: AsyncMock,
         mock_find_channels: AsyncMock,
         mock_permissions: AsyncMock,
         is_owner: bool,
@@ -89,10 +102,12 @@ class TestGetServerNavigation:
 
     @patch("app.modules.community.repository.get_effective_permissions")
     @patch("app.modules.community.repository.find_channels_by_server")
+    @patch("app.modules.community.repository.find_categories_by_server")
     @patch("app.modules.community.repository.find_server_for_member", return_value=None)
     async def test_hides_navigation_from_an_outsider(
         self,
         mock_find_server: AsyncMock,
+        mock_find_categories: AsyncMock,
         mock_find_channels: AsyncMock,
         mock_permissions: AsyncMock,
     ) -> None:
@@ -104,8 +119,41 @@ class TestGetServerNavigation:
         assert error.value.status_code == 404
         assert error.value.detail == "Server not found"
         mock_find_server.assert_awaited_once()
+        mock_find_categories.assert_not_awaited()
         mock_find_channels.assert_not_awaited()
         mock_permissions.assert_not_awaited()
+
+    @patch("app.modules.community.repository.get_effective_permissions")
+    @patch("app.modules.community.repository.find_channels_by_server")
+    @patch("app.modules.community.repository.find_categories_by_server")
+    @patch("app.modules.community.repository.find_server_for_member")
+    async def test_general_channels_keep_a_null_category_id(
+        self,
+        mock_find_server: AsyncMock,
+        mock_find_categories: AsyncMock,
+        mock_find_channels: AsyncMock,
+        mock_permissions: AsyncMock,
+    ) -> None:
+        server_id = uuid4()
+        mock_find_server.return_value = SimpleNamespace(
+            id=server_id, name="Study Group", icon_url=None
+        )
+        mock_find_categories.return_value = []
+        mock_find_channels.return_value = [
+            SimpleNamespace(
+                id=uuid4(),
+                category_id=None,
+                name="general",
+                kind="text",
+                topic="",
+                version=1,
+            )
+        ]
+        mock_permissions.return_value = (True, set())
+
+        navigation = await get_server_navigation(AsyncMock(), uuid4(), server_id)
+
+        assert navigation.channels[0].category_id is None
 
 
 class TestListMemberServers:

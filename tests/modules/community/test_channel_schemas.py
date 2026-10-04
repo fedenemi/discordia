@@ -95,6 +95,23 @@ class TestUpdateChannelRequest:
         request = UpdateChannelRequest(topic="   ", version=2)
         assert request.topic == ""
 
+    def test_distinguishes_an_omitted_category_from_an_explicit_uuid(self) -> None:
+        category_id = uuid4()
+
+        omitted = UpdateChannelRequest(topic="Updated", version=1)
+        assigned = UpdateChannelRequest(category_id=category_id, version=1)
+
+        assert omitted.category_id is None
+        assert "category_id" not in omitted.model_fields_set
+        assert assigned.category_id == category_id
+        assert "category_id" in assigned.model_fields_set
+
+    def test_explicit_null_category_is_a_valid_change_to_general(self) -> None:
+        request = UpdateChannelRequest(category_id=None, version=1)
+
+        assert request.category_id is None
+        assert request.model_fields_set == {"category_id", "version"}
+
     @pytest.mark.parametrize(
         "payload",
         [
@@ -103,7 +120,9 @@ class TestUpdateChannelRequest:
             {"topic": None, "version": 1},
             {"topic": "valid", "version": 0},
             {"topic": "valid", "version": True},
-            {"topic": "valid", "version": 1, "category_id": str(uuid4())},
+            {"topic": "valid"},
+            {"topic": "valid", "version": "1"},
+            {"topic": "valid", "version": 1, "unexpected": True},
         ],
     )
     def test_rejects_empty_null_stale_or_extra_input(self, payload: dict[str, object]) -> None:

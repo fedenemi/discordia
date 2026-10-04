@@ -161,3 +161,74 @@ async def test_navigation_get_returns_the_topic_persisted_during_creation(
     )
     assert navigation_channel["topic"] == "Release announcements"
     assert navigation_channel["version"] == 1
+
+
+@pytest.mark.integration
+async def test_category_and_channel_movement_persist_across_fresh_navigation_sessions(
+    database_connection: AsyncConnection,
+) -> None:
+    server_id, owner_user_id, _, _ = await _seed_server_with_member(database_connection)
+    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        channel = await create_channel(
+            session,
+            server_id=server_id,
+            category_id=None,
+            name="project-room",
+            kind="text",
+        )
+
+    app = create_app()
+
+    async def fresh_database_session():
+        async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+            yield session
+
+    app.dependency_overrides[get_session] = fresh_database_session
+    headers = {"X-Discordia-User-Id": str(owner_user_id)}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        category_response = await client.post(
+            f"/api/v1/servers/{server_id}/categories",
+            json={"name": "Project Rooms"},
+            headers=headers,
+        )
+        assert category_response.status_code == 201
+        category_id = category_response.json()["id"]
+
+        move_response = await client.patch(
+            f"/api/v1/servers/{server_id}/channels/{channel.id}",
+            json={"category_id": category_id, "version": 1},
+            headers=headers,
+        )
+        assert move_response.status_code == 200
+        assert move_response.json()["category_id"] == category_id
+
+        reloaded = await client.get(
+            f"/api/v1/servers/{server_id}",
+            headers=headers,
+        )
+        assert reloaded.status_code == 200
+        assert reloaded.headers["Cache-Control"] == "no-store"
+        assert {item["id"] for item in reloaded.json()["categories"]} == {category_id}
+        reloaded_channel = next(
+            item for item in reloaded.json()["channels"] if item["id"] == str(channel.id)
+        )
+        assert reloaded_channel["category_id"] == category_id
+        assert reloaded_channel["version"] == 2
+
+        general_response = await client.patch(
+            f"/api/v1/servers/{server_id}/channels/{channel.id}",
+            json={"category_id": None, "version": 2},
+            headers=headers,
+        )
+        assert general_response.status_code == 200
+        assert general_response.json()["category_id"] is None
+
+        reloaded_general = await client.get(
+            f"/api/v1/servers/{server_id}",
+            headers=headers,
+        )
+        general_channel = next(
+            item for item in reloaded_general.json()["channels"] if item["id"] == str(channel.id)
+        )
+        assert general_channel["category_id"] is None
+        assert general_channel["version"] == 3
