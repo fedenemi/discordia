@@ -961,29 +961,31 @@ async def test_category_uniqueness_migration_round_trip(
 
     async with runtime_engine.begin() as connection:
         identifiers = await _create_community(connection, name="Legacy Categories")
-        await connection.execute(
-            insert(Category),
-            [
-                {
-                    "id": uuid4(),
-                    "server_id": identifiers.server_id,
-                    "name": "Duplicate",
-                },
-                {
-                    "id": uuid4(),
-                    "server_id": identifiers.server_id,
-                    "name": "Duplicate",
-                },
-            ],
-        )
+    try:
+        async with runtime_engine.begin() as connection:
+            await connection.execute(
+                insert(Category),
+                [
+                    {
+                        "id": uuid4(),
+                        "server_id": identifiers.server_id,
+                        "name": "Duplicate",
+                    },
+                    {
+                        "id": uuid4(),
+                        "server_id": identifiers.server_id,
+                        "name": "Duplicate",
+                    },
+                ],
+            )
 
-    run_migration("upgrade", "head", should_succeed=False)
-    assert await migration_state() == ("0004_manage_messages", True, False)
-
-    async with runtime_engine.begin() as connection:
-        await connection.execute(
-            delete(Category).where(Category.server_id == identifiers.server_id)
-        )
+        run_migration("upgrade", "head", should_succeed=False)
+        assert await migration_state() == ("0003_owner_membership_backfill", True, False)
+    finally:
+        async with runtime_engine.begin() as connection:
+            await connection.execute(
+                delete(Category).where(Category.server_id == identifiers.server_id)
+            )
 
     run_migration("upgrade", "head")
     assert await migration_state() == ("0005_category_name_uniqueness", True, True)
