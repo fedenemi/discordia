@@ -55,6 +55,14 @@ Generate a revision after adding or changing models:
 uv run alembic revision --autogenerate -m "change description"
 ```
 
+Migration `0004_category_name_uniqueness` must run before starting the updated
+service. It adds one exact normalized category name per
+server. The migration stops when existing rows contain duplicate
+`(server_id, name)` pairs; it deliberately does not rename or delete those
+rows, so resolve them explicitly before retrying. Roll back the application
+before downgrading to `0003_owner_membership_backfill`; the downgrade removes
+only the category-name constraint.
+
 ## Run
 
 ```bash
@@ -88,12 +96,26 @@ newest membership first, in pages of up to 100. Pass the returned `next_cursor`
 as `cursor` for the next page; a missing or foreign cursor is rejected. No
 server names or membership lists are cached in the client as authority.
 
-`GET /api/v1/servers/{server_id}` returns each channel's current `topic` and
-`version`. Authorized owners, administrators, and members with
-`manage_channels` can send `PATCH /api/v1/servers/{server_id}/channels/{channel_id}`
-with `name` and/or `topic` plus the last observed `version`. A successful update
-increments the version and returns the complete channel; a stale version or a
-duplicate name in the same category returns `409` without overwriting data.
+`GET /api/v1/servers/{server_id}` returns categories and each channel's current
+`category_id`, `topic`, and `version`, so a client can regroup navigation after
+a reload. `category_id: null` is the synthetic **General** grouping; General is
+not stored as a category row. Categories are returned in stable creation order.
+Owners, administrators, and members with `manage_channels` can create a
+category with `POST /api/v1/servers/{server_id}/categories`. Names are trimmed,
+must be non-empty printable text of at most 100 characters, and are unique per
+server. A duplicate name returns `409`; an unauthorized member receives
+`403 {"detail":"Missing required permission"}`, and a non-member receives
+`404 {"detail":"Server not found"}`.
+
+The same authorized members can send
+`PATCH /api/v1/servers/{server_id}/channels/{channel_id}` with `name`, `topic`,
+and/or `category_id` plus the last observed `version`. Omitting `category_id`
+preserves its placement, a category UUID moves the channel only when that
+category belongs to the same server, and `category_id: null` moves it to
+General. A successful update increments the version and returns the complete
+channel; a stale version or duplicate name in the destination category returns
+`409` without overwriting data. A missing or cross-server category returns
+`404`. Manual category or channel ordering is not part of this API.
 Owners and members with `manage_channels` or `administrator` can create text and
 voice channels with `POST /api/v1/servers/{server_id}/channels`, which returns
 `201` with the created channel. A member without either grant receives
