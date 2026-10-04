@@ -85,3 +85,15 @@ async def list_administrative_users(
         users=page,
         next_cursor=page[-1].id if len(rows) > query.limit else None,
     )
+
+
+class AdministrativeAccountNotFoundError(Exception):
+    """Report an absent target only after the actor has passed staff authorization."""
+
+
+@dataclass(frozen=True, slots=True)
+class LockedAdministrativeAccount:
+    """Expose only the state required for a serialized account transition."""
+
+    status: AccountStatus
+    security_version: int
