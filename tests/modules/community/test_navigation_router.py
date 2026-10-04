@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 from app.core.factory import create_app
 from app.db.session import get_session
 from app.modules.community.schemas import (
+    NavigationCategoryResponse,
     NavigationChannelResponse,
     NavigationServerResponse,
     ServerListResponse,
@@ -32,21 +33,34 @@ async def client() -> AsyncClient:
 
 def _navigation_response(server_id: UUID) -> ServerNavigationResponse:
     """Build a representative member-visible navigation response."""
+    category_id = uuid4()
     return ServerNavigationResponse(
         server=NavigationServerResponse(
             id=server_id,
             name="Study Group",
             icon_url="https://cdn.example.com/study-group.png",
         ),
+        categories=[
+            NavigationCategoryResponse(id=category_id, name="Study Rooms"),
+            NavigationCategoryResponse(id=uuid4(), name="Voice"),
+        ],
         channels=[
             NavigationChannelResponse(
                 id=uuid4(),
+                category_id=category_id,
                 name="general",
                 kind="text",
                 topic="General discussion",
                 version=2,
             ),
-            NavigationChannelResponse(id=uuid4(), name="lounge", kind="voice", topic="", version=1),
+            NavigationChannelResponse(
+                id=uuid4(),
+                category_id=None,
+                name="lounge",
+                kind="voice",
+                topic="",
+                version=1,
+            ),
         ],
         can_delete_channels=True,
     )
@@ -76,6 +90,11 @@ class TestGetServerNavigation:
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
         assert response.json() == mock_get_navigation.return_value.model_dump(mode="json")
+        assert response.json()["categories"][0]["name"] == "Study Rooms"
+        assert response.json()["channels"][0]["category_id"] == str(
+            mock_get_navigation.return_value.categories[0].id
+        )
+        assert response.json()["channels"][1]["category_id"] is None
         mock_get_navigation.assert_awaited_once_with(ANY, user_id, server_id)
 
     @patch(
