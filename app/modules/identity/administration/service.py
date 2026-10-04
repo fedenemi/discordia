@@ -1,12 +1,15 @@
-"""Authorize global account reads and coordinate live cursor pagination.
+"""Authorize account discovery and coordinate staff account reactivation.
 
 Gateway authenticates current account/session identity; this Users capability owns
 permission to enumerate private account emails. The narrow repository boundary
 keeps authorization and continuation policy independent of SQLAlchemy.
+Reactivation applies the same staff authority while coordinating one atomic
+state, audit and credential transition through an operation-specific contract.
 """
 
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
@@ -85,3 +88,70 @@ async def list_administrative_users(
         users=page,
         next_cursor=page[-1].id if len(rows) > query.limit else None,
     )
+
+
+class AdministrativeAccountNotFoundError(Exception):
+    """Report an absent target only after the actor has passed staff authorization."""
+
+
+@dataclass(frozen=True, slots=True)
+class LockedAdministrativeAccount:
+    """Expose only the state required for a serialized account transition."""
+
+    status: AccountStatus
+    security_version: int
+
+
+class AccountReactivationRepository(Protocol):
+    """Own one atomic transition without choosing administrative policy.
+
+    The account lock precedes session writes, matching login, refresh and reset.
+    Audit and outbox rows commit with the state change or roll back with it.
+    """
+
+    def transaction(self) -> AbstractAsyncContextManager: ...
+
+    async def lock_account(self, user_id: UUID) -> LockedAdministrativeAccount | None: ...
+
+    async def activate_account(self, user_id: UUID, changed_at: datetime) -> None: ...
+
+    async def revoke_sessions(self, user_id: UUID, revoked_at: datetime) -> list[UUID]: ...
+
+    def record_reactivation(
+        self, user_id: UUID, actor_id: UUID, security_version: int, changed_at: datetime
+    ) -> None: ...
+
+    def add_revocation_event(
+        self, user_id: UUID, session_id: UUID, revoked_at: datetime
+    ) -> None: ...
+
+
+async def reactivate_account(
+    repository: AccountReactivationRepository, actor: AdministrativeActor, user_id: UUID
+) -> None:
+    """Restore account access without restoring credentials issued before suspension.
+
+    Authorization precedes target discovery. An already-active account is a no-op,
+    so retries cannot revoke a subsequent login or duplicate audit history.
+    Account-first locking serializes competing reactivations and session mutations.
+    Advancing the version invalidates access tokens; explicit session revocation is
+    required because refresh otherwise issues tokens using the current version.
+    Existing revocations remain untouched. Residual sessions get durable revocation
+    events, while reactivation never creates a replacement login.
+    """
+    if not actor.is_staff:
+        raise StaffRequiredError
+    async with repository.transaction():
+        account = await repository.lock_account(user_id)
+        if account is None:
+            raise AdministrativeAccountNotFoundError
+        if account.status == "active":
+            return
+        changed_at = datetime.now(UTC)
+        await repository.activate_account(user_id, changed_at)
+        revoked = await repository.revoke_sessions(user_id, changed_at)
+        repository.record_reactivation(
+            user_id, actor.user_id, account.security_version + 1, changed_at
+        )
+        for session_id in revoked:
+            repository.add_revocation_event(user_id, session_id, changed_at)

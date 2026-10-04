@@ -1,18 +1,26 @@
-"""Read minimal administrative account pages from Users-owned PostgreSQL.
+"""Read administrative account pages and persist serialized reactivation.
 
 The caller owns the operation-scoped session and must authorize before these
 queries. Account/profile rows share one owner, so a single join provides names
 without remote calls, N+1 lookups, or loading credentials into application memory.
+Reactivation uses a separate adapter and an account-first transaction so reads
+never acquire mutation locks and writes cannot partially restore account access.
 """
 
+from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, or_, select, tuple_
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import func, or_, select, tuple_, update
+from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 
 from app.modules.identity.administration.schemas import AccountStatus, AdminUserSummary
-from app.modules.identity.administration.service import UserListPosition
-from app.modules.identity.models import Profile, User
+from app.modules.identity.administration.service import (
+    LockedAdministrativeAccount,
+    UserListPosition,
+)
+from app.modules.identity.models import AccountAction, Profile, User
+from app.modules.identity.models import Session as LoginSession
+from app.modules.identity.sessions.revocation import new_session_revocation_event
 
 
 class SqlAlchemyAdministrativeUserRepository:
@@ -75,3 +83,80 @@ def _filter_accounts(statement, q: str, status: AccountStatus | None):
     if status is not None:
         statement = statement.where(User.status == status)
     return statement
+
+
+class SqlAlchemyAccountReactivationRepository:
+    """Commit reactivation, session invalidation and audit in one scoped transaction.
+
+    A fresh request session locks the account before touching sessions, matching
+    other identity mutations. The application chooses whether a transition is
+    necessary. Failed writes leave the suspended account unchanged.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    def transaction(self) -> AsyncSessionTransaction:
+        """Commit successful orchestration and roll back any failure."""
+        return self._session.begin()
+
+    async def lock_account(self, user_id: UUID) -> LockedAdministrativeAccount | None:
+        """Hold the account lock until commit without loading credential fields."""
+        row = (
+            await self._session.execute(
+                select(User.status, User.security_version)
+                .where(User.id == user_id)
+                .with_for_update()
+            )
+        ).one_or_none()
+        return LockedAdministrativeAccount(row.status, row.security_version) if row else None
+
+    async def activate_account(self, user_id: UUID, changed_at: datetime) -> None:
+        """Advance the version on the locked account without resetting history."""
+        await self._session.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(
+                status="active", security_version=User.security_version + 1, updated_at=changed_at
+            )
+        )
+
+    async def revoke_sessions(self, user_id: UUID, revoked_at: datetime) -> list[UUID]:
+        """Invalidate residual suspension sessions while preserving earlier reasons.
+
+        The existing suspension reason describes why old credentials cannot return.
+        RETURNING selects changed rows so repeats cannot duplicate outbox events.
+        """
+        return list(
+            (
+                await self._session.execute(
+                    update(LoginSession)
+                    .where(LoginSession.user_id == user_id, LoginSession.revoked_at.is_(None))
+                    .values(revoked_at=revoked_at, revocation_reason="suspension")
+                    .returning(LoginSession.id)
+                )
+            ).scalars()
+        )
+
+    def record_reactivation(
+        self, user_id: UUID, actor_id: UUID, security_version: int, changed_at: datetime
+    ) -> None:
+        """Stage the staff-attributed transition at its unique new account version."""
+        self._session.add(
+            AccountAction(
+                user_id=user_id,
+                actor_user_id=actor_id,
+                origin="staff",
+                action="reactivated",
+                security_version=security_version,
+                created_at=changed_at,
+            )
+        )
+
+    def add_revocation_event(self, user_id: UUID, session_id: UUID, revoked_at: datetime) -> None:
+        """Reuse the existing outbox contract for each newly revoked session."""
+        self._session.add(
+            new_session_revocation_event(
+                user_id=user_id, session_id=session_id, revoked_at=revoked_at
+            )
+        )

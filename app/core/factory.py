@@ -36,11 +36,13 @@ from app.modules.identity.accounts.router import (
 )
 from app.modules.identity.accounts.router import router as identity_registration_router
 from app.modules.identity.administration.router import (
+    administrative_account_not_found_handler,
     invalid_user_list_cursor_handler,
     staff_required_handler,
 )
 from app.modules.identity.administration.router import router as identity_administration_router
 from app.modules.identity.administration.service import (
+    AdministrativeAccountNotFoundError,
     InvalidUserListCursorError,
     StaffRequiredError,
 )
@@ -277,6 +279,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(identity_administration_router)
     application.include_router(identity_internal_router)
     application.add_exception_handler(StaffRequiredError, staff_required_handler)
+    application.add_exception_handler(
+        AdministrativeAccountNotFoundError, administrative_account_not_found_handler
+    )
     application.add_exception_handler(InvalidUserListCursorError, invalid_user_list_cursor_handler)
     application.add_exception_handler(InvalidCredentialsError, invalid_credentials_handler)
     application.add_exception_handler(

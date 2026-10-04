@@ -189,8 +189,38 @@ bash tests/integration/assert-admin-users-flow.sh
 ```
 
 It builds real Users and Gateway, uses disposable databases and dynamic ports,
-and removes only its own stack. PostgreSQL repository cases also run under
+and removes only its own stack. It also verifies reactivation with fixture-only
+suspension, old access/refresh rejection and a fresh login/profile. PostgreSQL cases run under
 `RUN_POSTGRES_INTEGRATION_TESTS=1` with the existing integration fixtures.
+
+## Administrative account reactivation
+
+Staff sends `POST /api/v1/users/admin/{user_id}/reactivations` through Gateway;
+no request body is required. Users reuses the trusted administrative identity
+and authorizes global staff before looking up the target account. A community
+role does not grant this capability. Existing protected Gateway routing covers
+this endpoint without configuration changes.
+
+Success returns a non-cacheable `204` with no body, including when the account
+is already active. Missing/invalid identity returns `401`, non-staff returns
+`403 {"detail": "Platform staff required"}`, an authorized unknown target returns
+`404 {"detail": "Account not found"}`, and an invalid UUID returns the existing
+scrubbed `422 invalid_request`. These responses use `Cache-Control: no-store`.
+
+For a suspended account, one account-first locked transaction restores `active`,
+advances the security version, updates the account timestamp and records a staff
+`reactivated` action at the new version. It also revokes any remaining unrevoked
+sessions with the existing `suspension` reason and writes a standard
+`users.session_revoked.v1` outbox event per newly revoked session. Existing
+revocation timestamps and reasons are preserved. All writes commit or roll back
+together. The existing publisher delivers these events when enabled.
+
+Old access tokens and refresh credentials remain invalid; reactivation does not
+create a session. The user must log in again before accessing their profile.
+Repeated or concurrent reactivation of an active account does not change its
+version, audit or sessions, including a new login created after reactivation.
+No migration, dependency or environment variable is added. Suspension itself
+and the Backoffice confirmation UI remain separate capabilities.
 
 ## Profiles and avatar uploads
 
