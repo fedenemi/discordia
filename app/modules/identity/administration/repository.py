@@ -7,6 +7,8 @@ Reactivation uses a separate adapter and an account-first transaction so reads
 never acquire mutation locks and writes cannot partially restore account access.
 """
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime
 from uuid import UUID
 
@@ -160,3 +162,89 @@ class SqlAlchemyAccountReactivationRepository:
                 user_id=user_id, session_id=session_id, revoked_at=revoked_at
             )
         )
+
+
+class SqlAlchemyAccountSuspensionTransaction:
+    """Execute the persistence steps selected by one staff suspension service call.
+
+    The account lock precedes session changes, matching login, refresh, and reset.
+    State and outbox rows remain inside the request transaction; later RabbitMQ
+    delivery is at-least-once and does not guarantee an immediate socket close.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def lock_account(self, user_id: UUID) -> LockedAdministrativeAccount | None:
+        row = (
+            await self._session.execute(
+                select(User.status, User.security_version)
+                .where(User.id == user_id)
+                .with_for_update()
+            )
+        ).one_or_none()
+        return LockedAdministrativeAccount(row.status, row.security_version) if row else None
+
+    async def mark_suspended(
+        self, user_id: UUID, security_version: int, updated_at: datetime
+    ) -> None:
+        await self._session.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(status="suspended", security_version=security_version, updated_at=updated_at)
+        )
+
+    async def revoke_unrevoked_sessions(
+        self, *, user_id: UUID, revoked_at: datetime, reason: str
+    ) -> list[UUID]:
+        return list(
+            (
+                await self._session.execute(
+                    update(LoginSession)
+                    .where(LoginSession.user_id == user_id, LoginSession.revoked_at.is_(None))
+                    .values(revoked_at=revoked_at, revocation_reason=reason)
+                    .returning(LoginSession.id)
+                )
+            ).scalars()
+        )
+
+    def add_account_action(
+        self,
+        *,
+        user_id: UUID,
+        actor_user_id: UUID,
+        security_version: int,
+        created_at: datetime,
+    ) -> None:
+        self._session.add(
+            AccountAction(
+                user_id=user_id,
+                actor_user_id=actor_user_id,
+                origin="staff",
+                action="suspended",
+                security_version=security_version,
+                reason=None,
+                created_at=created_at,
+            )
+        )
+
+    def add_session_revocation_event(
+        self, *, user_id: UUID, session_id: UUID, revoked_at: datetime
+    ) -> None:
+        self._session.add(
+            new_session_revocation_event(
+                user_id=user_id, session_id=session_id, revoked_at=revoked_at
+            )
+        )
+
+
+class SqlAlchemyAccountSuspensionRepository:
+    """Provide an isolated transaction for each account-suspension command."""
+
+    def __init__(self, session_factory) -> None:
+        self._session_factory = session_factory
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[SqlAlchemyAccountSuspensionTransaction]:
+        async with self._session_factory() as session, session.begin():
+            yield SqlAlchemyAccountSuspensionTransaction(session)
