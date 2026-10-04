@@ -35,6 +35,15 @@ from app.modules.identity.accounts.router import (
     weak_password_handler,
 )
 from app.modules.identity.accounts.router import router as identity_registration_router
+from app.modules.identity.administration.router import (
+    administrative_account_not_found_handler,
+    staff_required_handler,
+)
+from app.modules.identity.administration.router import router as identity_administration_router
+from app.modules.identity.administration.service import (
+    AdministrativeAccountNotFoundError,
+    StaffRequiredError,
+)
 from app.modules.identity.passwords import WeakPasswordError
 from app.modules.identity.recovery.publisher import RecoveryPublisherWorker
 from app.modules.identity.recovery.publisher_repository import (
@@ -264,6 +273,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(identity_registration_router)
     application.include_router(identity_recovery_router)
     application.include_router(identity_router)
+    application.include_router(identity_administration_router)
     application.include_router(profile_router)
     application.include_router(identity_internal_router)
     application.add_exception_handler(InvalidCredentialsError, invalid_credentials_handler)
@@ -294,5 +304,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.add_exception_handler(ProfileNotFoundError, profile_not_found_handler)
     application.add_exception_handler(ProfileValidationError, profile_validation_error_handler)
     application.add_exception_handler(AvatarUploadError, avatar_upload_error_handler)
+    application.add_exception_handler(StaffRequiredError, staff_required_handler)
+    application.add_exception_handler(
+        AdministrativeAccountNotFoundError,
+        administrative_account_not_found_handler,
+    )
 
     return application
