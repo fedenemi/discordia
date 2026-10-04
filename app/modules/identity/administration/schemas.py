@@ -3,7 +3,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 AccountStatus = Literal["active", "suspended"]
 
@@ -25,3 +25,16 @@ class AdminUserListQuery(BaseModel):
         if "\x00" in value:
             raise ValueError("Search must not contain null characters")
         return value.strip()
+
+
+class AdminUserSummary(BaseModel):
+    id: UUID
+    email: str
+    name: str
+    status: AccountStatus
+    created_at: AwareDatetime
+
+
+class AdminUserListResponse(BaseModel):
+    users: list[AdminUserSummary]
+    next_cursor: UUID | None
