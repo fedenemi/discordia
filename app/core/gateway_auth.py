@@ -7,10 +7,37 @@ current-session validation call. Health probes stay credential-free.
 """
 
 from hmac import compare_digest
+from uuid import UUID
 
+from fastapi import HTTPException, Request, status
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import GatewayIngressSettings
+
+
+def get_authenticated_user_id(request: Request) -> UUID:
+    """Return the one current identity that Gateway authenticated for this request.
+
+    Gateway removes client-provided identity headers after current-session validation,
+    then injects its authoritative user ID. Users still validates the exact single
+    canonical UUID because a missing or ambiguous identity must not select an account.
+    The ingress credential middleware protects public deployments; re-validating a JWT
+    here would duplicate Gateway work and could bypass current revocation state.
+    """
+    values = request.headers.getlist("X-Discordia-User-Id")
+    try:
+        if len(values) != 1:
+            raise ValueError
+        user_id = UUID(values[0])
+        if str(user_id) != values[0]:
+            raise ValueError
+        return user_id
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+            headers={"Cache-Control": "no-store"},
+        ) from None
 
 
 class GatewayServiceAuthMiddleware:
