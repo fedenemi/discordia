@@ -97,6 +97,7 @@ Application clients must use the gateway.
 | Login | `http://127.0.0.1:8000/api/v1/users/sessions` | `http://127.0.0.1:18000/api/v1/users/sessions` |
 | Refresh | `http://127.0.0.1:8000/api/v1/users/sessions/refresh` | `http://127.0.0.1:18000/api/v1/users/sessions/refresh` |
 | Logout | `http://127.0.0.1:8000/api/v1/users/sessions/current` | `http://127.0.0.1:18000/api/v1/users/sessions/current` |
+| Account suspension | `http://127.0.0.1:8000/api/v1/users/admin/{user_id}/suspensions` | `http://127.0.0.1:18000/api/v1/users/admin/{user_id}/suspensions` |
 
 `POST /internal/v1/session-validations` is the internal Gateway contract and must not
 be published as a client route. Cookie refresh/logout requires
@@ -108,6 +109,33 @@ browser origin in the allowlist for the HTTPS deployment.
 Render production requires the runtime-only `GATEWAY_SERVICE_CREDENTIAL` on both
 client and session-validation routes. Kong injects it after stripping any
 client-supplied value; liveness and readiness remain public.
+
+## Administrative account suspension
+
+`POST /api/v1/users/admin/{user_id}/suspensions` suspends one existing account.
+It has no request body and returns an empty `204` when the account was suspended or
+was already suspended. Application clients, including Backoffice, must call this
+route through Gateway; the direct Users URLs above are for local diagnostics and
+development only, and the private Users port is not a client API.
+
+Gateway validates the caller's current session, removes client-supplied identity
+headers, and supplies the canonical identity and staff context to Users. Users still
+authorizes the staff flag before looking up the target, so an authenticated non-staff
+caller receives `403 staff_required` without learning whether that account exists.
+Missing, ambiguous, or non-canonical Gateway identity context receives `401`;
+an authorized staff caller receives `404 account_not_found` for an unknown target;
+and an invalid target UUID receives the standard safe `422 invalid_request` response.
+Every response is `Cache-Control: no-store`.
+
+The first successful transition sets the target status to `suspended`, advances its
+security version once, records a staff-attributed audit action, revokes every active
+session with reason `suspension`, and creates one existing-format
+`users.session_revoked.v1` outbox row for each session that changed. These writes
+commit together. Repeated and concurrent suspension requests are idempotent: they
+return `204` without another version advance, audit action, revocation, or event.
+The synchronous Gateway session check rejects old credentials after the commit; the
+outbox publisher later asks Communications to evict already-open sockets and may be
+delayed while RabbitMQ is unavailable.
 
 An enabled recovery request accepts `{"email":"learner@example.com"}` and always
 returns HTTP `202` with a generic message for valid input. Users stores only the
