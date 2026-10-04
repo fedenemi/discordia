@@ -127,7 +127,11 @@ async def find_server_for_member(
     statement = (
         select(Server)
         .join(Membership, Membership.server_id == Server.id)
-        .where(Server.id == server_id, Membership.user_id == user_id)
+        .where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            Membership.user_id == user_id,
+        )
     )
     result = await session.execute(statement)
     return result.scalar_one_or_none()
@@ -160,7 +164,7 @@ async def list_servers_for_member(
     statement = (
         select(Server, Membership)
         .join(Membership, Membership.server_id == Server.id)
-        .where(Membership.user_id == user_id)
+        .where(Server.suspended_at.is_(None), Membership.user_id == user_id)
         .order_by(Membership.joined_at.desc(), Membership.id.desc())
         .limit(limit + 1)
     )
@@ -321,7 +325,7 @@ async def find_internal_channel_access(
     ownership, permission, channel kind, and access version together.
     """
 
-    access_conditions = [_channel_access_filter(permission)]
+    access_conditions = [Server.suspended_at.is_(None), _channel_access_filter(permission)]
     if server_id is not None:
         access_conditions.append(Server.id == server_id)
     if permission in ("send_messages", "manage_messages"):
@@ -396,7 +400,11 @@ async def find_visible_text_channels(
             Channel,
             and_(Channel.server_id == Server.id, Channel.kind == "text", cursor_position),
         )
-        .where(Server.id == server_id, _channel_access_filter("view_channels"))
+        .where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            _channel_access_filter("view_channels"),
+        )
         .order_by(Channel.created_at.asc().nulls_last(), Channel.id.asc().nulls_last())
         .limit(limit + 1)
     )
@@ -719,10 +727,17 @@ class SqlAlchemyInvitationRepository:
         self._session = session
 
     async def lock_server(self, server_id: UUID) -> bool:
-        """Serialize community mutations without acquiring an invitation lock first."""
+        """Lock only an active server before an invitation-related operation.
+
+        A suspended server intentionally looks unavailable to invitation flows.
+        The server-first lock order still serializes a suspension with a redemption,
+        so a committed suspension cannot race a newly admitted member.
+        """
         return (
             await self._session.scalar(
-                select(Server.id).where(Server.id == server_id).with_for_update()
+                select(Server.id)
+                .where(Server.id == server_id, Server.suspended_at.is_(None))
+                .with_for_update()
             )
             is not None
         )
@@ -840,7 +855,11 @@ class SqlAlchemyInvitationRepository:
             )
             .select_from(Server)
             .join(Membership, Membership.server_id == Server.id)
-            .where(Server.id == server_id, Membership.user_id == user_id)
+            .where(
+                Server.id == server_id,
+                Server.suspended_at.is_(None),
+                Membership.user_id == user_id,
+            )
         )
         row = result.one_or_none()
         return InvitationActor(*row) if row is not None else None
