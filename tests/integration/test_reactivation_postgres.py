@@ -1,5 +1,6 @@
 """Prove serialized reactivation, rollback and old-credential rejection on PostgreSQL."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -12,6 +13,12 @@ from app.modules.identity.administration.repository import SqlAlchemyAccountReac
 from app.modules.identity.administration.service import AdministrativeActor, reactivate_account
 from app.modules.identity.models import AccountAction, IdentityOutbox, User
 from app.modules.identity.models import Session as LoginSession
+from app.modules.identity.sessions.lifecycle import SessionValidationClaims
+from app.modules.identity.sessions.login import NewSession
+from app.modules.identity.sessions.repository import (
+    SqlAlchemyLoginUnitOfWork,
+    SqlAlchemySessionLifecycleRepository,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -81,6 +88,45 @@ async def perform_reactivation(factory, actor_id, target_id):
         )
 
 
+async def test_parallel_reactivation_is_once_and_old_credentials_remain_invalid(
+    runtime_engine, suspended_account
+):
+    actor_id, target_id, session_ids, hashes, now = suspended_account
+    factory = async_sessionmaker(runtime_engine, expire_on_commit=False)
+    await asyncio.wait_for(
+        asyncio.gather(
+            perform_reactivation(factory, actor_id, target_id),
+            perform_reactivation(factory, actor_id, target_id),
+        ),
+        timeout=5,
+    )
+    async with factory() as session:
+        user = await session.get(User, target_id)
+        assert user.status == "active" and user.security_version == 6
+        actions = (
+            await session.scalars(
+                select(AccountAction)
+                .where(AccountAction.user_id == target_id)
+                .order_by(AccountAction.security_version)
+            )
+        ).all()
+        assert [action.action for action in actions] == ["suspended", "reactivated"]
+        assert actions[1].actor_user_id == actor_id and actions[1].security_version == 6
+        old_logout = await session.get(LoginSession, session_ids[1])
+        assert old_logout.revoked_at == now and old_logout.revocation_reason == "logout"
+        remaining = await session.get(LoginSession, session_ids[0])
+        assert remaining.revoked_at is not None and remaining.revocation_reason == "suspension"
+        events = (
+            await session.scalars(select(IdentityOutbox).where(IdentityOutbox.user_id == target_id))
+        ).all()
+        assert len(events) == 1 and events[0].event_type == "users.session_revoked.v1"
+        assert events[0].payload["session_id"] == str(session_ids[0])
+    lifecycle = SqlAlchemySessionLifecycleRepository(factory)
+    claims = SessionValidationClaims(target_id, session_ids[0], 5)
+    assert await lifecycle.find_current_identity(claims, now) is None
+    assert await lifecycle.rotate_refresh_token(hashes[0], uuid4().bytes * 2, now) is None
+
+
 async def test_audit_failure_rolls_back_state_sessions_and_outbox(
     runtime_engine, suspended_account
 ):
@@ -105,3 +151,49 @@ async def test_audit_failure_rolls_back_state_sessions_and_outbox(
                 select(AccountAction.action).where(AccountAction.user_id == target_id)
             )
         ) == ["suspended"]
+
+
+@pytest.mark.parametrize("operation", ["refresh", "login"])
+async def test_session_operation_waits_for_transition_and_retry_preserves_new_login(
+    runtime_engine, suspended_account, monkeypatch, operation
+):
+    actor_id, target_id, _, hashes, now = suspended_account
+    factory = async_sessionmaker(runtime_engine, expire_on_commit=False)
+    locked, attempted = asyncio.Event(), asyncio.Event()
+    original_activate = SqlAlchemyAccountReactivationRepository.activate_account
+
+    async def paused_activate(repository, user_id, changed_at):
+        locked.set()
+        await asyncio.wait_for(attempted.wait(), timeout=2)
+        await original_activate(repository, user_id, changed_at)
+
+    monkeypatch.setattr(
+        SqlAlchemyAccountReactivationRepository, "activate_account", paused_activate
+    )
+    new_session_id = uuid4()
+
+    async def session_operation():
+        await asyncio.wait_for(locked.wait(), timeout=2)
+        attempted.set()
+        if operation == "refresh":
+            lifecycle = SqlAlchemySessionLifecycleRepository(factory)
+            return await lifecycle.rotate_refresh_token(hashes[0], uuid4().bytes * 2, now)
+        async with SqlAlchemyLoginUnitOfWork(factory).transaction() as transaction:
+            account = await transaction.lock_authentication_candidate(target_id)
+            assert account.status == "active" and account.security_version == 6
+            transaction.add_session(
+                NewSession(
+                    new_session_id, target_id, uuid4().bytes * 2, now, now + timedelta(days=1)
+                )
+            )
+        return new_session_id
+
+    _, result = await asyncio.wait_for(
+        asyncio.gather(perform_reactivation(factory, actor_id, target_id), session_operation()),
+        timeout=5,
+    )
+    assert result == (None if operation == "refresh" else new_session_id)
+    await perform_reactivation(factory, actor_id, target_id)
+    if operation == "login":
+        async with factory() as session:
+            assert (await session.get(LoginSession, new_session_id)).revoked_at is None
