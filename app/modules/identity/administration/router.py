@@ -51,7 +51,7 @@ def get_administrative_actor(
     if len(values) != 1 or staff_header not in {"true", "false"}:
         raise HTTPException(
             status_code=401,
-            detail="Invalid staff identity",
+            detail="Authentication required.",
             headers={"Cache-Control": "no-store"},
         )
     return AdministrativeActor(user_id=user_id, is_staff=staff_header == "true")
