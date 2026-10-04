@@ -8,6 +8,7 @@ staff before any account lookup. Expected errors never echo query or account dat
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.gateway_auth import get_authenticated_user_id
@@ -16,6 +17,8 @@ from app.modules.identity.administration.repository import SqlAlchemyAdministrat
 from app.modules.identity.administration.schemas import AdminUserListQuery, AdminUserListResponse
 from app.modules.identity.administration.service import (
     AdministrativeActor,
+    InvalidUserListCursorError,
+    StaffRequiredError,
     list_administrative_users,
 )
 
@@ -70,3 +73,23 @@ async def list_administrative_users_endpoint(
     )
     response.headers["Cache-Control"] = "no-store"
     return result
+
+
+async def staff_required_handler(_request: Request, _error: StaffRequiredError) -> JSONResponse:
+    """Keep administrative denial stable, value-free and non-cacheable."""
+    return JSONResponse(
+        status_code=403,
+        content={"detail": "Platform staff required"},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def invalid_user_list_cursor_handler(
+    _request: Request, _error: InvalidUserListCursorError
+) -> JSONResponse:
+    """Require pagination restart without disclosing why the anchor disappeared."""
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "Invalid user list cursor"},
+        headers={"Cache-Control": "no-store"},
+    )
