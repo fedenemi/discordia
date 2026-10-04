@@ -143,11 +143,12 @@ walkthrough are maintained in [ADR 0006](adr/0006-password-reset-consumption.md)
 
 ## Administrative account discovery
 
-`identity/administration` owns `GET /api/v1/users/admin`, independently of account
-registration, own-profile editing and suspension. The service authorizes the
+`identity/administration` owns `GET /api/v1/users/admin` and
+`POST /api/v1/users/admin/{user_id}/reactivations`, independently of account
+registration and own-profile editing. The service authorizes the
 Gateway-confirmed global staff actor before reading a cursor or accounts. Its
 `AdministrativeActor` and `StaffRequiredError` are the shared administrative
-contract for future account actions; no suspension behavior is implemented here.
+contract reused by reactivation; suspension behavior remains separate.
 The shared canonical user-ID dependency lives beside ingress authentication in
 `core/gateway_auth.py` and is also used by profiles.
 
@@ -177,6 +178,25 @@ profile projection, N+1 lookup, or disclosure of credential/security/audit field
 The [administrative contract](../README.md#administrative-user-listing) documents
 parameters and safe, non-cacheable errors. The isolated Users/Gateway runner uses
 real authentication and existing routing, without changing other repositories.
+
+## Administrative account reactivation
+
+Account reactivation authorizes staff before target discovery, then holds the
+account row lock for the entire transition. The application decides whether the
+account needs changing; the SQLAlchemy adapter exposes individual writes and one
+transaction context. Changing `suspended` to `active`, advancing the security
+version, recording the staff audit action, revoking residual sessions and staging
+their standard revocation events commit or roll back together. Account-first
+locking matches login, refresh and password reset, serializing their decisions.
+
+The version advance invalidates prior access tokens, but refresh otherwise uses
+the account's current version. Therefore reactivation also explicitly revokes any
+remaining sessions with reason `suspension`, preserving rows already revoked.
+Only newly revoked sessions receive outbox events through the existing builder
+and publisher. Already-active accounts are no-ops: retries cannot duplicate audit
+or revoke a subsequent login. Reactivation does not issue credentials. The
+isolated Users/Gateway runner verifies this contract using fixture-only suspension,
+without requiring the separate administrative suspension endpoint.
 
 ## Persistence and lifecycle
 
