@@ -18,7 +18,9 @@ capability packages are:
 - `sessions`: login, validation, refresh, logout, session transport, credential
   delivery, and account/session locking persistence; and
 - `recovery`: request acceptance, protected-delivery preparation, transport, schemas,
-  and reset/outbox persistence. Future reset consumption belongs here.
+  and reset/outbox persistence; and
+- `administration`: staff-authorized global account-state transitions, starting with
+  account suspension, its audit history, and the associated session-revocation intent.
 
 `identity/models.py` remains the shared relational map imported by Alembic and the
 capability repositories. `identity/security.py` contains concrete password, refresh,
@@ -89,6 +91,32 @@ synchronous authority for new traffic.
 
 The issuance/key rationale is maintained in [ADR 0001](adr/0001-authentication-and-session-identity.md);
 validation, rotation, revocation, origin, and concurrency decisions are maintained in
+[ADR 0002](adr/0002-session-validation-refresh-and-revocation.md).
+
+## Administrative account suspension
+
+`identity/administration` owns the Users-side policy for staff changes to global
+account state. Its router consumes the same strict, Gateway-authenticated user ID as
+the profile capability and accepts exactly one canonical Gateway-provided staff flag.
+Gateway is responsible for stripping public identity headers, but Users remains the
+authorization owner: a non-staff actor is rejected before target discovery.
+
+For `POST /api/v1/users/admin/{user_id}/suspensions`, the service opens one
+Users-owned transaction and locks the target account before session rows. It then
+changes an active account to `suspended`, advances `security_version`, revokes only
+previously active sessions with reason `suspension`, records one staff-attributed
+`AccountAction`, and stages one `users.session_revoked.v1` outbox row per changed
+session. The account-first order matches login, refresh, and password reset: a login
+that committed first is included in the revocation, while a login that waits must
+recheck the now-suspended account. A repeated or concurrent request observes the
+locked suspended state and performs no duplicate write.
+
+The database transaction makes the account state, audit record, session revocations,
+and durable event intent atomic. RabbitMQ publication and Communications socket
+eviction are asynchronous and at-least-once; their consumers must remain duplicate
+tolerant, and a temporary broker failure can delay eviction of an already-open socket.
+Gateway's uncached current-session validation remains the synchronous boundary for
+new protected HTTP requests and WebSocket handshakes. The complete rationale is in
 [ADR 0002](adr/0002-session-validation-refresh-and-revocation.md).
 
 ## Password recovery

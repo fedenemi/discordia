@@ -18,16 +18,19 @@ from app.core.gateway_auth import get_authenticated_user_id
 from app.db.session import get_session
 from app.modules.identity.administration.repository import (
     SqlAlchemyAccountReactivationRepository,
+    SqlAlchemyAccountSuspensionRepository,
     SqlAlchemyAdministrativeUserRepository,
 )
 from app.modules.identity.administration.schemas import AdminUserListQuery, AdminUserListResponse
 from app.modules.identity.administration.service import (
+    AccountSuspensionRepository,
     AdministrativeAccountNotFoundError,
     AdministrativeActor,
     InvalidUserListCursorError,
     StaffRequiredError,
     list_administrative_users,
     reactivate_account,
+    suspend_account,
 )
 
 router = APIRouter(prefix="/api/v1/users", tags=["administration"])
@@ -48,7 +51,7 @@ def get_administrative_actor(
     if len(values) != 1 or staff_header not in {"true", "false"}:
         raise HTTPException(
             status_code=401,
-            detail="Invalid staff identity",
+            detail="Authentication required.",
             headers={"Cache-Control": "no-store"},
         )
     return AdministrativeActor(user_id=user_id, is_staff=staff_header == "true")
@@ -115,6 +118,41 @@ async def reactivate_account_endpoint(
 ) -> Response:
     """Delegate the atomic transition using the existing trusted staff identity."""
     await reactivate_account(SqlAlchemyAccountReactivationRepository(session), actor, user_id)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+def get_account_suspension_repository(request: Request):
+    """Provide the isolated Users transaction required by a suspension command."""
+    return SqlAlchemyAccountSuspensionRepository(request.app.state.session_factory)
+
+
+@router.post(
+    "/admin/{target_user_id}/suspensions",
+    status_code=204,
+    response_class=Response,
+    summary="Suspend a platform account",
+    description=(
+        "Staff only. Invalidates prior sessions and is idempotent when the account is already "
+        "suspended."
+    ),
+    responses={
+        401: {"description": "Invalid identity"},
+        403: {"description": "Platform staff required"},
+        404: {"description": "Account not found"},
+        422: {"description": "Invalid account identifier"},
+    },
+)
+async def suspend_user_account(
+    target_user_id: UUID,
+    actor: Annotated[AdministrativeActor, Depends(get_administrative_actor)],
+    repository: Annotated[AccountSuspensionRepository, Depends(get_account_suspension_repository)],
+) -> Response:
+    """Delegate the account-first atomic transition with the trusted staff identity."""
+    await suspend_account(
+        actor=actor,
+        target_user_id=target_user_id,
+        repository=repository,
+    )
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
