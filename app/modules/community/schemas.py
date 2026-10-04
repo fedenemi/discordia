@@ -248,16 +248,25 @@ class NavigationChannelResponse(BaseModel):
     """Channel data required to render a server navigation entry."""
 
     id: UUID
+    category_id: UUID | None
     name: str
     kind: str
     topic: str
     version: int = Field(gt=0)
 
 
+class NavigationCategoryResponse(BaseModel):
+    """Category data required to regroup a server's navigation channels."""
+
+    id: UUID
+    name: str
+
+
 class ServerNavigationResponse(BaseModel):
     """Accessible server, channels, and current deletion affordance."""
 
     server: NavigationServerResponse
+    categories: list[NavigationCategoryResponse]
     channels: list[NavigationChannelResponse]
     can_delete_channels: bool
 
@@ -313,6 +322,43 @@ class CreateChannelRequest(BaseModel):
         return stripped
 
 
+class CreateCategoryRequest(BaseModel):
+    """Client payload for a category whose visible capitalization is retained."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def name_must_be_normalized(cls, value: object) -> object:
+        """Reject controls before trimming an otherwise printable display label.
+
+        Ordinary outer spaces are presentation noise and may be removed. Control
+        characters are invalid input even at the edges, so trimming must not erase
+        them before validation and silently turn the request into a valid name.
+        """
+        if not isinstance(value, str):
+            return value
+        if "\x00" in value:
+            raise ValueError("Category name must not contain null bytes")
+        if not all(character.isprintable() for character in value):
+            raise ValueError("Category name must only contain printable characters")
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Category name must not be blank")
+        return stripped
+
+
+class CategoryDetailResponse(BaseModel):
+    """Detailed public representation of one server-owned category."""
+
+    id: UUID
+    server_id: UUID
+    name: str
+    created_at: datetime
+
+
 class ChannelDetailResponse(BaseModel):
     """Detailed public representation of a community channel."""
 
@@ -327,12 +373,18 @@ class ChannelDetailResponse(BaseModel):
 
 
 class UpdateChannelRequest(BaseModel):
-    """Partial channel metadata update guarded by an optimistic version."""
+    """Partial channel metadata or placement update guarded by an optimistic version.
+
+    An omitted category keeps the stored placement, while an explicit null moves
+    the channel to the synthetic General grouping. That distinction is preserved
+    through ``model_fields_set`` so a PATCH cannot accidentally detach a channel.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
     topic: str | None = Field(default=None, max_length=1024)
+    category_id: UUID | None = None
     version: StrictInt = Field(gt=0)
 
     @field_validator("name")
@@ -367,8 +419,8 @@ class UpdateChannelRequest(BaseModel):
 
     @model_validator(mode="after")
     def require_at_least_one_change(self) -> "UpdateChannelRequest":
-        if not self.model_fields_set & {"name", "topic"}:
-            raise ValueError("Request must include name or topic")
+        if not self.model_fields_set & {"name", "topic", "category_id"}:
+            raise ValueError("Request must include name, topic, or category_id")
         return self
 
 
