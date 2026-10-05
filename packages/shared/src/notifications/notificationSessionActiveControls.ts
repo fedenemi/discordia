@@ -4,13 +4,18 @@ import type {
   ReadJob,
   ScopeEntry,
 } from './notificationSession.internal';
-import { maximumCounter } from './notificationSession.internal';
+import { isNewerCounter, maximumCounter } from './notificationSession.internal';
 import { NotificationSessionRecovery } from './notificationSessionRecovery';
 
 type RecoveryControl = Extract<
   UnreadLiveControl,
   { type: 'notification.recovery_required.v1' }
 >;
+type RecoveryControlScopes = Readonly<{
+  allIds: readonly string[];
+  ids: readonly string[];
+  freshIds: readonly string[];
+}>;
 
 type ActiveControlsHost = Readonly<{
   scopes: () => Map<string, ScopeEntry>;
@@ -24,14 +29,71 @@ type ActiveControlsHost = Readonly<{
   reauthorizeSuppressed: (ids: readonly string[]) => void;
 }>;
 
-/** Applies active-feed controls and deduplicates repeated recovery requests. */
+/**
+ * Applies validated controls for the active subscription. Receipt ACKs only move
+ * forward over frames actually received. A recovery control requests bounded
+ * snapshots; only a locally observed delivery gap sends resync. Subscription and
+ * scope fences remain owned by the coordinator and recovery manager.
+ */
 export class NotificationSessionActiveControls {
-  private readonly seenRecoveries = new Set<string>();
+  private recoveryControlTarget?: string;
+  private recoveryControlAttemptId?: number;
+  private recoveryControlEpoch?: string;
+  private recoveryControlSequence?: string;
+  private recoveryControlHealthy = false;
+  private readonly pendingRecoveryControls = new Map<string, string>();
 
   constructor(private readonly host: ActiveControlsHost) {}
 
-  reset() {
-    this.seenRecoveries.clear();
+  resetRecoveryControlBarrier() {
+    this.recoveryControlTarget = undefined;
+    this.recoveryControlAttemptId = undefined;
+    this.recoveryControlEpoch = undefined;
+    this.recoveryControlSequence = undefined;
+    this.recoveryControlHealthy = false;
+    this.pendingRecoveryControls.clear();
+  }
+
+  hasPendingRecoveryControl() {
+    return this.recoveryControlTarget !== undefined;
+  }
+
+  noteRecoveryControl(
+    ids: readonly string[],
+    target: string,
+    attempt: ConnectionAttempt,
+  ) {
+    if (!ids.length) return;
+    this.recoveryControlAttemptId = attempt.id;
+    this.recoveryControlTarget = maximumCounter(
+      this.recoveryControlTarget ?? '0',
+      target,
+    );
+    this.recoveryControlEpoch = attempt.heartbeatEpoch;
+    this.recoveryControlSequence = attempt.heartbeatSeq;
+    this.recoveryControlHealthy = false;
+    ids.forEach((id) =>
+      this.pendingRecoveryControls.set(
+        id,
+        maximumCounter(this.pendingRecoveryControls.get(id) ?? '0', target),
+      ),
+    );
+    ids.forEach((id) => {
+      if (this.host.recovery.snapshotCovers(id, target))
+        this.noteRecoveryControlSnapshot(id, target);
+    });
+  }
+
+  noteRecoveryControlSnapshot(scopeId: string, target: string) {
+    const required = this.pendingRecoveryControls.get(scopeId);
+    if (required === undefined || isNewerCounter(required, target)) return;
+    this.pendingRecoveryControls.delete(scopeId);
+    this.finishRecoveryControlBarrier();
+  }
+
+  removeRecoveryControlScopes(ids: readonly string[]) {
+    ids.forEach((id) => this.pendingRecoveryControls.delete(id));
+    this.finishRecoveryControlBarrier();
   }
 
   handle(
@@ -51,7 +113,15 @@ export class NotificationSessionActiveControls {
     } else if (control.type === 'notification.recovery_required.v1') {
       this.handleRecoveryRequired(attempt, control);
     } else if (control.type === 'notification.heartbeat.v1') {
-      this.host.recovery.handleHeartbeat(attempt, control, armHeartbeat);
+      const checkpointAdvanced = this.host.recovery.handleHeartbeat(
+        attempt,
+        control,
+        armHeartbeat,
+      );
+      if (
+        this.noteRecoveryControlHeartbeat(attempt, control, checkpointAdvanced)
+      )
+        this.host.recovery.recoveryControlBarrierChanged();
       if (control.healthy)
         this.host.reauthorizeSuppressed([...this.host.suppressedScopes()]);
     }
@@ -91,16 +161,17 @@ export class NotificationSessionActiveControls {
   ) {
     // ACK confirms receipt before scheduling HTTP work; it does not reconcile
     // unread state. Only the accepted snapshot result advances that coverage.
-    const gap = this.host.recovery.recordStateReceipt(
+    const receipt = this.host.recovery.recordStateReceipt(
       attempt,
       control.subscription_id,
       control.delivery_seq,
     );
+    if (!receipt.newer) return;
     const newer = this.host.recovery.isNewScopeReceipt(
       control.server_id,
       control.delivery_seq,
     );
-    if (gap) {
+    if (receipt.gap) {
       this.recoverAll(attempt, control.subscription_id, control.delivery_seq);
       return;
     }
@@ -122,16 +193,20 @@ export class NotificationSessionActiveControls {
       { type: 'notification.scope_revoked.v1' }
     >,
   ) {
-    const gap = this.host.recovery.recordStateReceipt(
+    const receipt = this.host.recovery.recordStateReceipt(
       attempt,
       control.subscription_id,
       control.delivery_seq,
     );
-    this.host.recovery.isNewScopeReceipt(
-      control.server_id,
-      control.delivery_seq,
-    );
-    if (gap)
+    if (
+      !receipt.newer ||
+      !this.host.recovery.isNewScopeReceipt(
+        control.server_id,
+        control.delivery_seq,
+      )
+    )
+      return;
+    if (receipt.gap)
       this.recoverAll(attempt, control.subscription_id, control.delivery_seq);
     this.host.denyScopes([control.server_id]);
   }
@@ -140,42 +215,95 @@ export class NotificationSessionActiveControls {
     attempt: ConnectionAttempt,
     control: RecoveryControl,
   ) {
-    const gap = this.host.recovery.recordStateReceipt(
+    const receipt = this.host.recovery.recordStateReceipt(
       attempt,
       control.subscription_id,
       control.delivery_seq,
     );
-    const wireIds = this.wireScopeIds(control);
-    if (this.wasRecoverySeen(control, this.recoveryTarget(control, wireIds)))
-      return;
-    const ids = this.recoveryScopeIds(control, wireIds);
-    this.recordScopeReceipts(ids, control.delivery_seq);
+    if (!receipt.newer) return;
+    const scopes = this.receiveRecoveryControlScopes(control, receipt.gap);
+    const resyncPending = attempt.recoveryRequestPending;
+    attempt.recoveryRequestPending = false;
+    const shouldResync = receipt.gap && !resyncPending;
+    // A recovery control is the server's instruction to reconcile its selected
+    // scopes. Its reason and selector do not request a resync; only a delivery
+    // gap observed locally does. Keep the server's scope selector for normal
+    // controls so a scoped recovery stays bounded.
     if (control.reason === 'provider_unavailable') {
-      this.suppressProviderUnavailable(ids, gap, control, attempt);
+      this.suppressProviderUnavailable(
+        scopes.ids,
+        receipt.gap,
+        control,
+        attempt,
+      );
+      if (shouldResync) this.requestResync(attempt, control.subscription_id);
       return;
     }
-    this.ackScopeReceipts(ids, control.delivery_seq);
-    this.resyncRecovery(attempt, control, gap);
-    this.startRecovery(ids, control, gap, attempt);
+    if (this.noteSourceGapControl(attempt, control, scopes.freshIds)) {
+      if (shouldResync) this.requestResync(attempt, control.subscription_id);
+      return;
+    }
+    this.startRecoveryControl(attempt, control, receipt.gap, scopes);
+    if (shouldResync) this.requestResync(attempt, control.subscription_id);
+  }
+
+  private receiveRecoveryControlScopes(control: RecoveryControl, gap: boolean) {
+    const allIds = [...this.host.recoveryScopes().keys()];
+    const selected = gap ? allIds : this.wireScopeIds(control);
+    const ids = selected.filter((id) => this.host.recoveryScopes().has(id));
+    const freshIds = ids.filter((id) =>
+      this.host.recovery.isNewScopeReceipt(id, control.delivery_seq),
+    );
+    this.recordScopeReceipts(freshIds, control.delivery_seq);
+    return { allIds, ids, freshIds };
+  }
+
+  private noteSourceGapControl(
+    attempt: ConnectionAttempt,
+    control: RecoveryControl,
+    freshIds: readonly string[],
+  ) {
+    if (control.reason !== 'source_gap' || !('all' in control)) return false;
+    if (this.host.recovery.hasSourceIncident()) {
+      this.host.recovery.noteSourceGap(
+        freshIds,
+        control.delivery_seq,
+        attempt,
+        true,
+      );
+      return true;
+    }
+    this.host.recovery.rememberSourceGapReceipt(
+      control.delivery_seq,
+      attempt,
+      true,
+    );
+    return false;
+  }
+
+  private startRecoveryControl(
+    attempt: ConnectionAttempt,
+    control: RecoveryControl,
+    gap: boolean,
+    scopes: RecoveryControlScopes,
+  ) {
+    const ids = gap ? scopes.allIds : scopes.freshIds;
+    if (!ids.length) return;
+    this.noteRecoveryControl(ids, control.delivery_seq, attempt);
+    if (gap)
+      this.host.recovery.startGap(ids, control.delivery_seq, attempt, true);
+    else
+      this.host.recovery.startScopedRecovery(
+        ids,
+        control.delivery_seq,
+        attempt,
+      );
   }
 
   private wireScopeIds(control: RecoveryControl) {
     return 'all' in control
-      ? [...this.host.scopes().keys()]
-      : [...control.server_ids];
-  }
-
-  private recoveryTarget(control: RecoveryControl, ids: readonly string[]) {
-    return 'all' in control ? 'all' : [...ids].sort().join(',');
-  }
-
-  private recoveryScopeIds(
-    control: RecoveryControl,
-    wireIds: readonly string[],
-  ) {
-    return control.reason === 'source_gap'
       ? [...this.host.recoveryScopes().keys()]
-      : [...wireIds];
+      : [...control.server_ids];
   }
 
   private recordScopeReceipts(ids: readonly string[], deliverySeq: string) {
@@ -204,49 +332,10 @@ export class NotificationSessionActiveControls {
       );
   }
 
-  private ackScopeReceipts(ids: readonly string[], deliverySeq: string) {
-    for (const id of ids) this.host.recovery.isNewScopeReceipt(id, deliverySeq);
-  }
-
-  private resyncRecovery(
-    attempt: ConnectionAttempt,
-    control: RecoveryControl,
-    gap: boolean,
-  ) {
-    if (gap || control.reason === 'source_gap' || 'all' in control) {
-      attempt.connection.resync({
-        subscription_id: control.subscription_id,
-        all: true,
-      });
-      return;
-    }
-    attempt.connection.resync({
-      subscription_id: control.subscription_id,
-      server_ids: control.server_ids,
-    });
-  }
-
-  private startRecovery(
-    ids: readonly string[],
-    control: RecoveryControl,
-    gap: boolean,
-    attempt: ConnectionAttempt,
-  ) {
-    if (control.reason === 'source_gap') {
-      this.host.recovery.noteSourceGap(ids, control.delivery_seq, attempt);
-    } else if (gap) {
-      this.host.recovery.startGap(
-        [...this.host.recoveryScopes().keys()],
-        control.delivery_seq,
-        attempt,
-      );
-    } else {
-      this.host.recovery.startScopedRecovery(
-        ids,
-        control.delivery_seq,
-        attempt,
-      );
-    }
+  private requestResync(attempt: ConnectionAttempt, subscriptionId: string) {
+    if (attempt.recoveryRequestPending) return;
+    attempt.recoveryRequestPending = true;
+    attempt.connection.resync({ subscription_id: subscriptionId, all: true });
   }
 
   private recoverAll(
@@ -254,19 +343,47 @@ export class NotificationSessionActiveControls {
     subscriptionId: string,
     deliverySeq: string,
   ) {
-    attempt.connection.resync({ subscription_id: subscriptionId, all: true });
     this.host.recovery.startGap(
       [...this.host.recoveryScopes().keys()],
       deliverySeq,
       attempt,
+      true,
     );
+    this.requestResync(attempt, subscriptionId);
   }
 
-  private wasRecoverySeen(control: RecoveryControl, target: string) {
-    const key = `${control.subscription_id}\u0000${control.reason}\u0000${control.delivery_seq}\u0000${target}`;
-    if (this.seenRecoveries.has(key)) return true;
-    if (this.seenRecoveries.size >= 1_000) this.seenRecoveries.clear();
-    this.seenRecoveries.add(key);
-    return false;
+  private noteRecoveryControlHeartbeat(
+    attempt: ConnectionAttempt,
+    control: Extract<UnreadLiveControl, { type: 'notification.heartbeat.v1' }>,
+    checkpointAdvanced: boolean,
+  ) {
+    if (
+      !control.healthy ||
+      !checkpointAdvanced ||
+      this.recoveryControlAttemptId !== attempt.id ||
+      this.recoveryControlTarget === undefined ||
+      isNewerCounter(this.recoveryControlTarget, control.delivery_seq)
+    )
+      return false;
+    const afterReceipt =
+      this.recoveryControlEpoch === undefined ||
+      this.recoveryControlEpoch !== attempt.heartbeatEpoch ||
+      this.recoveryControlSequence === undefined ||
+      BigInt(attempt.heartbeatSeq ?? '0') >
+        BigInt(this.recoveryControlSequence);
+    if (!afterReceipt) return false;
+    this.recoveryControlHealthy = true;
+    return this.finishRecoveryControlBarrier();
+  }
+
+  private finishRecoveryControlBarrier() {
+    if (
+      !this.recoveryControlHealthy ||
+      this.pendingRecoveryControls.size > 0 ||
+      this.recoveryControlTarget === undefined
+    )
+      return false;
+    this.resetRecoveryControlBarrier();
+    return true;
   }
 }
