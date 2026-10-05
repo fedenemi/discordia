@@ -37,11 +37,11 @@ DELETE FROM membership_read_scopes WHERE membership_id = :'fault_membership_id':
 -- Lock only the later scope; traversal and the earlier batch still execute. The
 -- probe writes a later message while mark-all waits here, then releases for 503.
 SET application_name = 'dis273_partial_lock';
-SET statement_timeout = '3500ms';
+SET statement_timeout = '4500ms';
 BEGIN;
 SELECT membership_id FROM membership_read_scopes
 WHERE membership_id = :'membership_id'::uuid FOR UPDATE;
-SELECT pg_sleep(3);
+SELECT pg_sleep(4);
 ROLLBACK;
 \endif
 \if :partial_release
@@ -72,10 +72,10 @@ WHERE id = :'membership_id'::uuid AND user_id = :'user_id'::uuid
 -- repeatable-read snapshot is blocked. Launcher releases this backend promptly
 -- after observing the wait and the activity commit; the GET deadline stays 4s.
 SET application_name = 'dis273_snapshot_lock';
-SET statement_timeout = '3500ms';
+SET statement_timeout = '4500ms';
 BEGIN;
 LOCK TABLE channel_reads IN ACCESS EXCLUSIVE MODE;
-SELECT pg_sleep(3);
+SELECT pg_sleep(4);
 ROLLBACK;
 \endif
 \if :snapshot_release
