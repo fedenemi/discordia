@@ -30,7 +30,7 @@ scope_channel_allowed() {
 }
 
 # Resolve once: admin barriers use these existing disposable containers directly,
-# keeping Compose model parsing outside the three-second lock window.
+# keeping Compose model parsing outside the four-second lock window.
 database_exec() {
   local database=$1
   shift
