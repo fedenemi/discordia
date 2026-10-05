@@ -793,7 +793,13 @@ handle_request() {
         notifications-stop) compose_quiet controller notifications_stop_failed stop notifications ;;
         notifications-start) compose_quiet controller notifications_start_failed up -d --no-deps --wait --wait-timeout 60 notifications ;;
         broker-stop) compose_quiet controller broker_stop_failed stop rabbitmq-test ;;
-        broker-start) compose_quiet controller broker_start_failed up -d --no-deps --wait --wait-timeout 45 rabbitmq-test ;;
+        broker-start)
+          compose_quiet controller broker_start_failed up -d --no-deps --wait --wait-timeout 45 rabbitmq-test
+          # Broker health precedes the existing consumers' reconnection/readiness.
+          # Waiting checks these same running processes; it does not force recreation.
+          compose_quiet controller consumers_recovery_failed up -d --no-deps --wait --wait-timeout 60 \
+            communications communications-replica notifications
+          ;;
       esac
       proof='{"applied":true}'
       ;;
