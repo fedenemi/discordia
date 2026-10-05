@@ -1,8 +1,9 @@
 # Servers architecture
 
-Servers owns community servers, memberships, invitations, categories, text and
-voice channels, roles, permissions, moderation, and ownership transfers. It is
-the source of truth for whether a user may access a community resource.
+Servers owns community servers and their icon references, memberships,
+invitations, categories, text and voice channels, roles, permissions, moderation,
+and ownership transfers. It is the source of truth for whether a user may access
+a community resource.
 
 Users owns identity and global account state. Communications owns message
 history, realtime connections, and voice signaling. Notifications owns delivery.
@@ -42,21 +43,99 @@ summaries. It uses the existing `(user_id, joined_at, id)` index for keyset page
 the cursor is a position, not permission. Each page rechecks membership, so a
 removed member cannot keep discovering a server from an earlier list response.
 
-`GET /api/v1/servers/{server_id}` returns each channel's current `topic` and
-optimistic `version`, plus `can_delete_channels` for the current member. Servers
-derives this presentation capability from ownership, `manage_channels`, or
-`administrator`; channel mutations check the rule again because membership and
-roles may change after navigation is loaded. The response is
-`Cache-Control: no-store` because both channel visibility and this UI hint are
-specific to the current member.
+### Platform staff discovery
 
-`PATCH /api/v1/servers/{server_id}/channels/{channel_id}` changes `name` and/or
-`topic` without moving the channel or changing its kind. The request includes
-the version observed in navigation. The repository updates only that version
-and increments it atomically, so a concurrent change returns `409` rather than
-being silently overwritten. Name uniqueness remains scoped to the channel's
-existing category; the database constraint closes races after the service-level
-check.
+`GET /api/v1/servers/admin` is a separate global read capability, not a broader
+mode of member navigation. Gateway already strips client identity headers and
+injects Users-confirmed `X-Discordia-Is-Staff` on every protected request. Servers
+validates exactly one canonical `true` or `false` header within its existing trusted
+ingress, then authorizes staff in `community/administration.py` before any database
+lookup. Ownership and community role grants do not confer platform staff authority.
+No additional Users call or Gateway routing change is required.
+
+`community/administration_repository.py` implements the service's narrow persistence
+contract. It selects up to `limit + 1` servers before joining and counting current
+membership rows in the same SQLAlchemy statement. This avoids per-server queries,
+unbounded total counts and inflated counts from role/channel joins. Counts include
+owners and do not depend on another service's user account state. The statement
+snapshot is consistent for that response; it does not freeze the platform across pages.
+
+The query uses literal lowercase prefix matching and the existing name-prefix index.
+PostgreSQL lowercases both the name and the search pattern with the database collation,
+avoiding differences from Python Unicode casing. Wildcard and escape characters in
+the user prefix are escaped before adding the trailing wildcard. Creation order uses
+the existing `(created_at, id)` index, descending, and the membership index supports page counts.
+A cursor is an existing server UUID resolved under the same search, not an authorization
+capability. Invalid or removed anchors require a fresh first page with `422`.
+
+The route is declared before the UUID detail route. Domain errors are mapped globally
+to safe `403`/`422` responses; administrative identity and query errors are also
+non-cacheable. Responses expose only IDs, names, current member counts, creation and
+nullable suspension timestamps, and continuation. See [the administrative contract](../README.md#administrative-server-listing)
+for parameters, examples and the isolated Gateway integration runner. Backoffice
+consumes this capability; no administrative UI or new service boundary is introduced.
+
+`GET /api/v1/servers/{server_id}` returns a server-owned navigation contract:
+`categories` plus channels that each carry `category_id`, current `topic`, and
+optimistic `version`, as well as `can_delete_channels` for the current member.
+Categories are listed in stable creation order so a client can reconstruct
+groups after a reload. General is synthetic rather than a `categories` row:
+`category_id: null` places a channel there. Servers derives the presentation
+capability from ownership, `manage_channels`, or `administrator`; channel
+mutations check the rule again because membership and roles may change after
+navigation is loaded. The response is `Cache-Control: no-store` because both
+channel visibility and this UI hint are specific to the current member.
+
+### Staff suspension
+
+`POST /api/v1/servers/{server_id}/suspension` and
+`DELETE /api/v1/servers/{server_id}/suspension` reuse the exact
+`AdministrativeActor` and `StaffRequiredError` policy from platform discovery; they
+do not introduce a second staff guard or contact Users. The protected Servers prefix
+is already routed by Gateway, so no Gateway route change is required. Only global
+staff can use these commands: community ownership and `administrator` remain
+insufficient.
+
+`community/suspension.py` authorizes before persistence. Its SQLAlchemy adapter then
+locks the server row, retaining all memberships, roles, channels, and invitations.
+On a real state transition it writes `suspended_at`, `suspended_by_user_id`, and an
+optional normalized reason, increments `access_version`, and stages one
+`servers.access_changed.v1` outbox row in the same transaction. Repeating the current
+state changes none of those values and stages no event. A reactivation clears only
+the active suspension audit fields; it does not recreate or delete community data.
+
+Member navigation, member server pages, channel-access decisions, text-channel
+visibility, and invitation operations all filter on `Server.suspended_at IS NULL`.
+The invitation server-first lock participates in the same fence, preventing a
+redemption that began before the command from committing after a suspension. A
+suspended server is non-discoverable to members and invitation callers, while staff
+discovery continues to show it with `suspended_at`.
+
+The versioned event payload is `{server_id, access_version, suspended,
+actor_user_id, acted_at}`. The outbox publisher routes its event type through the
+existing topic exchange with at-least-once delivery. Communications owns local
+session invalidation: it must retain the highest version it has observed for a server,
+deduplicate envelope IDs, and revalidate with Servers for a new access decision. No
+Communications consumer is implemented in this repository; its contract is this
+event plus the existing internal access provider.
+
+`POST /api/v1/servers/{server_id}/categories` creates one normalized display
+name for an owner or a member with `manage_channels` or `administrator`.
+Membership is checked before the category name, preserving the ordinary
+`404` response for non-members. Category names are unique within a server: the
+service reports known duplicates and the database constraint translates a
+concurrent creation race to `409`.
+
+`PATCH /api/v1/servers/{server_id}/channels/{channel_id}` changes `name`,
+`topic`, and optionally placement without changing the channel kind. Omitted
+`category_id` preserves placement; a UUID must identify a category in the same
+server, while explicit `null` moves the channel to General. The service checks
+the final name and category scope before the repository applies all requested
+changes through one versioned update. That update increments the version, so a
+concurrent metadata or placement change returns `409` rather than being silently
+overwritten. Channel names remain unique in `(server_id, category_id)` and the
+database constraint closes races after the service-level check. Manual category
+or channel ordering is deliberately outside this capability.
 
 `POST /api/v1/servers/{server_id}/channels` creates text or voice channel
 metadata for the current owner or a member with `manage_channels` or
@@ -67,6 +146,24 @@ lookups and before writing; a member without either grant receives
 `403 {"detail":"Missing required permission"}` with no channel persisted.
 Navigation data does not authorize this mutation: Servers rechecks current
 membership and grants when the request is handled.
+
+## Server creation and icon storage
+
+`POST /api/v1/servers` accepts the existing JSON body and an optional multipart
+form containing `name`, `request_id`, and an icon file. The multipart form
+cannot supply an `icon_url`. The router validates the image before storage;
+the community service and repository still own the bootstrap transaction and
+persist the returned immutable URL in Servers' existing `icon_url` column.
+
+An upload provider is called only when a multipart request contains an icon.
+Servers can use Cloudinary or the local development image origin through the
+`ServerIconStorage` boundary. The provider upload precedes the database commit;
+the server, owner membership, default role, channels, and membership outbox event
+remain atomic within PostgreSQL. A successful external upload followed by a
+failed database transaction can leave an unreferenced object. Unique object
+names prevent overwriting stored icons; automatic orphan cleanup is not part of
+this boundary. See the [creation and icon decision](adr/0005-server-icon-creation.md)
+for validation, replay, provider selection, and failure semantics.
 
 ## Internal channel-access provider
 
@@ -90,6 +187,22 @@ form uses an opaque `(created_at, id)` keyset cursor and rechecks authorization
 on every request; it returns text channels only and is backed by the partial
 `ix_channels_server_text_created_at_id` keyset index. No channel overrides,
 role management, caching, events, or mutations belong to this boundary.
+
+The `manage_messages` decision requires a text channel and current membership in
+its owning server. Ordinary members need both visibility and an explicit moderation
+grant, which may come from different assigned roles; sending permission is not
+required. Owners and administrators bypass those grants, never server scope,
+membership, or channel kind. The existing query evaluates all of these conditions
+in one SQL statement without caching, so a removed permission, assignment, or
+membership is reflected by the next request. Its positive `access_version` describes
+the queried snapshot, not a lease against subsequent changes.
+
+Communications uses this decision only for deleting another author's message;
+it owns author checks, message state, and deletion. Servers never accepts a
+client assertion of moderation authority or a message author's identity as proof.
+The `role_permissions` vocabulary is extended by migration `0004_manage_messages`,
+which grants nothing automatically and refuses a downgrade while moderation grants
+remain. Role assignment and editing continue to use the existing permission model.
 
 La decisión `connect_voice` exige un canal de voz y, para miembros ordinarios,
 `view_channels` junto con `connect_voice`. Propietario y administrador conservan

@@ -7,9 +7,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.core.config import GatewayIngressSettings, Settings
+from app.core.errors import register_exception_handlers
 from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
+from app.integrations.object_storage import build_server_icon_storage
 from app.integrations.rabbitmq import RabbitMqCommunityTransport
 from app.modules.community.community_events import (
     ChannelDeletionAcknowledgementHandler,
@@ -30,9 +32,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         resolved_settings = settings or Settings()
-        engine = create_database_engine(resolved_settings)
-
         application.state.settings = resolved_settings
+        application.state.server_icon_storage = build_server_icon_storage(resolved_settings)
+        engine = create_database_engine(resolved_settings)
         application.state.engine = engine
         session_factory = create_session_factory(engine)
         application.state.session_factory = session_factory
@@ -67,6 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+    register_exception_handlers(application)
     application.add_middleware(
         GatewayServiceAuthMiddleware,
         settings=settings.gateway if settings is not None else GatewayIngressSettings(),

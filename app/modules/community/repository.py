@@ -36,6 +36,13 @@ _DEFAULT_TEXT_CHANNEL_NAME = "general"
 _DEFAULT_VOICE_CHANNEL_NAME = "general-voice"
 
 
+class _CategoryNotProvided:
+    """Mark a channel update that intentionally leaves its category unchanged."""
+
+
+_CATEGORY_NOT_PROVIDED = _CategoryNotProvided()
+
+
 class ServerBootstrapResult:
     """Return the complete object graph staged by one atomic server bootstrap.
 
@@ -127,7 +134,11 @@ async def find_server_for_member(
     statement = (
         select(Server)
         .join(Membership, Membership.server_id == Server.id)
-        .where(Server.id == server_id, Membership.user_id == user_id)
+        .where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            Membership.user_id == user_id,
+        )
     )
     result = await session.execute(statement)
     return result.scalar_one_or_none()
@@ -160,7 +171,7 @@ async def list_servers_for_member(
     statement = (
         select(Server, Membership)
         .join(Membership, Membership.server_id == Server.id)
-        .where(Membership.user_id == user_id)
+        .where(Server.suspended_at.is_(None), Membership.user_id == user_id)
         .order_by(Membership.joined_at.desc(), Membership.id.desc())
         .limit(limit + 1)
     )
@@ -182,8 +193,45 @@ async def find_category_by_id(
         Category.id == category_id,
         Category.server_id == server_id,
     )
-    result = await session.execute(statement)
+    return (await session.execute(statement)).scalar_one_or_none()
+
+
+async def find_categories_by_server(
+    session: AsyncSession,
+    server_id: UUID,
+) -> list[Category]:
+    """Return one server's categories in stable creation order for navigation."""
+    statement = (
+        select(Category)
+        .where(Category.server_id == server_id)
+        .order_by(Category.created_at, Category.id)
+    )
+    return list((await session.execute(statement)).scalars().all())
+
+
+async def find_category_by_name(
+    session: AsyncSession,
+    server_id: UUID,
+    name: str,
+) -> Category | None:
+    """Resolve one exact normalized display name only within its server."""
+    result = await session.execute(
+        select(Category).where(Category.server_id == server_id, Category.name == name)
+    )
     return result.scalar_one_or_none()
+
+
+async def create_category(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    name: str,
+) -> Category:
+    """Stage one category inside the caller-owned transaction."""
+    category = Category(id=uuid4(), server_id=server_id, name=name)
+    session.add(category)
+    await session.flush()
+    return category
 
 
 async def find_channel_by_name(
@@ -242,13 +290,19 @@ async def update_channel(
     expected_version: int,
     name: str | None,
     topic: str | None,
+    category_id: UUID | None | _CategoryNotProvided = _CATEGORY_NOT_PROVIDED,
 ) -> Channel | None:
-    """Update channel metadata only when the caller holds the current version."""
+    """Apply one versioned metadata and optional placement update atomically.
+
+    The sentinel preserves omission; null means General; the version check prevents lost updates.
+    """
     values: dict[str, object] = {"version": Channel.version + 1}
     if name is not None:
         values["name"] = name
     if topic is not None:
         values["topic"] = topic
+    if not isinstance(category_id, _CategoryNotProvided):
+        values["category_id"] = category_id
 
     statement = (
         update(Channel)
@@ -266,7 +320,6 @@ async def update_channel(
 
 def _permission_grant_exists(membership_id, server_id, permission: str):
     """Build an existence check for one current membership role grant."""
-
     return exists(
         select(1)
         .select_from(MembershipRole)
@@ -286,15 +339,16 @@ def _channel_access_filter(permission: str):
     than the creator identity, so a completed transfer is reflected
     immediately. Other members must have current role grants; ``administrator``
     bypasses permission-specific grants. Ordinary members need visibility plus
-    the requested send or voice-connect grant, possibly from different roles:
-    knowing a hidden channel's ID must not authorize entry. Channel kind is a
-    separate constraint, so even an owner cannot connect to a text channel.
+    the requested send, voice-connect, or message-moderation grant, possibly
+    from different roles: knowing a hidden channel's ID must not authorize
+    entry or moderation. Moderation does not require the ability to send.
+    Channel kind is a separate constraint, so even an owner cannot moderate
+    messages in a voice channel or connect to a text channel.
     """
-
     owner = Membership.id == Server.owner_membership_id
     administrator = _permission_grant_exists(Membership.id, Server.id, "administrator")
     view_channels = _permission_grant_exists(Membership.id, Server.id, "view_channels")
-    if permission in ("send_messages", "connect_voice"):
+    if permission in ("send_messages", "connect_voice", "manage_messages"):
         requested_grant = _permission_grant_exists(Membership.id, Server.id, permission)
         return or_(owner, administrator, and_(view_channels, requested_grant))
     return or_(owner, administrator, view_channels)
@@ -318,11 +372,10 @@ async def find_internal_channel_access(
     single non-discoverable 404 response while the database reads membership,
     ownership, permission, channel kind, and access version together.
     """
-
-    access_conditions = [_channel_access_filter(permission)]
+    access_conditions = [Server.suspended_at.is_(None), _channel_access_filter(permission)]
     if server_id is not None:
         access_conditions.append(Server.id == server_id)
-    if permission == "send_messages":
+    if permission in ("send_messages", "manage_messages"):
         access_conditions.append(Channel.kind == "text")
     elif permission == "connect_voice":
         access_conditions.append(Channel.kind == "voice")
@@ -367,7 +420,6 @@ async def find_visible_text_channels(
     keyset ordering is `(created_at, id)`, with one extra row used to detect a
     continuation without a count query.
     """
-
     cursor_position = true()
     if cursor_created_at is not None and cursor_channel_id is not None:
         cursor_position = or_(
@@ -394,7 +446,11 @@ async def find_visible_text_channels(
             Channel,
             and_(Channel.server_id == Server.id, Channel.kind == "text", cursor_position),
         )
-        .where(Server.id == server_id, _channel_access_filter("view_channels"))
+        .where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            _channel_access_filter("view_channels"),
+        )
         .order_by(Channel.created_at.asc().nulls_last(), Channel.id.asc().nulls_last())
         .limit(limit + 1)
     )
@@ -717,10 +773,17 @@ class SqlAlchemyInvitationRepository:
         self._session = session
 
     async def lock_server(self, server_id: UUID) -> bool:
-        """Serialize community mutations without acquiring an invitation lock first."""
+        """Lock only an active server before an invitation-related operation.
+
+        A suspended server intentionally looks unavailable to invitation flows.
+        The server-first lock order still serializes a suspension with a redemption,
+        so a committed suspension cannot race a newly admitted member.
+        """
         return (
             await self._session.scalar(
-                select(Server.id).where(Server.id == server_id).with_for_update()
+                select(Server.id)
+                .where(Server.id == server_id, Server.suspended_at.is_(None))
+                .with_for_update()
             )
             is not None
         )
@@ -838,7 +901,11 @@ class SqlAlchemyInvitationRepository:
             )
             .select_from(Server)
             .join(Membership, Membership.server_id == Server.id)
-            .where(Server.id == server_id, Membership.user_id == user_id)
+            .where(
+                Server.id == server_id,
+                Server.suspended_at.is_(None),
+                Membership.user_id == user_id,
+            )
         )
         row = result.one_or_none()
         return InvitationActor(*row) if row is not None else None

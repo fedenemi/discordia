@@ -706,3 +706,230 @@ async def test_voice_owner_authority_follows_current_ownership(
                 assert response.json()["membership_id"] == str(next_owner_membership)
             else:
                 assert response.json() == {"allowed": False}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("include_server_id", [True, False])
+async def test_moderation_uses_current_owner_administrator_or_explicit_grants(
+    database_connection: AsyncConnection, include_server_id: bool
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    await database_connection.execute(
+        insert(RolePermission).values(role_id=fixture.member_role_id, permission="manage_messages")
+    )
+    await database_connection.execute(
+        delete(RolePermission).where(
+            RolePermission.role_id == fixture.member_role_id,
+            RolePermission.permission == "send_messages",
+        )
+    )
+    async with _provider_client(database_connection) as client:
+        for user_id in [
+            fixture.owner_user_id,
+            fixture.administrator_user_id,
+            fixture.member_user_id,
+        ]:
+            response = await client.post(
+                ENDPOINT,
+                json=_single_request(
+                    fixture,
+                    user_id,
+                    fixture.text_channel_ids[0],
+                    "manage_messages",
+                    include_server_id,
+                ),
+                headers=_authorized_headers(),
+            )
+            assert response.status_code == 200
+            assert response.json()["server_id"] == str(fixture.server_id)
+            assert response.json()["access_version"] == 7
+            assert response.json()["text_channel"] is True
+            assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("actor", "channel"),
+    [
+        ("member_user_id", "text"),
+        ("view_only_user_id", "text"),
+        ("hidden_member_user_id", "text"),
+        ("outsider_user_id", "text"),
+        ("owner_user_id", "voice"),
+        ("administrator_user_id", "voice"),
+        ("owner_user_id", "cross_server"),
+        ("owner_user_id", "missing"),
+    ],
+)
+async def test_moderation_denials_do_not_disclose_resources(
+    database_connection: AsyncConnection, actor: str, channel: str
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    channel_id = {
+        "text": fixture.text_channel_ids[0],
+        "voice": fixture.voice_channel_id,
+        "cross_server": fixture.other_server_channel_id,
+        "missing": uuid4(),
+    }[channel]
+    async with _provider_client(database_connection) as client:
+        response = await client.post(
+            ENDPOINT,
+            json=_single_request(fixture, getattr(fixture, actor), channel_id, "manage_messages"),
+            headers=_authorized_headers(),
+        )
+    assert response.status_code == 404
+    assert response.json() == {"allowed": False}
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.integration
+async def test_moderation_requires_visibility_from_any_assigned_role(
+    database_connection: AsyncConnection,
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    await database_connection.execute(
+        insert(RolePermission).values(role_id=fixture.member_role_id, permission="manage_messages")
+    )
+    await database_connection.execute(
+        delete(RolePermission).where(
+            RolePermission.role_id == fixture.member_role_id,
+            RolePermission.permission == "view_channels",
+        )
+    )
+    body = _single_request(
+        fixture, fixture.member_user_id, fixture.text_channel_ids[0], "manage_messages"
+    )
+    async with _provider_client(database_connection) as client:
+        denied = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+        assert denied.status_code == 404
+        reader_role_id = await database_connection.scalar(
+            select(Role.id).where(Role.server_id == fixture.server_id, Role.name == "Reader")
+        )
+        await database_connection.execute(
+            insert(MembershipRole).values(
+                membership_id=fixture.member_membership_id,
+                server_id=fixture.server_id,
+                role_id=reader_role_id,
+            )
+        )
+        allowed = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+    assert allowed.status_code == 200
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("loss", ["grant", "role", "membership"])
+async def test_moderation_rechecks_current_permission_state(
+    database_connection: AsyncConnection, loss: str
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    await database_connection.execute(
+        insert(RolePermission).values(role_id=fixture.member_role_id, permission="manage_messages")
+    )
+    body = _single_request(
+        fixture, fixture.member_user_id, fixture.text_channel_ids[0], "manage_messages"
+    )
+    async with _provider_client(database_connection) as client:
+        allowed = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+        assert allowed.status_code == 200
+        removal = {
+            "grant": delete(RolePermission).where(
+                RolePermission.role_id == fixture.member_role_id,
+                RolePermission.permission == "manage_messages",
+            ),
+            "role": delete(MembershipRole).where(
+                MembershipRole.membership_id == fixture.member_membership_id
+            ),
+            "membership": delete(Membership).where(Membership.id == fixture.member_membership_id),
+        }[loss]
+        await database_connection.execute(removal)
+        denied = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+    assert denied.status_code == 404
+    assert denied.json() == {"allowed": False}
+
+
+@pytest.mark.integration
+async def test_moderation_keeps_another_role_grant_after_role_removal(
+    database_connection: AsyncConnection,
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    reader_role_id = await database_connection.scalar(
+        select(Role.id).where(Role.server_id == fixture.server_id, Role.name == "Reader")
+    )
+    await database_connection.execute(
+        insert(RolePermission),
+        [
+            {"role_id": fixture.member_role_id, "permission": "manage_messages"},
+            {"role_id": reader_role_id, "permission": "manage_messages"},
+        ],
+    )
+    await database_connection.execute(
+        insert(MembershipRole).values(
+            membership_id=fixture.member_membership_id,
+            server_id=fixture.server_id,
+            role_id=reader_role_id,
+        )
+    )
+    body = _single_request(
+        fixture, fixture.member_user_id, fixture.text_channel_ids[0], "manage_messages"
+    )
+    async with _provider_client(database_connection) as client:
+        before = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+        assert before.status_code == 200
+        await database_connection.execute(
+            delete(MembershipRole).where(
+                MembershipRole.membership_id == fixture.member_membership_id,
+                MembershipRole.role_id == fixture.member_role_id,
+            )
+        )
+        after = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+    assert after.status_code == 200
+
+
+@pytest.mark.integration
+async def test_moderation_owner_authority_follows_current_ownership(
+    database_connection: AsyncConnection,
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    next_owner_membership = await database_connection.scalar(
+        select(Membership.id).where(
+            Membership.server_id == fixture.server_id,
+            Membership.user_id == fixture.hidden_member_user_id,
+        )
+    )
+    await database_connection.execute(
+        update(Server)
+        .where(Server.id == fixture.server_id)
+        .values(owner_membership_id=next_owner_membership, access_version=8)
+    )
+    async with _provider_client(database_connection) as client:
+        for user_id, expected_status in [
+            (fixture.owner_user_id, 404),
+            (fixture.hidden_member_user_id, 200),
+        ]:
+            response = await client.post(
+                ENDPOINT,
+                json=_single_request(
+                    fixture, user_id, fixture.text_channel_ids[0], "manage_messages"
+                ),
+                headers=_authorized_headers(),
+            )
+            assert response.status_code == expected_status
+            if expected_status == 200:
+                assert response.json()["membership_id"] == str(next_owner_membership)
+                assert response.json()["access_version"] == 8
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("actor", ["owner_user_id", "administrator_user_id"])
+async def test_moderation_enforces_supplied_server_even_for_privileged_members(
+    database_connection: AsyncConnection, actor: str
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    body = _single_request(
+        fixture, getattr(fixture, actor), fixture.text_channel_ids[0], "manage_messages"
+    )
+    body["server_id"] = str(uuid4())
+    async with _provider_client(database_connection) as client:
+        response = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+    assert response.status_code == 404
+    assert response.json() == {"allowed": False}

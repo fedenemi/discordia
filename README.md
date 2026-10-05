@@ -40,6 +40,15 @@ omit `server_id`; Servers derives it from the channel and, when supplied,
 enforces that it matches. Servers evaluates current membership, ownership,
 role grants, and channel scope for every request.
 
+Communications requests `permission: "manage_messages"` before deleting another
+author's message. This decision requires a text channel and current membership.
+Ordinary members need both `view_channels` and `manage_messages`, possibly from
+different assigned roles; they do not need `send_messages`. Current owners and
+administrators bypass role grants, but never membership, server scope, or channel
+kind. Missing resources and denied permissions return the same
+`404 {"allowed": false}` response. Servers decides moderation authority;
+Communications owns message authorship and deletion.
+
 ## Migrations
 
 Apply migrations before starting the service:
@@ -48,6 +57,21 @@ Apply migrations before starting the service:
 uv run alembic upgrade head
 uv run alembic check
 ```
+
+Migration `0005_category_name_uniqueness` precedes the suspension revision. It
+adds one exact normalized category name per server. The migration stops when existing rows contain duplicate
+`(server_id, name)` pairs; it deliberately does not rename or delete those
+rows, so resolve them explicitly before retrying. Roll back the application
+before downgrading to `0004_manage_messages`; the downgrade removes
+only the category-name constraint.
+
+Migration `0006_server_suspension` follows that category revision and adds nullable
+suspension audit state and the `servers.access_changed.v1` outbox vocabulary.
+`/readyz` requires this revision. Apply it before deploying the staff suspension
+endpoints or an outbox publisher that can emit the new event. It neither deletes
+community content nor grants new role permissions. To roll back from it, first
+reactivate every server and handle retained access-change events according to the
+deployment retention plan; its downgrade intentionally fails while either remains.
 
 Generate a revision after adding or changing models:
 
@@ -70,9 +94,11 @@ Notifications to serve unread snapshots for both old and new communities.
 
 Channel deletion commits an immediate access fence and a durable outbox row.
 Local Compose supplies `RABBITMQ_*` settings so the background publisher can
-send `servers.channel_deleted.v1` and Servers can consume the two owner receipts.
+send `servers.channel_deleted.v1`, `servers.membership_changed.v1`, and
+`servers.access_changed.v1`, and Servers can consume the two owner receipts.
 Without broker settings the outbox remains pending; the HTTP response never
-means both remote purges are already complete. See the [deletion event decision](docs/adr/0002-channel-deletion-events.md).
+means a downstream projection or session invalidation is already complete. See the
+[deletion event decision](docs/adr/0002-channel-deletion-events.md).
 
 | Endpoint | Local process | Docker Compose |
 | --- | --- | --- |
@@ -88,12 +114,105 @@ newest membership first, in pages of up to 100. Pass the returned `next_cursor`
 as `cursor` for the next page; a missing or foreign cursor is rejected. No
 server names or membership lists are cached in the client as authority.
 
-`GET /api/v1/servers/{server_id}` returns each channel's current `topic` and
-`version`. Authorized owners, administrators, and members with
-`manage_channels` can send `PATCH /api/v1/servers/{server_id}/channels/{channel_id}`
-with `name` and/or `topic` plus the last observed `version`. A successful update
-increments the version and returns the complete channel; a stale version or a
-duplicate name in the same category returns `409` without overwriting data.
+### Administrative server listing
+
+Staff uses `GET /api/v1/servers/admin` through Gateway. The endpoint lists all
+existing servers, including communities the staff user has never joined. Gateway
+supplies current `X-Discordia-Is-Staff` from Users session validation; server owners
+and community administrators without global staff authority receive `403`.
+Clients must not supply these trusted headers themselves. A missing, duplicate,
+or noncanonical staff header is rejected with `401`. Direct service access still
+requires network isolation or the existing `GATEWAY_SERVICE_CREDENTIAL` protection.
+
+Query parameters:
+
+- `q`: optional literal name prefix, case-insensitive, with surrounding whitespace
+  removed; an empty prefix lists all servers. Maximum length is 100 characters.
+  For example, `q=dis` matches `Discordia`, while `q=cord` does not. `%`, `_`, and
+  backslash are literal characters, not search wildcards.
+- `limit`: page size, default 50, minimum 1 and maximum 100.
+- `cursor`: the UUID returned as `next_cursor` from the preceding page.
+
+Results are ordered by descending creation time and UUID. Each server summary
+contains `id`, `name`, `member_count`, `created_at`, and nullable `suspended_at`.
+
+`member_count` includes the owner and every current membership row, independently
+of role assignments and the user's global account state. No private messages,
+membership details, or user profiles are returned. Metadata and counts share one
+database statement snapshot; separate requests reflect intervening committed changes.
+Responses, including expected administrative errors, use `Cache-Control: no-store`.
+
+Restart from the first page when changing `q`. An unknown cursor, or one whose server
+was removed or no longer matches the search, returns `422`; restart rather than retrying
+that cursor. A last page has `next_cursor: null`, and an empty result has `servers: []`.
+Existing indexes support the listing query; its nullable `suspended_at` field requires
+migration `0006_server_suspension`, but no new environment variable.
+
+### Staff suspension and reactivation
+
+Staff uses the existing Gateway-protected identity contract to call
+`POST /api/v1/servers/{server_id}/suspension` with an optional single-line
+`{"reason":"..."}` (up to 500 characters), and
+`DELETE /api/v1/servers/{server_id}/suspension` to reactivate it. Both commands
+return `server_id`, `suspended`, `access_version`, and `acted_at`; repeating the
+current state is idempotent and does not advance the version or create another
+event. They return `401` for an invalid staff header, `403` for a non-staff actor,
+and non-discoverable `404` for an absent server. All responses and administrative
+identity/validation errors are `Cache-Control: no-store`.
+
+Suspension retains all channels, roles, invitations, and memberships but hides the
+server from member navigation, channel decisions, and invitation flows. Staff
+listing continues to include it and exposes its nullable `suspended_at` timestamp.
+Each real transition atomically increments `access_version` and persists a
+`servers.access_changed.v1` outbox event:
+
+```json
+{
+  "server_id": "uuid",
+  "access_version": 12,
+  "suspended": true,
+  "actor_user_id": "uuid",
+  "acted_at": "2026-10-04T18:00:00Z"
+}
+```
+
+Communications consumes this at-least-once event to invalidate session state for the
+server when it observes a newer version. Consumers must deduplicate by the event
+envelope ID and never treat delivery as a replacement for a fresh Servers access
+decision.
+
+Verify real login, paging, forged-header rejection and loss of staff authority with:
+
+```bash
+bash scripts/assert-admin-server-list-contract.sh \
+  ../discordia-infra/.env.test.example ../discordia-infra/compose.test.yaml
+```
+
+The runner builds real Users, Gateway and Servers in its own Compose project, uses
+ephemeral databases and dynamically allocated ports, and stops its own containers
+afterward. Session credentials stay out of output. The Backoffice screen is delivered
+separately by DIS-242; Web and Android do not consume this administrative endpoint.
+
+`GET /api/v1/servers/{server_id}` returns categories and each channel's current
+`category_id`, `topic`, and `version`, so a client can regroup navigation after
+a reload. `category_id: null` is the synthetic **General** grouping; General is
+not stored as a category row. Categories are returned in stable creation order.
+Owners, administrators, and members with `manage_channels` can create a
+category with `POST /api/v1/servers/{server_id}/categories`. Names are trimmed,
+must be non-empty printable text of at most 100 characters, and are unique per
+server. A duplicate name returns `409`; an unauthorized member receives
+`403 {"detail":"Missing required permission"}`, and a non-member receives
+`404 {"detail":"Server not found"}`.
+
+The same authorized members can send
+`PATCH /api/v1/servers/{server_id}/channels/{channel_id}` with `name`, `topic`,
+and/or `category_id` plus the last observed `version`. Omitting `category_id`
+preserves its placement, a category UUID moves the channel only when that
+category belongs to the same server, and `category_id: null` moves it to
+General. A successful update increments the version and returns the complete
+channel; a stale version or duplicate name in the destination category returns
+`409` without overwriting data. A missing or cross-server category returns
+`404`. Manual category or channel ordering is not part of this API.
 Owners and members with `manage_channels` or `administrator` can create text and
 voice channels with `POST /api/v1/servers/{server_id}/channels`, which returns
 `201` with the created channel. A member without either grant receives
@@ -117,6 +236,58 @@ Run the PostgreSQL integration test after starting the test environment from
 ```bash
 RUN_POSTGRES_INTEGRATION_TESTS=1 uv run pytest tests/integration
 ```
+
+## Server creation and optional icons
+
+`POST /api/v1/servers` keeps its existing JSON request and response contract.
+Clients may also send `multipart/form-data` with `name`, `request_id`, and an
+optional `icon` file; this form does not accept a client-supplied icon URL.
+Creation returns `201`, and a replay for the same authenticated user and
+request ID returns `200`. Both responses include the persisted `icon_url`,
+which also appears in list and detail results. A request without a file does not
+need an image provider.
+
+Server icons accept JPEG, PNG, or WebP, up to 5 MiB and 16 megapixels. The
+service checks decoded image format against the submitted MIME type and image
+dimensions before storage. The validator calls Pillow container verification
+and then decodes the image. The latest focused tests passed the truncated-PNG
+rejection case. Invalid requests return 422; an icon upload without a configured
+provider returns 503, and provider failures return 502. Provider failures happen
+before the server transaction, so they do not leave a partial server.
+
+The image is uploaded before the database transaction creates the server, owner
+membership, default role, default channels, and membership outbox event
+together. If that later transaction fails, the immutable image may remain
+unreferenced. Provider objects use unique names and are never overwritten; this
+flow does not delete orphaned objects or retry provider uploads.
+
+Both storage adapters call a shared worker helper that keeps the concurrency
+slot until synchronous provider work exits, including when the awaiting request
+is cancelled. Cloudinary's input stream remains open until then. The latest
+focused tests passed the cancellation/concurrency regressions for both adapters.
+
+## DIS-265 verification status — Verification 13
+
+`TEST_DATABASE_ENV_FILE=... VALIDATION_IMAGE=... bash scripts/validate.sh`
+was rerun with an isolated PostgreSQL 17.9 test database and uv 0.12.5 and
+exited 0. It completed lock and dependency checks, Ruff, formatting, 366 tests
+with zero skipped and 90.39% coverage, Docker build, and container checks.
+The runtime image runs as `app` and contains neither pytest nor Ruff.
+The isolated Infra Gateway icon-flow runner also exited 0 after releasing its
+Android acceptance hold. Create/replay, origin restart/read, provider failure
+without database rows, recovery, and rejected sessions passed. Android release
+acceptance exercised provider failure with unchanged counts in all seven
+snapshot tables and successful creation after recovery. This pass required no
+Servers source, API, configuration, or migration repair.
+
+For direct Servers runtimes, Cloudinary is selected by setting
+`CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and
+`CLOUDINARY_API_SECRET` together; a partial Cloudinary group fails startup.
+In non-production environments, the local
+origin may be configured with `CDN_UPLOAD_URL`, `CDN_PUBLIC_URL`, and
+`CDN_UPLOAD_CREDENTIAL`, also as a complete group. Cloudinary takes priority
+when configured. The local origin settings are rejected in production. See the
+[creation and icon decision](docs/adr/0005-server-icon-creation.md).
 
 ## Invitation links
 

@@ -7,15 +7,18 @@ marked as integration tests and require a real PostgreSQL instance.
 
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.factory import create_app
 from app.db.session import get_session
 from app.modules.community.schemas import (
     ChannelResponse,
+    CreateServerRequest,
     CreateServerResponse,
     ServerResponse,
 )
@@ -53,17 +56,22 @@ _FAKE_SERVER_RESPONSE = CreateServerResponse(
 
 
 @pytest_asyncio.fixture
-async def client() -> AsyncClient:
+async def client(creation_session: AsyncMock) -> AsyncClient:
     """HTTP test client with a stubbed database session."""
     app = create_app()
 
     async def fake_session():
-        yield AsyncMock()
+        yield creation_session
 
     app.dependency_overrides[get_session] = fake_session
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
+
+
+@pytest.fixture
+def creation_session() -> AsyncMock:
+    return AsyncMock(spec=AsyncSession)
 
 
 USER_ID = str(uuid4())
@@ -78,14 +86,46 @@ class TestCreateServerSuccess:
     """Verify HTTP-layer behavior for successful requests."""
 
     @patch(
-        "app.modules.community.router.create_server",
+        "app.modules.community.router.create_server_with_icon",
         new_callable=AsyncMock,
         return_value=(_FAKE_SERVER_RESPONSE, True),
     )
-    async def test_creates_server_with_201(self, mock_svc, client: AsyncClient) -> None:
+    async def test_multipart_without_icon_preserves_creation(
+        self, mock_svc, client, creation_session
+    ):
+        request_id = uuid4()
         response = await client.post(
             "/api/v1/servers",
-            json={"name": "My Server", "request_id": str(uuid4())},
+            files={"name": (None, " Community "), "request_id": (None, str(request_id))},
+            headers={"X-Discordia-User-Id": USER_ID},
+        )
+        assert response.status_code == 201
+        assert response.json()["server"]["icon_url"] is None
+        mock_svc.assert_awaited_once_with(
+            creation_session,
+            UUID(USER_ID),
+            CreateServerRequest(name="Community", request_id=request_id),
+            None,
+            None,
+        )
+
+    async def test_openapi_describes_json_and_multipart(self, client):
+        schema = (await client.get("/openapi.json")).json()
+        content = schema["paths"]["/api/v1/servers"]["post"]["requestBody"]["content"]
+        assert {"application/json", "multipart/form-data"} <= set(content)
+
+    @patch(
+        "app.modules.community.router.create_server_with_icon",
+        new_callable=AsyncMock,
+        return_value=(_FAKE_SERVER_RESPONSE, True),
+    )
+    async def test_creates_server_with_201(
+        self, mock_svc, client: AsyncClient, creation_session: AsyncMock
+    ) -> None:
+        request_id = uuid4()
+        response = await client.post(
+            "/api/v1/servers",
+            json={"name": "My Server", "request_id": str(request_id)},
             headers={"X-Discordia-User-Id": USER_ID},
         )
 
@@ -93,41 +133,65 @@ class TestCreateServerSuccess:
         data = response.json()
         assert data["server"]["name"] == "Test"
         assert len(data["channels"]) == 2
-        mock_svc.assert_awaited_once()
+        mock_svc.assert_awaited_once_with(
+            creation_session,
+            UUID(USER_ID),
+            CreateServerRequest(name="My Server", request_id=request_id),
+            None,
+            None,
+        )
 
     @patch(
-        "app.modules.community.router.create_server",
+        "app.modules.community.router.create_server_with_icon",
         new_callable=AsyncMock,
         return_value=(_FAKE_SERVER_RESPONSE, True),
     )
     async def test_response_contains_text_and_voice_channels(
-        self, mock_svc, client: AsyncClient
+        self, mock_svc, client: AsyncClient, creation_session: AsyncMock
     ) -> None:
+        request_id = uuid4()
         response = await client.post(
             "/api/v1/servers",
-            json={"name": "Channel Test", "request_id": str(uuid4())},
+            json={"name": "Channel Test", "request_id": str(request_id)},
             headers={"X-Discordia-User-Id": USER_ID},
         )
 
         data = response.json()
         kinds = {ch["kind"] for ch in data["channels"]}
         assert kinds == {"text", "voice"}
+        mock_svc.assert_awaited_once_with(
+            creation_session,
+            UUID(USER_ID),
+            CreateServerRequest(name="Channel Test", request_id=request_id),
+            None,
+            None,
+        )
 
     @patch(
-        "app.modules.community.router.create_server",
+        "app.modules.community.router.create_server_with_icon",
         new_callable=AsyncMock,
         return_value=(_FAKE_SERVER_RESPONSE, True),
     )
-    async def test_server_has_owner_and_default_role(self, mock_svc, client: AsyncClient) -> None:
+    async def test_server_has_owner_and_default_role(
+        self, mock_svc, client: AsyncClient, creation_session: AsyncMock
+    ) -> None:
+        request_id = uuid4()
         response = await client.post(
             "/api/v1/servers",
-            json={"name": "Owner Test", "request_id": str(uuid4())},
+            json={"name": "Owner Test", "request_id": str(request_id)},
             headers={"X-Discordia-User-Id": USER_ID},
         )
 
         data = response.json()
         assert data["server"]["owner_membership_id"] is not None
         assert data["server"]["default_role_id"] is not None
+        mock_svc.assert_awaited_once_with(
+            creation_session,
+            UUID(USER_ID),
+            CreateServerRequest(name="Owner Test", request_id=request_id),
+            None,
+            None,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -139,18 +203,28 @@ class TestCreateServerIdempotency:
     """Verify that duplicate request_id returns 200 instead of 201."""
 
     @patch(
-        "app.modules.community.router.create_server",
+        "app.modules.community.router.create_server_with_icon",
         new_callable=AsyncMock,
         return_value=(_FAKE_SERVER_RESPONSE, False),
     )
-    async def test_duplicate_request_returns_200(self, mock_svc, client: AsyncClient) -> None:
+    async def test_duplicate_request_returns_200(
+        self, mock_svc, client: AsyncClient, creation_session: AsyncMock
+    ) -> None:
+        request_id = uuid4()
         response = await client.post(
             "/api/v1/servers",
-            json={"name": "Idempotent", "request_id": str(uuid4())},
+            json={"name": "Idempotent", "request_id": str(request_id)},
             headers={"X-Discordia-User-Id": USER_ID},
         )
 
         assert response.status_code == 200
+        mock_svc.assert_awaited_once_with(
+            creation_session,
+            UUID(USER_ID),
+            CreateServerRequest(name="Idempotent", request_id=request_id),
+            None,
+            None,
+        )
 
 
 # ---------------------------------------------------------------------------

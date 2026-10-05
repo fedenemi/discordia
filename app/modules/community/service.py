@@ -6,18 +6,27 @@ from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.integrations.object_storage.ports import (
+    ServerIconStorage,
+    ServerIconStorageError,
+    ServerIconStorageUnavailableError,
+    ValidatedServerIcon,
+)
 from app.modules.community import repository
 from app.modules.community.schemas import (
+    CategoryDetailResponse,
     ChannelAccessDecisionRequest,
     ChannelAccessDecisionResponse,
     ChannelDeletionResponse,
     ChannelDetailResponse,
     ChannelResponse,
     ChannelVisibilityResponse,
+    CreateCategoryRequest,
     CreateChannelRequest,
     CreateServerRequest,
     CreateServerResponse,
     DeleteChannelRequest,
+    NavigationCategoryResponse,
     NavigationChannelResponse,
     NavigationServerResponse,
     ServerListResponse,
@@ -38,9 +47,8 @@ async def create_server(
 
     ``user_id`` plus the client ``request_id`` identifies a sequential retry. A found
     server returns its stored result; otherwise bootstrap and commit happen atomically.
-    The database uniqueness constraint prevents duplicate roots, but this service does
-    not yet translate a simultaneous insert conflict into a replay response, so the
-    current idempotency guarantee is narrower than full concurrent duplicate handling.
+    If a concurrent request wins the named owner/request uniqueness constraint, the
+    loser reloads that committed result after rollback and returns the same response.
 
     The returned flag is true only for the transaction committed by this call. A new
     server stages the owner's membership event in the same transaction so Notifications
@@ -54,16 +62,117 @@ async def create_server(
         channels = await repository.find_channels_by_server(session, existing.id)
         return _build_response(existing, channels), False
 
-    result = await repository.create_server_atomically(
-        session,
-        name=request.name,
-        icon_url=request.icon_url,
-        user_id=user_id,
-        request_id=request.request_id,
-    )
-    await session.commit()
+    try:
+        result = await repository.create_server_atomically(
+            session,
+            name=request.name,
+            icon_url=request.icon_url,
+            user_id=user_id,
+            request_id=request.request_id,
+        )
+        await session.commit()
+    except IntegrityError as error:
+        await session.rollback()
+        if not _is_creation_request_conflict(error):
+            raise
+        existing = await repository.find_server_by_creation_request(
+            session, user_id, request.request_id
+        )
+        if existing is None:
+            raise
+        channels = await repository.find_channels_by_server(session, existing.id)
+        return _build_response(existing, channels), False
 
     return _build_response(result.server, result.channels), True
+
+
+async def create_server_with_icon(
+    session: AsyncSession,
+    user_id: UUID,
+    request: CreateServerRequest,
+    icon: ValidatedServerIcon | None,
+    storage: ServerIconStorage | None,
+) -> tuple[CreateServerResponse, bool]:
+    """Coordinate icon storage with the existing atomic server bootstrap.
+
+    The provider write is external to the database transaction. Resolve a completed
+    owner/request replay first so sequential retries do not upload again; otherwise
+    store the immutable validated bytes and pass only its public URL to
+    ``create_server``, which atomically creates the server, membership, roles,
+    channels, and outbox event. A concurrent winner can still make a second upload
+    orphaned, and an uncertain provider response can do the same; unique object IDs
+    make those objects non-overwriting. Provider failures are surfaced before any
+    server transaction starts, while database rollback behavior stays in
+    ``create_server``.
+    """
+    if icon is None:
+        return await create_server(session, user_id, request)
+
+    replay = await find_server_creation_replay(session, user_id, request.request_id)
+    if replay is not None:
+        return replay, False
+    if storage is None:
+        raise ServerIconStorageUnavailableError("No server icon provider is configured")
+
+    try:
+        icon_url = await storage.upload(icon)
+    except (ServerIconStorageError, ServerIconStorageUnavailableError):
+        raise
+    except Exception as error:
+        raise ServerIconStorageError("Server icon upload failed") from error
+
+    return await create_server(
+        session,
+        user_id,
+        request.model_copy(update={"icon_url": icon_url}),
+    )
+
+
+async def find_server_creation_replay(
+    session: AsyncSession,
+    user_id: UUID,
+    request_id: UUID,
+) -> CreateServerResponse | None:
+    """Resolve an owner/request replay and end its read transaction before I/O.
+
+    A replay returns the committed response and does not bind the new payload to the
+    existing server. Rolling back the read transaction releases its connection
+    before the caller performs a potentially slow provider request.
+    """
+    existing = await repository.find_server_by_creation_request(session, user_id, request_id)
+    response = None
+    if existing is not None:
+        channels = await repository.find_channels_by_server(session, existing.id)
+        response = _build_response(existing, channels)
+    await session.rollback()
+    return response
+
+
+def _is_creation_request_conflict(error: IntegrityError) -> bool:
+    """Identify only the idempotency constraint among wrapped DB failures.
+
+    Other integrity failures may indicate schema or data problems and must continue
+    through the normal error path instead of being misreported as a successful
+    replay. Driver exceptions may wrap the named constraint through cause/context
+    chains, so inspect those links while avoiding cycles.
+    """
+    pending = [getattr(error, "orig", error)]
+    seen: set[int] = set()
+    while pending:
+        candidate = pending.pop()
+        if id(candidate) in seen:
+            continue
+        seen.add(id(candidate))
+        if (
+            getattr(candidate, "constraint_name", None)
+            == "uq_servers_created_by_user_id_creation_request_id"
+        ):
+            return True
+        for attribute in ("orig", "__cause__", "__context__"):
+            nested = getattr(candidate, attribute, None)
+            if nested is not None:
+                pending.append(nested)
+    return False
 
 
 async def get_server_navigation(
@@ -77,6 +186,8 @@ async def get_server_navigation(
     share one not-found response so this read does not become a discovery API.
     The deletion flag is a current UI hint from the same permission rule as the
     mutation; the mutation must recheck because roles can change after this read.
+    Categories and each channel's category ID are returned together so clients
+    can regroup after a reload, while null continues to mean synthetic General.
     """
     server = await repository.find_server_for_member(session, user_id, server_id)
     if server is None:
@@ -85,6 +196,7 @@ async def get_server_navigation(
             detail="Server not found",
         )
 
+    categories = await repository.find_categories_by_server(session, server_id)
     channels = await repository.find_channels_by_server(session, server_id)
     is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
     return ServerNavigationResponse(
@@ -93,9 +205,14 @@ async def get_server_navigation(
             name=server.name,
             icon_url=server.icon_url,
         ),
+        categories=[
+            NavigationCategoryResponse(id=category.id, name=category.name)
+            for category in categories
+        ],
         channels=[
             NavigationChannelResponse(
                 id=channel.id,
+                category_id=channel.category_id,
                 name=channel.name,
                 kind=channel.kind,
                 topic=channel.topic,
@@ -105,6 +222,50 @@ async def get_server_navigation(
         ],
         can_delete_channels=is_owner or bool(permissions & _CHANNEL_MANAGEMENT_PERMISSIONS),
     )
+
+
+async def create_category(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+    request: CreateCategoryRequest,
+) -> CategoryDetailResponse:
+    """Create one category after current membership and channel-management checks.
+
+    Membership is evaluated before permissions or names so an outsider receives
+    the same 404 as for a missing server. General remains a null channel
+    placement, never a category row. The service gives known duplicate names a
+    stable 409 and translates the database uniqueness race to the same response;
+    rollback prevents a failed insertion from leaking partial transaction state.
+    """
+    server = await repository.find_server_for_member(session, user_id, server_id)
+    if server is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
+
+    is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
+    if not is_owner and not permissions & _CHANNEL_MANAGEMENT_PERMISSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Missing required permission"
+        )
+
+    existing = await repository.find_category_by_name(session, server_id, request.name)
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Category name already exists in this server",
+        )
+
+    try:
+        category = await repository.create_category(session, server_id=server_id, name=request.name)
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Category name already exists in this server",
+        ) from exc
+
+    return CategoryDetailResponse.model_validate(category, from_attributes=True)
 
 
 async def list_member_servers(
@@ -224,7 +385,13 @@ async def update_channel(
     channel_id: UUID,
     request: UpdateChannelRequest,
 ) -> ChannelDetailResponse:
-    """Update channel metadata with authorization and optimistic concurrency."""
+    """Update channel metadata or placement under one authorization and version check.
+
+    An explicit category UUID must belong to this server; an explicit null moves
+    the channel to General, while omission preserves its current category. The
+    final name and placement are checked together before the one versioned SQL
+    update, then the database uniqueness constraint closes a concurrent race.
+    """
     server = await repository.find_server_for_member(session, user_id, server_id)
     if server is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
@@ -239,9 +406,16 @@ async def update_channel(
     if channel is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found")
 
-    if request.name is not None and request.name != channel.name:
+    category_was_provided = "category_id" in request.model_fields_set
+    final_category_id = request.category_id if category_was_provided else channel.category_id
+    if category_was_provided and final_category_id is not None:
+        category = await repository.find_category_by_id(session, server_id, final_category_id)
+        if category is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found")
+
+    if request.name is not None or category_was_provided:
         duplicate = await repository.find_channel_by_name(
-            session, server_id, channel.category_id, request.name
+            session, server_id, final_category_id, request.name or channel.name
         )
         if duplicate is not None and duplicate.id != channel.id:
             raise HTTPException(
@@ -250,14 +424,16 @@ async def update_channel(
             )
 
     try:
-        updated = await repository.update_channel(
-            session,
-            server_id=server_id,
-            channel_id=channel_id,
-            expected_version=request.version,
-            name=request.name,
-            topic=request.topic,
-        )
+        update_arguments = {
+            "server_id": server_id,
+            "channel_id": channel_id,
+            "expected_version": request.version,
+            "name": request.name,
+            "topic": request.topic,
+        }
+        if category_was_provided:
+            update_arguments["category_id"] = request.category_id
+        updated = await repository.update_channel(session, **update_arguments)
         if updated is None:
             await session.rollback()
             raise HTTPException(

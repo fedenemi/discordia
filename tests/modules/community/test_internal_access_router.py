@@ -173,23 +173,31 @@ async def test_openapi_advertises_voice_decisions(client: AsyncClient) -> None:
     permission = schema["components"]["schemas"]["ChannelAccessDecisionRequest"]["properties"][
         "permission"
     ]
-    assert permission["enum"] == ["view_channels", "send_messages", "connect_voice"]
+    assert permission["enum"] == [
+        "view_channels",
+        "send_messages",
+        "connect_voice",
+        "manage_messages",
+    ]
     assert permission["default"] == "view_channels"
     assert "voice channel" in permission["description"]
     assert {"200", "401", "404", "422"} <= schema["paths"][ENDPOINT]["post"]["responses"].keys()
 
 
 @pytest.mark.parametrize("allowed", [True, False])
-async def test_voice_decision_preserves_response_contract(
-    client: AsyncClient, session_mock: AsyncMock, allowed: bool
+@pytest.mark.parametrize(
+    ("permission", "kind"), [("connect_voice", "voice"), ("manage_messages", "text")]
+)
+async def test_permission_decision_preserves_response_contract(
+    client: AsyncClient, session_mock: AsyncMock, allowed: bool, permission: str, kind: str
 ) -> None:
-    body = {**_single_channel_request(), "permission": "connect_voice"}
+    body = {**_single_channel_request(), "permission": permission}
     membership_id = uuid4()
     row = SimpleNamespace(
         server_id=body["server_id"],
         membership_id=membership_id,
         access_version=9,
-        channel_kind="voice",
+        channel_kind=kind,
     )
     session_mock.execute.return_value = Mock()
     session_mock.execute.return_value.one_or_none.return_value = row if allowed else None
@@ -204,7 +212,7 @@ async def test_voice_decision_preserves_response_contract(
             "server_id": body["server_id"],
             "membership_id": str(membership_id),
             "access_version": 9,
-            "text_channel": False,
+            "text_channel": kind == "text",
         }
         if allowed
         else {"allowed": False}

@@ -214,7 +214,6 @@ async def test_null_category_names_are_unique_within_one_server(
             kind="text",
         )
     )
-
     await _assert_integrity_error(
         database_connection,
         insert(Channel).values(
@@ -224,6 +223,38 @@ async def test_null_category_names_are_unique_within_one_server(
             kind="voice",
         ),
         "23505",
+    )
+
+
+@pytest.mark.integration
+async def test_category_names_are_unique_per_server_but_reusable_between_servers(
+    database_connection: AsyncConnection,
+) -> None:
+    first = await _create_community(database_connection, name="First Community")
+    second = await _create_community(database_connection, name="Second Community")
+    await database_connection.execute(
+        insert(Category).values(
+            id=uuid4(),
+            server_id=first.server_id,
+            name="Study Rooms",
+        )
+    )
+
+    await _assert_integrity_error(
+        database_connection,
+        insert(Category).values(
+            id=uuid4(),
+            server_id=first.server_id,
+            name="Study Rooms",
+        ),
+        "23505",
+    )
+    await database_connection.execute(
+        insert(Category).values(
+            id=uuid4(),
+            server_id=second.server_id,
+            name="Study Rooms",
+        )
     )
 
 
@@ -864,7 +895,7 @@ def test_real_readiness_is_bounded_and_recovers(
             health,
             "SCHEMA_READINESS_QUERY",
             "SELECT $1 = $1 AS revision_ready, pg_sleep(30) IS NULL AS schema_ready, "
-            "true AS visibility_index_ready",
+            "true AS visibility_index_ready, true AS category_name_unique_ready",
         )
         started_at = time.monotonic()
         unavailable_response = client.get("/readyz")
@@ -881,25 +912,29 @@ def test_real_readiness_is_bounded_and_recovers(
 
 
 @pytest.mark.integration
-async def test_visibility_index_migration_round_trip(
+async def test_category_uniqueness_migration_round_trip(
     integration_database: IntegrationDatabase,
     runtime_engine: AsyncEngine,
 ) -> None:
-    """The visibility index is reversible and restored by the next revision."""
+    """The category constraint is reversible without disturbing the visibility index."""
 
-    async def migration_state() -> tuple[str, bool]:
+    async def migration_state() -> tuple[str, bool, bool]:
         async with runtime_engine.connect() as connection:
             row = await connection.execute(
                 text(
                     "SELECT version_num, "
                     "to_regclass('public.ix_channels_server_text_created_at_id') "
-                    "IS NOT NULL AS index_present "
+                    "IS NOT NULL AS index_present, "
+                    "EXISTS ("
+                    "SELECT 1 FROM pg_constraint "
+                    "WHERE conname = 'uq_categories_server_id_name'"
+                    ") AS category_name_unique "
                     "FROM alembic_version"
                 )
             )
             return row.one()
 
-    def run_migration(*arguments: str) -> None:
+    def run_migration(*arguments: str, should_succeed: bool = True) -> None:
         completed = subprocess.run(
             [sys.executable, "-m", "alembic", *arguments],
             cwd=Path(__file__).parents[2],
@@ -909,12 +944,51 @@ async def test_visibility_index_migration_round_trip(
             check=False,
             timeout=60,
         )
-        assert completed.returncode == 0, completed.stderr
+        if should_succeed:
+            assert completed.returncode == 0, completed.stderr
+        else:
+            assert completed.returncode != 0
 
-    assert await migration_state() == ("0003_owner_membership_backfill", True)
+    assert await migration_state() == ("0006_server_suspension", True, True)
 
-    run_migration("downgrade", "0001_community_schema")
-    assert await migration_state() == ("0001_community_schema", False)
+    run_migration("downgrade", "0003_owner_membership_backfill")
+    assert await migration_state() == ("0003_owner_membership_backfill", True, False)
+
+    from fastapi.testclient import TestClient
+
+    with TestClient(create_app(integration_database.runtime)) as client:
+        assert client.get("/readyz").status_code == 503
+
+    async with runtime_engine.begin() as connection:
+        identifiers = await _create_community(connection, name="Legacy Categories")
+    try:
+        async with runtime_engine.begin() as connection:
+            await connection.execute(
+                insert(Category),
+                [
+                    {
+                        "id": uuid4(),
+                        "server_id": identifiers.server_id,
+                        "name": "Duplicate",
+                    },
+                    {
+                        "id": uuid4(),
+                        "server_id": identifiers.server_id,
+                        "name": "Duplicate",
+                    },
+                ],
+            )
+
+        run_migration("upgrade", "head", should_succeed=False)
+        assert await migration_state() == ("0003_owner_membership_backfill", True, False)
+    finally:
+        async with runtime_engine.begin() as connection:
+            await connection.execute(
+                delete(Category).where(Category.server_id == identifiers.server_id)
+            )
 
     run_migration("upgrade", "head")
-    assert await migration_state() == ("0003_owner_membership_backfill", True)
+    assert await migration_state() == ("0006_server_suspension", True, True)
+
+    with TestClient(create_app(integration_database.runtime)) as client:
+        assert client.get("/readyz").status_code == 200
