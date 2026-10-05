@@ -612,7 +612,7 @@ handle_request() {
   scope_arg=${request_fields[3]}
   scope=0
   case "$action" in
-    arm-commit|activity-committed|partial-on|partial-lock|partial-release|partial-off|\
+    arm-commit|activity-committed|snapshot-commit-release|partial-on|partial-lock|partial-release|partial-off|\
     earlier-read-committed|pending-committed|permission-off|permission-on|membership-remove)
       if [[ "$scope_kind" != number || ! "$scope_arg" =~ ^[01]$ ]]; then
         fail controller scope_invalid "$number"
@@ -640,7 +640,7 @@ handle_request() {
         -e "SAMPLER_CHANNEL=$channel" -e "SAMPLER_SERVER=$server" notifications-db-test \
         bash -c 'bash /test-support/live-unread-sampler.sh start "$SAMPLER_CHANNEL" "$SAMPLER_SERVER"'
       ;;
-    activity-committed)
+    activity-committed|snapshot-commit-release)
       local server channel sequence sampler_json lower upper sampled wait_until
       IFS=$'\t' read -r server channel sequence < <(
         jq -er '[.data.server_id,.data.channel_id,(.data.sequence|tostring)] | @tsv' "$request")
@@ -648,7 +648,13 @@ handle_request() {
         fail controller activity_metadata_invalid "$number"
       [[ "$server" == "${fixture_values[$scope:server_id]}" ]] && \
         scope_channel_allowed "$scope" "$channel" || fail controller commit_scope_mismatch "$number"
-      if [[ -n "$sampler_pid" ]]; then
+      if [[ "$action" == snapshot-commit-release ]]; then
+        result=$(fixture_sql notifications-db-test snapshot_commit_release "$scope" "$sequence" "$channel")
+        [[ "$result" == t || "$result" == true ]] || fail controller snapshot_commit_not_overlapping 1
+        fault_snapshot_lock=0
+        if [[ -n "$lock_exec_pid" ]]; then wait "$lock_exec_pid" 2>/dev/null || true; lock_exec_pid=''; fi
+        proof='{"committed":true,"waiting":true,"released":true}'
+      elif [[ -n "$sampler_pid" ]]; then
         [[ "$channel" == "$sampler_channel" ]] || fail controller commit_scope_mismatch "$number"
         wait_until=$((SECONDS + 12))
         sampler_json=''
