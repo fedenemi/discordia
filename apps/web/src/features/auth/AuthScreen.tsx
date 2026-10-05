@@ -1,3 +1,5 @@
+// apps/web/src/features/auth/AuthScreen.tsx
+
 import type { FormEvent } from 'react';
 import { AuthCard } from './components/AuthCard';
 import { AuthField } from './components/AuthField';

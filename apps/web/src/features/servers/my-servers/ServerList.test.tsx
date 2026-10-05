@@ -36,7 +36,7 @@ describe('ServerList', () => {
     fireEvent.click(emptyButton);
     expect(create).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: '＋ Crear servidor' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Crear servidor' }));
     expect(create).toHaveBeenCalledTimes(2);
   });
 

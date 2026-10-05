@@ -1,3 +1,5 @@
+// packages/shared/src/auth/hooks.ts
+
 import { useRef, useState, useSyncExternalStore } from 'react';
 
 import { AuthError } from './authError';

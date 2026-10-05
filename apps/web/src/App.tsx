@@ -153,12 +153,14 @@ function InviteRoute({
   redeemInvitation,
   login,
   onJoined,
+  authNavigate,
 }: Readonly<{
   isAuthenticated: boolean;
   invite: ReturnType<typeof useInvitationFlow>;
   redeemInvitation?: InvitationRedemption;
   login: LoginHandler;
   onJoined: (serverId: string) => void;
+  authNavigate: (route: AuthRoute, replace?: boolean) => void;
 }>) {
   const navigate = useNavigate();
 
@@ -218,7 +220,7 @@ function InviteRoute({
       invitePrompt={invite.pendingInvite}
       onCancelInvite={invite.leaveInvite}
     >
-      <AuthScreen login={login} navigate={() => navigate(ROUTES.LOGIN)} />
+      <AuthScreen login={login} navigate={authNavigate} />
     </AuthLayout>
   );
 }
@@ -274,6 +276,7 @@ export function App({
               invite.clearInvite();
               routerNavigate(serverPath(serverId), { replace: true });
             }}
+            authNavigate={authNavigate}
           />
         }
       />

@@ -23,8 +23,10 @@ export function useInvitationFlow(
     () => initialInviteToken ?? consumeInvitationToken(),
   );
   const inviteSession = useRef<string | undefined>(undefined);
+  const inviteCleared = useRef(false);
 
   const pendingInvite =
+    !inviteCleared.current &&
     inviteToken &&
     (inviteSession.current === undefined ||
       inviteSession.current === sessionKey)
@@ -43,6 +45,8 @@ export function useInvitationFlow(
   }, [pendingInvite, isAuthenticated, sessionKey]);
 
   function clearInvite() {
+    inviteCleared.current = true;
+
     setInviteToken(undefined);
   }
 

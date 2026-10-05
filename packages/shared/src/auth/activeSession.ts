@@ -1,3 +1,4 @@
+// packages/shared/src/auth/activeSession.ts
 import type { AuthenticatedSession } from './gatewaySessionClient';
 import type { AuthenticatedUser } from './types';
 

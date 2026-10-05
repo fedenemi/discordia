@@ -1,3 +1,5 @@
+// apps/web/src/core/webProfileUpdater.ts
+
 import {
   createGatewayProfileUpdater,
   getSessionState,

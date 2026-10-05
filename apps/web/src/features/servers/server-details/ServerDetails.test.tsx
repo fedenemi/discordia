@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -78,6 +79,10 @@ function show({
   return { back, openChannel, goHome, refreshSession };
 }
 
+function waitForLoaded() {
+  return screen.findByRole('heading', { name: 'La Taberna', level: 1 });
+}
+
 afterEach(cleanup);
 
 describe('ServerDetails', () => {
@@ -95,21 +100,19 @@ describe('ServerDetails', () => {
     expect(back).toHaveBeenCalledTimes(1);
 
     resolveOpen(serverDetail);
-    await screen.findByRole('heading', { name: 'La Taberna' });
+    await waitForLoaded();
   });
 
   it('shows the home tab once loaded, with the server name and icon', async () => {
     show();
-    expect(
-      await screen.findByRole('heading', { name: 'La Taberna' }),
-    ).toBeInTheDocument();
+    expect(await waitForLoaded()).toBeInTheDocument();
     expect(screen.getByText('TU SERVIDOR')).toBeInTheDocument();
   });
 
   it('delegates channel selection to openChannel without changing the tab itself', async () => {
     const { openChannel } = show();
-    await screen.findByRole('heading', { name: 'La Taberna' });
-    fireEvent.click(screen.getByText('general'));
+    await waitForLoaded();
+    fireEvent.click(screen.getAllByText('general')[0]);
     expect(openChannel).toHaveBeenCalledWith('text-1');
     // El tab es derivado de activeChannelId (prop), no de estado local:
     // sin que el padre re-renderice con el nuevo activeChannelId, seguimos
@@ -150,7 +153,7 @@ describe('ServerDetails', () => {
 
   it('calls back from the sidebar "Mis servidores" link once loaded', async () => {
     const { back } = show();
-    await screen.findByRole('heading', { name: 'La Taberna' });
+    await waitForLoaded();
     fireEvent.click(screen.getByRole('button', { name: '← Mis servidores' }));
     expect(back).toHaveBeenCalledTimes(1);
   });
@@ -169,7 +172,7 @@ describe('ServerDetails', () => {
       }),
     };
     show({ unreadAdapter });
-    await screen.findByRole('heading', { name: 'La Taberna' });
+    await waitForLoaded();
     expect(await screen.findByText('Sin leer')).toBeInTheDocument();
   });
 });

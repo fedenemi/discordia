@@ -1,3 +1,5 @@
+// apps/web/src/features/servers/JoinInvitationScreen.tsx
+
 import { useEffect, useRef, useState } from 'react';
 import {
   InvitationJoinError,

@@ -1,3 +1,5 @@
+// packages/shared/src/auth/persistentGatewaySession.ts
+
 import {
   clearActiveSession,
   getActiveSession,

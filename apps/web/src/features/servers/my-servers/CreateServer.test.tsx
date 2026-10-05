@@ -39,12 +39,19 @@ describe('CreateServer', () => {
   });
 
   it('retains the name after a failed create and allows a successful retry', async () => {
+    const successfulServer = {
+      id: 'server-1',
+      name: 'Comunidad',
+      canDeleteChannels: true,
+      channels: [],
+    };
+
     const adapter: ServersAdapter = {
       ...mockServersAdapter,
       create: vi
         .fn()
         .mockRejectedValueOnce(new ServerError('No se pudo crear.'))
-        .mockImplementation(mockServersAdapter.create),
+        .mockResolvedValue(successfulServer),
     };
     const { created } = show(adapter);
     fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
