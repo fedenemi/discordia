@@ -193,6 +193,39 @@ interruptions; scope/membership/session denial; and bounded recovery reads. The
 probe requires all 22 authored cases. The detailed service boundaries and
 failure rules remain in the canonical contract.
 
+For the snapshot race, the real chat socket authenticates and subscribes before
+the controller acquires the four-second database lock. Only then does the probe
+start the snapshot, verify PostgreSQL is waiting, and send the message. This
+keeps connection setup outside the race window. The four-second snapshot deadline
+remains unchanged. The probe requires a live signal while its snapshot is pending.
+PostgreSQL then witnesses the committed activity high-water and the still-blocked
+snapshot query before terminating this run's lock, in one controller exchange.
+The completed snapshot must still succeed. Waiting for a separate commit
+confirmation followed by a release command would spend the database socket
+timeout on controller transport rather than the concurrency being tested.
+The probe-only Notifications overlay sets `DATABASE_SOCKET_TIMEOUT_SECONDS=4`
+because these fixtures deliberately hold SQL locks for up to four seconds.
+The ordinary test default of two seconds would abort the connection before the
+intended snapshot race or partial-failure result can finish. The driver still
+requires every HTTP request to finish within its existing four-second budget;
+normal Compose and production settings are not changed by this assertion.
+After restoring RabbitMQ, the controller waits for the existing Communications
+processes and Notifications health checks before opening new observing sockets.
+Broker readiness alone does not mean its consumers have reconnected. This wait
+does not force recreation of the running consumer processes.
+Partial mark-all uses the same owning-SQL witness: the later first-scope activity
+must be committed while the real mark-all scope-lock query is still blocked.
+The controller then releases only its partial-test lock. The HTTP result must
+remain 503, the earlier read commit must survive, and the later message must stay
+unread until the successful retry. No read or activity result is manufactured.
+The launcher resolves its two disposable database containers once and executes
+fixture SQL directly in those containers; repeated Compose model parsing does
+not consume the lock window. Database identity, credentials, SQL and deadlines
+remain those of the isolated project.
+Immutable fixture identities are loaded once into the controller's private
+memory. They are not printed. Safe stage timestamps and numeric HTTP failure
+codes distinguish a lost race precondition from an unexpected snapshot response.
+
 Exit `0` is required for a completed assertion; a nonzero exit or missing case
 is a failure or blocked precondition. Output is limited to allowlisted status,
 case metrics, source SHAs, and service image IDs. It includes driver control

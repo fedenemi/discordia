@@ -266,6 +266,9 @@ for service, repository in builds:
                       f"      CHANNEL_READ_ENABLED: {quote('true')}",
                       f"      CHANNEL_UNREAD_ENABLED: {quote('true')}",
                       f"      UNREAD_LIVE_ENABLED: {quote(live_gate)}",
+                      # This assertion deliberately blocks SQL for up to 4s.
+                      # Keep its connection alive within the driver's existing 4s HTTP budget.
+                      f"      DATABASE_SOCKET_TIMEOUT_SECONDS: {quote('4')}",
                       f"      SERVERS_BASE_URL: {quote('http://servers:8000')}",
                       f"      COMMUNICATIONS_BASE_URL: {quote('http://communications:8000')}",
                       f"      SERVERS_CHANNEL_ACCESS_PATH: {quote('/internal/v1/channel-access-decisions')}",
@@ -475,92 +478,7 @@ if [[ ! "$probe_id" =~ ^[0-9a-f]{12,64}$ ]]; then
   fail probe_run container_id_missing 1
 fi
 
-fixture_field() {
-  local scope=$1 field=$2
-  jq -er --argjson scope "$scope" --arg field "$field" \
-    '.scopes[$scope][$field] // .[$field]' "$state_directory/fixtures.json"
-}
-
-scope_channel_allowed() {
-  local scope=$1 requested=$2 primary secondary
-  primary=$(fixture_field "$scope" channel_id) || return 1
-  secondary=$(fixture_field "$scope" second_channel_id) || return 1
-  [[ "$requested" == "$primary" || "$requested" == "$secondary" ]]
-}
-
-fixture_sql() {
-  local database=$1 mode=$2 scope=$3
-  local membership server channel role fault user sequence extra_channel
-  membership=$(fixture_field "$scope" membership_id)
-  server=$(fixture_field "$scope" server_id)
-  channel=$(fixture_field "$scope" channel_id)
-  extra_channel=$(fixture_field "$scope" second_channel_id)
-  role=$(fixture_field "$scope" role_id)
-  fault=$(fixture_field -1 fault_membership_id)
-  user=$(fixture_field -1 user_id)
-  sequence=${4:-0}
-  if [[ -n "${5:-}" ]]; then channel=$5; fi
-  local output status
-  if output=$(compose exec -T \
-      -e "FIXTURE_MODE=$mode" -e "FIXTURE_MEMBERSHIP=$membership" \
-      -e "FIXTURE_SERVER=$server" -e "FIXTURE_CHANNEL=$channel" \
-      -e "FIXTURE_SECOND_CHANNEL=$extra_channel" -e "FIXTURE_ROLE=$role" \
-      -e "FIXTURE_FAULT_MEMBERSHIP=$fault" -e "FIXTURE_USER=$user" \
-      -e "FIXTURE_SEQUENCE=$sequence" "$database" bash -c \
-      'psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-       -v mode="$FIXTURE_MODE" -v membership_id="$FIXTURE_MEMBERSHIP" \
-       -v server_id="$FIXTURE_SERVER" -v channel_id="$FIXTURE_CHANNEL" \
-       -v second_channel_id="$FIXTURE_SECOND_CHANNEL" -v role_id="$FIXTURE_ROLE" \
-       -v fault_membership_id="$FIXTURE_FAULT_MEMBERSHIP" -v user_id="$FIXTURE_USER" \
-       -v sequence="$FIXTURE_SEQUENCE" -f /test-support/live-unread-fixtures.sql' \
-      2>"$command_log"); then
-    printf '%s' "$output"
-    return 0
-  else
-    status=$?
-  fi
-  if (( cleanup_mode )); then return "$status"; fi
-  fail controller fixture_sql_failed "$status"
-}
-
-fixture_sql_background() {
-  local database=$1 mode=$2 scope=$3 sequence=${4:-0}
-  local membership server channel role fault user extra_channel
-  membership=$(fixture_field "$scope" membership_id)
-  server=$(fixture_field "$scope" server_id)
-  channel=$(fixture_field "$scope" channel_id)
-  extra_channel=$(fixture_field "$scope" second_channel_id)
-  role=$(fixture_field "$scope" role_id)
-  fault=$(fixture_field -1 fault_membership_id)
-  user=$(fixture_field -1 user_id)
-  compose exec -T \
-    -e "FIXTURE_MODE=$mode" -e "FIXTURE_MEMBERSHIP=$membership" \
-    -e "FIXTURE_SERVER=$server" -e "FIXTURE_CHANNEL=$channel" \
-    -e "FIXTURE_SECOND_CHANNEL=$extra_channel" -e "FIXTURE_ROLE=$role" \
-    -e "FIXTURE_FAULT_MEMBERSHIP=$fault" -e "FIXTURE_USER=$user" \
-    -e "FIXTURE_SEQUENCE=$sequence" "$database" bash -c \
-    'psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-     -v mode="$FIXTURE_MODE" -v membership_id="$FIXTURE_MEMBERSHIP" \
-     -v server_id="$FIXTURE_SERVER" -v channel_id="$FIXTURE_CHANNEL" \
-     -v second_channel_id="$FIXTURE_SECOND_CHANNEL" -v role_id="$FIXTURE_ROLE" \
-     -v fault_membership_id="$FIXTURE_FAULT_MEMBERSHIP" -v user_id="$FIXTURE_USER" \
-     -v sequence="$FIXTURE_SEQUENCE" -f /test-support/live-unread-fixtures.sql' \
-    </dev/null >/dev/null 2>&1 &
-  lock_exec_pid=$!
-}
-
-sql_scalar() {
-  local database=$1 query=$2 output status
-  if output=$(compose exec -T -e "SAFE_QUERY=$query" "$database" bash -c \
-      'psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$SAFE_QUERY"' \
-      2>"$command_log"); then
-    printf '%s' "$output"
-    return 0
-  else
-    status=$?
-  fi
-  fail controller database_read_failed "$status"
-}
+source "$infra_root/scripts/support/live-unread-database.sh"
 
 write_resume() {
   local number=$1 status=$2 proof=$3
@@ -679,23 +597,25 @@ topology_proof() {
 }
 
 handle_request() {
-  local number=$1 request action scope data case_id proof='{}' scope_arg scope_kind db result
+  local number=$1 request action scope case_id proof='{}' scope_arg scope_kind db result
   printf -v request '%s/request-%04d.json' "$state_directory" "$number"
-  if ! jq -e --argjson id "$number" '
-      .version == 1 and .id == $id and
+  local -a request_fields=()
+  mapfile -t request_fields < <(jq -er --argjson id "$number" '
+    if .version == 1 and .id == $id and
       (.case | type == "string" and test("^[a-z0-9-]+$")) and
       (.action | type == "string" and test("^[a-z-]+$")) and (.data | type == "object")
-    ' "$request" >/dev/null 2>&1; then
-    fail controller request_schema "$number"
-  fi
-  action=$(jq -r '.action' "$request")
-  case_id=$(jq -r '.case' "$request")
-  data=$(jq -c '.data' "$request")
-  scope_kind=$(jq -r 'if has("scope") then (.scope|type) else "missing" end' <<<"$data")
-  scope_arg=$(jq -r 'if has("scope") then (.scope|tostring) else "" end' <<<"$data")
+    then [.action, .case,
+      (if .data | has("scope") then (.data.scope | type) else "missing" end),
+      (if .data | has("scope") then (.data.scope | tostring) else "none" end)][]
+    else error("request_schema") end' "$request" 2>/dev/null)
+  (( ${#request_fields[@]} == 4 )) || fail controller request_schema "$number"
+  action=${request_fields[0]}
+  case_id=${request_fields[1]}
+  scope_kind=${request_fields[2]}
+  scope_arg=${request_fields[3]}
   scope=0
   case "$action" in
-    arm-commit|activity-committed|partial-on|partial-lock|partial-release|partial-off|\
+    arm-commit|activity-committed|snapshot-commit-release|partial-commit-release|partial-on|partial-lock|partial-release|partial-off|\
     earlier-read-committed|pending-committed|permission-off|permission-on|membership-remove)
       if [[ "$scope_kind" != number || ! "$scope_arg" =~ ^[01]$ ]]; then
         fail controller scope_invalid "$number"
@@ -723,16 +643,21 @@ handle_request() {
         -e "SAMPLER_CHANNEL=$channel" -e "SAMPLER_SERVER=$server" notifications-db-test \
         bash -c 'bash /test-support/live-unread-sampler.sh start "$SAMPLER_CHANNEL" "$SAMPLER_SERVER"'
       ;;
-    activity-committed)
+    activity-committed|snapshot-commit-release|partial-commit-release)
       local server channel sequence sampler_json lower upper sampled wait_until
-      server=$(jq -er '.data.server_id' "$request")
-      channel=$(jq -er '.data.channel_id' "$request")
-      sequence=$(jq -er '.data.sequence | tostring' "$request")
+      IFS=$'\t' read -r server channel sequence < <(
+        jq -er '[.data.server_id,.data.channel_id,(.data.sequence|tostring)] | @tsv' "$request")
       valid_uuid "$server" && valid_uuid "$channel" && [[ "$sequence" =~ ^[1-9][0-9]*$ ]] || \
         fail controller activity_metadata_invalid "$number"
-      [[ "$server" == "$(fixture_field "$scope" server_id)" ]] && \
+      [[ "$server" == "${fixture_values[$scope:server_id]}" ]] && \
         scope_channel_allowed "$scope" "$channel" || fail controller commit_scope_mismatch "$number"
-      if [[ -n "$sampler_pid" ]]; then
+      if [[ "$action" == snapshot-commit-release || "$action" == partial-commit-release ]]; then
+        result=$(fixture_sql notifications-db-test "${action//-/_}" "$scope" "$sequence" "$channel")
+        [[ "$result" == t || "$result" == true ]] || fail controller commit_not_overlapping 1
+        if [[ "$action" == snapshot-commit-release ]]; then fault_snapshot_lock=0; else fault_partial_lock=0; fi
+        if [[ -n "$lock_exec_pid" ]]; then wait "$lock_exec_pid" 2>/dev/null || true; lock_exec_pid=''; fi
+        proof='{"committed":true,"waiting":true,"released":true}'
+      elif [[ -n "$sampler_pid" ]]; then
         [[ "$channel" == "$sampler_channel" ]] || fail controller commit_scope_mismatch "$number"
         wait_until=$((SECONDS + 12))
         sampler_json=''
@@ -868,7 +793,13 @@ handle_request() {
         notifications-stop) compose_quiet controller notifications_stop_failed stop notifications ;;
         notifications-start) compose_quiet controller notifications_start_failed up -d --no-deps --wait --wait-timeout 60 notifications ;;
         broker-stop) compose_quiet controller broker_stop_failed stop rabbitmq-test ;;
-        broker-start) compose_quiet controller broker_start_failed up -d --no-deps --wait --wait-timeout 45 rabbitmq-test ;;
+        broker-start)
+          compose_quiet controller broker_start_failed up -d --no-deps --wait --wait-timeout 45 rabbitmq-test
+          # Broker health precedes the existing consumers' reconnection/readiness.
+          # Waiting checks these same running processes; it does not force recreation.
+          compose_quiet controller consumers_recovery_failed up -d --no-deps --wait --wait-timeout 60 \
+            communications communications-replica notifications
+          ;;
       esac
       proof='{"applied":true}'
       ;;
@@ -888,7 +819,7 @@ handle_request() {
     pending-committed)
       [[ "$scope_arg" =~ ^[01]$ ]] || fail controller scope_invalid "$number"
       local channel server
-      channel=$(fixture_field "$scope" channel_id); server=$(fixture_field "$scope" server_id)
+      channel=${fixture_values[$scope:channel_id]}; server=${fixture_values[$scope:server_id]}
       result=$(fixture_sql notifications-db-test pending_committed "$scope")
       [[ "$result" == t || "$result" == true ]] || fail controller publication_not_pending 1
       proof='{"pending":true}'
@@ -904,6 +835,8 @@ handle_request() {
   esac
   write_resume "$number" done "$proof"
 }
+
+initialize_fixture_databases
 
 current_stage=controller
 controller_deadline=$((SECONDS + 930))

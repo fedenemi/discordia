@@ -32,6 +32,8 @@ import aio_pika
 import httpx
 from websockets.asyncio.client import connect
 
+from live_unread_messages import send_message
+
 ROOT = Path("/test-state")
 EXCHANGE = "discordia.notifications.unread"
 CHANGED = "notifications.unread.changed.v1"
@@ -153,7 +155,7 @@ class Probe:
             async with asyncio.timeout(20 if self.preparing else None):
                 response = await self.client.request(method, path, json=body, headers=headers,
                     timeout=httpx.Timeout(15, connect=5) if self.preparing else 4)
-            require(response.status_code in expected, "http_status")
+            require(response.status_code in expected, f"http_status_{response.status_code}")
             require(len(response.content) <= 512 * 1024, "http_size")
             return response.status_code, response.json() if response.content else None
         finally:
@@ -176,7 +178,7 @@ class Probe:
         private_write(f"request-{number:04}.json", {
             "version": 1, "id": number, "case": self.case, "action": action, "data": data,
         })
-        print(json.dumps({"status": "waiting", "case": self.case, "stage": number}), flush=True)
+        print(json.dumps({"status": "waiting", "case": self.case, "stage": number, "action": action}), flush=True)
         async with asyncio.timeout(75):
             while not (ROOT / f"resume-{number:04}.json").exists():
                 await asyncio.sleep(0.025)
@@ -201,6 +203,11 @@ class Probe:
         if expected is not None:
             require(set(channels) == set(expected), "snapshot_state")
         return value
+
+    def observed(self, stage):
+        """Record only fixed race stages and monotonic timing, never payloads."""
+        print(json.dumps({"status": "observed", "case": self.case, "stage": stage,
+                          "at_ns": monotonic_ns()}), flush=True)
 
     def passed(self, case, **metrics):
         """Write only fixed test metadata; scopes and all payloads stay private."""
@@ -274,42 +281,25 @@ class Probe:
         require(joined["server_id"] == scope["server_id"], "join_scope")
         scope["membership_id"] = joined["membership_id"]
 
-    async def message(self, scope, channel=None, subscribe=True):
-        """Persist real chat through /ws and retain only its acknowledged sequence.
+    async def message(self, scope, channel=None, subscribe=True, before_send=None):
+        """Bind the task owner's session to a real, bounded Gateway chat write.
 
-        The owner bypasses the member's temporarily removed view grant by Servers
-        policy. Broker failure can follow the durable acknowledgement; the later
-        owning-PostgreSQL barrier must not confuse MongoDB commit with projection.
+        Race setup waits until authentication/subscription complete. The subsequent
+        controller barrier remains the authority for Notifications projection.
         """
-        channel = channel or scope["channel_id"]
-        token = self.state["sessions"]["owner"]["access_token"]
-        async with connect(os.environ.get("TEST_GATEWAY_WEBSOCKET_URL", "ws://gateway:8000/ws"),
-                           additional_headers={"Authorization": "Bearer " + token},
-                           open_timeout=4, max_size=512 * 1024) as socket:
-            require(json.loads(await asyncio.wait_for(socket.recv(), 4)) == {"type": "connected"},
-                    "chat_connected")
-            if subscribe:
-                await socket.send(json.dumps({"type": "subscribe", "channel_id": channel}))
-                require(json.loads(await asyncio.wait_for(socket.recv(), 4))["type"] == "subscribed",
-                        "chat_subscribed")
-            started = monotonic_ns()
-            await socket.send(json.dumps({"type": "send_message", "server_id": scope["server_id"],
-                "channel_id": channel, "client_message_id": str(uuid4()), "content": "Acceptance activity"}))
-            async with asyncio.timeout(5):
-                while True:
-                    response = json.loads(await socket.recv())
-                    if response["type"] == "message_ack":
-                        message = response["message"]
-                        require(message["channel_id"] == channel and message["server_id"] == scope["server_id"],
-                                "chat_identity")
-                        return {"sequence": str(message["sequence"]), "started_ns": started,
-                                "ack_ns": monotonic_ns(), "channel_id": channel}
-                    require(response["type"] != "error", "chat_write")
+        return await send_message(scope, self.state["sessions"]["owner"]["access_token"],
+            os.environ.get("TEST_GATEWAY_WEBSOCKET_URL", "ws://gateway:8000/ws"), require,
+            channel=channel, subscribe=subscribe, before_send=before_send)
 
-    async def committed(self, scope, message):
-        proof = await self.controller("activity-committed", scope=scope, server_id=scope["server_id"],
+    async def committed(self, scope, message, release=None):
+        """Require owning-SQL commit proof, optionally witnessing and releasing a race."""
+        require(release in (None, "snapshot", "partial"), "release_mode")
+        action = f"{release}-commit-release" if release else "activity-committed"
+        proof = await self.controller(action, scope=scope, server_id=scope["server_id"],
             channel_id=message["channel_id"], sequence=message["sequence"])
         require(proof.get("committed") is True, "projection_not_committed")
+        if release:
+            require(all(proof.get(key) is True for key in ("waiting", "released")), "commit_not_overlapping")
         return proof
 
     async def read(self, scope, message, actor="a"):
@@ -599,21 +589,29 @@ async def race_case(probe, feeds):
     probe.case = "snapshot-race"
     scope = probe.state["scopes"][0]
     await healthy_set(feeds)
-    await probe.controller("snapshot-lock")
-    pending = asyncio.create_task(probe.snapshot(scope))
-    try:
+    pending = None
+
+    async def hold_snapshot():
+        nonlocal pending
+        await probe.controller("snapshot-lock")
+        probe.observed("lock-acknowledged")
+        pending = asyncio.create_task(probe.snapshot(scope))
         proof = await probe.controller("snapshot-waiting")
         require(proof.get("waiting") is True and not pending.done(), "snapshot_not_outstanding")
-        message = await probe.message(scope)
-        await probe.committed(scope, message)
-        require(not pending.done(), "snapshot_finished_before_commit")
+        probe.observed("read-waiting")
+
+    try:
+        message = await probe.message(scope, before_send=hold_snapshot)
+        probe.observed("message-acknowledged")
         await feeds[1].dirty(scope["server_id"], message["started_ns"])
         require(not pending.done(), "snapshot_finished_before_signal")
-        await probe.controller("snapshot-release")
+        probe.observed("signal-observed")
+        await probe.committed(scope, message, release="snapshot")
+        probe.observed("projection-committed")
         await pending
         await probe.snapshot(scope, actor="b", expected=[scope["channel_id"]])
     finally:
-        if not pending.done():
+        if pending is not None and not pending.done():
             pending.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await pending
@@ -629,7 +627,9 @@ async def partial_case(probe, feeds):
     await activity(probe, feeds, second)
     await probe.controller("partial-on", scope=second)
     pending = None
-    try:
+
+    async def hold_partial():
+        nonlocal pending
         await probe.controller("partial-lock", scope=second)
         before = monotonic_ns()
         pending = asyncio.create_task(probe.http("a", "POST", "/api/v1/notifications/read-all",
@@ -637,10 +637,10 @@ async def partial_case(probe, feeds):
         proof = await probe.controller("earlier-read-committed", scope=first, sequence=earlier["sequence"])
         require(proof.get("committed") is True and not pending.done(), "partial_commit_missing")
         await feeds[1].dirty(first["server_id"], before)
-        later = await probe.message(first)
-        await probe.committed(first, later)
-        require(not pending.done(), "later_arrival_not_concurrent")
-        await probe.controller("partial-release", scope=second)
+
+    try:
+        later = await probe.message(first, before_send=hold_partial)
+        await probe.committed(first, later, release="partial")
         await pending
         await probe.snapshot(first, actor="b", expected=[first["channel_id"]])
     finally:
