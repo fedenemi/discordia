@@ -39,10 +39,15 @@ jobs:
         run: find . -type f -name '*.sh' -print0 | xargs --null --no-run-if-empty --max-args=1 bash -n
 
       - name: Check Python support script syntax
-        run: python3 -m py_compile scripts/support/identity-echo.py
+        run: python3 -m py_compile scripts/support/identity-echo.py scripts/support/live-unread-probe.py scripts/support/live-unread-contexts.py
 
       - name: Check Compose contract prerequisites
         run: command -v jq
+
+      - name: Assert unread configuration contracts
+        run: |
+          bash scripts/assert-live-unread-compose-contract.sh .env.example compose.yaml
+          bash scripts/assert-live-unread-compose-contract.sh .env.test.example compose.test.yaml
 
       - name: Assert development Compose contract
         run: bash scripts/assert-compose-contract.sh .env.example compose.yaml
