@@ -291,10 +291,15 @@ class Probe:
             os.environ.get("TEST_GATEWAY_WEBSOCKET_URL", "ws://gateway:8000/ws"), require,
             channel=channel, subscribe=subscribe, before_send=before_send)
 
-    async def committed(self, scope, message):
-        proof = await self.controller("activity-committed", scope=scope, server_id=scope["server_id"],
+    async def committed(self, scope, message, release=None):
+        """Require owning-SQL commit proof, optionally witnessing and releasing a race."""
+        require(release in (None, "snapshot", "partial"), "release_mode")
+        action = f"{release}-commit-release" if release else "activity-committed"
+        proof = await self.controller(action, scope=scope, server_id=scope["server_id"],
             channel_id=message["channel_id"], sequence=message["sequence"])
         require(proof.get("committed") is True, "projection_not_committed")
+        if release:
+            require(all(proof.get(key) is True for key in ("waiting", "released")), "commit_not_overlapping")
         return proof
 
     async def read(self, scope, message, actor="a"):
@@ -601,10 +606,7 @@ async def race_case(probe, feeds):
         await feeds[1].dirty(scope["server_id"], message["started_ns"])
         require(not pending.done(), "snapshot_finished_before_signal")
         probe.observed("signal-observed")
-        proof = await probe.controller("snapshot-commit-release", scope=scope,
-            server_id=scope["server_id"], channel_id=message["channel_id"], sequence=message["sequence"])
-        require(all(proof.get(key) is True for key in ("committed", "waiting", "released")),
-                "snapshot_commit_not_overlapping")
+        await probe.committed(scope, message, release="snapshot")
         probe.observed("projection-committed")
         await pending
         await probe.snapshot(scope, actor="b", expected=[scope["channel_id"]])
@@ -638,9 +640,7 @@ async def partial_case(probe, feeds):
 
     try:
         later = await probe.message(first, before_send=hold_partial)
-        await probe.committed(first, later)
-        require(not pending.done(), "later_arrival_not_concurrent")
-        await probe.controller("partial-release", scope=second)
+        await probe.committed(first, later, release="partial")
         await pending
         await probe.snapshot(first, actor="b", expected=[first["channel_id"]])
     finally:
