@@ -4,9 +4,11 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import org.discordia.testconfig.DisabledRabbitListenersTestConfiguration
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
 import tools.jackson.databind.DatabindException
 import tools.jackson.databind.ObjectMapper
 
@@ -29,6 +31,7 @@ import tools.jackson.databind.ObjectMapper
             "spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access=false",
         ]
 )
+@Import(DisabledRabbitListenersTestConfiguration::class)
 class DecimalStringSequenceTests {
 
     @Autowired private lateinit var objectMapper: ObjectMapper

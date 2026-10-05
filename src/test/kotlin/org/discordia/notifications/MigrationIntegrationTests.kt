@@ -13,7 +13,7 @@ import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
 
-@Testcontainers(disabledWithoutDocker = true)
+@Testcontainers
 class MigrationIntegrationTests {
 
     @Test
@@ -67,7 +67,7 @@ class MigrationIntegrationTests {
                 )
                 .use { result ->
                     assertTrue(result.next())
-                    assertEquals(6, result.getInt(1))
+                    assertEquals(7, result.getInt(1))
                 }
 
             val constraints = mutableSetOf<String>()
@@ -79,7 +79,7 @@ class MigrationIntegrationTests {
                     JOIN pg_class r ON r.oid = c.conrelid
                     JOIN pg_namespace n ON n.oid = r.relnamespace
                     WHERE n.nspname = 'public'
-                      AND r.relname IN ($TABLE_NAMES)
+                      AND r.relname IN ($V1_TABLE_NAMES)
                       AND c.contype IN ('c', 'f', 'p', 'u')
                     """
                         .trimIndent()
@@ -486,16 +486,19 @@ class MigrationIntegrationTests {
         private const val BAD_ACK_PENDING_TIME_ID = "00000000-0000-0000-0000-000000000093"
         private const val BAD_ACK_FK_ID = "00000000-0000-0000-0000-000000000094"
 
-        private const val TABLE_NAMES =
+        private const val V1_TABLE_NAMES =
             "'channel_activity', 'membership_read_scopes', 'channel_reads', " +
                 "'recovery_email_jobs', 'email_delivery_attempts', 'channel_deletion_acks'"
+
+        private const val TABLE_NAMES = V1_TABLE_NAMES + ", 'unread_publication_outbox'"
 
         private const val INDEX_NAMES =
             "'ix_channel_activity_cleanup', 'ix_membership_read_scopes_active_user', " +
                 "'ix_membership_read_scopes_removed_cleanup', 'ix_channel_reads_channel_cleanup', " +
                 "'ix_recovery_email_jobs_due', 'ix_recovery_email_jobs_abandoned_leases', " +
                 "'ix_recovery_email_jobs_expiry', 'ix_recovery_email_jobs_retention', " +
-                "'ix_channel_deletion_acks_publication'"
+                "'ix_channel_deletion_acks_publication', " +
+                "'ix_unread_publication_pending', 'ix_unread_publication_retention'"
 
         private val EXPECTED_CONSTRAINTS =
             setOf(
@@ -544,12 +547,14 @@ class MigrationIntegrationTests {
                 "ix_recovery_email_jobs_expiry",
                 "ix_recovery_email_jobs_retention",
                 "ix_channel_deletion_acks_publication",
+                "ix_unread_publication_pending",
+                "ix_unread_publication_retention",
             )
 
         @Container
         @JvmField
         val postgres =
-            PostgreSQLContainer(DockerImageName.parse("postgres:18.6-bookworm"))
+            PostgreSQLContainer(DockerImageName.parse("postgres:17-bookworm"))
                 .withDatabaseName("discordia_notifications_migration_test")
                 .withUsername("notifications_migration")
                 .withPassword("migration-password")

@@ -4,6 +4,7 @@ import java.time.Duration
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import org.discordia.notifications.config.HealthReadinessProperties
+import org.discordia.testconfig.DisabledRabbitListenersTestConfiguration
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.amqp.autoconfigure.RabbitProperties
@@ -11,6 +12,7 @@ import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties
 import org.springframework.boot.mail.autoconfigure.MailProperties
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.autoconfigure.WebMvcProperties
+import org.springframework.context.annotation.Import
 
 @SpringBootTest(
     properties =
@@ -32,6 +34,7 @@ import org.springframework.boot.webmvc.autoconfigure.WebMvcProperties
             "spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access=false",
         ]
 )
+@Import(DisabledRabbitListenersTestConfiguration::class)
 class NotificationsApplicationTests {
 
     @Autowired private lateinit var dataSourceProperties: DataSourceProperties

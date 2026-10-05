@@ -9,14 +9,23 @@ import org.discordia.notifications.application.ChannelReadAdvanceOutcome
 import org.discordia.notifications.application.ChannelReadAdvanceResult
 import org.discordia.notifications.application.ChannelReadStore
 import org.discordia.notifications.application.ProjectionSynchronizationException
+import org.discordia.notifications.application.UnreadPublicationScope
+import org.discordia.notifications.application.UnreadPublicationStore
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.transaction.annotation.Transactional
 
-/** PostgreSQL persistence boundary for monotonic per-membership channel reads. */
+/**
+ * PostgreSQL persistence boundary for monotonic per-membership channel reads.
+ *
+ * The active membership row is locked before the shared channel activity lock. An unread scope is
+ * recorded only when the conditional upsert advances the read sequence, in the same transaction;
+ * this keeps stale/equal writes quiet and makes outbox capacity backpressure roll back the read.
+ */
 open class PostgresChannelReadStore(
     private val jdbc: NamedParameterJdbcTemplate,
     private val clock: Clock = Clock.systemUTC(),
+    private val unreadPublications: UnreadPublicationStore? = null,
 ) : ChannelReadStore {
     @Transactional
     override fun advance(
@@ -96,6 +105,15 @@ open class PostgresChannelReadStore(
         val returned =
             jdbc.query(UPSERT_READ_SQL, parameters) { result, _ -> result.getLong("read_sequence") }
         if (returned.isNotEmpty()) {
+            unreadPublications?.record(
+                UnreadPublicationScope(
+                    change = "channel_read",
+                    serverId = serverId,
+                    channelId = channelId,
+                    recipientUserId = userId,
+                    membershipId = membershipId,
+                )
+            )
             return ChannelReadAdvanceResult(
                 outcome = ChannelReadAdvanceOutcome.ADVANCED,
                 effectiveReadSequence = returned.single(),

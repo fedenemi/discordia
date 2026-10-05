@@ -1,0 +1,4 @@
+{
+  "raw_json_case": "{\"type\": ]",
+  "expected_parser_result": "reject"
+}

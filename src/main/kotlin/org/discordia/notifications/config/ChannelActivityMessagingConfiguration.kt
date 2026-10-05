@@ -2,6 +2,7 @@ package org.discordia.notifications.config
 
 import org.aopalliance.aop.Advice
 import org.discordia.notifications.messaging.ChannelActivityRetryPolicy
+import org.discordia.notifications.messaging.UnreadCapacityRequeueRecoverer
 import org.springframework.amqp.core.AcknowledgeMode
 import org.springframework.amqp.core.Binding
 import org.springframework.amqp.core.DirectExchange
@@ -11,7 +12,6 @@ import org.springframework.amqp.rabbit.annotation.EnableRabbit
 import org.springframework.amqp.rabbit.config.RetryInterceptorBuilder
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory
 import org.springframework.amqp.rabbit.connection.ConnectionFactory
-import org.springframework.amqp.rabbit.retry.RejectAndDontRequeueRecoverer
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -94,7 +94,7 @@ class ChannelActivityMessagingConfiguration {
     fun channelActivityRetryInterceptor(policy: ChannelActivityRetryPolicy): Advice =
         RetryInterceptorBuilder.stateless()
             .retryPolicy(policy.springRetryPolicy())
-            .recoverer(RejectAndDontRequeueRecoverer())
+            .recoverer(UnreadCapacityRequeueRecoverer())
             .build()
 
     /**

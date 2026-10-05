@@ -20,6 +20,7 @@ import org.discordia.notifications.application.MarkChannelReadCommand
 import org.discordia.notifications.application.MarkChannelReadHandler
 import org.discordia.notifications.application.MembershipStore
 import org.discordia.notifications.controller.MarkChannelReadController
+import org.discordia.testconfig.DisabledRabbitListenersTestConfiguration
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -28,6 +29,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
@@ -55,6 +57,7 @@ import org.testcontainers.utility.DockerImageName
         ]
 )
 @AutoConfigureMockMvc
+@Import(DisabledRabbitListenersTestConfiguration::class)
 @Testcontainers(disabledWithoutDocker = true)
 class ChannelReadWorkflowIntegrationTests {
 
@@ -120,13 +123,13 @@ class ChannelReadWorkflowIntegrationTests {
         Executors.newFixedThreadPool(2).use { executor ->
             val read =
                 executor.submit<ChannelReadAdvanceResult> {
-                    start.await()
+                    assertTrue(start.await(5, TimeUnit.SECONDS), "concurrent read did not start")
                     readHandler.markRead(
                         MarkChannelReadCommand(USER_ID, SERVER_ID, CHANNEL_ID, sequence = 42)
                     )
                 }
             val message = executor.submit {
-                start.await()
+                assertTrue(start.await(5, TimeUnit.SECONDS), "concurrent activity did not start")
                 TransactionTemplate(transactionManager).executeWithoutResult {
                     activity.record(SERVER_ID, CHANNEL_ID, 43, MESSAGE_TIME)
                 }
@@ -174,6 +177,7 @@ class ChannelReadWorkflowIntegrationTests {
     }
 
     @Test
+    @Timeout(10)
     fun timeoutAndMalformedSuccessAreUnavailableWithZeroMutation() {
         upstream.sequenceMode.set(SequenceMode.TIMEOUT)
         performMarkRead().andExpect(status().isServiceUnavailable)
@@ -288,8 +292,9 @@ class ChannelReadWorkflowIntegrationTests {
             }
             registry.add("discordia.channel-read.servers-access-path") { ACCESS_PATH }
             registry.add("discordia.channel-read.communications-sequence-path") { SEQUENCE_PATH }
-            registry.add("discordia.channel-read.connect-timeout") { "100ms" }
-            registry.add("discordia.channel-read.response-timeout") { "100ms" }
+            // Positive HTTP and concurrent cases need headroom under the complete suite's load.
+            registry.add("discordia.channel-read.connect-timeout") { "${HTTP_TIMEOUT_MS}ms" }
+            registry.add("discordia.channel-read.response-timeout") { "${HTTP_TIMEOUT_MS}ms" }
             registry.add("discordia.channel-read.service-auth-header") { SERVICE_AUTH_HEADER }
             registry.add("discordia.channel-read.service-credential") { SERVICE_CREDENTIAL }
             registry.add("discordia.channel-read.max-response-bytes") { 16 * 1024 }
@@ -352,7 +357,7 @@ private class ChannelReadStubProviders : AutoCloseable {
                 SequenceMode.MALFORMED ->
                     send(exchange, 200, """{"committed":true,"sequence":42}""")
                 SequenceMode.TIMEOUT -> {
-                    Thread.sleep(250)
+                    Thread.sleep(HTTP_TIMEOUT_MS + 1_000)
                     runCatching { send(exchange, 200, "{}") }
                 }
                 SequenceMode.COMMITTED ->
@@ -403,6 +408,7 @@ private class ChannelReadStubProviders : AutoCloseable {
 }
 
 private const val ACCESS_PATH = "/channel-access"
+private const val HTTP_TIMEOUT_MS = 2_000L
 private const val SEQUENCE_PATH = "/committed-sequence"
 private const val SERVICE_AUTH_HEADER = "X-Test-Service-Authorization"
 private const val SERVICE_CREDENTIAL = "fixture-credential"

@@ -67,6 +67,8 @@ class SchemaHealthIndicatorTests {
         given(result.next()).willReturn(true)
         given(result.getBoolean(1)).willReturn(true)
         given(result.getBoolean(2)).willReturn(true)
+        given(result.getBoolean(3)).willReturn(true)
+        given(result.getBoolean(4)).willReturn(true)
 
         val indicator = SchemaHealthIndicator(dataSource, DatabaseProperties())
 

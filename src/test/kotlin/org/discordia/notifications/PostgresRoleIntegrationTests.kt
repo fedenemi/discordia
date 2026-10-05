@@ -26,13 +26,13 @@ import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
 
-@Testcontainers(disabledWithoutDocker = true)
+@Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class PostgresRoleIntegrationTests {
 
     @Container
     val postgres =
-        PostgreSQLContainer(DockerImageName.parse("postgres:18.6-bookworm"))
+        PostgreSQLContainer(DockerImageName.parse("postgres:17-bookworm"))
             .withDatabaseName("discordia_notifications_test")
             .withUsername("discordia_notifications_test_admin")
             .withPassword("admin-password")
@@ -178,7 +178,7 @@ class PostgresRoleIntegrationTests {
                     )
                     .use { result ->
                         assertTrue(result.next())
-                        assertEquals(6, result.getInt(1))
+                        assertEquals(7, result.getInt(1))
                     }
                 statement
                     .executeQuery(
@@ -193,7 +193,7 @@ class PostgresRoleIntegrationTests {
                     )
                     .use { result ->
                         assertTrue(result.next())
-                        assertEquals(6, result.getInt(1))
+                        assertEquals(7, result.getInt(1))
                     }
                 statement
                     .executeQuery(
@@ -317,10 +317,12 @@ class PostgresRoleIntegrationTests {
                 "recovery_email_jobs",
                 "email_delivery_attempts",
                 "channel_deletion_acks",
+                "unread_publication_outbox",
             )
 
         private const val TABLE_NAMES =
             "'channel_activity', 'membership_read_scopes', 'channel_reads', " +
-                "'recovery_email_jobs', 'email_delivery_attempts', 'channel_deletion_acks'"
+                "'recovery_email_jobs', 'email_delivery_attempts', 'channel_deletion_acks', " +
+                "'unread_publication_outbox'"
     }
 }
