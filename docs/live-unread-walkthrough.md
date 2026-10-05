@@ -193,6 +193,12 @@ interruptions; scope/membership/session denial; and bounded recovery reads. The
 probe requires all 22 authored cases. The detailed service boundaries and
 failure rules remain in the canonical contract.
 
+For the snapshot race, the real chat socket authenticates and subscribes before
+the controller acquires the three-second database lock. Only then does the probe
+start the snapshot, verify PostgreSQL is waiting, and send the message. This
+keeps connection setup outside the race window. The four-second snapshot deadline
+and the commit/live-signal-before-completion assertions remain unchanged.
+
 Exit `0` is required for a completed assertion; a nonzero exit or missing case
 is a failure or blocked precondition. Output is limited to allowlisted status,
 case metrics, source SHAs, and service image IDs. It includes driver control
