@@ -97,6 +97,7 @@ Application clients must use the gateway.
 | Login | `http://127.0.0.1:8000/api/v1/users/sessions` | `http://127.0.0.1:18000/api/v1/users/sessions` |
 | Refresh | `http://127.0.0.1:8000/api/v1/users/sessions/refresh` | `http://127.0.0.1:18000/api/v1/users/sessions/refresh` |
 | Logout | `http://127.0.0.1:8000/api/v1/users/sessions/current` | `http://127.0.0.1:18000/api/v1/users/sessions/current` |
+| Account suspension | `http://127.0.0.1:8000/api/v1/users/admin/{user_id}/suspensions` | `http://127.0.0.1:18000/api/v1/users/admin/{user_id}/suspensions` |
 
 `POST /internal/v1/session-validations` is the internal Gateway contract and must not
 be published as a client route. Cookie refresh/logout requires
@@ -108,6 +109,33 @@ browser origin in the allowlist for the HTTPS deployment.
 Render production requires the runtime-only `GATEWAY_SERVICE_CREDENTIAL` on both
 client and session-validation routes. Kong injects it after stripping any
 client-supplied value; liveness and readiness remain public.
+
+## Administrative account suspension
+
+`POST /api/v1/users/admin/{user_id}/suspensions` suspends one existing account.
+It has no request body and returns an empty `204` when the account was suspended or
+was already suspended. Application clients, including Backoffice, must call this
+route through Gateway; the direct Users URLs above are for local diagnostics and
+development only, and the private Users port is not a client API.
+
+Gateway validates the caller's current session, removes client-supplied identity
+headers, and supplies the canonical identity and staff context to Users. Users still
+authorizes the staff flag before looking up the target, so an authenticated non-staff
+caller receives `403 staff_required` without learning whether that account exists.
+Missing, ambiguous, or non-canonical Gateway identity context receives `401`;
+an authorized staff caller receives `404 account_not_found` for an unknown target;
+and an invalid target UUID receives the standard safe `422 invalid_request` response.
+Every response is `Cache-Control: no-store`.
+
+The first successful transition sets the target status to `suspended`, advances its
+security version once, records a staff-attributed audit action, revokes every active
+session with reason `suspension`, and creates one existing-format
+`users.session_revoked.v1` outbox row for each session that changed. These writes
+commit together. Repeated and concurrent suspension requests are idempotent: they
+return `204` without another version advance, audit action, revocation, or event.
+The synchronous Gateway session check rejects old credentials after the commit; the
+outbox publisher later asks Communications to evict already-open sockets and may be
+delayed while RabbitMQ is unavailable.
 
 An enabled recovery request accepts `{"email":"learner@example.com"}` and always
 returns HTTP `202` with a generic message for valid input. Users stores only the
@@ -144,7 +172,106 @@ mismatched links share one `400 invalid_recovery_link` result. See the
 [password-reset decision record](docs/adr/0006-password-reset-consumption.md) for the
 transaction, concurrency, error, and session-invalidation rationale.
 
+## Administrative user listing
+
+Staff uses `GET /api/v1/users/admin` through Gateway. Users authorizes global
+staff before querying accounts; community roles do not grant this capability.
+Gateway validates the current session and supplies canonical identity headers.
+Direct public deployments require the existing `GATEWAY_SERVICE_CREDENTIAL`;
+local runtimes without it must retain network isolation.
+
+Query parameters:
+
+- `q`: optional literal email **or** display-name prefix, case-insensitive, with
+  surrounding whitespace removed. Maximum length is 254 characters. Empty input
+  lists all accounts. `q=ada` matches `Ada Lovelace` or `ada@example.test`, but
+  `q=lovelace` does not match that name. `%`, `_`, and backslash are literal.
+- `status`: optional `active` or `suspended`; combined with the search prefix.
+- `limit`: default 50, minimum 1, maximum 100.
+- `cursor`: the UUID returned as `next_cursor` from the previous page.
+
+The response is `{"users": [...], "next_cursor": "<UUID>"}`. Each summary contains
+only `id`, `email`, `name`, `status`, and `created_at`. It never includes passwords,
+sessions, recovery data, security versions, or audit history. Results use descending
+creation time and UUID; there is no total count. The final page has
+`next_cursor: null`; no matches returns `users: []`.
+
+Restart pagination after changing `q` or `status`. An unknown cursor, or an anchor
+that no longer matches because of a profile rename or account-state change, returns
+`422`. Each read reflects current committed data; pages do not freeze a cross-request
+snapshot. Missing/ambiguous identity returns `401`, non-staff returns
+`403 {"detail": "Platform staff required"}`, and stale cursors return
+`422 {"detail": "Invalid user list cursor"}`. Invalid/unknown query parameters use
+Users' scrubbed `422 invalid_request` response. Success and expected errors use
+`Cache-Control: no-store`.
+
+Existing account creation/status and email/name prefix indexes support this contract.
+No new migration, environment variable, dependency, or Gateway route is required.
+Backoffice consumes the API in DIS-244; suspension remains separate work in DIS-237.
+
+Verify real login, filters, paging, forged-header rejection, loss of staff authority,
+logout and suspended-actor rejection with this isolated runner:
+
+```bash
+bash tests/integration/assert-admin-users-flow.sh
+```
+
+It builds real Users and Gateway, uses disposable databases and dynamic ports,
+and removes only its own stack. It also verifies reactivation with fixture-only
+suspension, old access/refresh rejection and a fresh login/profile. PostgreSQL cases run under
+`RUN_POSTGRES_INTEGRATION_TESTS=1` with the existing integration fixtures.
+
+## Administrative account reactivation
+
+Staff sends `POST /api/v1/users/admin/{user_id}/reactivations` through Gateway;
+no request body is required. Users reuses the trusted administrative identity
+and authorizes global staff before looking up the target account. A community
+role does not grant this capability. Existing protected Gateway routing covers
+this endpoint without configuration changes.
+
+Success returns a non-cacheable `204` with no body, including when the account
+is already active. Missing/invalid identity returns `401`, non-staff returns
+`403 {"detail": "Platform staff required"}`, an authorized unknown target returns
+`404 {"detail": "Account not found"}`, and an invalid UUID returns the existing
+scrubbed `422 invalid_request`. These responses use `Cache-Control: no-store`.
+
+For a suspended account, one account-first locked transaction restores `active`,
+advances the security version, updates the account timestamp and records a staff
+`reactivated` action at the new version. It also revokes any remaining unrevoked
+sessions with the existing `suspension` reason and writes a standard
+`users.session_revoked.v1` outbox event per newly revoked session. Existing
+revocation timestamps and reasons are preserved. All writes commit or roll back
+together. The existing publisher delivers these events when enabled.
+
+Old access tokens and refresh credentials remain invalid; reactivation does not
+create a session. The user must log in again before accessing their profile.
+Repeated or concurrent reactivation of an active account does not change its
+version, audit or sessions, including a new login created after reactivation.
+No migration, dependency or environment variable is added. Suspension itself
+and the Backoffice confirmation UI remain separate capabilities.
+
 ## Profiles and avatar uploads
+
+Authenticated `POST /api/v1/users/profile-names` accepts `{"user_ids": ["<UUID>"]}`
+with 1–50 entries, including duplicates. It returns a JSON list of only
+`{"user_id": "<UUID>", "name": "<current name>"}` pairs, once per known ID in
+first-requested order. Unknown IDs are omitted; all unknown returns `[]`.
+Invalid/empty/oversized batches and extra fields receive a safe 422 response.
+Responses use `Cache-Control: no-store`.
+
+Names are visible to any account with a currently valid Gateway-authenticated
+session, including accounts without a shared channel. This route does not reveal
+voice presence or grant channel access; Communications/Servers own those checks.
+Use user IDs from authorized presence, not temporary participant or session IDs.
+There is no name search or full public-profile endpoint. See
+[ADR 0009](docs/adr/0009-authenticated-profile-name-lookup.md).
+
+From this repository, `bash tests/integration/assert-profile-names-flow.sh`
+builds an isolated Compose stack and checks lookup using a real admitted voice
+participant's user ID, cross-account visibility, renamed profiles, batch limits,
+forged identity and rejection after logout. It requires Docker and the sibling
+Infra, Gateway, Servers and Communications checkouts. It uses disposable test
+credentials and cleans up its own stack without changing existing deployments.
 
 Local Infra Compose provides a small image origin for avatar testing without a
 Cloudinary account. It sends uploads through `CDN_UPLOAD_URL` with the runtime-only

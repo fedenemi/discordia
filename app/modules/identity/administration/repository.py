@@ -1,0 +1,250 @@
+"""Read administrative account pages and persist serialized reactivation.
+
+The caller owns the operation-scoped session and must authorize before these
+queries. Account/profile rows share one owner, so a single join provides names
+without remote calls, N+1 lookups, or loading credentials into application memory.
+Reactivation uses a separate adapter and an account-first transaction so reads
+never acquire mutation locks and writes cannot partially restore account access.
+"""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import func, or_, select, tuple_, update
+from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
+
+from app.modules.identity.administration.schemas import AccountStatus, AdminUserSummary
+from app.modules.identity.administration.service import (
+    LockedAdministrativeAccount,
+    UserListPosition,
+)
+from app.modules.identity.models import AccountAction, Profile, User
+from app.modules.identity.models import Session as LoginSession
+from app.modules.identity.sessions.revocation import new_session_revocation_event
+
+
+class SqlAlchemyAdministrativeUserRepository:
+    """Use existing creation, status and prefix indexes for live bounded reads.
+
+    Cursor resolution and page selection are separate statement snapshots. Neither
+    locks accounts nor promises stability against subsequent renames or suspension.
+    No passwords, sessions, security versions, or audit rows are selected.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def find_cursor(
+        self, cursor: UUID, q: str, status: AccountStatus | None
+    ) -> UserListPosition | None:
+        """Resolve only an existing anchor that still matches both current filters."""
+        statement = select(User.id, User.created_at).join(Profile, Profile.user_id == User.id)
+        statement = _filter_accounts(statement.where(User.id == cursor), q, status)
+        row = (await self._session.execute(statement)).one_or_none()
+        return UserListPosition(id=row.id, created_at=row.created_at) if row else None
+
+    async def list_users(
+        self, limit: int, q: str, status: AccountStatus | None, position: UserListPosition | None
+    ) -> list[AdminUserSummary]:
+        """Read a minimal projection and one lookahead in descending creation order.
+
+        UUID breaks creation-time ties. The lookahead avoids unbounded counts, and
+        selecting explicit columns prevents accidental disclosure of identity secrets.
+        """
+        statement = select(
+            User.id, User.email, Profile.display_name.label("name"), User.status, User.created_at
+        ).join(Profile, Profile.user_id == User.id)
+        statement = _filter_accounts(statement, q, status)
+        if position is not None:
+            statement = statement.where(
+                tuple_(User.created_at, User.id) < tuple_(position.created_at, position.id)
+            )
+        statement = statement.order_by(User.created_at.desc(), User.id.desc()).limit(limit + 1)
+        rows = (await self._session.execute(statement)).mappings().all()
+        return [AdminUserSummary.model_validate(row) for row in rows]
+
+
+def _filter_accounts(statement, q: str, status: AccountStatus | None):
+    """Combine literal email/name prefixes with account state using owned indexes.
+
+    PostgreSQL lowercases the pattern and display name under the same collation,
+    avoiding Python Unicode casing differences. Email is already normalized in the
+    schema, so its indexed column stays bare. Escape user wildcard characters first;
+    only the appended '%' broadens matching.
+    """
+    if q:
+        pattern = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        statement = statement.where(
+            or_(
+                User.email.like(func.lower(pattern), escape="\\"),
+                func.lower(Profile.display_name).like(func.lower(pattern), escape="\\"),
+            )
+        )
+    if status is not None:
+        statement = statement.where(User.status == status)
+    return statement
+
+
+class SqlAlchemyAccountReactivationRepository:
+    """Commit reactivation, session invalidation and audit in one scoped transaction.
+
+    A fresh request session locks the account before touching sessions, matching
+    other identity mutations. The application chooses whether a transition is
+    necessary. Failed writes leave the suspended account unchanged.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    def transaction(self) -> AsyncSessionTransaction:
+        """Commit successful orchestration and roll back any failure."""
+        return self._session.begin()
+
+    async def lock_account(self, user_id: UUID) -> LockedAdministrativeAccount | None:
+        """Hold the account lock until commit without loading credential fields."""
+        row = (
+            await self._session.execute(
+                select(User.status, User.security_version)
+                .where(User.id == user_id)
+                .with_for_update()
+            )
+        ).one_or_none()
+        return LockedAdministrativeAccount(row.status, row.security_version) if row else None
+
+    async def activate_account(self, user_id: UUID, changed_at: datetime) -> None:
+        """Advance the version on the locked account without resetting history."""
+        await self._session.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(
+                status="active", security_version=User.security_version + 1, updated_at=changed_at
+            )
+        )
+
+    async def revoke_sessions(self, user_id: UUID, revoked_at: datetime) -> list[UUID]:
+        """Invalidate residual suspension sessions while preserving earlier reasons.
+
+        The existing suspension reason describes why old credentials cannot return.
+        RETURNING selects changed rows so repeats cannot duplicate outbox events.
+        """
+        return list(
+            (
+                await self._session.execute(
+                    update(LoginSession)
+                    .where(LoginSession.user_id == user_id, LoginSession.revoked_at.is_(None))
+                    .values(revoked_at=revoked_at, revocation_reason="suspension")
+                    .returning(LoginSession.id)
+                )
+            ).scalars()
+        )
+
+    def record_reactivation(
+        self, user_id: UUID, actor_id: UUID, security_version: int, changed_at: datetime
+    ) -> None:
+        """Stage the staff-attributed transition at its unique new account version."""
+        self._session.add(
+            AccountAction(
+                user_id=user_id,
+                actor_user_id=actor_id,
+                origin="staff",
+                action="reactivated",
+                security_version=security_version,
+                created_at=changed_at,
+            )
+        )
+
+    def add_revocation_event(self, user_id: UUID, session_id: UUID, revoked_at: datetime) -> None:
+        """Reuse the existing outbox contract for each newly revoked session."""
+        self._session.add(
+            new_session_revocation_event(
+                user_id=user_id, session_id=session_id, revoked_at=revoked_at
+            )
+        )
+
+
+class SqlAlchemyAccountSuspensionTransaction:
+    """Execute the persistence steps selected by one staff suspension service call.
+
+    The account lock precedes session changes, matching login, refresh, and reset.
+    State and outbox rows remain inside the request transaction; later RabbitMQ
+    delivery is at-least-once and does not guarantee an immediate socket close.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def lock_account(self, user_id: UUID) -> LockedAdministrativeAccount | None:
+        row = (
+            await self._session.execute(
+                select(User.status, User.security_version)
+                .where(User.id == user_id)
+                .with_for_update()
+            )
+        ).one_or_none()
+        return LockedAdministrativeAccount(row.status, row.security_version) if row else None
+
+    async def mark_suspended(
+        self, user_id: UUID, security_version: int, updated_at: datetime
+    ) -> None:
+        await self._session.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(status="suspended", security_version=security_version, updated_at=updated_at)
+        )
+
+    async def revoke_unrevoked_sessions(
+        self, *, user_id: UUID, revoked_at: datetime, reason: str
+    ) -> list[UUID]:
+        return list(
+            (
+                await self._session.execute(
+                    update(LoginSession)
+                    .where(LoginSession.user_id == user_id, LoginSession.revoked_at.is_(None))
+                    .values(revoked_at=revoked_at, revocation_reason=reason)
+                    .returning(LoginSession.id)
+                )
+            ).scalars()
+        )
+
+    def add_account_action(
+        self,
+        *,
+        user_id: UUID,
+        actor_user_id: UUID,
+        security_version: int,
+        created_at: datetime,
+    ) -> None:
+        self._session.add(
+            AccountAction(
+                user_id=user_id,
+                actor_user_id=actor_user_id,
+                origin="staff",
+                action="suspended",
+                security_version=security_version,
+                reason=None,
+                created_at=created_at,
+            )
+        )
+
+    def add_session_revocation_event(
+        self, *, user_id: UUID, session_id: UUID, revoked_at: datetime
+    ) -> None:
+        self._session.add(
+            new_session_revocation_event(
+                user_id=user_id, session_id=session_id, revoked_at=revoked_at
+            )
+        )
+
+
+class SqlAlchemyAccountSuspensionRepository:
+    """Provide an isolated transaction for each account-suspension command."""
+
+    def __init__(self, session_factory) -> None:
+        self._session_factory = session_factory
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[SqlAlchemyAccountSuspensionTransaction]:
+        async with self._session_factory() as session, session.begin():
+            yield SqlAlchemyAccountSuspensionTransaction(session)

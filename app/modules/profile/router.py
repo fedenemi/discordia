@@ -8,7 +8,6 @@ from fastapi import (
     Depends,
     File,
     Form,
-    HTTPException,
     Request,
     Response,
     UploadFile,
@@ -17,10 +16,11 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 
 from app.core.config import CloudinarySettings
+from app.core.gateway_auth import get_authenticated_user_id
 from app.integrations.object_storage.ports import AvatarUploadError
 from app.modules.profile.images import validate_avatar
 from app.modules.profile.repository import ProfileRecord
-from app.modules.profile.schemas import ProfileResponse
+from app.modules.profile.schemas import ProfileNameResponse, ProfileNamesRequest, ProfileResponse
 from app.modules.profile.service import (
     ProfileNotFoundError,
     ProfileService,
@@ -43,31 +43,6 @@ def get_avatar_settings(request: Request) -> CloudinarySettings:
     return request.app.state.settings.cloudinary
 
 
-def get_authenticated_user_id(request: Request) -> UUID:
-    """Consume the identity Gateway verified against the current Users session.
-
-    Gateway strips public identity headers and Authorization before injecting its
-    validated user ID. Public deployments also require the existing Gateway
-    ingress credential middleware;
-    checking a JWT here would both break proxied requests and omit revocation.
-    Missing, duplicated, and noncanonical identities fail closed.
-    """
-    values = request.headers.getlist("X-Discordia-User-Id")
-    try:
-        if len(values) != 1:
-            raise ValueError
-        user_id = UUID(values[0])
-        if str(user_id) != values[0]:
-            raise ValueError
-        return user_id
-    except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required.",
-            headers={"Cache-Control": "no-store"},
-        ) from None
-
-
 def _to_response(profile: ProfileRecord) -> ProfileResponse:
     return ProfileResponse(
         name=profile.name,
@@ -75,6 +50,25 @@ def _to_response(profile: ProfileRecord) -> ProfileResponse:
         description=profile.description,
         registered_at=profile.registered_at,
     )
+
+
+@router.post("/profile-names", status_code=status.HTTP_200_OK)
+async def get_profile_names(
+    body: ProfileNamesRequest,
+    response: Response,
+    user_id: Annotated[UUID, Depends(get_authenticated_user_id)],
+    service: Annotated[ProfileService, Depends(get_profile_service)],
+) -> list[ProfileNameResponse]:
+    """Resolve explicit IDs for any authenticated account, without channel checks.
+
+    Gateway verifies the current session and replaces public identity headers;
+    the ingress middleware protects that trust on public backend deployments.
+    Names are visible across accounts; this route does not reveal presence or
+    grant channel access. Unknown IDs are omitted and responses are not cached.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    names = await service.get_profile_names(body.user_ids)
+    return [ProfileNameResponse(user_id=target_id, name=name) for target_id, name in names.items()]
 
 
 @router.get(

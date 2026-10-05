@@ -7,6 +7,7 @@ from app.modules.profile.contracts import ProfileRecord, ProfileRepository
 
 MAX_NAME_LENGTH = 100
 MAX_DESCRIPTION_LENGTH = 500
+MAX_PROFILE_NAME_IDS = 50
 
 
 class ProfileNotFoundError(Exception):
@@ -24,6 +25,20 @@ class ProfileService:
         """Store the profile repository and avatar storage dependencies."""
         self._repository = repository
         self._avatar_storage = avatar_storage
+
+    async def get_profile_names(self, user_ids: list[UUID]) -> dict[UUID, str]:
+        """Resolve names visible to any Gateway-authenticated account.
+
+        This is identity lookup, not channel access: Servers/Communications own
+        presence visibility. Bound the submitted count before deduplication so
+        repeated IDs cannot bypass the request limit. Preserve first-requested
+        order, omit absent profiles, and return only the current name projection.
+        """
+        if not 1 <= len(user_ids) <= MAX_PROFILE_NAME_IDS:
+            raise ProfileValidationError("Request between 1 and 50 user IDs.")
+        unique_ids = list(dict.fromkeys(user_ids))
+        names = await self._repository.find_names(unique_ids)
+        return {user_id: names[user_id] for user_id in unique_ids if user_id in names}
 
     async def get_my_profile(self, user_id: UUID) -> ProfileRecord:
         """Return the profile belonging to the authenticated user."""

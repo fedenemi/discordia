@@ -18,7 +18,9 @@ capability packages are:
 - `sessions`: login, validation, refresh, logout, session transport, credential
   delivery, and account/session locking persistence; and
 - `recovery`: request acceptance, protected-delivery preparation, transport, schemas,
-  and reset/outbox persistence. Future reset consumption belongs here.
+  and reset/outbox persistence; and
+- `administration`: staff-authorized global account-state transitions, starting with
+  account suspension, its audit history, and the associated session-revocation intent.
 
 `identity/models.py` remains the shared relational map imported by Alembic and the
 capability repositories. `identity/security.py` contains concrete password, refresh,
@@ -91,6 +93,32 @@ The issuance/key rationale is maintained in [ADR 0001](adr/0001-authentication-a
 validation, rotation, revocation, origin, and concurrency decisions are maintained in
 [ADR 0002](adr/0002-session-validation-refresh-and-revocation.md).
 
+## Administrative account suspension
+
+`identity/administration` owns the Users-side policy for staff changes to global
+account state. Its router consumes the same strict, Gateway-authenticated user ID as
+the profile capability and accepts exactly one canonical Gateway-provided staff flag.
+Gateway is responsible for stripping public identity headers, but Users remains the
+authorization owner: a non-staff actor is rejected before target discovery.
+
+For `POST /api/v1/users/admin/{user_id}/suspensions`, the service opens one
+Users-owned transaction and locks the target account before session rows. It then
+changes an active account to `suspended`, advances `security_version`, revokes only
+previously active sessions with reason `suspension`, records one staff-attributed
+`AccountAction`, and stages one `users.session_revoked.v1` outbox row per changed
+session. The account-first order matches login, refresh, and password reset: a login
+that committed first is included in the revocation, while a login that waits must
+recheck the now-suspended account. A repeated or concurrent request observes the
+locked suspended state and performs no duplicate write.
+
+The database transaction makes the account state, audit record, session revocations,
+and durable event intent atomic. RabbitMQ publication and Communications socket
+eviction are asynchronous and at-least-once; their consumers must remain duplicate
+tolerant, and a temporary broker failure can delay eviction of an already-open socket.
+Gateway's uncached current-session validation remains the synchronous boundary for
+new protected HTTP requests and WebSocket handshakes. The complete rationale is in
+[ADR 0002](adr/0002-session-validation-refresh-and-revocation.md).
+
 ## Password recovery
 
 `POST /api/v1/users/password-recovery-requests` normalizes and validates the submitted
@@ -141,6 +169,63 @@ wired independently of issuance configuration so disabling new email work does n
 an already-issued one-hour link. The detailed contract, rejected alternatives, and code
 walkthrough are maintained in [ADR 0006](adr/0006-password-reset-consumption.md).
 
+## Administrative account discovery
+
+`identity/administration` owns `GET /api/v1/users/admin` and
+`POST /api/v1/users/admin/{user_id}/reactivations`, independently of account
+registration and own-profile editing. The service authorizes the
+Gateway-confirmed global staff actor before reading a cursor or accounts. Its
+`AdministrativeActor` and `StaffRequiredError` are the shared administrative
+contract reused by reactivation; suspension behavior remains separate.
+The shared canonical user-ID dependency lives beside ingress authentication in
+`core/gateway_auth.py` and is also used by profiles.
+
+Gateway already validates current sessions, removes forged identity headers and
+injects current staff state. Users requires one canonical staff boolean and user
+UUID within the existing trusted ingress. Missing/ambiguous headers fail closed;
+non-staff cannot enumerate emails. No JWT revalidation or second cross-service
+call is introduced. Direct access requires the configured ingress credential or
+local network isolation, exactly as existing profile routes do.
+
+The repository projects only account ID, email, display name, account state and
+creation time from Users-owned account/profile rows. Search is a literal,
+case-insensitive prefix of email OR display name, combined with optional state.
+PostgreSQL lowercases the pattern and display name under the same collation;
+already-normalized email stays bare to preserve its existing prefix index.
+Wildcard/escape characters are escaped, and a null character is rejected at
+transport. Existing indexes support the bounded query without a schema change.
+
+Pages select `limit + 1` rows ordered by descending `(created_at, id)` and expose
+only the requested page, with its final UUID as continuation when a lookahead
+exists. Cursor resolution applies the same search and state filters. Renaming,
+removing or changing state on an anchor can require a fresh first page with `422`.
+Cursor and page reads are separate statement snapshots and do not lock accounts
+or promise consistency across requests. There is no unbounded count, copied
+profile projection, N+1 lookup, or disclosure of credential/security/audit fields.
+
+The [administrative contract](../README.md#administrative-user-listing) documents
+parameters and safe, non-cacheable errors. The isolated Users/Gateway runner uses
+real authentication and existing routing, without changing other repositories.
+
+## Administrative account reactivation
+
+Account reactivation authorizes staff before target discovery, then holds the
+account row lock for the entire transition. The application decides whether the
+account needs changing; the SQLAlchemy adapter exposes individual writes and one
+transaction context. Changing `suspended` to `active`, advancing the security
+version, recording the staff audit action, revoking residual sessions and staging
+their standard revocation events commit or roll back together. Account-first
+locking matches login, refresh and password reset, serializing their decisions.
+
+The version advance invalidates prior access tokens, but refresh otherwise uses
+the account's current version. Therefore reactivation also explicitly revokes any
+remaining sessions with reason `suspension`, preserving rows already revoked.
+Only newly revoked sessions receive outbox events through the existing builder
+and publisher. Already-active accounts are no-ops: retries cannot duplicate audit
+or revoke a subsequent login. Reactivation does not issue credentials. The
+isolated Users/Gateway runner verifies this contract using fixture-only suspension,
+without requiring the separate administrative suspension endpoint.
+
 ## Persistence and lifecycle
 
 Users owns the `discordia_users` PostgreSQL database. API operations use the
@@ -154,6 +239,14 @@ with a bounded timeout, checking the expected Alembic revision and required tabl
 presence. It does not audit every column, constraint, index or grant.
 
 ## Own-profile updates
+
+`POST /api/v1/users/profile-names` reuses the profile module and trusted Gateway
+identity dependency. Any authenticated account may resolve 1–50 explicit IDs to
+current display names; channel authorization remains outside this operation.
+The service bounds input before deduplication and restores first-requested order.
+The repository selects only profile IDs/names in one query; unknown profiles are
+omitted. Responses are non-cacheable, with no copied names or new projection.
+See [ADR 0009](adr/0009-authenticated-profile-name-lookup.md) for the visibility tradeoff.
 
 `profile/router.py` consumes the Gateway-verified user header, never the stripped
 bearer token. The existing ingress middleware authenticates Gateway on public

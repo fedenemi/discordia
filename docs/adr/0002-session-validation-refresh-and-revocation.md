@@ -5,6 +5,7 @@
 - Issue: DIS-146
 - Extends: [ADR 0001](0001-authentication-and-session-identity.md)
 - Amended by: [ADR 0005](0005-capability-packages-inside-identity.md)
+- Extended by: DIS-237 administrative account suspension
 
 ## Context
 
@@ -116,6 +117,38 @@ failure. Communications consumes the event to close sockets that completed their
 Gateway handshake before logout. Duplicate delivery is safe because eviction is
 idempotent.
 
+### Administrative suspension
+
+`POST /api/v1/users/admin/{user_id}/suspensions` is a Gateway-routed Users
+operation with no request body. Gateway supplies the current user ID and canonical
+staff context only after its uncached current-session validation, but Users remains
+the authorization owner. The route rejects missing, ambiguous, or non-canonical
+identity context with `401`, and the application service rejects an authenticated
+non-staff actor with `403` before looking up the target. An unknown target is therefore
+reported as `404` only to an authorized staff actor. Responses are non-cacheable.
+
+The service locks the target account before any session rows, using the same
+account-first order as login, refresh, and password reset. For an active target, one
+transaction changes the status to `suspended`, advances `security_version` exactly
+once, revokes every previously active session with reason `suspension`, inserts one
+staff-attributed `AccountAction`, and creates one existing-format
+`users.session_revoked.v1` outbox row per session whose revocation changed. A failure
+in any of those writes rolls the complete transition back.
+
+The lock serializes concurrent suspension and login operations. A login that commits
+before suspension has its newly created session revoked by that command; a login that
+waits for suspension rechecks the account and fails. Repeated or concurrent
+suspensions observe the locked `suspended` state and return the same empty `204`
+without another version advance, audit entry, revocation, or event.
+
+Advancing the security version invalidates old access tokens through the existing
+Gateway-to-Users validation contract, while explicit session revocation invalidates
+stored refresh credentials and identifies the audit reason. The per-session outbox
+events enable Communications to evict sockets that were already upgraded. They are
+durable intent, not a synchronous socket-close guarantee: RabbitMQ delivery is
+at-least-once, duplicate eviction is harmless, and a broker outage can delay eviction
+until publication resumes.
+
 ### Browser request integrity
 
 Cookie-authenticated refresh and logout require an `Origin` header that exactly
@@ -152,6 +185,10 @@ maintained; new cookie-authenticated mutations must reassess that decision.
   enforcement and does not prove possession of the refreshable session credential.
 - **Emit revocation after commit:** a crash between revocation and enqueue could leave
   realtime consumers unaware of the transition.
+- **Authorize after target lookup:** lets a non-staff caller probe whether an account
+  exists through a distinguishable response or timing.
+- **Only suspend the account:** leaves old access tokens and refresh credentials on
+  different mutable validity paths, and does not notify realtime consumers.
 
 ## Consequences
 
@@ -160,6 +197,8 @@ maintained; new cookie-authenticated mutations must reassess that decision.
   independent device refreshes, in exchange for a consistent security lock order.
 - Access tokens remain small and free of mutable account/profile authorization state.
 - The database schema from migration 0001 is sufficient; this change needs no migration.
+- Administrative suspension reuses the session-revocation event version and publisher;
+  it adds neither a new event contract nor configuration.
 - Allowed browser origins are configuration-sensitive and must be mapped by each
   runtime environment.
 - Client redirection and pending-action behavior remain separate issues.
@@ -170,3 +209,8 @@ Focused tests cover strict refresh encoding, access expiry capping, safe HTTP er
 exclusive cookie/body delivery, allowed origins, all validation states, concurrent
 single-winner rotation, replay rejection, idempotent logout, one outbox event, rollback
 when event insertion fails, and the real login-to-logout PostgreSQL/HTTP flow.
+Suspension coverage adds staff authorization before target lookup, safe HTTP errors and
+non-cacheable responses, atomic account/version/audit/session/outbox persistence,
+idempotent concurrent calls, rollback, and login/session-validation races. Infra's
+Gateway and two-instance Communications assertions exercise the published contract and
+event-driven socket eviction separately from this Users-owned decision.
