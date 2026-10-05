@@ -52,6 +52,11 @@ class Server(Base):
         ),
         CheckConstraint("name = btrim(name) AND length(name) > 0", name="name_normalized"),
         CheckConstraint("access_version > 0", name="access_version"),
+        CheckConstraint(
+            "(suspended_at IS NULL) = (suspended_by_user_id IS NULL) "
+            "AND (suspended_at IS NOT NULL OR suspension_reason IS NULL)",
+            name="suspension_pair",
+        ),
         ForeignKeyConstraint(
             ["id", "owner_membership_id"],
             ["memberships.server_id", "memberships.id"],
@@ -76,6 +81,12 @@ class Server(Base):
             literal_column("lower(name)").label("name_lower"),
             postgresql_ops={"name_lower": "text_pattern_ops"},
         ),
+        Index(
+            "ix_servers_suspended",
+            "suspended_at",
+            "id",
+            postgresql_where=text("suspended_at IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -88,6 +99,9 @@ class Server(Base):
     access_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    suspended_by_user_id: Mapped[UUID | None] = mapped_column()
+    suspension_reason: Mapped[str | None] = mapped_column(String(500))
 
 
 class Membership(Base):
@@ -494,7 +508,8 @@ class CommunityOutbox(Base):
         CheckConstraint("published_at IS NULL OR failed_at IS NULL", name="terminal_state"),
         CheckConstraint(
             "event_type IN ('servers.membership_changed.v1', "
-            "'servers.permissions_changed.v1', 'servers.channel_deleted.v1')",
+            "'servers.permissions_changed.v1', 'servers.channel_deleted.v1', "
+            "'servers.access_changed.v1')",
             name="event_type",
         ),
         Index(

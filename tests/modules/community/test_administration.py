@@ -23,7 +23,11 @@ from app.modules.community.schemas import AdminServerListResponse, AdminServerSu
 
 def _summary() -> AdminServerSummary:
     return AdminServerSummary(
-        id=uuid4(), name="Discordia", member_count=2, created_at=datetime(2026, 10, 1, tzinfo=UTC)
+        id=uuid4(),
+        name="Discordia",
+        member_count=2,
+        created_at=datetime(2026, 10, 1, tzinfo=UTC),
+        suspended_at=None,
     )
 
 
@@ -214,4 +218,5 @@ def test_openapi_documents_query_and_minimal_summary() -> None:
         "name",
         "member_count",
         "created_at",
+        "suspended_at",
     }

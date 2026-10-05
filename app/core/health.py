@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0005_category_name_uniqueness"
+EXPECTED_DATABASE_REVISION = "0006_server_suspension"
 
 SCHEMA_READINESS_QUERY = """
     SELECT

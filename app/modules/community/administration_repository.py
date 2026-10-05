@@ -49,7 +49,7 @@ class SqlAlchemyAdministrativeServerRepository:
         Descending UUID breaks ties in creation time; separate pages remain live.
         """
 
-        page = select(Server.id, Server.name, Server.created_at)
+        page = select(Server.id, Server.name, Server.created_at, Server.suspended_at)
         if q:
             page = page.where(_name_prefix(q))
         if position is not None:
@@ -64,10 +64,16 @@ class SqlAlchemyAdministrativeServerRepository:
                 selected.c.id,
                 selected.c.name,
                 selected.c.created_at,
+                selected.c.suspended_at,
                 func.count(Membership.id).label("member_count"),
             )
             .outerjoin(Membership, Membership.server_id == selected.c.id)
-            .group_by(selected.c.id, selected.c.name, selected.c.created_at)
+            .group_by(
+                selected.c.id,
+                selected.c.name,
+                selected.c.created_at,
+                selected.c.suspended_at,
+            )
             .order_by(selected.c.created_at.desc(), selected.c.id.desc())
         )
         rows = (await self._session.execute(statement)).mappings().all()

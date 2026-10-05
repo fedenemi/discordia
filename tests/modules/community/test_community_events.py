@@ -99,6 +99,42 @@ async def test_membership_event_uses_existing_notification_contract_and_routing_
     assert body["payload"]["membership_id"] == str(membership_id)
 
 
+async def test_access_change_event_is_published_for_session_invalidation() -> None:
+    event_id, server_id, actor_id = (uuid4() for _ in range(3))
+    acted_at = datetime.now(UTC)
+    row = SimpleNamespace(
+        id=event_id,
+        event_type="servers.access_changed.v1",
+        created_at=acted_at,
+        payload={
+            "server_id": str(server_id),
+            "access_version": 8,
+            "suspended": True,
+            "actor_user_id": str(actor_id),
+            "acted_at": acted_at.isoformat(),
+        },
+        attempt_count=0,
+        available_at=acted_at,
+        published_at=None,
+        last_error_code=None,
+    )
+    publisher = AsyncMock()
+    worker = CommunityOutboxPublisherWorker(lambda: FakeSession(row), publisher, 1)
+
+    assert await worker.run_once() is True
+
+    assert publisher.publish.call_args.args[2] == "servers.access_changed.v1"
+    body = json.loads(publisher.publish.call_args.args[3])
+    assert body["type"] == "servers.access_changed.v1"
+    assert body["payload"] == {
+        "server_id": str(server_id),
+        "access_version": 8,
+        "suspended": True,
+        "actor_user_id": str(actor_id),
+        "acted_at": acted_at.isoformat().replace("+00:00", "Z"),
+    }
+
+
 @pytest.mark.parametrize(
     ("event_type", "source_field", "owner"),
     [
