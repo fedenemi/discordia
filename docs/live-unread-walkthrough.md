@@ -198,6 +198,10 @@ the controller acquires the three-second database lock. Only then does the probe
 start the snapshot, verify PostgreSQL is waiting, and send the message. This
 keeps connection setup outside the race window. The four-second snapshot deadline
 and the commit/live-signal-before-completion assertions remain unchanged.
+The launcher resolves its two disposable database containers once and executes
+fixture SQL directly in those containers; repeated Compose model parsing does
+not consume the lock window. Database identity, credentials, SQL and deadlines
+remain those of the isolated project.
 
 Exit `0` is required for a completed assertion; a nonzero exit or missing case
 is a failure or blocked precondition. Output is limited to allowlisted status,
