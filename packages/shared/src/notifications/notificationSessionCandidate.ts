@@ -25,15 +25,23 @@ type CandidateHeartbeatObservation = Readonly<{
 }>;
 
 /**
- * Keeps candidate-token receipts and baselines isolated from active state until
- * every desired scope has an authorized snapshot. A candidate unhealthy status is
- * carried into promotion as an incident, along with the candidate's initial and
- * final source-control ordering and any completed healthy checkpoint barrier.
+ * Keeps candidate-token receipts, recovery coverage, and baselines isolated from
+ * active state until authorized snapshots and fresh healthy checkpoints cover them.
+ * Only observed delivery/checkpoint gaps request resync. A real unhealthy-source
+ * interval keeps its initial and final barriers through promotion, while an ordinary
+ * recovery control is a finite reconciliation instruction.
  */
 export class NotificationSessionCandidate {
   constructor(private readonly host: CandidateHost) {}
 
   scopeAccepted(attempt: ConnectionAttempt, scopeId: string) {
+    if (attempt.candidateRecoveryTarget !== undefined) {
+      attempt.candidateRecoveryTargets.set(
+        scopeId,
+        attempt.candidateRecoveryTarget,
+      );
+      attempt.candidateRecoveryHealthy = false;
+    }
     if (attempt.candidateSourceTarget === undefined) return;
     attempt.candidateSourceInitialPending.add(scopeId);
     attempt.candidateSourceInitialComplete = false;
@@ -44,6 +52,8 @@ export class NotificationSessionCandidate {
   }
 
   scopeRemoved(attempt: ConnectionAttempt, scopeId: string) {
+    attempt.candidateRecoveryTargets.delete(scopeId);
+    this.clearCandidateRecoveryIfCovered(attempt);
     attempt.candidateSourceInitialPending.delete(scopeId);
     attempt.candidateSourceFinalPending.delete(scopeId);
     if (attempt.candidateSourceTarget !== undefined)
@@ -61,6 +71,14 @@ export class NotificationSessionCandidate {
     rerunScheduled: boolean,
   ) {
     if (rerunScheduled) return;
+    const recoveryTarget = attempt.candidateRecoveryTargets.get(scopeId);
+    if (
+      recoveryTarget !== undefined &&
+      !isNewerCounter(recoveryTarget, target)
+    ) {
+      attempt.candidateRecoveryTargets.delete(scopeId);
+      this.clearCandidateRecoveryIfCovered(attempt);
+    }
     if (
       attempt.candidateSourceInitialPending.has(scopeId) &&
       attempt.candidateSourceInitialTarget !== undefined &&
@@ -87,12 +105,22 @@ export class NotificationSessionCandidate {
     } else if (control.type === 'notification.error.v1') {
       this.handleError(attempt, control);
     } else if (control.type === 'notification.invalidate.v1') {
-      this.ackState(attempt, control.subscription_id, control.delivery_seq);
-      this.host.enqueueRead(attempt, control.server_id);
+      this.handleInvalidation(attempt, control);
     } else if (control.type === 'notification.scope_revoked.v1') {
-      this.ackState(attempt, control.subscription_id, control.delivery_seq);
+      const receipt = this.ackState(
+        attempt,
+        control.subscription_id,
+        control.delivery_seq,
+      );
+      if (!receipt.newer) return;
       attempt.candidateDenied.add(control.server_id);
       this.host.denyScopes([control.server_id]);
+      if (receipt.gap)
+        this.recoverCandidateGap(
+          attempt,
+          control.subscription_id,
+          control.delivery_seq,
+        );
       this.host.finishReplacement(attempt);
     } else if (control.type === 'notification.recovery_required.v1') {
       this.handleRecovery(attempt, control);
@@ -124,13 +152,21 @@ export class NotificationSessionCandidate {
       { type: 'notification.recovery_required.v1' }
     >,
   ) {
-    this.ackState(attempt, control.subscription_id, control.delivery_seq);
-    const ids =
-      control.reason === 'source_gap'
-        ? this.sourceScopeIds(attempt)
-        : 'all' in control
-          ? this.acceptedScopeIds(attempt, [...this.host.scopes().keys()])
-          : this.acceptedScopeIds(attempt, [...control.server_ids]);
+    const receipt = this.ackState(
+      attempt,
+      control.subscription_id,
+      control.delivery_seq,
+    );
+    if (!receipt.newer) return;
+    const pendingResync = attempt.recoveryRequestPending;
+    attempt.recoveryRequestPending = false;
+    const shouldResync = receipt.gap && !pendingResync;
+    const selected = receipt.gap
+      ? this.sourceScopeIds(attempt)
+      : 'all' in control
+        ? this.acceptedScopeIds(attempt, [...this.host.scopes().keys()])
+        : this.acceptedScopeIds(attempt, [...control.server_ids]);
+    const ids = selected.filter((id) => this.host.recoveryScopes().has(id));
     if (control.reason === 'provider_unavailable') {
       this.host.suppressScopes(ids);
       attempt.candidateFailed = true;
@@ -138,18 +174,141 @@ export class NotificationSessionCandidate {
       this.host.discard(attempt);
       return;
     }
-    if (control.reason === 'source_gap')
-      this.noteSourceControl(attempt, control.delivery_seq, ids);
-    attempt.connection.resync(
-      control.reason === 'source_gap' || 'all' in control
-        ? { subscription_id: control.subscription_id, all: true }
-        : {
-            subscription_id: control.subscription_id,
-            server_ids: control.server_ids,
-          },
+    if (
+      control.reason === 'source_gap' &&
+      'all' in control &&
+      attempt.candidateSourceTarget !== undefined
+    ) {
+      this.noteSourceControl(attempt, control.delivery_seq, ids, true);
+      if (shouldResync)
+        this.requestCandidateResync(attempt, control.subscription_id);
+      return;
+    }
+    if (control.reason === 'source_gap' && 'all' in control)
+      attempt.candidateSourceGapReceipt = {
+        deliverySeq: control.delivery_seq,
+        all: true,
+      };
+    this.trackCandidateRecovery(attempt, ids, control.delivery_seq);
+    ids.forEach((id) => this.host.enqueueRead(attempt, id));
+    if (receipt.gap) this.host.finishReplacement(attempt);
+    if (shouldResync)
+      this.requestCandidateResync(attempt, control.subscription_id);
+  }
+
+  canPromote(attempt: ConnectionAttempt) {
+    // Keep the old subscription open until this candidate drains every recovery
+    // snapshot and healthy-checkpoint fence in its own counter space.
+    if (
+      attempt.candidateRecoveryTargets.size > 0 ||
+      (attempt.candidateRecoveryTarget !== undefined &&
+        !attempt.candidateRecoveryHealthy)
+    )
+      return false;
+    if (attempt.candidateSourceTarget === undefined) return true;
+    return (
+      attempt.candidateSourceInitialComplete &&
+      attempt.candidateSourceFinalControlSeen &&
+      attempt.candidateSourceFinalComplete &&
+      attempt.candidateSourceHealthy
     );
-    if (control.reason !== 'source_gap')
-      ids.forEach((id) => this.host.enqueueRead(attempt, id));
+  }
+
+  private handleInvalidation(
+    attempt: ConnectionAttempt,
+    control: Extract<UnreadLiveControl, { type: 'notification.invalidate.v1' }>,
+  ) {
+    const receipt = this.ackState(
+      attempt,
+      control.subscription_id,
+      control.delivery_seq,
+    );
+    if (!receipt.newer) return;
+    if (receipt.gap) {
+      this.recoverCandidateGap(
+        attempt,
+        control.subscription_id,
+        control.delivery_seq,
+      );
+      return;
+    }
+    this.host.enqueueRead(attempt, control.server_id);
+  }
+
+  private recoverCandidateGap(
+    attempt: ConnectionAttempt,
+    subscriptionId: string,
+    target: string,
+  ) {
+    const ids = this.sourceScopeIds(attempt);
+    this.trackCandidateRecovery(attempt, ids, target);
+    ids.forEach((id) => this.host.enqueueRead(attempt, id));
+    this.requestCandidateResync(attempt, subscriptionId);
+  }
+
+  private requestCandidateResync(
+    attempt: ConnectionAttempt,
+    subscriptionId: string,
+  ) {
+    if (attempt.recoveryRequestPending) return;
+    attempt.recoveryRequestPending = true;
+    attempt.connection.resync({ subscription_id: subscriptionId, all: true });
+  }
+
+  private trackCandidateRecovery(
+    attempt: ConnectionAttempt,
+    ids: readonly string[],
+    target: string,
+  ) {
+    attempt.candidateRecoveryTarget = maximumCounter(
+      attempt.candidateRecoveryTarget ?? '0',
+      target,
+    );
+    attempt.candidateRecoveryCheckpointEpoch = attempt.heartbeatEpoch;
+    attempt.candidateRecoveryCheckpointSequence = attempt.heartbeatSeq;
+    attempt.candidateRecoveryHealthy = false;
+    ids.forEach((id) => {
+      attempt.candidateRecoveryTargets.set(
+        id,
+        maximumCounter(attempt.candidateRecoveryTargets.get(id) ?? '0', target),
+      );
+    });
+  }
+
+  private noteCandidateRecoveryCheckpoint(
+    attempt: ConnectionAttempt,
+    control: Extract<UnreadLiveControl, { type: 'notification.heartbeat.v1' }>,
+    observation: CandidateHeartbeatObservation,
+  ) {
+    if (
+      !control.healthy ||
+      !observation.checkpointAdvanced ||
+      attempt.candidateRecoveryTarget === undefined ||
+      isNewerCounter(attempt.candidateRecoveryTarget, control.delivery_seq)
+    )
+      return;
+    const afterReceipt =
+      attempt.candidateRecoveryCheckpointEpoch === undefined ||
+      attempt.candidateRecoveryCheckpointEpoch !== attempt.heartbeatEpoch ||
+      attempt.candidateRecoveryCheckpointSequence === undefined ||
+      BigInt(attempt.heartbeatSeq ?? '0') >
+        BigInt(attempt.candidateRecoveryCheckpointSequence);
+    if (!afterReceipt) return;
+    attempt.candidateRecoveryHealthy = true;
+    this.clearCandidateRecoveryIfCovered(attempt);
+  }
+
+  private clearCandidateRecoveryIfCovered(attempt: ConnectionAttempt) {
+    if (
+      attempt.candidateRecoveryTarget === undefined ||
+      !attempt.candidateRecoveryHealthy ||
+      attempt.candidateRecoveryTargets.size > 0
+    )
+      return;
+    attempt.candidateRecoveryTarget = undefined;
+    attempt.candidateRecoveryCheckpointEpoch = undefined;
+    attempt.candidateRecoveryCheckpointSequence = undefined;
+    attempt.candidateRecoveryHealthy = false;
   }
 
   private handleHeartbeat(
@@ -162,10 +321,18 @@ export class NotificationSessionCandidate {
       attempt.heartbeatDelivery,
       attempt.receivedDelivery,
     );
+    if (
+      control.healthy &&
+      observation.checkpointAdvanced &&
+      attempt.candidateSourceTarget === undefined
+    )
+      attempt.candidateSourceGapReceipt = undefined;
     if (control.healthy)
       this.noteHealthyCheckpoint(attempt, target, observation);
     else this.noteUnhealthyCheckpoint(attempt, target, observation);
     this.resyncCandidate(attempt, control, observation);
+    this.noteCandidateRecoveryCheckpoint(attempt, control, observation);
+    this.host.finishReplacement(attempt);
   }
 
   private acceptHeartbeat(
@@ -221,7 +388,11 @@ export class NotificationSessionCandidate {
   ) {
     attempt.candidateSourceInitialCheckpointCaughtUp = false;
     const previous = attempt.candidateSourceTarget;
-    if (previous === undefined || isNewerCounter(target, previous)) {
+    const newInterval = previous === undefined || observation.statusChanged;
+    if (newInterval) {
+      this.startSourceInterval(attempt, target, previous);
+    } else if (isNewerCounter(target, previous)) {
+      attempt.candidateSourceInitialControlSeen = false;
       this.startSourceInitialRead(attempt, target);
     } else if (
       (observation.statusChanged || observation.checkpointAdvanced) &&
@@ -230,6 +401,37 @@ export class NotificationSessionCandidate {
       this.clearSourceFinalControl(attempt);
     }
     attempt.candidateSourceHealthy = false;
+  }
+
+  private startSourceInterval(
+    attempt: ConnectionAttempt,
+    target: string,
+    previous?: string,
+  ) {
+    const priorControl = attempt.candidateSourceGapReceipt;
+    const initialControlSeen =
+      priorControl?.all === true &&
+      !isNewerCounter(priorControl.deliverySeq, target);
+    attempt.candidateSourceGapReceipt = undefined;
+    attempt.candidateSourceInitialControlSeen = initialControlSeen;
+    const ids = this.sourceScopeIds(attempt);
+    const initialCovered =
+      previous === undefined &&
+      initialControlSeen &&
+      ids.length > 0 &&
+      ids.every(
+        (id) =>
+          !isNewerCounter(target, attempt.candidateCoverage.get(id) ?? '0'),
+      );
+    if (!initialCovered) {
+      this.startSourceInitialRead(attempt, target, ids);
+      return;
+    }
+    attempt.candidateSourceTarget = target;
+    attempt.candidateSourceInitialTarget = target;
+    attempt.candidateSourceInitialPending = new Set();
+    attempt.candidateSourceInitialComplete = true;
+    this.clearSourceFinalControl(attempt);
   }
 
   private noteHealthyCheckpoint(
@@ -261,27 +463,24 @@ export class NotificationSessionCandidate {
     attempt: ConnectionAttempt,
     deliverySeq: string,
     ids: readonly string[],
+    all: boolean,
   ) {
     const target = maximumCounter(deliverySeq, attempt.receivedDelivery);
-    attempt.candidateSourceTarget = maximumCounter(
-      attempt.candidateSourceTarget ?? '0',
-      target,
-    );
-    if (!attempt.candidateSourceInitialControlSeen) {
+    const previousTarget = attempt.candidateSourceTarget ?? '0';
+    const newerTarget = isNewerCounter(target, previousTarget);
+    const finalControl =
+      attempt.candidateSourceInitialCheckpointCaughtUp ||
+      attempt.candidateSourceHealthy ||
+      (all && attempt.candidateSourceInitialControlSeen && newerTarget);
+    attempt.candidateSourceTarget = maximumCounter(previousTarget, target);
+    if (finalControl) {
+      this.startSourceFinalRead(attempt, ids);
+    } else {
       attempt.candidateSourceInitialControlSeen = true;
-      const initialCheckpointCaughtUp =
-        attempt.candidateSourceInitialCheckpointCaughtUp;
       attempt.candidateSourceInitialCheckpointCaughtUp = false;
-      if (initialCheckpointCaughtUp) this.startSourceFinalRead(attempt, ids);
-      else
-        this.startSourceInitialRead(
-          attempt,
-          attempt.candidateSourceTarget,
-          ids,
-        );
-      return;
+      if (newerTarget) attempt.candidateSourceInitialComplete = false;
+      this.startSourceInitialRead(attempt, attempt.candidateSourceTarget, ids);
     }
-    this.startSourceFinalRead(attempt, ids);
   }
 
   private startSourceInitialRead(
@@ -343,6 +542,10 @@ export class NotificationSessionCandidate {
     control: Extract<UnreadLiveControl, { type: 'notification.heartbeat.v1' }>,
     observation: CandidateHeartbeatObservation,
   ) {
+    const target = maximumCounter(
+      attempt.heartbeatDelivery,
+      attempt.receivedDelivery,
+    );
     const covered = maximumCounter(
       attempt.receivedDelivery,
       attempt.reconciledDelivery,
@@ -353,13 +556,10 @@ export class NotificationSessionCandidate {
       (observation.deliveryAdvanced &&
         isNewerCounter(attempt.heartbeatDelivery, covered))
     ) {
-      attempt.connection.resync({
-        subscription_id: control.subscription_id,
-        all: true,
-      });
-      this.sourceScopeIds(attempt).forEach((id) =>
-        this.host.enqueueRead(attempt, id),
-      );
+      const ids = this.sourceScopeIds(attempt);
+      this.trackCandidateRecovery(attempt, ids, target);
+      ids.forEach((id) => this.host.enqueueRead(attempt, id));
+      this.requestCandidateResync(attempt, control.subscription_id);
     }
   }
 
@@ -379,14 +579,20 @@ export class NotificationSessionCandidate {
     attempt: ConnectionAttempt,
     subscriptionId: string,
     deliverySeq: string,
-  ) {
+  ): Readonly<{ newer: boolean; gap: boolean }> {
+    const previous = attempt.receivedDelivery;
+    const newer = BigInt(deliverySeq) > BigInt(previous);
     attempt.connection.ack({
       subscription_id: subscriptionId,
-      delivery_seq: deliverySeq,
+      delivery_seq: maximumCounter(previous, deliverySeq),
     });
     attempt.receivedDelivery = maximumCounter(
       attempt.receivedDelivery,
       deliverySeq,
     );
+    return {
+      newer,
+      gap: newer && BigInt(deliverySeq) > BigInt(previous) + 1n,
+    };
   }
 }
