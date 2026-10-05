@@ -13,7 +13,7 @@ service owner or top-level communication path changes.
 
 ```mermaid
 flowchart TB
-  subgraph clients["Clients · UI scaffolds"]
+  subgraph clients["Clients · Web/Android unread adapters implemented; platform acceptance pending"]
     web["Web"]
     mobile["Mobile"]
     backoffice["Backoffice"]
@@ -26,7 +26,7 @@ flowchart TB
   subgraph services["Business services · persistence and health implemented"]
     users["Users<br/>Sessions and password recovery implemented;<br/>other identity flows pending"]
     servers["Servers<br/>Communities and access"]
-    communications["Communications · 2 local instances<br/>Messages and signaling"]
+    communications["Communications · 2 local instances<br/>Messages, signaling, and unread feed"]
     notifications["Notifications<br/>Channel activity, membership and read projections,<br/>recovery email, and opt-in unread invalidation publishing implemented"]
     usersDb[("Users PostgreSQL<br/>6 tables")]
     serversDb[("Servers PostgreSQL<br/>12 tables")]
@@ -43,7 +43,7 @@ flowchart TB
   gateway -->|HTTP / WebSocket routes| communications
   gateway -->|HTTP routes| notifications
 
-  broker["RabbitMQ · provisioned"]
+  broker["RabbitMQ · one existing local broker"]
   unreadBus["discordia.notifications.unread<br/>durable topic exchange"]
   users -->|Password-recovery email work| broker
   users -. "Other security events" .-> broker
@@ -55,10 +55,10 @@ flowchart TB
   broker -->|Message-created channel activity| notifications
   communications <-->|Transient per-channel realtime fan-out| broker
   notifications -->|Committed unread scope invalidations and checkpoints<br/>publisher opt-in| unreadBus
-  unreadBus -. "Planned queue bound per active process" .-> communications
-  communications -. "Planned subscribe / invalidate controls<br/>over existing /ws" .-> gateway
-  gateway -. "Existing /ws route; planned unread controls" .-> web
-  gateway -. "Existing /ws route; planned unread controls" .-> mobile
+  unreadBus -->|Exclusive queue per active process| communications
+  communications -->|Unread controls over existing /ws| gateway
+  gateway -->|Existing /ws route; unread controls| web
+  gateway -->|Existing /ws route; unread controls| mobile
   broker -->|Membership access projection| notifications
   broker -->|Password-recovery email work| notifications
   broker -->|Channel deletion request| notifications
@@ -75,7 +75,7 @@ flowchart TB
   end
   notifications -->|Local recovery email delivery| smtp
   communications -->|POST channel-access decisions| servers
-  notifications -. "POST visibility-page decisions;<br/>feature switch disabled" .-> servers
+  notifications -. "Unread visibility-page decisions;<br/>snapshot gate defaults off" .-> servers
   notifications -->|POST exact committed-sequence decision| communications
   users -->|Immutable avatar uploads| objects
   servers -. "Icon integration" .-> objects
@@ -93,10 +93,10 @@ flowchart TB
   class web,mobile,backoffice,smtp,objects,observability,voice,traversal planned;
 ```
 
-Solid edges show implemented routing/database wiring; dotted edges show planned
-business integrations. A provisioned dependency does not mean its business flow
-exists. Database counts exclude migration history. Peer media is a client activity,
-not a server; object-storage links indicate ownership, not a selected upload protocol.
+Solid edges show implemented integrations. Dotted edges mark optional, disabled,
+or still-pending integrations as labelled. Database counts exclude migration
+history. Peer media is a client activity, not a server; object-storage links
+indicate ownership, not a selected upload protocol.
 
 Kong round-robins new Communications HTTP requests and WebSocket handshakes across
 two local targets. An established WebSocket stays on its selected process. RabbitMQ
@@ -125,8 +125,9 @@ plus the
   media.
 - Servers is the source of truth for community membership, roles, channels, and
   permissions. Communications requests current channel decisions from Servers
-  before admitting a connection; Notifications will request visibility pages
-  from the same provider when its remaining prerequisites are enabled.
+  before admitting a connection and rechecks that access before live delivery.
+  Notifications checks current visibility through the same provider before
+  returning unread snapshots.
 - Notifications reacts to business events and consumes Gateway-trusted identity;
   it does not become the source of truth for the business operation that produced
   an event.
@@ -208,13 +209,21 @@ and [local configuration](../README.md#avatar-storage).
 
 Notifications records committed unread scope changes in its PostgreSQL outbox and
 publishes invalidations and source checkpoints to the durable unread exchange
-when `UNREAD_LIVE_ENABLED` is true; it defaults to false. The publisher emits
-scope metadata only, and snapshots remain the authoritative unread state. The
-versioned wire contract and recovery decision are documented in the
+when `UNREAD_LIVE_ENABLED` is true; it defaults to false. The outbox write remains
+part of unread-affecting transactions when publication is disabled. The publisher
+emits scope metadata only, and snapshots remain the authoritative unread state.
+Communications consumes through one exclusive queue per process and sends
+notification controls over its existing Gateway `/ws` connection. The Web and
+Android adapters use the existing snapshot APIs to reconcile state. These source
+integrations are present in the selected DIS-269/270/271 revisions, and this
+worktree adds the local wiring. DIS-273's integrated runtime, browser, and Android
+acceptance is still pending Verification. With the live gate off, new
+invalidations and source checkpoints stop, so a connected client cannot treat
+the live feed as healthy.
+The versioned wire contract and recovery decision are documented in the
 [live unread notification contract](contracts/unread-notifications-v1.md) and
-[ADR 0006](adr/0006-live-unread-notifications.md). Communications queue
-consumption and Web/Android delivery remain pending; those edges stay dotted
-until their integrations are implemented and verified.
+[ADR 0006](adr/0006-live-unread-notifications.md). Local runtime and platform
+evidence is recorded in the [live unread walkthrough](live-unread-walkthrough.md).
 
 Local Compose also provides a persistent, create-only image origin for browser
 avatar testing without Cloudinary credentials. Users alone sends authenticated
