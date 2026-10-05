@@ -178,7 +178,7 @@ class Probe:
         private_write(f"request-{number:04}.json", {
             "version": 1, "id": number, "case": self.case, "action": action, "data": data,
         })
-        print(json.dumps({"status": "waiting", "case": self.case, "stage": number}), flush=True)
+        print(json.dumps({"status": "waiting", "case": self.case, "stage": number, "action": action}), flush=True)
         async with asyncio.timeout(75):
             while not (ROOT / f"resume-{number:04}.json").exists():
                 await asyncio.sleep(0.025)
