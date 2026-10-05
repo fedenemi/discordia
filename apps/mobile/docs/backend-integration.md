@@ -221,6 +221,18 @@ Android delivery through Gateway to Communications and receipt by a second
 connected client, including empty, oversized, forbidden, and failed-send cases,
 remains pending.
 
+## Own-message editing
+
+Both clients consume the Communications `edit_message`, `message_edit_ack`, and
+`message_updated` contract through the existing Gateway socket. Shared code
+owns validation, one pending send/edit per connection, revision-aware merging,
+separate edit drafts, uncertain outcomes, and history refresh after every
+admission. Platform screens expose own-message Edit, Save, Cancel, and `editado`.
+The history refresh covers previously loaded pages; a creation replay cursor
+alone cannot recover edits to older messages. See the [maintained behavior and
+acceptance guide](../../../docs/message-editing.md) for protocol, retries,
+compatibility, and Web/Android verification commands.
+
 ## Unread indicators
 
 `RootLayout` mounts one shared `NotificationSessionProvider` above the Expo
