@@ -136,7 +136,7 @@ async def test_moderation_downgrade_with_grants_rolls_back_without_data_loss(
                         )
                     )
         with TestClient(create_app(integration_database.runtime)) as client:
-            assert client.get("/readyz").status_code == 200
+            assert client.get("/readyz").status_code == 503
     finally:
         async with runtime_engine.begin() as connection:
             await connection.execute(

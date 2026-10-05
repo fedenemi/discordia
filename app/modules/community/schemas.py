@@ -289,15 +289,54 @@ class AdminServerListQuery(BaseModel):
 
 
 class AdminServerSummary(BaseModel):
+    """Expose the minimum staff-facing state needed to identify a suspension."""
+
     id: UUID
     name: str
     member_count: int = Field(ge=0)
     created_at: AwareDatetime
+    suspended_at: AwareDatetime | None
 
 
 class AdminServerListResponse(BaseModel):
     servers: list[AdminServerSummary]
     next_cursor: UUID | None
+
+
+class SuspendServerRequest(BaseModel):
+    """Optional staff audit context retained with an active suspension only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str | None = Field(default=None, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str | None) -> str | None:
+        """Avoid retaining whitespace-only audit data or unprintable control input."""
+        if value is None:
+            return None
+        if "\x00" in value:
+            raise ValueError("Suspension reason must not contain null bytes")
+        stripped = value.strip()
+        if not stripped:
+            return None
+        if not all(character.isprintable() for character in stripped) or any(
+            character in "\r\n\t" for character in stripped
+        ):
+            raise ValueError("Suspension reason must contain printable single-line text")
+        return stripped
+
+
+class ServerSuspensionResponse(BaseModel):
+    """Return the durable state and access fence after an idempotent staff command."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    server_id: UUID
+    suspended: bool
+    access_version: int = Field(gt=0)
+    acted_at: AwareDatetime
 
 
 class ServerListQuery(BaseModel):

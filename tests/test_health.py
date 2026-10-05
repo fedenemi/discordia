@@ -95,7 +95,7 @@ def test_readyz_returns_ok_and_terminates_probe_connection(
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-    assert health.EXPECTED_DATABASE_REVISION == "0005_category_name_uniqueness"
+    assert health.EXPECTED_DATABASE_REVISION == "0006_server_suspension"
     assert "uq_categories_server_id_name" in health.SCHEMA_READINESS_QUERY
     assert connector.calls == 1
     assert connector.last_kwargs["timeout"] == settings.health.readiness_timeout_seconds

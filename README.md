@@ -58,32 +58,26 @@ uv run alembic upgrade head
 uv run alembic check
 ```
 
-Migration `0004_manage_messages` widens the role-permission check without granting
-moderation to any existing or default role. `/readyz` requires this revision.
-Coordinate the migration and Servers process replacement: the previous image
-requires `0003_owner_membership_backfill` and becomes unready after the upgrade.
-Communications already understands the request; moderation remains denied until
-the new Servers version and schema are available.
+Migration `0005_category_name_uniqueness` precedes the suspension revision. It
+adds one exact normalized category name per server. The migration stops when existing rows contain duplicate
+`(server_id, name)` pairs; it deliberately does not rename or delete those
+rows, so resolve them explicitly before retrying. Roll back the application
+before downgrading to `0004_manage_messages`; the downgrade removes
+only the category-name constraint.
 
-To restore the previous image, first explicitly remove any `manage_messages`
-grants, downgrade to `0003_owner_membership_backfill`, then restart the previous
-Servers version. The downgrade fails transactionally while such grants exist,
-preserving both permissions and revision history. No new environment variable or
-dependency is required.
+Migration `0006_server_suspension` follows that category revision and adds nullable
+suspension audit state and the `servers.access_changed.v1` outbox vocabulary.
+`/readyz` requires this revision. Apply it before deploying the staff suspension
+endpoints or an outbox publisher that can emit the new event. It neither deletes
+community content nor grants new role permissions. To roll back from it, first
+reactivate every server and handle retained access-change events according to the
+deployment retention plan; its downgrade intentionally fails while either remains.
 
 Generate a revision after adding or changing models:
 
 ```bash
 uv run alembic revision --autogenerate -m "change description"
 ```
-
-Migration `0005_category_name_uniqueness` must run before starting the updated
-service. It adds one exact normalized category name per
-server. The migration stops when existing rows contain duplicate
-`(server_id, name)` pairs; it deliberately does not rename or delete those
-rows, so resolve them explicitly before retrying. Roll back the application
-before downgrading to `0004_manage_messages`; the downgrade removes
-only the category-name constraint.
 
 ## Run
 
@@ -100,9 +94,11 @@ Notifications to serve unread snapshots for both old and new communities.
 
 Channel deletion commits an immediate access fence and a durable outbox row.
 Local Compose supplies `RABBITMQ_*` settings so the background publisher can
-send `servers.channel_deleted.v1` and Servers can consume the two owner receipts.
+send `servers.channel_deleted.v1`, `servers.membership_changed.v1`, and
+`servers.access_changed.v1`, and Servers can consume the two owner receipts.
 Without broker settings the outbox remains pending; the HTTP response never
-means both remote purges are already complete. See the [deletion event decision](docs/adr/0002-channel-deletion-events.md).
+means a downstream projection or session invalidation is already complete. See the
+[deletion event decision](docs/adr/0002-channel-deletion-events.md).
 
 | Endpoint | Local process | Docker Compose |
 | --- | --- | --- |
@@ -138,7 +134,7 @@ Query parameters:
 - `cursor`: the UUID returned as `next_cursor` from the preceding page.
 
 Results are ordered by descending creation time and UUID. Each server summary
-contains `id`, `name`, `member_count`, and `created_at`.
+contains `id`, `name`, `member_count`, `created_at`, and nullable `suspended_at`.
 
 `member_count` includes the owner and every current membership row, independently
 of role assignments and the user's global account state. No private messages,
@@ -149,7 +145,41 @@ Responses, including expected administrative errors, use `Cache-Control: no-stor
 Restart from the first page when changing `q`. An unknown cursor, or one whose server
 was removed or no longer matches the search, returns `422`; restart rather than retrying
 that cursor. A last page has `next_cursor: null`, and an empty result has `servers: []`.
-Existing indexes support this contract; no new migration or environment variable is needed.
+Existing indexes support the listing query; its nullable `suspended_at` field requires
+migration `0006_server_suspension`, but no new environment variable.
+
+### Staff suspension and reactivation
+
+Staff uses the existing Gateway-protected identity contract to call
+`POST /api/v1/servers/{server_id}/suspension` with an optional single-line
+`{"reason":"..."}` (up to 500 characters), and
+`DELETE /api/v1/servers/{server_id}/suspension` to reactivate it. Both commands
+return `server_id`, `suspended`, `access_version`, and `acted_at`; repeating the
+current state is idempotent and does not advance the version or create another
+event. They return `401` for an invalid staff header, `403` for a non-staff actor,
+and non-discoverable `404` for an absent server. All responses and administrative
+identity/validation errors are `Cache-Control: no-store`.
+
+Suspension retains all channels, roles, invitations, and memberships but hides the
+server from member navigation, channel decisions, and invitation flows. Staff
+listing continues to include it and exposes its nullable `suspended_at` timestamp.
+Each real transition atomically increments `access_version` and persists a
+`servers.access_changed.v1` outbox event:
+
+```json
+{
+  "server_id": "uuid",
+  "access_version": 12,
+  "suspended": true,
+  "actor_user_id": "uuid",
+  "acted_at": "2026-10-04T18:00:00Z"
+}
+```
+
+Communications consumes this at-least-once event to invalidate session state for the
+server when it observes a newer version. Consumers must deduplicate by the event
+envelope ID and never treat delivery as a replacement for a fresh Servers access
+decision.
 
 Verify real login, paging, forged-header rejection and loss of staff authority with:
 

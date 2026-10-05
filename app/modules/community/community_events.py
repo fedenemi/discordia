@@ -24,8 +24,14 @@ from app.modules.community.repository import record_purge_acknowledgement
 logger = logging.getLogger(__name__)
 DELETION_EVENT = "servers.channel_deleted.v1"
 MEMBERSHIP_EVENT = "servers.membership_changed.v1"
+ACCESS_EVENT = "servers.access_changed.v1"
 HISTORY_ACK = "communications.channel_history_deleted.v1"
 STATE_ACK = "notifications.channel_state_deleted.v1"
+_EVENT_TIMESTAMP_KEYS = {
+    DELETION_EVENT: "requested_at",
+    MEMBERSHIP_EVENT: "changed_at",
+    ACCESS_EVENT: "acted_at",
+}
 
 
 class CommunityEventPublisher(Protocol):
@@ -78,7 +84,7 @@ class CommunityOutboxPublisherWorker:
             row = await session.scalar(
                 select(CommunityOutbox)
                 .where(
-                    CommunityOutbox.event_type.in_((DELETION_EVENT, MEMBERSHIP_EVENT)),
+                    CommunityOutbox.event_type.in_(tuple(_EVENT_TIMESTAMP_KEYS)),
                     CommunityOutbox.published_at.is_(None),
                     CommunityOutbox.failed_at.is_(None),
                     CommunityOutbox.available_at <= now,
@@ -92,7 +98,7 @@ class CommunityOutboxPublisherWorker:
             row.attempt_count += 1
             payload = dict(row.payload)
             # Notifications requires canonical UTC Z timestamps on the shared wire.
-            timestamp_key = "requested_at" if row.event_type == DELETION_EVENT else "changed_at"
+            timestamp_key = _EVENT_TIMESTAMP_KEYS[row.event_type]
             event_time = datetime.fromisoformat(str(payload[timestamp_key]))
             payload[timestamp_key] = event_time.astimezone(UTC).isoformat().replace("+00:00", "Z")
             body = json.dumps(
