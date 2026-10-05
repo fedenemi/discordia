@@ -308,3 +308,38 @@ def test_readyz_times_out_and_closes_probe_client(
     assert response.status_code == 503
     assert response.json() == {"status": "unavailable"}
     assert probe.closed is True
+
+
+@pytest.mark.parametrize("bound_and_consuming", [False, True])
+def test_readyz_requires_unread_consumer_binding_but_no_source_checkpoint(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    bound_and_consuming: bool,
+) -> None:
+    """T4 / AC4: readiness tracks the consumer even when publication is disabled."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    probe = StubProbeClient(settings)
+    install_probe(monkeypatch, probe)
+    application = factory.create_app(settings)
+    application.state.settings = settings
+    for name in ("fanout_adapter", "revocation_consumer", "event_consumer"):
+        setattr(
+            application.state,
+            name,
+            SimpleNamespace(is_ready=AsyncMock(return_value=True)),
+        )
+    application.state.unread_consumer = SimpleNamespace(
+        is_ready=AsyncMock(return_value=bound_and_consuming),
+    )
+    # No lifespan: this is an isolated health-route test, with no broker opened.
+    client = TestClient(application)
+    try:
+        response = client.get("/readyz")
+    finally:
+        client.close()
+    assert response.status_code == (200 if bound_and_consuming else 503)
+    assert response.json() == {"status": "ok" if bound_and_consuming else "unavailable"}
+    application.state.unread_consumer.is_ready.assert_awaited_once()
+    assert probe.closed

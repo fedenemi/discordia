@@ -7,6 +7,7 @@ ownership to :class:`ConnectionManager`. It never treats a valid session as chan
 permission and never treats RabbitMQ as message history.
 """
 
+import json
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -17,25 +18,122 @@ from app.integrations.channel_access import ChannelAccessVerifier, get_channel_a
 from app.modules.messages.deps import get_message_service
 from app.modules.messages.exceptions import (
     ChannelStreamFencedError,
+    MessageAccessDeniedError,
+    MessageDeleteUnavailableError,
+    MessageEditUnavailableError,
+    MessageNotFoundError,
     MessageValidationError,
     SequenceAllocationError,
 )
-from app.modules.messages.schemas import SendMessageCommand as InternalSendMessageCommand
+from app.modules.messages.schemas import DeleteMessageCommand as InternalDeleteMessageCommand
+from app.modules.messages.schemas import (
+    EditMessageCommand as InternalEditMessageCommand,
+)
+from app.modules.messages.schemas import (
+    MessageResult,
+)
+from app.modules.messages.schemas import (
+    SendMessageCommand as InternalSendMessageCommand,
+)
 from app.modules.messages.service import MessageService
 from app.modules.realtime.adapter import FanoutPublishError, FanoutSubscriptionError
 from app.modules.realtime.manager import AlreadySubscribedError, ConnectionManager
 from app.modules.realtime.schemas import (
     ChannelMessageEvent,
     ConnectedEvent,
+    DeleteMessageCommand,
+    EditMessageCommand,
     ErrorEvent,
     MessageAckEvent,
+    MessageDeleteAckEvent,
     MessageDeletedEvent,
+    MessageEditAckEvent,
+    MessageUpdatedEvent,
     SendMessageCommand,
     SubscribeCommand,
     SubscribedEvent,
 )
+from app.modules.realtime.voice import VoiceError
+from app.modules.realtime.voice_schemas import (
+    VoiceCommand,
+    VoiceJoin,
+    VoiceLeave,
+    VoiceUnwatch,
+    VoiceWatch,
+)
 
 router = APIRouter(tags=["realtime"])
+
+
+def _notification_control_hint(raw: bytes) -> bool:
+    """Route notification frames through strict byte validation before ordinary JSON."""
+    if len(raw) > 8 * 1024:
+        return b"notification." in raw
+    try:
+        value = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, RecursionError):
+        return b"notification." in raw
+    kind = value.get("type") if isinstance(value, dict) else None
+    if isinstance(kind, str):
+        return kind.startswith("notification.")
+    return b"notification." in raw
+
+
+def _raw_websocket_frame(message: dict[str, Any]) -> bytes:
+    """Preserve WebSocket frame bytes for the notification parser's size and UTF-8 checks."""
+    raw = message.get("bytes")
+    if isinstance(raw, bytes):
+        return raw
+    text = message.get("text")
+    if isinstance(text, str):
+        return text.encode("utf-8")
+    return b""
+
+
+async def _receive_command_frame(
+    websocket: WebSocket, manager: ConnectionManager
+) -> tuple[dict[str, Any] | None, bool]:
+    """Read one raw frame, routing notification controls before chat command decoding."""
+    incoming = await websocket.receive()
+    if incoming["type"] == "websocket.disconnect":
+        return None, False
+    raw = _raw_websocket_frame(incoming)
+    if _notification_control_hint(raw):
+        feed = manager.notification_feed
+        if feed is None:
+            await websocket.close(code=1008)
+            return None, False
+        return None, await feed.handle_control(websocket, raw)
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, TypeError, UnicodeDecodeError, RecursionError):
+        err = ErrorEvent(code="invalid_json", message="Payload must be valid JSON")
+        await manager.send_json(websocket, err.model_dump(mode="json"))
+        return None, True
+    if not isinstance(data, dict):
+        err = ErrorEvent(code="invalid_payload", message="Payload must be a JSON object")
+        await manager.send_json(websocket, err.model_dump(mode="json"))
+        return None, True
+    return data, True
+
+
+async def _dispatch_chat_command(
+    websocket: WebSocket,
+    current_user_id: UUID,
+    data: dict[str, Any],
+    access_verifier: ChannelAccessVerifier,
+    message_service: MessageService,
+    manager: ConnectionManager,
+) -> bool:
+    """Keep the raw notification parser while dispatching every existing chat command."""
+    return await _dispatch_command(
+        websocket,
+        current_user_id,
+        data,
+        access_verifier,
+        message_service,
+        manager,
+    )
 
 
 def get_connection_manager(websocket: WebSocket) -> ConnectionManager:
@@ -71,12 +169,12 @@ async def _handle_subscribe(
         cmd = SubscribeCommand.model_validate(data)
     except ValidationError as e:
         err = ErrorEvent(code="invalid_format", message=str(e))
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return True
 
     if not await access_verifier.can_view_channel(current_user_id, cmd.channel_id):
         err = ErrorEvent(code="forbidden", message="Access denied to channel")
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return True
 
     try:
@@ -89,14 +187,14 @@ async def _handle_subscribe(
             code="already_subscribed",
             message="Already subscribed to channel",
         )
-        await websocket.send_json(error.model_dump(mode="json"))
+        await manager.send_json(websocket, error.model_dump(mode="json"))
         return True
     except FanoutSubscriptionError:
         error = ErrorEvent(
             code="delivery_unavailable",
             message="Live channel subscription is temporarily unavailable",
         )
-        await websocket.send_json(error.model_dump(mode="json"))
+        await manager.send_json(websocket, error.model_dump(mode="json"))
         return True
 
     try:
@@ -107,7 +205,7 @@ async def _handle_subscribe(
                 code="invalid_cursor",
                 message="Recovery cursor is ahead of durable channel history",
             )
-            await websocket.send_json(error.model_dump(mode="json"))
+            await manager.send_json(websocket, error.model_dump(mode="json"))
             return True
 
         if cmd.after is not None:
@@ -128,7 +226,7 @@ async def _handle_subscribe(
                         if msg.deleted_at is not None
                         else ChannelMessageEvent(channel_id=cmd.channel_id, message=msg)
                     )
-                    await websocket.send_json(event.model_dump(mode="json"))
+                    await manager.send_json(websocket, event.model_dump(mode="json"))
                 cursor = missed[-1].sequence
 
         if not manager.is_subscribed(websocket, cmd.channel_id):
@@ -144,11 +242,11 @@ async def _handle_subscribe(
         # This is the boundary clients need before reading their first HTTP page:
         # admission and durable replay are complete, and live delivery is active.
         subscribed = SubscribedEvent(channel_id=cmd.channel_id)
-        await websocket.send_json(subscribed.model_dump(mode="json"))
+        await manager.send_json(websocket, subscribed.model_dump(mode="json"))
     except ChannelStreamFencedError:
         await manager.unsubscribe(websocket, cmd.channel_id)
         err = ErrorEvent(code="not_found", message="Channel not found or deleted")
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         await websocket.close(code=1008)
         return False
     except RuntimeError:
@@ -157,7 +255,7 @@ async def _handle_subscribe(
             code="delivery_unavailable",
             message="Channel recovery is temporarily unavailable",
         )
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return True
 
     return True
@@ -171,25 +269,23 @@ async def _handle_send_message(
     message_service: MessageService,
     manager: ConnectionManager,
 ) -> None:
-    """Authorize, persist, acknowledge, and then attempt live distribution.
+    """Authorize, commit, and fan out a new channel message.
 
-    Servers owns send permission and the trusted Gateway user becomes the author;
-    client input cannot choose identity. MongoDB commits the message before the sender
-    receives ``message_ack``. RabbitMQ fan-out happens afterward, so its failure emits
-    ``delivery_unavailable`` without retracting the truthful persistence result.
+    Servers checks membership and write permission for this specific channel. Once
+    persistence commits, delivery unavailable must not pretend the write failed.
     """
     try:
         cmd = SendMessageCommand.model_validate(data)
     except ValidationError as e:
         err = ErrorEvent(code="invalid_format", message=str(e))
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return
 
     if not await access_verifier.can_send_message(
         current_user_id, cmd.channel_id, server_id=cmd.server_id
     ):
         err = ErrorEvent(code="forbidden", message="Access denied to channel")
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
         return
 
     internal_cmd = InternalSendMessageCommand(
@@ -202,29 +298,264 @@ async def _handle_send_message(
 
     try:
         result = await message_service.persist_channel_message(internal_cmd)
-
-        ack = MessageAckEvent(
-            client_message_id=cmd.client_message_id,
-            message=result,
-        )
-        await websocket.send_json(ack.model_dump(mode="json"))
-
-        event = ChannelMessageEvent(channel_id=cmd.channel_id, message=result)
-        try:
-            await manager.adapter.publish(cmd.channel_id, event.model_dump_json())
-        except FanoutPublishError:
-            error = ErrorEvent(
-                code="delivery_unavailable",
-                message="Message was saved but live delivery is temporarily unavailable",
-            )
-            await websocket.send_json(error.model_dump(mode="json"))
-
     except (MessageValidationError, SequenceAllocationError) as e:
         err = ErrorEvent(code="validation_error", message=str(e))
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
+        return
     except ChannelStreamFencedError:
         err = ErrorEvent(code="not_found", message="Channel not found or deleted")
-        await websocket.send_json(err.model_dump(mode="json"))
+        await manager.send_json(websocket, err.model_dump(mode="json"))
+        return
+
+    ack = MessageAckEvent(client_message_id=cmd.client_message_id, message=result)
+    event = ChannelMessageEvent(channel_id=cmd.channel_id, message=result)
+    await _acknowledge_and_publish(
+        websocket,
+        cmd.channel_id,
+        ack.model_dump(mode="json"),
+        event.model_dump_json(),
+        "Message was saved but live delivery is temporarily unavailable",
+        manager,
+    )
+
+
+async def _handle_edit_message(
+    websocket: WebSocket,
+    current_user_id: UUID,
+    data: dict[str, Any],
+    access_verifier: ChannelAccessVerifier,
+    message_service: MessageService,
+    manager: ConnectionManager,
+) -> None:
+    """Check current channel access, commit an author's edit, then publish it.
+
+    Subscription admission can predate a permission change, so each edit asks
+    Servers for current view access. MongoDB checks author ownership in the update
+    predicate. A durable acknowledgement precedes transient fan-out, matching the
+    send path's honest response if the broker is unavailable.
+    """
+    try:
+        cmd = EditMessageCommand.model_validate(data)
+    except ValidationError:
+        err = ErrorEvent(code="invalid_format", message="Invalid edit message command")
+        await manager.send_json(websocket, err.model_dump(mode="json"))
+        return
+    if not await access_verifier.can_view_channel(current_user_id, cmd.channel_id):
+        err = ErrorEvent(code="forbidden", message="Access denied to channel")
+        await manager.send_json(websocket, err.model_dump(mode="json"))
+        return
+
+    internal_cmd = InternalEditMessageCommand(
+        channel_id=cmd.channel_id,
+        message_id=cmd.message_id,
+        author_id=current_user_id,
+        content=cmd.content,
+    )
+    try:
+        result = await message_service.edit_message(internal_cmd)
+    except (MessageNotFoundError, ChannelStreamFencedError):
+        err = ErrorEvent(code="not_found", message="Message not found")
+        await manager.send_json(websocket, err.model_dump(mode="json"))
+        return
+    except MessageEditUnavailableError:
+        err = ErrorEvent(code="edit_unavailable", message="Message edit temporarily unavailable")
+        await manager.send_json(websocket, err.model_dump(mode="json"))
+        return
+
+    await _publish_edited_message(websocket, cmd.channel_id, result, manager)
+
+
+async def _publish_edited_message(
+    websocket: WebSocket,
+    channel_id: UUID,
+    result: MessageResult,
+    manager: ConnectionManager,
+) -> None:
+    """Send the committed edit to the author and current channel subscribers."""
+    ack = MessageEditAckEvent(message=result)
+    event = MessageUpdatedEvent(channel_id=channel_id, message=result)
+    await _acknowledge_and_publish(
+        websocket,
+        channel_id,
+        ack.model_dump(mode="json"),
+        event.model_dump_json(),
+        "Message was edited but live delivery is temporarily unavailable",
+        manager,
+    )
+
+
+async def _acknowledge_and_publish(
+    websocket: WebSocket,
+    channel_id: UUID,
+    acknowledgement: dict[str, Any],
+    event_json: str,
+    delivery_error: str,
+    manager: ConnectionManager,
+) -> None:
+    """Attempt fan-out after persistence even if the author's socket has closed.
+
+    A failed acknowledgement cannot undo the database commit and must not prevent
+    other subscribers from seeing it. Preserve acknowledgement-before-publication
+    order for a connected author, then let a disconnected socket leave the handler
+    after the publication attempt so normal connection cleanup still runs.
+    """
+    disconnected = False
+    try:
+        await manager.send_json(websocket, acknowledgement)
+    except (WebSocketDisconnect, RuntimeError):
+        disconnected = True
+
+    try:
+        await manager.adapter.publish(channel_id, event_json)
+    except FanoutPublishError:
+        if not disconnected:
+            err = ErrorEvent(code="delivery_unavailable", message=delivery_error)
+            try:
+                await manager.send_json(websocket, err.model_dump(mode="json"))
+            except (WebSocketDisconnect, RuntimeError):
+                disconnected = True
+
+    if disconnected:
+        raise WebSocketDisconnect(code=1006)
+
+
+async def _handle_voice(websocket: WebSocket, data: dict[str, Any], manager: ConnectionManager):
+    """Validate voice frames without echoing negotiation data in error messages.
+
+    Session identity comes from the registered socket. The room service owns current
+    channel permission, peer targeting, switching and transient broker behavior.
+    """
+    request_id = None
+    try:
+        command = VoiceCommand.validate_python(data)
+        request_id = str(command.request_id)
+        if manager.voice is None:
+            raise VoiceError("voice_unavailable")
+        if isinstance(command, VoiceJoin):
+            await manager.voice.join(websocket, command)
+        elif isinstance(command, VoiceLeave):
+            await manager.voice.leave(websocket, command)
+        elif isinstance(command, VoiceWatch):
+            await manager.voice.watch(websocket, command)
+        elif isinstance(command, VoiceUnwatch):
+            await manager.voice.unwatch(websocket, command)
+        else:
+            await manager.voice.signal(websocket, command)
+    except (ValidationError, VoiceError) as exc:
+        code = exc.code if isinstance(exc, VoiceError) else "invalid_voice_command"
+        await manager.send_json(
+            websocket,
+            {
+                "type": "error",
+                "code": code,
+                "message": "Voice command rejected",
+                "request_id": request_id,
+            },
+        )
+
+
+async def _dispatch_command(
+    websocket: WebSocket,
+    user_id: UUID,
+    data: dict[str, Any],
+    access_verifier: ChannelAccessVerifier,
+    message_service: MessageService,
+    manager: ConnectionManager,
+) -> bool:
+    """Select a validated command family while preserving text and voice lifecycles."""
+    command_type = data.get("type")
+    if command_type == "subscribe":
+        return await _handle_subscribe(
+            websocket, user_id, data, access_verifier, message_service, manager
+        )
+    if command_type == "send_message":
+        await _handle_send_message(
+            websocket, user_id, data, access_verifier, message_service, manager
+        )
+    elif command_type == "edit_message":
+        await _handle_edit_message(
+            websocket, user_id, data, access_verifier, message_service, manager
+        )
+    elif command_type == "delete_message":
+        await _handle_delete_message(
+            websocket, user_id, data, access_verifier, message_service, manager
+        )
+    elif command_type in (
+        "voice_join",
+        "voice_leave",
+        "voice_signal",
+        "voice_watch",
+        "voice_unwatch",
+    ):
+        await _handle_voice(websocket, data, manager)
+    elif command_type == "websocket.disconnect":
+        return False
+    else:
+        error = ErrorEvent(code="unknown_command", message=f"Unknown command type: {command_type}")
+        await manager.send_json(websocket, error.model_dump(mode="json"))
+    return True
+
+
+async def _handle_delete_message(
+    websocket: WebSocket,
+    current_user_id: UUID,
+    data: dict[str, Any],
+    access_verifier: ChannelAccessVerifier,
+    message_service: MessageService,
+    manager: ConnectionManager,
+) -> None:
+    """Validate a trusted requester, persist redaction, then attempt live delivery.
+
+    A failed author acknowledgement cannot undo MongoDB or prevent other sockets
+    from seeing the tombstone. Repeated authorized commands publish the same state
+    again so a previous transient fan-out failure has another delivery chance.
+    """
+    try:
+        cmd = DeleteMessageCommand.model_validate(data)
+    except ValidationError:
+        err = ErrorEvent(code="invalid_format", message="Invalid delete message command")
+        await manager.send_json(websocket, err.model_dump(mode="json"))
+        return
+    internal_cmd = InternalDeleteMessageCommand(
+        channel_id=cmd.channel_id,
+        message_id=cmd.message_id,
+        requester_id=current_user_id,
+    )
+    try:
+        result = await message_service.delete_message(internal_cmd, access_verifier)
+    except MessageAccessDeniedError:
+        err = ErrorEvent(code="forbidden", message="Access denied to channel")
+    except (MessageNotFoundError, ChannelStreamFencedError):
+        err = ErrorEvent(code="not_found", message="Message not found")
+    except MessageDeleteUnavailableError:
+        err = ErrorEvent(
+            code="delete_unavailable", message="Message delete temporarily unavailable"
+        )
+    else:
+        await _publish_deleted_message(websocket, cmd.channel_id, result, manager)
+        return
+    await manager.send_json(websocket, err.model_dump(mode="json"))
+
+
+async def _publish_deleted_message(
+    websocket: WebSocket, channel_id: UUID, result: MessageResult, manager: ConnectionManager
+) -> None:
+    """Try sender acknowledgement first, then fan out even after socket loss.
+
+    A retry may duplicate an event with the same message ID and revision. Clients
+    must apply revisions idempotently; a failed broker publish leaves the durable
+    tombstone available through reconnect recovery and refreshed history.
+    """
+    ack = MessageDeleteAckEvent(message=result)
+    event = MessageDeletedEvent(channel_id=channel_id, message=result)
+    await _acknowledge_and_publish(
+        websocket,
+        channel_id,
+        ack.model_dump(mode="json"),
+        event.model_dump_json(),
+        "Message was deleted but live delivery is temporarily unavailable",
+        manager,
+    )
 
 
 @router.websocket("/ws")
@@ -236,17 +567,13 @@ async def websocket_connection(
 ) -> None:
     """Own one authenticated socket from upgrade through final cleanup.
 
-    The route trusts only Gateway's stripped-and-injected UUID header and rejects a
-    direct or malformed identity before accepting the socket. Gateway cannot inspect
-    frames after upgrade, so command authorization remains here and asynchronous
-    revocation may close the socket through the shared manager. The ``finally`` block
-    always releases local and broker subscription ownership.
+    The route validates Gateway's UUID identity headers before accepting the socket.
+    Gateway cannot inspect later frames: command handlers authorize each operation,
+    and the manager applies revocation. The ``finally`` block releases local and
+    broker subscriptions even when the client disconnects unexpectedly.
     """
-    user_id_raw = websocket.headers.get("x-discordia-user-id")
-    session_id_raw = websocket.headers.get("x-discordia-session-id")
-    if not user_id_raw or not session_id_raw:
-        await websocket.close(code=1008)
-        return
+    user_id_raw = websocket.headers.get("x-discordia-user-id", "")
+    session_id_raw = websocket.headers.get("x-discordia-session-id", "")
 
     try:
         current_user_id = UUID(user_id_raw)
@@ -257,40 +584,24 @@ async def websocket_connection(
 
     await websocket.accept()
     manager.connect(websocket, current_user_id, current_session_id)
-    await websocket.send_json(ConnectedEvent().model_dump(mode="json"))
+    await manager.send_json(websocket, ConnectedEvent().model_dump(mode="json"))
 
     try:
         while True:
-            try:
-                data = await websocket.receive_json()
-            except (ValueError, KeyError):
-                err = ErrorEvent(code="invalid_json", message="Payload must be valid JSON")
-                await websocket.send_json(err.model_dump(mode="json"))
-                continue
-
-            if not isinstance(data, dict):
-                err = ErrorEvent(code="invalid_payload", message="Payload must be a JSON object")
-                await websocket.send_json(err.model_dump(mode="json"))
-                continue
-
-            command_type = data.get("type")
-            if command_type == "subscribe":
-                if not await _handle_subscribe(
-                    websocket, current_user_id, data, access_verifier, message_service, manager
-                ):
-                    break
-            elif command_type == "send_message":
-                await _handle_send_message(
-                    websocket, current_user_id, data, access_verifier, message_service, manager
-                )
-            elif command_type == "websocket.disconnect":
+            data, should_continue = await _receive_command_frame(websocket, manager)
+            if not should_continue:
                 break
-            else:
-                err = ErrorEvent(
-                    code="unknown_command",
-                    message=f"Unknown command type: {command_type}",
-                )
-                await websocket.send_json(err.model_dump(mode="json"))
+            if data is None:
+                continue
+            if not await _dispatch_chat_command(
+                websocket,
+                current_user_id,
+                data,
+                access_verifier,
+                message_service,
+                manager,
+            ):
+                break
 
     except WebSocketDisconnect:
         pass

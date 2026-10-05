@@ -9,11 +9,13 @@ the same client lifecycle. It does not transport media.
 - MongoDB currently defines channel text history, stream counters/deletion fences,
   and a metadata outbox, with versioned validators and indexes. Reactions and
   attachments remain optional and deferred.
-- The future WebSocket protocol will carry messaging commands and ephemeral WebRTC signaling.
+- The WebSocket protocol carries messaging commands and ephemeral WebRTC signaling.
 - WebRTC carries audio, video, and screen media directly between clients.
 - Servers owns channels, memberships, roles, and permission truth.
 - Communications enforces an approved access decision before admitting a client
   to a text or voice channel.
+- Notifications owns unread state and its HTTP snapshots. Communications relays
+  only live invalidations to authorized sockets; it does not calculate unread state.
 
 Authorization data must never be accepted from an untrusted client. The exact
 contract with Servers must be defined before implementing channel admission. A
@@ -24,8 +26,8 @@ longer-lived state changes should be propagated through idempotent events.
 
 The `/ws` endpoint handles realtime bidirectional channel messaging over WebSocket.
 It defines standard command and event envelopes:
-- Client commands: `subscribe` (subscribes connection to a channel topic, with optional `after` sequence cursor for reconnect recovery) and `send_message` (submits message content with client-allocated UUID).
-- Server events: `connected` (socket handshake ready), `subscribed` with `channel_id` (channel admission and replay complete; live delivery active), `message_ack` (sender persistence acknowledgement), `message_created` (persisted message for subscribers), and `error` (structured failure). The `message_updated` and `message_deleted` envelopes are defined and accepted by live delivery, but the dependent edit/delete workflows do not publish them yet.
+- Client commands: `subscribe` (channel subscription and optional `after` cursor), `send_message` (content and client UUID), `edit_message` (author's replacement text), and `delete_message` (redaction by `channel_id` and `message_id`). The authenticated user comes from Gateway handshake headers, never a command body.
+- Server events: `connected`, `subscribed`, `message_ack`, `message_edit_ack`, `message_delete_ack`, `message_created`, `message_updated`, `message_deleted`, and structured `error` events. Mutation acknowledgements and fan-out carry the current persisted message state.
 
 ### Message mutation contract
 
@@ -39,16 +41,35 @@ message is active and unedited. An edited message has nonempty `content` and an
 `deleted_at` date; it keeps its row and sequence so recovery can advance past it
 without displaying removed text. HTTP history filters tombstones from its pages.
 
-The future `message_updated` and `message_deleted` WebSocket events carry
+The `message_updated` and `message_deleted` WebSocket events carry
 `channel_id` and the full current message state. Their `message.sequence` is the
 original creation position, not a new channel cursor. Live delivery validates and
 forwards mutation events without advancing the creation cursor. Recovery emits a
 `message_deleted` event for tombstones after `subscribe.after`; edits on earlier
 sequences require the client to refresh current history and apply the highest
-revision per message. The dependent edit/delete workflows must add the transactional
-mutation writes and publication before these envelopes are emitted live. No
-notification-outbox event for mutations is defined because Notifications has no
-current mutation consumer.
+revision per message. An edit checks current view access with Servers on every
+command, then MongoDB atomically requires the authenticated author and an active
+message before changing only its text, edit time, and revision. The edit also
+temporarily advances the stream's `last_message_at` inside the same MongoDB
+transaction so a concurrent channel deletion fence conflicts with the edit.
+It restores the timestamp before commit, preserving the creation time bound for
+later sends. The temporary advance is at least one millisecond to avoid a no-op
+guard. Concurrent edits by the same author resolve by commit order; clients
+apply the highest revision when live events arrive out of order. A missing,
+deleted, or foreign message gets the same `not_found` error. Transient write
+conflicts retry a bounded number of times; exhaustion returns `edit_unavailable`
+without an acknowledgement.
+
+Delete checks current view access on every command and requires either the
+stored author or a current Servers `manage_messages` decision
+for that channel. The default standalone verifier never grants moderation; until
+Servers implements that permission, its rejected decisions fail closed. MongoDB
+redacts text and increments revision once inside a transaction that also writes
+the stream document, forcing a conflict with a concurrent channel-deletion fence.
+An authorized retry returns and republishes the same tombstone without changing
+its revision or sequence. Clients apply repeated mutation events idempotently by
+message ID and revision. No notification-outbox event for mutations is defined
+because Notifications has no current mutation consumer.
 
 ### Reconnect recovery
 
@@ -67,10 +88,94 @@ Missing or malformed identities are rejected with WebSocket close code `1008` (P
 Violation) prior to accepting the connection.
 
 Channel operations are verified via the `ChannelAccessVerifier` port:
-- `can_view_channel(user_id, channel_id)`: gates the `subscribe` command.
+- `can_view_channel(user_id, channel_id)`: gates `subscribe`, `edit_message`, and `delete_message` on every command. Read-only channel access still permits an author to correct or remove their own text.
 - `can_send_message(user_id, channel_id)`: gates the `send_message` command.
+- `can_manage_messages(user_id, channel_id, server_id)`: asks Servers whether a current member may delete another author's message.
 
 In integrated environments, `HttpServersChannelAccessVerifier` checks permissions against Servers at `POST /internal/v1/channel-access-decisions`. Standalone development uses `DefaultChannelAccessVerifier`.
+
+### Live unread notification delivery
+
+Notifications publishes committed unread invalidations and source checkpoints to
+the durable topic exchange `discordia.notifications.unread`. Each Communications
+process binds both exact v1 routing keys to its own exclusive, auto-delete queue
+named `discordia.communications.unread.v1.<process-epoch-uuid>`. This is broadcast
+fan-out: a shared competing queue could send a signal to a process that does not own
+the affected socket. The process queue rejects publishes at 4,096 queued messages.
+
+The authenticated `/ws` feed accepts notification subscribe, unsubscribe, receipt
+ACK, and resync controls independently of chat channel subscriptions. A subscription
+contains server scopes, at most 100 per request and 500 active per socket. Communications
+uses only Gateway-injected user and session identity, then asks Servers for current
+visibility. It checks channel activity against the current channel decision; read and
+mark-all events are restricted to the authenticated recipient and current membership
+incarnation. Membership events with an old incarnation are ignored. A channel fence
+is considered only for channels that were in the socket's admitted visibility page.
+Visibility pages are refreshed every 30 seconds, grouped by user and server, with at
+most eight concurrent Servers requests per process. A timeout fails closed and marks
+the scope degraded; it is not treated as confirmed access loss. Confirmed loss removes
+the affected server scope. While a scope is degraded, ordinary invalidations for it
+are suppressed until a fresh visibility page resolves the authorization barrier. A
+current allowed page emits a new invalidation; confirmed loss revokes the scope, and
+another timeout leaves it degraded.
+
+The feed carries no unread count, unread channel list, or internal event revision. It
+sends generic invalidations or recovery controls so Web and Android can read the existing
+Notifications snapshot. The first `ready` follows current authorization and queue
+binding and is sent before state controls, but it does not signal that a snapshot has
+loaded. A receipt ACK advances only counters the client actually received; it does
+not mean the snapshot sweep completed. Communications shares one socket write lock
+with chat to keep frames from interleaving.
+
+All notification feed replies, including `ready`, `error`, and `unsubscribed`, use a
+four-second write deadline. If a socket stalls, Communications closes and removes it;
+this bounds how long a reply can hold the feed admission lock and lets other sessions
+continue after cleanup. A `caught_up=false` source checkpoint starts an all-scope
+reconciliation. The first later caught-up checkpoint queues a final all-scope recovery
+barrier, which waits behind any outstanding recovery receipt. Each recovery has its
+own receipt ACK before later state controls resume; the client still keeps the relevant
+scopes dirty until the authoritative snapshot sweep finishes.
+
+```mermaid
+flowchart LR
+  notifications["Notifications<br/>committed invalidations and checkpoints"]
+    --> exchange["RabbitMQ topic exchange<br/>discordia.notifications.unread"]
+  exchange --> processQueue["Exclusive queue per Communications process"]
+  processQueue --> consumer["Serial unread consumer"]
+  consumer --> feed["Feed selects local socket recipients"]
+  feed -->|current access decision| servers["Servers"]
+  feed --> delivery["Bounded per-socket writer"]
+  delivery --> ws["Authenticated Gateway /ws"]
+  ws --> clients["Web and Android"]
+  clients -->|authoritative snapshot GET| gateway["Gateway"]
+  gateway --> notifications
+```
+
+Each socket coalesces at most 64 distinct pending server invalidations and has one
+reserved recovery control. Overflow, source gaps, queue loss, and stale checkpoints
+lead to bounded snapshot reconciliation rather than durable event replay. Source
+heartbeats are forwarded every two seconds once a checkpoint has arrived; a source
+checkpoint older than four seconds marks delivery unhealthy. Pending consumer
+callbacks, queue backlog, and retry/failure state also make socket heartbeats unhealthy.
+While a recovery frame awaits receipt ACK, later state changes coalesce by server
+scope. Failure to write or ACK recovery within four seconds closes the socket so
+reconnect performs a new authorized baseline.
+
+Each consumer processes messages serially with prefetch one and up to five delivery
+attempts (immediately, then after 250 ms, 1 s, 4 s, and 16 s). Terminal local poison
+records only safe metadata in the durable queue
+`discordia.communications.unread.v1.failed`, retained for seven days, and registers
+recovery controls before ACKing or skipping the original message. It never stores the
+event body in the failure queue. Notifications owns the publisher gate; keep
+`NOTIFICATIONS_UNREAD_LIVE_ENABLED` disabled until the full service and client path
+is ready for DIS-273. Disabling the gate stops new live publication while preserving
+the authoritative HTTP snapshots. Communications introduces no new environment
+variables or database migrations for this feed.
+
+The fixed [v1 contract](https://github.com/discordia-is2/discordia-infra/blob/ae630383c8287a2204487adbb9fda75be6c3a359/docs/contracts/unread-notifications-v1.md)
+defines the wire fields, complete recipient rules, recovery timelines, and bounds.
+The [accepted ADR 0006](https://github.com/discordia-is2/discordia-infra/blob/ae630383c8287a2204487adbb9fda75be6c3a359/docs/adr/0006-live-unread-notifications.md)
+records why the path reuses the authenticated socket and a dedicated exchange.
 
 ### Notifications exact-sequence validation
 
@@ -125,13 +230,21 @@ Media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
 
 ## Health and lifecycle
 
-`/livez` checks only the process. `/readyz` checks both the RabbitMQ fan-out connection
-and a writable replica-set primary, required collection names and the expected
+`/livez` checks only the process. `/readyz` checks the RabbitMQ fan-out connection,
+the unread, revocation, and domain-event consumer bindings, and a writable replica-set
+primary, required collection names and the expected
 migration history (`0001_message_storage`, then `0002_message_mutations`) within a
 deadline; it does not audit validators or indexes. An
 optional configured replica-set name pins its identity; omitting the name permits
 discovery, not standalone operation. The in-memory standalone adapter has no external
 readiness dependency.
+
+Readiness passively confirms that the local unread queue still exists and has an
+active consumer. On queue loss or broker reconnection, readiness fails, participating
+sockets close, and the consumer recreates its process queue before readiness returns.
+Backlog and callback retry/failure state degrade socket heartbeats even when the
+consumer remains bound. Readiness does not require a current Notifications publisher
+checkpoint; the per-socket heartbeat reports source freshness and local delivery health.
 
 The application owns one lazy lifespan client and closes it on shutdown. Each
 readiness probe creates and closes a separate client with shorter timeout caps;
@@ -162,3 +275,47 @@ Communications uses a hybrid RabbitMQ topology:
 - Process-local revocation queues also bind the event to evict active WebSockets in memory and emit a `channel_deleted` error event.
 
 `ChannelDeletionHandler` immediately sets a persistent fence (`deleted_at`, `deletion_event_id`) in `channel_streams` (creating a tombstone if no messages were ever sent), rejecting subsequent writes and replays with `ChannelStreamFencedError`. Owned messages and unleased `message_created` outbox events are deleted in bounded batches of 500 documents. Once empty, an atomic transaction transitions the stream tombstone with `history_purged_at` and enqueues a `communications.channel_history_deleted.v1` outbox acknowledgement. The outbox processor retries this acknowledgement indefinitely with bounded backoff, and duplicate requests safely rearm or reconstruct the acknowledgement from the stream tombstone.
+
+## Voice rooms
+
+Voice shares authenticated sockets and revocation enforcement with text, while
+`VoiceRooms` owns room admission, per-connection participant identities, current
+`connect_voice` checks and transient presence/signaling. Its separate fan-out
+adapter uses `voice.<channel-id>` routes so SDP/ICE cannot enter text history or
+sequence recovery. No voice state is written to MongoDB.
+
+`voice_watch` / `voice_unwatch` extend the same room coordinator with independent
+observer subscriptions. Servers `view_channels`, matching server and voice kind
+authorize observation; `connect_voice` remains admission only. Current visibility
+and socket identity are checked before every `voice_presence` delivery and during
+maintenance. Complete per-channel rosters include final empty lists; names remain
+owned by Users. Room bindings survive while either observers or participants remain.
+Observers cannot send or receive peer signals. See
+[ADR 0004](adr/0004-authorized-voice-observers.md) and the observer protocol section.
+
+Each process announces its local participants. Snapshot discovery and timed
+renewal converge remote rosters; expiry clears silent instances. This is eventual
+presence, not a shared transactional roster. The clients close media when voice
+admission ends. [ADR 0003](adr/0003-transient-voice-rooms.md) explains the decisions;
+[the voice protocol](voice-protocol.md) defines commands, errors and lifecycle.
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Rooms as VoiceRooms A
+    participant Servers
+    participant Broker as RabbitMQ voice routes
+    participant Other as VoiceRooms B
+    Client->>Rooms: voice_join over authenticated /ws
+    Rooms->>Servers: connect_voice decision
+    Servers-->>Rooms: current admission
+    Rooms-->>Client: voice_joined
+    Rooms->>Broker: local presence + snapshot request
+    Broker->>Other: discover remote peers
+    Other->>Broker: local presence snapshot
+    Broker->>Rooms: remote peers
+    Rooms-->>Client: voice_participants
+    Client->>Rooms: directed offer / answer / ICE
+    Rooms->>Broker: authorized peer signal
+    Broker->>Other: forward only to admitted target socket
+```

@@ -10,6 +10,15 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 MAX_SIGNED_INT64 = 9_223_372_036_854_775_807
 
 
+def validate_message_content(value: str) -> str:
+    """Apply the same text rules to message creation and later edits."""
+    if "\x00" in value:
+        raise ValueError("Message content cannot contain null bytes")
+    if not re.search(r"\S", value):
+        raise ValueError("Message content cannot be empty or consist only of whitespace")
+    return value
+
+
 def _parse_canonical_uuid(value: object) -> UUID:
     """Accept only the lowercase, hyphenated UUID spelling used by service contracts.
 
@@ -86,11 +95,34 @@ class SendMessageCommand(BaseModel):
     @classmethod
     def validate_content_non_empty(cls, value: str) -> str:
         """Ensure content contains no null bytes and has at least one non-whitespace character."""
-        if "\x00" in value:
-            raise ValueError("Message content cannot contain null bytes")
-        if not re.search(r"\S", value):
-            raise ValueError("Message content cannot be empty or consist only of whitespace")
-        return value
+        return validate_message_content(value)
+
+
+class EditMessageCommand(BaseModel):
+    """Carry an authenticated author's requested text change to persistence."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    channel_id: UUID
+    message_id: UUID
+    author_id: UUID
+    content: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("content")
+    @classmethod
+    def validate_content_non_empty(cls, value: str) -> str:
+        """Keep edited text subject to the original message content rules."""
+        return validate_message_content(value)
+
+
+class DeleteMessageCommand(BaseModel):
+    """Delete one message using identity supplied by the authenticated connection."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    channel_id: UUID
+    message_id: UUID
+    requester_id: UUID
 
 
 class MessageResult(BaseModel):

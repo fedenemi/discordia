@@ -1,11 +1,13 @@
-"""Distribute persisted channel events between Communications processes via RabbitMQ.
+"""Distribute transient channel events between Communications processes via RabbitMQ.
 
 Each active channel subscription owns an exclusive, auto-delete queue bound to a
 direct exchange. RabbitMQ therefore copies a live event to every service process that
 currently has local subscribers. Queues and messages are intentionally transient:
-MongoDB remains the durable history and the reconnect cursor repairs missed delivery.
+Text repairs delivery from MongoDB history; voice expires presence and rejoins.
+Separate topic prefixes prevent voice signals from entering the text sequence stream.
 """
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from uuid import UUID
@@ -28,14 +30,15 @@ class RabbitMQFanoutAdapter:
     """Fan out live events through process-specific transient RabbitMQ queues.
 
     The adapter owns one robust process connection and one channel per active channel
-    subscription. A queue is not durable because retaining live socket traffic while
-    no process is subscribed would duplicate MongoDB history. Publication waits for a
-    bounded broker confirmation; failure is reported after persistence so the sender
-    keeps its acknowledgement and recipients recover by sequence after reconnecting.
+    subscription. A queue is not durable because traffic is useful only to current
+    sockets. Publication waits for a bounded broker confirmation. The caller owns
+    recovery: text preserves its earlier
+    persistence acknowledgement, while voice requires fresh admission and negotiation.
     """
 
-    def __init__(self, settings: RabbitMQSettings) -> None:
+    def __init__(self, settings: RabbitMQSettings, *, topic_prefix: str = "channel") -> None:
         self._settings = settings
+        self._topic_prefix = topic_prefix
         self._connection: AbstractRobustConnection | None = None
         self._publish_exchange: AbstractExchange | None = None
         self._publish_channel: AbstractRobustChannel | None = None
@@ -76,31 +79,30 @@ class RabbitMQFanoutAdapter:
             durable=True,
         )
 
-    @staticmethod
-    def _routing_key(channel_id: UUID) -> str:
-        return f"channel.{channel_id}"
+    def _routing_key(self, channel_id: UUID) -> str:
+        return f"{self._topic_prefix}.{channel_id}"
 
     async def publish(self, channel_id: UUID, message_json: str) -> None:
-        """Publish an already-persisted event with a bounded broker confirmation.
+        """Publish a transient event with a bounded broker confirmation.
 
-        The message is deliberately non-persistent: MongoDB owns history and reconnect
-        recovery. Any connection, confirmation, or timeout failure is translated to a
-        stable error without exposing broker details; callers retain the earlier
-        persistence acknowledgement and report live delivery separately.
+        The message is deliberately non-persistent. Any connection, confirmation or
+        timeout failure becomes a safe error. Text callers recover from MongoDB;
+        voice callers withdraw admission, expire remote presence and rejoin.
         """
         try:
-            await self._connect()
-            if self._publish_exchange is None:
-                raise RuntimeError("RabbitMQ fan-out exchange is unavailable")
-            await self._publish_exchange.publish(
-                aio_pika.Message(
-                    body=message_json.encode("utf-8"),
-                    content_type="application/json",
-                    delivery_mode=aio_pika.DeliveryMode.NOT_PERSISTENT,
-                ),
-                routing_key=self._routing_key(channel_id),
-                timeout=self._settings.fanout_publish_timeout_seconds,
-            )
+            async with asyncio.timeout(self._settings.fanout_publish_timeout_seconds):
+                await self._connect()
+                if self._publish_exchange is None:
+                    raise RuntimeError("RabbitMQ fan-out exchange is unavailable")
+                await self._publish_exchange.publish(
+                    aio_pika.Message(
+                        body=message_json.encode("utf-8"),
+                        content_type="application/json",
+                        delivery_mode=aio_pika.DeliveryMode.NOT_PERSISTENT,
+                    ),
+                    routing_key=self._routing_key(channel_id),
+                    timeout=self._settings.fanout_publish_timeout_seconds,
+                )
         except Exception as exc:
             raise FanoutPublishError("live channel delivery is unavailable") from exc
 
@@ -108,8 +110,9 @@ class RabbitMQFanoutAdapter:
         """Yield live events from a queue unique to this process subscription.
 
         Messages are acknowledged before yielding because this broker path is not a
-        durable retry queue. If the local socket write then fails, MongoDB reconnect
-        recovery—not broker redelivery to an arbitrary socket—repairs the gap.
+        durable retry queue. If the local socket write fails, the caller owns recovery
+        rather than broker redelivery into a different socket. Voice never replays old
+        negotiation data.
         """
         await self.prepare_subscription(channel_id)
         channel, queue = self._subscriptions[channel_id]
@@ -192,7 +195,7 @@ class RabbitMQFanoutAdapter:
 
         The connection manager has already cancelled listener tasks. This method owns
         final broker teardown only; it intentionally does not preserve queued events,
-        because reconnect history comes from MongoDB rather than these transient queues.
+        because the caller owns text recovery or a fresh voice join.
         """
         for channel, _queue in self._subscriptions.values():
             if not channel.is_closed:

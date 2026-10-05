@@ -1,12 +1,11 @@
 """Pydantic schemas for realtime WebSocket envelopes."""
 
-import re
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.modules.messages.schemas import MessageResult
+from app.modules.messages.schemas import MessageResult, validate_message_content
 
 
 class SubscribeCommand(BaseModel):
@@ -34,11 +33,48 @@ class SendMessageCommand(BaseModel):
     @classmethod
     def validate_content_non_empty(cls, value: str) -> str:
         """Ensure content contains no null bytes and has at least one non-whitespace character."""
-        if "\x00" in value:
-            raise ValueError("Message content cannot contain null bytes")
-        if not re.search(r"\S", value):
-            raise ValueError("Message content cannot be empty or consist only of whitespace")
-        return value
+        return validate_message_content(value)
+
+
+class EditMessageCommand(BaseModel):
+    """Client command to replace the text of one existing channel message."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["edit_message"]
+    channel_id: UUID
+    message_id: UUID
+    content: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("content")
+    @classmethod
+    def validate_content_non_empty(cls, value: str) -> str:
+        """Apply the creation text contract to edits as well."""
+        return validate_message_content(value)
+
+
+class DeleteMessageCommand(BaseModel):
+    """Request deletion of one channel message without client-supplied authority."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["delete_message"]
+    channel_id: UUID
+    message_id: UUID
+
+
+class MessageDeleteAckEvent(BaseModel):
+    """Return the durable tombstone after an initial delete or authorized retry."""
+
+    type: Literal["message_delete_ack"] = "message_delete_ack"
+    message: MessageResult
+
+    @model_validator(mode="after")
+    def validate_deleted_message(self) -> "MessageDeleteAckEvent":
+        """Never acknowledge an active message as deleted."""
+        if self.message.deleted_at is None:
+            raise ValueError("Delete acknowledgement requires a tombstone")
+        return self
 
 
 class ConnectedEvent(BaseModel):
@@ -62,6 +98,13 @@ class MessageAckEvent(BaseModel):
     message: MessageResult
 
 
+class MessageEditAckEvent(BaseModel):
+    """Confirm the current durable state of an edited message to its author."""
+
+    type: Literal["message_edit_ack"] = "message_edit_ack"
+    message: MessageResult
+
+
 class ChannelMessageEvent(BaseModel):
     """Server event broadcasting a new message."""
 
@@ -74,7 +117,7 @@ class MessageUpdatedEvent(BaseModel):
     """Describe an edit at the message's original channel sequence.
 
     The sequence identifies the existing row; it is not a new creation cursor.
-    The edit workflow will publish it; live delivery is already supported.
+    The edit workflow publishes it; live delivery preserves the original cursor.
     """
 
     type: Literal["message_updated"] = "message_updated"

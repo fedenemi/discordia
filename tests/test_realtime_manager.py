@@ -24,6 +24,22 @@ from app.modules.realtime.schemas import (
 pytestmark = pytest.mark.asyncio
 
 
+async def test_manager_disconnect_owns_notification_cleanup_and_forgets_socket():
+    """T4 / AC5: new feed tasks participate in the existing socket lifecycle."""
+    from tests.unread_support import Socket
+
+    manager = ConnectionManager(MemoryFanoutAdapter())
+    socket = Socket()
+    user_id, session_id = uuid4(), uuid4()
+    manager.connect(socket, user_id, session_id)
+    feed = AsyncMock()
+    manager.notification_feed = feed
+    await manager.disconnect(socket)
+    feed.disconnect.assert_awaited_once_with(socket)
+    assert socket not in manager._socket_identities
+    await manager.close()
+
+
 def channel_event(sequence: int, channel_id: UUID) -> str:
     """Build the smallest valid ordered live event used by manager tests."""
     return json.dumps(

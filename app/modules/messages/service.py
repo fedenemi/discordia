@@ -6,11 +6,18 @@ from uuid import UUID
 from pymongo import AsyncMongoClient
 from pymongo.asynchronous.database import AsyncDatabase
 
-from app.modules.messages.exceptions import MessageValidationError
+from app.integrations.channel_access import ChannelAccessVerifier
+from app.modules.messages.exceptions import (
+    MessageAccessDeniedError,
+    MessageNotFoundError,
+    MessageValidationError,
+)
 from app.modules.messages.repository import MessageRepository
 from app.modules.messages.schemas import (
     MAX_SIGNED_INT64,
     ChannelHistoryResponse,
+    DeleteMessageCommand,
+    EditMessageCommand,
     MessageResult,
     SendMessageCommand,
 )
@@ -48,6 +55,37 @@ class MessageService:
         outage cannot make the router lie about whether MongoDB accepted the message.
         """
         return await self._repository.save_message(command)
+
+    async def edit_message(self, command: EditMessageCommand) -> MessageResult:
+        """Persist an author's text edit before any live delivery is attempted.
+
+        The repository owns the author predicate and atomic revision increment so a
+        second connection cannot overwrite a newer result with an old read. This
+        returns the committed state for the sender acknowledgement and fan-out.
+        """
+        return await self._repository.edit_message(command)
+
+    async def delete_message(
+        self, command: DeleteMessageCommand, access_verifier: ChannelAccessVerifier
+    ) -> MessageResult:
+        """Authorize a current channel member and persist one content-free tombstone.
+
+        The Gateway-bound requester first needs current view access. Only a foreign
+        message needs the Servers-owned ``manage_messages`` decision; absent or failed
+        decisions cannot grant it. The repository then serializes the mutation with
+        channel deletion. A retry returns the same tombstone for another live delivery
+        attempt, while publication remains outside this persistence boundary.
+        """
+        if not await access_verifier.can_view_channel(command.requester_id, command.channel_id):
+            raise MessageAccessDeniedError("Access denied to channel")
+        author_id, server_id = await self._repository.get_delete_target(
+            command.channel_id, command.message_id
+        )
+        if author_id != command.requester_id and not await access_verifier.can_manage_messages(
+            command.requester_id, command.channel_id, server_id
+        ):
+            raise MessageNotFoundError("Message not found")
+        return await self._repository.delete_message(command)
 
     async def get_channel_history(
         self,
