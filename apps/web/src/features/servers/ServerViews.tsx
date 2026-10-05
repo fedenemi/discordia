@@ -5,6 +5,8 @@ import {
   useServerList,
   useServerDetail,
   useServerUnreadSnapshots,
+  useVoicePresence,
+  type VoicePresenceAdapter,
   serverInitials,
   type ServerIconUpload,
   type ServerDetail,
@@ -23,6 +25,7 @@ import { CreateChannelForm } from './CreateChannelForm';
 import { EditChannelForm } from './EditChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
+import { VoicePresenceList } from './VoicePresenceList';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -219,12 +222,16 @@ export function ServerDetails({
   openChannel,
   invitationsAdapter,
   unreadAdapter,
+  voicePresenceAdapter,
+  refreshSession,
 }: AdapterProps & {
   id: string;
   back: () => void;
   openChannel: (channelId: string) => void;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
+  voicePresenceAdapter?: VoicePresenceAdapter;
+  refreshSession?: RefreshSessionHandler;
 }) {
   const state = useServerDetail(id, adapter);
   const unread = useServerUnreadSnapshots([id], unreadAdapter);
@@ -370,6 +377,10 @@ export function ServerDetails({
             />
           )}
           <ChannelGroups
+            voicePresenceAdapter={
+              state.error ? undefined : voicePresenceAdapter
+            }
+            refreshSession={refreshSession}
             server={{
               ...state.data,
               channels: state.data.channels.filter(
@@ -619,22 +630,57 @@ function ChannelGroups({
   openChannel,
   onDelete,
   onEdit,
+  voicePresenceAdapter,
+  refreshSession,
 }: {
   server: ServerDetail;
   unread?: ServerUnreadSnapshot;
   onDelete: (channel: ServerChannel) => void;
   onEdit: (channel: ServerChannel) => void;
   openChannel: (channelId: string) => void;
+  voicePresenceAdapter?: VoicePresenceAdapter;
+  refreshSession?: RefreshSessionHandler;
 }) {
   const unreadChannels = new Set(unread?.unreadChannelIds ?? []);
+  const presence = useVoicePresence(
+    server.id,
+    server.channels
+      .filter((channel) => channel.kind === 'voice')
+      .map((channel) => channel.id),
+    voicePresenceAdapter,
+    refreshSession,
+  );
   return (
     <div className="server-channel-groups">
       {(['text', 'voice'] as const).map((kind) => (
         <section key={kind}>
           <h2>{kind === 'text' ? 'Canales de texto' : 'Canales de voz'}</h2>
+          {kind === 'voice' && presence.pageCount > 1 && (
+            <nav aria-label="Grupos de canales de voz">
+              <button
+                disabled={presence.page === 0}
+                onClick={() => presence.setPage(presence.page - 1)}
+              >
+                Anteriores
+              </button>
+              <span>
+                Grupo {presence.page + 1} de {presence.pageCount}
+              </span>
+              <button
+                disabled={presence.page + 1 === presence.pageCount}
+                onClick={() => presence.setPage(presence.page + 1)}
+              >
+                Siguientes
+              </button>
+            </nav>
+          )}
           <ul>
             {server.channels
               .filter((channel) => channel.kind === kind)
+              .filter(
+                (channel) =>
+                  kind !== 'voice' || presence.visibleIds.includes(channel.id),
+              )
               .map((channel) => (
                 <li key={channel.id}>
                   {kind === 'text' ? (
@@ -660,6 +706,12 @@ function ChannelGroups({
                   )}
                   {kind === 'text' && unreadChannels.has(channel.id) && (
                     <span className="channel-unread-badge">Sin leer</span>
+                  )}
+                  {kind === 'voice' && voicePresenceAdapter && (
+                    <VoicePresenceList
+                      state={presence.channels[channel.id]}
+                      retry={presence.retry}
+                    />
                   )}
                   {server.canDeleteChannels && (
                     <button
