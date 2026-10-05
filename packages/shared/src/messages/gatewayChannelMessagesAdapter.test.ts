@@ -556,3 +556,116 @@ describe('gatewayChannelMessagesAdapter', () => {
     connected.connection.close();
   });
 });
+
+describe('Gateway message editing', () => {
+  const editedWire = () => ({
+    ...wireMessage(),
+    content: 'Corrected',
+    revision: 1,
+    edited_at: '2026-09-25T01:00:00Z',
+    deleted_at: null,
+  });
+  const command = {
+    channelId: CHANNEL_ID,
+    messageId: wireMessage().id,
+    content: 'Corrected',
+  };
+
+  it('sends only the approved edit fields and resolves the matching persisted ACK', async () => {
+    const live = await connect();
+    const editing = live.connection.edit!(command);
+    expect(JSON.parse(live.socket.sent.at(-1)!)).toEqual({
+      type: 'edit_message',
+      channel_id: CHANNEL_ID,
+      message_id: command.messageId,
+      content: command.content,
+    });
+    await expect(live.connection.send(sendCommand)).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    await expect(live.connection.edit!(command)).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    live.socket.emit({
+      type: 'message_updated',
+      channel_id: CHANNEL_ID,
+      message: editedWire(),
+    });
+    live.socket.emit({ type: 'message_edit_ack', message: editedWire() });
+    await expect(editing).resolves.toMatchObject({
+      id: command.messageId,
+      revision: 1,
+      content: 'Corrected',
+    });
+    expect(live.listener.onMessage).toHaveBeenCalledTimes(2);
+    live.connection.close();
+  });
+  it.each(['not_found', 'edit_unavailable', 'invalid_format'])(
+    'rejects %s without destroying the subscribed connection',
+    async (code) => {
+      const live = await connect();
+      const editing = live.connection.edit!(command);
+      const rejected = expect(editing).rejects.toMatchObject({
+        code:
+          code === 'not_found'
+            ? 'not_found'
+            : code === 'invalid_format'
+              ? 'validation'
+              : 'unavailable',
+      });
+      live.socket.emit({ type: 'error', code, message: 'private detail' });
+      await rejected;
+      expect(live.listener.onError).not.toHaveBeenCalled();
+      expect(live.socket.closeCalls).toBe(0);
+      live.connection.close();
+    },
+  );
+  it('closes on an edit timeout so a late ACK cannot confirm a retry', async () => {
+    vi.useFakeTimers();
+    const live = await connect();
+    const editing = live.connection.edit!(command);
+    const rejected = expect(editing).rejects.toMatchObject({
+      code: 'uncertain',
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await rejected;
+    expect(live.socket.closeCalls).toBe(1);
+    live.socket.emit({ type: 'message_edit_ack', message: editedWire() });
+    expect(live.listener.onMessage).not.toHaveBeenCalled();
+  });
+  it('keeps an acknowledged edit when live publication subsequently fails', async () => {
+    const live = await connect();
+    const editing = live.connection.edit!(command);
+    live.socket.emit({ type: 'message_edit_ack', message: editedWire() });
+    await expect(editing).resolves.toMatchObject({
+      content: 'Corrected',
+      revision: 1,
+    });
+    live.socket.emit({ type: 'error', code: 'delivery_unavailable' });
+    expect(live.listener.onMessage).toHaveBeenCalledOnce();
+    expect(live.socket.closeCalls).toBe(1);
+  });
+  it('recognizes deletion replay and rejects malformed update events', async () => {
+    const live = await connect();
+    live.socket.emit({
+      type: 'message_updated',
+      channel_id: CHANNEL_ID,
+      message: wireMessage(),
+    });
+    expect(live.listener.onError).toHaveBeenCalledOnce();
+    live.socket.emit({
+      type: 'message_deleted',
+      channel_id: CHANNEL_ID,
+      message: {
+        ...wireMessage(),
+        content: null,
+        revision: 1,
+        deleted_at: '2026-09-25T01:00:00Z',
+      },
+    });
+    expect(live.listener.onMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ content: null, sequence: 1, revision: 1 }),
+    );
+    live.connection.close();
+  });
+});
