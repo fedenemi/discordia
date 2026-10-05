@@ -1,9 +1,9 @@
+import { parseChannelMessage } from './channelMessageWire';
 import type { AuthenticatedSession } from '../auth/gatewaySessionClient';
 import {
   ChannelMessagesError,
   type ChannelHistoryPage,
   type ChannelHistoryRequest,
-  type ChannelMessage,
 } from './channelMessages';
 
 function unavailable(): ChannelMessagesError {
@@ -17,38 +17,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
-}
-
-function parseMessage(
-  value: unknown,
-  request: ChannelHistoryRequest,
-  userId: string,
-): ChannelMessage {
-  const item = record(value);
-  if (
-    !item ||
-    typeof item.id !== 'string' ||
-    item.server_id !== request.serverId ||
-    item.channel_id !== request.channelId ||
-    typeof item.author_id !== 'string' ||
-    typeof item.client_message_id !== 'string' ||
-    !Number.isSafeInteger(item.sequence) ||
-    (item.sequence as number) < 1 ||
-    typeof item.content !== 'string' ||
-    typeof item.created_at !== 'string'
-  )
-    throw unavailable();
-  return {
-    id: item.id,
-    serverId: request.serverId,
-    channelId: request.channelId,
-    authorId: item.author_id,
-    clientMessageId: item.client_message_id,
-    sequence: item.sequence as number,
-    content: item.content,
-    createdAt: item.created_at,
-    own: item.author_id === userId,
-  };
 }
 
 function parsePage(
@@ -65,12 +33,13 @@ function parsePage(
     throw unavailable();
   }
   const messages = page.items.map((item) =>
-    parseMessage(item, request, userId),
+    parseChannelMessage(item, { ...request, userId }),
   );
+  if (messages.some((item) => !item || item.deletedAt)) throw unavailable();
+  const active = messages.filter((item) => item !== undefined);
   if (
-    messages.some(
-      (item, index) =>
-        index > 0 && item.sequence <= messages[index - 1].sequence,
+    active.some(
+      (item, index) => index > 0 && item.sequence <= active[index - 1].sequence,
     )
   ) {
     throw unavailable();
@@ -78,14 +47,50 @@ function parsePage(
   const cursor = page.next_cursor;
   if (
     (page.has_more &&
-      (!Number.isSafeInteger(cursor) || cursor !== messages[0]?.sequence)) ||
+      (!Number.isSafeInteger(cursor) || cursor !== active[0]?.sequence)) ||
     (!page.has_more && cursor !== null)
   )
     throw unavailable();
   return {
-    messages,
+    messages: active,
     ...(page.has_more ? { nextCursor: cursor as number } : {}),
   };
+}
+
+/** Abort the response and body read after a bounded wait or route cancellation. */
+async function readHistoryPage(
+  url: URL,
+  active: AuthenticatedSession,
+  request: ChannelHistoryRequest,
+  fetchImplementation: typeof fetch,
+): Promise<ChannelHistoryPage> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  request.signal?.addEventListener('abort', abort, { once: true });
+  if (request.signal?.aborted) controller.abort();
+  const timer = setTimeout(abort, 10_000);
+  try {
+    const response = await fetchImplementation(url.toString(), {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${active.accessToken}`,
+      },
+    });
+    if (response.status === 401)
+      throw new ChannelMessagesError('La sesión terminó.', 'connection');
+    if (response.status === 403)
+      throw new ChannelMessagesError('No tenés permiso.', 'forbidden');
+    if (response.status !== 200) throw unavailable();
+    return parsePage(await response.json(), request, active.identity.userId);
+  } catch (failure) {
+    if (failure instanceof ChannelMessagesError) throw failure;
+    throw unavailable();
+  } finally {
+    clearTimeout(timer);
+    request.signal?.removeEventListener('abort', abort);
+  }
 }
 
 /** Read only the authorized Communications history route through Gateway. */
@@ -108,27 +113,6 @@ export function createGatewayChannelHistory(
       url.searchParams.set('before', String(request.before));
     if (request.limit !== undefined)
       url.searchParams.set('limit', String(request.limit));
-    let response: Response;
-    try {
-      response = await fetchImplementation(url.toString(), {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${active.accessToken}`,
-        },
-      });
-    } catch {
-      throw unavailable();
-    }
-    if (response.status === 401)
-      throw new ChannelMessagesError('La sesión terminó.', 'connection');
-    if (response.status === 403)
-      throw new ChannelMessagesError('No tenés permiso.', 'forbidden');
-    if (response.status !== 200) throw unavailable();
-    try {
-      return parsePage(await response.json(), request, active.identity.userId);
-    } catch {
-      throw unavailable();
-    }
+    return readHistoryPage(url, active, request, fetchImplementation);
   };
 }

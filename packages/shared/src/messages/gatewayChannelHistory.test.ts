@@ -66,6 +66,7 @@ describe('Gateway channel history', () => {
       `https://gateway.example.test/api/v1/messages/channels/${channelId}?before=10&limit=2`,
       {
         method: 'GET',
+        signal: expect.any(AbortSignal),
         headers: {
           Accept: 'application/json',
           Authorization: 'Bearer current-memory-token',
@@ -112,4 +113,103 @@ describe('Gateway channel history', () => {
       code: 'unavailable',
     });
   });
+});
+
+describe('HTTP mutation state', () => {
+  it('reads edited messages with the same state as live delivery and forwards cancellation', async () => {
+    authenticate();
+    const controller = new AbortController();
+    const request = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                ...item(8),
+                content: 'Edited',
+                revision: 2,
+                edited_at: '2026-10-05T12:00:00Z',
+                deleted_at: null,
+              },
+            ],
+            has_more: false,
+            next_cursor: null,
+          }),
+          { status: 200 },
+        ),
+    );
+    const load = createGatewayChannelHistory(
+      'https://gateway.example.test',
+      getActiveSession,
+      request,
+    );
+    const page = await load({ serverId, channelId, signal: controller.signal });
+    expect(page.messages[0]).toMatchObject({
+      content: 'Edited',
+      revision: 2,
+      editedAt: '2026-10-05T12:00:00Z',
+      own: true,
+    });
+    expect(request).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+  it('rejects an invalid edited state rather than displaying unverified history', async () => {
+    authenticate();
+    const load = createGatewayChannelHistory(
+      'https://gateway.example.test',
+      getActiveSession,
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              items: [{ ...item(8), revision: 1 }],
+              has_more: false,
+              next_cursor: null,
+            }),
+            { status: 200 },
+          ),
+      ),
+    );
+    await expect(load({ serverId, channelId })).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+  });
+});
+
+it('bounds history recovery and propagates cancellation to the request', async () => {
+  authenticate();
+  vi.useFakeTimers();
+  let received!: AbortSignal;
+  const request: typeof fetch = vi.fn(
+    (_url, options) =>
+      new Promise<Response>((_resolve, reject) => {
+        received = options!.signal!;
+        received.addEventListener('abort', () => reject(new Error('aborted')), {
+          once: true,
+        });
+      }),
+  );
+  const load = createGatewayChannelHistory(
+    'https://gateway.example.test',
+    getActiveSession,
+    request,
+  );
+  const loading = load({ serverId, channelId });
+  const rejected = expect(loading).rejects.toMatchObject({
+    code: 'unavailable',
+  });
+  await vi.advanceTimersByTimeAsync(10_000);
+  await rejected;
+  expect(received.aborted).toBe(true);
+  vi.useRealTimers();
+  const controller = new AbortController();
+  const cancelled = load({ serverId, channelId, signal: controller.signal });
+  const cancellation = expect(cancelled).rejects.toMatchObject({
+    code: 'unavailable',
+  });
+  controller.abort();
+  await cancellation;
+  expect(received.aborted).toBe(true);
 });
