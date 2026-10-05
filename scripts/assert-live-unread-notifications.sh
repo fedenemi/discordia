@@ -494,7 +494,12 @@ scope_channel_allowed() {
 database_exec() {
   local database=$1
   shift
-  docker exec -i "${fixture_database_containers[$database]}" "$@"
+  local environment=()
+  while [[ "${1:-}" == -e ]]; do
+    environment+=("$1" "$2")
+    shift 2
+  done
+  docker exec -i "${environment[@]}" "${fixture_database_containers[$database]}" "$@"
 }
 
 fixture_sql() {
