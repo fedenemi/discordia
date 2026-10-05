@@ -266,6 +266,9 @@ for service, repository in builds:
                       f"      CHANNEL_READ_ENABLED: {quote('true')}",
                       f"      CHANNEL_UNREAD_ENABLED: {quote('true')}",
                       f"      UNREAD_LIVE_ENABLED: {quote(live_gate)}",
+                      # This assertion deliberately blocks SQL for up to 3s.
+                      # Keep its connection alive within the driver's existing 4s HTTP budget.
+                      f"      DATABASE_SOCKET_TIMEOUT_SECONDS: {quote('4')}",
                       f"      SERVERS_BASE_URL: {quote('http://servers:8000')}",
                       f"      COMMUNICATIONS_BASE_URL: {quote('http://communications:8000')}",
                       f"      SERVERS_CHANNEL_ACCESS_PATH: {quote('/internal/v1/channel-access-decisions')}",
