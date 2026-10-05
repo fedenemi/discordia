@@ -209,6 +209,10 @@ The ordinary test default of two seconds would abort the connection before the
 intended snapshot race or partial-failure result can finish. The driver still
 requires every HTTP request to finish within its existing four-second budget;
 normal Compose and production settings are not changed by this assertion.
+After restoring RabbitMQ, the controller waits for the existing Communications
+processes and Notifications health checks before opening new observing sockets.
+Broker readiness alone does not mean its consumers have reconnected. This wait
+does not force recreation of the running consumer processes.
 The launcher resolves its two disposable database containers once and executes
 fixture SQL directly in those containers; repeated Compose model parsing does
 not consume the lock window. Database identity, credentials, SQL and deadlines
