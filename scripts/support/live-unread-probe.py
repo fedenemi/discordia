@@ -598,13 +598,14 @@ async def race_case(probe, feeds):
     try:
         message = await probe.message(scope, before_send=hold_snapshot)
         probe.observed("message-acknowledged")
-        await probe.committed(scope, message)
-        probe.observed("projection-committed")
-        require(not pending.done(), "snapshot_finished_before_commit")
         await feeds[1].dirty(scope["server_id"], message["started_ns"])
         require(not pending.done(), "snapshot_finished_before_signal")
         probe.observed("signal-observed")
-        await probe.controller("snapshot-release")
+        proof = await probe.controller("snapshot-commit-release", scope=scope,
+            server_id=scope["server_id"], channel_id=message["channel_id"], sequence=message["sequence"])
+        require(all(proof.get(key) is True for key in ("committed", "waiting", "released")),
+                "snapshot_commit_not_overlapping")
+        probe.observed("projection-committed")
         await pending
         await probe.snapshot(scope, actor="b", expected=[scope["channel_id"]])
     finally:
