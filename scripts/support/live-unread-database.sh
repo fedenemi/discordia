@@ -22,17 +22,10 @@ initialize_fixture_databases() {
     select($value | type == "string") | [$s,$field,$value] | @tsv' "$state_directory/fixtures.json")
 }
 
-fixture_field() {
-  local scope=$1 field=$2
-  local value=${fixture_values[$scope:$field]:-}
-  [[ -n "$value" ]] || return 1
-  printf '%s' "$value"
-}
-
 scope_channel_allowed() {
   local scope=$1 requested=$2 primary secondary
-  primary=$(fixture_field "$scope" channel_id) || return 1
-  secondary=$(fixture_field "$scope" second_channel_id) || return 1
+  primary=${fixture_values[$scope:channel_id]} || return 1
+  secondary=${fixture_values[$scope:second_channel_id]} || return 1
   [[ "$requested" == "$primary" || "$requested" == "$secondary" ]]
 }
 
@@ -52,13 +45,13 @@ database_exec() {
 fixture_sql() {
   local database=$1 mode=$2 scope=$3
   local membership server channel role fault user sequence extra_channel
-  membership=$(fixture_field "$scope" membership_id)
-  server=$(fixture_field "$scope" server_id)
-  channel=$(fixture_field "$scope" channel_id)
-  extra_channel=$(fixture_field "$scope" second_channel_id)
-  role=$(fixture_field "$scope" role_id)
-  fault=$(fixture_field -1 fault_membership_id)
-  user=$(fixture_field -1 user_id)
+  membership=${fixture_values[$scope:membership_id]}
+  server=${fixture_values[$scope:server_id]}
+  channel=${fixture_values[$scope:channel_id]}
+  extra_channel=${fixture_values[$scope:second_channel_id]}
+  role=${fixture_values[$scope:role_id]}
+  fault=${fixture_values[-1:fault_membership_id]}
+  user=${fixture_values[-1:user_id]}
   sequence=${4:-0}
   if [[ -n "${5:-}" ]]; then channel=$5; fi
   local output status
@@ -87,13 +80,13 @@ fixture_sql() {
 fixture_sql_background() {
   local database=$1 mode=$2 scope=$3 sequence=${4:-0}
   local membership server channel role fault user extra_channel
-  membership=$(fixture_field "$scope" membership_id)
-  server=$(fixture_field "$scope" server_id)
-  channel=$(fixture_field "$scope" channel_id)
-  extra_channel=$(fixture_field "$scope" second_channel_id)
-  role=$(fixture_field "$scope" role_id)
-  fault=$(fixture_field -1 fault_membership_id)
-  user=$(fixture_field -1 user_id)
+  membership=${fixture_values[$scope:membership_id]}
+  server=${fixture_values[$scope:server_id]}
+  channel=${fixture_values[$scope:channel_id]}
+  extra_channel=${fixture_values[$scope:second_channel_id]}
+  role=${fixture_values[$scope:role_id]}
+  fault=${fixture_values[-1:fault_membership_id]}
+  user=${fixture_values[-1:user_id]}
   database_exec "$database" \
     -e "FIXTURE_MODE=$mode" -e "FIXTURE_MEMBERSHIP=$membership" \
     -e "FIXTURE_SERVER=$server" -e "FIXTURE_CHANNEL=$channel" \
