@@ -160,9 +160,24 @@ admission reports an update error. Malformed controls fail safely. Control
 frames over 8 KiB and snapshots over 512 KiB or 10,000 channel IDs are rejected
 rather than truncated. Command responses have a four-second deadline and three
 retries after 250 ms, 1 s, and 4 s. Reconnects wait 250 ms, 1 s, and 4 s, then
-at least 30 s between attempts. A four-second heartbeat gap, publisher change,
-delivery gap, or recovery control starts bounded reconciliation; healthy idle
-heartbeats cause no unread GET.
+at least 30 s between attempts.
+
+The client ACKs the highest state-control sequence it actually received. That
+ACK confirms receipt only; snapshot reconciliation is separate. A
+`notification.recovery_required.v1` control instructs the client to reconcile
+its selected `server_ids` or `all` scopes. Its reason or new delivery sequence
+does not by itself request another resync. A state-control delivery-sequence
+gap, a heartbeat/checkpoint counter gap, or a later publisher epoch can request
+resync. Heartbeat silence also triggers bounded snapshot recovery. A recovery
+control that arrives across a genuine missing sequence still exposes a local
+gap. Reconciliation reads selected scopes through the existing scheduler. A
+new invalidation during a read remains a serialized follow-up. The session stays
+degraded until selected snapshots cover the target and a fresh healthy
+checkpoint confirms delivery health. A `source_gap` reason alone neither opens
+an unhealthy-source interval nor broadens a scoped control.
+When an unhealthy checkpoint has opened a real source interval, a later
+all-scope control and its final snapshot pass remain required even after a
+healthy heartbeat. Healthy idle heartbeats cause no unread GET.
 
 If live readiness is unavailable, Web makes at most one fallback snapshot read
 per represented scope and reports degraded freshness. It does not poll. After
@@ -176,13 +191,15 @@ connection is retired. Logout or session replacement closes sockets, cancels
 reads, clears snapshots, and ignores late results.
 
 The HTTP snapshot path and fields are unchanged. Older services can still
-supply a snapshot while the live feed is degraded. DIS-271 adds no App
-environment variables or migrations. Automated client tests cover parsing,
+supply a snapshot while the live feed is degraded. DIS-274 adds no App
+environment variables or migrations. The App regression suites exercise parsing,
 readiness, races, coalescing, session and browser lifecycle, and indicator
-interactions; they do not prove the deployed Notifications-to-WebSocket path.
-DIS-273 owns real-stack Web and Android acceptance, including the parent target
-of at most five seconds from committed Notifications state to badge update. See
-[ADR 0006](../../../docs/adr/0006-web-unread-indicators.md) and the
+interactions; tests and a Web bundle do not prove deployed delivery. Record the
+browser/version, App source revision, and Web build or image in the DIS-274
+verifier report for runtime acceptance. DIS-274 targeted recovery evidence does
+not cover DIS-273's remaining integrated platform, voice, and parent five-second
+latency acceptance.
+See [ADR 0006](../../../docs/adr/0006-web-unread-indicators.md) and the
 [canonical unread contract](../../../../discordia-infra/docs/contracts/unread-notifications-v1.md).
 
 ## Backend boundary
