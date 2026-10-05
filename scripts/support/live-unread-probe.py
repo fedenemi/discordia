@@ -155,7 +155,7 @@ class Probe:
             async with asyncio.timeout(20 if self.preparing else None):
                 response = await self.client.request(method, path, json=body, headers=headers,
                     timeout=httpx.Timeout(15, connect=5) if self.preparing else 4)
-            require(response.status_code in expected, "http_status")
+            require(response.status_code in expected, f"http_status_{response.status_code}")
             require(len(response.content) <= 512 * 1024, "http_size")
             return response.status_code, response.json() if response.content else None
         finally:
@@ -203,6 +203,11 @@ class Probe:
         if expected is not None:
             require(set(channels) == set(expected), "snapshot_state")
         return value
+
+    def observed(self, stage):
+        """Record only fixed race stages and monotonic timing, never payloads."""
+        print(json.dumps({"status": "observed", "case": self.case, "stage": stage,
+                          "at_ns": monotonic_ns()}), flush=True)
 
     def passed(self, case, **metrics):
         """Write only fixed test metadata; scopes and all payloads stay private."""
@@ -584,16 +589,21 @@ async def race_case(probe, feeds):
     async def hold_snapshot():
         nonlocal pending
         await probe.controller("snapshot-lock")
+        probe.observed("lock-acknowledged")
         pending = asyncio.create_task(probe.snapshot(scope))
         proof = await probe.controller("snapshot-waiting")
         require(proof.get("waiting") is True and not pending.done(), "snapshot_not_outstanding")
+        probe.observed("read-waiting")
 
     try:
         message = await probe.message(scope, before_send=hold_snapshot)
+        probe.observed("message-acknowledged")
         await probe.committed(scope, message)
+        probe.observed("projection-committed")
         require(not pending.done(), "snapshot_finished_before_commit")
         await feeds[1].dirty(scope["server_id"], message["started_ns"])
         require(not pending.done(), "snapshot_finished_before_signal")
+        probe.observed("signal-observed")
         await probe.controller("snapshot-release")
         await pending
         await probe.snapshot(scope, actor="b", expected=[scope["channel_id"]])
