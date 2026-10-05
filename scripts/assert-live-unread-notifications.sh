@@ -74,6 +74,7 @@ fault_permission_scope=0
 fault_snapshot_lock=0
 fault_partial_lock=0
 fault_partial_lock_scope=0
+declare -A fixture_database_containers=()
 current_stage=preflight
 cleanup_done=0
 cleanup_mode=0
@@ -488,6 +489,14 @@ scope_channel_allowed() {
   [[ "$requested" == "$primary" || "$requested" == "$secondary" ]]
 }
 
+# Resolve once: admin barriers use these existing disposable containers directly,
+# keeping Compose model parsing outside the three-second lock window.
+database_exec() {
+  local database=$1
+  shift
+  docker exec -i "${fixture_database_containers[$database]}" "$@"
+}
+
 fixture_sql() {
   local database=$1 mode=$2 scope=$3
   local membership server channel role fault user sequence extra_channel
@@ -501,12 +510,12 @@ fixture_sql() {
   sequence=${4:-0}
   if [[ -n "${5:-}" ]]; then channel=$5; fi
   local output status
-  if output=$(compose exec -T \
+  if output=$(database_exec "$database" \
       -e "FIXTURE_MODE=$mode" -e "FIXTURE_MEMBERSHIP=$membership" \
       -e "FIXTURE_SERVER=$server" -e "FIXTURE_CHANNEL=$channel" \
       -e "FIXTURE_SECOND_CHANNEL=$extra_channel" -e "FIXTURE_ROLE=$role" \
       -e "FIXTURE_FAULT_MEMBERSHIP=$fault" -e "FIXTURE_USER=$user" \
-      -e "FIXTURE_SEQUENCE=$sequence" "$database" bash -c \
+      -e "FIXTURE_SEQUENCE=$sequence" bash -c \
       'psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
        -v mode="$FIXTURE_MODE" -v membership_id="$FIXTURE_MEMBERSHIP" \
        -v server_id="$FIXTURE_SERVER" -v channel_id="$FIXTURE_CHANNEL" \
@@ -533,12 +542,12 @@ fixture_sql_background() {
   role=$(fixture_field "$scope" role_id)
   fault=$(fixture_field -1 fault_membership_id)
   user=$(fixture_field -1 user_id)
-  compose exec -T \
+  database_exec "$database" \
     -e "FIXTURE_MODE=$mode" -e "FIXTURE_MEMBERSHIP=$membership" \
     -e "FIXTURE_SERVER=$server" -e "FIXTURE_CHANNEL=$channel" \
     -e "FIXTURE_SECOND_CHANNEL=$extra_channel" -e "FIXTURE_ROLE=$role" \
     -e "FIXTURE_FAULT_MEMBERSHIP=$fault" -e "FIXTURE_USER=$user" \
-    -e "FIXTURE_SEQUENCE=$sequence" "$database" bash -c \
+    -e "FIXTURE_SEQUENCE=$sequence" bash -c \
     'psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
      -v mode="$FIXTURE_MODE" -v membership_id="$FIXTURE_MEMBERSHIP" \
      -v server_id="$FIXTURE_SERVER" -v channel_id="$FIXTURE_CHANNEL" \
@@ -551,7 +560,7 @@ fixture_sql_background() {
 
 sql_scalar() {
   local database=$1 query=$2 output status
-  if output=$(compose exec -T -e "SAFE_QUERY=$query" "$database" bash -c \
+  if output=$(database_exec "$database" -e "SAFE_QUERY=$query" bash -c \
       'psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$SAFE_QUERY"' \
       2>"$command_log"); then
     printf '%s' "$output"
@@ -904,6 +913,12 @@ handle_request() {
   esac
   write_resume "$number" done "$proof"
 }
+
+# Both databases retain their container identity throughout all probe faults.
+for database in notifications-db-test servers-db-test; do
+  fixture_database_containers[$database]=$(compose ps --quiet "$database")
+  [[ "${fixture_database_containers[$database]}" =~ ^[0-9a-f]+$ ]] || fail controller database_identity_missing 1
+done
 
 current_stage=controller
 controller_deadline=$((SECONDS + 930))
