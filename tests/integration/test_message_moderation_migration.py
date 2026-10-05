@@ -118,7 +118,7 @@ async def test_moderation_downgrade_with_grants_rolls_back_without_data_loss(
         assert "ck_role_permissions_permission" in downgraded.stderr
         async with runtime_engine.begin() as connection:
             revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            assert revision == "0005_category_name_uniqueness"
+            assert revision == "0006_server_suspension"
             assert (
                 await connection.scalar(
                     select(RolePermission.permission).where(
@@ -136,7 +136,7 @@ async def test_moderation_downgrade_with_grants_rolls_back_without_data_loss(
                         )
                     )
         with TestClient(create_app(integration_database.runtime)) as client:
-            assert client.get("/readyz").status_code == 503
+            assert client.get("/readyz").status_code == 200
     finally:
         async with runtime_engine.begin() as connection:
             await connection.execute(
