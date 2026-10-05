@@ -21,6 +21,9 @@ async def send_message(scope, token, endpoint, require, *, channel=None,
 The optional async setup establishes the race's database barrier after the real
 socket is ready, before sending activity. It does not alter request deadlines or
 substitute a projection commit; the controller must still observe PostgreSQL.
+    The owner can write while a member's view grant is temporarily removed.
+    Broker failure may follow MongoDB acknowledgement; it is not proof that the
+    Notifications projection committed.
 """
     channel = channel or scope["channel_id"]
     async with connect(endpoint, additional_headers={"Authorization": "Bearer " + token},
