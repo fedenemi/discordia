@@ -127,6 +127,10 @@ Android–Android / Web–Android acceptance are pending. See
 [Android setup](apps/mobile/docs/voice.md) and
 [the Android decision](docs/adr/0012-android-voice-client.md).
 
+Web y Android muestran participantes por canal de voz en la navegación del
+servidor, sin iniciar una llamada. Véanse el [flujo y comprobación](docs/voice-presence.md)
+y el [ADR del cliente](docs/adr/0013-voice-presence-navigation.md).
+
 Web and Mobile unread badges share one `NotificationSessionProvider` mounted above
 route navigation. It owns one steady-state Gateway `/ws` feed for the authenticated
 session, retains represented server scopes across list, detail, and conversation

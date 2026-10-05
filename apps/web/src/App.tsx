@@ -17,6 +17,7 @@ import {
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type UnreadAdapter,
+  type VoicePresenceAdapter,
   type InvitationRedemption,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
@@ -47,6 +48,7 @@ type AppProps = Readonly<{
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
+  voicePresenceAdapter?: VoicePresenceAdapter;
   redeemInvitation?: InvitationRedemption;
   initialInviteToken?: string;
 }>;
@@ -134,6 +136,7 @@ export function App({
   messagesAdapter,
   invitationsAdapter,
   unreadAdapter,
+  voicePresenceAdapter,
   redeemInvitation,
   initialInviteToken,
 }: AppProps) {
@@ -239,6 +242,7 @@ export function App({
         messagesAdapter={messagesAdapter}
         invitationsAdapter={invitationsAdapter}
         unreadAdapter={unreadAdapter}
+        voicePresenceAdapter={voicePresenceAdapter}
       />
     );
   }

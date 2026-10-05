@@ -9,6 +9,39 @@ function parse(value: unknown) {
 }
 
 describe('voice wire protocol', () => {
+  it('validates observer snapshots, initial request IDs, and withdrawals', () => {
+    const roster = {
+      type: 'voice_presence',
+      server_id: self,
+      channel_id: peer,
+      request_id: self,
+      participants: [],
+    };
+    expect(parse(roster)?.type).toBe('voice_presence');
+    expect(parse({ ...roster, request_id: 'bad' })).toBeUndefined();
+    expect(
+      parse({
+        ...roster,
+        participants: [{ participant_id: self, user_id: 'bad' }],
+      }),
+    ).toBeUndefined();
+    expect(
+      parse({
+        type: 'voice_unwatched',
+        server_id: self,
+        channel_id: peer,
+        reason: 'access_revoked',
+      })?.type,
+    ).toBe('voice_unwatched');
+    expect(
+      parse({
+        type: 'voice_unwatched',
+        server_id: self,
+        channel_id: peer,
+        reason: 3,
+      }),
+    ).toBeUndefined();
+  });
   it('accepts the directed signal and temporary room roster', () => {
     expect(
       parse({

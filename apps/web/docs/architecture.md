@@ -19,6 +19,9 @@ Web voice uses authenticated Gateway `/ws` for admission and WebRTC signaling.
 Media flows between client peers; Communications does not relay it. See the
 [Web voice decision](../../../docs/adr/0011-web-voice-client.md).
 
+La navegación observa participantes sin entrar a la llamada. El socket, los
+nombres y su limpieza se explican en el [flujo compartido](../../../docs/voice-presence.md).
+
 Text conversations use the shared Gateway message adapter and a browser socket
 constructor with the approved credential subprotocols. Channel readiness precedes
 HTTP history, and the shared hook owns ordering, deduplication and reconnect

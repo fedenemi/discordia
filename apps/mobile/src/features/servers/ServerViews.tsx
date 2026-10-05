@@ -19,6 +19,9 @@ import {
   useServerList,
   useServerDetail,
   useServerUnreadSnapshots,
+  useVoicePresence,
+  type VoicePresenceAdapter,
+  type RefreshSessionHandler,
   serverInitials,
   type ChannelMessagesAdapter,
   type ServerChannel,
@@ -29,6 +32,8 @@ import {
 } from '@discordia/shared';
 import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScrollView';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
+import { VoicePresenceList } from './VoicePresenceList';
+import { useVoicePresenceVisibility } from './useVoicePresenceVisibility';
 import {
   pickMobileServerIcon,
   ServerIconPickerError,
@@ -207,11 +212,15 @@ export function ServerDetails({
   back,
   openChannel,
   unreadAdapter,
+  voicePresenceAdapter,
+  refreshSession,
 }: {
   id: string;
   back: () => void;
   openChannel: (channelId: string) => void;
   unreadAdapter?: UnreadAdapter;
+  voicePresenceAdapter?: VoicePresenceAdapter;
+  refreshSession?: RefreshSessionHandler;
 }) {
   const state = useServerDetail(id, mobileServersAdapter);
   const unread = useServerUnreadSnapshots([id], unreadAdapter);
@@ -220,6 +229,18 @@ export function ServerDetails({
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(null);
   const [editingChannel, setEditingChannel] = useState<ServerChannel | null>(null);
   const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
+  const visible = useVoicePresenceVisibility(Boolean(voicePresenceAdapter));
+  const presence = useVoicePresence(
+    id,
+    state.data && !state.error
+      ? state.data.channels
+          .filter(channel => channel.kind === 'voice' && !deletedIds.includes(channel.id))
+          .map(channel => channel.id)
+      : [],
+    voicePresenceAdapter,
+    refreshSession,
+    visible,
+  );
   useRefreshAfterFirstFocus(state.retry);
   return (
     <KeyboardAwareScrollView contentContainerStyle={styles.content}>
@@ -315,55 +336,83 @@ export function ServerDetails({
               <Text accessibilityRole="header" style={styles.eyebrow}>
                 {kind === 'text' ? 'CANALES DE TEXTO' : 'CANALES DE VOZ'}
               </Text>
+              {kind === 'voice' && presence.pageCount > 1 && (
+                <View>
+                  <ServerButton
+                    title="Canales de voz anteriores"
+                    disabled={presence.page === 0}
+                    onPress={() => presence.setPage(presence.page - 1)}
+                  />
+                  <Text style={styles.hint}>
+                    Grupo {presence.page + 1} de {presence.pageCount}
+                  </Text>
+                  <ServerButton
+                    title="Canales de voz siguientes"
+                    disabled={presence.page + 1 === presence.pageCount}
+                    onPress={() => presence.setPage(presence.page + 1)}
+                  />
+                </View>
+              )}
               {state.data?.channels
                 .filter(
-                  channel => channel.kind === kind && !deletedIds.includes(channel.id),
+                  channel =>
+                    channel.kind === kind &&
+                    !deletedIds.includes(channel.id) &&
+                    (kind !== 'voice' || presence.visibleIds.includes(channel.id)),
                 )
                 .map(channel => (
-                  <View key={channel.id} style={styles.channelRow}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Abrir canal ${channel.name}${
-                        kind === 'text' &&
-                        unread.snapshots[id]?.unreadChannelIds.includes(channel.id)
-                          ? ', actividad sin leer'
-                          : ''
-                      }`}
-                      onPress={() => openChannel(channel.id)}
-                      style={({ pressed }) => [
-                        styles.channelButton,
-                        pressed && styles.pressed,
-                      ]}>
-                      <Text style={[styles.channelText, styles.channelName]}>
-                        {kind === 'text' ? '#' : '◖◗'} {channel.name}
-                      </Text>
-                      {kind === 'text' &&
-                      unread.snapshots[id]?.unreadChannelIds.includes(channel.id) ? (
-                        <UnreadBadge label="Sin leer" accessible={false} />
-                      ) : null}
-                      <Text style={styles.channelArrow} accessibilityElementsHidden>
-                        →
-                      </Text>
-                    </Pressable>
-                    {state.data?.canDeleteChannels && (
-                      <ServerButton
-                        title="Editar"
-                        accessibilityLabel={`Editar canal de ${kind === 'text' ? 'texto' : 'voz'} ${channel.name}`}
-                        onPress={() => {
-                          setConfirmation('');
-                          setEditingChannel(channel);
-                        }}
-                      />
-                    )}
-                    {state.data?.canDeleteChannels && (
-                      <ServerButton
-                        title="Eliminar"
-                        accessibilityLabel={`Eliminar canal de ${kind === 'text' ? 'texto' : 'voz'} ${channel.name}`}
-                        destructive
-                        onPress={() => {
-                          setConfirmation('');
-                          setDeletingChannel(channel);
-                        }}
+                  <View key={channel.id}>
+                    <View style={styles.channelRow}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Abrir canal ${channel.name}${
+                          kind === 'text' &&
+                          unread.snapshots[id]?.unreadChannelIds.includes(channel.id)
+                            ? ', actividad sin leer'
+                            : ''
+                        }`}
+                        onPress={() => openChannel(channel.id)}
+                        style={({ pressed }) => [
+                          styles.channelButton,
+                          pressed && styles.pressed,
+                        ]}>
+                        <Text style={[styles.channelText, styles.channelName]}>
+                          {kind === 'text' ? '#' : '◖◗'} {channel.name}
+                        </Text>
+                        {kind === 'text' &&
+                        unread.snapshots[id]?.unreadChannelIds.includes(channel.id) ? (
+                          <UnreadBadge label="Sin leer" accessible={false} />
+                        ) : null}
+                        <Text style={styles.channelArrow} accessibilityElementsHidden>
+                          →
+                        </Text>
+                      </Pressable>
+                      {state.data?.canDeleteChannels && (
+                        <ServerButton
+                          title="Editar"
+                          accessibilityLabel={`Editar canal de ${kind === 'text' ? 'texto' : 'voz'} ${channel.name}`}
+                          onPress={() => {
+                            setConfirmation('');
+                            setEditingChannel(channel);
+                          }}
+                        />
+                      )}
+                      {state.data?.canDeleteChannels && (
+                        <ServerButton
+                          title="Eliminar"
+                          accessibilityLabel={`Eliminar canal de ${kind === 'text' ? 'texto' : 'voz'} ${channel.name}`}
+                          destructive
+                          onPress={() => {
+                            setConfirmation('');
+                            setDeletingChannel(channel);
+                          }}
+                        />
+                      )}
+                    </View>
+                    {kind === 'voice' && voicePresenceAdapter && (
+                      <VoicePresenceList
+                        state={presence.channels[channel.id]}
+                        retry={presence.retry}
                       />
                     )}
                   </View>

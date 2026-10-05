@@ -29,6 +29,20 @@ export type VoiceEvent =
       participants: readonly VoiceParticipant[];
     }>
   | Readonly<{
+      type: 'voice_presence';
+      server_id: string;
+      channel_id: string;
+      request_id?: string;
+      participants: readonly VoiceParticipant[];
+    }>
+  | Readonly<{
+      type: 'voice_unwatched';
+      server_id: string;
+      channel_id: string;
+      request_id?: string;
+      reason: string;
+    }>
+  | Readonly<{
       type: 'voice_left';
       participant_id: string;
       reason: string;
@@ -92,14 +106,26 @@ function parseRecord(value: Record<string, unknown>): VoiceEvent | undefined {
       return;
     return value as VoiceEvent;
   }
-  if (value.type === 'voice_participants') {
+  if (value.type === 'voice_participants' || value.type === 'voice_presence') {
     if (
       !id(value.server_id) ||
       !id(value.channel_id) ||
       !Array.isArray(value.participants)
     )
       return;
+    if (value.request_id !== undefined && !id(value.request_id)) return;
     if (!value.participants.every(participant)) return;
+    if (
+      new Set(value.participants.map((p) => p.participant_id)).size !==
+      value.participants.length
+    )
+      return;
+    return value as VoiceEvent;
+  }
+  if (value.type === 'voice_unwatched') {
+    if (!id(value.server_id) || !id(value.channel_id)) return;
+    if (value.request_id !== undefined && !id(value.request_id)) return;
+    if (typeof value.reason !== 'string') return;
     return value as VoiceEvent;
   }
   if (value.type === 'voice_left') {

@@ -366,6 +366,23 @@
   gap: 24px;
   margin-bottom: 24px;
 }
+.server-channel-groups .voice-presence {
+  flex-basis: 100%;
+  padding: 0 16px 8px;
+  color: #bcbcd0;
+  font-size: 0.9rem;
+}
+.server-channel-groups .voice-presence ul {
+  padding: 0 0 0 20px;
+  gap: 4px;
+}
+.server-channel-groups .voice-presence li {
+  display: list-item;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
 .server-channel-groups section {
   background: #191925;
   border: 1px solid #303044;

@@ -37,3 +37,7 @@ export * from './notifications/useUnread';
 
 export { createGatewayChannelMessagesAdapter } from './messages/gatewayChannelMessagesAdapter';
 export * from './voice/voiceProtocol';
+export * from './voice/voicePresence';
+export * from './voice/gatewayVoicePresenceAdapter';
+export * from './voice/useVoicePresence';
+export * from './profile/gatewayProfileNames';
