@@ -354,6 +354,114 @@ describe('channel conversation', () => {
       serverId: context.serverId,
       channelId: context.channelId,
       before: 2,
+      signal: expect.any(AbortSignal),
+    });
+  });
+});
+
+describe('Web message editing', () => {
+  function editingAdapter() {
+    let listener!: ChannelMessagesListener;
+    const original = confirmed('Original');
+    const edit = vi.fn(async (command: { content: string }) => ({
+      ...original,
+      content: command.content,
+      revision: 1,
+      editedAt: '2026-10-05T12:00:00Z',
+    }));
+    const adapter: ChannelMessagesWithHistoryAdapter = {
+      loadHistory: async () => ({
+        messages: [
+          original,
+          {
+            ...original,
+            id: 'foreign',
+            sequence: 2,
+            clientMessageId: 'foreign-client',
+            own: false,
+            content: 'Foreign',
+          },
+        ],
+      }),
+      async connect(_context, next) {
+        listener = next;
+        next.onStatus('connected');
+        return { send: vi.fn(), edit, close: vi.fn() };
+      },
+    };
+    return {
+      adapter,
+      edit,
+      emit: (message: ChannelMessage) => listener.onMessage(message),
+    };
+  }
+  it('offers editing only to the author, supports Escape, saves and shows remote updates', async () => {
+    const test = editingAdapter();
+    show(test.adapter);
+    await screen.findByText('Original');
+    expect(
+      screen.getAllByRole('button', { name: 'Editar mensaje' }),
+    ).toHaveLength(1);
+    const composer = screen.getByLabelText('Mensaje para #general');
+    fireEvent.change(composer, { target: { value: 'New draft' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Editar mensaje' }));
+    const editor = screen.getByRole('textbox', { name: 'Editar mensaje' });
+    expect(editor).toHaveFocus();
+    fireEvent.change(editor, { target: { value: 'Discard' } });
+    fireEvent.keyDown(editor, { key: 'Escape' });
+    expect(test.edit).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole('button', { name: 'Editar mensaje' }),
+    ).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar mensaje' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Editar mensaje' }), {
+      target: { value: 'Corrected' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await screen.findByText('Corrected');
+    expect(screen.getByText('editado')).toBeInTheDocument();
+    expect(composer).toHaveValue('New draft');
+    act(() =>
+      test.emit({
+        ...confirmed('Newest'),
+        revision: 2,
+        editedAt: '2026-10-05T13:00:00Z',
+      }),
+    );
+    expect(screen.getByText('Newest')).toBeInTheDocument();
+    expect(screen.queryByText('Corrected')).toBeNull();
+  });
+  it('keeps the editor after validation and backend errors and disables pending operations', async () => {
+    const test = editingAdapter();
+    show(test.adapter);
+    await screen.findByText('Original');
+    fireEvent.click(screen.getByRole('button', { name: 'Editar mensaje' }));
+    const editor = screen.getByRole('textbox', { name: 'Editar mensaje' });
+    fireEvent.change(editor, { target: { value: ' ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    expect(
+      screen.getByText('Escribí un mensaje antes de enviarlo.'),
+    ).toBeInTheDocument();
+    test.edit.mockRejectedValueOnce(new ChannelMessagesError('', 'not_found'));
+    fireEvent.change(editor, { target: { value: 'Keep draft' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await screen.findByText('Este mensaje ya no está disponible para editar.');
+    expect(editor).toHaveValue('Keep draft');
+    const pending = deferred<Awaited<ReturnType<typeof test.edit>>>();
+    test.edit.mockReturnValueOnce(pending.promise);
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    expect(screen.getByRole('button', { name: 'Guardando…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'Enviar mensaje' }),
+    ).toBeDisabled();
+    await act(async () => {
+      pending.resolve({
+        ...confirmed('Keep draft'),
+        content: 'Keep draft',
+        revision: 1,
+        editedAt: '2026-10-05T12:00:00Z',
+      });
     });
   });
 });
