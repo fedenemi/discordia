@@ -70,10 +70,43 @@ capability. Invalid or removed anchors require a fresh first page with `422`.
 
 The route is declared before the UUID detail route. Domain errors are mapped globally
 to safe `403`/`422` responses; administrative identity and query errors are also
-non-cacheable. Responses expose only IDs, names, current member counts, creation
-timestamps and continuation. See [the administrative contract](../README.md#administrative-server-listing)
+non-cacheable. Responses expose only IDs, names, current member counts, creation and
+nullable suspension timestamps, and continuation. See [the administrative contract](../README.md#administrative-server-listing)
 for parameters, examples and the isolated Gateway integration runner. Backoffice
 consumes this capability; no administrative UI or new service boundary is introduced.
+
+### Staff suspension
+
+`POST /api/v1/servers/{server_id}/suspension` and
+`DELETE /api/v1/servers/{server_id}/suspension` reuse the exact
+`AdministrativeActor` and `StaffRequiredError` policy from platform discovery; they
+do not introduce a second staff guard or contact Users. The protected Servers prefix
+is already routed by Gateway, so no Gateway route change is required. Only global
+staff can use these commands: community ownership and `administrator` remain
+insufficient.
+
+`community/suspension.py` authorizes before persistence. Its SQLAlchemy adapter then
+locks the server row, retaining all memberships, roles, channels, and invitations.
+On a real state transition it writes `suspended_at`, `suspended_by_user_id`, and an
+optional normalized reason, increments `access_version`, and stages one
+`servers.access_changed.v1` outbox row in the same transaction. Repeating the current
+state changes none of those values and stages no event. A reactivation clears only
+the active suspension audit fields; it does not recreate or delete community data.
+
+Member navigation, member server pages, channel-access decisions, text-channel
+visibility, and invitation operations all filter on `Server.suspended_at IS NULL`.
+The invitation server-first lock participates in the same fence, preventing a
+redemption that began before the command from committing after a suspension. A
+suspended server is non-discoverable to members and invitation callers, while staff
+discovery continues to show it with `suspended_at`.
+
+The versioned event payload is `{server_id, access_version, suspended,
+actor_user_id, acted_at}`. The outbox publisher routes its event type through the
+existing topic exchange with at-least-once delivery. Communications owns local
+session invalidation: it must retain the highest version it has observed for a server,
+deduplicate envelope IDs, and revalidate with Servers for a new access decision. No
+Communications consumer is implemented in this repository; its contract is this
+event plus the existing internal access provider.
 
 `GET /api/v1/servers/{server_id}` returns each channel's current `topic` and
 optimistic `version`, plus `can_delete_channels` for the current member. Servers
