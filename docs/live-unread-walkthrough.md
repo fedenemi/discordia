@@ -194,7 +194,7 @@ probe requires all 22 authored cases. The detailed service boundaries and
 failure rules remain in the canonical contract.
 
 For the snapshot race, the real chat socket authenticates and subscribes before
-the controller acquires the three-second database lock. Only then does the probe
+the controller acquires the four-second database lock. Only then does the probe
 start the snapshot, verify PostgreSQL is waiting, and send the message. This
 keeps connection setup outside the race window. The four-second snapshot deadline
 remains unchanged. The probe requires a live signal while its snapshot is pending.
@@ -204,7 +204,7 @@ The completed snapshot must still succeed. Waiting for a separate commit
 confirmation followed by a release command would spend the database socket
 timeout on controller transport rather than the concurrency being tested.
 The probe-only Notifications overlay sets `DATABASE_SOCKET_TIMEOUT_SECONDS=4`
-because these fixtures deliberately hold SQL locks for up to three seconds.
+because these fixtures deliberately hold SQL locks for up to four seconds.
 The ordinary test default of two seconds would abort the connection before the
 intended snapshot race or partial-failure result can finish. The driver still
 requires every HTTP request to finish within its existing four-second budget;
