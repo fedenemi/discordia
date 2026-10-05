@@ -145,6 +145,39 @@ export function createMockChannelMessagesAdapter(): ChannelMessagesWithHistoryAd
           }
           return created;
         },
+        async edit(command) {
+          if (closed || getSessionState().user !== sessionUser)
+            throw new ChannelMessagesError('', 'connection');
+          if (
+            command.channelId !== context.channelId ||
+            validateChannelMessage(command.content)
+          )
+            throw new ChannelMessagesError('', 'validation');
+          await delay();
+          if (closed || getSessionState().user !== sessionUser)
+            throw new ChannelMessagesError('', 'connection');
+          const rows = messages.get(channelKey) ?? [];
+          const previous = rows.find(
+            (message) => message.id === command.messageId,
+          );
+          if (!previous?.own || previous.deletedAt)
+            throw new ChannelMessagesError('', 'not_found');
+          const edited = {
+            ...previous,
+            content: command.content,
+            revision: (previous.revision ?? 0) + 1,
+            editedAt: new Date().toISOString(),
+          };
+          messages.set(
+            channelKey,
+            rows.map((message) =>
+              message.id === edited.id ? edited : message,
+            ),
+          );
+          for (const subscriber of channelListeners)
+            subscriber.onMessage(edited);
+          return edited;
+        },
         close() {
           if (closed) return;
           closed = true;
