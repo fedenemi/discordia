@@ -75,9 +75,9 @@ export function ServerList({
             {...unread}
             active={Boolean(unreadAdapter && state.data.length)}
           />
-          {/* {Boolean(unreadAdapter?.markAll) && Boolean(state.data.length) && (
+          {Boolean(unreadAdapter?.markAll) && Boolean(state.data.length) && (
             <MarkAllRead {...unread} />
-          )} */}
+          )}
         </View>
       }
       ListEmptyComponent={

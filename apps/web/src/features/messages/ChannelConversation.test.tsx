@@ -52,7 +52,6 @@ function show(adapter: ChannelMessagesWithHistoryAdapter) {
       channelName="general"
       channelId={context.channelId}
       adapter={adapter}
-      back={vi.fn()}
     />,
   );
 }

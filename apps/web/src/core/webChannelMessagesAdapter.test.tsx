@@ -83,7 +83,6 @@ function show(channelId = context.channelId) {
       serverName="Comunidad"
       channelName="general"
       adapter={webChannelMessagesAdapter}
-      back={vi.fn()}
     />,
   );
 }
@@ -259,7 +258,6 @@ describe('browser Gateway messaging', () => {
         serverName="Comunidad"
         channelName="otro"
         adapter={webChannelMessagesAdapter}
-        back={vi.fn()}
       />,
     );
     expect(previous.close).toHaveBeenCalledOnce();
