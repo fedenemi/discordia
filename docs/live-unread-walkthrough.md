@@ -202,6 +202,9 @@ The launcher resolves its two disposable database containers once and executes
 fixture SQL directly in those containers; repeated Compose model parsing does
 not consume the lock window. Database identity, credentials, SQL and deadlines
 remain those of the isolated project.
+Immutable fixture identities are loaded once into the controller's private
+memory. They are not printed. Safe stage timestamps and numeric HTTP failure
+codes distinguish a lost race precondition from an unexpected snapshot response.
 
 Exit `0` is required for a completed assertion; a nonzero exit or missing case
 is a failure or blocked precondition. Output is limited to allowlisted status,
