@@ -10,6 +10,7 @@ SELECT :'mode' = 'partial_on' AS partial_on,
        :'mode' = 'snapshot_lock' AS snapshot_lock,
        :'mode' = 'snapshot_release' AS snapshot_release,
        :'mode' = 'snapshot_waiting' AS snapshot_waiting,
+       :'mode' = 'snapshot_commit_release' AS snapshot_commit_release,
        :'mode' = 'partial_lock' AS partial_lock,
        :'mode' = 'partial_release' AS partial_release,
        :'mode' = 'activity_committed' AS activity_committed,
@@ -93,6 +94,25 @@ SELECT EXISTS (
 SELECT COALESCE((SELECT latest_message_sequence >= :'sequence'::bigint
   FROM channel_activity WHERE channel_id = :'channel_id'::uuid
     AND server_id = :'server_id'::uuid AND NOT is_deleted), false) AS committed;
+\endif
+
+\if :snapshot_commit_release
+-- Witness the real committed high-water while the snapshot query still waits.
+-- Release only this run's lock in the same controller exchange, so confirmation
+-- transport does not consume the API's database socket timeout.
+SELECT COALESCE((SELECT latest_message_sequence >= :'sequence'::bigint
+  FROM channel_activity WHERE channel_id = :'channel_id'::uuid
+    AND server_id = :'server_id'::uuid AND NOT is_deleted), false)
+  AND EXISTS (SELECT 1 FROM pg_stat_activity
+    WHERE wait_event_type = 'Lock' AND query LIKE '%LEFT JOIN channel_reads%'
+      AND application_name <> 'dis273_snapshot_lock') AS commit_while_waiting
+\gset
+\if :commit_while_waiting
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+WHERE application_name = 'dis273_snapshot_lock' AND pid <> pg_backend_pid();
+\else
+SELECT false;
+\endif
 \endif
 \if :pending_committed
 SELECT EXISTS (SELECT 1 FROM unread_publication_outbox
