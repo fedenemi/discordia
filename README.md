@@ -61,10 +61,15 @@ That restarts the native daemon and its containers without removing volumes. For
 a lasting native setup, disable Docker Desktop's WSL integration for this
 distribution so both engines do not compete for WSL's Docker socket.
 
-The generated environment enables local password recovery through Mailpit and
-Notifications read/unread routes. It maps invitation links to the local Web app.
-An existing `.env` keeps its current feature switches; set the corresponding
-values below if those flows should run. Avatar uploads use the local image origin
+The first-run wrapper enables local password recovery through Mailpit and the
+Notifications snapshot read/unread routes. It leaves
+`NOTIFICATIONS_UNREAD_LIVE_ENABLED=false`: the live publisher stays opt-in until
+the Notifications outbox migration and compatible Notifications, Communications,
+Web, and Android revisions are ready. The live path sends scope invalidations;
+Notifications snapshots remain authoritative. Existing `.env` files keep their
+current feature switches. See [live unread setup](docs/local-infrastructure.md#live-unread-notifications)
+before opting in. The wrapper also maps invitation links to the local Web app.
+Avatar uploads use the local image origin
 at `http://127.0.0.1:18009`; its immutable files survive Compose restarts in
 `discordia-local_cdn_data`. This simulates upload and browser delivery, not edge
 caching or image transformations. Server icons and other pending product
@@ -273,6 +278,25 @@ committed sequence (`200`), a missing sequence (`409`), and rejection after the
 deletion fence. It uses a temporary Compose project and storage.
 See the [Servers deletion event decision](../../discordia-servers/docs/adr/0002-channel-deletion-events.md).
 
+Verify the isolated live unread path with the real Users, Servers, Notifications,
+Communications, Gateway, PostgreSQL, MongoDB, and the existing RabbitMQ service:
+
+```bash
+bash scripts/assert-live-unread-notifications.sh \
+  .env.test.example compose.test.yaml \
+  /absolute/path/to/discordia-runtime-manifest.json
+```
+
+The manifest pins the absolute source context and expected Git SHA for this Infra
+worktree and each of its six service/client inputs. The assertion builds from
+those contexts, uses private one-run credentials and storage, and removes only
+its own temporary Compose project. Its JSON result contains allowlisted cases,
+source SHAs, and service image IDs; `platform_evidence` remains `pending` because
+this probe does not run a browser or Android client. Do not copy its private
+state files, environment files, raw service output, credentials, headers, or
+message content into evidence. See the [acceptance walkthrough](docs/live-unread-walkthrough.md)
+for the manifest shape, Web/Android gates, evidence ledger, and rollback.
+
 Stop test dependencies with:
 
 ```bash
@@ -291,9 +315,11 @@ and [Database roles](docs/database-roles.md) for the operational boundaries. The
 request, and CI rules; [engineering standards](docs/engineering-standards.md)
 define the shared architecture guardrails. [System architecture](docs/system-architecture.md)
 records service ownership and communication boundaries. The
-[agreed but not-yet-implemented live unread notification contract](docs/contracts/unread-notifications-v1.md)
+[live unread notification contract](docs/contracts/unread-notifications-v1.md)
 and its [decision record](docs/adr/0006-live-unread-notifications.md) record the
-selected design; other architecture decisions are recorded under `docs/adr`, including the
+selected design. The implementation and integrated runtime evidence status are
+tracked in the [live unread walkthrough](docs/live-unread-walkthrough.md). Other
+architecture decisions are recorded under `docs/adr`, including the
 [local Users signing-key handoff](docs/adr/0003-local-users-signing-key-handoff.md) and
 [local password-recovery wiring](docs/adr/0004-local-password-recovery-wiring.md).
 [Work templates](docs/templates.md) provide the
