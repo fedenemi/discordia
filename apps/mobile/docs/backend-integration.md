@@ -250,9 +250,7 @@ reports an update error. Malformed controls fail safely. Frames over 8 KiB and
 snapshots over 512 KiB or 10,000 channel IDs are rejected rather than
 truncated. Command responses have a four-second deadline and three retries
 after 250 ms, 1 s, and 4 s. Reconnects wait 250 ms, 1 s, and 4 s, then at
-least 30 s between attempts. A four-second heartbeat gap, publisher change,
-delivery gap, or recovery control starts bounded reconciliation; healthy idle
-heartbeats cause no unread GET.
+least 30 s between attempts.
 
 If live readiness is unavailable, the provider makes at most one fallback
 snapshot read per represented scope and marks the feed stale. It does not poll.
@@ -267,17 +265,31 @@ foreground reopens the feed with the current session and resubscribes retained
 scopes; after readiness, the owner reconciles them with fresh snapshots.
 Same-session token renewal obtains readiness and fresh snapshots for accepted
 scopes before promoting the replacement connection and retiring the old one.
+On an active feed, Mobile ACKs the highest state-control sequence it actually
+received, then reconciles a recovery control's selected scopes. Receipt ACK does
+not mean snapshots are complete, and a recovery control's reason or new sequence
+does not itself request another resync. A state-control delivery-sequence gap,
+a heartbeat/checkpoint counter gap, or a later publisher epoch can request
+resync; heartbeat silence also triggers bounded snapshot recovery. The existing
+scheduler keeps reads serialized per scope. A normal recovery settles after its
+snapshots cover the target and a fresh healthy checkpoint confirms delivery
+health. An unhealthy checkpoint opens a separate source-incident barrier; a
+`source_gap` reason alone does not. The later final all-scope pass remains
+required after a healthy heartbeat. Retained-scope invalidations continue to
+update badges through the session-wide feed without route navigation. Healthy
+idle heartbeats cause no unread GET.
 
 The HTTP snapshot path and fields are unchanged. Older services can still serve
-a snapshot while live status is degraded. DIS-271 adds no App environment
-variables or migrations. Automated Shared, Web, and Mobile tests cover parsing,
-session races, recovery, lifecycle, and badge interactions; tests and Expo
-exports do not establish real Gateway delivery or device behavior.
-DIS-273 owns integrated Web and Android acceptance, including same-user read
-synchronization, restart and broker recovery, and the parent target of at most
-five seconds from committed Notifications state to badge update. See the
-[Mobile unread decision](../../../docs/adr/0006-web-unread-indicators.md) and
-the [canonical unread contract](../../../../discordia-infra/docs/contracts/unread-notifications-v1.md).
+a snapshot while live status is degraded. DIS-274 adds no App environment
+variables or migrations. The App regression suites exercise parsing, session
+races, recovery, lifecycle, and badge interactions; tests and Expo exports do
+not establish real Gateway delivery or device behavior. Record the Android
+device or AVD, API level, App source revision, and client build in the DIS-274
+verifier report for runtime acceptance. DIS-274 targeted recovery evidence does
+not cover DIS-273's remaining integrated platform, voice, and parent five-second
+latency acceptance.
+See the [Mobile unread decision](../../../docs/adr/0006-web-unread-indicators.md)
+and the [canonical unread contract](../../../../discordia-infra/docs/contracts/unread-notifications-v1.md).
 
 ## Contract checklist
 

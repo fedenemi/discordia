@@ -17,10 +17,46 @@ export type ReadKind =
 export type RecoveryKind =
   'delivery_gap' | 'recovery' | 'source_initial' | 'source_final';
 
+export type RecoveryHeartbeatObservation = Readonly<{
+  accepted: boolean;
+  statusChanged: boolean;
+  checkpointAdvanced: boolean;
+  epochChanged: boolean;
+  sequenceGap: boolean;
+  target: string;
+  advertisedGap: boolean;
+}>;
+
+export type RecoveryHost = Readonly<{
+  scopes: () => Map<string, ScopeEntry>;
+  active: () => ConnectionAttempt | undefined;
+  enqueue: (scope: ScopeEntry, job: ReadJob) => void;
+  publish: () => void;
+  hasPendingRecoveryControl: () => boolean;
+  noteRecoveryControlSnapshot: (scopeId: string, target: string) => void;
+  removeRecoveryControlScopes: (ids: readonly string[]) => void;
+  resetRecoveryControlBarrier: () => void;
+}>;
+
+export type DeferredRecovery = Readonly<{
+  ids: readonly string[];
+  kind: RecoveryKind;
+  target: string;
+  attempt: ConnectionAttempt;
+  force: boolean;
+}>;
+
+export type SourceGapReceipt = Readonly<{
+  attemptId: number;
+  deliverySeq: string;
+  all: boolean;
+}>;
+
 export type RecoveryPass = {
   id: number;
   kind: RecoveryKind;
   target: string;
+  scopeTargets?: Map<string, string>;
   attemptId: number;
   ids: Set<string>;
   pending: Set<string>;
@@ -77,6 +113,12 @@ export type ConnectionAttempt = {
   candidatePending: Set<string>;
   candidateDirty: Set<string>;
   candidateFailed: boolean;
+  recoveryRequestPending: boolean;
+  candidateRecoveryTargets: Map<string, string>;
+  candidateRecoveryTarget?: string;
+  candidateRecoveryCheckpointEpoch?: string;
+  candidateRecoveryCheckpointSequence?: string;
+  candidateRecoveryHealthy: boolean;
   candidateSourceInitialControlSeen: boolean;
   candidateSourceInitialCheckpointCaughtUp: boolean;
   candidateSourceInitialTarget?: string;
@@ -96,6 +138,7 @@ export type ConnectionAttempt = {
   receivedDelivery: string;
   reconciledDelivery: string;
   candidateSourceTarget?: string;
+  candidateSourceGapReceipt?: Readonly<{ all: boolean; deliverySeq: string }>;
   heartbeatTimer?: ReturnType<typeof setTimeout>;
 };
 

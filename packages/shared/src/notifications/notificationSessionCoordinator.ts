@@ -93,6 +93,14 @@ export class NotificationCoordinator {
       active: () => this.active,
       enqueue: (scope, job) => this.readScheduler.enqueue(scope, job),
       publish: () => this.publish(),
+      hasPendingRecoveryControl: () =>
+        this.activeControls.hasPendingRecoveryControl(),
+      noteRecoveryControlSnapshot: (scopeId, target) =>
+        this.activeControls.noteRecoveryControlSnapshot(scopeId, target),
+      removeRecoveryControlScopes: (ids) =>
+        this.activeControls.removeRecoveryControlScopes(ids),
+      resetRecoveryControlBarrier: () =>
+        this.activeControls.resetRecoveryControlBarrier(),
     });
   }
 
@@ -237,7 +245,6 @@ export class NotificationCoordinator {
     this.error = '';
     this.recovery.reset();
     this.readyAttemptId = undefined;
-    this.activeControls.reset();
     this.connectionUnavailable = false;
     this.publish();
   }
@@ -263,7 +270,6 @@ export class NotificationCoordinator {
     this.session = undefined;
     this.currentSessionKey = '';
     this.recovery.reset();
-    this.activeControls.reset();
     this.error = '';
     this.view = {
       ...this.view,
@@ -409,6 +415,9 @@ export class NotificationCoordinator {
       candidatePending: new Set(),
       candidateDirty: new Set(),
       candidateFailed: false,
+      recoveryRequestPending: false,
+      candidateRecoveryTargets: new Map(),
+      candidateRecoveryHealthy: false,
       candidateSourceInitialControlSeen: false,
       candidateSourceInitialCheckpointCaughtUp: false,
       candidateSourceInitialPending: new Set(),
@@ -681,9 +690,12 @@ export class NotificationCoordinator {
   }
 
   private finishReplacement(attempt: ConnectionAttempt) {
+    // Keep the old token's feed open until this candidate has drained its own
+    // delivery, snapshot, and healthy-checkpoint/source barriers.
     if (
       this.replacement !== attempt ||
       attempt.candidateFailed ||
+      !this.candidate.canPromote(attempt) ||
       attempt.candidatePending.size ||
       this.desiredScopeIds().some(
         (id) => !attempt.accepted.has(id) && !attempt.candidateDenied.has(id),

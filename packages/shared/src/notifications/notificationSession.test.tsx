@@ -26,6 +26,150 @@ afterEach(() => {
 });
 
 describe('session unread owner (T3 / AC1–7)', () => {
+  it('saturates bounded recovery reads and keeps a dirty follow-up scoped and serialized (DIS-274 T4 / AC2,4)', async () => {
+    const ids = Array.from(
+      { length: 12 },
+      (_, i) => `10000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+    );
+    const pending = new Map<
+      string,
+      ReturnType<typeof deferred<ServerUnreadSnapshot>>
+    >();
+    const activeByScope = new Map<string, number>();
+    let recovery = false;
+    let active = 0;
+    let peak = 0;
+    let scopePeak = 0;
+    const readServer = vi.fn<UnreadAdapter['readServer']>(async (id) => {
+      if (!recovery) return snapshot(id);
+      active += 1;
+      peak = Math.max(peak, active);
+      const scopeActive = (activeByScope.get(id) ?? 0) + 1;
+      activeByScope.set(id, scopeActive);
+      scopePeak = Math.max(scopePeak, scopeActive);
+      const read = deferred<ServerUnreadSnapshot>();
+      pending.set(id, read);
+      try {
+        return await read.promise;
+      } finally {
+        active -= 1;
+        activeByScope.set(id, scopeActive - 1);
+      }
+    });
+    const h = await start(ids, { readServer });
+    await h.boot();
+    expect(readServer).toHaveBeenCalledTimes(12);
+    recovery = true;
+    await settle(() => h.live.recover('1', 'queue_reset'));
+    expect(active).toBe(8);
+    await settle(() => {
+      h.live.invalidate('2', ids[0]);
+      h.live.invalidate('3', ids[0]);
+    });
+    expect(active).toBe(8);
+    // Resolve in mixed order while new queued scopes and the dirty rerun drain.
+    for (let round = 0; round < 20 && pending.size > 0; round += 1) {
+      const entries = [...pending.entries()];
+      const [id, read] = entries[round % 2 === 0 ? entries.length - 1 : 0];
+      pending.delete(id);
+      await settle(() => read.resolve(snapshot(id, true)));
+    }
+    expect(pending.size).toBe(0);
+    expect(active).toBe(0);
+    expect(peak).toBe(8);
+    expect(scopePeak).toBe(1);
+    expect(readServer.mock.calls.filter(([id]) => id === ids[0])).toHaveLength(
+      3,
+    );
+    ids.slice(1).forEach((id) => {
+      expect(
+        readServer.mock.calls.filter(([readId]) => readId === id),
+      ).toHaveLength(2);
+    });
+    await settle(() => h.live.heartbeat('2', '3'));
+    expect(h.result.current.health).toBe('live');
+    // After recovery, an ordinary burst reads only its dirty scope.
+    recovery = false;
+    await settle(() => {
+      h.live.invalidate('4', ids[1]);
+      h.live.invalidate('5', ids[1]);
+    });
+    expect(
+      readServer.mock.calls.filter(([id]) => id === ids[1]).length,
+    ).toBeLessThanOrEqual(4);
+    ids.slice(2).forEach((id) => {
+      expect(
+        readServer.mock.calls.filter(([readId]) => readId === id),
+      ).toHaveLength(2);
+    });
+    expect(h.live.attempts[0].connection.resync).not.toHaveBeenCalled();
+    const completedReads = readServer.mock.calls.length;
+    for (let checkpoint = 3; checkpoint <= 18; checkpoint += 1) {
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      await settle(() => h.live.heartbeat(String(checkpoint), '5'));
+    }
+    expect(readServer).toHaveBeenCalledTimes(completedReads);
+    expect(h.result.current.health).toBe('live');
+  });
+
+  it.each(['session replacement', 'logout', 'remove/readd', 'suspend/resume'])(
+    'fences a late recovery result after %s (DIS-274 T4 / AC2,5)',
+    async (boundary) => {
+      const late = deferred<ServerUnreadSnapshot>();
+      const readServer = vi
+        .fn<UnreadAdapter['readServer']>()
+        .mockResolvedValueOnce(snapshot())
+        .mockReturnValueOnce(late.promise)
+        .mockResolvedValue(snapshot());
+      const h = await start([serverId], { readServer });
+      await h.boot();
+      await settle(() => h.live.recover('1', 'queue_reset'));
+      const old = h.live.attempts[0];
+      const signal = readServer.mock.calls[1][1];
+      await settle(() => {
+        if (boundary === 'session replacement') {
+          setActiveSession({
+            ...session,
+            identity: {
+              ...session.identity,
+              sessionId: '13000000-0000-4000-8000-000000000002',
+            },
+          });
+        } else if (boundary === 'logout') clearActiveSession();
+        else if (boundary === 'remove/readd')
+          h.result.current.removeScopes([serverId]);
+        else h.result.current.suspend();
+      });
+      expect(signal.aborted).toBe(true);
+      if (boundary !== 'remove/readd') expect(old.signal.aborted).toBe(true);
+      await settle(() => {
+        late.resolve(snapshot(serverId, true));
+        h.live.invalidate('2', serverId, 0);
+      });
+      expect(h.result.current.snapshots[serverId]?.hasUnread).not.toBe(true);
+      if (boundary === 'logout') {
+        expect(h.result.current.snapshots).toEqual({});
+        expect(readServer).toHaveBeenCalledTimes(2);
+        return;
+      }
+      await settle(() => {
+        if (boundary === 'suspend/resume') h.result.current.resume();
+        else h.result.current.retainScopes([serverId]);
+      });
+      await h.boot();
+      expect(h.result.current.snapshots[serverId]).toEqual(snapshot());
+      // Re-admission keeps this subscription's received target; checkpoint 1/0
+      // from boot cannot cover the old recovery and removed-scope control 2.
+      await settle(() =>
+        h.live.heartbeat('2', boundary === 'remove/readd' ? '2' : '0'),
+      );
+      expect(h.result.current.snapshots[serverId]).toEqual(snapshot());
+      expect(h.result.current.scopeHealth[serverId]).toBe('live');
+      const recoveredReads = readServer.mock.calls.length;
+      await settle(() => h.result.current.focus());
+      expect(readServer).toHaveBeenCalledTimes(recoveredReads);
+    },
+  );
   it('admits another scope after token promotion and reconnects the promoted feed (R2/R6 / AC3,5)', async () => {
     const h = await start();
     await h.boot();
@@ -407,6 +551,8 @@ describe('session unread owner (T3 / AC1–7)', () => {
     await settle(() => h.result.current.focus());
     expect(readServer).toHaveBeenCalledTimes(3);
     expect(h.result.current.snapshots[serverId].hasUnread).toBe(false);
+    expect(h.result.current.health).not.toBe('live');
+    await settle(() => h.live.heartbeat('2', '1'));
     expect(h.result.current.health).toBe('live');
     await settle(() => h.result.current.focus());
     expect(readServer).toHaveBeenCalledTimes(3);

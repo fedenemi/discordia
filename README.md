@@ -138,21 +138,31 @@ when the app returns to the foreground.
 The feed carries invalidation and recovery controls only. Notifications' existing HTTP
 server snapshot through Gateway remains the only source for server and text-channel
 badge values; message activity and feed counters never determine unread state. A
-baseline follows matching `notification.ready.v1`, and a change that arrives during a
-snapshot read is reconciled by a serialized follow-up. Transient failures keep the last
-snapshot visible as stale. Confirmed denial or uncertain provider authorization hides
-the affected badges. Loading, stale, recovery, and error feedback stays separate from
-server navigation, with a retry or focus recovery action and no timer-driven unread GET
-loop.
+baseline follows matching `notification.ready.v1`, and a change during a snapshot read
+gets one serialized follow-up. Transient failures keep the last snapshot visible as
+stale. Confirmed denial or uncertain provider authorization hides the affected badges.
+Loading, stale, recovery, and error feedback stays separate from server navigation,
+with retry or focus recovery and no timer-driven unread GET loop.
 
-The client keeps the existing snapshot fields and Gateway addresses. DIS-271 adds no App
-environment variables or migrations. Automated Shared, Web, and Mobile tests cover the
-client parser, session races, recovery, lifecycle, and indicator behavior; they do not
-prove service-to-device delivery. DIS-273 owns the real-stack Web and Android acceptance,
-including the parent target of at most five seconds from committed Notifications state
-to badge update. That latency and physical Android behavior remain unverified here. See
-the [Web](apps/web/docs/backend-integration.md#unread-indicators) and
-[Mobile](apps/mobile/docs/backend-integration.md#unread-indicators) guides and the
+A recovery control is ACKed as received, then reconciled through snapshots for its
+selected scopes; the ACK does not mean those reads are complete. A new recovery control
+does not itself request another resync unless its sequence reveals a genuine delivery
+gap. The client requests resync when its own delivery or checkpoint observations reveal
+a missing interval. A normal recovery settles after selected snapshots cover the
+target and a fresh healthy checkpoint confirms delivery health. An observed
+unhealthy-source interval keeps its initial and final snapshot
+barriers until the final all-scope pass completes. Healthy idle heartbeats cause no
+unread GETs.
+
+The client keeps the existing snapshot fields and Gateway addresses. DIS-274 adds no App
+environment variables or migrations. App tests exercise parsing, session races,
+recovery, lifecycle, and indicator behavior; they do not prove service-to-device
+delivery. DIS-274 runtime acceptance must identify the tested browser or device
+and App build/source input. This targeted gate remains separate from
+DIS-273's integrated platform, voice, and parent latency acceptance. See the
+[Web](apps/web/docs/backend-integration.md#unread-indicators)
+and [Mobile](apps/mobile/docs/backend-integration.md#unread-indicators) guides, the
+[unread decision](docs/adr/0006-web-unread-indicators.md), and the
 [canonical unread contract](../discordia-infra/docs/contracts/unread-notifications-v1.md).
 
 ## Shared logic and platform UI
