@@ -119,12 +119,20 @@ async def test_suspend_blocks_member_access_and_invitation_redemption_without_da
         assert server.suspended_at == acted_at
         assert server.suspended_by_user_id == staff
         assert server.suspension_reason == "Pending investigation"
-        assert await session.scalar(
-            select(func.count()).select_from(Channel).where(Channel.server_id == server_id)
-        ) == 2
-        assert await session.scalar(
-            select(func.count()).select_from(Membership).where(Membership.server_id == server_id)
-        ) == 2
+        assert (
+            await session.scalar(
+                select(func.count()).select_from(Channel).where(Channel.server_id == server_id)
+            )
+            == 2
+        )
+        assert (
+            await session.scalar(
+                select(func.count())
+                .select_from(Membership)
+                .where(Membership.server_id == server_id)
+            )
+            == 2
+        )
         event = await session.scalar(
             select(CommunityOutbox).where(
                 CommunityOutbox.server_id == server_id,
@@ -175,11 +183,14 @@ async def test_suspend_blocks_member_access_and_invitation_redemption_without_da
             )
             is not None
         )
-        assert await session.scalar(
-            select(func.count())
-            .select_from(CommunityOutbox)
-            .where(
-                CommunityOutbox.server_id == server_id,
-                CommunityOutbox.event_type == "servers.access_changed.v1",
+        assert (
+            await session.scalar(
+                select(func.count())
+                .select_from(CommunityOutbox)
+                .where(
+                    CommunityOutbox.server_id == server_id,
+                    CommunityOutbox.event_type == "servers.access_changed.v1",
+                )
             )
-        ) == 2
+            == 2
+        )

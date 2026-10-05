@@ -113,7 +113,5 @@ async def test_openapi_documents_both_staff_suspension_commands(client: AsyncCli
     endpoint = schema["paths"]["/api/v1/servers/{server_id}/suspension"]
 
     assert {"post", "delete"} <= set(endpoint)
-    assert "X-Discordia-Is-Staff" in {
-        item["name"] for item in endpoint["post"]["parameters"]
-    }
+    assert "X-Discordia-Is-Staff" in {item["name"] for item in endpoint["post"]["parameters"]}
     assert {"200", "401", "403", "404", "422"} <= set(endpoint["post"]["responses"])
