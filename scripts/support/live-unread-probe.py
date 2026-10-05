@@ -614,7 +614,9 @@ async def partial_case(probe, feeds):
     await activity(probe, feeds, second)
     await probe.controller("partial-on", scope=second)
     pending = None
-    try:
+
+    async def hold_partial():
+        nonlocal pending
         await probe.controller("partial-lock", scope=second)
         before = monotonic_ns()
         pending = asyncio.create_task(probe.http("a", "POST", "/api/v1/notifications/read-all",
@@ -622,7 +624,9 @@ async def partial_case(probe, feeds):
         proof = await probe.controller("earlier-read-committed", scope=first, sequence=earlier["sequence"])
         require(proof.get("committed") is True and not pending.done(), "partial_commit_missing")
         await feeds[1].dirty(first["server_id"], before)
-        later = await probe.message(first)
+
+    try:
+        later = await probe.message(first, before_send=hold_partial)
         await probe.committed(first, later)
         require(not pending.done(), "later_arrival_not_concurrent")
         await probe.controller("partial-release", scope=second)
