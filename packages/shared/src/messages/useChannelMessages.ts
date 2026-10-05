@@ -1,3 +1,4 @@
+import { useChannelMessageEdit } from './useChannelMessageEdit';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChannelMessagesError,
@@ -93,8 +94,13 @@ function useScopedMessageList(serverId: string, channelId: string) {
     }
     return contiguous > 0 ? contiguous : undefined;
   }, [destination]);
+  const oldestSequence = useCallback(
+    () => currentRef.current.messages[0]?.sequence,
+    [destination],
+  );
   return {
     destination,
+    oldestSequence,
     messages: state.destination === destination ? state.messages : [],
     receive,
     markHistoryLoaded,
@@ -442,7 +448,14 @@ function useSendAttempt() {
     sendingRef.current = false;
     setSending(false);
   }, []);
-  return { sending, invalidate, begin, isCurrent, finish };
+  return {
+    sending,
+    invalidate,
+    begin,
+    isCurrent,
+    finish,
+    isSending: () => sendingRef.current,
+  };
 }
 
 async function executeChannelSend(args: {
@@ -621,6 +634,17 @@ export function useChannelMessages(
     connection: channel.connection,
     receive: messages.receive,
     markHistoryLoaded: messages.markHistoryLoaded,
+    oldestSequence: messages.oldestSequence,
+  });
+  const edit = useChannelMessageEdit({
+    destination,
+    messages: messages.messages,
+    connection: channel.connection,
+    status: channel.status,
+    historyReady: history.historyReady,
+    isSending: attempt.isSending,
+    receive: messages.receive,
+    failConnection: channel.failConnection,
   });
   const send = useChannelMessageSender(
     serverId,
@@ -634,7 +658,10 @@ export function useChannelMessages(
   );
 
   return {
-    messages: messages.messages,
+    ...edit,
+    messages: messages.messages.filter(
+      (message) => message.content !== null && !message.deletedAt,
+    ),
     contiguousSequence: history.historyReady
       ? messages.getRecoveryCursor()
       : undefined,
@@ -651,7 +678,7 @@ export function useChannelMessages(
     historyReady: history.historyReady,
     loadPrevious: history.loadPrevious,
     retryHistory: history.retryHistory,
-    send,
+    send: () => (edit.isSaving() ? Promise.resolve() : send()),
     retry: channel.retry,
   };
 }

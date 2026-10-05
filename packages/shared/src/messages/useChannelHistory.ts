@@ -1,16 +1,11 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type Dispatch,
-  type SetStateAction,
-} from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   channelMessagesErrorMessage,
   type ChannelConnectionStatus,
   type ChannelMessage,
   type ChannelMessagesAdapter,
   type ChannelMessagesConnection,
+  type ChannelHistoryPage,
 } from './channelMessages';
 
 type HistoryState = Readonly<{
@@ -18,6 +13,7 @@ type HistoryState = Readonly<{
   initialized: boolean;
   loading: boolean;
   error: string;
+  connection?: ChannelMessagesConnection;
   cursor?: number;
 }>;
 
@@ -30,168 +26,207 @@ type HistoryArgs = {
   connection: { current: ChannelMessagesConnection | undefined };
   receive: (message: ChannelMessage) => void;
   markHistoryLoaded: (page: readonly ChannelMessage[]) => void;
+  oldestSequence: () => number | undefined;
 };
-
-type ReadHistory = NonNullable<ChannelMessagesAdapter['loadHistory']>;
-
-type SetHistory = Dispatch<SetStateAction<HistoryState>>;
 
 function emptyHistory(destination: string): HistoryState {
   return { destination, initialized: false, loading: false, error: '' };
 }
 
-async function fetchRecentHistory(
-  args: HistoryArgs,
-  readHistory: ReadHistory,
-  opened: ChannelMessagesConnection,
-  isActive: () => boolean,
-  setStored: SetHistory,
-) {
-  try {
-    const page = await readHistory({
+/**
+ * Creation replay cannot recover edits at or before subscribe.after. Refresh
+ * the represented range, one bounded page at a time, after every admission.
+ * A declining cursor is required to prevent malformed adapters from looping.
+ */
+async function readRepresentedHistory(args: HistoryArgs, signal: AbortSignal) {
+  const messages: ChannelMessage[] = [];
+  const oldest = args.oldestSequence();
+  let before: number | undefined;
+  let page: ChannelHistoryPage;
+  do {
+    page = await args.adapter.loadHistory!({
       serverId: args.serverId,
       channelId: args.channelId,
+      signal,
+      ...(before !== undefined ? { before } : {}),
     });
-    if (!isActive() || args.connection.current !== opened) return;
+    if (signal.aborted) throw new Error('History read cancelled');
+    messages.push(...page.messages);
+    if (
+      page.nextCursor !== undefined &&
+      before !== undefined &&
+      page.nextCursor >= before
+    ) {
+      throw new Error('History cursor did not advance');
+    }
+    before = page.nextCursor;
+  } while (oldest !== undefined && before !== undefined && before > oldest);
+  return { messages, nextCursor: page.nextCursor };
+}
+
+/** Refresh after admission, discarding aborted snapshots and preserving live revisions. */
+function useRecentHistory(
+  args: HistoryArgs,
+  history: HistoryState,
+  opened: ChannelMessagesConnection | undefined,
+  retry: number,
+  previousRead: { current: AbortController | undefined },
+  setStored: React.Dispatch<React.SetStateAction<HistoryState>>,
+) {
+  useEffect(() => {
+    if (!opened || !args.adapter.loadHistory) return;
+    const controller = new AbortController();
+    previousRead.current?.abort();
+    previousRead.current = undefined;
+    void refreshHistory(
+      args,
+      opened,
+      controller,
+      history.initialized,
+      setStored,
+    );
+    return () => {
+      controller.abort();
+      previousRead.current?.abort();
+    };
+    // Only admission/retry changes start a read; updating pagination does not.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    args.adapter,
+    args.channelId,
+    args.destination,
+    args.serverId,
+    opened,
+    retry,
+  ]);
+}
+
+async function refreshHistory(
+  args: HistoryArgs,
+  opened: ChannelMessagesConnection,
+  controller: AbortController,
+  initialized: boolean,
+  setStored: React.Dispatch<React.SetStateAction<HistoryState>>,
+) {
+  const isCurrent = () =>
+    !controller.signal.aborted && args.connection.current === opened;
+  setStored((current) => ({
+    ...current,
+    destination: args.destination,
+    loading: true,
+    error: '',
+  }));
+  try {
+    const page = await readRepresentedHistory(args, controller.signal);
+    if (!isCurrent()) return;
     page.messages.forEach(args.receive);
-    args.markHistoryLoaded(page.messages);
+    if (!initialized)
+      args.markHistoryLoaded(
+        page.messages.slice().sort((a, b) => a.sequence - b.sequence),
+      );
     setStored({
       destination: args.destination,
+      connection: opened,
       initialized: true,
       loading: false,
       error: '',
       cursor: page.nextCursor,
     });
   } catch (failure) {
-    if (!isActive() || args.connection.current !== opened) return;
-    setStored({
-      destination: args.destination,
-      initialized: false,
-      loading: false,
-      error: channelMessagesErrorMessage(failure),
-    });
+    if (isCurrent())
+      setStored((current) => ({
+        ...current,
+        loading: false,
+        error: channelMessagesErrorMessage(failure),
+      }));
   }
 }
 
-function useInitialHistory(
+function createOlderHistoryLoader(
   args: HistoryArgs,
   history: HistoryState,
-  retry: number,
-  setStored: SetHistory,
-) {
-  useEffect(() => {
-    if (args.status === 'connected') return;
-    setStored((current) =>
-      current.destination === args.destination && current.loading
-        ? { ...current, loading: false }
-        : current,
-    );
-  }, [args.destination, args.status, setStored]);
-
-  useEffect(() => {
-    if (args.status !== 'connected' || history.initialized) return;
-    const readHistory = args.adapter.loadHistory;
-    if (!readHistory) return;
-    const opened = args.connection.current;
-    if (!opened) return;
-    let active = true;
-    setStored({ ...history, loading: true, error: '' });
-    void fetchRecentHistory(args, readHistory, opened, () => active, setStored);
-    return () => {
-      active = false;
-    };
-  }, [
-    args.adapter,
-    args.channelId,
-    args.connection,
-    args.destination,
-    args.markHistoryLoaded,
-    args.receive,
-    args.serverId,
-    args.status,
-    history.initialized,
-    retry,
-    setStored,
-  ]);
-}
-
-function useOlderHistory(
-  args: HistoryArgs,
-  history: HistoryState,
+  opened: ChannelMessagesConnection | undefined,
+  historyReady: boolean,
+  previousRead: { current: AbortController | undefined },
   destinationRef: { current: string },
-  setStored: SetHistory,
+  setStored: React.Dispatch<React.SetStateAction<HistoryState>>,
 ) {
   return async () => {
-    if (history.loading || history.cursor === undefined) return;
-    const readHistory = args.adapter.loadHistory;
-    if (!readHistory) return;
-    const opened = args.connection.current;
-    if (!opened || args.status !== 'connected') return;
-    const destination = args.destination;
+    if (
+      previousRead.current ||
+      !historyReady ||
+      history.loading ||
+      history.cursor === undefined
+    )
+      return;
+    const read = args.adapter.loadHistory;
+    if (!read || !opened) return;
+    const controller = new AbortController();
+    previousRead.current = controller;
     const isCurrent = () =>
-      destinationRef.current === destination &&
+      !controller.signal.aborted &&
+      destinationRef.current === args.destination &&
       args.connection.current === opened;
     setStored({ ...history, loading: true, error: '' });
     try {
-      const page = await readHistory({
+      const page = await read({
         serverId: args.serverId,
         channelId: args.channelId,
         before: history.cursor,
+        signal: controller.signal,
       });
       if (!isCurrent()) return;
       page.messages.forEach(args.receive);
-      setStored({
-        destination,
-        initialized: true,
-        loading: false,
-        error: '',
-        cursor: page.nextCursor,
-      });
+      const cursor = page.nextCursor;
+      setStored({ ...history, loading: false, error: '', cursor });
     } catch (failure) {
-      if (!isCurrent()) return;
-      setStored({
-        ...history,
-        loading: false,
-        error: channelMessagesErrorMessage(failure),
-      });
+      if (isCurrent())
+        setStored({
+          ...history,
+          loading: false,
+          error: channelMessagesErrorMessage(failure),
+        });
+    } finally {
+      if (previousRead.current === controller) previousRead.current = undefined;
     }
   };
 }
-
-/**
- * Read durable history only after live subscription. This closes the interval
- * between an HTTP snapshot and live delivery; the caller merges duplicates.
- * A failed first page cannot establish a safe reconnect cursor.
- */
+/** History readiness is tied to the currently admitted connection, never an old snapshot. */
 export function useChannelHistory(args: HistoryArgs) {
   const [stored, setStored] = useState<HistoryState>(() =>
     emptyHistory(args.destination),
   );
   const [retry, setRetry] = useState(0);
-  const destinationRef = useRef(args.destination);
-  destinationRef.current = args.destination;
   const history =
     stored.destination === args.destination
       ? stored
       : emptyHistory(args.destination);
-
-  useInitialHistory(args, history, retry, setStored);
-  const loadPrevious = useOlderHistory(
+  const destinationRef = useRef(args.destination);
+  destinationRef.current = args.destination;
+  const previousRead = useRef<AbortController | undefined>(undefined);
+  const opened =
+    args.status === 'connected' ? args.connection.current : undefined;
+  useRecentHistory(args, history, opened, retry, previousRead, setStored);
+  const historyReady =
+    history.initialized && history.connection === opened && Boolean(opened);
+  const loadPrevious = createOlderHistoryLoader(
     args,
     history,
+    opened,
+    historyReady,
+    previousRead,
     destinationRef,
     setStored,
   );
   function retryHistory() {
-    if (history.initialized) void loadPrevious();
+    if (historyReady) void loadPrevious();
     else setRetry((value) => value + 1);
   }
-
   return {
-    loadingHistory: history.loading,
+    loadingHistory: Boolean(opened) && history.loading,
     historyError: history.error,
     hasPrevious: history.cursor !== undefined,
-    historyReady: history.initialized,
+    historyReady,
     loadPrevious,
     retryHistory,
   };
