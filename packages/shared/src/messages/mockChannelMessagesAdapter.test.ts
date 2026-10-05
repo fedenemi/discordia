@@ -89,7 +89,7 @@ describe('mock channel messages adapter', () => {
       second.send({
         ...secondContext,
         clientMessageId,
-        content: original.content,
+        content: original.content!,
       }),
     ).rejects.toMatchObject({ code: 'validation' });
 

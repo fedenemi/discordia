@@ -57,11 +57,13 @@ function persistedFor(command: SendChannelMessage, id: string): ChannelMessage {
 }
 
 function adapter(
-  send = vi.fn(async (command: SendChannelMessage) => ({
-    ...message(),
-    clientMessageId: command.clientMessageId,
-    content: command.content,
-  })),
+  send = vi.fn(
+    async (command: SendChannelMessage): Promise<ChannelMessage> => ({
+      ...message(),
+      clientMessageId: command.clientMessageId,
+      content: command.content,
+    }),
+  ),
 ) {
   let listener: ChannelMessagesListener;
   const close = vi.fn();
