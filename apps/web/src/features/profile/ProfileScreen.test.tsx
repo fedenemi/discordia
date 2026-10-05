@@ -1,3 +1,5 @@
+// apps/web/src/features/profile/ProfileScreen.test.tsx
+
 import {
   act,
   cleanup,
@@ -5,7 +7,9 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
+import { BrowserRouter } from 'react-router-dom';
 import {
   clearActiveSession,
   mockAuthAdapter,
@@ -16,7 +20,7 @@ import {
   type ProfileReader,
   type ProfileUpdater,
 } from '@discordia/shared';
-import { vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../../App';
 
 const user = { displayName: 'Alex', email: 'alex@example.test' };
@@ -26,6 +30,11 @@ const profile: OwnProfile = {
   description: 'Una comunidad para compartir.',
   registeredAt: '2026-09-01',
 };
+
+function renderWithRouter(ui: React.ReactElement) {
+  return render(<BrowserRouter>{ui}</BrowserRouter>);
+}
+
 function openProfile(
   reader: ProfileReader = vi.fn().mockResolvedValue(profile),
   logout = vi.fn().mockResolvedValue(undefined),
@@ -37,7 +46,7 @@ function openProfile(
       : {}),
   })),
 ) {
-  return render(
+  return renderWithRouter(
     <App
       messagesAdapter={mockChannelMessagesAdapter}
       login={vi.fn().mockResolvedValue(user)}
@@ -64,7 +73,9 @@ afterEach(() => {
 it('shows the profile, accessible focus and authoritative data source', async () => {
   openProfile();
   expect(screen.getByRole('status')).toHaveTextContent('Cargando tu perfil');
-  expect(screen.getByRole('heading', { name: 'Mi perfil' })).toHaveFocus();
+  await waitFor(() =>
+    expect(screen.getByRole('heading', { name: 'Mi perfil' })).toHaveFocus(),
+  );
   expect(
     await screen.findByRole('heading', { name: 'Alex' }),
   ).toBeInTheDocument();
@@ -161,9 +172,9 @@ it('retains edited values and hides private details after a save failure', async
     target: { value: 'Cambio pendiente' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
-
+  const profileCard = screen.getByRole('region', { name: 'Mi perfil' });
   expect(
-    await screen.findByText(
+    await within(profileCard).findByText(
       'No pudimos guardar el perfil. Intentá nuevamente.',
     ),
   ).toBeInTheDocument();
@@ -241,12 +252,24 @@ it('keeps the profile on logout failure and clears it after successful retry', a
     .mockResolvedValueOnce(undefined);
   openProfile(undefined, logout);
   await screen.findByRole('heading', { name: 'Alex' });
-  fireEvent.click(screen.getByRole('button', { name: 'Cerrar sesión' }));
-  expect(screen.getByRole('button', { name: 'Cerrando…' })).toBeDisabled();
+  const profileCard = screen.getByRole('region', { name: 'Mi perfil' });
+
+  fireEvent.click(
+    within(profileCard).getByRole('button', { name: 'Cerrar sesión' }),
+  );
   expect(
-    await screen.findByText('No pudimos cerrar la sesión. Intentá nuevamente.'),
+    within(profileCard).getByRole('button', { name: 'Cerrando…' }),
+  ).toBeDisabled();
+  expect(
+    await within(profileCard).findByText(
+      'No pudimos cerrar la sesión. Intentá nuevamente.',
+    ),
   ).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Cerrar sesión' }));
+
+  fireEvent.click(
+    within(profileCard).getByRole('button', { name: 'Cerrar sesión' }),
+  );
+
   await waitFor(() => expect(window.location.pathname).toBe('/login'));
   expect(
     screen.queryByRole('heading', { name: 'Mi perfil' }),
@@ -264,7 +287,11 @@ it('discards a late profile response after logout', async () => {
     finish = resolve;
   });
   openProfile(() => pending);
-  fireEvent.click(screen.getByRole('button', { name: 'Cerrar sesión' }));
+  const profileCard = screen.getByRole('region', { name: 'Mi perfil' });
+
+  fireEvent.click(
+    within(profileCard).getByRole('button', { name: 'Cerrar sesión' }),
+  );
   await waitFor(() => expect(window.location.pathname).toBe('/login'));
   await act(async () => {
     finish(profile);
@@ -287,7 +314,7 @@ it('retains session refresh and returns to login on expiry', async () => {
     },
   });
   const refresh = vi.fn().mockRejectedValue(new Error('expired'));
-  render(
+  renderWithRouter(
     <App
       messagesAdapter={mockChannelMessagesAdapter}
       login={vi.fn()}

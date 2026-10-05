@@ -30,6 +30,7 @@ export function AppLayout({ user, logout, logoutBusy, logoutError }: Props) {
   const content = useRef<HTMLElement>(null);
 
   useEffect(() => {
+    if (location.pathname === ROUTES.PROFILE) return;
     content.current?.focus();
   }, [location.pathname]);
 

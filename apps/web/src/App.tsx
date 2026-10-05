@@ -243,6 +243,8 @@ export function App({
     routerNavigate(route, { replace });
   }
 
+  const [recoveryCredentials] = useState(() => consumeRecoveryCredentials());
+
   const auth = useSessionLifecycle(logout, refreshSession, goTo);
   const isAuthenticated = Boolean(auth.user);
   const invite = useInvitationFlow(
@@ -251,8 +253,6 @@ export function App({
     initialInviteToken,
   );
 
-  // Igual que el viejo authNavigate: si el destino es /home y hay una
-  // invitación pendiente, mandamos a /invite en su lugar.
   function authNavigate(route: AuthRoute, replace = false) {
     goTo(
       route === ROUTES.HOME && invite.pendingInvite ? ROUTES.INVITE : route,
@@ -308,7 +308,17 @@ export function App({
             element={
               <ResetPasswordScreen
                 adapter={recoveryAdapter}
-                credentials={consumeRecoveryCredentials()}
+                credentials={recoveryCredentials}
+                navigate={goTo}
+              />
+            }
+          />
+          <Route
+            path="/password-recovery"
+            element={
+              <ResetPasswordScreen
+                adapter={recoveryAdapter}
+                credentials={recoveryCredentials}
                 navigate={goTo}
               />
             }
