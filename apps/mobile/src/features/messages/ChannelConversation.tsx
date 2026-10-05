@@ -1,7 +1,7 @@
+import { MessageEditor } from './MessageEditor';
 import * as Crypto from 'expo-crypto';
-import { useCallback, useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import {
-  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -20,6 +20,7 @@ import {
 import { ServerButton } from '../servers/ServerControls';
 import { styles } from '../servers/styles';
 import { useViewedReadProgress } from './useViewedReadProgress';
+import { useMessageKeyboard } from './useMessageKeyboard';
 
 type Props = Readonly<{
   serverName: string;
@@ -51,7 +52,6 @@ export function ChannelConversation({
   back,
 }: Props) {
   const messagesScroll = useRef<ScrollView>(null);
-  const messageInput = useRef<TextInput>(null);
   const conversation = useChannelMessages(
     serverId,
     channelId,
@@ -64,18 +64,11 @@ export function ChannelConversation({
     contiguousSequence: conversation.contiguousSequence,
     adapter: unreadAdapter,
   });
-  const keepLatestMessageVisible = useCallback(() => {
-    setTimeout(() => {
-      messagesScroll.current?.scrollToEnd?.({ animated: false });
-      messageInput.current?.focus?.();
-    }, 0);
-  }, []);
-  useEffect(() => {
-    if (Platform.OS !== 'android') return;
-
-    const shown = Keyboard.addListener('keyboardDidShow', keepLatestMessageVisible);
-    return () => shown.remove();
-  }, [keepLatestMessageVisible]);
+  const keyboard = useMessageKeyboard(
+    JSON.stringify([serverId, channelId]),
+    conversation.editing?.messageId,
+    messagesScroll,
+  );
 
   return (
     <KeyboardAvoidingView
@@ -117,7 +110,10 @@ export function ChannelConversation({
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.messageScrollContent}
-        onLayout={read.onViewportLayout}
+        onLayout={event => {
+          read.onViewportLayout(event);
+          keyboard.onViewportLayout();
+        }}
         onScroll={event => read.onScroll(event.nativeEvent.contentOffset.y)}
         scrollEventThrottle={16}
         style={styles.messageScroll}>
@@ -163,7 +159,10 @@ export function ChannelConversation({
 
         <View
           accessibilityLabel={`Mensajes de ${channelName}`}
-          onLayout={read.onListLayout}
+          onLayout={event => {
+            read.onListLayout(event);
+            keyboard.onListLayout(event);
+          }}
           style={styles.messageList}>
           {conversation.hasPrevious && (
             <ServerButton
@@ -192,7 +191,10 @@ export function ChannelConversation({
             conversation.messages.map(message => (
               <View
                 key={message.id}
-                onLayout={event => read.onMessageLayout(message.sequence, event)}
+                onLayout={event => {
+                  read.onMessageLayout(message.sequence, event);
+                  keyboard.onMessageLayout(message.id, event);
+                }}
                 style={[styles.message, message.own && styles.messageOwn]}>
                 <View style={styles.messageAvatar} accessible={false}>
                   <Text style={styles.messageAvatarText}>
@@ -203,7 +205,25 @@ export function ChannelConversation({
                   <Text style={styles.messageAuthor}>
                     {message.own ? 'Vos' : 'Miembro'}
                   </Text>
-                  <Text style={styles.messageContent}>{message.content}</Text>
+                  {conversation.editing?.messageId === message.id ? (
+                    <MessageEditor conversation={conversation} />
+                  ) : (
+                    <Text style={styles.messageContent}>{message.content}</Text>
+                  )}
+                  {message.editedAt && <Text style={styles.hint}>editado</Text>}
+                  {message.own &&
+                    conversation.canEdit &&
+                    conversation.editing?.messageId !== message.id && (
+                      <ServerButton
+                        title="Editar mensaje"
+                        disabled={
+                          conversation.sending ||
+                          conversation.editing?.saving ||
+                          conversation.status !== 'connected'
+                        }
+                        onPress={() => conversation.startEdit(message)}
+                      />
+                    )}
                 </View>
               </View>
             ))
@@ -214,11 +234,10 @@ export function ChannelConversation({
       <View accessibilityLabel="Compositor de mensajes" style={styles.messageComposer}>
         <View style={styles.messageComposerRow}>
           <TextInput
-            ref={messageInput}
             accessibilityLabel={`Mensaje para #${channelName}`}
             accessibilityHint={`Hasta ${CHANNEL_MESSAGE_MAX_LENGTH} caracteres`}
             multiline
-            editable={!conversation.forbidden}
+            editable={!conversation.forbidden && !conversation.editing?.saving}
             value={conversation.draft}
             onChangeText={conversation.setDraft}
             placeholder={`Escribí en #${channelName}`}
@@ -236,21 +255,24 @@ export function ChannelConversation({
             accessibilityState={{
               disabled:
                 conversation.sending ||
+                conversation.editing?.saving ||
                 conversation.forbidden ||
                 conversation.status !== 'connected',
               busy: conversation.sending,
             }}
             disabled={
               conversation.sending ||
+              conversation.editing?.saving ||
               conversation.forbidden ||
               conversation.status !== 'connected'
             }
             onPress={() => {
-              void conversation.send().finally(keepLatestMessageVisible);
+              void conversation.send().finally(keyboard.afterSend);
             }}
             style={({ pressed }) => [
               styles.messageSend,
               (conversation.sending ||
+                conversation.editing?.saving ||
                 conversation.forbidden ||
                 conversation.status !== 'connected') &&
                 styles.disabled,
