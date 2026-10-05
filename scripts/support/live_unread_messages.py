@@ -7,9 +7,9 @@ database-lock window. No service, message, or commit is mocked.
 """
 
 import asyncio
-from time import monotonic_ns
-from uuid import uuid4
 import json
+from time import CLOCK_BOOTTIME, clock_gettime_ns
+from uuid import uuid4
 
 from websockets.asyncio.client import connect
 
@@ -36,7 +36,7 @@ substitute a projection commit; the controller must still observe PostgreSQL.
                     "chat_subscribed")
         if before_send is not None:
             await before_send()
-        started = monotonic_ns()
+        started = clock_gettime_ns(CLOCK_BOOTTIME)
         await socket.send(json.dumps({"type": "send_message", "server_id": scope["server_id"],
             "channel_id": channel, "client_message_id": str(uuid4()), "content": "Acceptance activity"}))
         async with asyncio.timeout(5):
@@ -47,5 +47,5 @@ substitute a projection commit; the controller must still observe PostgreSQL.
                     require(message["channel_id"] == channel and message["server_id"] == scope["server_id"],
                             "chat_identity")
                     return {"sequence": str(message["sequence"]), "started_ns": started,
-                            "ack_ns": monotonic_ns(), "channel_id": channel}
+                            "ack_ns": clock_gettime_ns(CLOCK_BOOTTIME), "channel_id": channel}
                 require(response["type"] != "error", "chat_write")
