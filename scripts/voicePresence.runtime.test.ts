@@ -189,21 +189,24 @@ describe.skipIf(!base)('real Gateway voice-presence clients', () => {
           onChannel: (id, state) => states[index].set(id, state),
           onDisconnected: () => {},
         });
-      const peer = peerSocket(owner);
+      let peer: ReturnType<typeof peerSocket> | undefined;
       try {
-        watch(0);
-        watch(1);
-        await waitFor(() =>
-          states.every((channels) =>
+        // Infra's single Gateway worker rotates sequential handshakes between targets.
+        // Admit both observers before creating the peer so it cannot take their slot.
+        for (const index of [0, 1]) {
+          watch(index);
+          await waitFor(() =>
             [voiceId, destination.id].every(
-              (id) => channels.get(id)?.status === 'ready',
+              (id) => states[index].get(id)?.status === 'ready',
             ),
-          ),
-        );
+          );
+        }
         expect(states[0].get(voiceId)?.participants).toEqual([]);
         assertDistributedObservers(voiceId);
+        peer = peerSocket(owner);
+        const activePeer = peer;
         await waitFor(() =>
-          peer.events.some((event) => event.type === 'connected'),
+          activePeer.events.some((event) => event.type === 'connected'),
         );
         peer.command('voice_join', {
           server_id: serverId,
@@ -257,7 +260,7 @@ describe.skipIf(!base)('real Gateway voice-presence clients', () => {
           await browserAcceptance(owner, observerEmail, serverId, voiceId);
       } finally {
         controllers.forEach((controller) => controller.abort());
-        peer.socket.close();
+        peer?.socket.close();
         clearActiveSession();
       }
       setActiveSession(outsider);
