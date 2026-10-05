@@ -197,7 +197,12 @@ For the snapshot race, the real chat socket authenticates and subscribes before
 the controller acquires the three-second database lock. Only then does the probe
 start the snapshot, verify PostgreSQL is waiting, and send the message. This
 keeps connection setup outside the race window. The four-second snapshot deadline
-and the commit/live-signal-before-completion assertions remain unchanged.
+remains unchanged. The probe requires a live signal while its snapshot is pending.
+PostgreSQL then witnesses the committed activity high-water and the still-blocked
+snapshot query before terminating this run's lock, in one controller exchange.
+The completed snapshot must still succeed. Waiting for a separate commit
+confirmation followed by a release command would spend the database socket
+timeout on controller transport rather than the concurrency being tested.
 The launcher resolves its two disposable database containers once and executes
 fixture SQL directly in those containers; repeated Compose model parsing does
 not consume the lock window. Database identity, credentials, SQL and deadlines
