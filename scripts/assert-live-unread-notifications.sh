@@ -594,20 +594,22 @@ topology_proof() {
 }
 
 handle_request() {
-  local number=$1 request action scope data case_id proof='{}' scope_arg scope_kind db result
+  local number=$1 request action scope case_id proof='{}' scope_arg scope_kind db result
   printf -v request '%s/request-%04d.json' "$state_directory" "$number"
-  if ! jq -e --argjson id "$number" '
-      .version == 1 and .id == $id and
+  local -a request_fields=()
+  mapfile -t request_fields < <(jq -er --argjson id "$number" '
+    if .version == 1 and .id == $id and
       (.case | type == "string" and test("^[a-z0-9-]+$")) and
       (.action | type == "string" and test("^[a-z-]+$")) and (.data | type == "object")
-    ' "$request" >/dev/null 2>&1; then
-    fail controller request_schema "$number"
-  fi
-  action=$(jq -r '.action' "$request")
-  case_id=$(jq -r '.case' "$request")
-  data=$(jq -c '.data' "$request")
-  scope_kind=$(jq -r 'if has("scope") then (.scope|type) else "missing" end' <<<"$data")
-  scope_arg=$(jq -r 'if has("scope") then (.scope|tostring) else "" end' <<<"$data")
+    then [.action, .case,
+      (if .data | has("scope") then (.data.scope | type) else "missing" end),
+      (if .data | has("scope") then (.data.scope | tostring) else "none" end)][]
+    else error("request_schema") end' "$request" 2>/dev/null)
+  (( ${#request_fields[@]} == 4 )) || fail controller request_schema "$number"
+  action=${request_fields[0]}
+  case_id=${request_fields[1]}
+  scope_kind=${request_fields[2]}
+  scope_arg=${request_fields[3]}
   scope=0
   case "$action" in
     arm-commit|activity-committed|partial-on|partial-lock|partial-release|partial-off|\
@@ -640,12 +642,11 @@ handle_request() {
       ;;
     activity-committed)
       local server channel sequence sampler_json lower upper sampled wait_until
-      server=$(jq -er '.data.server_id' "$request")
-      channel=$(jq -er '.data.channel_id' "$request")
-      sequence=$(jq -er '.data.sequence | tostring' "$request")
+      IFS=$'\t' read -r server channel sequence < <(
+        jq -er '[.data.server_id,.data.channel_id,(.data.sequence|tostring)] | @tsv' "$request")
       valid_uuid "$server" && valid_uuid "$channel" && [[ "$sequence" =~ ^[1-9][0-9]*$ ]] || \
         fail controller activity_metadata_invalid "$number"
-      [[ "$server" == "$(fixture_field "$scope" server_id)" ]] && \
+      [[ "$server" == "${fixture_values[$scope:server_id]}" ]] && \
         scope_channel_allowed "$scope" "$channel" || fail controller commit_scope_mismatch "$number"
       if [[ -n "$sampler_pid" ]]; then
         [[ "$channel" == "$sampler_channel" ]] || fail controller commit_scope_mismatch "$number"
@@ -803,7 +804,7 @@ handle_request() {
     pending-committed)
       [[ "$scope_arg" =~ ^[01]$ ]] || fail controller scope_invalid "$number"
       local channel server
-      channel=$(fixture_field "$scope" channel_id); server=$(fixture_field "$scope" server_id)
+      channel=${fixture_values[$scope:channel_id]}; server=${fixture_values[$scope:server_id]}
       result=$(fixture_sql notifications-db-test pending_committed "$scope")
       [[ "$result" == t || "$result" == true ]] || fail controller publication_not_pending 1
       proof='{"pending":true}'
