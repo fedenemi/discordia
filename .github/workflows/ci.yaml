@@ -39,7 +39,7 @@ jobs:
         run: find . -type f -name '*.sh' -print0 | xargs --null --no-run-if-empty --max-args=1 bash -n
 
       - name: Check Python support script syntax
-        run: python3 -m py_compile scripts/support/identity-echo.py scripts/support/live-unread-probe.py scripts/support/live-unread-contexts.py
+        run: python3 -m py_compile scripts/support/identity-echo.py scripts/support/live-unread-probe.py scripts/support/live-unread-contexts.py scripts/support/live_unread_messages.py
 
       - name: Check Compose contract prerequisites
         run: command -v jq
