@@ -122,7 +122,6 @@ async def test_access_change_event_is_published_for_session_invalidation() -> No
     worker = CommunityOutboxPublisherWorker(lambda: FakeSession(row), publisher, 1)
 
     assert await worker.run_once() is True
-
     assert publisher.publish.call_args.args[2] == "servers.access_changed.v1"
     body = json.loads(publisher.publish.call_args.args[3])
     assert body["type"] == "servers.access_changed.v1"
@@ -132,6 +131,54 @@ async def test_access_change_event_is_published_for_session_invalidation() -> No
         "suspended": True,
         "actor_user_id": str(actor_id),
         "acted_at": acted_at.isoformat().replace("+00:00", "Z"),
+    }
+
+
+async def test_permissions_event_keeps_invalidation_payload_and_stable_identity() -> None:
+    event_id, server_id, user_id, membership_id, actor_id = (uuid4() for _ in range(5))
+    changed_at = datetime.now(UTC)
+    effective_until = changed_at.replace(microsecond=0)
+    row = SimpleNamespace(
+        id=event_id,
+        event_type="servers.permissions_changed.v1",
+        created_at=changed_at,
+        payload={
+            "server_id": str(server_id),
+            "user_id": str(user_id),
+            "membership_id": str(membership_id),
+            "access_version": 4,
+            "permissions": ["send_messages", "speak"],
+            "restricted": True,
+            "effective_until": effective_until.isoformat(),
+            "actor_id": str(actor_id),
+            "changed_at": changed_at.isoformat(),
+        },
+        access_version=4,
+        attempt_count=0,
+        available_at=changed_at,
+        published_at=None,
+        last_error_code=None,
+    )
+    publisher = AsyncMock()
+    worker = CommunityOutboxPublisherWorker(lambda: FakeSession(row), publisher, 1)
+
+    assert await worker.run_once() is True
+    assert publisher.publish.call_args.args[0] == event_id
+    assert publisher.publish.call_args.args[2] == "servers.permissions_changed.v1"
+    body = json.loads(publisher.publish.call_args.args[3])
+    assert body["id"] == str(event_id)
+    assert body["type"] == "servers.permissions_changed.v1"
+    assert body["occurred_at"].endswith("Z")
+    assert body["payload"] == {
+        "server_id": str(server_id),
+        "user_id": str(user_id),
+        "membership_id": str(membership_id),
+        "access_version": 4,
+        "permissions": ["send_messages", "speak"],
+        "restricted": True,
+        "effective_until": effective_until.isoformat().replace("+00:00", "Z"),
+        "actor_id": str(actor_id),
+        "changed_at": changed_at.isoformat().replace("+00:00", "Z"),
     }
 
 
