@@ -45,3 +45,7 @@ The backend neither carries nor directly stops audio. See the Communications
 This room contract checks `connect_voice`, not the separate `speak` permission.
 Enforcing microphone mute for roles without `speak` needs a future contract;
 Web must not present the current join check as permission to speak.
+
+Explicit leave and pending-join cancellation use the lifecycle in
+[ADR 0014](0014-explicit-voice-departure.md), including immediate local shutdown
+and the distinction between local confirmation and remote roster convergence.
