@@ -466,8 +466,10 @@ async def get_channel_access_decision(
 ) -> ChannelAccessDecisionResponse | None:
     """Return one current channel decision or no row for a safe denial.
 
-    The repository performs membership, ownership, role, server, and channel
-    checks in one statement. Keeping the denial as ``None`` lets the transport
+    The repository performs membership, ownership, role, temporary mute, server,
+    and channel checks in one statement. A current mute overrides even owner or
+    administrator grants for ``send_messages`` and ``speak`` while leaving view
+    and voice admission independent. Keeping denial as ``None`` lets transport
     use the same 404 body for missing and unauthorized resources.
 
     The returned access version describes that statement's snapshot, not a

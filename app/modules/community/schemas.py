@@ -1,4 +1,4 @@
-"""Request and response schemas for server creation and access decisions."""
+"""Strict request and response schemas for public and internal community contracts."""
 
 import base64
 import binascii
@@ -18,7 +18,9 @@ from pydantic import (
     model_validator,
 )
 
-AccessPermission = Literal["view_channels", "send_messages", "connect_voice", "manage_messages"]
+AccessPermission = Literal[
+    "view_channels", "send_messages", "connect_voice", "speak", "manage_messages"
+]
 
 _CURSOR_PREFIX = "v1."
 _MAX_CURSOR_LENGTH = 512
@@ -97,10 +99,11 @@ class ChannelAccessDecisionRequest(BaseModel):
         default="view_channels",
         description=(
             "Single-channel decision: send_messages and manage_messages require a text channel; "
-            "connect_voice requires a voice channel. Ordinary members need view_channels and "
-            "the requested permission, possibly from different roles. Message moderation does "
+            "connect_voice and speak require a voice channel. Ordinary members need view_channels "
+            "and the requested permission, possibly from different roles. Message moderation does "
             "not require send_messages. Owners and administrators bypass grants, never channel "
-            "kind or current membership."
+            "kind or current membership. A current temporary mute still denies send_messages and "
+            "speak."
         ),
     )
     limit: StrictInt | None = Field(default=None, ge=1, le=100)
@@ -164,6 +167,33 @@ class ChannelVisibilityResponse(BaseModel):
     access_version: int = Field(gt=0)
     text_channel_ids: list[UUID]
     next_cursor: str | None
+
+
+class CreateMemberMuteRequest(BaseModel):
+    """Create one retry-safe temporary restriction from gateway-authenticated input."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: UUID
+    expires_at: AwareDatetime
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class MemberMuteResponse(BaseModel):
+    """Return retained mute state without exposing role grants as changed state."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    id: UUID
+    server_id: UUID
+    membership_id: UUID
+    created_by_user_id: UUID
+    request_id: UUID
+    reason: str | None
+    created_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None
+    revoked_by_user_id: UUID | None
 
 
 class CreateServerRequest(BaseModel):

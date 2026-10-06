@@ -10,13 +10,14 @@ from uuid import UUID, uuid4
 import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.core.factory import create_app
 from app.db.session import get_session
 from app.modules.community.models import (
     Channel,
+    MemberMute,
     Membership,
     MembershipRole,
     Role,
@@ -42,6 +43,7 @@ class AccessFixture:
     view_only_user_id: UUID
     hidden_member_user_id: UUID
     administrator_user_id: UUID
+    administrator_membership_id: UUID
     outsider_user_id: UUID
     text_channel_ids: tuple[UUID, UUID, UUID]
     voice_channel_id: UUID
@@ -146,6 +148,7 @@ async def _seed_access_fixture(connection: AsyncConnection) -> AccessFixture:
             {"role_id": member_role_id, "permission": "view_channels"},
             {"role_id": member_role_id, "permission": "send_messages"},
             {"role_id": member_role_id, "permission": "connect_voice"},
+            {"role_id": member_role_id, "permission": "speak"},
             {"role_id": view_only_role_id, "permission": "view_channels"},
             {"role_id": administrator_role_id, "permission": "administrator"},
         ],
@@ -256,6 +259,7 @@ async def _seed_access_fixture(connection: AsyncConnection) -> AccessFixture:
         view_only_user_id=view_only_user_id,
         hidden_member_user_id=hidden_member_user_id,
         administrator_user_id=administrator_user_id,
+        administrator_membership_id=administrator_membership_id,
         outsider_user_id=outsider_user_id,
         text_channel_ids=text_channel_ids,
         voice_channel_id=voice_channel_id,
@@ -933,3 +937,166 @@ async def test_moderation_enforces_supplied_server_even_for_privileged_members(
         response = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
     assert response.status_code == 404
     assert response.json() == {"allowed": False}
+
+
+@pytest.mark.integration
+async def test_active_mute_denies_send_and_speak_but_not_view_or_connect(
+    database_connection: AsyncConnection,
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    await database_connection.execute(
+        insert(MemberMute).values(
+            server_id=fixture.server_id,
+            membership_id=fixture.member_membership_id,
+            created_by_user_id=fixture.owner_user_id,
+            request_id=uuid4(),
+            reason="Temporary restriction",
+            created_at=func.now(),
+            expires_at=func.now() + text("interval '1 hour'"),
+        )
+    )
+
+    requests = {
+        "view": _single_request(
+            fixture,
+            fixture.member_user_id,
+            fixture.text_channel_ids[0],
+            "view_channels",
+        ),
+        "send": _single_request(
+            fixture,
+            fixture.member_user_id,
+            fixture.text_channel_ids[0],
+            "send_messages",
+        ),
+        "connect": _single_request(
+            fixture,
+            fixture.member_user_id,
+            fixture.voice_channel_id,
+            "connect_voice",
+        ),
+        "speak": _single_request(
+            fixture,
+            fixture.member_user_id,
+            fixture.voice_channel_id,
+            "speak",
+        ),
+    }
+    async with _provider_client(database_connection) as client:
+        responses = {
+            name: await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+            for name, body in requests.items()
+        }
+
+    assert responses["view"].status_code == 200
+    assert responses["connect"].status_code == 200
+    assert responses["send"].status_code == 404
+    assert responses["speak"].status_code == 404
+    assert responses["send"].json() == responses["speak"].json() == {"allowed": False}
+
+
+@pytest.mark.integration
+async def test_mute_overrides_administrator_grant_for_speak(
+    database_connection: AsyncConnection,
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    await database_connection.execute(
+        insert(MemberMute).values(
+            server_id=fixture.server_id,
+            membership_id=fixture.administrator_membership_id,
+            created_by_user_id=fixture.owner_user_id,
+            request_id=uuid4(),
+            reason=None,
+            created_at=func.now(),
+            expires_at=func.now() + text("interval '1 hour'"),
+        )
+    )
+    body = _single_request(
+        fixture,
+        fixture.administrator_user_id,
+        fixture.voice_channel_id,
+        "speak",
+    )
+
+    async with _provider_client(database_connection) as client:
+        response = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+
+    assert response.status_code == 404
+    assert response.json() == {"allowed": False}
+
+
+@pytest.mark.integration
+async def test_revoked_and_expired_mutes_restore_current_base_decisions(
+    database_connection: AsyncConnection,
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    mute_id = uuid4()
+    await database_connection.execute(
+        insert(MemberMute).values(
+            id=mute_id,
+            server_id=fixture.server_id,
+            membership_id=fixture.member_membership_id,
+            created_by_user_id=fixture.owner_user_id,
+            request_id=uuid4(),
+            reason=None,
+            created_at=func.now(),
+            expires_at=func.now() + text("interval '1 hour'"),
+        )
+    )
+    body = _single_request(
+        fixture,
+        fixture.member_user_id,
+        fixture.voice_channel_id,
+        "speak",
+    )
+
+    async with _provider_client(database_connection) as client:
+        active = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+        await database_connection.execute(
+            update(MemberMute)
+            .where(MemberMute.id == mute_id)
+            .values(
+                revoked_at=func.now(),
+                revoked_by_user_id=fixture.owner_user_id,
+            )
+        )
+        revoked = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+        await database_connection.execute(
+            update(MemberMute)
+            .where(MemberMute.id == mute_id)
+            .values(
+                created_at=func.now() - text("interval '2 hours'"),
+                expires_at=func.now(),
+                revoked_at=None,
+                revoked_by_user_id=None,
+            )
+        )
+        exact_boundary = await client.post(
+            ENDPOINT,
+            json=body,
+            headers=_authorized_headers(),
+        )
+
+    assert active.status_code == 404
+    assert revoked.status_code == 200
+    assert exact_boundary.status_code == 200
+
+
+@pytest.mark.integration
+async def test_speak_wrong_channel_kind_keeps_the_non_discoverable_denial(
+    database_connection: AsyncConnection,
+) -> None:
+    fixture = await _seed_access_fixture(database_connection)
+    body = _single_request(
+        fixture,
+        fixture.member_user_id,
+        fixture.text_channel_ids[0],
+        "speak",
+    )
+
+    async with _provider_client(database_connection) as client:
+        response = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+
+    assert response.status_code == 404
+    assert response.json() == {"allowed": False}
+    assert response.headers["Cache-Control"] == "no-store"
