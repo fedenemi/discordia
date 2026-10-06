@@ -2,7 +2,7 @@
 
 This router is mounted separately from the public ``/servers`` routes. It has
 no mutation routes: approved services receive current read-only decisions from
-the Servers-owned membership, role, and channel state.
+the Servers-owned membership, role, channel, and temporary moderation state.
 """
 
 from typing import Annotated
