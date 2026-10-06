@@ -45,6 +45,16 @@ same protected Gateway adapter. Both clients support text/voice metadata and
 refresh server navigation after creation. Web and physical Android have local
 integrated evidence through Gateway and Servers. See `docs/channels-ui.md`.
 
+Web and Mobile category organization use the DIS-221 Servers contract through
+that same adapter. Navigation renders synthetic **General** first and then the
+persisted categories in Servers order. Members with the current management
+capability can create categories, move a channel with its observed version, or
+return it to General; Servers reauthorizes every mutation. Navigation rejects a
+missing category collection or a channel that references an unknown category,
+so an incomplete response cannot silently hide channels. Automated client
+coverage is present; persistence after reload still needs integrated Gateway →
+Servers and physical Android acceptance. See `docs/channels-ui.md`.
+
 Web and Mobile channel deletion use the Servers name-confirmation contract through
 the shared Gateway adapter. Both remove an acknowledged deletion from navigation;
 the downstream purge remains asynchronous. Mobile still needs physical Android
