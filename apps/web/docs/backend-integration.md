@@ -35,6 +35,24 @@ results for the person to inspect by refreshing the server list. The response
 acknowledges the immediate access fence; Communications and Notifications purge
 their data asynchronously. See [the UI decision](../../../docs/adr/0001-channel-deletion-ui.md).
 
+## Category organization
+
+Web reads the complete category collection and each channel's `category_id` and
+`version` from protected server navigation. The shared adapter rejects navigation
+without `categories` or with a channel that references an unknown category, so
+the screen cannot report success while hiding that channel. **General** is a
+synthetic first group for channels whose category is `null`; persisted categories
+follow in the order returned by Servers.
+
+When `can_delete_channels` is true, Web exposes category creation and channel
+placement controls. `POST /api/v1/servers/{server_id}/categories` creates a
+category; `PATCH /api/v1/servers/{server_id}/channels/{channel_id}` sends the
+selected `category_id` and observed version, with `null` returning the channel to
+General. The capability only controls presentation: Servers authorizes each
+request. Moves are not retried automatically, and a conflict leaves the current
+grouping visible until navigation is refreshed. Live persistence after reload
+still requires the DIS-221 Servers contract through Gateway.
+
 ## Registration response recovery
 
 The shared Gateway registration client treats only an exact `504` from
@@ -172,6 +190,7 @@ service code.
 | Save the current profile                       | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                     |
 | Create or open a server                        | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter                  |
 | Create text or voice channel metadata          | Versioned HTTP through the gateway                            | Integrated and verified locally                           |
+| Create categories and move channels            | Versioned HTTP through the gateway                            | Client integrated; live persistence pending               |
 | Load server and channel unread indicators      | Versioned HTTP through the gateway                            | Web integrated; live verification pending                 |
 | Change a role or load a remote list or history | Versioned HTTP through the gateway                            | Frontend integration pending                              |
 | Deliver a live channel message                 | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required |
