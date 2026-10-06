@@ -12,7 +12,7 @@ class StubConnection:
     def __init__(
         self,
         *,
-        readiness: tuple[bool, bool, bool] | None = (True, True, True),
+        readiness: tuple[bool, bool, bool, bool] | None = (True, True, True, True),
         error: Exception | None = None,
         delay: float = 0,
     ) -> None:
@@ -95,7 +95,7 @@ def test_readyz_returns_ok_and_terminates_probe_connection(
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-    assert health.EXPECTED_DATABASE_REVISION == "0003_owner_membership_backfill"
+    assert health.EXPECTED_DATABASE_REVISION == "0004_member_mutes"
     assert connector.calls == 1
     assert connector.last_kwargs["timeout"] == settings.health.readiness_timeout_seconds
     assert connector.last_kwargs["command_timeout"] == settings.health.readiness_timeout_seconds
@@ -121,16 +121,17 @@ def test_readyz_returns_503_when_database_connect_fails(
 @pytest.mark.parametrize(
     ("readiness", "expected_status"),
     [
-        pytest.param((False, True, True), 503, id="revision-0001"),
-        pytest.param((True, False, True), 503, id="missing-schema"),
-        pytest.param((True, True, False), 503, id="missing-visibility-index"),
+        pytest.param((False, True, True, True), 503, id="revision-0003"),
+        pytest.param((True, False, True, True), 503, id="missing-schema"),
+        pytest.param((True, True, False, True), 503, id="missing-visibility-index"),
+        pytest.param((True, True, True, False), 503, id="missing-mute-index"),
         pytest.param(None, 503, id="missing-query-result"),
     ],
 )
 def test_readyz_rejects_an_old_revision_or_missing_schema_component(
     monkeypatch: pytest.MonkeyPatch,
     settings: Settings,
-    readiness: tuple[bool, bool, bool] | None,
+    readiness: tuple[bool, bool, bool, bool] | None,
     expected_status: int,
 ) -> None:
     connection = StubConnection(readiness=readiness)
