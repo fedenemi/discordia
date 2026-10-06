@@ -27,6 +27,12 @@ directly.
 Permission decisions remain inside Servers. Do not duplicate permission truth in
 the gateway or another service merely to avoid a contract.
 
+The shared role representation, administration rules, and member-data boundary
+are recorded in the [role administration contract](adr/0007-role-administration-contract.md).
+Servers remains the data and policy owner; future App Web and Mobile adapters
+consume role APIs through Gateway. The role-management routes and schemas are
+not implemented in this revision and are not live OpenAPI promises.
+
 ## Gateway contract
 
 Clients access Servers only through the versioned `/api/v1/servers` public path.
