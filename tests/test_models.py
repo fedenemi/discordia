@@ -1,11 +1,12 @@
-from sqlalchemy import ForeignKeyConstraint
+from sqlalchemy import ForeignKeyConstraint, UniqueConstraint
 
 from app.db.base import Base
-from app.modules.community.models import Channel, Server
+from app.modules.community.models import Channel, MemberMute, Server
 
 EXPECTED_TABLES = {
     "servers",
     "memberships",
+    "member_mutes",
     "invitations",
     "categories",
     "channels",
@@ -60,12 +61,47 @@ def test_text_channel_visibility_index_matches_keyset_query() -> None:
     assert str(index.dialect_options["postgresql"]["where"]) == "kind = 'text'"
 
 
+def test_member_mute_constraints_scope_identity_and_membership_incarnation() -> None:
+    constraints = {constraint.name: constraint for constraint in MemberMute.__table__.constraints}
+    request_identity = constraints["uq_member_mutes_server_actor_request"]
+    membership = constraints["fk_member_mutes_membership"]
+
+    assert isinstance(request_identity, UniqueConstraint)
+    assert [column.name for column in request_identity.columns] == [
+        "server_id",
+        "created_by_user_id",
+        "request_id",
+    ]
+    assert isinstance(membership, ForeignKeyConstraint)
+    assert [element.target_fullname for element in membership.elements] == [
+        "memberships.server_id",
+        "memberships.id",
+    ]
+    assert {element.ondelete for element in membership.elements} == {"CASCADE"}
+
+
+def test_member_mute_access_index_matches_current_decision_query() -> None:
+    index = next(
+        index
+        for index in MemberMute.__table__.indexes
+        if index.name == "ix_member_mutes_server_membership_expires_at"
+    )
+
+    assert [column.name for column in index.columns] == [
+        "server_id",
+        "membership_id",
+        "expires_at",
+    ]
+    assert index.unique is False
+    assert str(index.dialect_options["postgresql"]["where"]) == "revoked_at IS NULL"
+
+
 def test_all_server_id_columns_have_direct_ownership_foreign_keys() -> None:
     tables_with_server_id = [
         table for table in Base.metadata.tables.values() if "server_id" in table.c
     ]
 
-    assert len(tables_with_server_id) == 10
+    assert len(tables_with_server_id) == 11
     for table in tables_with_server_id:
         assert any(
             foreign_key.parent.name == "server_id" and foreign_key.target_fullname == "servers.id"
