@@ -45,6 +45,10 @@ class ChannelAccessVerifier(Protocol):
         """Require current voice admission for the requested server and channel."""
         ...
 
+    async def can_speak(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
+        """Require current signaling permission for the requested voice channel."""
+        ...
+
     async def can_manage_messages(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
         """Return Servers' current decision for deleting another member's message."""
         ...
@@ -86,6 +90,10 @@ class DefaultChannelAccessVerifier:
 
     async def can_connect_voice(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
         """Deny voice without Servers; standalone mode cannot establish channel kind."""
+        return False
+
+    async def can_speak(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
+        """Deny signaling without the authoritative mute decision from Servers."""
         return False
 
     async def can_manage_messages(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
@@ -426,6 +434,22 @@ class HttpServersChannelAccessVerifier:
         """
         return await self._check_access(
             user_id, channel_id, server_id=server_id, permission="connect_voice"
+        )
+
+    async def can_speak(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
+        """Require the current mute-aware signaling decision for a voice channel.
+
+        ``speak`` is separate from ``connect_voice``: a muted member can remain a
+        member of the room's server but must not establish or continue signaling.
+        A matching server and voice-kind response is required so a text-channel
+        decision cannot be reused as a voice grant.
+        """
+        return await self._check_access(
+            user_id,
+            channel_id,
+            server_id=server_id,
+            permission="speak",
+            require_voice=True,
         )
 
     async def can_manage_messages(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:

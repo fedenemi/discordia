@@ -271,6 +271,18 @@ class ConnectionManager:
                 with suppress(WebSocketDisconnect, RuntimeError):
                     await self.send_json(sub.websocket, event)
 
+    async def handle_permissions_changed(self, user_id: UUID, server_id: UUID) -> None:
+        """Revalidate only this process's affected voice participants.
+
+        Servers remains the authorization authority: the broker payload is an
+        invalidation hint, so duplicates and delayed messages simply cause another
+        current ``speak`` query. Unlike membership or session revocation, a mute
+        preserves the authenticated WebSocket, text subscriptions, and watches; only
+        voice participation in the named server can be withdrawn.
+        """
+        if self.voice is not None:
+            await self.voice.revalidate_user(user_id, server_id)
+
     def is_subscribed(self, websocket: WebSocket, channel_id: UUID) -> bool:
         """Probe whether one socket is currently actively subscribed to a channel."""
         return websocket in self._subscriptions.get(channel_id, {})

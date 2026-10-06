@@ -2,8 +2,9 @@
 
 Voice extends the existing authenticated `/ws` connection. Gateway's handshake
 identifies the user and login session; Communications asks Servers for current
-channel access: `connect_voice` to join, `view_channels` to observe. Text commands and history are unchanged. Web and Android
-consume this same protocol; clients own microphones, peer connections and media.
+channel access: `connect_voice` and `speak` to join or signal, `view_channels` to
+observe. Text commands and history are unchanged. Web and Android consume this same
+protocol; clients own microphones, peer connections and media.
 
 ## Client commands
 
@@ -52,6 +53,24 @@ Codes are `invalid_voice_command`, `voice_forbidden`, `voice_unavailable`,
 `left`, `switched`, `disconnected`, `access_revoked`, `channel_deleted`,
 `unavailable`, and `shutdown`.
 
+## Permission changes and temporary mutes
+
+Servers is the authority for temporary mutes. It publishes
+`servers.permissions_changed.v1` after creating or manually revoking a mute;
+Communications receives the event on each instance's durable revocation queue,
+validates its envelope, and rechecks current `connect_voice` and `speak` decisions.
+The event is an invalidation hint, never an authorization lease: duplicate, delayed,
+or out-of-order messages cannot make a member admitted or muted locally. Natural
+expiry has no punctual event, so the next join, signal, or periodic maintenance check
+also rechecks Servers.
+
+If the current check denies access, Communications removes the matching local voice
+participant and sends `voice_left` with `reason: "access_revoked"`; its peers receive
+the replacement roster. The authenticated WebSocket remains open, as do text and
+authorized observation capabilities. After an unmute or expiry, the client must send
+a fresh `voice_join`; access recovery does not re-create a participant automatically.
+New joins or signals denied by the current check return `voice_forbidden`.
+
 ## Authorized observers
 
 Watching uses the existing authenticated socket and requires current Servers
@@ -89,6 +108,8 @@ fresh watch. See [ADR 0004](adr/0004-authorized-voice-observers.md).
 - `voice_joined` confirms **local admission**. Each subsequent roster replaces
   the previous list for that room. Remote discovery is eventual: an initial
   roster may contain only the caller. Repeated/identical rosters are normal.
+- Local admission requires both current `connect_voice` and `speak` decisions.
+  `connect_voice` alone does not permit a muted member to negotiate WebRTC.
 - One socket occupies one voice room. Tabs/devices are independent participants,
   even for the same account. Never expose or use login session IDs as peer IDs.
 - Repeating a join to the current room preserves its participant ID. A new room
@@ -129,10 +150,14 @@ voice also fails closed: a current grant cannot be established. This withdraws v
 admission, not the login session.
 
 There is no new environment setting or migration. Servers must implement the
-`connect_voice` decision before voice can be admitted; standalone mode denies it.
-Rolling back Communications removes these additive commands; clients should stop
-voice on disconnect/errors and can keep using text. STUN/TURN configuration and
-actual audio tests belong to the client implementations. See [ADR 0003](adr/0003-transient-voice-rooms.md).
+`connect_voice` and `speak` decisions before voice can be admitted; standalone mode
+denies them. Rolling back Communications removes immediate active-voice invalidation
+and the `speak` gate; it does not change Servers' text authorization. Clients should
+stop voice on `voice_left` or disconnect/errors and can keep using text. Removing a
+participant prevents future signaling and requests peers to close their connections,
+but cannot prove that a modified peer stopped direct media on an already-established
+P2P connection. STUN/TURN configuration and actual audio tests belong to the client
+implementations. See [ADR 0003](adr/0003-transient-voice-rooms.md).
 
 ## Own microphone state
 
