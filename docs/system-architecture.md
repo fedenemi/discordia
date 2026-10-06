@@ -29,7 +29,7 @@ flowchart TB
     communications["Communications · 2 local instances<br/>Messages and signaling"]
     notifications["Notifications<br/>Channel activity, membership projections, per-channel and global trusted-header read progress,<br/>and recovery email delivery implemented;<br/>provider switch disabled until prerequisites"]
     usersDb[("Users PostgreSQL<br/>6 tables")]
-    serversDb[("Servers PostgreSQL<br/>12 tables")]
+    serversDb[("Servers PostgreSQL<br/>13 tables")]
     communicationsDb[("Communications MongoDB<br/>3 collections")]
     notificationsDb[("Notifications PostgreSQL<br/>6 tables")]
     users --> usersDb
@@ -47,7 +47,7 @@ flowchart TB
   users -->|Password-recovery email work| broker
   users -. "Other security events" .-> broker
   servers -->|Committed membership joins| broker
-  servers -. "Other access events" .-> broker
+  servers -->|Permission-change invalidation| broker
   servers -->|Channel deletion request| broker
   communications -->|Message activity / history-purge receipt| broker
   notifications -->|Channel-state purge receipt| broker
@@ -58,7 +58,7 @@ flowchart TB
   broker -->|Channel deletion request| notifications
   broker -->|Channel deletion request| communications
   broker -->|Purge receipts| servers
-  broker -. "Other security / access events" .-> communications
+  broker -. "Permission invalidation pending · DIS-217" .-> communications
 
   subgraph pending["External and realtime integrations · pending"]
     smtp["Email delivery<br/>Mailpit provisioned locally; production provider TBD"]
@@ -118,9 +118,10 @@ plus the
   authenticated realtime connections and channel access. It never transports
   media.
 - Servers is the source of truth for community membership, roles, channels, and
-  permissions. Communications requests current channel decisions from Servers
-  before admitting a connection; Notifications will request visibility pages
-  from the same provider when its remaining prerequisites are enabled.
+  permissions, including membership-scoped temporary mutes. Communications
+  requests current channel decisions from Servers before admitting a connection;
+  Notifications will request visibility pages from the same provider when its
+  remaining prerequisites are enabled.
 - Notifications reacts to business events and consumes Gateway-trusted identity;
   it does not become the source of truth for the business operation that produced
   an event.
@@ -151,6 +152,15 @@ plus the
   outbox row. Its worker publishes the event after the membership is authoritative;
   Notifications projects it later. See the
   [redemption decision](../../discordia-servers/docs/adr/0003-invitation-redemption.md).
+- Servers commits mute creation and manual revocation with an access-version
+  increment and `servers.permissions_changed.v1` outbox row. The payload names the
+  affected membership/user, `send_messages` and `speak`, restriction state,
+  optional effective deadline, actor and change time. It is an invalidation event:
+  consumers must tolerate duplicates and requery Servers. Natural expiry emits no
+  punctual event, and `access_version` is not an authorization lease. Production of
+  this event is implemented; Communications consumption and active connection
+  revalidation remain pending in DIS-217. See the Servers
+  [temporary mute decision](../../discordia-servers/docs/adr/0005-temporary-member-mutes.md).
 - Notifications consumes the Communications-owned
   `communications.message_created.v1` event with a monotonic channel-activity
   high-water mark and the Servers-owned `servers.membership_changed.v1` event
