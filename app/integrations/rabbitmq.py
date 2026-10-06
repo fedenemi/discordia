@@ -1,8 +1,9 @@
-"""Connect Servers' community outbox and deletion receipts to RabbitMQ.
+"""Connect Servers' community event outbox and deletion receipts to RabbitMQ.
 
-The exchange carries durable business events, while Servers owns a separate durable
-queue for the two acknowledgements. It is a work queue: multiple Servers instances
-compete for receipts because only one needs to update their shared PostgreSQL row.
+The exchange carries membership, permission-invalidation, and deletion events, while
+Servers owns a separate durable queue for the two deletion acknowledgements. It is a
+work queue: multiple Servers instances compete for receipts because only one needs to
+update their shared PostgreSQL row.
 """
 
 import asyncio
@@ -28,12 +29,13 @@ DEAD_LETTER_QUEUE = f"{ACK_QUEUE}.dlq"
 
 
 class RabbitMqCommunityTransport:
-    """Own a confirmed event publisher and deletion acknowledgement consumer.
+    """Own a confirmed community publisher and deletion acknowledgement consumer.
 
-    Publication requires a routable broker confirmation but cannot prove either
-    consumer finished. A receipt is acknowledged only after Servers commits its
-    matching tombstone update. Invalid receipts go to Servers' dead-letter queue;
-    database failures are requeued so neither owner is falsely marked complete.
+    Publication requires a routable broker confirmation but never proves a consumer
+    applied the event. Permission consumers must requery Servers and tolerate duplicate
+    stable IDs. A deletion receipt is acknowledged only after Servers commits its
+    matching tombstone update; invalid receipts dead-letter and transient database
+    failures requeue so neither remote owner is falsely marked complete.
     """
 
     def __init__(
