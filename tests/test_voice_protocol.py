@@ -85,6 +85,74 @@ async def test_voice_adapter_requires_explicit_voice_decision(status, body, allo
     [
         (200, {"allowed": True, "text_channel": False}, True),
         (200, {"allowed": True, "text_channel": True}, False),
+        (
+            200,
+            {"allowed": True, "server_id": str(uuid4()), "text_channel": False},
+            False,
+        ),
+        (200, {"allowed": True}, False),
+        (403, {"allowed": False}, False),
+        (404, {"allowed": False}, False),
+        (503, {}, False),
+    ],
+)
+async def test_speak_adapter_requires_current_matching_voice_decision(status, body, allowed):
+    """A mute decision is fail-closed and cannot be borrowed from another channel kind."""
+    import json
+
+    user, server, channel = uuid4(), uuid4(), uuid4()
+
+    async def handle(request):
+        assert json.loads(request.content) == {
+            "user_id": str(user),
+            "channel_id": str(channel),
+            "server_id": str(server),
+            "permission": "speak",
+        }
+        assert request.headers["X-Service-Authorization"] == "isolated-test"
+        response_body = dict(body)
+        response_body.setdefault("server_id", str(server))
+        return httpx.Response(status, json=response_body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        verifier = HttpServersChannelAccessVerifier(
+            ServersSettings(base_url="http://servers.test", service_credential="isolated-test"),
+            client=client,
+        )
+        assert await verifier.can_speak(user, channel, server) is allowed
+    assert await DefaultChannelAccessVerifier().can_speak(user, channel, server) is False
+
+
+async def test_speak_adapter_fails_closed_on_timeout_and_malformed_response():
+    """Provider failure or an invalid body never keeps voice transmission authorized."""
+    user, server, channel = uuid4(), uuid4(), uuid4()
+
+    async def timeout(_request):
+        raise httpx.ReadTimeout("Servers timed out")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(timeout)) as client:
+        verifier = HttpServersChannelAccessVerifier(
+            ServersSettings(base_url="http://servers.test", service_credential="isolated-test"),
+            client=client,
+        )
+        assert await verifier.can_speak(user, channel, server) is False
+
+    async def malformed(_request):
+        return httpx.Response(200, content=b"not-json")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(malformed)) as client:
+        verifier = HttpServersChannelAccessVerifier(
+            ServersSettings(base_url="http://servers.test", service_credential="isolated-test"),
+            client=client,
+        )
+        assert await verifier.can_speak(user, channel, server) is False
+
+
+@pytest.mark.parametrize(
+    "status,body,allowed",
+    [
+        (200, {"allowed": True, "text_channel": False}, True),
+        (200, {"allowed": True, "text_channel": True}, False),
         (200, {"allowed": True}, False),
         (404, {"allowed": False}, False),
         (503, {}, False),
