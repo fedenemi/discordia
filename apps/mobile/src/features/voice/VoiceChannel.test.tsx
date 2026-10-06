@@ -8,6 +8,7 @@ const runtime = vi.hoisted(() => ({
   attempts: [] as {
     join: ReturnType<typeof vi.fn>;
     close: ReturnType<typeof vi.fn>;
+    leave: ReturnType<typeof vi.fn>;
     options: {
       serverId: string;
       channelId: string;
@@ -21,6 +22,9 @@ const runtime = vi.hoisted(() => ({
 
 vi.mock('./mobileVoiceRoom', () => ({
   MobileVoiceRoom: class {
+    leave = vi.fn(() => {
+      this.options.onChange({ status: 'left', participants: [], connectedPeers: 0 });
+    });
     join = vi.fn(async () => {
       this.options.onChange({
         status: 'connecting',
@@ -126,6 +130,42 @@ afterEach(async () => {
 });
 
 describe('Android voice screen', () => {
+  it('leaves without navigating or accepting late events and permits a fresh join', async () => {
+    const back = vi.fn();
+    await mount('voice-1', back);
+    await press('Unirme a voz');
+    await act(async () => {
+      runtime.attempts[0].options.onChange({
+        status: 'joined',
+        participants: [],
+        connectedPeers: 1,
+      });
+    });
+    await press('Salir de voz');
+    expect(runtime.attempts[0].leave).toHaveBeenCalledOnce();
+    expect(back).not.toHaveBeenCalled();
+    expect(
+      text(root.container, 'Saliste de voz. El micrófono y el audio están apagados.'),
+    ).toBe(true);
+    await act(async () => {
+      runtime.attempts[0].options.onChange({
+        status: 'joined',
+        participants: [],
+        connectedPeers: 1,
+      });
+    });
+    expect(text(root.container, 'Participantes: 0')).toBe(false);
+    await press('Unirme a voz');
+    expect(runtime.attempts).toHaveLength(2);
+  });
+
+  it('can cancel a pending join without leaving the screen', async () => {
+    await mount();
+    await press('Unirme a voz');
+    await press('Cancelar unión');
+    expect(runtime.attempts[0].leave).toHaveBeenCalledOnce();
+    expect(text(root.container, 'Unirme a voz')).toBe(true);
+  });
   it('requires explicit join and blocks another join while admission is pending', async () => {
     await mount();
     expect(runtime.attempts).toHaveLength(0);

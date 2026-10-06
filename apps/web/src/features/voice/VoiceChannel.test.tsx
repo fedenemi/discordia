@@ -1,0 +1,116 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { VoiceRoomSnapshot } from './voiceRoom';
+import { VoiceChannel } from './VoiceChannel';
+
+const runtime = vi.hoisted(() => ({
+  attempts: [] as {
+    join: ReturnType<typeof vi.fn>;
+    close: ReturnType<typeof vi.fn>;
+    leave: ReturnType<typeof vi.fn>;
+    options: { onChange: (snapshot: VoiceRoomSnapshot) => void };
+  }[],
+}));
+vi.mock('../../core/config', () => ({
+  loadWebConfig: () => ({ apiBaseUrl: 'https://gateway.example.test' }),
+}));
+vi.mock('./voiceRoom', () => ({
+  WebVoiceRoom: class {
+    constructor(
+      readonly options: (typeof runtime.attempts)[number]['options'],
+    ) {
+      runtime.attempts.push(this);
+    }
+    join = vi.fn(async () => this.emit('connecting'));
+    close = vi.fn(() => this.emit('idle'));
+    leave = vi.fn(() => this.emit('left'));
+    emit(status: VoiceRoomSnapshot['status']) {
+      this.options.onChange({
+        status,
+        participants: [],
+        remoteStreams: new Map(),
+        connectedPeers: 0,
+      });
+    }
+  },
+}));
+
+const back = vi.fn();
+function mount() {
+  return render(
+    <VoiceChannel
+      serverId="server"
+      channelId="channel"
+      serverName="Servidor"
+      channelName="Sala"
+      refreshSession={vi.fn()}
+      back={back}
+    />,
+  );
+}
+beforeEach(() => {
+  runtime.attempts.length = 0;
+  vi.clearAllMocks();
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('Web voice controls', () => {
+  it('leaves without navigating, clears playback, ignores late state and allows a fresh join', async () => {
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+    await act(async () => {
+      runtime.attempts[0].options.onChange({
+        status: 'joined',
+        participants: [],
+        remoteStreams: new Map([['peer', {} as MediaStream]]),
+        connectedPeers: 1,
+      });
+    });
+    const audio = screen.getByLabelText(
+      'Audio de otro participante',
+    ) as HTMLAudioElement;
+    expect(audio.srcObject).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Salir de voz' }));
+    expect(runtime.attempts[0].leave).toHaveBeenCalledOnce();
+    expect(back).not.toHaveBeenCalled();
+    expect(audio.srcObject).toBeNull();
+    expect(
+      screen.queryByLabelText('Audio de otro participante'),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Saliste de voz');
+    await act(async () => {
+      runtime.attempts[0].options.onChange({
+        status: 'joined',
+        participants: [],
+        remoteStreams: new Map(),
+        connectedPeers: 1,
+      });
+    });
+    expect(
+      screen.queryByRole('button', { name: 'Salir de voz' }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+    expect(runtime.attempts).toHaveLength(2);
+  });
+
+  it('cancels a pending join and closes the current attempt on navigation', () => {
+    const { unmount } = mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar unión' }));
+    expect(runtime.attempts[0].leave).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+    unmount();
+    expect(runtime.attempts[1].close).toHaveBeenCalledOnce();
+  });
+});
