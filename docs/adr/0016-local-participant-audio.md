@@ -25,5 +25,6 @@ current participant by participant ID, so another tab of the same account remain
 independently selectable.
 
 No backend contract, dependency, environment variable or migration changes.
-Unit tests cover isolation, late tracks, unmute and cleanup; audible three-person
-Web/Android acceptance must be checked on actual supported clients.
+Unit tests cover isolation, late tracks, unmute and cleanup. Three browser
+controllers passed synthetic audio isolation and restoration with actual WebRTC.
+Native Android and cross-client listening still need device acceptance.

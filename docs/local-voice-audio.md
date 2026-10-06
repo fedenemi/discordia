@@ -30,8 +30,15 @@ pending.
 131 Web tests, 156 Mobile tests, Web build and Android/iOS exports. Expo reported
 only the environment warning that `FORCE_COLOR` overrides `NO_COLOR`.
 
-A headless Chrome probe using three production Web voice controllers established
-all peer connections and exchanged RTP through an in-process signaling fixture.
-Its baseline had zero audio energy before muting, with both generated tones and
-a file-backed test microphone. This probe is inconclusive for audible isolation
-and is not an acceptance pass; it also does not exercise Gateway or Android.
+A headless Chrome probe with three production Web voice controllers, playback
+sinks, a synthetic microphone and in-process signaling passed audio isolation.
+Before mute, Ana received Bruno and Carla and Carla received Bruno (RMS around
+0.035). Muting Bruno at Ana reduced only that receiver to zero while the other
+two remained above 0.013. Unmute restored Ana's Bruno receiver above 0.013;
+no signaling write or renegotiation occurred. Cleanup preserved login.
+
+The initial probe omitted playback sinks and reported zero baseline receiver
+energy despite active capture. Adding the sinks used by the production screen
+resolved that fixture problem. This verifies browser media behavior with synthetic
+audio; it does not exercise Gateway or native Android. Real Android listening
+and the Web–Android three-person case remain pending.
