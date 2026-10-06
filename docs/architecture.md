@@ -68,6 +68,29 @@ lookups and before writing; a member without either grant receives
 Navigation data does not authorize this mutation: Servers rechecks current
 membership and grants when the request is handled.
 
+## Temporary member moderation
+
+The three `/api/v1/servers/{server_id}/members/{membership_id}/mutes` routes
+delegate authorization, hierarchy, retry identity, expiry, and commit policy to
+`community/moderation.py`. `community/moderation_repository.py` owns the
+PostgreSQL statements and row locks. HTTP dependencies translate only the stable
+`403`, non-discoverable `404`, `409`, and `422` failures.
+
+Owners, administrators, and members with `ban_members` may mute a strictly
+lower-ranked membership. A non-owner cannot target themselves, the owner, or an
+equal/higher-ranked member. Mutations lock the server before the target and mute
+rows. That shared ordering serializes the time-dependent rule that only one mute
+may currently be effective; an exact actor/request retry returns its original
+row, while a conflicting command is rejected.
+
+`member_mutes` keeps the actor, request identity, optional reason, expiry, and
+revocation audit fields. Its composite `(server_id, membership_id)` foreign key
+attaches the restriction to one membership incarnation and cascades on membership
+deletion. Applying or manually revoking a mute increments `Server.access_version`
+and inserts one `servers.permissions_changed.v1` outbox row in the same transaction.
+The underlying role grants are never edited. See the
+[temporary member mute decision](adr/0005-temporary-member-mutes.md).
+
 ## Internal channel-access provider
 
 `POST /internal/v1/channel-access-decisions` is mounted separately from the
@@ -91,11 +114,16 @@ on every request; it returns text channels only and is backed by the partial
 `ix_channels_server_text_created_at_id` keyset index. No channel overrides,
 role management, caching, events, or mutations belong to this boundary.
 
-La decisión `connect_voice` exige un canal de voz y, para miembros ordinarios,
-`view_channels` junto con `connect_voice`. Propietario y administrador conservan
-su excepción de permisos, nunca del tipo de canal. El resultado usa el contrato
-existente con `text_channel: false`; la versión describe el estado consultado,
-no un permiso permanente. Véase la [decisión de entrada a voz](adr/0004-voice-channel-admission.md).
+`connect_voice` and `speak` both require a voice channel and, for ordinary
+members, `view_channels` plus the requested grant. Owners and administrators
+bypass those explicit grants, never the channel kind. A current member mute is
+an additional predicate for `send_messages` and `speak`, applied after those
+grant shortcuts so even owners and administrators remain restricted. It does
+not affect `view_channels` or `connect_voice`. PostgreSQL evaluates the exclusive
+`expires_at > clock_timestamp()` boundary in the same statement as membership,
+grants, and channel kind; the decision is current at that statement, not a lease.
+See the [voice admission decision](adr/0004-voice-channel-admission.md) and
+[temporary member mute decision](adr/0005-temporary-member-mutes.md).
 
 ## Persistence and lifecycle
 
@@ -106,9 +134,10 @@ startup must not call `create_all()` or apply migrations.
 
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout.
+with a bounded timeout. Readiness requires migration `0004_member_mutes`, the
+`member_mutes` table, and its current-mute lookup index.
 
-## Channel deletion delivery
+## Community event delivery
 
 The delete request removes the channel row and commits a tombstone plus one
 `servers.channel_deleted.v1` outbox event. When RabbitMQ is configured, the
@@ -118,6 +147,14 @@ receipt consumer binds one durable queue to
 `notifications.channel_state_deleted.v1`; it validates the original event ID
 against Servers' outbox before marking either owner complete. See the
 [deletion event decision](adr/0002-channel-deletion-events.md).
+
+The same publisher sends `servers.membership_changed.v1` and
+`servers.permissions_changed.v1`. Permission-change payloads identify the target
+membership/user, affected `send_messages` and `speak` permissions, restriction
+state, optional effective deadline, actor, change time, and access version.
+Broker confirmation does not prove a consumer updated a connection; consumers
+must tolerate duplicate stable event IDs and requery Servers. Communications
+consumption and active connection enforcement remain pending in DIS-217.
 
 ## Invitation management
 
