@@ -17,6 +17,7 @@ import aio_pika
 from aio_pika.abc import AbstractExchange, AbstractRobustChannel, AbstractRobustConnection
 
 from app.core.config import RabbitMQSettings
+from app.integrations.schemas import PermissionsChangedEventEnvelope
 from app.modules.messages.exceptions import ChannelDeletionContractError
 from app.modules.messages.schemas import ChannelDeletedEventEnvelope
 
@@ -155,15 +156,21 @@ class RevocationHandler(Protocol):
         """Evict every local channel subscription after channel deletion."""
         ...
 
+    async def handle_permissions_changed(self, user_id: UUID, server_id: UUID) -> None:
+        """Requery current voice permission after a Servers invalidation."""
+        ...
+
 
 class RabbitMQRevocationConsumer:
-    """Turn durable identity and membership events into local socket eviction.
+    """Turn durable identity and permission events into local enforcement.
 
     Each Communications process owns a uniquely named durable queue because every
     process may own a socket for the affected identity. The queue retains revocations
     across a temporary consumer disconnect; sharing its name between processes would
-    load-balance events and violate broadcast enforcement. New handshakes are rejected
-    independently through Gateway's synchronous session check.
+    load-balance events and violate broadcast enforcement. Permission changes do not
+    close authenticated sockets: they are invalidation hints that make the local voice
+    owner requery Servers. New handshakes are rejected independently through Gateway's
+    synchronous session check.
     """
 
     def __init__(
@@ -182,7 +189,7 @@ class RabbitMQRevocationConsumer:
         """Create this process's revocation queue and begin broker callbacks.
 
         The durable queue name is the stable identity of this Communications process.
-        Binding both versioned routing keys ensures events published during a temporary
+        Binding each versioned routing key ensures events published during a temporary
         disconnect remain available after reconnect. Distinct process queue names make
         this broadcast enforcement rather than competing-worker load balancing.
         """
@@ -219,6 +226,7 @@ class RabbitMQRevocationConsumer:
         await queue.bind(exchange, routing_key="servers.membership_changed.v1")
         await queue.bind(exchange, routing_key="users.session_revoked.v1")
         await queue.bind(exchange, routing_key="servers.channel_deleted.v1")
+        await queue.bind(exchange, routing_key="servers.permissions_changed.v1")
 
         self._consumer_tag = await queue.consume(self._on_message)
 
@@ -258,6 +266,14 @@ class RabbitMQRevocationConsumer:
                     )
                     return
 
+                if routing_key == "servers.permissions_changed.v1":
+                    envelope = PermissionsChangedEventEnvelope.model_validate(data)
+                    await self._handler.handle_permissions_changed(
+                        envelope.payload.user_id,
+                        envelope.payload.server_id,
+                    )
+                    return
+
                 user_id_raw: str | None = None
                 session_id_raw: str | None = None
                 if routing_key == "servers.membership_changed.v1":
@@ -284,7 +300,7 @@ class RabbitMQRevocationConsumer:
                         raise TypeError("event session_id must be a string")
                     session_id = UUID(session_id_raw)
             except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as exc:
-                logger.warning("Discarding malformed revocation event: %s", exc)
+                logger.warning("Discarding malformed revocation event: %s", type(exc).__name__)
                 return
 
             # Handler failures are transient from the consumer's point of view. Let
@@ -333,6 +349,10 @@ class MemoryRevocationConsumer:
     ) -> None:
         """Simulate channel deletion on local sockets."""
         await self._handler.handle_channel_deletion(channel_id, server_id, deletion_event_id)
+
+    async def simulate_permissions_changed(self, user_id: UUID, server_id: UUID) -> None:
+        """Simulate a valid invalidation without treating it as authorization."""
+        await self._handler.handle_permissions_changed(user_id, server_id)
 
     async def start(self) -> None:
         """No-op start for memory consumer."""
