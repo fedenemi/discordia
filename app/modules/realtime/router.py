@@ -58,6 +58,7 @@ from app.modules.realtime.voice_schemas import (
     VoiceCommand,
     VoiceJoin,
     VoiceLeave,
+    VoiceSetMicrophone,
     VoiceUnwatch,
     VoiceWatch,
 )
@@ -435,6 +436,8 @@ async def _handle_voice(websocket: WebSocket, data: dict[str, Any], manager: Con
             await manager.voice.join(websocket, command)
         elif isinstance(command, VoiceLeave):
             await manager.voice.leave(websocket, command)
+        elif isinstance(command, VoiceSetMicrophone):
+            await manager.voice.set_microphone(websocket, command)
         elif isinstance(command, VoiceWatch):
             await manager.voice.watch(websocket, command)
         elif isinstance(command, VoiceUnwatch):
@@ -483,6 +486,7 @@ async def _dispatch_command(
     elif command_type in (
         "voice_join",
         "voice_leave",
+        "voice_set_microphone",
         "voice_signal",
         "voice_watch",
         "voice_unwatch",
