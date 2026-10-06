@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearActiveSession, setActiveSession } from '@discordia/shared';
+import {
+  clearActiveSession,
+  getActiveSession,
+  setActiveSession,
+} from '@discordia/shared';
 import { MobileVoiceRoom, type MobileVoiceSnapshot } from './mobileVoiceRoom';
 
 const native = vi.hoisted(() => ({ permission: vi.fn(), capture: vi.fn() }));
@@ -394,4 +398,49 @@ describe('Android voice room', () => {
     expect(second.states.at(-1)?.error).toContain('no respondió');
     expect(track.stop).toHaveBeenCalledTimes(2);
   });
+});
+
+describe('Android explicit departure', () => {
+  it('releases native media before sending leave, preserves login and permits a new attempt', async () => {
+    const { room, states } = createRoom();
+    const session = getActiveSession();
+    await room.join();
+    const socket = await admit();
+    await roster(socket);
+    const send = vi.spyOn(socket, 'send');
+    room.leave();
+    room.leave();
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(stream.release).toHaveBeenCalledOnce();
+    expect(peers[0].close).toHaveBeenCalledOnce();
+    expect(track.stop.mock.invocationCallOrder[0]).toBeLessThan(
+      send.mock.invocationCallOrder[0],
+    );
+    expect(socket.sent.filter(command => command.type === 'voice_leave')).toHaveLength(1);
+    expect(socket.readyState).toBe(3);
+    expect(states.at(-1)).toMatchObject({
+      status: 'left',
+      participants: [],
+      connectedPeers: 0,
+    });
+    expect(getActiveSession()).toBe(session);
+    const next = createRoom();
+    await next.room.join();
+    await admit();
+    expect(next.states.at(-1)?.status).toBe('joined');
+  });
+});
+
+it('completes native departure even when sending leave fails', async () => {
+  const { room, states } = createRoom();
+  await room.join();
+  const socket = await admit();
+  vi.spyOn(socket, 'send').mockImplementation(() => {
+    throw new Error('Transport closed');
+  });
+  expect(() => room.leave()).not.toThrow();
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(stream.release).toHaveBeenCalledOnce();
+  expect(socket.readyState).toBe(3);
+  expect(states.at(-1)?.status).toBe('left');
 });

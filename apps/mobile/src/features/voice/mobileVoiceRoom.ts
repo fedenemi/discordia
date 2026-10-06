@@ -14,7 +14,7 @@ import {
 } from '@discordia/shared';
 
 export type MobileVoiceSnapshot = Readonly<{
-  status: 'idle' | 'microphone' | 'connecting' | 'joined' | 'error';
+  status: 'idle' | 'microphone' | 'connecting' | 'joined' | 'left' | 'error';
   participants: readonly VoiceParticipant[];
   connectedPeers: number;
   error?: string;
@@ -374,6 +374,17 @@ export class MobileVoiceRoom {
     this.update('idle');
   }
 
+  /**
+   * Stop native audio immediately, without waiting for server confirmation. The
+   * dedicated voice socket closes too, providing disconnect cleanup if leave is
+   * lost; messaging and the login session keep their independent lifetimes.
+   */
+  leave(): void {
+    this.stop();
+    this.error = undefined;
+    this.update('left');
+  }
+
   private releaseMicrophone(stream: MediaStream): void {
     stream.getTracks().forEach(track => track.stop());
     stream.release();
@@ -383,17 +394,22 @@ export class MobileVoiceRoom {
   private stop(): void {
     this.active = false;
     clearTimeout(this.timer);
-    if (this.participantId)
-      this.send({
-        type: 'voice_leave',
-        request_id: randomUUID(),
-        participant_id: this.participantId,
-      });
-    this.socket?.close();
-    this.socket = undefined;
     for (const id of this.peers.keys()) this.removePeer(id);
     if (this.microphone) this.releaseMicrophone(this.microphone);
     this.microphone = undefined;
+    try {
+      if (this.participantId)
+        this.send({
+          type: 'voice_leave',
+          request_id: randomUUID(),
+          participant_id: this.participantId,
+        });
+    } catch {
+      // Native writes can fail during disconnect. Audio is already released;
+      // closing the dedicated socket remains the backend cleanup fallback.
+    }
+    this.socket?.close();
+    this.socket = undefined;
     this.participantId = undefined;
     this.participants = [];
     this.seenSignals.clear();
