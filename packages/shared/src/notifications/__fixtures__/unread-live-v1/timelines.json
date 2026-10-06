@@ -1,0 +1,331 @@
+{
+  "timelines": [
+    {
+      "id": "subscribe-to-baseline-race",
+      "acceptance": [2, 4, 7],
+      "starting_state": "The app has an old snapshot and has not subscribed to server 10000000-0000-4000-8000-000000000001.",
+      "actions": [
+        "The app sends notification.subscribe.v1 for the server.",
+        "Communications binds and authorizes the scope, then sends notification.ready.v1.",
+        "A committed unread change races with the first GET; if it arrives after ready, the server becomes dirty.",
+        "The app starts its first GET only after ready and retains dirty state while the response is in flight.",
+        "If the invalidation arrived during the GET, the app performs one serialized follow-up GET."
+      ],
+      "frames": [
+        "notification.ready.v1",
+        "notification.invalidate.v1 if the mutation is after ready"
+      ],
+      "http_results": [
+        "Initial GET returns 200; if its captured dirty generation is stale, one follow-up GET returns 200 with the final snapshot."
+      ],
+      "final_state": "The applied snapshot includes the committed change. A change before the GET snapshot is covered by the response; a change after it is covered by the dirty-generation follow-up."
+    },
+    {
+      "id": "mutation-during-in-flight-get",
+      "acceptance": [2, 4, 7],
+      "starting_state": "A GET for server 10000000-0000-4000-8000-000000000001 captured dirty generation 4.",
+      "actions": [
+        "Notifications commits a read-state mutation after the GET's repeatable-read snapshot begins.",
+        "Communications delivers an invalidation; the client increments the server dirty generation to 5.",
+        "The GET response for generation 4 returns.",
+        "The client may display it as interim state but keeps the scope dirty and issues one follow-up GET."
+      ],
+      "frames": ["notification.invalidate.v1 arrives while GET is in flight"],
+      "http_results": [
+        "GET captured at generation 4 returns 200 as interim data; follow-up GET at generation 5 returns 200 and becomes final."
+      ],
+      "final_state": "The second GET applies only if session and navigation generations still match; it includes the newer committed state."
+    },
+    {
+      "id": "overlapping-and-stale-http-responses",
+      "acceptance": [4, 7],
+      "starting_state": "The app has a GET for user 12000000-0000-4000-8000-000000000001 and session A in flight.",
+      "actions": [
+        "Session A is replaced by session B and the app increments its client generation.",
+        "A second GET starts for session B after B's ready frame.",
+        "Session A's response returns after session B's response."
+      ],
+      "frames": ["notification.ready.v1 for session B"],
+      "http_results": [
+        "Session B GET returns 200 and applies; late session A GET returns 200 but is discarded."
+      ],
+      "final_state": "The response captured under session A is discarded. Only session B's response can update the current UI."
+    },
+    {
+      "id": "partial-mark-all-503",
+      "acceptance": [2, 5, 7],
+      "starting_state": "Mark-all has two independently committed batches for one user's server scope.",
+      "actions": [
+        "Batch one advances progress and commits its publication revision in the same transaction.",
+        "The publisher delivers batch one's invalidation.",
+        "Batch two fails before commit and the API returns 503.",
+        "The app reconciles from the authoritative snapshot after either the invalidation or the failed mutation response."
+      ],
+      "frames": ["notification.invalidate.v1 for committed batch one"],
+      "http_results": [
+        "Mark-all returns 503 after batch two fails; following GET returns 200 with batch one's progress only."
+      ],
+      "final_state": "Progress from batch one is visible; batch two remains unchanged. A later successful batch creates a new invalidation. Earlier commits are never represented as rolled back."
+    },
+    {
+      "id": "activity-after-read-cutoff",
+      "acceptance": [2, 5, 7],
+      "starting_state": "A mark-all batch captures activity cutoff 40 for a channel.",
+      "actions": [
+        "The batch commits read progress through sequence 40 and its publication revision.",
+        "New channel activity at sequence 41 commits afterward and advances the activity scope revision.",
+        "The app receives one or both invalidations and reads the server snapshot."
+      ],
+      "frames": [
+        "notification.invalidate.v1 for the read cutoff",
+        "notification.invalidate.v1 for later activity, possibly coalesced"
+      ],
+      "http_results": [
+        "GET returns 200 with sequence 41 represented as unread."
+      ],
+      "final_state": "Sequence 41 remains unread. Both frames are safe duplicates because the snapshot is authoritative."
+    },
+    {
+      "id": "denied-requested-scope",
+      "acceptance": [2, 3, 4, 7],
+      "starting_state": "An authenticated user requests a syntactically valid server ID that Servers denies with the existing indistinguishable 404 decision.",
+      "actions": [
+        "Communications does not add the denied server to its subscription set.",
+        "Communications returns notification.error.v1 with code invalid_scope and no raw Servers body.",
+        "The client discards any stale snapshot for the denied scope."
+      ],
+      "frames": [
+        "notification.error.v1 with code invalid_scope and the requested server_id"
+      ],
+      "http_results": ["No snapshot GET is issued for the denied server."],
+      "final_state": "No event or channel identity for the denied scope reaches the client, and no user-supplied ID selects another user's feed."
+    },
+    {
+      "id": "replaced-or-revoked-session",
+      "acceptance": [3, 4, 7],
+      "starting_state": "Session A has a live socket and one snapshot GET in flight.",
+      "actions": [
+        "Users revokes session A or the app replaces it with session B.",
+        "Communications closes session A through the existing revocation consumer, or the app closes it after session B has a ready subscription and baseline.",
+        "The app clears session A's cached scope and ignores its late HTTP response."
+      ],
+      "frames": [
+        "Session A WebSocket closes on revocation; session B receives notification.ready.v1"
+      ],
+      "http_results": [
+        "Session B GET returns 200; any later session A response is discarded."
+      ],
+      "final_state": "Only session B's newly authorized snapshot can update the visible unread state."
+    },
+    {
+      "id": "access-token-expiry-and-refresh",
+      "acceptance": [3, 4, 7],
+      "starting_state": "A Web or Android access token is near expiry while its socket remains established.",
+      "actions": [
+        "The platform lifecycle refreshes the token through its existing Users flow.",
+        "The app opens a new Gateway-authenticated socket using the browser subprotocol or Android bearer header.",
+        "It subscribes, receives ready, and completes fresh snapshots before closing the previous socket."
+      ],
+      "frames": ["notification.ready.v1 on the newly authenticated socket"],
+      "http_results": [
+        "Fresh snapshot GET returns 200 under the same current session; prior-session responses are ignored."
+      ],
+      "final_state": "No credential appears in a URL or log; old in-flight results are rejected by generation. Gateway's inability to revalidate an established socket is covered by client reconnect."
+    },
+    {
+      "id": "broker-interruption",
+      "acceptance": [2, 5, 7],
+      "starting_state": "Two Communications processes have active sockets; RabbitMQ becomes unavailable while Notifications commits a change.",
+      "actions": [
+        "The durable coalescing outbox row remains pending and Notifications retries with bounded backoff.",
+        "Communications loses its process queue and stops claiming notification readiness.",
+        "The client receives a recovery control or detects the 4-second heartbeat/ack deadline, performs one snapshot GET, and marks the live feed degraded.",
+        "After RabbitMQ returns, each process binds a fresh queue, receives a healthy source checkpoint, and reauthorizes before ready."
+      ],
+      "frames": [
+        "notification.recovery_required.v1 or publisher_stale state",
+        "notification.ready.v1 after queue rebind and authorization",
+        "notification.heartbeat.v1 with healthy=true after recovery"
+      ],
+      "http_results": [
+        "A GET during outage may return 200 from Notifications or a retryable failure; after recovery a fresh GET returns 200."
+      ],
+      "final_state": "Snapshots can repair committed state during broker interruption; a failed GET remains visibly stale. No periodic unread polling runs."
+    },
+    {
+      "id": "notifications-and-communications-restart",
+      "acceptance": [2, 5, 7],
+      "starting_state": "Notifications has pending publication rows and two Communications processes own sockets.",
+      "actions": [
+        "Notifications restarts after one broker confirmation but before recording it; it retries the same publication UUID and revision under a new publisher epoch.",
+        "One Communications process restarts; its exclusive queue and sockets close.",
+        "The restarted Communications process creates a new queue and epoch, and clients authenticate and subscribe again.",
+        "Each client baselines from the existing snapshot after ready."
+      ],
+      "frames": [
+        "A duplicate internal publication is ignored by revision",
+        "notification.ready.v1 on each new socket",
+        "notification.heartbeat.v1 with the new source epoch"
+      ],
+      "http_results": [
+        "Each reconnect baseline GET returns 200 with the current snapshot."
+      ],
+      "final_state": "Duplicate internal invalidations are harmless, disconnected clients recover from current state, and the old process delivery sequence is never reused."
+    },
+    {
+      "id": "silent-dropped-signal-with-open-socket",
+      "acceptance": [2, 4, 5, 7],
+      "starting_state": "A new subscription has received ready, completed its initial GET, and acknowledged a healthy idle heartbeat with delivery_seq 0. It has since received and receipt-ACKed every source heartbeat through heartbeat_seq 17 and every state control through delivery_seq 9; the socket remains open.",
+      "actions": [
+        "Communications issues control 10, but the client does not observe that frame; the next two-second source heartbeat 18 advertises delivery_seq 10.",
+        "Because advertised 10 exceeds both actually received 9 and reconciled 9 by one, the client marks all active scopes stale and sends notification.resync.v1 with all=true.",
+        "The client ACKs the received heartbeat but keeps ACK delivery_seq at 9; it never ACKs unseen control 10. Repeated heartbeats advertising 10 do not start additional passes.",
+        "One authoritative recovery GET attempt runs for each active server scope. After all succeed, the client records reconciled-through 10, while its actually-received and ACK delivery counters remain 9.",
+        "A later healthy heartbeat repeats delivery_seq 10; no new GET occurs because the value is already covered by the successful baseline. If heartbeat/ACK traffic also stops, the feed becomes unhealthy within 4 seconds and reconnect baselines it."
+      ],
+      "frames": [
+        "notification.heartbeat.v1 with heartbeat_seq 1 and delivery_seq 0",
+        "notification.ack.v1 with heartbeat_seq 1 and delivery_seq 0",
+        "notification.invalidate.v1 delivery_seq 9",
+        "notification.heartbeat.v1 with heartbeat_seq 18 and delivery_seq 10",
+        "notification.resync.v1 with all=true",
+        "notification.ack.v1 with heartbeat_seq 18 and delivery_seq 9",
+        "A later notification.heartbeat.v1 with heartbeat_seq 19 repeats delivery_seq 10"
+      ],
+      "http_results": [
+        "The initial ready baseline returns 200 with no additional idle GET",
+        "One recovery GET per active server returns 200 within its 4-second deadline, or each failed scope remains visibly stale and unhealthy"
+      ],
+      "final_state": "A one-control loss is detected despite the one-step difference. The badge is repaired by the authoritative GET without acknowledging an unseen control; repeated idle heartbeats do not cause an unread-GET loop."
+    },
+    {
+      "id": "slow-client-and-overflow",
+      "acceptance": [4, 5, 7],
+      "starting_state": "A responsive client has 65 active server scopes. Its socket send queue has accumulated 64 distinct invalidations and is at capacity.",
+      "actions": [
+        "The 65th distinct scope overflows the detail queue. Communications replaces queued detail with one reserved all-scopes recovery control and pauses detail writes.",
+        "While paused, a new change for server 10000000-0000-4000-8000-000000000065 is coalesced in the bounded deferred_dirty set.",
+        "The app receives the recovery control and immediately receipt-ACKs its delivery_seq without waiting for any HTTP response; Communications resumes writes and drains the coalesced invalidation.",
+        "The app starts 65 one-second GETs with a concurrency limit of 8. The changed server is still waiting for its GET when the coalesced invalidation arrives, so that GET reads the new state.",
+        "The app keeps all scopes and feed health degraded until the ninth GET wave completes."
+      ],
+      "frames": [
+        "notification.recovery_required.v1 with all=true and reason=overflow",
+        "notification.ack.v1 for the received recovery control before the snapshot sweep",
+        "notification.invalidate.v1 for the deferred server scope"
+      ],
+      "http_results": [
+        "At most 8 snapshot GETs run concurrently; 65 successful one-second GETs complete in 9 waves, and the final server GET includes the change received during recovery."
+      ],
+      "final_state": "The socket stays open during the nine-wave sweep. Receipt-ACK does not claim recovery completion; bounded deferred changes are coalesced and included in final snapshots."
+    },
+    {
+      "id": "unresponsive-recovery-marker-closes",
+      "acceptance": [4, 5, 7],
+      "starting_state": "A socket's 64-scope queue overflows and Communications writes the reserved recovery control, but the client process is unresponsive and cannot receipt-ACK it.",
+      "actions": [
+        "Communications starts the 4-second receipt-ACK deadline when it writes notification.recovery_required.v1.",
+        "No ACK for the actually received marker arrives within 4 seconds.",
+        "Communications closes the socket; the app reconnects, receives a new ready, and performs a fresh authoritative baseline."
+      ],
+      "frames": [
+        "notification.recovery_required.v1 with all=true and reason=overflow",
+        "WebSocket close after the 4-second receipt-ACK deadline",
+        "notification.ready.v1 on the replacement socket"
+      ],
+      "http_results": [
+        "No GET completion is required to keep the old socket open; the new subscription baseline returns 200 or remains visibly stale if Notifications is unavailable."
+      ],
+      "final_state": "A genuinely unresponsive client is disconnected within the bounded deadline and can recover only through the new authenticated snapshot handoff."
+    },
+    {
+      "id": "two-poisoned-scopes-one-source-gap-interval",
+      "acceptance": [2, 4, 5, 7],
+      "starting_state": "The publisher epoch is 40000000-0000-4000-8000-000000000002 and source heartbeat 40 was caught up. One client has active subscriptions for servers 10000000-0000-4000-8000-000000000001 and 10000000-0000-4000-8000-000000000002.",
+      "actions": [
+        "A committed revision for server 10000000-0000-4000-8000-000000000001 repeatedly fails serialization. While it is unconfirmed, checkpoint 41 is caught_up=false and Communications sends one initial all-scope recovery control.",
+        "The client receipt-ACKs that control immediately and completes its first authoritative GETs for both servers; the server 2 snapshot completes at time T1.",
+        "After T1, a committed revision for server 10000000-0000-4000-8000-000000000002 also fails serialization. The publisher keeps checkpoints false while it retries the two rows serially; the client receives no changed event for either poison revision.",
+        "After five attempts per poison row, Notifications dead-letters only their metadata and confirms explicit false checkpoints 42 and 43 before marking each revision covered. No new initial sweep is started for the repeated false checkpoints.",
+        "Checkpoint 44 is the first caught_up=true checkpoint after both poison revisions are covered. Communications sends a final all-scope recovery control; the client receipt-ACKs it immediately and performs a final authoritative GET for both servers.",
+        "Both final snapshots include the two committed changes. Only after those GETs finish and the source heartbeat is fresh and healthy does the client clear degraded state."
+      ],
+      "frames": [
+        "notification.heartbeat.v1 with heartbeat_seq 41 and healthy=false",
+        "One initial notification.recovery_required.v1 with all=true and reason=source_gap after checkpoint 41",
+        "No outward frame for either discarded poison revision; false heartbeats 42 and 43 repeat the same delivery high-water",
+        "notification.heartbeat.v1 with heartbeat_seq 44 and healthy=true, followed by one final notification.recovery_required.v1 with all=true and reason=source_gap",
+        "A receipt ACK for each recovery control before its GET sweep completes"
+      ],
+      "http_results": [
+        "Initial GETs return 200 at T1 and predate the second server's later commit",
+        "Final GETs for both servers return 200; together, the server-scoped snapshots include both commits"
+      ],
+      "final_state": "The source-gap interval has one initial and one final bounded sweep. The second poison commit cannot escape the recovery barrier; the feed stays visibly degraded until the final snapshots resolve."
+    },
+    {
+      "id": "communications-consumer-poison-with-healthy-source",
+      "acceptance": [2, 3, 4, 5, 7],
+      "starting_state": "Notifications has a caught-up publisher. Communications processes A and B each own an exclusive queue and an authenticated session for user 12000000-0000-4000-8000-000000000001. Process A also owns an eligible session for user 12000000-0000-4000-8000-000000000002 and a separate session for user 12000000-0000-4000-8000-000000000003, who has no access to the event channel. The first two users currently pass Servers authorization for channel 11000000-0000-4000-8000-000000000001 in server 10000000-0000-4000-8000-000000000001.",
+      "actions": [
+        "Notifications commits one valid channel-activity publication for the authorized channel. RabbitMQ confirms it and routes the same event to both process queues; Notifications continues emitting caught_up=true checkpoints.",
+        "Process B validates the event and current Servers eligibility, then delivers the normal generic server invalidation to its matching user session.",
+        "Process A's normal invalidation delivery fails locally for its two eligible sessions on all 5 attempts. Its socket-heartbeat loop continues independently; while the serialized consumer is retrying and its last consumed checkpoint ages past 4 seconds, A reports healthy=false without changing the source caught_up value.",
+        "After attempt 5, A records only the event ID, type, and safe failure code in its metadata-only dead-letter queue. Because the event is valid and attributable, A registers one scoped recovery_required control for server 10000000-0000-4000-8000-000000000001 on each affected socket. The third user's socket receives no event-derived control or channel information.",
+        "A ACKs/skips the poison delivery after those controls are registered, without waiting for a false source checkpoint, any socket receipt ACK, or a GET response. It resumes serialized consumption and processes queued true checkpoints and later events.",
+        "The first user's app validates and immediately receipt-ACKs its recovery control, then starts a bounded snapshot GET for the server. The second user's app does not receipt-ACK; after 4 seconds A closes that socket, and the user reconnects through ready and a fresh authorized baseline.",
+        "While the first user's GET is in flight, Notifications commits and confirms a later change for the same server. Process A, now past the poison event, consumes and delivers its invalidation; the client's dirty generation advances while the GET remains pending.",
+        "The first GET returns an interim snapshot predating the later commit, so the client keeps the server dirty and runs one serialized follow-up GET. The follow-up returns the committed state; A and B continue consuming true checkpoints and the first user's feed becomes healthy after its snapshot and delivery high-water reconcile."
+      ],
+      "frames": [
+        "Process B sends notification.invalidate.v1 for the authorized server.",
+        "Process A sends notification.recovery_required.v1 with server_ids [10000000-0000-4000-8000-000000000001] and reason source_gap to the two eligible sockets only.",
+        "No notification frame contains the failed event metadata, channel ID, or activity details; the unrelated user's socket receives no event-derived frame.",
+        "The second user's socket closes after the 4-second recovery-control receipt-ACK deadline; a replacement notification.ready.v1 precedes its baseline.",
+        "Process A continues forwarding notification.heartbeat.v1 after consuming queued checkpoints with healthy=true and the caught-up source sequence."
+      ],
+      "http_results": [
+        "The first user's recovery GET returns 200 from a read point before the later change; one follow-up GET returns 200 with that commit.",
+        "The second user's reconnect baseline returns 200 with current authorized state.",
+        "No periodic unread GET runs during healthy idle time; only recovery, event invalidation, and reconnect cause snapshots."
+      ],
+      "final_state": "The Communications-local poison is repaired without a Notifications false checkpoint or reverse service protocol. Current recipient and Servers checks limit event-derived controls to eligible sockets, the unresponsive socket closes within the existing bound, changes during the recovery GET remain dirty, and process A resumes subsequent queue/checkpoint processing."
+    },
+    {
+      "id": "android-foreground-recovery",
+      "acceptance": [3, 4, 7],
+      "starting_state": "Android backgrounds the app after its socket is suspended; unread state may change while it is inactive.",
+      "actions": [
+        "Backgrounding causes no periodic unread GET.",
+        "On foreground, Android refreshes its token if needed, reconnects or restores the authenticated socket, and resubscribes visible navigation scopes.",
+        "After ready, it runs authoritative snapshots with the current session and navigation generations."
+      ],
+      "frames": ["notification.ready.v1 after foreground resubscription"],
+      "http_results": [
+        "Foreground snapshot GETs return 200 before the feed is reported healthy."
+      ],
+      "final_state": "Foreground UI reflects current unread state before it reports the feed healthy."
+    },
+    {
+      "id": "idle-and-burst-bounds",
+      "acceptance": [4, 5, 7],
+      "starting_state": "One healthy socket has 40 represented server scopes and no unread changes.",
+      "actions": [
+        "Source and socket heartbeats run every 2 seconds; they contain no unread values.",
+        "No snapshot GET occurs during ten minutes of healthy idle time.",
+        "A burst of duplicate invalidations for 40 scopes coalesces within the 64-scope queue.",
+        "The client serializes each scope's GET, runs at most 8 concurrently, and suppresses overlap."
+      ],
+      "frames": [
+        "notification.heartbeat.v1 every 2 seconds while idle",
+        "coalesced notification.invalidate.v1 frames during the burst"
+      ],
+      "http_results": [
+        "No GET during healthy idle time; at most 8 burst GETs run concurrently and each affected scope has one serialized final GET."
+      ],
+      "final_state": "Idle traffic is heartbeat-only; burst memory and HTTP concurrency remain bounded, and each final applied value comes from the HTTP snapshot."
+    }
+  ],
+  "contract": "DIS-272 unread-notifications-v1",
+  "source_revision": "ae630383c8287a2204487adbb9fda75be6c3a359"
+}

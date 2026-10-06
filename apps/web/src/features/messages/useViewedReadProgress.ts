@@ -5,8 +5,10 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import {
   unreadErrorMessage,
+  useOptionalNotificationSession,
   type ChannelMessage,
   type UnreadAdapter,
 } from '@discordia/shared';
@@ -89,59 +91,115 @@ function useVisibleSequence(
   return { listRef, visible };
 }
 
-/** Do not retry a failed write automatically. The failed boundary stays visible
- * until the person retries, while later visible arrivals may propose new progress.
+type MarkReadState = Readonly<{
+  request: MutableRefObject<AbortController | null>;
+  acknowledged: number;
+  failed: number;
+  setAcknowledged: Dispatch<SetStateAction<number>>;
+  setFailed: Dispatch<SetStateAction<number>>;
+  setError: Dispatch<SetStateAction<string>>;
+  setRetryCount: Dispatch<SetStateAction<number>>;
+  invalidate?: (serverId: string) => void;
+}>;
+
+/**
+ * A successful viewed-through write invalidates the server snapshot so unread
+ * badges reconcile from authoritative state. A failed boundary is not retried
+ * automatically, though a later visible boundary may proceed; unmount aborts the
+ * request and discards its late result.
  */
+function submitReadMutation(
+  perform: () => Promise<number>,
+  boundary: number,
+  controller: AbortController,
+  serverId: string,
+  state: MarkReadState,
+) {
+  state.setError('');
+  void perform()
+    .then((sequence) => {
+      if (!controller.signal.aborted) {
+        state.setAcknowledged((old) => Math.max(old, sequence));
+        state.invalidate?.(serverId);
+      }
+    })
+    .catch((failure: unknown) => {
+      if (!controller.signal.aborted) {
+        state.setFailed(boundary);
+        state.setError(unreadErrorMessage(failure));
+      }
+    })
+    .finally(() => {
+      if (state.request.current === controller) state.request.current = null;
+      if (!controller.signal.aborted) state.setRetryCount((count) => count + 1);
+    });
+}
+
+function startVisibleReadMutation(
+  args: Args,
+  visible: number,
+  state: MarkReadState,
+) {
+  if (
+    !args.adapter?.markChannel ||
+    state.request.current ||
+    visible <= state.acknowledged ||
+    visible <= state.failed
+  )
+    return;
+  const controller = new AbortController();
+  state.request.current = controller;
+  submitReadMutation(
+    () =>
+      args.adapter!.markChannel!(
+        args.serverId,
+        args.channelId,
+        visible,
+        controller.signal,
+      ),
+    visible,
+    controller,
+    args.serverId,
+    state,
+  );
+}
+
 function useMarkRead(args: Args, visible: number) {
+  const notificationSession = useOptionalNotificationSession();
+  const invalidate = notificationSession?.invalidate;
   const controller = useRef<AbortController | null>(null);
   const [acknowledged, setAcknowledged] = useState(0);
   const [failed, setFailed] = useState(0);
   const [retryCount, setRetryCount] = useState(0);
   const [error, setError] = useState('');
+  // Abort on unmount so a detached channel cannot publish mutation results.
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
-    if (
-      !args.adapter?.markChannel ||
-      controller.current ||
-      visible <= acknowledged ||
-      visible <= failed
-    )
-      return;
-    const next = new AbortController();
-    controller.current = next;
-    setError('');
-    void args.adapter
-      .markChannel(args.serverId, args.channelId, visible, next.signal)
-      .then((sequence) => {
-        if (!next.signal.aborted)
-          setAcknowledged((old) => Math.max(old, sequence));
-      })
-      .catch((failure: unknown) => {
-        if (!next.signal.aborted) {
-          setFailed(visible);
-          setError(unreadErrorMessage(failure));
-        }
-      })
-      .finally(() => {
-        if (controller.current === next) controller.current = null;
-        if (!next.signal.aborted) setRetryCount((count) => count + 1);
-      });
+    startVisibleReadMutation(args, visible, {
+      request: controller,
+      acknowledged,
+      failed,
+      setAcknowledged,
+      setFailed,
+      setError,
+      setRetryCount,
+      invalidate,
+    });
   }, [
     args.adapter,
     args.serverId,
     args.channelId,
+    invalidate,
     visible,
     acknowledged,
     failed,
     retryCount,
   ]);
-  return {
-    error,
-    retry: () => {
-      setFailed(0);
-      setRetryCount((count) => count + 1);
-    },
-  };
+  const retry = useCallback(() => {
+    setFailed(0);
+    setRetryCount((count) => count + 1);
+  }, []);
+  return { error, retry };
 }
 
 /** Web proposes a visible, gap-free boundary; Notifications owns the durable

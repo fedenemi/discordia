@@ -1,14 +1,22 @@
 import { act, createElement, type PropsWithChildren, type ReactNode } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
+import { Text, View } from 'react-native';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearActiveSession,
   createGatewayUnreadAdapter,
   setActiveSession,
+  NotificationSessionProvider,
   UnreadError,
   type ServerDetail,
   type UnreadAdapter,
+  type UnreadLiveAdapter,
 } from '@discordia/shared';
+import {
+  liveHarness,
+  session,
+  subscriptionId,
+} from '../../../../../packages/shared/src/notifications/unreadLive.test-support';
 
 import { ServerDetails, ServerList } from './ServerViews';
 
@@ -29,6 +37,10 @@ vi.mock('expo-router', () => ({
   useFocusEffect: (callback: () => void) => focus.callbacks.add(callback),
 }));
 vi.mock('expo-crypto', () => ({ randomUUID: vi.fn() }));
+vi.mock('expo-image-picker', () => ({
+  requestMediaLibraryPermissionsAsync: vi.fn(),
+  launchImageLibraryAsync: vi.fn(),
+}));
 
 vi.mock('react-native', () => {
   function host(name: string) {
@@ -83,15 +95,16 @@ vi.mock('../../core/mobileServersAdapter', () => ({
 vi.mock('./CreateChannelForm', () => ({ CreateChannelForm: () => null }));
 vi.mock('./DeleteChannelConfirmation', () => ({ DeleteChannelConfirmation: () => null }));
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
+vi.mock('../voice/VoiceChannel', () => ({ VoiceChannel: () => null }));
 
-const firstServer = { id: 'server-1', name: 'La Taberna' };
-const secondServer = { id: 'server-2', name: 'El Refugio' };
+const firstServer = { id: '10000000-0000-4000-8000-000000000001', name: 'La Taberna' };
+const secondServer = { id: '10000000-0000-4000-8000-000000000002', name: 'El Refugio' };
 const detail: ServerDetail = {
   ...firstServer,
   canDeleteChannels: false,
   channels: [
-    { id: 'text-1', name: 'general', kind: 'text' },
-    { id: 'voice-1', name: 'sala-de-voz', kind: 'voice' },
+    { id: '11000000-0000-4000-8000-000000000001', name: 'general', kind: 'text' },
+    { id: '11000000-0000-4000-8000-000000000003', name: 'sala-de-voz', kind: 'voice' },
   ],
 };
 
@@ -116,18 +129,24 @@ function button(root: TestInstance, label: string) {
 async function settle(action?: () => void) {
   await act(async () => {
     action?.();
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 12; i += 1) await Promise.resolve();
   });
 }
 
-async function renderList(unreadAdapter: UnreadAdapter) {
+async function renderList(unreadAdapter: UnreadAdapter, liveAdapter?: UnreadLiveAdapter) {
   const view: Root = createRoot({ textComponentTypes: ['Text'] });
+  const content = (
+    <ServerList create={vi.fn()} open={vi.fn()} unreadAdapter={unreadAdapter} />
+  );
   await settle(() =>
     view.render(
-      <ServerList create={vi.fn()} open={vi.fn()} unreadAdapter={unreadAdapter} />,
+      liveAdapter ? (
+        <NotificationSessionProvider adapter={unreadAdapter} liveAdapter={liveAdapter}>
+          {content}
+        </NotificationSessionProvider>
+      ) : (
+        content
+      ),
     ),
   );
   return view;
@@ -163,10 +182,225 @@ afterEach(() => {
 });
 
 describe('Mobile unread indicators', () => {
+  it('updates a nonselected server automatically while the list remains mounted (T5 / AC2,3)', async () => {
+    setActiveSession(session);
+    const live = liveHarness();
+    adapters.servers.list.mockResolvedValue({
+      servers: [firstServer, secondServer],
+      nextCursor: null,
+    });
+    let unread = false;
+    const readServer = vi.fn<UnreadAdapter['readServer']>(async id =>
+      snapshot(
+        id,
+        id === secondServer.id && unread,
+        id === secondServer.id && unread ? ['11000000-0000-4000-8000-000000000002'] : [],
+      ),
+    );
+    const view = await renderList({ readServer }, live.adapter);
+    expect(readServer).not.toHaveBeenCalled();
+    await settle(() => {
+      live.ready();
+      live.heartbeat();
+    });
+    unread = true;
+    await settle(() => live.invalidate('1', secondServer.id));
+    expect(button(view.container, 'Abrir El Refugio, actividad sin leer')).toBeDefined();
+    expect(button(view.container, 'Abrir La Taberna')).toBeDefined();
+    expect(readServer).toHaveBeenCalledTimes(3);
+    expect(adapters.servers.list).toHaveBeenCalledTimes(1);
+    expect(live.adapter.connect).toHaveBeenCalledTimes(1);
+    await act(async () => view.unmount());
+  });
+
+  it('retains the feed through route changes and keeps text-only indicators current (T5 / AC2,3)', async () => {
+    setActiveSession(session);
+    const live = liveHarness();
+    let unread = false;
+    const unreadAdapter: UnreadAdapter = {
+      readServer: vi.fn(async id =>
+        snapshot(
+          id,
+          unread,
+          unread
+            ? [
+                '11000000-0000-4000-8000-000000000001',
+                '11000000-0000-4000-8000-000000000003',
+              ]
+            : [],
+        ),
+      ),
+    };
+    const view: Root = createRoot({ textComponentTypes: ['Text'] });
+    const showRoute = (children: ReactNode) =>
+      view.render(
+        <NotificationSessionProvider adapter={unreadAdapter} liveAdapter={live.adapter}>
+          {children}
+        </NotificationSessionProvider>,
+      );
+    await settle(() =>
+      showRoute(
+        <ServerDetails
+          id={detail.id}
+          back={vi.fn()}
+          openChannel={vi.fn()}
+          unreadAdapter={unreadAdapter}
+        />,
+      ),
+    );
+    await settle(() => {
+      live.ready();
+      live.heartbeat();
+    });
+    // A conversation or profile route replaces the screen, while the provider stays mounted.
+    await settle(() =>
+      showRoute(
+        <View>
+          <Text>Conversation</Text>
+        </View>,
+      ),
+    );
+    unread = true;
+    await settle(() => live.invalidate('1', firstServer.id));
+    await settle(() =>
+      showRoute(
+        <ServerDetails
+          id={detail.id}
+          back={vi.fn()}
+          openChannel={vi.fn()}
+          unreadAdapter={unreadAdapter}
+        />,
+      ),
+    );
+    expect(
+      button(view.container, 'Abrir canal general, actividad sin leer'),
+    ).toBeDefined();
+    expect(text(view.container, 'Sin leer')).toBeDefined();
+    const voiceRow = button(view.container, '◖◗ sala-de-voz');
+    expect(voiceRow.props.disabled).not.toBe(true);
+    expect(voiceRow.props.accessibilityLabel).toBe('Abrir canal sala-de-voz');
+    expect(text(voiceRow, 'Sin leer')).toBeUndefined();
+    expect(
+      view.container.queryAll(
+        node => node.type === 'Text' && node.children.join('') === 'Sin leer',
+      ),
+    ).toHaveLength(1);
+    expect(live.adapter.connect).toHaveBeenCalledTimes(1);
+    expect(live.attempts[0].connection.close).not.toHaveBeenCalled();
+    await act(async () => view.unmount());
+  });
+
+  it('keeps scopes from every loaded page subscribed (T5 / AC1,3)', async () => {
+    setActiveSession(session);
+    const live = liveHarness();
+    adapters.servers.list
+      .mockResolvedValueOnce({ servers: [firstServer], nextCursor: 'page-2' })
+      .mockResolvedValueOnce({ servers: [secondServer], nextCursor: null });
+    const unreadAdapter: UnreadAdapter = {
+      readServer: vi.fn(async id => snapshot(id, false)),
+    };
+    const view = await renderList(unreadAdapter, live.adapter);
+    await settle(() => {
+      live.ready();
+      live.heartbeat();
+    });
+    await settle(() => button(view.container, 'Cargar más servidores').props.onPress());
+    expect(live.attempts[0].connection.setScopes).toHaveBeenLastCalledWith(
+      expect.arrayContaining([firstServer.id, secondServer.id]),
+      expect.any(String),
+    );
+    await settle(() => live.ready());
+    expect(button(view.container, 'Abrir La Taberna')).toBeDefined();
+    expect(button(view.container, 'Abrir El Refugio')).toBeDefined();
+    expect(live.adapter.connect).toHaveBeenCalledTimes(1);
+    await act(async () => view.unmount());
+  });
+
+  it('exposes stale recovery feedback and hides provider-uncertain/denied badges without blocking navigation (T5 / AC5,6)', async () => {
+    setActiveSession(session);
+    const live = liveHarness();
+    const readServer = vi
+      .fn<UnreadAdapter['readServer']>()
+      .mockResolvedValueOnce(
+        snapshot(firstServer.id, true, ['11000000-0000-4000-8000-000000000001']),
+      )
+      .mockRejectedValue(new UnreadError('service_unavailable'));
+    const view = await renderList({ readServer }, live.adapter);
+    await settle(() => {
+      live.ready();
+      live.heartbeat();
+    });
+    await settle(() => live.recover('1'));
+    expect(text(view.container, 'Actividad sin leer')).toBeDefined();
+    expect(
+      view.container.queryAll(
+        node =>
+          node.type === 'Text' && /desactualiz|recuper/i.test(node.children.join('')),
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(
+      view.container.queryAll(
+        node =>
+          node.props.accessibilityRole === 'alert' ||
+          node.props.accessibilityLiveRegion === 'polite',
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(
+      button(view.container, 'Abrir La Taberna, actividad sin leer').props.disabled,
+    ).not.toBe(true);
+    await settle(() => live.recover('2', 'provider_unavailable'));
+    expect(text(view.container, 'Actividad sin leer')).toBeUndefined();
+    expect(button(view.container, 'Abrir La Taberna').props.disabled).not.toBe(true);
+    await settle(() =>
+      live.emit({
+        type: 'notification.scope_revoked.v1',
+        subscription_id: subscriptionId,
+        server_id: firstServer.id,
+        delivery_seq: '3',
+      }),
+    );
+    expect(text(view.container, 'Actividad sin leer')).toBeUndefined();
+    await act(async () => view.unmount());
+  });
+
+  it('keeps partial mark-all feedback after a live later arrival (T5 / AC3,6)', async () => {
+    setActiveSession(session);
+    const live = liveHarness();
+    const readServer = vi
+      .fn<UnreadAdapter['readServer']>()
+      .mockResolvedValueOnce(
+        snapshot(firstServer.id, true, ['11000000-0000-4000-8000-000000000001']),
+      )
+      .mockResolvedValueOnce(snapshot(firstServer.id, false))
+      .mockResolvedValue(
+        snapshot(firstServer.id, true, ['11000000-0000-4000-8000-000000000001']),
+      );
+    const markAll = vi.fn(async () => {
+      throw new UnreadError('service_unavailable');
+    });
+    const view = await renderList({ readServer, markAll }, live.adapter);
+    await settle(() => {
+      live.ready();
+      live.heartbeat();
+    });
+    await settle(() => button(view.container, 'Marcar todo como leído').props.onPress());
+    expect(text(view.container, 'Actividad sin leer')).toBeUndefined();
+    expect(
+      text(view.container, 'La actividad sin leer no está disponible por el momento.'),
+    ).toBeDefined();
+    await settle(() => live.invalidate('1', firstServer.id));
+    expect(text(view.container, 'Actividad sin leer')).toBeDefined();
+    expect(
+      text(view.container, 'La actividad sin leer no está disponible por el momento.'),
+    ).toBeDefined();
+    await act(async () => view.unmount());
+  });
   it('offers mark-all and refreshes indicators after a failed partial request', async () => {
     const readServer = vi
       .fn<UnreadAdapter['readServer']>()
-      .mockResolvedValueOnce(snapshot(firstServer.id, true, ['text-1']))
+      .mockResolvedValueOnce(
+        snapshot(firstServer.id, true, ['11000000-0000-4000-8000-000000000001']),
+      )
       .mockResolvedValue(snapshot(firstServer.id, false));
     const markAll = vi
       .fn<NonNullable<UnreadAdapter['markAll']>>()
@@ -186,7 +420,12 @@ describe('Mobile unread indicators', () => {
 
   it('shows aggregate server and text-channel activity with accessible labels, but no voice badge', async () => {
     const unreadAdapter: UnreadAdapter = {
-      readServer: vi.fn(async id => snapshot(id, true, ['text-1', 'voice-1'])),
+      readServer: vi.fn(async id =>
+        snapshot(id, true, [
+          '11000000-0000-4000-8000-000000000001',
+          '11000000-0000-4000-8000-000000000003',
+        ]),
+      ),
     };
     const list = await renderList(unreadAdapter);
     expect(
@@ -294,7 +533,9 @@ describe('Mobile unread indicators', () => {
     const channelButton = button(view.container, 'Abrir canal general');
     expect(channelButton.props.disabled).not.toBe(true);
     await settle(() => channelButton.props.onPress());
-    expect(openChannel).toHaveBeenCalledExactlyOnceWith('text-1');
+    expect(openChannel).toHaveBeenCalledExactlyOnceWith(
+      '11000000-0000-4000-8000-000000000001',
+    );
 
     await act(async () => view.unmount());
   });
@@ -350,7 +591,7 @@ describe('Mobile unread indicators', () => {
     await act(async () => view.unmount());
   });
 
-  it('skips duplicate reads on first focus, then refreshes after the list regains focus', async () => {
+  it('refreshes Servers on focus without redundant unread GETs (T5 / AC4)', async () => {
     const unreadAdapter: UnreadAdapter = {
       readServer: vi.fn(async id => snapshot(id, false)),
     };
@@ -364,7 +605,7 @@ describe('Mobile unread indicators', () => {
 
     await settle(() => focus.callbacks.forEach(callback => callback()));
     expect(adapters.servers.list).toHaveBeenCalledTimes(2);
-    expect(unreadAdapter.readServer).toHaveBeenCalledTimes(2);
+    expect(unreadAdapter.readServer).toHaveBeenCalledTimes(1);
 
     await act(async () => view.unmount());
   });
@@ -383,7 +624,7 @@ describe('Mobile unread indicators', () => {
 
     await settle(() => focus.callbacks.forEach(callback => callback()));
     expect(adapters.servers.open).toHaveBeenCalledTimes(2);
-    expect(unreadAdapter.readServer).toHaveBeenCalledTimes(2);
+    expect(unreadAdapter.readServer).toHaveBeenCalledTimes(1);
 
     await act(async () => view.unmount());
   });

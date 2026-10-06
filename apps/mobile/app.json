@@ -11,6 +11,7 @@
       "supportsTablet": true
     },
     "android": {
+      "blockedPermissions": ["android.permission.CAMERA"],
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#101018",
@@ -21,6 +22,12 @@
       "predictiveBackGestureEnabled": false
     },
     "plugins": [
+      [
+        "@config-plugins/react-native-webrtc",
+        {
+          "microphonePermission": "Discordia necesita el micrófono cuando te unís a un canal de voz."
+        }
+      ],
       "expo-router",
       [
         "expo-splash-screen",

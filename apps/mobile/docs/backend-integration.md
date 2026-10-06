@@ -12,8 +12,12 @@ wiring, gateway routing infrastructure, and approved Users session and recovery
 contracts. Mobile registration, login, refresh, restoration, logout, recovery
 request, and password reset now use those contracts through the Gateway. Mobile
 server creation, navigation, and the
-paginated membership list use the versioned Servers contracts through the Gateway;
-server icon upload is still pending. Mobile channel creation uses the merged
+paginated membership list use the versioned Servers contracts through the Gateway.
+Creation keeps the existing JSON request when no image is selected and uses
+multipart through Gateway for an optional JPEG, PNG, or WebP icon up to 5 MiB.
+The icon picker and UI are implemented; automated and Web flows verify the
+Gateway/storage integration. Android 16/API 36 release-APK acceptance passed
+AC1–AC4; physical-device and production acceptance remain pending. Mobile channel creation uses the merged
 DIS-121 contract with shared validation and the production Gateway transport.
 That transport and the native screen were verified on physical Android against
 the local integrated stack. The authenticated own-profile route now reads and
@@ -28,10 +32,12 @@ native Gateway WebSocket adapter. It sends the in-memory access token in the
 `Authorization: Bearer` handshake header; no token is persisted or placed in the
 URL. The native messaging handshake is approved and implemented. Focused adapter
 and screen tests cover client behavior, but physical Android delivery is still
-pending. Other product HTTP endpoints, public OpenAPI documents, and other
-authenticated realtime protocols remain pending. Mobile now reads channel
-history through the protected Gateway route and requests WebSocket replay after
-its last contiguous sequence. Mobile waits for channel `subscribed` after admission and recovery before its first history read.
+pending. Other product HTTP endpoints and public OpenAPI documents remain
+pending. Unread indicators also use the approved authenticated Gateway `/ws`
+controls described below; DIS-273 still owns service-to-Android acceptance.
+Mobile reads channel history through the protected Gateway route and requests
+WebSocket replay after its last contiguous sequence. Mobile waits for channel
+`subscribed` after admission and recovery before its first history read.
 
 Communications defines authenticated `/ws` commands and events for channel
 subscription, message persistence, acknowledgements and delivery. Gateway
@@ -60,8 +66,46 @@ Mobile server cards and server details now read the existing DIS-156 Notificatio
 unread snapshot through Gateway. See [Unread indicators](#unread-indicators) for the
 refresh, failure, and live-verification rules.
 
-Other product HTTP endpoints, public OpenAPI documents, and other authenticated
-realtime protocols remain pending.
+Other product HTTP endpoints and public OpenAPI documents remain pending; realtime
+capabilities beyond channel messaging and unread indicators still require their
+owning contracts.
+
+## Server creation and optional icons
+
+Mobile sends iconless server creation through the existing JSON contract. With a
+selected image, the shared Gateway adapter sends `name`, `request_id`, and an
+`icon` part using an `expo-file-system` `File` in `FormData`. Expo 57 fetch
+requires a Blob-compatible file rather than an RN URI object; the adapter leaves
+multipart boundary generation to the platform. The request UUID and a snapshot of the name and
+image are reused after an uncertain response; confirmed validation or storage
+rejections allow the form to be corrected.
+An invalid local selection blocks creation until it is replaced or explicitly
+discarded; discarding the rejected candidate permits iconless creation.
+
+Expo Image Picker requests photo-library permission only after **Elegir imagen**
+is pressed. Cancellation preserves the previous selection, while
+**Quitar imagen** removes it. Native editing is disabled so original MIME and
+size are validated before any format conversion; the unsupported-image cropper
+is never invoked. If the picker omits MIME type or file size, Mobile
+reads the selected URI to obtain file metadata and rejects the selection if it
+still cannot establish a supported type and size. The client checks JPEG, PNG,
+WebP, and the 5 MiB limit. The Servers service independently verifies decoded
+content, integrity, and dimensions up to 16 megapixels.
+
+Servers owns storage and returns the public `icon_url`; the shared adapter maps
+it to `iconUrl` for cards and detail. An absent or failed image uses initials.
+The provider is consulted only for a selected file, so iconless creation remains
+available without storage configuration. Verification 13 passed local Android
+AC1–AC4 with the refreshed release APK, React Compiler and Hermes enabled:
+supported-format previews and uploads, cancellation/replacement/removal,
+iconless initials, persistence after restart, invalid and oversized rejection,
+and provider failure with safe feedback, unchanged database snapshots, and
+recovery. See [the acceptance record](../../../docs/servers-ui.md) for the APK
+hash, captured cases and check results. The Mobile suite passed 90 tests,
+including four compiled hook regressions, actual Expo multipart conversion
+regressions, and original-format picker validation. App validation and the Web
+Docker build passed with Node 22.22.3/npm 11.19.0. Physical-device acceptance is
+separate.
 
 ## Backend boundary
 
@@ -71,7 +115,7 @@ realtime protocols remain pending.
 | Identity, sessions, recovery, profile                   | Users          | Render contract results; Users remains authoritative.                                 |
 | Servers, channels, roles, memberships, permissions      | Servers        | Hide unavailable actions when useful, but never treat a UI check as authorization.    |
 | Message history, presence, realtime and voice signaling | Communications | Connect only through its approved gateway contract.                                   |
-| Notification state, preferences and delivery            | Notifications  | Render the approved unread snapshot through Gateway; push delivery remains pending.   |
+| Notification state, preferences and delivery            | Notifications  | Render HTTP snapshots; live controls are invalidation and recovery signals only.      |
 | Audio, video and screen media                           | Client peers   | Use WebRTC once signaling is approved; media never travels through a backend service. |
 
 Backend implementation languages are not frontend dependencies. Users, Servers,
@@ -82,23 +126,23 @@ service code.
 
 ## Transport decision
 
-| Need                                               | Intended transport                                            | Current state                                          |
-| -------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------ |
-| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts           |
-| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending           |
-| Create and open a server                           | Versioned HTTP through the gateway                            | Integrated; live E2E verification pending              |
-| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android            |
-| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending        |
-| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending        |
-| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending             |
-| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending             |
-| Load channel history and older pages               | Versioned HTTP through the gateway                            | Mobile adapter implemented; Android acceptance pending |
-| Read server and text-channel unread snapshots      | Versioned HTTP through the gateway                            | DIS-156 snapshot integrated; physical Android pending  |
-| Change a role or load another list                 | Versioned HTTP through the gateway                            | Contract pending                                       |
-| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending |
-| Deliver presence, room changes, or call signaling  | Authenticated WebSocket through the gateway to Communications | Protocol pending                                       |
-| Send audio, video, or screen frames                | Peer-to-peer WebRTC                                           | Signaling and STUN/TURN decisions pending              |
-| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending        |
+| Need                                               | Intended transport                                            | Current state                                                                     |
+| -------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts                                      |
+| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending                                      |
+| Create and open a server                           | Versioned HTTP through the gateway                            | Accepted locally on Android 16/API 36; physical-phone acceptance remains separate |
+| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android                                       |
+| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending                                   |
+| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending                                   |
+| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                        |
+| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                        |
+| Load channel history and older pages               | Versioned HTTP through the gateway                            | Mobile adapter implemented; Android acceptance pending                            |
+| Read server and text-channel unread state          | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                                     |
+| Change a role or load another list                 | Versioned HTTP through the gateway                            | Contract pending                                                                  |
+| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending                            |
+| Deliver voice-room changes and call signaling      | Authenticated WebSocket through the gateway to Communications | Native voice client implemented; physical acceptance pending                      |
+| Send voice audio                                   | Peer-to-peer native WebRTC                                    | No STUN/TURN; physical and cross-client audio pending                             |
+| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending                                   |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
@@ -179,33 +223,73 @@ remains pending.
 
 ## Unread indicators
 
-Mobile reads the existing Notifications snapshot through the shared
-`createGatewayUnreadAdapter` and `useServerUnreadSnapshots` boundary. The server
-snapshot's `hasUnread` value drives aggregate server badges; `unreadChannelIds` drives
-badges on text channels only. Voice channels never receive unread badges. Message or
-chat activity does not infer or clear snapshot state. Mention-specific indicators and
-mark-read behavior remain outside DIS-142.
+`RootLayout` mounts one shared `NotificationSessionProvider` above the Expo
+Router stack. The shared owner retains represented server scopes while list,
+detail, and conversation routes change. Its `mobileUnreadLiveAdapter` opens a
+separate Gateway `/ws` socket with the current access token in the native
+`Authorization: Bearer` header; it does not persist the token or put it in the
+URL. The session feed remains independent of per-conversation message sockets.
 
-The server list and each server detail request snapshots on entry. When server
-navigation regains focus, both server data and unread snapshots refresh; their initial
-hook reads satisfy the first focus, so that event does not start duplicate requests.
-The **Actualizar indicadores** control manually refreshes unread state without
-reloading the server list.
+The provider sends DIS-272 subscription commands and waits for a matching
+`notification.ready.v1` before reading a baseline. Live controls carry
+invalidation and recovery hints only. Notifications remains the read authority:
+the existing `GET /api/v1/notifications/servers/{server_id}/unread` response
+supplies the aggregate `hasUnread` value and visible `unreadChannelIds`; voice
+channels receive no badges. Mobile never derives or clears unread state from
+message activity. A successful visibility-based mark-read write invalidates
+that server for an authoritative snapshot read. Mark-all reconciles all
+represented scopes after either outcome and keeps its existing error feedback.
+Mention-specific indicators remain outside DIS-142.
 
-Unread loading and errors have their own status and controls. A failed snapshot leaves
-server and text-channel navigation usable, while successful snapshots for other
-servers keep their indicators during partial failure. Retry or manual refresh updates
-the unread state independently of the Servers request.
+Reads have four-second deadlines and up to three ordinary retries after 250 ms,
+1 s, and 4 s. A recovery pass reads each selected scope once; a failed pass
+waits for another recovery signal or an explicit retry. Reads are serialized
+per server and capped at eight concurrent GETs. The feed supports at most 500
+active server scopes, with commands paged at 100 IDs; excess scope admission
+reports an update error. Malformed controls fail safely. Frames over 8 KiB and
+snapshots over 512 KiB or 10,000 channel IDs are rejected rather than
+truncated. Command responses have a four-second deadline and three retries
+after 250 ms, 1 s, and 4 s. Reconnects wait 250 ms, 1 s, and 4 s, then at
+least 30 s between attempts.
 
-Live acceptance requires an enabled Notifications stack and a physical Android device.
-Verify unread and empty snapshots through Gateway, refresh after navigation returns,
-and recovery after a failed request. On 2026-09-25, WSL Docker showed local
-Notifications and Gateway containers running, but `adb devices -l` listed only
-`emulator-5554`, not a physical device. The local unread endpoint also remains disabled
-by default, so the acceptance gate is pending. The Mobile indicator suite (8 tests) and
-shared unread adapter/hook suites (19 tests) passed. `npm run validate` exited 0 with
-Node 22.22.3 and npm 11.19.0 (Shared 250 tests, Web 74, Mobile 68, and Android/iOS
-Expo exports). Component tests and exports do not establish live Gateway behavior.
+If live readiness is unavailable, the provider makes at most one fallback
+snapshot read per represented scope and marks the feed stale. It does not poll.
+After bounded retries, an existing snapshot remains available as stale; a scope
+without one shows an error. Manual retry is available. Confirmed denial or
+`provider_unavailable` hides the affected badge until it can be authorized and
+reconciled. Accessible loading, stale, recovery, and error feedback is separate
+from Servers loading, and retry stays available without blocking navigation.
+When Android leaves the foreground, the lifecycle adapter suspends the shared
+owner, closing sockets and canceling active reads and timers. Returning to the
+foreground reopens the feed with the current session and resubscribes retained
+scopes; after readiness, the owner reconciles them with fresh snapshots.
+Same-session token renewal obtains readiness and fresh snapshots for accepted
+scopes before promoting the replacement connection and retiring the old one.
+On an active feed, Mobile ACKs the highest state-control sequence it actually
+received, then reconciles a recovery control's selected scopes. Receipt ACK does
+not mean snapshots are complete, and a recovery control's reason or new sequence
+does not itself request another resync. A state-control delivery-sequence gap,
+a heartbeat/checkpoint counter gap, or a later publisher epoch can request
+resync; heartbeat silence also triggers bounded snapshot recovery. The existing
+scheduler keeps reads serialized per scope. A normal recovery settles after its
+snapshots cover the target and a fresh healthy checkpoint confirms delivery
+health. An unhealthy checkpoint opens a separate source-incident barrier; a
+`source_gap` reason alone does not. The later final all-scope pass remains
+required after a healthy heartbeat. Retained-scope invalidations continue to
+update badges through the session-wide feed without route navigation. Healthy
+idle heartbeats cause no unread GET.
+
+The HTTP snapshot path and fields are unchanged. Older services can still serve
+a snapshot while live status is degraded. DIS-274 adds no App environment
+variables or migrations. The App regression suites exercise parsing, session
+races, recovery, lifecycle, and badge interactions; tests and Expo exports do
+not establish real Gateway delivery or device behavior. Record the Android
+device or AVD, API level, App source revision, and client build in the DIS-274
+verifier report for runtime acceptance. DIS-274 targeted recovery evidence does
+not cover DIS-273's remaining integrated platform, voice, and parent five-second
+latency acceptance.
+See the [Mobile unread decision](../../../docs/adr/0006-web-unread-indicators.md)
+and the [canonical unread contract](../../../../discordia-infra/docs/contracts/unread-notifications-v1.md).
 
 ## Contract checklist
 
@@ -234,6 +318,12 @@ Before implementing a mobile WebSocket client, additionally agree on:
   payloads.
 
 ## Mobile-specific rules
+
+Voice uses Shared's validated room protocol and the existing Mobile session
+boundary. `connected` confirms socket readiness; `voice_joined` confirms admission
+after Servers' `connect_voice` decision. Native permission, capture and WebRTC
+stay in Mobile. Route blur, background, denied admission or lost connection stop
+capture and peers. See [voice setup and acceptance](voice.md).
 
 `EXPO_PUBLIC_API_BASE_URL` is the public gateway address embedded in the client
 build. A physical device cannot reach the development machine through its own

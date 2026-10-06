@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
+  validateServerIcon,
   useCreateServer,
   useServerList,
   useServerDetail,
   useServerUnreadSnapshots,
   serverInitials,
+  type ServerIconUpload,
   type ServerDetail,
   type ServerChannel,
+  type ServerSummary,
   type ServersAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
@@ -17,6 +20,7 @@ import {
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { VoiceChannel } from '../voice/VoiceChannel';
 import { CreateChannelForm } from './CreateChannelForm';
+import { EditChannelForm } from './EditChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 
@@ -156,6 +160,16 @@ export function CreateServer({
   created: (server: ServerDetail) => void;
 }) {
   const form = useCreateServer(created, adapter);
+  const [previewUrl, setPreviewUrl] = useState<string>();
+  useEffect(() => {
+    if (!form.icon || form.icon.kind !== 'web') {
+      setPreviewUrl(undefined);
+      return;
+    }
+    const url = URL.createObjectURL(form.icon.data);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [form.icon]);
   return (
     <section className="server-form-card">
       <button className="servers-back" onClick={cancel} disabled={form.busy}>
@@ -171,7 +185,7 @@ export function CreateServer({
           void form.submit();
         }}
       >
-        <ServerNameField form={form} />
+        <ServerNameField form={form} previewUrl={previewUrl} />
         {form.error && (
           <p className="servers-error" role="alert">
             {form.error}
@@ -186,7 +200,11 @@ export function CreateServer({
             className="servers-primary"
             disabled={form.busy}
           >
-            {form.busy ? 'Creando…' : 'Crear servidor'}
+            {form.busy
+              ? 'Creando…'
+              : form.uncertain
+                ? 'Reintentar creación'
+                : 'Crear servidor'}
           </button>
         </div>
       </form>
@@ -215,6 +233,9 @@ export function ServerDetails({
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(
     null,
   );
+  const [editingChannel, setEditingChannel] = useState<ServerChannel | null>(
+    null,
+  );
   const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
   useEffect(() => {
     if (
@@ -234,7 +255,24 @@ export function ServerDetails({
           : 'Tus permisos cambiaron. Ya no podés eliminar canales acá.',
       );
     }
-  }, [deletingChannel, state.data, state.loading, state.error]);
+    if (
+      editingChannel &&
+      state.data &&
+      !state.loading &&
+      !state.error &&
+      (!state.data.canDeleteChannels ||
+        !state.data.channels.some(
+          (channel) => channel.id === editingChannel.id,
+        ))
+    ) {
+      setEditingChannel(null);
+      setConfirmation(
+        state.data.canDeleteChannels
+          ? 'El canal ya no aparece en este servidor.'
+          : 'Tus permisos cambiaron. Ya no podés editar canales acá.',
+      );
+    }
+  }, [deletingChannel, editingChannel, state.data, state.loading, state.error]);
   return (
     <>
       <button className="servers-back" onClick={back}>
@@ -259,7 +297,11 @@ export function ServerDetails({
             </div>
             <div className="server-detail-actions">
               <span className="server-icon-preview" aria-hidden="true">
-                {serverInitials(state.data.name)}
+                <ServerIconImage
+                  key={state.data.iconUrl ?? state.data.name}
+                  src={state.data.iconUrl}
+                  name={state.data.name}
+                />
               </span>
               <button
                 className="servers-primary"
@@ -307,6 +349,20 @@ export function ServerDetails({
               }}
             />
           )}
+          {editingChannel && (
+            <EditChannelForm
+              key={editingChannel.id}
+              serverId={state.data.id}
+              channel={editingChannel}
+              adapter={adapter}
+              cancel={() => setEditingChannel(null)}
+              updated={(channel) => {
+                setEditingChannel(null);
+                setConfirmation(`Canal ${channel.name} actualizado.`);
+                state.retry();
+              }}
+            />
+          )}
           {invitationsAdapter && (
             <InvitationsPanel
               serverId={state.data.id}
@@ -325,6 +381,10 @@ export function ServerDetails({
             onDelete={(channel) => {
               setConfirmation('');
               setDeletingChannel(channel);
+            }}
+            onEdit={(channel) => {
+              setConfirmation('');
+              setEditingChannel(channel);
             }}
           />
         </section>
@@ -391,14 +451,19 @@ function ServerCard({
   open,
   unread,
 }: {
-  server: ServerDetail | { id: string; name: string };
+  server: ServerSummary;
   open: (id: string) => void;
   unread?: ServerUnreadSnapshot;
 }) {
   return (
     <article className="server-card">
       <div className="server-cover" aria-hidden="true">
-        <span>{serverInitials(server.name)}</span>
+        <ServerIconImage
+          key={server.iconUrl ?? server.name}
+          src={server.iconUrl}
+          name={server.name}
+          inCover
+        />
       </div>
       <div className="server-card-body">
         <h2>{server.name}</h2>
@@ -419,18 +484,79 @@ function ServerCard({
 
 function ServerNameField({
   form,
+  previewUrl,
 }: {
   form: ReturnType<typeof useCreateServer>;
+  previewUrl?: string;
 }) {
+  const input = useRef<HTMLInputElement>(null);
+  function selectIcon(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    const icon: ServerIconUpload = {
+      kind: 'web',
+      data: file,
+      fileName: file.name || 'server-icon',
+      mimeType: file.type,
+      size: file.size,
+    };
+    const validationError = validateServerIcon(icon);
+    if (validationError) {
+      form.rejectIconSelection(validationError);
+      return;
+    }
+    form.setIcon(icon);
+  }
+
   return (
     <>
       {' '}
       <div className="server-icon-preview" aria-hidden="true">
-        {serverInitials(form.name) || 'DS'}
+        <ServerIconImage
+          key={previewUrl ?? form.name}
+          src={previewUrl}
+          name={form.name}
+        />
       </div>
-      <p className="servers-hint">
-        Ícono de ejemplo. Por ahora se usan las iniciales del nombre.
-      </p>
+      <input
+        id="server-icon-file"
+        ref={input}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        className="server-icon-file-input"
+        onChange={selectIcon}
+        disabled={form.busy || form.uncertain}
+      />
+      <label className="server-icon-file-label" htmlFor="server-icon-file">
+        Imagen del servidor
+      </label>
+      <div className="server-icon-actions">
+        <button
+          type="button"
+          onClick={() => input.current?.click()}
+          disabled={form.busy || form.uncertain}
+        >
+          Elegir imagen
+        </button>
+        {(form.icon || form.iconError) && (
+          <button
+            type="button"
+            onClick={() => {
+              form.setIcon(undefined);
+            }}
+            disabled={form.busy || form.uncertain}
+          >
+            {form.icon ? 'Quitar imagen' : 'Descartar selección'}
+          </button>
+        )}
+      </div>
+      <p className="servers-hint">Opcional. JPEG, PNG o WebP; hasta 5 MiB.</p>
+      {form.iconError && (
+        <p className="server-icon-error" role="alert">
+          {form.iconError}
+        </p>
+      )}
       <label htmlFor="server-name">Nombre del servidor</label>
       <input
         id="server-name"
@@ -438,7 +564,7 @@ function ServerNameField({
         autoComplete="off"
         placeholder="Por ejemplo, La Taberna de Rol"
         value={form.name}
-        disabled={form.busy}
+        disabled={form.busy || form.uncertain}
         aria-invalid={Boolean(form.nameError)}
         aria-describedby="server-name-hint server-name-error"
         onChange={(event) => form.setName(event.target.value)}
@@ -453,15 +579,51 @@ function ServerNameField({
   );
 }
 
+function ServerIconImage({
+  src,
+  name,
+  inCover = false,
+}: {
+  src?: string | null;
+  name: string;
+  inCover?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  return src && !failed ? (
+    <img
+      src={src}
+      alt=""
+      onError={() => setFailed(true)}
+      className={
+        inCover
+          ? 'server-icon-image server-icon-image-cover'
+          : 'server-icon-image'
+      }
+    />
+  ) : (
+    <span
+      className={
+        inCover
+          ? 'server-icon-fallback server-icon-fallback-cover'
+          : 'server-icon-fallback'
+      }
+    >
+      {serverInitials(name) || 'DS'}
+    </span>
+  );
+}
+
 function ChannelGroups({
   server,
   unread,
   openChannel,
   onDelete,
+  onEdit,
 }: {
   server: ServerDetail;
   unread?: ServerUnreadSnapshot;
   onDelete: (channel: ServerChannel) => void;
+  onEdit: (channel: ServerChannel) => void;
   openChannel: (channelId: string) => void;
 }) {
   const unreadChannels = new Set(unread?.unreadChannelIds ?? []);
@@ -501,6 +663,15 @@ function ChannelGroups({
                   )}
                   {server.canDeleteChannels && (
                     <button
+                      className="server-channel-edit"
+                      aria-label={`Editar canal de ${kind === 'text' ? 'texto' : 'voz'} ${channel.name}`}
+                      onClick={() => onEdit(channel)}
+                    >
+                      Editar
+                    </button>
+                  )}
+                  {server.canDeleteChannels && (
+                    <button
                       className="server-channel-delete"
                       aria-label={`Eliminar canal de ${kind === 'text' ? 'texto' : 'voz'} ${channel.name}`}
                       onClick={() => onDelete(channel)}
@@ -522,16 +693,27 @@ function UnreadFeedback({
   error,
   retry,
   active,
+  health,
 }: {
   loading: boolean;
   error: string;
   retry: () => void;
   active: boolean;
+  health: ReturnType<typeof useServerUnreadSnapshots>['health'];
 }) {
   if (!active) return null;
   return (
     <div className={`unread-feedback${error ? ' unread-feedback-error' : ''}`}>
       {loading && <span role="status">Actualizando actividad sin leer…</span>}
+      {health === 'stale' && (
+        <span role="status">
+          La actividad sin leer está desactualizada. Los indicadores pueden
+          tardar en actualizarse.
+        </span>
+      )}
+      {health === 'recovering' && (
+        <span role="status">Recuperando la actividad sin leer…</span>
+      )}
       {error && <span role="alert">{error}</span>}
       <button onClick={retry} disabled={loading}>
         {error ? 'Reintentar indicadores' : 'Actualizar indicadores'}

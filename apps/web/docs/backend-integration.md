@@ -18,14 +18,19 @@ session on logout. Recovery calls the public Gateway request and reset routes;
 the reset proof is consumed from the email-link fragment and removed from browser
 navigation before use. The same page can explicitly hand the proof to the Android
 app through its native scheme. A successful reset returns to login without creating a
-session. Web also creates and opens servers through the protected
-Gateway routes with the active access token. Web channel creation also uses the
-protected Servers route through that adapter. The authenticated profile screen
+session. Web creates and opens servers through the protected Gateway routes
+with the active access token. Server creation keeps the JSON contract when no
+file is selected and uses multipart through the same adapter for an optional
+JPEG, PNG, or WebP icon (up to 5 MiB). The adapter maps returned `icon_url`
+values into list and detail data. Web channel creation also uses the protected
+Servers route through that adapter. The authenticated profile screen
 calls `GET /api/v1/users/me/profile` through the Gateway with the current access
 token and saves supplied name, description or avatar fields with multipart
 `PATCH` at the same path. Users now consumes the trusted identity supplied by
 Gateway, so no direct-service workaround is needed. Other product HTTP
-integrations and the authenticated realtime protocol are still pending.
+integrations remain pending. The DIS-272 unread controls are integrated through
+the existing authenticated Gateway `/ws`; service-to-Web acceptance remains
+with DIS-273, and other realtime capabilities remain pending.
 
 Web channel deletion uses the protected Servers DELETE route through the same
 adapter. Server navigation includes `can_delete_channels`, a current presentation
@@ -57,6 +62,44 @@ registration outcomes keep their current presentation. The Web client adds no di
 Users call, browser-visible secret, endpoint, or public environment variable. The
 Gateway edge policy and the cross-client rationale are recorded in
 [Gateway ADR 0005](../../../../discordia-gateway/docs/adr/0005-registration-outcome-recovery.md).
+
+## Server creation and optional icons
+
+The shared adapter sends server creation through Gateway with the active bearer
+token. It preserves the existing JSON request for iconless creation and sends
+`name`, `request_id`, and `icon` as multipart when a file is selected; the
+browser creates the multipart boundary. The form validates the published MIME
+and 5 MiB limit before sending. The Servers service validates decoded content,
+integrity, and the 16-megapixel dimension limit before contacting storage.
+
+The returned `icon_url` is parsed into `iconUrl` for server cards and detail.
+The UI falls back to initials when the image is absent or fails to load. The
+selected image is previewed with a browser object URL, which is released when
+replaced or when the form closes. The shared form keeps the same request UUID,
+name, and image snapshot after an uncertain result; users can retry that same
+request or return to the list to inspect the result. Confirmed validation and
+storage rejections allow correction. Error messages do not expose provider
+details. A locally rejected image blocks creation until it is replaced or
+discarded; discarding the rejected candidate restores the iconless JSON path.
+
+Servers owns image validation, storage selection, and the persisted URL. A
+configured provider is required only when a file is uploaded; iconless creation
+continues to work without one. The storage upload precedes database creation,
+so a provider rejection creates no server. A later database failure can retain
+an unreferenced immutable object. The Verification 13 Web suite passed 99 tests with 88.56% coverage, including
+the corrected discard-button assertion. App validation also passed Shared
+(323 tests, 89.57% coverage), Mobile (90 tests), format, lint, typecheck, and
+Web plus Android/iOS exports, using Node 22.22.3/npm 11.19.0. The Web Docker
+build exited 0.
+
+Verification 8 confirmed the hidden input is 1 px wide with zero min-height,
+padding, and border at 320 px; the document scroll width is 320 px. Manual Web
+checks created a server with an icon, then confirmed the server and persisted
+CDN image after reload and new authentication. An iconless server rendered
+initials; a real origin failure showed safe feedback while preserving the form
+and preview without partial database rows. Verification 13 also accepted AC1–AC4 on a rebuilt Android 16/API 36 release
+APK. See [server acceptance evidence](../../../docs/servers-ui.md) for its
+identity, native captures and local-verification limits.
 
 ## Channel messaging
 
@@ -134,17 +177,71 @@ native `discordia://invite` route. See the [Web joining decision](../../../docs/
 
 ## Unread indicators
 
-Web consumes `GET /api/v1/notifications/servers/{server_id}/unread` through
-Gateway. The snapshot contains only the aggregate server flag and visible unread
-text-channel IDs. Notifications remains authoritative; Web does not calculate
-read state from message fixtures. A failed indicator request keeps server
-navigation available, retains successful partial snapshots, and offers an
-independent retry. Screens refresh on entry and provide manual refresh while
-open; a failed server read no longer displays its previous indicator. See the
-[unread decision](../../../docs/adr/0006-web-unread-indicators.md). The adapter and
-presentation have automated coverage, while
-live local verification still requires the Notifications unread feature and its
-providers to be enabled.
+`NotificationSessionProvider` is mounted once around `App` in `main.tsx`, above
+route changes. It retains the server scopes represented by loaded navigation
+pages, so opening a detail or conversation does not close the unread feed. Web
+uses a session-wide Gateway `/ws` connection that is separate from the message
+socket and reuses the approved browser handshake:
+`discordia.auth.v1` followed by `discordia.jwt.<current-access-token>`. The
+access token stays out of the URL; refresh cookies remain exclusive to HTTP
+session renewal. The provider waits for a matching `notification.ready.v1`
+before reading a baseline. Live controls carry invalidation and recovery hints
+only; Notifications snapshots remain authoritative for the aggregate server
+flag and visible text-channel IDs. A successful viewed-read write dirties its
+server; signals during a read coalesce into one serialized follow-up. Mark-all
+reconciles represented scopes after success or failure while preserving its
+error feedback. Chat activity never computes or clears unread state.
+
+Reads have four-second deadlines and up to three ordinary retries after 250 ms,
+1 s, and 4 s. A recovery pass reads each selected scope once; a failed pass
+waits for another recovery signal or an explicit retry. Reads are serialized per
+server and capped at eight concurrent unread GETs. The live adapter caps a
+session at 500 server scopes and pages commands at 100 IDs; excess scope
+admission reports an update error. Malformed controls fail safely. Control
+frames over 8 KiB and snapshots over 512 KiB or 10,000 channel IDs are rejected
+rather than truncated. Command responses have a four-second deadline and three
+retries after 250 ms, 1 s, and 4 s. Reconnects wait 250 ms, 1 s, and 4 s, then
+at least 30 s between attempts.
+
+The client ACKs the highest state-control sequence it actually received. That
+ACK confirms receipt only; snapshot reconciliation is separate. A
+`notification.recovery_required.v1` control instructs the client to reconcile
+its selected `server_ids` or `all` scopes. Its reason or new delivery sequence
+does not by itself request another resync. A state-control delivery-sequence
+gap, a heartbeat/checkpoint counter gap, or a later publisher epoch can request
+resync. Heartbeat silence also triggers bounded snapshot recovery. A recovery
+control that arrives across a genuine missing sequence still exposes a local
+gap. Reconciliation reads selected scopes through the existing scheduler. A
+new invalidation during a read remains a serialized follow-up. The session stays
+degraded until selected snapshots cover the target and a fresh healthy
+checkpoint confirms delivery health. A `source_gap` reason alone neither opens
+an unhealthy-source interval nor broadens a scoped control.
+When an unhealthy checkpoint has opened a real source interval, a later
+all-scope control and its final snapshot pass remain required even after a
+healthy heartbeat. Healthy idle heartbeats cause no unread GET.
+
+If live readiness is unavailable, Web makes at most one fallback snapshot read
+per represented scope and reports degraded freshness. It does not poll. After
+bounded retries, an existing snapshot remains available as stale; a scope
+without a snapshot shows an error. Manual retry is available. Confirmed denial or
+`provider_unavailable` hides the affected scope until it can be authorized and
+reconciled. A focus event can retry degraded state without replacing a healthy
+feed. After access-token renewal, a replacement connection obtains readiness
+and fresh snapshots for its accepted scopes before it is promoted and the old
+connection is retired. Logout or session replacement closes sockets, cancels
+reads, clears snapshots, and ignores late results.
+
+The HTTP snapshot path and fields are unchanged. Older services can still
+supply a snapshot while the live feed is degraded. DIS-274 adds no App
+environment variables or migrations. The App regression suites exercise parsing,
+readiness, races, coalescing, session and browser lifecycle, and indicator
+interactions; tests and a Web bundle do not prove deployed delivery. Record the
+browser/version, App source revision, and Web build or image in the DIS-274
+verifier report for runtime acceptance. DIS-274 targeted recovery evidence does
+not cover DIS-273's remaining integrated platform, voice, and parent five-second
+latency acceptance.
+See [ADR 0006](../../../docs/adr/0006-web-unread-indicators.md) and the
+[canonical unread contract](../../../../discordia-infra/docs/contracts/unread-notifications-v1.md).
 
 ## Backend boundary
 
@@ -154,7 +251,7 @@ providers to be enabled.
 | Identity, sessions, recovery, profile                   | Users          | Render contract results; Users remains authoritative.                                    |
 | Servers, channels, roles, memberships, permissions      | Servers        | Hide unavailable actions when useful, but never treat a UI check as authorization.       |
 | Message history, presence, realtime and voice signaling | Communications | Connect only through its approved gateway contract.                                      |
-| Notification state, preferences and delivery            | Notifications  | Present the state exposed by its contract; delivery is not a browser business operation. |
+| Notification state, preferences and delivery            | Notifications  | Render approved HTTP snapshot data; live controls carry invalidation and recovery hints. |
 | Audio, video and screen media                           | Client peers   | Use WebRTC once signaling is approved; media never travels through a backend service.    |
 
 Backend implementation languages are not frontend dependencies. Users, Servers,
@@ -165,19 +262,19 @@ service code.
 
 ## Transport decision
 
-| Need                                           | Intended transport                                            | Current state                                             |
-| ---------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------- |
-| Sign in, register, or recover access           | Versioned HTTP through the gateway                            | Integrated through Gateway                                |
-| Read the current profile                       | Versioned HTTP through the gateway                            | Integrated and verified locally                           |
-| Save the current profile                       | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                     |
-| Create or open a server                        | Versioned HTTP through the gateway                            | Wired through the shared Servers adapter                  |
-| Create text or voice channel metadata          | Versioned HTTP through the gateway                            | Integrated and verified locally                           |
-| Load server and channel unread indicators      | Versioned HTTP through the gateway                            | Web integrated; live verification pending                 |
-| Change a role or load a remote list or history | Versioned HTTP through the gateway                            | Frontend integration pending                              |
-| Deliver a live channel message                 | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required |
-| Deliver voice room changes and call signaling  | Authenticated WebSocket through the gateway to Communications | Web wired and locally verified                            |
-| Send audio frames                              | Peer-to-peer WebRTC                                           | Two local browsers received RTP; STUN/TURN pending        |
-| Notify a user away from the app                | Notification provider owned by Notifications                  | Push and browser delivery contract pending                |
+| Need                                           | Intended transport                                            | Current state                                                          |
+| ---------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Sign in, register, or recover access           | Versioned HTTP through the gateway                            | Integrated through Gateway                                             |
+| Read the current profile                       | Versioned HTTP through the gateway                            | Integrated and verified locally                                        |
+| Save the current profile                       | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                                  |
+| Create or open a server                        | Versioned HTTP through the gateway                            | Web/Gateway icon storage verified; physical Android acceptance pending |
+| Create text or voice channel metadata          | Versioned HTTP through the gateway                            | Integrated and verified locally                                        |
+| Load server and channel unread indicators      | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                          |
+| Change a role or load a remote list or history | Versioned HTTP through the gateway                            | Frontend integration pending                                           |
+| Deliver a live channel message                 | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required              |
+| Deliver voice room changes and call signaling  | Authenticated WebSocket through the gateway to Communications | Web wired and locally verified                                         |
+| Send audio frames                              | Peer-to-peer WebRTC                                           | Two local browsers received RTP; STUN/TURN pending                     |
+| Notify a user away from the app                | Notification provider owned by Notifications                  | Push and browser delivery contract pending                             |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.

@@ -3,9 +3,12 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
-import { clearActiveSession } from '@discordia/shared';
+import { clearActiveSession, NotificationSessionProvider } from '@discordia/shared';
 
 import { mobileGatewaySession } from '../core/mobileGatewaySession';
+import { mobileUnreadAdapter } from '../core/mobileUnreadAdapter';
+import { mobileUnreadLiveAdapter } from '../core/mobileUnreadLiveAdapter';
+import { MobileUnreadLifecycle } from '../core/MobileUnreadLifecycle';
 
 export default function RootLayout() {
   const [sessionReady, setSessionReady] = useState(false);
@@ -34,10 +37,13 @@ export default function RootLayout() {
   }
 
   return (
-    <>
+    <NotificationSessionProvider
+      adapter={mobileUnreadAdapter}
+      liveAdapter={mobileUnreadLiveAdapter}>
+      <MobileUnreadLifecycle />
       <Stack screenOptions={{ headerShown: false }} />
       <StatusBar style="light" />
-    </>
+    </NotificationSessionProvider>
   );
 }
 

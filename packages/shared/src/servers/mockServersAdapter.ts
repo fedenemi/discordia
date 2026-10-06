@@ -2,12 +2,16 @@ import { getSessionState, subscribeToSession } from '../auth/activeSession';
 import {
   ServerError,
   normalizeChannelInput,
+  normalizeUpdateChannelInput,
   validateChannelName,
   validateChannelTopic,
+  validateServerIcon,
   validateServerName,
+  type CreateServerInput,
   type CreateChannelInput,
   type ServerDetail,
   type ServersAdapter,
+  type UpdateChannelInput,
 } from './servers';
 
 let servers: readonly ServerDetail[] = [];
@@ -48,18 +52,30 @@ export const mockServersAdapter: ServersAdapter = {
     if (!server) throw new ServerError('Este servidor no está disponible.');
     return server;
   },
-  async create(name) {
-    const error = validateServerName(name);
-    if (error) throw new ServerError(error);
+  async create(input: CreateServerInput) {
+    const nameError = validateServerName(input.name);
+    if (nameError) throw new ServerError(nameError);
+    const iconError = input.icon ? validateServerIcon(input.icon) : undefined;
+    if (iconError) throw new ServerError(iconError);
     await waitForSession();
     const id = `demo-server-${++nextId}`;
     const server: ServerDetail = {
       id,
-      name: name.trim(),
+      name: input.name.trim(),
       canDeleteChannels: true,
       channels: [
-        { id: `${id}-text`, name: 'general', kind: 'text' },
-        { id: `${id}-voice`, name: 'general-voice', kind: 'voice' },
+        {
+          id: `${id}-text`,
+          name: 'general',
+          kind: 'text' as const,
+          version: 1,
+        },
+        {
+          id: `${id}-voice`,
+          name: 'general-voice',
+          kind: 'voice' as const,
+          version: 1,
+        },
       ],
     };
     servers = [...servers, server];
@@ -84,6 +100,7 @@ export const mockServersAdapter: ServersAdapter = {
       id: `demo-channel-${++nextChannelId}`,
       name: normalized.name,
       kind: normalized.kind,
+      version: 1,
       ...(normalized.topic ? { topic: normalized.topic } : {}),
       ...(normalized.categoryId ? { categoryId: normalized.categoryId } : {}),
     };
@@ -93,6 +110,54 @@ export const mockServersAdapter: ServersAdapter = {
         : item,
     );
     return channel;
+  },
+  async updateChannel(serverId, channelId, input: UpdateChannelInput) {
+    const nameError =
+      input.name !== undefined ? validateChannelName(input.name) : undefined;
+    if (nameError) throw new ServerError(nameError);
+    const topicError =
+      input.topic !== undefined ? validateChannelTopic(input.topic) : undefined;
+    if (topicError) throw new ServerError(topicError);
+    await waitForSession();
+    const server = servers.find((item) => item.id === serverId);
+    const channel = server?.channels.find((item) => item.id === channelId);
+    if (!server || !channel)
+      throw new ServerError('El canal ya no está disponible.');
+    if (!server.canDeleteChannels)
+      throw new ServerError('No tenés permiso para editar canales acá.');
+    if (channel.version !== undefined && channel.version !== input.version)
+      throw new ServerError(
+        'El canal fue modificado por otra persona. Actualizá y volvé a intentar.',
+      );
+    const normalized = normalizeUpdateChannelInput(input);
+    const newName = normalized.name ?? channel.name;
+    if (normalized.name !== undefined && normalized.name !== channel.name) {
+      const duplicate = server.channels.some(
+        (other) =>
+          other.id !== channelId &&
+          other.name.toLowerCase() === newName.toLowerCase() &&
+          other.categoryId === channel.categoryId,
+      );
+      if (duplicate)
+        throw new ServerError('Ya existe un canal con ese nombre.');
+    }
+    const updated = {
+      ...channel,
+      name: newName,
+      ...(normalized.topic !== undefined ? { topic: normalized.topic } : {}),
+      version: (channel.version ?? 0) + 1,
+    };
+    servers = servers.map((item) =>
+      item.id === serverId
+        ? {
+            ...item,
+            channels: item.channels.map((ch) =>
+              ch.id === channelId ? updated : ch,
+            ),
+          }
+        : item,
+    );
+    return updated;
   },
   async deleteChannel(serverId, channelId, confirmName) {
     await waitForSession();

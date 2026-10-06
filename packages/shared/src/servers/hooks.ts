@@ -1,16 +1,31 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
+import { getActiveSession, subscribeToSession } from '../auth/activeSession';
 import { mockServersAdapter } from './mockServersAdapter';
 import {
+  createServerRequestId,
+  ServerError,
   serverErrorMessage,
   validateChannelName,
   validateChannelTopic,
+  validateServerIcon,
   validateServerName,
   type ChannelKind,
   type ServerChannel,
   type ServerDetail,
+  type ServerIconUpload,
   type ServerPage,
   type ServerSummary,
   type ServersAdapter,
+  type CreateServerInput,
+  type UpdateChannelInput,
 } from './servers';
 
 /** Ignores stale reads after navigation and retains loaded content during retry. */
@@ -68,6 +83,30 @@ const initialServerList: ServerListState = {
   loadingMore: false,
   error: '',
 };
+
+type SessionIdentityKey = Readonly<{ userId: string; sessionId: string }>;
+
+function currentSessionIdentity(): SessionIdentityKey | undefined {
+  const session = getActiveSession();
+  return session
+    ? {
+        userId: session.identity.userId,
+        sessionId: session.identity.sessionId,
+      }
+    : undefined;
+}
+
+function sameSessionIdentity(
+  previous: SessionIdentityKey | undefined,
+  current: SessionIdentityKey | undefined,
+): boolean {
+  // Token/presentation updates keep these IDs; only account/session changes retire
+  // a pending request snapshot and release its idempotency key.
+  return (
+    previous?.userId === current?.userId &&
+    previous?.sessionId === current?.sessionId
+  );
+}
 
 function reduceServerList(
   state: ServerListState,
@@ -156,42 +195,296 @@ export function useServerDetail(
   return useServerResource(useCallback(() => adapter.open(id), [adapter, id]));
 }
 
+type StateSetter<T> = Dispatch<SetStateAction<T>>;
+type RefCell<T> = { current: T };
+
+type CreateServerAttemptForm = Readonly<{
+  name: string;
+  icon: ServerIconUpload | undefined;
+  iconError: string | undefined;
+}>;
+
+type CreateServerAttemptOptions = Readonly<{
+  form: CreateServerAttemptForm;
+  adapter: ServersAdapter;
+  createRequestId: () => string;
+  onCreated: (server: ServerDetail) => void;
+  setNameError: StateSetter<string | undefined>;
+  setIconError: StateSetter<string | undefined>;
+}>;
+
+type CreateServerAttemptState = Readonly<{
+  submitting: RefCell<boolean>;
+  mounted: RefCell<boolean>;
+  sessionGeneration: RefCell<number>;
+  sessionIdentity: RefCell<SessionIdentityKey | undefined>;
+  snapshot: RefCell<CreateServerInput | undefined>;
+  uncertainOutcome: RefCell<boolean>;
+  setError: StateSetter<string>;
+  setBusy: StateSetter<boolean>;
+  setUncertain: StateSetter<boolean>;
+}>;
+
+type CreateServerEditGuard = Readonly<{
+  canEdit: () => boolean;
+  clearError: () => void;
+}>;
+
+function useCreateServerSessionLifecycle(state: CreateServerAttemptState) {
+  const {
+    mounted,
+    sessionGeneration,
+    sessionIdentity,
+    snapshot,
+    submitting,
+    uncertainOutcome,
+    setBusy,
+    setUncertain,
+    setError,
+  } = state;
+
+  useEffect(() => {
+    mounted.current = true;
+    sessionIdentity.current = currentSessionIdentity();
+    const unsubscribe = subscribeToSession(() => {
+      const nextIdentity = currentSessionIdentity();
+      if (sameSessionIdentity(sessionIdentity.current, nextIdentity)) return;
+      sessionIdentity.current = nextIdentity;
+      sessionGeneration.current += 1;
+      snapshot.current = undefined;
+      submitting.current = false;
+      uncertainOutcome.current = false;
+      if (mounted.current) {
+        setBusy(false);
+        setUncertain(false);
+        setError('');
+      }
+    });
+    return () => {
+      mounted.current = false;
+      sessionGeneration.current += 1;
+      unsubscribe();
+    };
+  }, [
+    mounted,
+    sessionGeneration,
+    sessionIdentity,
+    snapshot,
+    submitting,
+    uncertainOutcome,
+    setBusy,
+    setUncertain,
+    setError,
+  ]);
+}
+
+function prepareServerCreateRequest(
+  options: CreateServerAttemptOptions,
+  state: CreateServerAttemptState,
+): CreateServerInput | undefined {
+  const { form, createRequestId, setNameError, setIconError } = options;
+  const existing = state.snapshot.current;
+  if (existing) {
+    state.setError('');
+    return existing;
+  }
+
+  const invalidName = validateServerName(form.name);
+  const invalidIcon = form.icon ? validateServerIcon(form.icon) : undefined;
+  setNameError(invalidName);
+  if (invalidIcon) setIconError(invalidIcon);
+  state.setError('');
+  if (invalidName || invalidIcon || form.iconError) return undefined;
+
+  const request = {
+    name: form.name,
+    requestId: createRequestId(),
+    ...(form.icon ? { icon: form.icon } : {}),
+  };
+  state.snapshot.current = request;
+  return request;
+}
+
+function isCurrentCreateSession(
+  state: CreateServerAttemptState,
+  generation: number,
+): boolean {
+  return (
+    state.mounted.current && state.sessionGeneration.current === generation
+  );
+}
+
+function recordServerCreateSuccess(
+  options: CreateServerAttemptOptions,
+  state: CreateServerAttemptState,
+  server: ServerDetail,
+  generation: number,
+): void {
+  if (!isCurrentCreateSession(state, generation)) return;
+  state.snapshot.current = undefined;
+  state.uncertainOutcome.current = false;
+  state.setUncertain(false);
+  options.onCreated(server);
+}
+
+function recordServerCreateFailure(
+  state: CreateServerAttemptState,
+  failure: unknown,
+  request: CreateServerInput,
+  generation: number,
+): void {
+  if (!isCurrentCreateSession(state, generation)) return;
+  const thisOutcomeUncertain =
+    !(failure instanceof ServerError) || failure.outcomeUncertain;
+  // A later retry rejection cannot resolve an earlier request still in flight.
+  if (thisOutcomeUncertain) state.uncertainOutcome.current = true;
+  const outcomeUncertain = state.uncertainOutcome.current;
+  state.snapshot.current = outcomeUncertain ? request : undefined;
+  state.setUncertain(outcomeUncertain);
+  const message = serverErrorMessage(failure);
+  const hint =
+    ' Podés reintentar la misma creación o volver a la lista para comprobar el resultado.';
+  state.setError(outcomeUncertain ? `${message}${hint}` : message);
+}
+
+function finishServerCreate(
+  state: CreateServerAttemptState,
+  generation: number,
+): void {
+  if (state.sessionGeneration.current !== generation) return;
+  state.submitting.current = false;
+  if (state.mounted.current) state.setBusy(false);
+}
+
+async function submitServerCreate(
+  options: CreateServerAttemptOptions,
+  state: CreateServerAttemptState,
+): Promise<void> {
+  if (state.submitting.current) return;
+  const request = prepareServerCreateRequest(options, state);
+  if (!request) return;
+
+  const generation = state.sessionGeneration.current;
+  state.submitting.current = true;
+  state.setBusy(true);
+  try {
+    let server: ServerDetail;
+    try {
+      server = await options.adapter.create(request);
+    } catch (failure) {
+      recordServerCreateFailure(state, failure, request, generation);
+      return;
+    }
+    recordServerCreateSuccess(options, state, server, generation);
+  } finally {
+    finishServerCreate(state, generation);
+  }
+}
+
+function useCreateServerAttempt(options: CreateServerAttemptOptions) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  // Keep refs separate from this object: React Compiler can memoize object construction
+  // and skip hooks in its properties on updates, shifting the later effect's hook slot.
+  const submitting = useRef(false);
+  const mounted = useRef(true);
+  const sessionGeneration = useRef(0);
+  const sessionIdentity = useRef<SessionIdentityKey | undefined>(undefined);
+  const snapshot = useRef<CreateServerInput | undefined>(undefined);
+  const uncertainOutcome = useRef(false);
+  const state: CreateServerAttemptState = {
+    submitting,
+    mounted,
+    sessionGeneration,
+    sessionIdentity,
+    snapshot,
+    uncertainOutcome,
+    setError,
+    setBusy,
+    setUncertain,
+  };
+  useCreateServerSessionLifecycle(state);
+  return {
+    error,
+    busy,
+    uncertain,
+    canEdit: () => !state.submitting.current && !state.snapshot.current,
+    clearError: () => setError(''),
+    submit: () => submitServerCreate(options, state),
+  };
+}
+
+function updateServerCreateName(
+  value: string,
+  canEdit: CreateServerEditGuard,
+  setName: StateSetter<string>,
+  setNameError: StateSetter<string | undefined>,
+): void {
+  if (!canEdit.canEdit()) return;
+  setName(value);
+  setNameError(undefined);
+  canEdit.clearError();
+}
+
+function updateServerCreateIcon(
+  value: ServerIconUpload | undefined,
+  canEdit: CreateServerEditGuard,
+  setIcon: StateSetter<ServerIconUpload | undefined>,
+  setIconError: StateSetter<string | undefined>,
+): void {
+  if (!canEdit.canEdit()) return;
+  setIcon(value);
+  setIconError(undefined);
+  canEdit.clearError();
+}
+
+function rejectServerCreateIcon(
+  message: string,
+  canEdit: CreateServerEditGuard,
+  setIcon: StateSetter<ServerIconUpload | undefined>,
+  setIconError: StateSetter<string | undefined>,
+): void {
+  if (!canEdit.canEdit()) return;
+  setIcon(undefined);
+  setIconError(message);
+  canEdit.clearError();
+}
+
 export function useCreateServer(
   onCreated: (server: ServerDetail) => void,
   adapter: ServersAdapter = mockServersAdapter,
+  createRequestId: () => string = createServerRequestId,
 ) {
   const [name, setName] = useState('');
+  const [icon, setIconState] = useState<ServerIconUpload>();
   const [nameError, setNameError] = useState<string>();
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const submitting = useRef(false);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const [iconError, setIconError] = useState<string>();
+  const attempt = useCreateServerAttempt({
+    form: { name, icon, iconError },
+    adapter,
+    createRequestId,
+    onCreated,
+    setNameError,
+    setIconError,
+  });
 
-  async function submit() {
-    if (submitting.current) return;
-    const invalid = validateServerName(name);
-    setNameError(invalid);
-    setError('');
-    if (invalid) return;
-    submitting.current = true;
-    setBusy(true);
-    try {
-      const server = await adapter.create(name);
-      if (mounted.current) onCreated(server);
-    } catch (failure) {
-      if (mounted.current) setError(serverErrorMessage(failure));
-    } finally {
-      submitting.current = false;
-      if (mounted.current) setBusy(false);
-    }
-  }
-  return { name, setName, nameError, error, busy, submit };
+  return {
+    name,
+    setName: (value: string) =>
+      updateServerCreateName(value, attempt, setName, setNameError),
+    icon,
+    setIcon: (value: ServerIconUpload | undefined) =>
+      updateServerCreateIcon(value, attempt, setIconState, setIconError),
+    nameError,
+    iconError,
+    rejectIconSelection: (message: string) =>
+      rejectServerCreateIcon(message, attempt, setIconState, setIconError),
+    error: attempt.error,
+    busy: attempt.busy,
+    uncertain: attempt.uncertain,
+    submit: attempt.submit,
+  };
 }
 
 export function useCreateChannel(
@@ -299,4 +592,68 @@ export function useDeleteChannel(
   }
 
   return { confirmation, setConfirmation, error, busy, submit };
+}
+
+export function useUpdateChannel(
+  serverId: string,
+  channel: ServerChannel,
+  onUpdated: (channel: ServerChannel) => void,
+  adapter: ServersAdapter = mockServersAdapter,
+) {
+  const [name, setName] = useState(channel.name);
+  const [topic, setTopic] = useState(channel.topic ?? '');
+  const [nameError, setNameError] = useState<string>();
+  const [topicError, setTopicError] = useState<string>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  async function submit() {
+    if (submitting.current) return;
+    const invalidName = validateChannelName(name);
+    const invalidTopic = validateChannelTopic(topic);
+    setNameError(invalidName);
+    setTopicError(invalidTopic);
+    setError('');
+    if (invalidName || invalidTopic) return;
+    const input: UpdateChannelInput = {
+      version: channel.version ?? 1,
+      ...(name !== channel.name ? { name } : {}),
+      ...(topic !== (channel.topic ?? '') ? { topic } : {}),
+    };
+    if (input.name === undefined && input.topic === undefined) {
+      setError('No hay cambios para guardar.');
+      return;
+    }
+    submitting.current = true;
+    setBusy(true);
+    try {
+      const updated = await adapter.updateChannel(serverId, channel.id, input);
+      if (mounted.current) onUpdated(updated);
+    } catch (failure) {
+      if (mounted.current) setError(serverErrorMessage(failure));
+    } finally {
+      submitting.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  return {
+    name,
+    setName,
+    topic,
+    setTopic,
+    nameError,
+    topicError,
+    error,
+    busy,
+    submit,
+  };
 }

@@ -1,0 +1,397 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearActiveSession, setActiveSession } from '@discordia/shared';
+import { MobileVoiceRoom, type MobileVoiceSnapshot } from './mobileVoiceRoom';
+
+const native = vi.hoisted(() => ({ permission: vi.fn(), capture: vi.fn() }));
+vi.mock('react-native', () => ({
+  Platform: { OS: 'android' },
+  PermissionsAndroid: {
+    request: native.permission,
+    PERMISSIONS: { RECORD_AUDIO: 'android.permission.RECORD_AUDIO' },
+    RESULTS: { GRANTED: 'granted' },
+  },
+}));
+vi.mock('expo-crypto', async () => ({
+  randomUUID: (await import('node:crypto')).randomUUID,
+}));
+vi.mock('react-native-webrtc', () => ({
+  RTCPeerConnection: FakePeer,
+  mediaDevices: { getUserMedia: native.capture },
+}));
+
+const server = '123e4567-e89b-42d3-a456-426614174000';
+const channel = '123e4567-e89b-42d3-a456-426614174001';
+const alice = '123e4567-e89b-42d3-a456-426614174002';
+const bob = '123e4567-e89b-42d3-a456-426614174003';
+const sockets: FakeSocket[] = [];
+const peers: FakePeer[] = [];
+const rooms: MobileVoiceRoom[] = [];
+const track = { stop: vi.fn() };
+const stream = {
+  getTracks: () => [track],
+  getAudioTracks: () => [track],
+  release: vi.fn(),
+};
+
+class FakeSocket extends EventTarget {
+  static OPEN = 1;
+  readyState = 1;
+  sent: Record<string, unknown>[] = [];
+  constructor(
+    readonly url: string,
+    readonly protocols: string[],
+    readonly options: unknown,
+  ) {
+    super();
+    sockets.push(this);
+  }
+  send(raw: string) {
+    this.sent.push(JSON.parse(raw));
+  }
+  close() {
+    this.readyState = 3;
+    this.dispatchEvent(new Event('close'));
+  }
+  receive(value: Record<string, unknown>) {
+    this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(value) }));
+  }
+}
+
+class FakePeer {
+  connectionState = 'new';
+  signalingState = 'stable';
+  remoteDescription: { type: string; sdp: string } | null = null;
+  onicecandidate?: (event: unknown) => void;
+  onconnectionstatechange?: () => void;
+  addTrack = vi.fn();
+  addIceCandidate = vi.fn().mockResolvedValue(undefined);
+  createOffer = vi.fn().mockResolvedValue({ type: 'offer', sdp: 'offer-sdp' });
+  createAnswer = vi.fn().mockResolvedValue({ type: 'answer', sdp: 'answer-sdp' });
+  close = vi.fn(() => {
+    this.connectionState = 'closed';
+  });
+  constructor(readonly config: unknown) {
+    peers.push(this);
+  }
+  async setLocalDescription(description: { type: string }) {
+    this.signalingState = description.type === 'offer' ? 'have-local-offer' : 'stable';
+  }
+  async setRemoteDescription(description: { type: string; sdp: string }) {
+    this.remoteDescription = description;
+    this.signalingState = description.type === 'offer' ? 'have-remote-offer' : 'stable';
+  }
+}
+
+function authenticate(expiry = '2099-01-01T00:00:00Z') {
+  setActiveSession({
+    accessToken: 'memory-access',
+    accessTokenExpiresAt: expiry,
+    refreshToken: 'secure-refresh',
+    tokenType: 'Bearer',
+    sessionExpiresAt: '2099-01-01T00:00:00Z',
+    identity: { userId: alice, sessionId: server, isStaff: false },
+  });
+}
+
+function createRoom() {
+  const states: MobileVoiceSnapshot[] = [];
+  const refresh = vi.fn(async () => {
+    authenticate();
+  });
+  const room = new MobileVoiceRoom({
+    apiBaseUrl: 'https://gateway.example.test',
+    serverId: server,
+    channelId: channel,
+    refreshSession: refresh,
+    onChange: state => states.push(state),
+  });
+  rooms.push(room);
+  return { room, states, refresh };
+}
+
+async function settle() {
+  for (let i = 0; i < 12; i++) await Promise.resolve();
+}
+
+async function admit(self = alice) {
+  const socket = sockets.at(-1)!;
+  socket.receive({ type: 'connected' });
+  await settle();
+  socket.receive({
+    type: 'voice_joined',
+    request_id: socket.sent[0].request_id,
+    server_id: server,
+    channel_id: channel,
+    participant: { participant_id: self, user_id: alice },
+  });
+  await settle();
+  return socket;
+}
+
+async function roster(socket: FakeSocket, ids = [alice, bob]) {
+  socket.receive({
+    type: 'voice_participants',
+    server_id: server,
+    channel_id: channel,
+    participants: ids.map(id => ({ participant_id: id, user_id: alice })),
+  });
+  await settle();
+}
+
+async function signal(
+  socket: FakeSocket,
+  value: unknown,
+  self = alice,
+  sender = bob,
+  request = channel,
+) {
+  socket.receive({
+    type: 'voice_signal',
+    request_id: request,
+    channel_id: channel,
+    participant_id: sender,
+    target_id: self,
+    signal: value,
+  });
+  await settle();
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  sockets.length = peers.length = rooms.length = 0;
+  native.permission.mockResolvedValue('granted');
+  native.capture.mockResolvedValue(stream);
+  authenticate();
+  vi.stubGlobal('WebSocket', FakeSocket);
+});
+afterEach(() => {
+  rooms.forEach(room => room.close());
+  clearActiveSession();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('Android voice room', () => {
+  it('does not transmit an offer that finishes after closing and retrying', async () => {
+    const first = createRoom();
+    await first.room.join();
+    const socket = await admit(bob);
+    await roster(socket);
+    let finish!: (value: { type: string; sdp: string }) => void;
+    peers[0].createAnswer.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve;
+        }),
+    );
+    const answering = signal(socket, { type: 'offer', sdp: 'pending-offer' }, bob, alice);
+    await vi.waitFor(() => expect(peers[0].createAnswer).toHaveBeenCalled());
+    first.room.close();
+    const second = createRoom();
+    await second.room.join();
+    await admit();
+    finish({ type: 'answer', sdp: 'old-answer' });
+    await answering;
+    await settle();
+    expect(socket.sent.some(item => item.type === 'voice_signal')).toBe(false);
+    expect(sockets[1].sent.some(item => item.type === 'voice_signal')).toBe(false);
+  });
+  it('uses access-token headers and waits for room admission after connected', async () => {
+    const { room, states } = createRoom();
+    expect(native.permission).not.toHaveBeenCalled();
+    await room.join();
+    expect(native.capture).toHaveBeenCalledWith({ audio: true, video: false });
+    expect(sockets[0].url).toBe('wss://gateway.example.test/ws');
+    expect(sockets[0].options).toEqual({
+      headers: { Authorization: 'Bearer memory-access' },
+    });
+    expect(sockets[0].protocols).toEqual([]);
+    expect(sockets[0].sent).toEqual([]);
+    sockets[0].receive({ type: 'connected' });
+    await settle();
+    expect(states.at(-1)?.status).toBe('connecting');
+    await admit();
+    expect(states.at(-1)?.status).toBe('joined');
+    expect(sockets[0].sent.filter(command => command.type === 'voice_join')).toHaveLength(
+      1,
+    );
+  });
+
+  it('does not open capture or a socket after microphone denial', async () => {
+    native.permission.mockResolvedValueOnce('never_ask_again');
+    const { room, states } = createRoom();
+    await room.join();
+    expect(states.at(-1)?.error).toContain('Ajustes');
+    expect(native.capture).not.toHaveBeenCalled();
+    expect(sockets).toHaveLength(0);
+  });
+
+  it('ignores a permission granted after leaving', async () => {
+    let grant!: (value: string) => void;
+    native.permission.mockReturnValueOnce(
+      new Promise<string>(resolve => {
+        grant = resolve;
+      }),
+    );
+    const { room } = createRoom();
+    const joining = room.join();
+    room.close();
+    grant('granted');
+    await joining;
+    expect(native.capture).not.toHaveBeenCalled();
+    expect(sockets).toHaveLength(0);
+  });
+
+  it('stops and releases capture that completes after leaving', async () => {
+    let capture!: (value: typeof stream) => void;
+    native.capture.mockReturnValueOnce(
+      new Promise(resolve => {
+        capture = resolve;
+      }),
+    );
+    const { room } = createRoom();
+    const joining = room.join();
+    await vi.waitFor(() => expect(native.capture).toHaveBeenCalled());
+    room.close();
+    capture(stream);
+    await joining;
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(stream.release).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(0);
+  });
+
+  it('refreshes a nearly expired session before sending the handshake', async () => {
+    authenticate(new Date(Date.now() + 1000).toISOString());
+    const { room, refresh } = createRoom();
+    await room.join();
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(sockets[0].options).toEqual({
+      headers: { Authorization: 'Bearer memory-access' },
+    });
+  });
+
+  it('does not open a socket when refresh completes after leaving', async () => {
+    authenticate('2000-01-01T00:00:00Z');
+    const { room, refresh } = createRoom();
+    let finish!: () => void;
+    refresh.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          finish = resolve;
+        }),
+    );
+    const joining = room.join();
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+    room.close();
+    finish();
+    await joining;
+    expect(sockets).toHaveLength(0);
+    expect(track.stop).toHaveBeenCalledOnce();
+  });
+
+  it('offers once on eventual rosters and translates queued ICE after the answer', async () => {
+    const { room } = createRoom();
+    await room.join();
+    const socket = await admit();
+    await roster(socket, [alice]);
+    expect(peers).toHaveLength(0);
+    await roster(socket);
+    await roster(socket);
+    expect(peers).toHaveLength(1);
+    expect(peers[0].config).toEqual({ iceServers: [] });
+    expect(peers[0].createOffer).toHaveBeenCalledOnce();
+    expect(peers[0].addTrack).toHaveBeenCalledWith(track, stream);
+    await signal(socket, {
+      type: 'ice',
+      candidate: 'candidate:one',
+      sdp_mid: '0',
+      sdp_mline_index: 0,
+    });
+    expect(peers[0].addIceCandidate).not.toHaveBeenCalled();
+    await signal(socket, { type: 'answer', sdp: 'remote-answer' }, alice, bob, bob);
+    expect(peers[0].addIceCandidate).toHaveBeenCalledWith({
+      candidate: 'candidate:one',
+      sdpMid: '0',
+      sdpMLineIndex: 0,
+    });
+    peers[0].onicecandidate?.({
+      candidate: { candidate: 'candidate:local', sdpMid: '0', sdpMLineIndex: 0 },
+    });
+    expect(socket.sent.at(-1)?.signal).toEqual({
+      type: 'ice',
+      candidate: 'candidate:local',
+      sdp_mid: '0',
+      sdp_mline_index: 0,
+    });
+  });
+
+  it('answers the lower participant and ignores duplicate and stale signals', async () => {
+    const { room } = createRoom();
+    await room.join();
+    const socket = await admit(bob);
+    await roster(socket);
+    expect(peers[0].createOffer).not.toHaveBeenCalled();
+    await signal(socket, { type: 'offer', sdp: 'remote-offer' }, bob, alice);
+    await signal(socket, { type: 'offer', sdp: 'remote-offer' }, bob, alice);
+    expect(peers[0].createAnswer).toHaveBeenCalledOnce();
+    expect(socket.sent.at(-1)?.signal).toEqual({ type: 'answer', sdp: 'answer-sdp' });
+    await signal(socket, { type: 'ice', candidate: '' }, bob, alice, bob);
+    await signal(socket, { type: 'offer', sdp: 'old-offer' }, alice, alice, server);
+    expect(peers[0].createAnswer).toHaveBeenCalledOnce();
+  });
+
+  it('removes only a departed peer and keeps remaining admission', async () => {
+    const { room, states } = createRoom();
+    await room.join();
+    const socket = await admit();
+    await roster(socket);
+    socket.receive({ type: 'error', request_id: bob, code: 'voice_peer_unavailable' });
+    await settle();
+    expect(states.at(-1)?.status).toBe('joined');
+    await roster(socket, [alice]);
+    expect(peers[0].close).toHaveBeenCalledOnce();
+    expect(track.stop).not.toHaveBeenCalled();
+  });
+
+  it.each(['close', 'revocation', 'peer failure'])(
+    'stops microphone and every peer on %s',
+    async cause => {
+      const { room, states } = createRoom();
+      await room.join();
+      const socket = await admit();
+      await roster(socket);
+      if (cause === 'close') socket.close();
+      else if (cause === 'revocation')
+        socket.receive({
+          type: 'voice_left',
+          participant_id: alice,
+          reason: 'access_revoked',
+        });
+      else {
+        peers[0].connectionState = 'failed';
+        peers[0].onconnectionstatechange?.();
+      }
+      await settle();
+      expect(states.at(-1)?.status).toBe('error');
+      expect(track.stop).toHaveBeenCalledOnce();
+      expect(stream.release).toHaveBeenCalledOnce();
+      expect(peers[0].close).toHaveBeenCalledOnce();
+      room.close();
+      expect(track.stop).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('cleans capture on denied admission and room timeout', async () => {
+    vi.useFakeTimers();
+    const { room, states } = createRoom();
+    await room.join();
+    sockets[0].receive({ type: 'error', request_id: null, code: 'voice_forbidden' });
+    await settle();
+    expect(states.at(-1)?.error).toContain('permiso');
+    const second = createRoom();
+    await second.room.join();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(second.states.at(-1)?.error).toContain('no respondió');
+    expect(track.stop).toHaveBeenCalledTimes(2);
+  });
+});

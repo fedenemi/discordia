@@ -2,19 +2,25 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearActiveSession,
+  setActiveSession,
   setAuthenticatedUser,
 } from '../auth/activeSession';
+import type { AuthenticatedSession } from '../auth/gatewaySessionClient';
 import { mockServersAdapter } from './mockServersAdapter';
+import { createGatewayServersAdapter } from './gatewayServersAdapter';
 import {
   useCreateChannel,
   useDeleteChannel,
   useCreateServer,
   useServerDetail,
   useServerList,
+  useUpdateChannel,
 } from './hooks';
 import {
   ServerError,
+  type CreateServerInput,
   normalizeChannelInput,
+  normalizeUpdateChannelInput,
   serverInitials,
   validateChannelName,
   validateChannelTopic,
@@ -36,6 +42,7 @@ const adapter = (): ServersAdapter => ({
   open: vi.fn().mockResolvedValue(fixture),
   create: vi.fn().mockResolvedValue(fixture),
   createChannel: vi.fn().mockResolvedValue(fixture.channels[0]),
+  updateChannel: vi.fn().mockResolvedValue(fixture.channels[0]),
   deleteChannel: vi.fn().mockResolvedValue(undefined),
 });
 beforeEach(() => {
@@ -85,13 +92,27 @@ describe('Server fixtures and validation', () => {
       kind: 'text',
       topic: 'Charlas generales',
     });
+    expect(
+      normalizeUpdateChannelInput({
+        name: ' Anuncios ',
+        topic: '  Solo anuncios  ',
+        version: 1,
+      }),
+    ).toEqual({
+      name: 'anuncios',
+      topic: 'Solo anuncios',
+      version: 1,
+    });
   });
   it('creates once, opens both channels and clears data across logout', async () => {
     expect(await mockServersAdapter.list()).toEqual({
       servers: [],
       nextCursor: null,
     });
-    const created = await mockServersAdapter.create(' Mi comunidad ');
+    const created = await mockServersAdapter.create({
+      name: ' Mi comunidad ',
+      requestId: crypto.randomUUID(),
+    });
     expect(created.name).toBe('Mi comunidad');
     expect(created.channels.map((channel) => channel.kind)).toEqual([
       'text',
@@ -121,17 +142,38 @@ describe('Server fixtures and validation', () => {
         kind: 'voice',
       }),
     ).rejects.toThrow('Ya existe un canal');
+    const updated = await mockServersAdapter.updateChannel(
+      created.id,
+      channel.id,
+      {
+        name: 'avisos',
+        topic: 'Nuevos avisos',
+        version: channel.version ?? 1,
+      },
+    );
+    expect(updated).toMatchObject({
+      name: 'avisos',
+      kind: 'text',
+      topic: 'Nuevos avisos',
+      version: 2,
+    });
+    await expect(
+      mockServersAdapter.updateChannel(created.id, channel.id, {
+        name: 'avisos',
+        version: 1,
+      }),
+    ).rejects.toThrow('El canal fue modificado por otra persona');
     await expect(
       mockServersAdapter.deleteChannel(created.id, channel.id, 'wrong'),
     ).rejects.toThrow('no coincide');
     await mockServersAdapter.deleteChannel(
       created.id,
       channel.id,
-      channel.name,
+      updated.name,
     );
     expect(
       (await mockServersAdapter.open(created.id)).channels,
-    ).not.toContainEqual(channel);
+    ).not.toContainEqual(updated);
     expect((await mockServersAdapter.list()).servers).toHaveLength(1);
     clearActiveSession();
     setAuthenticatedUser({ displayName: 'Other', email: 'other@example.test' });
@@ -142,12 +184,15 @@ describe('Server fixtures and validation', () => {
     await expect(mockServersAdapter.open(created.id)).rejects.toThrow(
       'no está disponible',
     );
-    await expect(mockServersAdapter.create('')).rejects.toThrow(
-      'Ingresá un nombre',
-    );
+    await expect(
+      mockServersAdapter.create({ name: '', requestId: crypto.randomUUID() }),
+    ).rejects.toThrow('Ingresá un nombre');
   });
   it('prevents pending writes from crossing a session boundary', async () => {
-    const pending = mockServersAdapter.create('Too late');
+    const pending = mockServersAdapter.create({
+      name: 'Too late',
+      requestId: crypto.randomUUID(),
+    });
     clearActiveSession();
     await expect(pending).rejects.toThrow('La sesión terminó');
     setAuthenticatedUser({ displayName: 'Demo', email: 'demo@example.test' });
@@ -159,6 +204,527 @@ describe('Server fixtures and validation', () => {
 });
 
 describe('Shared server screen behavior', () => {
+  const session: AuthenticatedSession = {
+    accessToken: 'test-access-token',
+    tokenType: 'Bearer',
+    accessTokenExpiresAt: '2099-01-01T00:15:00Z',
+    sessionExpiresAt: '2099-02-01T00:00:00Z',
+    identity: {
+      userId: '11111111-1111-4111-8111-111111111111',
+      sessionId: '22222222-2222-4222-8222-222222222222',
+      isStaff: false,
+    },
+  };
+
+  function renewSession(update: 'token' | 'presentation') {
+    if (update === 'token') {
+      setActiveSession({ ...session, accessToken: 'renewed-access-token' });
+    } else {
+      setAuthenticatedUser({
+        displayName: 'Renamed',
+        email: 'demo@example.test',
+      });
+    }
+  }
+
+  it.each(['token', 'presentation'] as const)(
+    'keeps a pending submission locked after a same-session %s update',
+    async (update) => {
+      setActiveSession(session);
+      const service = adapter();
+      const created = vi.fn();
+      let complete!: (server: ServerDetail) => void;
+      vi.mocked(service.create).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            complete = resolve;
+          }),
+      );
+      const form = renderHook(() => useCreateServer(created, service));
+      act(() => form.result.current.setName('Original'));
+      let pending!: Promise<void>;
+      act(() => {
+        pending = form.result.current.submit();
+      });
+      try {
+        expect(form.result.current.busy).toBe(true);
+        const first = vi.mocked(service.create).mock.calls[0][0];
+        act(() => renewSession(update));
+        expect(form.result.current.busy).toBe(true);
+        act(() => form.result.current.setName('Changed while pending'));
+        await act(async () => form.result.current.submit());
+        expect(form.result.current.name).toBe('Original');
+        expect(service.create).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(service.create).mock.calls[0][0]).toEqual(first);
+      } finally {
+        await act(async () => {
+          complete(fixture);
+          await pending;
+        });
+      }
+      expect(created).toHaveBeenCalledExactlyOnceWith(fixture);
+    },
+  );
+
+  it.each(['token', 'presentation'] as const)(
+    'retains an uncertain snapshot after a same-session %s update',
+    async (update) => {
+      setActiveSession(session);
+      const service = adapter();
+      vi.mocked(service.create).mockRejectedValueOnce(
+        new TypeError('lost response'),
+      );
+      const form = renderHook(() => useCreateServer(vi.fn(), service));
+      const icon = {
+        kind: 'web' as const,
+        data: new Blob(['original'], { type: 'image/png' }),
+        fileName: 'original.png',
+        mimeType: 'image/png',
+        size: 8,
+      };
+      act(() => {
+        form.result.current.setName('Original');
+        form.result.current.setIcon(icon);
+      });
+      await act(async () => form.result.current.submit());
+      const first = vi.mocked(service.create).mock.calls[0][0];
+      expect(form.result.current.uncertain).toBe(true);
+      act(() => renewSession(update));
+      expect(form.result.current.uncertain).toBe(true);
+      act(() => {
+        form.result.current.setName('Changed after renewal');
+        form.result.current.setIcon(undefined);
+      });
+      expect(form.result.current.name).toBe('Original');
+      expect(form.result.current.icon).toBe(icon);
+      await act(async () => form.result.current.submit());
+      expect(service.create).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(service.create).mock.calls[1][0]).toEqual(first);
+    },
+  );
+
+  it.each(['session', 'user'] as const)(
+    'ignores the pending creation after a real %s boundary changes',
+    async (boundary) => {
+      setActiveSession(session);
+      const service = adapter();
+      const created = vi.fn();
+      let complete!: (server: ServerDetail) => void;
+      vi.mocked(service.create).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            complete = resolve;
+          }),
+      );
+      const form = renderHook(() => useCreateServer(created, service));
+      act(() => form.result.current.setName('Original'));
+      let pending!: Promise<void>;
+      act(() => {
+        pending = form.result.current.submit();
+      });
+      try {
+        expect(form.result.current.busy).toBe(true);
+        act(() => {
+          setActiveSession({
+            ...session,
+            identity: {
+              ...session.identity,
+              sessionId:
+                boundary === 'session'
+                  ? '44444444-4444-4444-8444-444444444444'
+                  : session.identity.sessionId,
+              userId:
+                boundary === 'user'
+                  ? '33333333-3333-4333-8333-333333333333'
+                  : session.identity.userId,
+            },
+          });
+        });
+        expect(form.result.current.busy).toBe(false);
+      } finally {
+        await act(async () => {
+          complete(fixture);
+          await pending;
+        });
+      }
+      expect(created).not.toHaveBeenCalled();
+      act(() => form.result.current.setName('Current session'));
+      await act(async () => form.result.current.submit());
+      expect(created).toHaveBeenCalledExactlyOnceWith(fixture);
+      const requests = vi
+        .mocked(service.create)
+        .mock.calls.map(([input]) => input);
+      expect(requests).toHaveLength(2);
+      expect(requests[1].requestId).not.toBe(requests[0].requestId);
+      expect(requests[1].name).toBe('Current session');
+    },
+  );
+
+  it.each([502, 503])(
+    'replays one committed creation after an indeterminate Gateway HTTP %s',
+    async (status) => {
+      const committed = new Map<
+        string,
+        {
+          server: { id: string; name: string; icon_url: null };
+          channels: [];
+        }
+      >();
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockImplementation(async (_url, options) => {
+          const input = JSON.parse(options?.body as string);
+          const stored = committed.get(input.request_id);
+          if (stored)
+            return new Response(JSON.stringify(stored), { status: 200 });
+          committed.set(input.request_id, {
+            server: { id: 'server-1', name: input.name, icon_url: null },
+            channels: [],
+          });
+          return new Response(
+            JSON.stringify({ message: 'private-upstream-detail' }),
+            { status, headers: { 'Content-Type': 'application/json' } },
+          );
+        });
+      const service = createGatewayServersAdapter({
+        apiBaseUrl: 'https://gateway.example.test',
+        fetch,
+        getAuthorization: () => ({
+          accessToken: 'test-token',
+          userId: 'user-1',
+        }),
+      });
+      const created = vi.fn();
+      const form = renderHook(() => useCreateServer(created, service));
+      act(() => form.result.current.setName('Original'));
+      await act(async () => form.result.current.submit());
+      expect(created).not.toHaveBeenCalled();
+      expect(form.result.current.uncertain).toBe(true);
+      act(() => form.result.current.setName('A different creation'));
+      await act(async () => form.result.current.submit());
+      const requests = fetch.mock.calls.map(([, options]) =>
+        JSON.parse(options?.body as string),
+      );
+      expect(requests).toHaveLength(2);
+      expect(requests[1]).toEqual(requests[0]);
+      expect(committed.size).toBe(1);
+      expect(created).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: 'server-1', name: 'Original' }),
+      );
+    },
+  );
+
+  it.each([
+    [502, 'Server icon upload failed'],
+    [503, 'Server icon uploads are unavailable'],
+  ] as const)(
+    'allows correction after the confirmed Servers HTTP %s rejection',
+    async (status, detail) => {
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ detail }), { status }),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              server: { id: 'server-1', name: 'Corrected', icon_url: null },
+              channels: [],
+            }),
+            { status: 201 },
+          ),
+        );
+      const service = createGatewayServersAdapter({
+        apiBaseUrl: 'https://gateway.example.test',
+        fetch,
+        getAuthorization: () => ({
+          accessToken: 'test-token',
+          userId: 'user-1',
+        }),
+      });
+      const created = vi.fn();
+      const form = renderHook(() => useCreateServer(created, service));
+      act(() => form.result.current.setName('Original'));
+      await act(async () => form.result.current.submit());
+      expect(form.result.current.uncertain).toBe(false);
+      expect(created).not.toHaveBeenCalled();
+      act(() => form.result.current.setName('Corrected'));
+      await act(async () => form.result.current.submit());
+      expect(JSON.parse(fetch.mock.calls[1][1]?.body as string).name).toBe(
+        'Corrected',
+      );
+      expect(created).toHaveBeenCalledOnce();
+    },
+  );
+  it('allows correction after a confirmed HTTP rejection without reusing the old snapshot', async () => {
+    const wire = {
+      server: {
+        id: '11111111-1111-4111-8111-111111111111',
+        name: 'Corrected',
+        icon_url: null,
+      },
+      channels: [],
+    };
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: 'Invalid icon' }), {
+          status: 422,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(wire), { status: 201 }),
+      );
+    const service = createGatewayServersAdapter({
+      apiBaseUrl: 'https://gateway.example.test',
+      fetch,
+      getAuthorization: () => ({ accessToken: 'test-token', userId: 'user-1' }),
+    });
+    const created = vi.fn();
+    const form = renderHook(() => useCreateServer(created, service));
+    act(() => form.result.current.setName('Original'));
+    await act(async () => form.result.current.submit());
+    expect(created).not.toHaveBeenCalled();
+    act(() => form.result.current.setName('Corrected'));
+    await act(async () => form.result.current.submit());
+    const sent = JSON.parse(fetch.mock.calls[1][1]?.body as string);
+    expect(sent.name).toBe('Corrected');
+    expect(created).toHaveBeenCalledOnce();
+  });
+
+  it('freezes the selected file as well as the name for an uncertain retry', async () => {
+    const service = adapter();
+    vi.mocked(service.create).mockRejectedValueOnce(
+      new TypeError('lost response'),
+    );
+    const form = renderHook(() => useCreateServer(vi.fn(), service));
+    const first = {
+      kind: 'web' as const,
+      data: new Blob(['original'], { type: 'image/png' }),
+      fileName: 'original.png',
+      mimeType: 'image/png',
+      size: 8,
+    };
+    act(() => {
+      form.result.current.setName('Original');
+      form.result.current.setIcon(first);
+    });
+    await act(async () => form.result.current.submit());
+    act(() =>
+      form.result.current.setIcon({
+        ...first,
+        data: new Blob(['replacement']),
+        fileName: 'replacement.png',
+        size: 11,
+      }),
+    );
+    await act(async () => form.result.current.submit());
+    expect(vi.mocked(service.create).mock.calls[1][0]).toEqual(
+      vi.mocked(service.create).mock.calls[0][0],
+    );
+    expect(vi.mocked(service.create).mock.calls[1][0].icon).toBe(first);
+  });
+  it('keeps a logical creation ID and its name snapshot after an uncertain result', async () => {
+    const service = adapter();
+    vi.mocked(service.create).mockRejectedValueOnce(
+      new TypeError('lost response'),
+    );
+    const form = renderHook(() => useCreateServer(vi.fn(), service));
+    act(() => form.result.current.setName('Original'));
+    await act(async () => form.result.current.submit());
+    const first = vi.mocked(service.create).mock.calls[0][0];
+    expect(first).toMatchObject({
+      name: 'Original',
+      requestId: expect.stringMatching(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+      ),
+    });
+    act(() => form.result.current.setName('Changed after uncertain result'));
+    await act(async () => form.result.current.submit());
+    expect(vi.mocked(service.create).mock.calls[1][0]).toEqual(first);
+    expect(form.result.current.error).not.toContain('lost response');
+  });
+
+  it.each(['provider failure', 'unavailable storage'])(
+    'keeps an uncertain creation frozen after a retry reports %s',
+    async (rejection) => {
+      setActiveSession(session);
+      const service = adapter();
+      const created = vi.fn();
+      const communities = new Map<string, ServerDetail>();
+      let firstOperation!: Promise<ServerDetail>;
+      let completeFirst!: () => void;
+      let firstFinished = false;
+
+      function commit(input: CreateServerInput): ServerDetail {
+        const replay = communities.get(input.requestId);
+        if (replay) return replay;
+        const server = {
+          ...fixture,
+          id: `server-${communities.size + 1}`,
+          name: input.name,
+        };
+        communities.set(input.requestId, server);
+        return server;
+      }
+
+      vi.mocked(service.create)
+        .mockImplementation(async (input) => {
+          await firstOperation;
+          return commit(input);
+        })
+        .mockImplementationOnce((input) => {
+          // The client loses the response while the accepted backend work continues.
+          firstOperation = new Promise((resolve) => {
+            completeFirst = () => {
+              firstFinished = true;
+              resolve(commit(input));
+            };
+          });
+          return Promise.reject(new TypeError('lost response'));
+        })
+        .mockRejectedValueOnce(new ServerError(rejection, false));
+
+      const form = renderHook(() => useCreateServer(created, service));
+      const icon = {
+        kind: 'web' as const,
+        data: new Blob(['original'], { type: 'image/png' }),
+        fileName: 'original.png',
+        mimeType: 'image/png',
+        size: 8,
+      };
+      act(() => {
+        form.result.current.setName('Original');
+        form.result.current.setIcon(icon);
+      });
+      await act(async () => form.result.current.submit());
+      try {
+        expect(form.result.current.uncertain).toBe(true);
+        await act(async () => form.result.current.submit());
+        expect(firstFinished).toBe(false);
+        expect(communities.size).toBe(0);
+        expect(created).not.toHaveBeenCalled();
+        expect(form.result.current.uncertain).toBe(true);
+        act(() => {
+          form.result.current.setName('A different creation');
+          form.result.current.setIcon(undefined);
+        });
+        expect(form.result.current.name).toBe('Original');
+        expect(form.result.current.icon).toBe(icon);
+
+        completeFirst();
+        await firstOperation;
+        await act(async () => form.result.current.submit());
+        const requests = vi
+          .mocked(service.create)
+          .mock.calls.map(([input]) => input);
+        expect(requests).toHaveLength(3);
+        expect(requests[1]).toEqual(requests[0]);
+        expect(requests[2]).toEqual(requests[0]);
+        expect(communities.size).toBe(1);
+        expect(created).toHaveBeenCalledExactlyOnceWith(
+          communities.get(requests[0].requestId),
+        );
+        expect(form.result.current.uncertain).toBe(false);
+        act(() => form.result.current.setName('After confirmed creation'));
+        expect(form.result.current.name).toBe('After confirmed creation');
+      } finally {
+        completeFirst();
+        await firstOperation;
+      }
+    },
+  );
+
+  it('ignores a successful creation from the previous session', async () => {
+    setActiveSession(session);
+    const service = adapter();
+    const created = vi.fn();
+    let complete!: (server: ServerDetail) => void;
+    vi.mocked(service.create).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const form = renderHook(() => useCreateServer(created, service));
+    act(() => form.result.current.setName('Old session'));
+    let pending!: Promise<void>;
+    act(() => {
+      pending = form.result.current.submit();
+    });
+    act(() => {
+      clearActiveSession();
+      setActiveSession({
+        ...session,
+        identity: {
+          ...session.identity,
+          userId: '33333333-3333-4333-8333-333333333333',
+          sessionId: '44444444-4444-4444-8444-444444444444',
+        },
+      });
+      setAuthenticatedUser({
+        displayName: 'Other',
+        email: 'other@example.test',
+      });
+    });
+    await act(async () => {
+      complete(fixture);
+      await pending;
+    });
+    expect(created).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['image/gif', 10],
+    ['application/octet-stream', 10],
+    ['', 10],
+    ['image/png', 5 * 1024 * 1024 + 1],
+  ])(
+    'rejects an icon with MIME %s and size %s before creation',
+    async (mimeType, size) => {
+      const service = adapter();
+      const form = renderHook(() => useCreateServer(vi.fn(), service));
+      act(() => {
+        form.result.current.setName('Community');
+        form.result.current.setIcon({
+          kind: 'web',
+          data: new Blob(['fixture'], { type: mimeType }),
+          fileName: 'icon',
+          mimeType,
+          size,
+        });
+      });
+      await act(async () => form.result.current.submit());
+      expect(service.create).not.toHaveBeenCalled();
+      expect(form.result.current.iconError).toBeTruthy();
+    },
+  );
+
+  it.each(['image/jpeg', 'image/png', 'image/webp'])(
+    'accepts %s at the 5 MiB limit',
+    async (mimeType) => {
+      const service = adapter();
+      const form = renderHook(() => useCreateServer(vi.fn(), service));
+      const data = new Blob([new Uint8Array(5 * 1024 * 1024)], {
+        type: mimeType,
+      });
+      const icon = {
+        kind: 'web' as const,
+        data,
+        fileName: 'icon',
+        mimeType,
+        size: data.size,
+      };
+      act(() => {
+        form.result.current.setName('Community');
+        form.result.current.setIcon(icon);
+      });
+      await act(async () => form.result.current.submit());
+      expect(service.create).toHaveBeenCalledWith(
+        expect.objectContaining({ icon, name: 'Community' }),
+      );
+    },
+  );
   it('loads navigation and recovers safely from a failure', async () => {
     const service = adapter();
     vi.mocked(service.list).mockRejectedValueOnce(
@@ -376,5 +942,66 @@ describe('Shared server screen behavior', () => {
       await pending;
     });
     expect(deleted).toHaveBeenCalledOnce();
+  });
+  it('validates channel updates, checks for changes, and sends the optimistic version', async () => {
+    const service = adapter();
+    const updated = vi.fn();
+    const channel = {
+      ...fixture.channels[0],
+      topic: 'Original topic',
+      version: 1,
+    };
+    const form = renderHook(() =>
+      useUpdateChannel('server-1', channel, updated, service),
+    );
+    // Initial submission without changes is rejected as no-op
+    await act(async () => form.result.current.submit());
+    expect(service.updateChannel).not.toHaveBeenCalled();
+    expect(form.result.current.error).toBe('No hay cambios para guardar.');
+
+    // Invalid name
+    act(() => form.result.current.setName('   '));
+    await act(async () => form.result.current.submit());
+    expect(service.updateChannel).not.toHaveBeenCalled();
+    expect(form.result.current.nameError).toBeTruthy();
+
+    // Valid update with optimistic version
+    act(() => {
+      form.result.current.setName('nuevo-general');
+      form.result.current.setTopic('Nuevo topic');
+    });
+    let complete!: (ch: ServerDetail['channels'][number]) => void;
+    vi.mocked(service.updateChannel).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    let pending!: Promise<void>;
+    act(() => {
+      pending = form.result.current.submit();
+      void form.result.current.submit(); // double-submit check
+    });
+    expect(service.updateChannel).toHaveBeenCalledTimes(1);
+    expect(service.updateChannel).toHaveBeenLastCalledWith(
+      'server-1',
+      'text-1',
+      {
+        name: 'nuevo-general',
+        topic: 'Nuevo topic',
+        version: 1,
+      },
+    );
+    const updatedChannel = {
+      ...channel,
+      name: 'nuevo-general',
+      topic: 'Nuevo topic',
+      version: 2,
+    };
+    await act(async () => {
+      complete(updatedChannel);
+      await pending;
+    });
+    expect(updated).toHaveBeenCalledExactlyOnceWith(updatedChannel);
   });
 });
