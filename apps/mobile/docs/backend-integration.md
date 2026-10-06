@@ -62,6 +62,23 @@ native confirmation collects the exact channel name; an accepted response remove
 the channel from navigation while downstream history and read-state cleanup runs.
 Component and bundle checks do not establish physical Android integration evidence.
 
+## Category organization
+
+Mobile reads the complete category collection and every channel's `category_id`
+and `version` from protected server navigation. The shared adapter rejects a
+missing collection or a reference to an unknown category instead of hiding the
+affected channel. The native screen renders synthetic **General** first, followed
+by persisted categories in Servers order.
+
+When `can_delete_channels` is true, Mobile exposes category creation and an
+accessible placement panel. It creates categories with
+`POST /api/v1/servers/{server_id}/categories` and moves channels with
+`PATCH /api/v1/servers/{server_id}/channels/{channel_id}`, sending the observed
+version and `category_id: null` for General. Servers still authorizes both
+mutations. A failed or conflicting move keeps the current grouping and requires
+a refreshed navigation before retry. Persistence after reload and physical
+Android behavior remain live acceptance gates for the DIS-221 dependency.
+
 Mobile server cards and server details now read the existing DIS-156 Notifications
 unread snapshot through Gateway. See [Unread indicators](#unread-indicators) for the
 refresh, failure, and live-verification rules.
@@ -132,6 +149,7 @@ service code.
 | Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending                                      |
 | Create and open a server                           | Versioned HTTP through the gateway                            | Accepted locally on Android 16/API 36; physical-phone acceptance remains separate |
 | Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android                                       |
+| Create categories and move channels                | Versioned HTTP through the gateway                            | Client integrated; physical Android pending                                       |
 | Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending                                   |
 | Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending                                   |
 | Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                        |

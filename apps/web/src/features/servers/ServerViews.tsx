@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   validateServerIcon,
+  useCreateCategory,
   useCreateServer,
+  useMoveChannel,
   useServerList,
   useServerDetail,
   useServerUnreadSnapshots,
@@ -236,6 +238,7 @@ export function ServerDetails({
   const state = useServerDetail(id, adapter);
   const unread = useServerUnreadSnapshots([id], unreadAdapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
+  const [creatingCategory, setCreatingCategory] = useState(false);
   const [confirmation, setConfirmation] = useState('');
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(
     null,
@@ -314,11 +317,24 @@ export function ServerDetails({
                 className="servers-primary"
                 onClick={() => {
                   setConfirmation('');
+                  setCreatingCategory(false);
                   setCreatingChannel(true);
                 }}
               >
                 ＋ Crear canal
               </button>
+              {state.data.canDeleteChannels && (
+                <button
+                  className="servers-primary"
+                  onClick={() => {
+                    setConfirmation('');
+                    setCreatingChannel(false);
+                    setCreatingCategory(true);
+                  }}
+                >
+                  ＋ Crear categoría
+                </button>
+              )}
             </div>
           </header>
           {confirmation && (
@@ -334,6 +350,18 @@ export function ServerDetails({
               created={(channel) => {
                 setCreatingChannel(false);
                 setConfirmation(`Canal ${channel.name} creado.`);
+                state.retry();
+              }}
+            />
+          )}
+          {creatingCategory && (
+            <CreateCategoryForm
+              serverId={state.data.id}
+              adapter={adapter}
+              cancel={() => setCreatingCategory(false)}
+              created={(category) => {
+                setCreatingCategory(false);
+                setConfirmation(`Categoría ${category.name} creada.`);
                 state.retry();
               }}
             />
@@ -387,8 +415,13 @@ export function ServerDetails({
                 (channel) => !deletedIds.includes(channel.id),
               ),
             }}
+            adapter={adapter}
             openChannel={openChannel}
             unread={unread.snapshots[id]}
+            moved={(channel) => {
+              setConfirmation(`Canal ${channel.name} movido.`);
+              state.retry();
+            }}
             onDelete={(channel) => {
               setConfirmation('');
               setDeletingChannel(channel);
@@ -624,20 +657,106 @@ function ServerIconImage({
   );
 }
 
+function CategoryNameField({
+  form,
+}: {
+  form: ReturnType<typeof useCreateCategory>;
+}) {
+  return (
+    <>
+      <label htmlFor="category-name">Nombre de la categoría</label>
+      <input
+        id="category-name"
+        autoFocus
+        autoComplete="off"
+        value={form.name}
+        disabled={form.busy}
+        aria-invalid={Boolean(form.nameError)}
+        aria-describedby="category-name-hint category-name-error"
+        onChange={(event) => form.setName(event.target.value)}
+      />
+      <p id="category-name-hint" className="servers-hint">
+        Hasta 100 caracteres.
+      </p>
+      <p id="category-name-error" className="servers-field-error" role="alert">
+        {form.nameError}
+      </p>
+    </>
+  );
+}
+
+type CreateCategoryFormProps = {
+  serverId: string;
+  adapter: ServersAdapter;
+  cancel: () => void;
+  created: (category: ServerDetail['categories'][number]) => void;
+};
+
+function CreateCategoryForm({
+  serverId,
+  adapter,
+  cancel,
+  created,
+}: CreateCategoryFormProps) {
+  const form = useCreateCategory(serverId, created, adapter);
+  return (
+    <section
+      className="channel-form-card"
+      aria-labelledby="create-category-title"
+    >
+      <div>
+        <p className="servers-eyebrow">NUEVA CATEGORÍA</p>
+        <h2 id="create-category-title">Crear una categoría</h2>
+        <p>Usala para agrupar canales relacionados dentro del servidor.</p>
+      </div>
+      <form
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          void form.submit();
+        }}
+      >
+        <CategoryNameField form={form} />
+        {form.error && (
+          <p className="servers-error" role="alert">
+            {form.error}
+          </p>
+        )}
+        <div className="server-form-actions">
+          <button type="button" onClick={cancel} disabled={form.busy}>
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            className="servers-primary"
+            disabled={form.busy}
+          >
+            {form.busy ? 'Creando categoría…' : 'Crear categoría'}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
 function ChannelGroups({
   server,
+  adapter,
   unread,
   openChannel,
+  moved,
   onDelete,
   onEdit,
   voicePresenceAdapter,
   refreshSession,
 }: {
   server: ServerDetail;
+  adapter: ServersAdapter;
   unread?: ServerUnreadSnapshot;
   onDelete: (channel: ServerChannel) => void;
   onEdit: (channel: ServerChannel) => void;
   openChannel: (channelId: string) => void;
+  moved: (channel: ServerChannel) => void;
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession?: RefreshSessionHandler;
 }) {
@@ -650,93 +769,161 @@ function ChannelGroups({
     voicePresenceAdapter,
     refreshSession,
   );
+  const categories = server.categories ?? [];
+  const groups = [{ id: null, name: 'General' }, ...categories];
   return (
     <div className="server-channel-groups">
-      {(['text', 'voice'] as const).map((kind) => (
-        <section key={kind}>
-          <h2>{kind === 'text' ? 'Canales de texto' : 'Canales de voz'}</h2>
-          {kind === 'voice' && presence.pageCount > 1 && (
-            <nav aria-label="Grupos de canales de voz">
-              <button
-                disabled={presence.page === 0}
-                onClick={() => presence.setPage(presence.page - 1)}
-              >
-                Anteriores
-              </button>
-              <span>
-                Grupo {presence.page + 1} de {presence.pageCount}
-              </span>
-              <button
-                disabled={presence.page + 1 === presence.pageCount}
-                onClick={() => presence.setPage(presence.page + 1)}
-              >
-                Siguientes
-              </button>
-            </nav>
-          )}
+      {presence.pageCount > 1 && (
+        <nav aria-label="Grupos de canales de voz">
+          <button
+            disabled={presence.page === 0}
+            onClick={() => presence.setPage(presence.page - 1)}
+          >
+            Anteriores
+          </button>
+          <span>
+            Grupo {presence.page + 1} de {presence.pageCount}
+          </span>
+          <button
+            disabled={presence.page + 1 === presence.pageCount}
+            onClick={() => presence.setPage(presence.page + 1)}
+          >
+            Siguientes
+          </button>
+        </nav>
+      )}
+      {groups.map((group) => (
+        <section key={group.id ?? 'general'}>
+          <h2>{group.name}</h2>
           <ul>
             {server.channels
-              .filter((channel) => channel.kind === kind)
               .filter(
                 (channel) =>
-                  kind !== 'voice' || presence.visibleIds.includes(channel.id),
+                  (channel.categoryId ?? null) === group.id &&
+                  (channel.kind !== 'voice' ||
+                    presence.visibleIds.includes(channel.id)),
               )
               .map((channel) => (
-                <li key={channel.id}>
-                  {kind === 'text' ? (
-                    <button
-                      className="server-channel-button"
-                      onClick={() => openChannel(channel.id)}
-                      aria-label={`Abrir canal ${channel.name}${unreadChannels.has(channel.id) ? ', sin leer' : ''}`}
-                    >
-                      <span aria-hidden="true">#</span>
-                      <strong>{channel.name}</strong>
-                      <span aria-hidden="true">→</span>
-                    </button>
-                  ) : (
-                    <button
-                      className="server-channel-button"
-                      onClick={() => openChannel(channel.id)}
-                      aria-label={`Abrir canal de voz ${channel.name}`}
-                    >
-                      <span aria-hidden="true">◖◗</span>
-                      <strong>{channel.name}</strong>
-                      <span aria-hidden="true">→</span>
-                    </button>
-                  )}
-                  {kind === 'text' && unreadChannels.has(channel.id) && (
-                    <span className="channel-unread-badge">Sin leer</span>
-                  )}
-                  {kind === 'voice' && voicePresenceAdapter && (
-                    <VoicePresenceList
-                      state={presence.channels[channel.id]}
-                      retry={presence.retry}
-                    />
-                  )}
-                  {server.canDeleteChannels && (
-                    <button
-                      className="server-channel-edit"
-                      aria-label={`Editar canal de ${kind === 'text' ? 'texto' : 'voz'} ${channel.name}`}
-                      onClick={() => onEdit(channel)}
-                    >
-                      Editar
-                    </button>
-                  )}
-                  {server.canDeleteChannels && (
-                    <button
-                      className="server-channel-delete"
-                      aria-label={`Eliminar canal de ${kind === 'text' ? 'texto' : 'voz'} ${channel.name}`}
-                      onClick={() => onDelete(channel)}
-                    >
-                      Eliminar
-                    </button>
-                  )}
-                </li>
+                <ChannelEntry
+                  key={channel.id}
+                  serverId={server.id}
+                  channel={channel}
+                  categories={categories}
+                  canManageChannels={Boolean(server.canDeleteChannels)}
+                  unread={unreadChannels.has(channel.id)}
+                  adapter={adapter}
+                  openChannel={openChannel}
+                  moved={moved}
+                  onDelete={onDelete}
+                  onEdit={onEdit}
+                  presence={presence}
+                  voicePresenceAdapter={voicePresenceAdapter}
+                />
               ))}
           </ul>
         </section>
       ))}
     </div>
+  );
+}
+
+function ChannelEntry({
+  serverId,
+  channel,
+  categories,
+  canManageChannels,
+  unread,
+  adapter,
+  openChannel,
+  moved,
+  onDelete,
+  onEdit,
+  presence,
+  voicePresenceAdapter,
+}: {
+  serverId: string;
+  channel: ServerChannel;
+  categories: ServerDetail['categories'];
+  canManageChannels: boolean;
+  unread: boolean;
+  adapter: ServersAdapter;
+  openChannel: (channelId: string) => void;
+  moved: (channel: ServerChannel) => void;
+  onDelete: (channel: ServerChannel) => void;
+  onEdit: (channel: ServerChannel) => void;
+  presence: ReturnType<typeof useVoicePresence>;
+  voicePresenceAdapter?: VoicePresenceAdapter;
+}) {
+  const placement = useMoveChannel(serverId, channel, moved, adapter);
+  const kindLabel = channel.kind === 'text' ? 'texto' : 'voz';
+  return (
+    <li>
+      <button
+        className="server-channel-button"
+        onClick={() => openChannel(channel.id)}
+        aria-label={
+          channel.kind === 'text'
+            ? `Abrir canal ${channel.name}${unread ? ', sin leer' : ''}`
+            : `Abrir canal de voz ${channel.name}`
+        }
+      >
+        <span aria-hidden="true">{channel.kind === 'text' ? '#' : '◖◗'}</span>
+        <strong>{channel.name}</strong>
+        <span aria-hidden="true">→</span>
+      </button>
+      {channel.kind === 'text' && unread && (
+        <span className="channel-unread-badge">Sin leer</span>
+      )}
+      {channel.kind === 'voice' && voicePresenceAdapter && (
+        <VoicePresenceList
+          state={presence.channels[channel.id]}
+          retry={presence.retry}
+        />
+      )}
+      {canManageChannels && (
+        <label className="server-channel-placement">
+          <span className="visually-hidden">Categoría de {channel.name}</span>
+          <select
+            aria-label={`Categoría de ${channel.name}`}
+            value={channel.categoryId ?? ''}
+            disabled={placement.busy}
+            onChange={(event) =>
+              void placement.move(event.target.value || null)
+            }
+          >
+            <option value="">General</option>
+            {categories.map((category) => (
+              <option key={category.id} value={category.id}>
+                {category.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {canManageChannels && (
+        <button
+          className="server-channel-edit"
+          aria-label={`Editar canal de ${kindLabel} ${channel.name}`}
+          onClick={() => onEdit(channel)}
+        >
+          Editar
+        </button>
+      )}
+      {canManageChannels && (
+        <button
+          className="server-channel-delete"
+          aria-label={`Eliminar canal de ${kindLabel} ${channel.name}`}
+          onClick={() => onDelete(channel)}
+        >
+          Eliminar
+        </button>
+      )}
+      {placement.error && (
+        <p className="servers-field-error" role="alert">
+          {placement.error}
+        </p>
+      )}
+    </li>
   );
 }
 

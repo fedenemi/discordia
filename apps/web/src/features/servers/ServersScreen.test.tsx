@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -18,6 +19,7 @@ import {
   mockServersAdapter,
   mockChannelMessagesAdapter,
   type ChannelMessagesWithHistoryAdapter,
+  type ServerDetail,
   type ServersAdapter,
   type UnreadAdapter,
   type UnreadLiveAdapter,
@@ -29,20 +31,23 @@ import {
 import { ServersScreen } from './ServersScreen';
 
 const user = { displayName: 'Demo', email: 'demo@example.test' };
-const serverDetail = {
+const serverDetail: ServerDetail = {
   id: '10000000-0000-4000-8000-000000000001',
   name: 'La Taberna',
   canDeleteChannels: true,
+  categories: [],
   channels: [
     {
       id: '11000000-0000-4000-8000-000000000001',
       name: 'general',
       kind: 'text' as const,
+      version: 1,
     },
     {
       id: '11000000-0000-4000-8000-000000000003',
       name: 'general-voice',
       kind: 'voice' as const,
+      version: 1,
     },
   ],
 };
@@ -582,10 +587,7 @@ describe('Server UI journey', () => {
     expect(screen.getByRole('button', { name: 'Creando…' })).toBeDisabled();
     await screen.findByRole('heading', { name: 'La Taberna' });
     expect(
-      screen.getByRole('heading', { name: 'Canales de texto' }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('heading', { name: 'Canales de voz' }),
+      screen.getByRole('heading', { name: 'General' }),
     ).toBeInTheDocument();
     expect(screen.getByText('general')).toBeInTheDocument();
     expect(screen.getByText('general-voice')).toBeInTheDocument();
@@ -714,14 +716,16 @@ describe('Server UI journey', () => {
   });
 
   it('keeps the draft when the channel denies sending', async () => {
-    const server = {
+    const server: ServerDetail = {
       id: '10000000-0000-4000-8000-000000000001',
       name: 'Servidor',
+      categories: [],
       channels: [
         {
           id: '11000000-0000-4000-8000-000000000001',
           name: 'general',
           kind: 'text' as const,
+          version: 1,
         },
       ],
     };
@@ -732,8 +736,10 @@ describe('Server UI journey', () => {
       }),
       open: vi.fn().mockResolvedValue(server),
       create: vi.fn(),
+      createCategory: vi.fn(),
       createChannel: vi.fn(),
       updateChannel: vi.fn(),
+      moveChannel: vi.fn(),
       deleteChannel: vi.fn().mockResolvedValue(undefined),
     };
     const messagesAdapter: ChannelMessagesWithHistoryAdapter = {
@@ -836,7 +842,7 @@ describe('Server UI journey', () => {
     ).toBeInTheDocument();
     expect(await screen.findByText('noticias')).toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: 'Canales de voz' }),
+      screen.getByRole('heading', { name: 'General' }),
     ).toBeInTheDocument();
   });
   it('retains channel input after a safe remote failure and allows canceling', async () => {
@@ -976,8 +982,200 @@ describe('Server UI journey', () => {
     show(adapter);
     await screen.findByRole('heading', { name: 'La Taberna' });
     expect(
+      screen.getByRole('heading', { name: 'General' }),
+    ).toBeInTheDocument();
+    expect(
       screen.queryByRole('button', { name: 'Eliminar canal de texto general' }),
     ).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: '＋ Crear categoría' }),
+    ).toBeNull();
+    expect(screen.queryByLabelText('Categoría de general')).toBeNull();
+  });
+
+  it('renders General first and preserves category and channel order from Servers', async () => {
+    const ordered = {
+      ...serverDetail,
+      categories: [
+        { id: 'category-2', name: 'Proyectos' },
+        { id: 'category-1', name: 'Equipo' },
+      ],
+      channels: [
+        {
+          id: 'general-voice',
+          name: 'Sala general',
+          kind: 'voice' as const,
+          version: 1,
+        },
+        {
+          id: 'project-2',
+          name: 'Entrega',
+          kind: 'text' as const,
+          categoryId: 'category-2',
+          version: 2,
+        },
+        {
+          id: 'project-1',
+          name: 'Diseño',
+          kind: 'voice' as const,
+          categoryId: 'category-2',
+          version: 4,
+        },
+        {
+          id: 'team-1',
+          name: 'Coordinación',
+          kind: 'text' as const,
+          categoryId: 'category-1',
+          version: 3,
+        },
+      ],
+    };
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi.fn().mockResolvedValue(ordered),
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+
+    expect(
+      screen
+        .getAllByRole('heading', { level: 2 })
+        .map((node) => node.textContent),
+    ).toEqual(['General', 'Proyectos', 'Equipo']);
+    expect(
+      screen
+        .getAllByRole('button')
+        .map((node) => node.getAttribute('aria-label'))
+        .filter((label) => label?.startsWith('Abrir canal')),
+    ).toEqual([
+      'Abrir canal de voz Sala general',
+      'Abrir canal Entrega',
+      'Abrir canal de voz Diseño',
+      'Abrir canal Coordinación',
+    ]);
+  });
+
+  it('retains category input after failure and refreshes after creation', async () => {
+    let current = serverDetail;
+    const createCategory = vi
+      .fn<ServersAdapter['createCategory']>()
+      .mockRejectedValueOnce(
+        new ServerError('Ya existe una categoría con ese nombre.'),
+      )
+      .mockImplementation(async (_serverId, name) => {
+        const category = { id: 'category-1', name: name.trim() };
+        current = { ...current, categories: [category] };
+        return category;
+      });
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi.fn(async () => current),
+      createCategory,
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    click('＋ Crear categoría');
+    click('Crear categoría');
+    expect(
+      screen.getByText('Ingresá un nombre para la categoría.'),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Nombre de la categoría'), {
+      target: { value: 'Equipo Creativo' },
+    });
+    click('Crear categoría');
+    expect(
+      await screen.findByText('Ya existe una categoría con ese nombre.'),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Nombre de la categoría')).toHaveValue(
+      'Equipo Creativo',
+    );
+    click('Crear categoría');
+    expect(
+      await screen.findByText('Categoría Equipo Creativo creada.'),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Equipo Creativo' }),
+    ).toBeInTheDocument();
+    expect(createCategory).toHaveBeenCalledTimes(2);
+    expect(adapter.open).toHaveBeenCalledTimes(2);
+  });
+
+  it('moves a channel to a category and back to General using refreshed versions', async () => {
+    const category = { id: 'category-1', name: 'Equipo' };
+    let current: ServerDetail = {
+      ...serverDetail,
+      categories: [category],
+      channels: [{ ...serverDetail.channels[0], version: 1 }],
+    };
+    const moveChannel = vi
+      .fn<ServersAdapter['moveChannel']>()
+      .mockImplementation(async (_serverId, channelId, categoryId, version) => {
+        const previous = current.channels.find(
+          (channel) => channel.id === channelId,
+        )!;
+        const moved = {
+          id: previous.id,
+          name: previous.name,
+          kind: previous.kind,
+          ...(previous.topic ? { topic: previous.topic } : {}),
+          ...(categoryId ? { categoryId } : {}),
+          version: version + 1,
+        };
+        current = { ...current, channels: [moved] };
+        return moved;
+      });
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi.fn(async () => current),
+      moveChannel,
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+
+    fireEvent.change(screen.getByLabelText('Categoría de general'), {
+      target: { value: category.id },
+    });
+    await waitFor(() =>
+      expect(moveChannel).toHaveBeenLastCalledWith(
+        serverDetail.id,
+        serverDetail.channels[0].id,
+        category.id,
+        1,
+      ),
+    );
+    await waitFor(() => expect(adapter.open).toHaveBeenCalledTimes(2));
+    expect(screen.getByLabelText('Categoría de general')).toHaveValue(
+      category.id,
+    );
+    expect(
+      within(
+        screen
+          .getByRole('heading', { name: category.name })
+          .closest('section')!,
+      ).getByText('general'),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Categoría de general'), {
+      target: { value: '' },
+    });
+    await waitFor(() =>
+      expect(moveChannel).toHaveBeenLastCalledWith(
+        serverDetail.id,
+        serverDetail.channels[0].id,
+        null,
+        2,
+      ),
+    );
+    await waitFor(() => expect(adapter.open).toHaveBeenCalledTimes(3));
+    expect(screen.getByLabelText('Categoría de general')).toHaveValue('');
+    expect(
+      within(
+        screen.getByRole('heading', { name: 'General' }).closest('section')!,
+      ).getByText('general'),
+    ).toBeInTheDocument();
   });
   it('requires explicit confirmation and removes an accepted deletion from navigation', async () => {
     let channels = [...serverDetail.channels];
