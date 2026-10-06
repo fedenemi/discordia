@@ -119,6 +119,10 @@ Local voice needs Gateway, Users, Servers with `connect_voice`, Communications,
 RabbitMQ, and browser microphone permission. Start the stack from
 `discordia-infra`; use HTTPS/WSS outside loopback development.
 
+Both clients offer explicit leave and pending-join cancellation without leaving
+the channel screen or ending login. See [departure behavior](docs/voice-departure.md)
+and [ADR 0014](docs/adr/0014-explicit-voice-departure.md).
+
 Android voice uses the same room protocol through the native bearer handshake.
 It requires a development build with native WebRTC and microphone permission;
 Expo Go cannot run voice. Leaving the route or backgrounding closes the call,
