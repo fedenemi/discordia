@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearActiveSession, setActiveSession } from '@discordia/shared';
+import {
+  clearActiveSession,
+  getActiveSession,
+  setActiveSession,
+} from '@discordia/shared';
 import { WebVoiceRoom, type VoiceRoomSnapshot } from './voiceRoom';
 
 const server = '123e4567-e89b-42d3-a456-426614174000';
@@ -158,7 +162,7 @@ describe('Web voice room', () => {
       ).type,
     ).toBe('offer');
     expect(connections).toHaveLength(1);
-    const remote = {} as MediaStream;
+    const remote = { getTracks: () => [] } as unknown as MediaStream;
     connections[0].ontrack?.({ streams: [remote] } as unknown as RTCTrackEvent);
     await vi.waitFor(() => expect(states.at(-1)?.remoteStreams.size).toBe(1));
     expect(states.at(-1)?.participants).toHaveLength(2);
@@ -279,4 +283,185 @@ describe('Web voice room', () => {
     expect(states.at(-1)?.error).toContain('micrófono');
     expect(sockets).toHaveLength(0);
   });
+});
+
+describe('Web departure races', () => {
+  it('stops local and remote audio before notifying departure and leaves login intact', async () => {
+    const states: VoiceRoomSnapshot[] = [];
+    const { room } = createRoom((state) => states.push(state));
+    const session = getActiveSession();
+    await room.join();
+    const socket = sockets[0];
+    await joined(socket);
+    socket.receive({
+      type: 'voice_participants',
+      server_id: server,
+      channel_id: channel,
+      participants: [
+        { participant_id: alice, user_id: server },
+        { participant_id: bob, user_id: channel },
+      ],
+    });
+    await vi.waitFor(() => expect(connections).toHaveLength(1));
+    const stopRemote = vi.fn();
+    const remote = {
+      getTracks: () => [{ stop: stopRemote }],
+    } as unknown as MediaStream;
+    connections[0].ontrack?.({ streams: [remote] } as unknown as RTCTrackEvent);
+    const send = vi.spyOn(socket, 'send');
+    room.leave();
+    room.leave();
+    expect(stopTrack).toHaveBeenCalledOnce();
+    expect(stopRemote).toHaveBeenCalledOnce();
+    expect(connections[0].close).toHaveBeenCalledOnce();
+    expect(stopTrack.mock.invocationCallOrder[0]).toBeLessThan(
+      send.mock.invocationCallOrder[0],
+    );
+    expect(
+      socket.sent.filter((command) => command.type === 'voice_leave'),
+    ).toHaveLength(1);
+    expect(socket.readyState).toBe(3);
+    expect(states.at(-1)).toMatchObject({
+      status: 'left',
+      participants: [],
+      connectedPeers: 0,
+    });
+    expect(states.at(-1)?.remoteStreams.size).toBe(0);
+    expect(getActiveSession()).toBe(session);
+    connections[0].ontrack?.({ streams: [remote] } as unknown as RTCTrackEvent);
+    expect(states.at(-1)?.remoteStreams.size).toBe(0);
+  });
+
+  it('cannot create another peer when a roster resumes after leaving', async () => {
+    let finish!: (value: RTCSessionDescriptionInit) => void;
+    vi.spyOn(FakePeer.prototype, 'createOffer').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const states: VoiceRoomSnapshot[] = [];
+    const { room } = createRoom((state) => states.push(state));
+    await room.join();
+    const socket = sockets[0];
+    await joined(socket);
+    socket.receive({
+      type: 'voice_participants',
+      server_id: server,
+      channel_id: channel,
+      participants: [
+        { participant_id: alice, user_id: server },
+        { participant_id: bob, user_id: channel },
+        {
+          participant_id: '123e4567-e89b-42d3-a456-426614174004',
+          user_id: channel,
+        },
+      ],
+    });
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    room.leave();
+    finish({ type: 'offer', sdp: 'old-offer' });
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+    expect(connections).toHaveLength(1);
+    expect(socket.sent.some((command) => command.type === 'voice_signal')).toBe(
+      false,
+    );
+    expect(states.at(-1)?.status).toBe('left');
+  });
+
+  it('releases late capture and never reuses a departed attempt', async () => {
+    let finish!: (value: MediaStream) => void;
+    vi.spyOn(navigator.mediaDevices, 'getUserMedia').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const states: VoiceRoomSnapshot[] = [];
+    const { room } = createRoom((state) => states.push(state));
+    const joining = room.join();
+    room.leave();
+    await room.join();
+    finish({
+      getTracks: () => [{ stop: stopTrack }],
+    } as unknown as MediaStream);
+    await joining;
+    expect(stopTrack).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(0);
+    expect(states.at(-1)?.status).toBe('left');
+  });
+
+  it('does not open a socket when refresh finishes after leave', async () => {
+    setActiveSession({
+      ...getActiveSession()!,
+      accessTokenExpiresAt: new Date(Date.now() + 1000).toISOString(),
+    });
+    let finish!: () => void;
+    const refresh = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const states: VoiceRoomSnapshot[] = [];
+    const room = new WebVoiceRoom({
+      apiBaseUrl: 'https://gateway.example.test',
+      serverId: server,
+      channelId: channel,
+      refreshSession: refresh,
+      onChange: (state) => states.push(state),
+    });
+    const joining = room.join();
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    room.leave();
+    finish();
+    await joining;
+    expect(sockets).toHaveLength(0);
+    expect(states.at(-1)?.status).toBe('left');
+  });
+
+  it('does not answer or apply late SDP after departure', async () => {
+    const { room } = createRoom();
+    await room.join();
+    const socket = sockets[0];
+    await joined(socket, bob);
+    let finish!: () => void;
+    vi.spyOn(FakePeer.prototype, 'setRemoteDescription').mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const answer = vi.spyOn(FakePeer.prototype, 'createAnswer');
+    socket.receive({
+      type: 'voice_signal',
+      request_id: crypto.randomUUID(),
+      channel_id: channel,
+      participant_id: alice,
+      target_id: bob,
+      signal: { type: 'offer', sdp: 'offer' },
+    });
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    room.leave();
+    finish();
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+    expect(answer).not.toHaveBeenCalled();
+    expect(socket.sent.some((command) => command.type === 'voice_signal')).toBe(
+      false,
+    );
+  });
+});
+
+it('completes local departure even when sending leave fails', async () => {
+  const states: VoiceRoomSnapshot[] = [];
+  const { room } = createRoom((state) => states.push(state));
+  await room.join();
+  await joined(sockets[0]);
+  vi.spyOn(sockets[0], 'send').mockImplementation(() => {
+    throw new Error('Transport closed');
+  });
+  expect(() => room.leave()).not.toThrow();
+  expect(stopTrack).toHaveBeenCalledOnce();
+  expect(sockets[0].readyState).toBe(3);
+  expect(states.at(-1)?.status).toBe('left');
 });

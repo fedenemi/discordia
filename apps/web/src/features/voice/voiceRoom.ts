@@ -7,7 +7,7 @@ import {
 } from '@discordia/shared';
 
 export type VoiceRoomSnapshot = Readonly<{
-  status: 'idle' | 'microphone' | 'connecting' | 'joined' | 'error';
+  status: 'idle' | 'microphone' | 'connecting' | 'joined' | 'left' | 'error';
   participants: readonly VoiceParticipant[];
   remoteStreams: ReadonlyMap<string, MediaStream>;
   connectedPeers: number;
@@ -80,6 +80,7 @@ export class WebVoiceRoom {
   private status: VoiceRoomSnapshot['status'] = 'idle';
   private error?: string;
   private active = false;
+  private started = false;
   private timeout?: ReturnType<typeof setTimeout>;
   private events: Promise<void> = Promise.resolve();
   private seenSignalIds = new Set<string>();
@@ -88,8 +89,8 @@ export class WebVoiceRoom {
 
   /** Ask for audio only after a user action; admission still belongs to Servers. */
   async join(): Promise<void> {
-    if (this.active) return;
-    this.active = true;
+    if (this.started) return;
+    this.started = this.active = true;
     if (
       !navigator.mediaDevices?.getUserMedia ||
       !globalThis.RTCPeerConnection
@@ -190,18 +191,7 @@ export class WebVoiceRoom {
       if (!this.participantId || !this.sameRoom(event)) return;
       await this.applyRoster(event.participants);
     } else if (event.type === 'voice_signal') {
-      if (
-        !this.participantId ||
-        event.channel_id !== this.options.channelId ||
-        event.target_id !== this.participantId
-      )
-        return;
-      if (this.seenSignalIds.has(event.request_id)) return;
-      this.seenSignalIds.add(event.request_id);
-      if (this.seenSignalIds.size > 256) {
-        this.seenSignalIds.delete(this.seenSignalIds.values().next().value!);
-      }
-      await this.receiveSignal(event.participant_id, event.signal);
+      await this.handleSignal(event);
     } else if (event.type === 'voice_left') {
       if (event.participant_id === this.participantId)
         this.fail(leaveError(event.reason));
@@ -221,6 +211,24 @@ export class WebVoiceRoom {
     ) {
       this.fail(serverError(event.code));
     }
+  }
+
+  /** Validate the current signal target and deduplicate only this participation. */
+  private async handleSignal(
+    event: Extract<VoiceEvent, { type: 'voice_signal' }>,
+  ): Promise<void> {
+    if (
+      !this.participantId ||
+      event.channel_id !== this.options.channelId ||
+      event.target_id !== this.participantId
+    )
+      return;
+    if (this.seenSignalIds.has(event.request_id)) return;
+    this.seenSignalIds.add(event.request_id);
+    if (this.seenSignalIds.size > 256) {
+      this.seenSignalIds.delete(this.seenSignalIds.values().next().value!);
+    }
+    await this.receiveSignal(event.participant_id, event.signal);
   }
 
   private sameRoom(event: { server_id: string; channel_id: string }): boolean {
@@ -245,11 +253,12 @@ export class WebVoiceRoom {
     for (const id of this.peers.keys())
       if (!others.has(id)) this.removePeer(id);
     for (const id of others) {
+      if (!this.active) return;
       if (this.peers.has(id)) continue;
       this.makePeer(id);
       if (self < id) await this.offer(id);
     }
-    this.emit();
+    if (this.active) this.emit();
   }
 
   private makePeer(id: string): Peer {
@@ -260,6 +269,7 @@ export class WebVoiceRoom {
       ?.getAudioTracks()
       .forEach((track) => connection.addTrack(track, this.microphone!));
     connection.onicecandidate = ({ candidate }) => {
+      if (!this.currentPeer(id, peer)) return;
       this.sendSignal(id, {
         type: 'ice',
         candidate: candidate?.candidate ?? '',
@@ -268,6 +278,7 @@ export class WebVoiceRoom {
       });
     };
     connection.ontrack = ({ streams, track }) => {
+      if (!this.currentPeer(id, peer)) return;
       this.remoteStreams.set(id, streams[0] ?? new MediaStream([track]));
       this.emit();
     };
@@ -280,6 +291,10 @@ export class WebVoiceRoom {
       this.emit();
     };
     return peer;
+  }
+
+  private currentPeer(id: string, peer: Peer): boolean {
+    return this.active && this.peers.get(id) === peer;
   }
 
   private async offer(id: string): Promise<void> {
@@ -323,10 +338,14 @@ export class WebVoiceRoom {
       type: signal.type,
       sdp: signal.sdp,
     });
-    for (const candidate of peer.pendingIce.splice(0))
+    if (!this.currentPeer(id, peer)) return;
+    for (const candidate of peer.pendingIce.splice(0)) {
       await connection.addIceCandidate(candidate);
+      if (!this.currentPeer(id, peer)) return;
+    }
     if (signal.type === 'offer') {
       const answer = await connection.createAnswer();
+      if (!this.currentPeer(id, peer)) return;
       await connection.setLocalDescription(answer);
       if (answer.sdp && this.peers.get(id) === peer) {
         this.sendSignal(id, { type: 'answer', sdp: answer.sdp });
@@ -335,7 +354,8 @@ export class WebVoiceRoom {
   }
 
   private sendSignal(targetId: string, signal: VoiceSignal): void {
-    if (!this.participantId || !this.peers.has(targetId)) return;
+    if (!this.active || !this.participantId || !this.peers.has(targetId))
+      return;
     this.send({
       type: 'voice_signal',
       request_id: crypto.randomUUID(),
@@ -351,8 +371,13 @@ export class WebVoiceRoom {
   }
 
   private removePeer(id: string): void {
-    this.peers.get(id)?.connection.close();
+    const peer = this.peers.get(id);
     this.peers.delete(id);
+    peer?.connection.close();
+    this.remoteStreams
+      .get(id)
+      ?.getTracks()
+      .forEach((track) => track.stop());
     this.remoteStreams.delete(id);
     this.emit();
   }
@@ -388,21 +413,37 @@ export class WebVoiceRoom {
     this.update('idle');
   }
 
+  /**
+   * Explicit departure ends audio locally without waiting for voice_left. The
+   * voice-only socket also closes so disconnect cleanup can remove admission if
+   * the leave command is lost. This does not revoke the separate login session.
+   */
+  leave(): void {
+    this.stop();
+    this.error = undefined;
+    this.update('left');
+  }
+
   private stop(): void {
     this.active = false;
     clearTimeout(this.timeout);
-    if (this.participantId) {
-      this.send({
-        type: 'voice_leave',
-        request_id: crypto.randomUUID(),
-        participant_id: this.participantId,
-      });
-    }
-    this.socket?.close();
-    this.socket = undefined;
     this.microphone?.getTracks().forEach((track) => track.stop());
     this.microphone = undefined;
     for (const id of this.peers.keys()) this.removePeer(id);
+    try {
+      if (this.participantId) {
+        this.send({
+          type: 'voice_leave',
+          request_id: crypto.randomUUID(),
+          participant_id: this.participantId,
+        });
+      }
+    } catch {
+      // Local audio is already off. Socket closure supplies disconnect cleanup
+      // if a transport write fails; departure never depends on an acknowledgement.
+    }
+    this.socket?.close();
+    this.socket = undefined;
     this.participantId = undefined;
     this.participants = [];
     this.remoteStreams.clear();
