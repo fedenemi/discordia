@@ -18,6 +18,7 @@ const labels = {
   microphone: 'Preparando el micrófono…',
   connecting: 'Esperando autorización de la sala…',
   joined: 'En la sala. El audio se conecta con cada participante.',
+  left: 'Saliste de voz. El micrófono y el audio están apagados.',
   error: 'La llamada se interrumpió.',
 };
 
@@ -81,7 +82,12 @@ function useVoiceAttempt(serverId: string, channelId: string) {
     void attempt.join();
   }
 
-  return { snapshot, join, close };
+  function leave() {
+    room.current?.leave();
+    room.current = undefined;
+  }
+
+  return { snapshot, join, close, leave };
 }
 
 type VoiceChannelProps = {
@@ -93,7 +99,7 @@ type VoiceChannelProps = {
 
 export function VoiceChannel(props: VoiceChannelProps) {
   const { serverId, channelId, channelName, back } = props;
-  const { snapshot, join, close } = useVoiceAttempt(serverId, channelId);
+  const { snapshot, join, close, leave } = useVoiceAttempt(serverId, channelId);
   const busy = snapshot.status === 'microphone' || snapshot.status === 'connecting';
   const joined = snapshot.status === 'joined';
 
@@ -120,6 +126,9 @@ export function VoiceChannel(props: VoiceChannelProps) {
         />
       )}
       {joined && <VoiceParticipants snapshot={snapshot} />}
+      {(busy || joined) && (
+        <ServerButton title={busy ? 'Cancelar unión' : 'Salir de voz'} onPress={leave} />
+      )}
       <Text style={styles.hint}>
         Salir de esta pantalla o dejar la app en segundo plano corta la llamada.
       </Text>

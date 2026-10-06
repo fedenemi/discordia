@@ -23,11 +23,13 @@ const initial: VoiceRoomSnapshot = {
 function RemoteAudio({ stream }: { stream: MediaStream }) {
   const audio = useRef<HTMLAudioElement>(null);
   useEffect(() => {
-    if (!audio.current) return;
-    audio.current.srcObject = stream;
-    void audio.current.play().catch(() => undefined);
+    const element = audio.current;
+    if (!element) return;
+    element.srcObject = stream;
+    void element.play().catch(() => undefined);
     return () => {
-      if (audio.current) audio.current.srcObject = null;
+      element.pause();
+      element.srcObject = null;
     };
   }, [stream]);
   return (
@@ -40,14 +42,8 @@ function RemoteAudio({ stream }: { stream: MediaStream }) {
   );
 }
 
-export function VoiceChannel({
-  serverId,
-  channelId,
-  serverName,
-  channelName,
-  refreshSession,
-  back,
-}: Props) {
+/** Only the current attempt may publish UI state; retry owns new media and socket. */
+function useVoiceAttempt({ serverId, channelId, refreshSession }: Props) {
   const [state, setState] = useState<VoiceRoomSnapshot>(initial);
   const room = useRef<WebVoiceRoom | null>(null);
   useEffect(
@@ -60,57 +56,83 @@ export function VoiceChannel({
 
   function join() {
     room.current?.close();
-    room.current = new WebVoiceRoom({
+    const attempt = new WebVoiceRoom({
       apiBaseUrl: loadWebConfig().apiBaseUrl,
       serverId,
       channelId,
       refreshSession,
-      onChange: setState,
+      onChange: (next) => {
+        if (room.current === attempt) setState(next);
+      },
     });
-    void room.current.join();
+    room.current = attempt;
+    void attempt.join();
   }
 
-  const busy = state.status === 'connecting' || state.status === 'microphone';
-  const labels = {
-    idle: 'Todavía no estás en voz.',
-    microphone: 'Esperando permiso para usar el micrófono…',
-    connecting: 'Comprobando acceso al canal…',
-    joined: 'Estás en el canal de voz.',
-    error: state.error ?? 'No pudimos conectar la llamada.',
-  };
+  function leave() {
+    room.current?.leave();
+    room.current = null;
+  }
 
+  return { state, join, leave };
+}
+
+const labels = {
+  idle: 'Todavía no estás en voz.',
+  microphone: 'Esperando permiso para usar el micrófono…',
+  connecting: 'Comprobando acceso al canal…',
+  joined: 'Estás en el canal de voz.',
+  left: 'Saliste de voz. El micrófono y el audio están apagados.',
+  error: 'No pudimos conectar la llamada.',
+};
+
+function VoiceParticipants({ state }: { state: VoiceRoomSnapshot }) {
+  return (
+    <div>
+      <h2>Participantes ({state.participants.length})</h2>
+      <ul>
+        {state.participants.map((person, index) => (
+          <li key={person.participant_id}>Participante {index + 1}</li>
+        ))}
+      </ul>
+      <p>Conexiones de audio: {state.connectedPeers}</p>
+      {state.error && <p role="alert">{state.error}</p>}
+      <p>Si el navegador bloquea el audio, usá sus controles.</p>
+    </div>
+  );
+}
+
+export function VoiceChannel(props: Props) {
+  const { state, join, leave } = useVoiceAttempt(props);
+  const busy = state.status === 'connecting' || state.status === 'microphone';
   return (
     <section className="voice-view">
-      <button className="servers-back" onClick={back}>
-        ← {serverName}
+      <button className="servers-back" onClick={props.back}>
+        ← {props.serverName}
       </button>
       <header>
         <p className="servers-eyebrow">CANAL DE VOZ</p>
-        <h1>{channelName}</h1>
+        <h1>{props.channelName}</h1>
         <p>Al unirte, el navegador te pedirá acceso al micrófono.</p>
       </header>
       <p role={state.status === 'error' ? 'alert' : 'status'}>
-        {labels[state.status]}
+        {state.status === 'error'
+          ? (state.error ?? labels.error)
+          : labels[state.status]}
       </p>
-      {(state.status === 'idle' || state.status === 'error') && (
+      {(state.status === 'idle' ||
+        state.status === 'left' ||
+        state.status === 'error') && (
         <button className="servers-primary" type="button" onClick={join}>
           {state.status === 'error' ? 'Reintentar voz' : 'Unirme a voz'}
         </button>
       )}
-      {busy && <p>Podés volver al servidor para cancelar.</p>}
-      {state.status === 'joined' && (
-        <div>
-          <h2>Participantes ({state.participants.length})</h2>
-          <ul>
-            {state.participants.map((person, index) => (
-              <li key={person.participant_id}>Participante {index + 1}</li>
-            ))}
-          </ul>
-          <p>Conexiones de audio: {state.connectedPeers}</p>
-          {state.error && <p role="alert">{state.error}</p>}
-          <p>Si el navegador bloquea el audio, usá sus controles.</p>
-        </div>
+      {(busy || state.status === 'joined') && (
+        <button className="servers-back" type="button" onClick={leave}>
+          {busy ? 'Cancelar unión' : 'Salir de voz'}
+        </button>
       )}
+      {state.status === 'joined' && <VoiceParticipants state={state} />}
       <div className="voice-audio">
         {[...state.remoteStreams].map(([id, stream]) => (
           <RemoteAudio key={id} stream={stream} />

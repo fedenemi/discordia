@@ -44,3 +44,7 @@ module; restrictive networks may require a later approved STUN/TURN configuratio
 See the [room protocol](../../../discordia-communications/docs/voice-protocol.md),
 [Web decision](0011-web-voice-client.md) and
 [native setup and acceptance](../../apps/mobile/docs/voice.md).
+
+Explicit leave and pending-join cancellation use the lifecycle in
+[ADR 0014](0014-explicit-voice-departure.md), including immediate local shutdown
+and the distinction between local confirmation and remote roster convergence.
