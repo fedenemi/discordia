@@ -1,8 +1,76 @@
-"""Schemas for external integration request and response contracts."""
+"""Schemas for external integration request, response, and event contracts."""
 
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, field_validator
+
+
+def _parse_canonical_uuid(value: object) -> UUID:
+    """Accept only the canonical UUID spelling used by versioned broker contracts."""
+    if not isinstance(value, str):
+        raise ValueError("UUID must be a string")
+    try:
+        parsed = UUID(value)
+    except ValueError as exc:
+        raise ValueError("UUID must be valid") from exc
+    if str(parsed) != value:
+        raise ValueError("UUID must be canonical")
+    return parsed
+
+
+class PermissionsChangedPayload(BaseModel):
+    """Describe a Servers invalidation without granting Communications access.
+
+    Communications uses the facts only to select local voice participants for a
+    fresh Servers decision.  The version and deadline describe a committed change,
+    but duplicate, delayed, and expiry events cannot become an authorization cache.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    server_id: UUID
+    user_id: UUID
+    membership_id: UUID
+    access_version: int = Field(gt=0)
+    permissions: list[Literal["send_messages", "speak"]]
+    restricted: StrictBool
+    effective_until: AwareDatetime | None = None
+    actor_id: UUID
+    changed_at: AwareDatetime
+
+    _canonical_server_id = field_validator("server_id", mode="before")(_parse_canonical_uuid)
+    _canonical_user_id = field_validator("user_id", mode="before")(_parse_canonical_uuid)
+    _canonical_membership_id = field_validator("membership_id", mode="before")(
+        _parse_canonical_uuid
+    )
+    _canonical_actor_id = field_validator("actor_id", mode="before")(_parse_canonical_uuid)
+
+    @field_validator("permissions")
+    @classmethod
+    def _require_mute_permissions(cls, permissions: list[str]) -> list[str]:
+        """Require the fixed DIS-216 invalidation scope, not a partial policy claim."""
+        if len(permissions) != 2 or set(permissions) != {"send_messages", "speak"}:
+            raise ValueError("permissions must contain send_messages and speak")
+        return permissions
+
+
+class PermissionsChangedEventEnvelope(BaseModel):
+    """Validate a broker invalidation before it can trigger local voice cleanup.
+
+    The broker may duplicate or reorder messages.  Validation consumes poison data,
+    and a valid event still prompts a current Servers query rather than authorizing
+    from its payload.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    type: Literal["servers.permissions_changed.v1"]
+    occurred_at: AwareDatetime
+    payload: PermissionsChangedPayload
+
+    _canonical_id = field_validator("id", mode="before")(_parse_canonical_uuid)
 
 
 class ChannelAccessDecisionRequest(BaseModel):

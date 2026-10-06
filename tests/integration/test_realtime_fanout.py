@@ -13,6 +13,8 @@ from dotenv import dotenv_values
 from app.core.config import RabbitMQSettings
 from app.integrations.fanout import RabbitMQFanoutAdapter
 from app.integrations.rabbitmq import RabbitMQRevocationConsumer
+from app.modules.realtime.adapter import MemoryFanoutAdapter
+from app.modules.realtime.manager import ConnectionManager
 
 pytestmark = [
     pytest.mark.integration,
@@ -37,6 +39,28 @@ def _settings() -> RabbitMQSettings:
         virtual_host=values.get("RABBITMQ_VIRTUAL_HOST", "/") or "/",
         fanout_exchange=f"discordia.realtime.test.{uuid4()}",
     )
+
+
+def _permission_event(user_id: UUID, server_id: UUID) -> bytes:
+    """Serialize the complete DIS-216 invalidation contract."""
+    return json.dumps(
+        {
+            "id": str(uuid4()),
+            "type": "servers.permissions_changed.v1",
+            "occurred_at": "2026-10-06T12:00:00Z",
+            "payload": {
+                "server_id": str(server_id),
+                "user_id": str(user_id),
+                "membership_id": str(uuid4()),
+                "access_version": 2,
+                "permissions": ["send_messages", "speak"],
+                "restricted": True,
+                "effective_until": "2026-10-06T12:30:00Z",
+                "actor_id": str(uuid4()),
+                "changed_at": "2026-10-06T12:00:00Z",
+            },
+        }
+    ).encode()
 
 
 async def test_two_process_adapters_receive_the_same_channel_event() -> None:
@@ -139,3 +163,127 @@ async def test_revocation_waits_in_durable_instance_queue_during_disconnect() ->
         await cleanup_connection.close()
         await channel.close()
         await connection.close()
+
+
+async def test_permission_invalidation_reaches_each_durable_instance_queue() -> None:
+    """Repeated real deliveries revalidate each process without closing sockets."""
+    base = _settings()
+    exchange_name = f"discordia.events.test.{uuid4()}"
+    first_queue = f"discordia.communications.permissions.first.{uuid4()}"
+    second_queue = f"discordia.communications.permissions.second.{uuid4()}"
+    first_settings = base.model_copy(
+        update={"events_exchange": exchange_name, "revocation_queue_name": first_queue}
+    )
+    second_settings = base.model_copy(
+        update={"events_exchange": exchange_name, "revocation_queue_name": second_queue}
+    )
+    user_id, server_id = uuid4(), uuid4()
+
+    class Socket:
+        closed = False
+
+    class RecordingVoice:
+        def __init__(self) -> None:
+            self.received: asyncio.Queue[tuple[UUID, UUID]] = asyncio.Queue()
+
+        async def revalidate_user(self, event_user_id: UUID, event_server_id: UUID) -> None:
+            await self.received.put((event_user_id, event_server_id))
+
+    def process():
+        manager = ConnectionManager(MemoryFanoutAdapter())
+        voice = RecordingVoice()
+        manager.voice = voice
+        socket = Socket()
+        manager.connect(socket, user_id, uuid4())
+        return manager, voice, socket
+
+    first_manager, first_voice, first_socket = process()
+    second_manager, second_voice, second_socket = process()
+    first = RabbitMQRevocationConsumer(first_settings, first_manager)
+    second = RabbitMQRevocationConsumer(second_settings, second_manager)
+    restarted = None
+    connection = None
+    channel = None
+    try:
+        await first.start()
+        await second.start()
+        await second.stop()
+
+        connection = await aio_pika.connect_robust(
+            host=base.host,
+            port=base.port,
+            login=base.user,
+            password=base.password.get_secret_value(),
+            virtualhost=base.virtual_host,
+        )
+        channel = await connection.channel()
+        exchange = await channel.declare_exchange(
+            exchange_name,
+            aio_pika.ExchangeType.TOPIC,
+            durable=True,
+        )
+        repeated_event = _permission_event(user_id, server_id)
+        for _ in range(2):
+            await exchange.publish(
+                aio_pika.Message(
+                    body=repeated_event,
+                    delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+                ),
+                routing_key="servers.permissions_changed.v1",
+            )
+
+        for _ in range(2):
+            assert await asyncio.wait_for(first_voice.received.get(), timeout=5) == (
+                user_id,
+                server_id,
+            )
+        assert second_voice.received.empty()
+        restarted = RabbitMQRevocationConsumer(second_settings, second_manager)
+        await restarted.start()
+        for _ in range(2):
+            assert await asyncio.wait_for(second_voice.received.get(), timeout=5) == (
+                user_id,
+                server_id,
+            )
+
+        await exchange.publish(
+            aio_pika.Message(
+                body=_permission_event(user_id, server_id),
+                delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+            ),
+            routing_key="servers.permissions_changed.v1",
+        )
+        assert await asyncio.wait_for(first_voice.received.get(), timeout=5) == (
+            user_id,
+            server_id,
+        )
+        assert await asyncio.wait_for(second_voice.received.get(), timeout=5) == (
+            user_id,
+            server_id,
+        )
+        assert first_manager.identity_for(first_socket) is not None
+        assert second_manager.identity_for(second_socket) is not None
+        assert not first_socket.closed and not second_socket.closed
+    finally:
+        await first.stop()
+        if restarted is not None:
+            await restarted.stop()
+        else:
+            await second.stop()
+        cleanup_connection = await aio_pika.connect_robust(
+            host=base.host,
+            port=base.port,
+            login=base.user,
+            password=base.password.get_secret_value(),
+            virtualhost=base.virtual_host,
+        )
+        cleanup_channel = await cleanup_connection.channel()
+        for queue_name in (first_queue, second_queue):
+            queue = await cleanup_channel.declare_queue(queue_name, passive=True)
+            await queue.delete()
+        await cleanup_channel.close()
+        await cleanup_connection.close()
+        if channel is not None:
+            await channel.close()
+        if connection is not None:
+            await connection.close()
