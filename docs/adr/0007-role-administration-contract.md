@@ -1,0 +1,436 @@
+# Role data and administration contract
+
+Status: accepted as the shared v1 contract for future role endpoints; those
+endpoints are not implemented in this revision.
+
+## Context and scope
+
+Servers owns community role state, membership, and authorization. App Web and
+Mobile are future consumers through Gateway. This document is the single
+Servers-owned reference for the common role representation and the authority,
+scope, privacy, denial, conflict, and transaction rules shared by role creation,
+permission replacement, member assignment, default-role selection, deletion,
+and member-by-role listing.
+
+The existing database already stores roles, explicit permission grants, and
+membership-scoped assignments. It does not expose a public role-management
+route or shared public role schema: the public router and schemas currently
+contain server, channel, invitation, and staff operations only. A role row does
+not itself grant authority, and existing channel-access policy does not
+implement this role-administration policy. See the current
+[community models](../../app/modules/community/models.py),
+[community repository](../../app/modules/community/repository.py),
+[public router](../../app/modules/community/router.py), and
+[public schemas](../../app/modules/community/schemas.py).
+
+This contract records rules for downstream endpoint work. It does not describe
+working role routes, add them to OpenAPI, or claim that the new authorization
+rules are enforced today. Endpoint-specific URLs, methods, request fields,
+success statuses and envelopes, pagination fields, and exact precondition
+placement remain with the implementing issues:
+
+| Operation | Endpoint owner |
+| --- | --- |
+| Create a role | DIS-174 |
+| Replace role permissions | DIS-178 |
+| Grant or remove a member's role | DIS-182 |
+| Select the default role | DIS-186 |
+| Delete a role | DIS-190 |
+| List members assigned to a role | DIS-194 |
+
+DIS-175 consumes this contract through DIS-174. None of these issues is
+implemented by this documentation change.
+
+## Gateway and service ownership
+
+Future Web and Mobile requests use the protected public Servers API through
+Gateway. Gateway supplies the authenticated user identity; a client never
+chooses an actor by sending a user ID in a role request. Servers still checks
+the actor's current membership and owns every role authorization decision.
+Gateway admission, platform staff status, a client capability hint, a role's
+name, its display position, or a creator user ID does not establish
+community role-management authority.
+
+The public /api/v1/servers prefix is currently mounted and protected by
+GatewayServiceAuthMiddleware. When the runtime Gateway service credential is
+configured, protected direct requests without that credential receive the
+existing 401 invalid_gateway response. Where that credential is not configured,
+network isolation must provide the ingress boundary; this middleware alone
+does not authenticate an unrestricted direct caller. The Gateway's identity
+and service-auth behavior is described in the
+[Gateway contract](../architecture.md#gateway-contract) and implemented by
+[the ingress middleware](../../app/core/gateway_auth.py). Role responses and
+errors must not replace that existing Gateway/session error contract.
+
+## Verified current model
+
+The following are existing model and repository facts, not new handler
+behavior:
+
+- A role has a UUID, server ID, normalized non-empty name of at most 100
+  characters, nonnegative hierarchy position, positive bigint version, and
+  timestamps. Position is unique within a server; role names are not unique.
+- Role permissions are explicit allowlisted grants. An absent grant means no
+  grant. There are no deny rows or channel overrides. The current permission
+  vocabulary is listed below.
+- Each role assignment references a membership incarnation and role in the
+  same server. Leaving and later rejoining produces a new membership ID and
+  does not transfer old assignments. Role and role-permission deletion are
+  restricted by foreign keys; deletion must not assume implicit cleanup.
+- Ownership is the current membership referenced by
+  Server.owner_membership_id, not created_by_user_id or a role name.
+  Server.default_role_id is a same-server role reference. The default role
+  is not automatically assigned to every existing member.
+- Server creation currently creates and selects a Member role at position 0,
+  version 1, assigns it to the owner, and gives it exactly the five baseline
+  grants below. No administrative grant is automatic. Invitation redemption
+  reads the currently selected default under the server lock and explicitly
+  assigns it to a new membership; see the
+  [invitation redemption decision](0003-invitation-redemption.md).
+- Current channel access unions the actor's explicit grants and separately
+  recognizes current ownership. Existing administrator channel bypasses
+  preserve membership, server, suspension, and channel-kind checks. None of
+  these queries or channel handlers enforces the role-administration rules in
+  this ADR.
+
+## Common role representation
+
+Every future role result uses this role object with exactly these seven fields.
+An endpoint may wrap it in its own response envelope, which its issue defines.
+
+| Field | JSON type | Meaning |
+| --- | --- | --- |
+| **id** | string | Canonical UUID identifying the role. |
+| **server_id** | string | Canonical UUID for the owning server; it must match the enclosing operation's scope. |
+| **name** | string | Trimmed, non-empty display text, at most 100 characters. Equal names are allowed; IDs distinguish roles. |
+| **permissions** | array of strings | The role's explicit grants, emitted without duplicates in lexicographic order. This is not the actor's effective permissions or a channel-specific access decision. |
+| **hierarchy_position** | integer | Nonnegative display-order position, ascending in a catalog. It does not authorize or limit role administration. |
+| **version** | integer | Positive JSON integer corresponding to Role.version; used as the role's optimistic revision, not as an access lease. |
+| **is_default** | boolean | Derived from whether this role ID equals the server's current default_role_id. It is not a stored grant or assignment. |
+
+The exact allowlist is:
+
+- administrator
+- ban_members
+- connect_voice
+- create_invites
+- manage_channels
+- manage_messages
+- manage_roles
+- send_messages
+- speak
+- view_channels
+
+The array in a role object is duplicate-free and lexicographically sorted.
+Unknown permission names are invalid. An empty array grants nothing.
+administrator is an explicit permission name; the representation does not
+expand it into every other name.
+
+The current bootstrap Member role uses these five baseline grants, emitted
+in the role object's lexicographic order:
+
+connect_voice, create_invites, send_messages, speak, view_channels.
+
+Future role creation starts at version 1 with this same baseline, makes the new
+role non-default, and does not assign it to members. Default selection remains
+a separate operation.
+
+Hierarchy positions order catalog display only. Position 0 is the bootstrap
+position; creation appends at max(position) + 1. Deletion may leave gaps;
+there is no position compaction or reordering contract here. In particular,
+hierarchy comparisons do not authorize an actor to manage a role above or
+below them.
+
+A real edit to a role's explicit permission set advances that role's version
+once. Replacing it with an identical set does not. A stale supplied version
+still conflicts before an identical replacement is accepted as a no-op.
+Assignment changes and changing the selected default do not edit the Role row
+or advance its version. Role.version is distinct from the server-wide
+Server.access_version; no access-event payload or consumer contract is
+defined here. Client adapters must preserve version values without lossy
+numeric coercion.
+
+The is_default marker is derived in each response's current state. Selecting
+a different default may change that marker without changing either role's
+intrinsic version, and it does not rewrite existing membership assignments.
+The selected default need not remain at position 0.
+
+## Role-administration authority
+
+Ownership and role grants are separate sources of authority:
+
+- The current owner membership may administer roles even when its assigned
+  roles contain no management grant. A role named Owner or Admin has no
+  special effect.
+- A current member with administrator may administer roles without also
+  holding manage_roles or every grant on the target role. This community
+  permission is not platform staff authority.
+- A current member with manage_roles may administer roles subject to the
+  grant ceiling below. The ceiling is what prevents a limited role manager
+  from acquiring or delegating a capability it does not already hold.
+- manage_roles only authorizes role-administration operations under this
+  contract. It does not imply channel, message, voice, moderation, ownership,
+  or platform permissions.
+- Neither owner nor administrator authority bypasses current membership,
+  same-server scope, suspension, optimistic conflicts, protection of the
+  selected default, or the own-administrator permission-edit guard.
+
+For the ceiling, the actor's current grant union is the union of explicit
+permissions from roles assigned to the actor's current membership. Ownership
+and administrator bypass this ceiling; an actor relying only on manage_roles
+does not.
+
+| Operation | Current owner or administrator | manage_roles without administrator |
+| --- | --- | --- |
+| Read the role catalog | Allowed as a current member. | Allowed as a current member; no management grant is required. |
+| Create a role | Allowed. | The fixed initial grant set must be a subset of the actor's current grant union. |
+| Replace a role's permissions | Allowed, subject to the own-administrator guard and version check. | Both the role's existing grants and the desired grants must be subsets of the actor's current grant union. |
+| Grant or remove a role assignment | Allowed. | The target role's current grants must be a subset of the actor's current grant union. |
+| Select the default role | Allowed. | The selected role's current grants must be a subset of the actor's current grant union. |
+| Delete a role | Allowed, except the currently selected default and subject to the version check. | The target role's current grants must be a subset of the actor's current grant union; the default remains protected. |
+| List members assigned to a role | Allowed. | Allowed, but this read does not grant control over the role. The mutation ceiling does not apply to this read. |
+
+The five fixed grants on role creation mean a manager must already hold all
+five before creating one. A manager cannot create or delegate administrator
+through the create, edit, assignment, default-selection, or deletion
+operations unless that manager's own current grant union contains every
+permission required by the applicable ceiling. A failed ceiling check uses
+the ordinary missing-permission denial below.
+
+This policy deliberately does not use hierarchy position as a second
+authorization rule. It also does not invent a blanket ban on an actor
+assigning or removing a role from their own membership: the same-server,
+membership, authority, and grant-ceiling rules apply, with the specific
+administrator-removal guard below.
+
+## Scope, membership, and privacy
+
+Every role operation begins with the identity Servers receives through the
+protected Gateway boundary. The actor must be a current member of the
+requested active server. A missing, inaccessible, or suspended server and an
+actor who is not a current member use the same non-discoverable server denial.
+Do not inspect a role or member target before this check.
+
+After that actor check, a mutation or member-by-role listing checks the
+operation's authority before resolving target details. Target IDs are always
+looked up inside the requested server. A role from another server is not
+accepted through a global role-ID lookup. A member target is the current
+membership incarnation, not just a stable user ID; an old membership ID stays
+invalid after that user rejoins. Cross-server and stale targets use the same
+resource-not-found bodies as absent targets.
+
+For every mutation, acquire the server mutation fence first, then relevant
+child rows in a stable ID order. While holding that fence, recheck the active
+server, actor's current membership and authority, target scope, permission
+ceiling, current default, and supplied role version before writing. Apply the
+same checks to retries that would otherwise be no-ops. The server-first order
+must cooperate with joins and default selection so a concurrent join receives
+one complete current default choice. A successful response acknowledges the
+Servers transaction commit; rollback must leave no partial role, permission,
+assignment, or default state.
+
+Granting an already assigned role and removing an absent assignment are
+successful no-ops only after the same current checks. Removing one role keeps
+any permission still granted by another assigned role. Deleting a role must
+explicitly delete its own assignments and permission rows in the same
+transaction before deleting the role row, because the current foreign keys
+restrict those deletions. Other roles and assignments remain intact.
+
+The next authoritative access query observes a committed assignment or
+permission change. That commit is not a lease for an already-running request
+and does not itself promise invalidation of an already-open socket. The
+separate access-version and event work is tracked by
+[DIS-246](https://linear.app/discordia-is2/issue/DIS-246); this ADR does not
+duplicate that work item's event, publication, or consumer contract and does
+not claim those future role-change effects are implemented.
+
+Every current member may read the common role catalog metadata, including
+permission names and the default marker. Permission names are not credentials.
+Member-by-role enumeration requires owner, administrator, or manage_roles
+authority after current membership and active-server checks. That read may
+return Servers-owned membership_id and user_id references for current
+membership incarnations. Its endpoint issue owns ordering, query fields, and
+cursor shape, and must require bounded pagination rather than returning an
+unbounded member array. Do not enrich results by calling Users or reading
+another service's database. Do not return assignment audit actors or
+timestamps, email, account state, sessions, user profiles, invitations or
+tokens, private content, or effective channel decisions.
+
+## Shared denial and conflict outcomes
+
+The following are the shared future role-operation outcomes. The exact
+transport fields that carry a target ID or version remain endpoint-specific.
+
+| Condition | HTTP outcome | Ordering and disclosure |
+| --- | --- | --- |
+| Server is missing, inaccessible, or suspended, or actor is not a current member | 404 {"detail":"Server not found"} | Do not resolve role or member targets first. |
+| Current member lacks role-management authority or fails the mutation grant ceiling | 403 {"detail":"Missing required permission"} | Do not disclose target attributes in the denial. |
+| Authorized actor targets an absent or cross-server role | 404 {"detail":"Role not found"} | A foreign UUID does not reveal its actual server. |
+| Authorized actor targets an absent, cross-server, or old-incarnation membership | 404 {"detail":"Member not found"} | Rejoining does not make an old membership ID current. |
+| Input is invalid, a permission name is unknown, or a version has the wrong type or range | 422 | Use safe validation responses; do not expose internal exception details. |
+| Supplied role version is stale | 409 {"detail":"Role version conflict"} | Do not overwrite the newer role. Check the version before treating a replacement as identical. |
+| Deletion targets the current default role | 409 {"detail":"Default role cannot be deleted"} | Owner and administrator cannot bypass this guard; select another role first. |
+| Permission replacement removes administrator from a role assigned to the actor's current membership | 409 {"detail":"Cannot remove your own administrator permission"} | Preserve the DIS-60 acceptance rule even when the actor is owner or has another administrative grant. |
+
+All future role responses, including expected errors, use
+Cache-Control: no-store because they reflect current membership and
+permission-specific state. This is a requirement for these future endpoints;
+it does not retrofit cache behavior into unrelated existing routes. The
+Gateway's existing invalid_gateway response remains a separate boundary error.
+
+## Illustrative request and response fragments
+
+These JSON values use fictitious canonical UUIDs and are syntactically complete
+where shown. The role object is the complete common role payload; an endpoint
+may wrap it in an issue-owned response envelope. Request examples are only
+input portions, not complete bodies, URLs, or implemented routes. The actor
+always comes from Gateway's trusted identity context, never an actor ID in
+client input.
+
+Complete common role object for the bootstrap default:
+
+```json
+{
+  "id": "2a7c0df1-5bc3-48d3-94c1-0b771c001001",
+  "server_id": "7a4e1543-7718-469d-8a54-28d19950ac71",
+  "name": "Member",
+  "permissions": [
+    "connect_voice",
+    "create_invites",
+    "send_messages",
+    "speak",
+    "view_channels"
+  ],
+  "hierarchy_position": 0,
+  "version": 1,
+  "is_default": true
+}
+```
+
+An administrator role has only the explicit grant shown. The name does not
+create authority, and the role object does not expand the permission array:
+
+```json
+{
+  "id": "2a7c0df1-5bc3-48d3-94c1-0b771c001002",
+  "server_id": "7a4e1543-7718-469d-8a54-28d19950ac71",
+  "name": "Operations",
+  "permissions": ["administrator"],
+  "hierarchy_position": 4,
+  "version": 8,
+  "is_default": false
+}
+```
+
+An empty non-default role grants nothing:
+
+```json
+{
+  "id": "2a7c0df1-5bc3-48d3-94c1-0b771c001003",
+  "server_id": "7a4e1543-7718-469d-8a54-28d19950ac71",
+  "name": "Newcomer",
+  "permissions": [],
+  "hierarchy_position": 5,
+  "version": 1,
+  "is_default": false
+}
+```
+
+Illustrative permission-replacement input portion for a role last observed at
+version 7. The endpoint issue decides whether these values are placed in a
+body, header, or other precondition field:
+
+```json
+{
+  "permissions": ["manage_messages", "view_channels"],
+  "version": 7
+}
+```
+
+Illustrative target references for an assignment intent. The enclosing
+operation supplies the server scope; the endpoint issue defines the exact
+grant/removal transport:
+
+```json
+{
+  "role_id": "2a7c0df1-5bc3-48d3-94c1-0b771c001002",
+  "membership_id": "3f04af9e-073a-4621-a1df-020b70110001"
+}
+```
+
+The following are exact response bodies for the documented shared denials and
+conflicts:
+
+```json
+{"detail":"Missing required permission"}
+```
+
+```json
+{"detail":"Server not found"}
+```
+
+```json
+{"detail":"Role not found"}
+```
+
+```json
+{"detail":"Member not found"}
+```
+
+```json
+{"detail":"Role version conflict"}
+```
+
+```json
+{"detail":"Default role cannot be deleted"}
+```
+
+```json
+{"detail":"Cannot remove your own administrator permission"}
+```
+
+## Focused checks and future endpoint coverage
+
+These links identify existing evidence for today's model, scope, access, and
+join behavior. The right-hand column is future acceptance guidance for the
+named endpoint issues, not new test authoring for DIS-245.
+
+| Contract case | Existing evidence | Future endpoint owner and checks |
+| --- | --- | --- |
+| Role fields, permission vocabulary, default reference, and scoped relationships | [Model tests](../../tests/test_models.py) and [community schema tests](../../tests/integration/test_community_schema.py) | DIS-174: complete role fields and bootstrap baseline; equal names remain distinguishable by ID; bounded stable catalog; concurrent append position; owner/admin/manager/member access; safe invalid input. |
+| Same-server role/member references, old membership incarnation, protected default | Community schema tests cover scoped references, membership departure, and deferred owner/default references. | DIS-182, DIS-186, DIS-190: cross-server and departed targets fail without discovery; default selection serializes with join and deletion; deleting the current default returns 409 without cleanup. |
+| Current grant union, ownership, administrator channel behavior, and overlapping grants | [Internal access tests](../../tests/integration/test_internal_access_provider.py), including moderation overlap and current-owner cases. | DIS-178 and DIS-182: the next authoritative query sees changes; another role can retain an overlapping grant; position and client hints do not bypass authorization. Existing channel tests do not prove role-admin policy. |
+| Limited manager cannot escalate | No implemented role-administration evidence. | DIS-174, DIS-178, DIS-182, DIS-186, DIS-190: a manager cannot obtain or delegate an unheld capability, administer an administrator-bearing target without its grants, or rely on authority removed while waiting for the server lock. |
+| Own-administrator guard and optimistic conflicts | No implemented role-mutation evidence. | DIS-178: removing administrator from a role assigned to the actor returns 409; other assignments do not trigger that guard; stale identical replacement conflicts; a real permission edit increments Role.version once. DIS-190: a stale delete cannot remove a newer role revision. |
+| Default applies to new joins | [Invitation redemption tests](../../tests/integration/test_invitation_redemption.py) verify assignment from the selected default and retry behavior. | DIS-186: selection leaves existing assignments intact; a later join gets the selected role; concurrent joins observe one complete default choice. |
+| Duplicate grant, absent removal, and atomic role deletion | Existing schema and grant-union evidence only; there is no role mutation handler. | DIS-182, DIS-190, and DIS-246: authorized no-ops succeed after checks; a real operation is atomic; rejection or rollback leaves no partial cleanup, version, or event state. |
+| Safe catalog metadata and privileged member enumeration | No role catalog or member-by-role endpoint evidence. | DIS-174 and DIS-194: ordinary members see only the common role metadata; unauthorized enumeration is denied; results refer to current membership incarnations, are bounded, and omit audit/profile/secret fields. |
+
+Examples above are illustrative contract fragments. Parsing the JSON examples
+proves syntax only. Passing existing model and integration checks does not
+prove role endpoints, manager authorization, self-demotion handling, or HTTP
+role-conflict behavior; those checks belong to their implementing issues.
+DIS-245 adds no endpoint tests, test-only API, policy framework, dependency,
+schema declaration, migration, event producer/consumer, or client UI.
+
+## Consequences and compatibility
+
+This v1 contract makes the role object and shared authority rules reusable
+across all six operation families while leaving each endpoint's transport
+details with its implementation issue. Ordinary members can render role names,
+positions, explicit permission names, versions, and current default status;
+only an authorized role manager can enumerate assigned members.
+
+The permission ceiling avoids treating manage_roles as unrestricted
+delegation. A simpler unrestricted manager grant could let a limited member
+grant administrator or another permission they do not hold. Keeping hierarchy
+as display order avoids implying an unimplemented hierarchy rule. The owner
+membership remains independent from role grants, while the specific
+own-administrator guard preserves the product acceptance rule.
+
+Role versions protect edits to one role row; server access versions and any
+future event-driven invalidation have a separate owner and contract. Current
+source proves the data model and existing channel/join behavior, not these new
+role HTTP outcomes. Later changes to this v1 contract require coordination with
+the six endpoint owners and direct App consumers before they publish an
+incompatible shape or authorization rule.

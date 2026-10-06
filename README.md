@@ -134,6 +134,16 @@ newest membership first, in pages of up to 100. Pass the returned `next_cursor`
 as `cursor` for the next page; a missing or foreign cursor is rejected. No
 server names or membership lists are cached in the client as authority.
 
+### Roles and permissions
+
+The shared v1 role data and administration contract is in
+[ADR 0007](docs/adr/0007-role-administration-contract.md). Servers owns this
+policy; future App Web and Mobile adapters consume it through Gateway. Role
+creation, permission editing, assignment, default selection, deletion, and
+member-by-role listing remain future endpoint work tracked by DIS-174, DIS-178,
+DIS-182, DIS-186, DIS-190, and DIS-194. Those role routes and schemas are not
+implemented or present in the live OpenAPI document.
+
 ### Administrative server listing
 
 Staff uses `GET /api/v1/servers/admin` through Gateway. The endpoint lists all
