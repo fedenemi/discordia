@@ -1,7 +1,9 @@
 import { getSessionState, subscribeToSession } from '../auth/activeSession';
 import {
   ServerError,
+  normalizeCategoryName,
   normalizeChannelInput,
+  validateCategoryName,
   validateChannelName,
   validateChannelTopic,
   validateServerName,
@@ -15,6 +17,7 @@ let owner = getSessionState().user;
 let generation = 0;
 let nextId = 0;
 let nextChannelId = 0;
+let nextCategoryId = 0;
 
 // A logout or user switch also invalidates work still waiting on the mock delay.
 subscribeToSession(() => {
@@ -57,13 +60,40 @@ export const mockServersAdapter: ServersAdapter = {
       id,
       name: name.trim(),
       canDeleteChannels: true,
+      categories: [],
       channels: [
-        { id: `${id}-text`, name: 'general', kind: 'text' },
-        { id: `${id}-voice`, name: 'general-voice', kind: 'voice' },
+        { id: `${id}-text`, name: 'general', kind: 'text', version: 1 },
+        {
+          id: `${id}-voice`,
+          name: 'general-voice',
+          kind: 'voice',
+          version: 1,
+        },
       ],
     };
     servers = [...servers, server];
     return server;
+  },
+  async createCategory(serverId, name) {
+    const error = validateCategoryName(name);
+    if (error) throw new ServerError(error);
+    await waitForSession();
+    const server = servers.find((item) => item.id === serverId);
+    if (!server) throw new ServerError('Este servidor no está disponible.');
+    const normalized = normalizeCategoryName(name);
+    if (server.categories.some((category) => category.name === normalized)) {
+      throw new ServerError('Ya existe una categoría con ese nombre.');
+    }
+    const category = {
+      id: `demo-category-${++nextCategoryId}`,
+      name: normalized,
+    };
+    servers = servers.map((item) =>
+      item.id === serverId
+        ? { ...item, categories: [...item.categories, category] }
+        : item,
+    );
+    return category;
   },
   async createChannel(serverId, input: CreateChannelInput) {
     const nameError = validateChannelName(input.name);
@@ -74,6 +104,14 @@ export const mockServersAdapter: ServersAdapter = {
     const server = servers.find((item) => item.id === serverId);
     if (!server) throw new ServerError('Este servidor no está disponible.');
     const normalized = normalizeChannelInput(input);
+    if (
+      normalized.categoryId &&
+      !server.categories.some(
+        (category) => category.id === normalized.categoryId,
+      )
+    ) {
+      throw new ServerError('La categoría no está disponible.');
+    }
     const duplicate = server.channels.some(
       (channel) =>
         channel.name.toLowerCase() === normalized.name &&
@@ -86,6 +124,7 @@ export const mockServersAdapter: ServersAdapter = {
       kind: normalized.kind,
       ...(normalized.topic ? { topic: normalized.topic } : {}),
       ...(normalized.categoryId ? { categoryId: normalized.categoryId } : {}),
+      version: 1,
     };
     servers = servers.map((item) =>
       item.id === serverId
@@ -93,6 +132,47 @@ export const mockServersAdapter: ServersAdapter = {
         : item,
     );
     return channel;
+  },
+  /**
+   * Mimic the optimistic placement contract so fixture screens cannot hide a
+   * stale update behind an automatic retry.  A successful move replaces only
+   * the selected channel and advances its version, leaving server order intact.
+   */
+  async moveChannel(serverId, channelId, categoryId, version) {
+    await waitForSession();
+    const server = servers.find((item) => item.id === serverId);
+    const channel = server?.channels.find((item) => item.id === channelId);
+    if (!server || !channel)
+      throw new ServerError('El canal ya no está disponible.');
+    if (!server.canDeleteChannels)
+      throw new ServerError('Ya no tenés permiso para mover canales acá.');
+    if (channel.version !== version) {
+      throw new ServerError(
+        'El canal cambió. Actualizá la lista antes de moverlo de nuevo.',
+      );
+    }
+    if (
+      categoryId !== null &&
+      !server.categories.some((category) => category.id === categoryId)
+    ) {
+      throw new ServerError('La categoría no está disponible.');
+    }
+    const moved = {
+      ...channel,
+      ...(categoryId ? { categoryId } : { categoryId: undefined }),
+      version: channel.version + 1,
+    };
+    servers = servers.map((item) =>
+      item.id === serverId
+        ? {
+            ...item,
+            channels: item.channels.map((entry) =>
+              entry.id === channelId ? moved : entry,
+            ),
+          }
+        : item,
+    );
+    return moved;
   },
   async deleteChannel(serverId, channelId, confirmName) {
     await waitForSession();
