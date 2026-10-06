@@ -248,7 +248,7 @@ class VoiceRooms:
         """
         async with self._lock:
             identity = self.connections.identity_for(websocket)
-            if identity is None or not await self.verifier.can_connect_voice(
+            if identity is None or not await self._voice_access_allowed(
                 identity[0], command.channel_id, command.server_id
             ):
                 raise VoiceError("voice_forbidden")
@@ -452,11 +452,41 @@ class VoiceRooms:
         identity = self.connections.identity_for(participant.websocket)
         return bool(
             identity
-            and await self.verifier.can_connect_voice(
+            and await self._voice_access_allowed(
                 identity[0], participant.channel_id, participant.server_id
             )
             and self.connections.identity_for(participant.websocket) == identity
         )
+
+    async def _voice_access_allowed(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
+        """Require both current room admission and mute-aware signaling permission.
+
+        ``connect_voice`` deliberately remains true for muted memberships in Servers.
+        Communications therefore queries ``speak`` independently before admitting,
+        forwarding, or retaining a participant. Neither decision is cached:
+        PostgreSQL expiry and broker retries are resolved by the next current query.
+        """
+        return await self.verifier.can_connect_voice(
+            user_id, channel_id, server_id
+        ) and await self.verifier.can_speak(user_id, channel_id, server_id)
+
+    async def revalidate_user(self, user_id: UUID, server_id: UUID) -> None:
+        """Withdraw only local voice participation selected by a permission hint.
+
+        The event does not prove a mute is still effective, so every matching local
+        participant is checked against Servers before removal. A positive current
+        decision leaves the room unchanged; an unmute never auto-rejoins. Removing a
+        participant publishes normal room lifecycle and roster updates but leaves the
+        authenticated socket, readable text, and unrelated server rooms intact.
+        """
+        async with self._lock:
+            for participant in list(self.participants.values()):
+                if (
+                    participant.public.user_id == user_id
+                    and participant.server_id == server_id
+                    and not await self._authorized(participant)
+                ):
+                    await self._remove(participant, "access_revoked")
 
     def _roster(self, channel_id: UUID) -> dict[UUID, Participant]:
         """Exclude expired remote snapshots even between heartbeat ticks."""
