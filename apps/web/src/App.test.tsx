@@ -90,14 +90,19 @@ describe('Web authentication journey', () => {
     const serversAdapter: ServersAdapter = {
       list: vi.fn(),
       create: vi.fn(),
+      createCategory: vi.fn(),
       createChannel: vi.fn(),
       updateChannel: vi.fn(),
+      moveChannel: vi.fn(),
       deleteChannel: vi.fn(),
       open: vi.fn().mockResolvedValue({
         id: serverId,
         name: 'La Taberna',
         canDeleteChannels: false,
-        channels: [{ id: 'channel-1', name: 'general', kind: 'text' }],
+        categories: [],
+        channels: [
+          { id: 'channel-1', name: 'general', kind: 'text', version: 1 },
+        ],
       }),
     };
     window.history.replaceState(null, '', `/invite#token=${token}`);
@@ -345,8 +350,10 @@ describe('Web authentication journey', () => {
       }),
       create: vi.fn(),
       open: vi.fn(),
+      createCategory: vi.fn(),
       createChannel: vi.fn(),
       updateChannel: vi.fn(),
+      moveChannel: vi.fn(),
       deleteChannel: vi.fn(),
     };
     render(
@@ -388,11 +395,16 @@ describe('Web authentication journey', () => {
         id: 'server-1',
         name: 'La Taberna',
         canDeleteChannels: true,
-        channels: [{ id: 'channel-1', name: 'general', kind: 'text' }],
+        categories: [],
+        channels: [
+          { id: 'channel-1', name: 'general', kind: 'text', version: 1 },
+        ],
       }),
       create: vi.fn(),
+      createCategory: vi.fn(),
       createChannel: vi.fn(),
       updateChannel: vi.fn(),
+      moveChannel: vi.fn(),
       deleteChannel: vi.fn().mockImplementation(
         () =>
           new Promise<void>((resolve) => {

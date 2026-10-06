@@ -28,7 +28,9 @@ const adapters = vi.hoisted(() => ({
     list: vi.fn(),
     open: vi.fn(),
     create: vi.fn(),
+    createCategory: vi.fn(),
     createChannel: vi.fn(),
+    moveChannel: vi.fn(),
     deleteChannel: vi.fn(),
   },
 }));
@@ -102,9 +104,20 @@ const secondServer = { id: '10000000-0000-4000-8000-000000000002', name: 'El Ref
 const detail: ServerDetail = {
   ...firstServer,
   canDeleteChannels: false,
+  categories: [],
   channels: [
-    { id: '11000000-0000-4000-8000-000000000001', name: 'general', kind: 'text' },
-    { id: '11000000-0000-4000-8000-000000000003', name: 'sala-de-voz', kind: 'voice' },
+    {
+      id: '11000000-0000-4000-8000-000000000001',
+      name: 'general',
+      kind: 'text',
+      version: 1,
+    },
+    {
+      id: '11000000-0000-4000-8000-000000000003',
+      name: 'sala-de-voz',
+      kind: 'voice',
+      version: 1,
+    },
   ],
 };
 

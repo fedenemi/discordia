@@ -411,6 +411,24 @@
 .server-channel-delete {
   margin-left: auto;
 }
+.server-channel-placement select {
+  min-height: 36px;
+  max-width: 180px;
+  border: 1px solid #505068;
+  border-radius: 8px;
+  background: #10101a;
+  color: #f5f5fa;
+  padding: 6px 10px;
+  font: inherit;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
 .server-delete-confirmation {
   border: 1px solid #92525d;
   background: #38212c;

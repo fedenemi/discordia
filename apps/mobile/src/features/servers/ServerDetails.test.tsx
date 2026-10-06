@@ -9,6 +9,8 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const adapter = vi.hoisted(() => ({
   open: vi.fn(),
   updateChannel: vi.fn(),
+  createCategory: vi.fn(),
+  moveChannel: vi.fn(),
   deleteChannel: vi.fn(),
 }));
 
@@ -48,11 +50,17 @@ vi.mock('react-native', () => {
   };
 });
 
-const channel = { id: 'channel-1', name: 'general', kind: 'text' } as const;
+const channel = {
+  id: 'channel-1',
+  name: 'general',
+  kind: 'text',
+  version: 1,
+} as const;
 const detail: ServerDetail = {
   id: 'server-1',
   name: 'Community',
   canDeleteChannels: true,
+  categories: [],
   channels: [channel],
 };
 
@@ -103,6 +111,16 @@ async function enterEditField(root: TestInstance, label: string, value: string) 
   });
 }
 
+async function enterCategoryName(root: TestInstance, name: string) {
+  await act(async () => {
+    const input = root
+      .queryAll(node => node.type === 'TextInput')
+      .find(node => node.props.accessibilityLabel === 'Nombre de la categoría');
+    if (!input) throw new Error('Category field not found');
+    input.props.onChangeText(name);
+  });
+}
+
 async function render() {
   const view: Root = createRoot({ textComponentTypes: ['Text'] });
   await act(async () =>
@@ -113,12 +131,15 @@ async function render() {
 
 beforeEach(() => {
   adapter.open.mockReset().mockResolvedValue(detail);
+  adapter.updateChannel.mockReset();
+  adapter.createCategory.mockReset();
+  adapter.moveChannel.mockReset();
   adapter.deleteChannel.mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => vi.clearAllMocks());
 
-describe('Mobile server details and channel navigation', () => {
+describe('Mobile server details, categories, and channel administration', () => {
   it('renders the stored server icon and falls back to initials on failure', async () => {
     const uri = 'https://images.example.test/server.png';
     adapter.open.mockResolvedValue({ ...detail, iconUrl: uri });
@@ -166,6 +187,7 @@ describe('Mobile server details and channel navigation', () => {
   it('hides deletion without the current Servers capability', async () => {
     adapter.open.mockResolvedValue({ ...detail, canDeleteChannels: false });
     const view = await render();
+    expect(findText(view.container, 'General')).toBeDefined();
     expect(findText(view.container, '# general')).toBeDefined();
     expect(
       view.container.queryAll(
@@ -174,6 +196,134 @@ describe('Mobile server details and channel navigation', () => {
           node.props.accessibilityLabel === 'Eliminar canal de texto general',
       ),
     ).toHaveLength(0);
+    expect(
+      view.container.queryAll(
+        node =>
+          node.type === 'Pressable' &&
+          (node.props.accessibilityLabel === 'Crear categoría' ||
+            node.props.accessibilityLabel === 'Mover canal de texto general'),
+      ),
+    ).toHaveLength(0);
+    await act(async () => view.unmount());
+  });
+
+  it('renders General first and preserves category and channel order from Servers', async () => {
+    adapter.open.mockResolvedValue({
+      ...detail,
+      categories: [
+        { id: 'category-2', name: 'Proyectos' },
+        { id: 'category-1', name: 'Equipo' },
+      ],
+      channels: [
+        { ...channel, id: 'general-1', name: 'Sala general' },
+        {
+          ...channel,
+          id: 'project-2',
+          name: 'Entrega',
+          categoryId: 'category-2',
+        },
+        {
+          ...channel,
+          id: 'project-1',
+          name: 'Diseño',
+          kind: 'voice',
+          categoryId: 'category-2',
+        },
+        {
+          ...channel,
+          id: 'team-1',
+          name: 'Coordinación',
+          categoryId: 'category-1',
+        },
+      ],
+    });
+    const view = await render();
+    const labels = view.container
+      .queryAll(node => node.type === 'Text')
+      .map(node => node.children.join(''));
+    const orderedLabels = [
+      'General',
+      '# Sala general',
+      'Proyectos',
+      '# Entrega',
+      '◖◗ Diseño',
+      'Equipo',
+      '# Coordinación',
+    ];
+    for (const label of orderedLabels) expect(labels).toContain(label);
+    for (let index = 1; index < orderedLabels.length; index += 1) {
+      expect(labels.indexOf(orderedLabels[index - 1])).toBeLessThan(
+        labels.indexOf(orderedLabels[index]),
+      );
+    }
+    await act(async () => view.unmount());
+  });
+
+  it('creates a category and reloads navigation from Servers', async () => {
+    let current = detail;
+    adapter.open.mockImplementation(async () => current);
+    adapter.createCategory.mockImplementation(async (_serverId, name) => {
+      const category = { id: 'category-1', name: name.trim() };
+      current = { ...current, categories: [category] };
+      return category;
+    });
+    const view = await render();
+    await press(view.container, 'Crear categoría');
+    await enterCategoryName(view.container, 'Equipo Creativo');
+    await press(view.container, 'Confirmar creación de categoría');
+    expect(adapter.createCategory).toHaveBeenCalledExactlyOnceWith(
+      detail.id,
+      'Equipo Creativo',
+    );
+    expect(adapter.open).toHaveBeenCalledTimes(2);
+    expect(findText(view.container, 'Equipo Creativo')).toBeDefined();
+    expect(findText(view.container, 'Categoría Equipo Creativo creada.')).toBeDefined();
+    await act(async () => view.unmount());
+  });
+
+  it('moves a channel to a category and back to General with refreshed versions', async () => {
+    const category = { id: 'category-1', name: 'Equipo' };
+    let current: ServerDetail = {
+      ...detail,
+      categories: [category],
+    };
+    adapter.open.mockImplementation(async () => current);
+    adapter.moveChannel.mockImplementation(
+      async (_serverId, channelId, categoryId, version) => {
+        const previous = current.channels.find(item => item.id === channelId)!;
+        const moved = {
+          id: previous.id,
+          name: previous.name,
+          kind: previous.kind,
+          ...(previous.topic ? { topic: previous.topic } : {}),
+          ...(categoryId ? { categoryId } : {}),
+          version: version + 1,
+        };
+        current = { ...current, channels: [moved] };
+        return moved;
+      },
+    );
+    const view = await render();
+    await press(view.container, 'Mover canal de texto general');
+    await press(view.container, 'Mover a Equipo');
+    expect(adapter.moveChannel).toHaveBeenLastCalledWith(
+      detail.id,
+      channel.id,
+      category.id,
+      1,
+    );
+    expect(adapter.open).toHaveBeenCalledTimes(2);
+    expect(
+      findText(findText(view.container, category.name)!.parent!, '# general'),
+    ).toBeDefined();
+
+    await press(view.container, 'Mover canal de texto general');
+    await press(view.container, 'Mover a General');
+    expect(adapter.moveChannel).toHaveBeenLastCalledWith(detail.id, channel.id, null, 2);
+    expect(adapter.open).toHaveBeenCalledTimes(3);
+    expect(
+      findText(findText(view.container, 'General')!.parent!, '# general'),
+    ).toBeDefined();
     await act(async () => view.unmount());
   });
 
