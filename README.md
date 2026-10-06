@@ -108,10 +108,10 @@ Without broker settings the outbox remains pending; the HTTP response never
 means a downstream projection or session invalidation is already complete. See the
 [deletion event decision](docs/adr/0002-channel-deletion-events.md).
 
-The outbox schema also reserves `servers.permissions_changed.v1`. Its agreed
-[role access versioning contract](docs/adr/0006-role-access-versioning.md) does not
-activate publication: the current worker does not select this event type, and
-Notifications does not consume it.
+The [role access versioning contract](docs/adr/0006-role-access-versioning.md)
+also applies to future role-permission changes. DIS-216 activates publication for
+member mutes; other role-edit producers and Notifications consumption remain
+pending.
 
 Applying or manually revoking a member mute commits the mute state, increments
 the server `access_version`, and adds a `servers.permissions_changed.v1` outbox
