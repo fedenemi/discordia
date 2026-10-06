@@ -69,6 +69,12 @@ x-servers-test-environment: &servers-test-environment
   DATABASE_NAME: ${SERVERS_DATABASE_NAME:?copy .env.test.example to .env.test}
   DATABASE_USER: ${SERVERS_DATABASE_USER:?copy .env.test.example to .env.test}
   DATABASE_PASSWORD: ${SERVERS_DATABASE_PASSWORD:?copy .env.test.example to .env.test}
+  CLOUDINARY_CLOUD_NAME: ${SERVERS_CLOUDINARY_CLOUD_NAME:-}
+  CLOUDINARY_API_KEY: ${SERVERS_CLOUDINARY_API_KEY:-}
+  CLOUDINARY_API_SECRET: ${SERVERS_CLOUDINARY_API_SECRET:-}
+  CDN_UPLOAD_URL: http://cdn:8000/upload
+  CDN_PUBLIC_URL: http://cdn:8000/server-icons
+  CDN_UPLOAD_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.test.example to .env.test}
   INTERNAL_SERVICE_AUTH_HEADER: ${INTERNAL_SERVICE_AUTH_HEADER:-X-Service-Authorization}
   INTERNAL_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.test.example to .env.test}
   RABBITMQ_HOST: rabbitmq-test
@@ -102,6 +108,19 @@ x-notifications-test-environment: &notifications-test-environment
   DATABASE_POOL_CONNECTION_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_POOL_CONNECTION_TIMEOUT_MS:-2000}
   DATABASE_POOL_VALIDATION_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_POOL_VALIDATION_TIMEOUT_MS:-1000}
   DATABASE_POOL_MAX_SIZE: ${NOTIFICATIONS_DATABASE_POOL_MAX_SIZE:-10}
+  CHANNEL_READ_ENABLED: ${NOTIFICATIONS_CHANNEL_READ_ENABLED:-false}
+  CHANNEL_UNREAD_ENABLED: ${NOTIFICATIONS_CHANNEL_UNREAD_ENABLED:-false}
+  UNREAD_LIVE_ENABLED: ${NOTIFICATIONS_UNREAD_LIVE_ENABLED:-false}
+  CHANNEL_UNREAD_DEADLINE_SECONDS: ${NOTIFICATIONS_CHANNEL_UNREAD_DEADLINE_SECONDS:-4}
+  SERVERS_BASE_URL: ${NOTIFICATIONS_SERVERS_BASE_URL:-http://servers:8000}
+  COMMUNICATIONS_BASE_URL: ${NOTIFICATIONS_COMMUNICATIONS_BASE_URL:-http://communications:8000}
+  SERVERS_CHANNEL_ACCESS_PATH: ${NOTIFICATIONS_SERVERS_CHANNEL_ACCESS_PATH:-/internal/v1/channel-access-decisions}
+  COMMUNICATIONS_COMMITTED_SEQUENCE_PATH: ${NOTIFICATIONS_COMMUNICATIONS_COMMITTED_SEQUENCE_PATH:-/internal/v1/channel-sequence-validations}
+  CHANNEL_READ_CONNECT_TIMEOUT_SECONDS: ${NOTIFICATIONS_CHANNEL_READ_CONNECT_TIMEOUT_SECONDS:-2}
+  CHANNEL_READ_RESPONSE_TIMEOUT_SECONDS: ${NOTIFICATIONS_CHANNEL_READ_RESPONSE_TIMEOUT_SECONDS:-2}
+  CHANNEL_READ_MAX_RESPONSE_BYTES: ${NOTIFICATIONS_CHANNEL_READ_MAX_RESPONSE_BYTES:-16384}
+  CHANNEL_READ_SERVICE_AUTH_HEADER: ${INTERNAL_SERVICE_AUTH_HEADER:-X-Service-Authorization}
+  CHANNEL_READ_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.test.example to .env.test}
   RABBITMQ_HOST: rabbitmq-test
   RABBITMQ_PORT: 5672
   RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.test.example to .env.test}
@@ -459,6 +478,8 @@ services:
         condition: service_healthy
       notifications:
         condition: service_healthy
+      cdn:
+        condition: service_healthy
     healthcheck:
       test:
         - CMD
@@ -469,6 +490,28 @@ services:
           urllib.request.urlopen("http://127.0.0.1:8000/readyz", timeout=3).close()
       interval: 2s
       timeout: 4s
+      retries: 15
+      start_period: 3s
+
+  cdn:
+    image: discordia-local-cdn:test
+    build:
+      context: ./local-cdn
+      dockerfile: Dockerfile
+    environment:
+      CDN_UPLOAD_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.test.example to .env.test}
+    volumes:
+      - /data/avatars
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).close()
+      interval: 2s
+      timeout: 3s
       retries: 15
       start_period: 3s
 

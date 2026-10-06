@@ -61,14 +61,19 @@ That restarts the native daemon and its containers without removing volumes. For
 a lasting native setup, disable Docker Desktop's WSL integration for this
 distribution so both engines do not compete for WSL's Docker socket.
 
-The generated environment enables local password recovery through Mailpit and
-Notifications read/unread routes. It maps invitation links to the local Web app.
-An existing `.env` keeps its current feature switches; set the corresponding
-values below if those flows should run. Avatar uploads use the local image origin
-at `http://127.0.0.1:18009`; its immutable files survive Compose restarts in
-`discordia-local_cdn_data`. This simulates upload and browser delivery, not edge
-caching or image transformations. Server icons and other pending product
-capabilities do not become available by starting Compose.
+The first-run wrapper enables local password recovery through Mailpit and the
+Notifications snapshot read/unread routes. It leaves
+`NOTIFICATIONS_UNREAD_LIVE_ENABLED=false`: the live publisher stays opt-in until
+the Notifications outbox migration and compatible Notifications, Communications,
+Web, and Android revisions are ready. The live path sends scope invalidations;
+Notifications snapshots remain authoritative. Existing `.env` files keep their
+current feature switches. See [live unread setup](docs/local-infrastructure.md#live-unread-notifications)
+before opting in. The wrapper also maps invitation links to the local Web app.
+Avatar and server-icon uploads use the local image origin at
+`http://127.0.0.1:18009`; immutable files survive Compose restarts in
+`discordia-local_cdn_data`. Server icon creation is available in the local
+stack. This origin simulates upload and image delivery, not edge caching or
+image transformations.
 
 For manual credential and key management instead, use the steps below:
 
@@ -120,35 +125,44 @@ separate least-privileged producer and consumer identities.
 Published ports bind to `127.0.0.1` by default. Containers use Compose DNS names
 such as `users-db:5432`; host processes use the published ports below.
 
-## Avatar storage
+## Image storage
 
-Compose uses a local image origin for avatar uploads when Cloudinary credentials are
-blank. Users sends authenticated uploads over the private Compose network; browsers
-read images from the loopback `CDN_HOST_PORT` (default `18009`). The origin stores
-create-only objects in a persistent volume and serves them with their image content
-type. It has no resizing, global edge cache, or object deletion. The port is local
-to this computer, so another device cannot load these avatar URLs without changing
-the public address and network setup.
+Compose provides one local image origin for Users avatars and Servers icons.
+Each service sends authenticated uploads over the private Compose network.
+Public reads are limited to generated immutable names under `/avatars/` and
+`/server-icons/`; the response supplies the URL used by Web and Mobile. The
+origin stores both object types in `discordia-local_cdn_data` and serves the
+matching image content type. It does not resize images, provide a global edge
+cache, or delete objects. The host port uses loopback by default, so another
+device needs a reachable address or a local port-forward to load those URLs.
 
-To test the real provider instead, set `USERS_CLOUDINARY_CLOUD_NAME`,
-`USERS_CLOUDINARY_API_KEY`, and `USERS_CLOUDINARY_API_SECRET` together in the
-ignored `.env`. Use a dedicated development Cloudinary account. Compose passes
-them only to Users; never put them in Web/Mobile variables or commit the values.
-Complete Cloudinary credentials take precedence over the local origin. Partial
-configuration fails Users startup with a safe setup error. Test Compose leaves
-both upload providers disabled.
+For Cloudinary testing, set each service's complete credential group in the
+ignored `.env`: `USERS_CLOUDINARY_CLOUD_NAME`,
+`USERS_CLOUDINARY_API_KEY`, and `USERS_CLOUDINARY_API_SECRET` for avatars;
+`SERVERS_CLOUDINARY_CLOUD_NAME`, `SERVERS_CLOUDINARY_API_KEY`, and
+`SERVERS_CLOUDINARY_API_SECRET` for server icons. Use a dedicated development
+account. Compose passes each group only to its owning runtime, never to Web,
+Mobile, Gateway, or migration jobs. Complete credentials take priority over the
+local origin; a partial group fails that service's startup. Leaving the groups
+blank selects local storage. Test Compose leaves both Cloudinary groups blank
+and uses its own temporary image origin.
 
-After updating credentials, recreate Users with the reviewed Users image.
-Requests go through Gateway to `PATCH /api/v1/users/me/profile` using multipart
-fields `name`, `description`, and
-`avatar`. Only Users writes avatar objects; server-icon integration is still pending.
+Compose supplies Servers with private upload and public URL settings for the
+local origin and reuses the existing `INTERNAL_SERVICE_CREDENTIAL` for
+authenticated writes. For direct Servers runtimes, set the unprefixed
+`CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and
+`CLOUDINARY_API_SECRET` as a complete group, or configure the local-only
+`CDN_UPLOAD_URL`, `CDN_PUBLIC_URL`, and `CDN_UPLOAD_CREDENTIAL` together.
+Servers rejects local CDN settings in production. See the
+[Servers creation guide](../discordia-servers/README.md#server-creation-and-optional-icons)
+for the request contract, upload limits, and provider failure behavior.
 
-Rollback from Cloudinary to local storage: blank all three values and recreate
-Users. Existing public avatar URLs remain readable at their original provider;
-new uploads use the local origin. Uploads use unique
-IDs to protect existing images when a database commit fails; replaced or orphaned
-objects are retained until a separate retention policy is agreed. Production
-provisioning and deletion of provider assets are outside this local setup.
+After changing credentials, recreate the owning API with its reviewed image.
+Existing avatar and icon URLs remain at the provider that created them; new
+uploads use the selected provider. Unique create-only IDs prevent overwriting an
+existing object. A database failure after upload may leave an unreferenced
+object, and this local origin has no deletion policy. Production credentials,
+provider retention, and asset cleanup must be managed separately.
 
 ## Start
 
@@ -178,7 +192,7 @@ docker compose up -d --build gateway web
 | Notifications API | `http://127.0.0.1:18005` | `notifications-db:5432` |
 | Gateway | `http://127.0.0.1:18006` | Backend service URLs |
 | Web client | `http://127.0.0.1:18008` | Gateway public URL |
-| Local avatar origin | `http://127.0.0.1:18009` | `cdn:8000` |
+| Local image origin | `http://127.0.0.1:18009` | `cdn:8000` |
 
 RabbitMQ is published on `127.0.0.1:5672`. Mailpit accepts SMTP on
 `127.0.0.1:1025` and exposes its UI at `http://127.0.0.1:8025`.
@@ -231,7 +245,12 @@ bash scripts/assert-gateway-session-contract.sh .env.test.example compose.test.y
 ```
 
 That assertion creates its own keypair and temporary Compose project, verifies login
-through immediate logout/revocation, and removes the isolated stack.
+through immediate logout/revocation, then verifies staff account suspension through
+Gateway. It proves that a client-supplied staff header cannot elevate a non-staff
+caller, that a repeated suspension is idempotent, and that the target's login, old
+access token, refresh credential, and profile requests are rejected. It also checks
+the committed Users status, security version, staff audit action, session revocation,
+and outbox counts before removing the isolated stack.
 
 Verify authenticated persisted delivery through Kong and two Communications
 processes:
@@ -243,7 +262,9 @@ bash scripts/assert-multi-instance-channel-messaging.sh .env.test.example compos
 The assertion uses temporary Users/MongoDB keys and storage, proves both processes
 own a RabbitMQ channel binding, checks durable writes and delivery to both clients,
 then covers authorization denial, genuinely missed-message recovery, new-handshake
-rejection, established-socket eviction, and broker readiness failure. See the
+rejection, staff-suspension revocation, and established-socket eviction on both
+Communications instances. It asserts the `forbidden` frame and close code `1008` for
+each established socket, plus broker readiness failure. See the
 [channel messaging walkthrough](docs/channel-messaging-walkthrough.md)
 and [multi-instance decision](docs/adr/0005-local-multi-instance-channel-messaging.md).
 
@@ -273,6 +294,61 @@ committed sequence (`200`), a missing sequence (`409`), and rejection after the
 deletion fence. It uses a temporary Compose project and storage.
 See the [Servers deletion event decision](../../discordia-servers/docs/adr/0002-channel-deletion-events.md).
 
+Verify the isolated live unread path with the real Users, Servers, Notifications,
+Communications, Gateway, PostgreSQL, MongoDB, and the existing RabbitMQ service:
+
+```bash
+bash scripts/assert-live-unread-notifications.sh \
+  .env.test.example compose.test.yaml \
+  /absolute/path/to/discordia-runtime-manifest.json
+```
+
+The manifest pins the absolute source context and expected Git SHA for this Infra
+worktree and each of its six service/client inputs. The assertion builds from
+those contexts, uses private one-run credentials and storage, and removes only
+its own temporary Compose project. Its JSON result contains allowlisted cases,
+source SHAs, and service image IDs; `platform_evidence` remains `pending` because
+this probe does not run a browser or Android client. Do not copy its private
+state files, environment files, raw service output, credentials, headers, or
+message content into evidence. See the [acceptance walkthrough](docs/live-unread-walkthrough.md)
+for the manifest shape, Web/Android gates, evidence ledger, and rollback.
+
+Verify optional server-icon creation, replay, and storage persistence through
+Gateway with an isolated temporary Compose project:
+
+```bash
+bash scripts/assert-server-icon-flow.sh .env.test.example compose.test.yaml
+```
+
+The assertion is designed to use temporary service contexts and storage, create
+and replay through Gateway, restart the local image origin, verify the returned
+image URL, and cover provider failure and rejected sessions. The probe keeps its
+Compose context inside Infra and uses separate URL shapes for Users and Servers.
+Verification 8 passed all seven network-probe tests, including distinct network
+names for temporary projects and rejection of external networks. The full
+icon-flow probe reached approved assertions for create, sequential/concurrent
+replay, origin restart and image read, provider failure, recovery read, and
+logout/session rejection. Replay channels are normalized by ID. The provider
+failure test pauses the CDN to preserve DNS, confirms Servers returns 502, and
+checks that database row counts remain unchanged; the read succeeds after the
+CDN resumes.
+
+Verification 13 reran both Compose configuration checks, the Compose contract,
+all shell syntax checks, Python compilation, and all seven network-probe tests;
+each exited 0. The isolated Gateway runner used the modified Servers and local
+CDN worktree contexts and exited 0 after releasing the Android acceptance hold.
+All create/replay, origin restart/read, provider failure/recovery, and session
+rejection assertions passed. Native Android acceptance also verified unchanged
+counts in seven database tables during provider failure and successful recovery.
+The temporary project containers were removed and its CDN volume was preserved.
+This supersedes the interrupted global-result limitation from Verification 8.
+No Infra executable configuration, production variables, or migrations changed
+in this pass.
+
+The current workflow selects `feature/DIS-265` for that issue PR, the target
+branch for other pull requests, and `dev` for the configured push event. GitHub
+Actions has not been run for this revision.
+
 Stop test dependencies with:
 
 ```bash
@@ -290,8 +366,12 @@ and [Database roles](docs/database-roles.md) for the operational boundaries. The
 [repository workflow](docs/repository-workflow.md) defines the shared branch, pull
 request, and CI rules; [engineering standards](docs/engineering-standards.md)
 define the shared architecture guardrails. [System architecture](docs/system-architecture.md)
-records service ownership and communication boundaries. Architecture decisions
-are recorded under `docs/adr`, including the
+records service ownership and communication boundaries. The
+[live unread notification contract](docs/contracts/unread-notifications-v1.md)
+and its [decision record](docs/adr/0006-live-unread-notifications.md) record the
+selected design. The implementation and integrated runtime evidence status are
+tracked in the [live unread walkthrough](docs/live-unread-walkthrough.md). Other
+architecture decisions are recorded under `docs/adr`, including the
 [local Users signing-key handoff](docs/adr/0003-local-users-signing-key-handoff.md) and
 [local password-recovery wiring](docs/adr/0004-local-password-recovery-wiring.md).
 [Work templates](docs/templates.md) provide the

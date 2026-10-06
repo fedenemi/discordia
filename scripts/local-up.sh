@@ -69,6 +69,7 @@ if not environment.exists():
         NOTIFICATIONS_RECOVERY_EMAIL_ENABLED="true",
         NOTIFICATIONS_CHANNEL_READ_ENABLED="true",
         NOTIFICATIONS_CHANNEL_UNREAD_ENABLED="true",
+        NOTIFICATIONS_UNREAD_LIVE_ENABLED="false",
     )
     lines = Path(".env.example").read_text(encoding="utf-8").splitlines()
     found = set()
@@ -138,4 +139,16 @@ done
 
 docker compose config --quiet
 docker compose --progress quiet up -d --build --wait
+if [[ ${NOTIFICATIONS_UNREAD_LIVE_ENABLED+x} ]]; then
+  live_unread_enabled="$NOTIFICATIONS_UNREAD_LIVE_ENABLED"
+else
+  live_unread_enabled="$(sed -n 's/^NOTIFICATIONS_UNREAD_LIVE_ENABLED=//p' .env | tail -n 1 | tr -d '\r')"
+fi
+if [[ -z "$live_unread_enabled" ]]; then
+  live_unread_enabled=false
+fi
+printf '\nLive unread publication gate: %s\n' "$live_unread_enabled"
+if [[ "$live_unread_enabled" != true ]]; then
+  printf 'Opt in with NOTIFICATIONS_UNREAD_LIVE_ENABLED=true only after the compatible runtime revisions and isolated assertion are ready.\n'
+fi
 printf '\nWeb: http://127.0.0.1:18008\nMailpit: http://127.0.0.1:8025\nLocal avatars: http://127.0.0.1:18009\n'

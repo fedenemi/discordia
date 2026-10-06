@@ -3,8 +3,9 @@
 The probe runs through Kong rather than addressing service containers directly. It
 checks authorization denial, durable acknowledgement, cross-instance live delivery, a
 message genuinely missed while disconnected, cursor recovery from MongoDB, and closure
-of a socket established before logout. Files under ``/test-state`` synchronize only
-test-controller observations; they are not part of the application protocol.
+of sockets established before account revocation. Files under ``/test-state``
+synchronize only test-controller observations; they are not part of the application
+protocol.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed
 
 
 async def _receive_json(websocket) -> dict[str, object]:
@@ -34,8 +36,9 @@ async def main() -> None:
     Two simultaneous sockets establish independent process queues before the first
     message proves live copies. The recipient then disconnects before sequence two is
     persisted, making ``after=1`` recovery evidence of MongoDB history rather than a
-    leftover live frame. Finally, the sender remains connected across logout so the
-    test distinguishes asynchronous eviction from rejection of a new handshake.
+    leftover live frame. Finally, two sockets remain connected across revocation so
+    the test distinguishes asynchronous eviction on both Communications instances
+    from rejection of a new handshake.
     """
     url = os.environ["TEST_GATEWAY_WEBSOCKET_URL"]
     headers = {"Authorization": f"Bearer {os.environ['TEST_ACCESS_TOKEN']}"}
@@ -150,24 +153,38 @@ async def main() -> None:
                 "channel_id": channel_id,
             }
 
-        result_path = state_directory / "result.json"
-        result_path.write_text(json.dumps(result), encoding="utf-8")
-        (state_directory / "ready-for-logout").touch()
-        for _ in range(150):
-            if (state_directory / "logout-complete").exists():
-                break
-            await asyncio.sleep(0.1)
-        else:
-            raise TimeoutError("test controller did not perform logout")
+        async with connect(
+            url, additional_headers=headers, open_timeout=5
+        ) as revocation_peer:
+            assert await _receive_json(revocation_peer) == {"type": "connected"}
+            result_path = state_directory / "result.json"
+            result_path.write_text(json.dumps(result), encoding="utf-8")
+            (state_directory / "ready-for-revocation").touch()
+            for _ in range(150):
+                if (state_directory / "revocation-complete").exists():
+                    break
+                await asyncio.sleep(0.1)
+            else:
+                raise TimeoutError("test controller did not perform revocation")
 
-        revoked = await _receive_json(sender)
-        assert revoked == {
-            "type": "error",
-            "code": "forbidden",
-            "message": "Access revoked",
-        }
-        result["established_socket_revoked"] = True
-        result_path.write_text(json.dumps(result), encoding="utf-8")
+            close_codes = []
+            for websocket in (sender, revocation_peer):
+                revoked = await _receive_json(websocket)
+                assert revoked == {
+                    "type": "error",
+                    "code": "forbidden",
+                    "message": "Access revoked",
+                }
+                try:
+                    await asyncio.wait_for(websocket.recv(), timeout=5)
+                except ConnectionClosed as closed:
+                    close_codes.append(closed.code)
+                else:
+                    raise AssertionError("revoked socket remained open")
+
+            result["established_sockets_revoked"] = len(close_codes)
+            result["revocation_close_codes"] = close_codes
+            result_path.write_text(json.dumps(result), encoding="utf-8")
 
 
 if __name__ == "__main__":

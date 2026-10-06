@@ -17,7 +17,7 @@ jobs:
   validate:
     name: Validate Compose configuration
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: discordia/discordia-infra
@@ -39,10 +39,15 @@ jobs:
         run: find . -type f -name '*.sh' -print0 | xargs --null --no-run-if-empty --max-args=1 bash -n
 
       - name: Check Python support script syntax
-        run: python3 -m py_compile scripts/support/identity-echo.py
+        run: python3 -m py_compile scripts/support/identity-echo.py scripts/support/live-unread-probe.py scripts/support/live-unread-contexts.py scripts/support/live_unread_messages.py
 
       - name: Check Compose contract prerequisites
         run: command -v jq
+
+      - name: Assert unread configuration contracts
+        run: |
+          bash scripts/assert-live-unread-compose-contract.sh .env.example compose.yaml
+          bash scripts/assert-live-unread-compose-contract.sh .env.test.example compose.test.yaml
 
       - name: Assert development Compose contract
         run: bash scripts/assert-compose-contract.sh .env.example compose.yaml
@@ -51,19 +56,55 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: discordia-is2/discordia-gateway
-          ref: ${{ github.base_ref }}
+          ref: ${{ github.base_ref || github.ref_name }}
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-gateway
+          persist-credentials: false
+
+      - name: Check out Users repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: discordia-is2/discordia-users
+          ref: ${{ github.base_ref || github.ref_name }}
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
+          path: discordia/discordia-users
+          persist-credentials: false
+
+      - name: Check out Servers repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: discordia-is2/discordia-servers
+          # DIS-265 depends on this feature branch; other Infra changes use their target branch.
+          ref: ${{ github.head_ref == 'feature/DIS-265' && github.head_ref || github.base_ref || github.ref_name }}
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
+          path: discordia/discordia-servers
+          persist-credentials: false
+
+      - name: Check out communications repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: discordia-is2/discordia-communications
+          ref: ${{ github.base_ref || github.ref_name }}
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
+          path: discordia/discordia-communications
           persist-credentials: false
 
       - name: Check out notifications repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: discordia-is2/discordia-notifications
-          ref: ${{ github.base_ref }}
+          ref: ${{ github.base_ref || github.ref_name }}
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-notifications
           persist-credentials: false
+
+      - name: Verify server icon creation through Gateway
+        run: |
+          printf '{"local-cdn":"%s/local-cdn"}\n' "$PWD" \
+            > "$RUNNER_TEMP/server-icon-contexts.json"
+          bash scripts/assert-server-icon-flow.sh \
+            .env.test.example compose.test.yaml \
+            "$RUNNER_TEMP/server-icon-contexts.json"
 
       - name: Verify gateway and direct CORS boundary
         run: bash scripts/assert-notifications-cors.sh .env.example compose.yaml http://127.0.0.1:18006 http://127.0.0.1:18005
