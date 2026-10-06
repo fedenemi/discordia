@@ -1,4 +1,4 @@
-"""HTTP transport for server and channel operations."""
+"""Public HTTP transport for community, invitation, and moderation operations."""
 
 from typing import Annotated
 from uuid import UUID
@@ -9,20 +9,27 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_session
-from app.modules.community.deps import get_current_user_id, get_invitation_service
+from app.modules.community.deps import (
+    get_current_user_id,
+    get_invitation_service,
+    get_moderation_service,
+)
 from app.modules.community.invitations import InvitationService, InvitationUnavailableError
+from app.modules.community.moderation import ModerationService
 from app.modules.community.schemas import (
     ChannelDeletionResponse,
     ChannelDetailResponse,
     CreateChannelRequest,
     CreatedInvitationResponse,
     CreateInvitationRequest,
+    CreateMemberMuteRequest,
     CreateServerRequest,
     CreateServerResponse,
     DeleteChannelRequest,
     InvitationJoinResponse,
     InvitationPageRequest,
     InvitationPageResponse,
+    MemberMuteResponse,
     RedeemInvitationRequest,
     ServerListQuery,
     ServerListResponse,
@@ -187,6 +194,87 @@ async def delete_channel_endpoint(
 ) -> ChannelDeletionResponse:
     """Delete a channel after authorization and explicit confirmation."""
     return await delete_channel(session, user_id, server_id, channel_id, body)
+
+
+Moderation = Annotated[ModerationService, Depends(get_moderation_service)]
+
+
+@router.post(
+    "/{server_id}/members/{membership_id}/mutes",
+    response_model=MemberMuteResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Temporarily restrict a member's send and speak permissions",
+    responses={
+        200: {"description": "Existing result for the same request identity"},
+        403: {"description": "Missing required permission or hierarchy"},
+        404: {"description": "Member mute unavailable"},
+        409: {"description": "Member already has an active mute"},
+        422: {"description": "Invalid request or expiry"},
+    },
+)
+async def apply_member_mute_endpoint(
+    server_id: UUID,
+    membership_id: UUID,
+    body: CreateMemberMuteRequest,
+    user_id: CurrentUserId,
+    moderation: Moderation,
+    response: Response,
+) -> MemberMuteResponse:
+    """Return only after mute state, access version, and event intent commit."""
+    result, created = await moderation.apply(
+        server_id,
+        user_id,
+        membership_id,
+        request_id=body.request_id,
+        expires_at=body.expires_at,
+        reason=body.reason,
+    )
+    response.status_code = 201 if created else 200
+    response.headers["Cache-Control"] = "no-store"
+    return MemberMuteResponse.model_validate(result)
+
+
+@router.get(
+    "/{server_id}/members/{membership_id}/mutes/current",
+    response_model=MemberMuteResponse,
+    summary="Read the member's current effective mute",
+    responses={
+        403: {"description": "Missing required permission or hierarchy"},
+        404: {"description": "Member mute unavailable"},
+    },
+)
+async def get_current_member_mute_endpoint(
+    server_id: UUID,
+    membership_id: UUID,
+    user_id: CurrentUserId,
+    moderation: Moderation,
+    response: Response,
+) -> MemberMuteResponse:
+    """Recheck moderator authority and database-time expiry on every request."""
+    result = await moderation.current(server_id, user_id, membership_id)
+    response.headers["Cache-Control"] = "no-store"
+    return MemberMuteResponse.model_validate(result)
+
+
+@router.delete(
+    "/{server_id}/members/{membership_id}/mutes/{mute_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Revoke one retained member mute",
+    responses={
+        403: {"description": "Missing required permission or hierarchy"},
+        404: {"description": "Member mute unavailable"},
+    },
+)
+async def revoke_member_mute_endpoint(
+    server_id: UUID,
+    membership_id: UUID,
+    mute_id: UUID,
+    user_id: CurrentUserId,
+    moderation: Moderation,
+) -> Response:
+    """Acknowledge only a committed revoke or authorized idempotent replay."""
+    await moderation.revoke(server_id, user_id, membership_id, mute_id)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 Invitations = Annotated[InvitationService, Depends(get_invitation_service)]
