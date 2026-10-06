@@ -4,6 +4,11 @@
 
 Durable channel text history, sequence allocation, send deduplication and deletion.
 Voice participants, mute state and WebRTC signaling are transient; media stays peer to peer.
+Communications does not persist mute policy. It treats
+`servers.permissions_changed.v1` as an invalidation hint and rechecks the current
+Servers decision for affected local voice participants; the event, its access version,
+and its deadline are never an authorization cache. Natural mute expiry is therefore
+observed by the next current access check rather than by a Communications timer.
 
 ## Model
 
