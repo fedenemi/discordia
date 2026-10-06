@@ -1,5 +1,4 @@
 import * as SecureStore from 'expo-secure-store';
-import { Platform } from 'react-native';
 
 import type { AuthenticatedUser } from '@discordia/shared';
 
@@ -21,20 +20,6 @@ type SessionStorageAdapter = Readonly<{
   getItemAsync(key: string): Promise<string | null>;
   setItemAsync(key: string, value: string): Promise<void>;
 }>;
-
-const webStorage: SessionStorageAdapter = {
-  async deleteItemAsync(key) {
-    window.localStorage.removeItem(key);
-  },
-
-  async getItemAsync(key) {
-    return window.localStorage.getItem(key);
-  },
-
-  async setItemAsync(key, value) {
-    window.localStorage.setItem(key, value);
-  },
-};
 
 function isStoredMobileSession(value: unknown): value is StoredMobileSession {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -64,15 +49,17 @@ function isStoredMobileSession(value: unknown): value is StoredMobileSession {
 }
 
 export function createMobileSessionStorage(
-  storage: SessionStorageAdapter = Platform.OS === 'web' ? webStorage : SecureStore,
+  storage?: SessionStorageAdapter,
 ): MobileSessionStorage {
-  const clear = () => storage.deleteItemAsync(MOBILE_SESSION_KEY);
+  const resolvedStorage = storage ?? SecureStore;
+
+  const clear = () => resolvedStorage.deleteItemAsync(MOBILE_SESSION_KEY);
 
   return {
     clear,
 
     async read() {
-      const serialized = await storage.getItemAsync(MOBILE_SESSION_KEY);
+      const serialized = await resolvedStorage.getItemAsync(MOBILE_SESSION_KEY);
 
       if (!serialized) return undefined;
 
@@ -91,7 +78,7 @@ export function createMobileSessionStorage(
     },
 
     write(session) {
-      return storage.setItemAsync(MOBILE_SESSION_KEY, JSON.stringify(session));
+      return resolvedStorage.setItemAsync(MOBILE_SESSION_KEY, JSON.stringify(session));
     },
   };
 }

@@ -5,8 +5,7 @@ import {
   type ProfileUpdater,
 } from '@discordia/shared';
 
-import { createMobileNativeProfileUploader } from './mobileNativeProfileUploader';
-import { mobileSessionStorage, type MobileSessionStorage } from './mobileSessionStorage';
+import type { MobileSessionStorage } from './mobileSessionStorage';
 
 type Options = Readonly<{
   nativeAvatarUpdater?: ProfileUpdater;
@@ -16,17 +15,24 @@ type Options = Readonly<{
 
 export function createMobileProfileUpdater(
   apiBaseUrl: string,
-  {
-    nativeAvatarUpdater = createMobileNativeProfileUploader(apiBaseUrl),
-    updater = createGatewayProfileUpdater(apiBaseUrl),
-    storage = mobileSessionStorage,
-  }: Options = {},
+  options: Options = {},
 ): ProfileUpdater {
+  const updater = options.updater ?? createGatewayProfileUpdater(apiBaseUrl);
+
   return async input => {
+    const storage =
+      options.storage ?? (await import('./mobileSessionStorage')).mobileSessionStorage;
+
     const profile =
       input.avatar && !('data' in input.avatar)
-        ? await nativeAvatarUpdater(input)
+        ? await (
+            options.nativeAvatarUpdater ??
+            (
+              await import('./mobileNativeProfileUploader')
+            ).createMobileNativeProfileUploader(apiBaseUrl)
+          )(input)
         : await updater(input);
+
     const currentUser = getSessionState().user;
     if (!currentUser) return profile;
 
@@ -45,6 +51,7 @@ export function createMobileProfileUpdater(
       // The authoritative save succeeded; a cosmetic persistence failure must not
       // turn it into a false server failure. The active session stays updated.
     }
+
     return profile;
   };
 }
