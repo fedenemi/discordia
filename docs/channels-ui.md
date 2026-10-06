@@ -22,6 +22,36 @@ The implementation follows the merged DIS-121 Servers contract:
 Clients send only the active bearer token. They never call Servers directly or
 provide the reserved Gateway identity header.
 
+## Category organization
+
+DIS-222 lets channel administrators create categories and place an existing
+channel in one of them. The shared client model keeps the categories and the
+channel placement returned by Servers; Web and Mobile only present that model
+and send requests through Gateway.
+
+- Server navigation supplies the categories in their Servers-defined order. A
+  channel carries its `category_id` and an observed `version`.
+- **General** is a synthetic first group, not a persisted category. A missing or
+  `null` `category_id` places a channel there. Server creation remains compatible
+  with responses that omit `categories`, but server navigation requires the
+  complete category list and rejects channels that reference an unknown category.
+  This prevents incomplete navigation from silently hiding channels.
+- `POST /api/v1/servers/{server_id}/categories` creates a category. The client
+  validates a non-empty name of at most 100 Unicode code points before sending
+  it, prevents a duplicate submission, and retains the entered text when a
+  safe remote error is returned.
+- `PATCH /api/v1/servers/{server_id}/channels/{channel_id}` moves a channel by
+  sending `category_id` and the version currently shown in navigation. Sending
+  `category_id: null` returns the channel to General.
+- A failed move, including a version conflict, leaves the currently displayed
+  grouping in place and does not retry automatically. The person must refresh
+  the server navigation before choosing another placement.
+
+The existing `can_delete_channels` navigation capability controls whether each
+client shows category creation and placement controls. It is a presentation
+hint only: Servers remains responsible for authorizing both mutations, so a
+stale or forged client cannot grant that permission.
+
 ## Web behavior
 
 - Channel creation starts from an available server detail.
@@ -29,7 +59,10 @@ provide the reserved Gateway identity header.
   validation and safe remote errors.
 - A successful request closes the form, announces the created channel and
   reloads server navigation so the new channel appears in its group.
-- Category management, text messaging and voice calls are separate issues.
+- The screen renders General first, then every category in the order supplied
+  by Servers. Administrators can create a category and choose a channel's
+  placement from the inline selector; other members do not see those controls.
+- Text messaging and voice calls are separate issues.
 
 ## Mobile behavior
 
@@ -38,10 +71,23 @@ provide the reserved Gateway identity header.
   loading, validation and safe remote errors.
 - A successful request closes the form, announces the created channel and
   reloads server navigation so the new channel appears in its group.
+- The native screen renders General first, then every category in the order
+  supplied by Servers. Administrators can create a category and open an
+  accessible placement panel for each channel, including the option to return
+  it to General; other members do not see those controls.
 - Physical Android acceptance uses a Gateway address reachable from the phone;
   a bundle export alone is not native runtime evidence.
 
-## Integrated verification — 2026-09-20
+## Category verification boundary
+
+Automated adapter and presentation coverage exercises ordering, category
+creation, moving into a category, returning to General, permission-hidden
+controls, conflicts, and malformed navigation. Integrated acceptance also
+requires the DIS-221 Servers category contract through Gateway, persistence
+after reload, and a physical Android run; automated checks or bundle exports do
+not establish those runtime results.
+
+## Channel creation integrated verification — 2026-09-20
 
 Shared contract, mock, Gateway adapter, hook and Web UI tests cover success,
 invalid input, duplicate submission, duplicate names, transport errors and list
