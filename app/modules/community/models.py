@@ -319,6 +319,58 @@ class MembershipRole(Base):
     )
 
 
+class MemberMute(Base):
+    """Retain a temporary restriction for one membership incarnation.
+
+    The composite membership reference prevents a mute from crossing community
+    boundaries and removes it when that exact membership leaves. Request identity
+    makes retries recognizable, while service-level server locking serializes the
+    time-dependent "one effective mute" rule that cannot be expressed safely with
+    a partial unique index using ``now()``. Revocation retains the audit row; current
+    access decisions ignore it once revoked or expired.
+    """
+
+    __tablename__ = "member_mutes"
+    __table_args__ = (
+        UniqueConstraint(
+            "server_id",
+            "created_by_user_id",
+            "request_id",
+            name="uq_member_mutes_server_actor_request",
+        ),
+        ForeignKeyConstraint(
+            ["server_id", "membership_id"],
+            ["memberships.server_id", "memberships.id"],
+            name="fk_member_mutes_membership",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("expires_at > created_at", name="expiry"),
+        CheckConstraint(
+            "(revoked_at IS NULL) = (revoked_by_user_id IS NULL)",
+            name="revocation_pair",
+        ),
+        CheckConstraint("revoked_at IS NULL OR revoked_at >= created_at", name="revocation"),
+        Index(
+            "ix_member_mutes_server_membership_expires_at",
+            "server_id",
+            "membership_id",
+            "expires_at",
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    server_id: Mapped[UUID] = mapped_column(ForeignKey("servers.id", ondelete="RESTRICT"))
+    membership_id: Mapped[UUID] = mapped_column()
+    created_by_user_id: Mapped[UUID] = mapped_column()
+    request_id: Mapped[UUID] = mapped_column()
+    reason: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by_user_id: Mapped[UUID | None] = mapped_column()
+
+
 class ServerBan(Base):
     """Retain moderation history while allowing only one active community ban.
 
