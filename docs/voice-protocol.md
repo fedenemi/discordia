@@ -11,7 +11,8 @@ All commands require a UUID `request_id` and reject unknown fields.
 
 | Type | Additional fields | Result |
 | --- | --- | --- |
-| `voice_join` | `server_id`, `channel_id` (UUIDs) | `voice_joined`, then roster updates |
+| `voice_join` | `server_id`, `channel_id` (UUIDs), optional `muted` (boolean) | `voice_joined`, then roster updates |
+| `voice_set_microphone` | own `participant_id` (UUID), `muted` (boolean) | `voice_microphone_set`, then roster updates |
 | `voice_leave` | `participant_id` (UUID) | `voice_left`, including when already absent |
 | `voice_signal` | own `participant_id`, peer `target_id` (UUIDs), `signal` | Directed `voice_signal` at the peer; no delivery acknowledgement |
 | `voice_watch` | `server_id`, `channel_id` (UUIDs) | Initial `voice_presence`, then replacement rosters |
@@ -36,12 +37,13 @@ not media; do not store or log them. UUIDs and exact shapes are defined by
 
 | Type | Fields |
 | --- | --- |
-| `voice_joined` | `request_id`, `server_id`, `channel_id`, `participant: {participant_id, user_id}` |
-| `voice_participants` | `server_id`, `channel_id`, `participants: [{participant_id, user_id}]` |
+| `voice_joined` | `request_id`, `server_id`, `channel_id`, `participant: {participant_id, user_id, muted}` |
+| `voice_participants` | `server_id`, `channel_id`, `participants: [{participant_id, user_id, muted}]` |
+| `voice_microphone_set` | `request_id`, `channel_id`, `participant: {participant_id, user_id, muted}` |
 | `voice_left` | `participant_id`, `reason`; `request_id` only for an explicit leave |
 | `voice_signal` | original `request_id`, `channel_id`, sender `participant_id`, `target_id`, `signal` |
 | `error` | `request_id`, `code`, safe `message` |
-| `voice_presence` | `server_id`, `channel_id`, `participants: [{participant_id, user_id}]`; `request_id` on initial watch reply |
+| `voice_presence` | `server_id`, `channel_id`, `participants: [{participant_id, user_id, muted}]`; `request_id` on initial watch reply |
 | `voice_unwatched` | `server_id`, `channel_id`, `reason`; `request_id` on explicit unwatch |
 
 Invalid commands have a null `request_id`; errors never echo raw input.
@@ -131,3 +133,46 @@ There is no new environment setting or migration. Servers must implement the
 Rolling back Communications removes these additive commands; clients should stop
 voice on disconnect/errors and can keep using text. STUN/TURN configuration and
 actual audio tests belong to the client implementations. See [ADR 0003](adr/0003-transient-voice-rooms.md).
+
+## Own microphone state
+
+`voice_join` accepts an optional strict JSON boolean `muted` (default `false`).
+It describes the new participant's initial state. A repeated join to the same
+room preserves both the participant ID and its current state; use the command
+below to change it. A reconnect or successful room switch creates a fresh
+participant initialized from the new join, not an account preference.
+
+```json
+{"type":"voice_set_microphone","request_id":"<uuid>","participant_id":"<own-current-uuid>","muted":true}
+```
+
+Only the socket owning that current participant may update it, with current
+Servers `connect_voice` access. An absent, foreign or old participant returns
+`voice_stale_participant`; lost access returns `voice_forbidden`. Extra identity,
+target and channel fields, missing state, strings and numbers receive
+`invalid_voice_command`. The server derives identity and room from the socket.
+
+`voice_microphone_set` acknowledges `request_id`, `channel_id` and the full
+`participant: {participant_id, user_id, muted}` after publishing the process
+snapshot. It confirms local acceptance, not peer delivery or physical silence.
+Room participants receive full `voice_participants` replacements; authorized
+observers receive full `voice_presence` replacements. `voice_joined` and all
+rosters include `muted`. Assigning the same state again is safe and republishes it.
+Existing process sequences reject older snapshots, and periodic snapshots repair
+lost announcements. Late joins discover the latest state eventually, as before.
+
+The client changes its own audio track and announces that state. The backend
+cannot verify or enforce silence. This is not moderation mute, voice activity
+or the Servers `speak` permission. A microphone change does not leave the room,
+replace IDs, renegotiate peers, close the socket or affect another participant.
+If the sender disconnects or its ACK write times out, only that sender is removed;
+Communications announces the departure and preserves healthy peers/observers.
+Broker failure still withdraws admission with the existing `voice_unavailable`
+/ `voice_left: unavailable` behavior; logout retains its existing enforcement.
+
+Replace or roll back both Communications instances together: old strict broker
+schemas reject the new participant field. Old clients tolerate the extra roster
+field but do not expose controls; DIS-205 consumes the new command and ACK.
+Rollback also requires clients to omit `voice_join.muted` and stop the new command;
+old servers reject those inputs. No new configuration, migration or persistence is introduced. See
+[ADR 0005](adr/0005-own-microphone-state.md).

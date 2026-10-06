@@ -29,6 +29,7 @@ from app.modules.realtime.voice_schemas import (
     VoiceEnvelope,
     VoiceJoin,
     VoiceLeave,
+    VoiceSetMicrophone,
     VoiceSignal,
     VoiceUnwatch,
     VoiceWatch,
@@ -271,7 +272,7 @@ class VoiceRooms:
                 await self._remove(previous, "switched")
             participant = LocalParticipant(
                 websocket,
-                Participant(participant_id=uuid4(), user_id=identity[0]),
+                Participant(participant_id=uuid4(), user_id=identity[0], muted=command.muted),
                 command.server_id,
                 command.channel_id,
             )
@@ -410,6 +411,50 @@ class VoiceRooms:
             await self._send_roster(participant.channel_id)
         else:
             await self._release_room(participant.channel_id)
+
+    async def set_microphone(self, websocket: WebSocket, command: VoiceSetMicrophone) -> None:
+        """Announce this socket's desired state without controlling its audio track.
+
+        A participant ID is a stale-command fence, not a credential: the registered
+        socket must own it and retain current channel access. Tabs remain independent.
+        Absolute assignments make retries safe; repeated commands republish the full
+        sequenced snapshot so a lost announcement can be repaired without history.
+
+        Publication precedes the acknowledgement, which confirms local acceptance,
+        not peer receipt or physical silence. Recheck identity after broker I/O so
+        concurrent logout cannot receive a successful reply. A failed ACK withdraws
+        only the sender; broker failure retains the existing whole-room policy.
+        """
+        async with self._lock:
+            participant = self.participants.get(websocket)
+            if participant is None or participant.public.participant_id != command.participant_id:
+                raise VoiceError("voice_stale_participant")
+            if not await self._authorized(participant):
+                await self._remove(participant, "access_revoked")
+                raise VoiceError("voice_forbidden")
+            participant.public = participant.public.model_copy(update={"muted": command.muted})
+            try:
+                await self._publish_presence(participant.channel_id)
+            except FanoutPublishError:
+                await self._fail_room(participant.channel_id)
+                raise VoiceError("voice_unavailable") from None
+            if self.connections.identity_for(websocket) is None:
+                await self._remove(participant, "access_revoked")
+                raise VoiceError("voice_forbidden")
+            try:
+                await self._send(
+                    websocket,
+                    {
+                        "type": "voice_microphone_set",
+                        "request_id": str(command.request_id),
+                        "channel_id": str(participant.channel_id),
+                        "participant": participant.public.model_dump(mode="json"),
+                    },
+                )
+            except (WebSocketDisconnect, RuntimeError):
+                await self._remove(participant, "disconnected", notify=False)
+                raise WebSocketDisconnect(code=1006) from None
+            await self._send_roster(participant.channel_id)
 
     async def signal(self, websocket: WebSocket, command: VoiceSignal) -> None:
         """Check current sender access and room destination before publishing.
@@ -550,9 +595,15 @@ class VoiceRooms:
         The sender must still exist in the unexpired roster. Current checks for both
         users prevent a queued signal from using an old role grant. The target's
         identity is checked again after those awaits, before writing to its socket.
+        Compare participant/user identity only: a later microphone declaration must
+        not invalidate an already queued offer, answer or ICE candidate.
         """
         roster = self._roster(event.channel_id)
-        if roster.get(event.command.participant_id) != event.sender:
+        current_sender = roster.get(event.command.participant_id)
+        if current_sender is None or (current_sender.participant_id, current_sender.user_id) != (
+            event.sender.participant_id,
+            event.sender.user_id,
+        ):
             return
         target = next(
             (p for p in room.local.values() if p.public.participant_id == event.command.target_id),

@@ -36,7 +36,14 @@ services:
         condition: service_completed_successfully
       rabbitmq-test:
         condition: service_healthy
+  communications-migrations-test:
+    image: $project-communications:test
+    build:
+      context: $repo
   communications:
+    image: $project-communications:test
+    build:
+      context: $repo
     depends_on: !override
       communications-migrations-test:
         condition: service_completed_successfully
@@ -45,6 +52,9 @@ services:
       rabbitmq-test:
         condition: service_healthy
   communications-replica:
+    image: $project-communications:test
+    build:
+      context: $repo
     depends_on: !override
       communications-migrations-test:
         condition: service_completed_successfully

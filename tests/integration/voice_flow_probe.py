@@ -7,6 +7,7 @@ in memory, and failures print a fixed stage instead of HTTP bodies or credential
 
 import asyncio
 import json
+from contextlib import AsyncExitStack
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
@@ -75,6 +76,7 @@ async def negotiate(alice, bob, alice_id, bob_id):
 async def exercise(client, alice_account, bob_account, outsider, server_id, channel_id, text_id):
     global stage
     async with (
+        AsyncExitStack() as reopened,
         connect(
             SOCKET,
             subprotocols=[
@@ -92,12 +94,74 @@ async def exercise(client, alice_account, bob_account, outsider, server_id, chan
         await receive(alice, "connected")
         await receive(bob, "connected")
         stage = "real Servers voice admission (requires connect_voice)"
-        await command(alice, "voice_join", server_id=server_id, channel_id=channel_id)
+        await command(alice, "voice_join", server_id=server_id, channel_id=channel_id, muted=True)
         a = (await receive(alice, "voice_joined"))["participant"]["participant_id"]
         await command(bob, "voice_join", server_id=server_id, channel_id=channel_id)
         b = (await receive(bob, "voice_joined"))["participant"]["participant_id"]
         await receive(alice, "voice_participants", lambda e: len(e["participants"]) == 2)
         await receive(bob, "voice_participants", lambda e: len(e["participants"]) == 2)
+        stage = "late join receives declared microphone state"
+        await receive(
+            bob,
+            "voice_participants",
+            lambda e: any(p["participant_id"] == a and p["muted"] for p in e["participants"]),
+        )
+        stage = "own microphone state and forged participant rejection"
+        await command(alice, "voice_set_microphone", participant_id=b, muted=True)
+        assert (await receive(alice, "error"))["code"] == "voice_stale_participant"
+        for muted in [True, True, False]:
+            await command(alice, "voice_set_microphone", participant_id=a, muted=muted)
+            ack = await receive(alice, "voice_microphone_set")
+            assert ack["participant"]["muted"] is muted
+            await receive(
+                bob,
+                "voice_participants",
+                lambda e, muted=muted: any(
+                    p["participant_id"] == a and p["muted"] is muted for p in e["participants"]
+                ),
+            )
+        stage = "reconnect creates a new participant with current microphone state"
+        old_b = b
+        await bob.close()
+        async with connect(
+            SOCKET,
+            additional_headers={
+                "Authorization": f"Bearer {bob_account['access_token']}",
+            },
+        ) as replacement:
+            await receive(replacement, "connected")
+            await command(
+                replacement, "voice_join", server_id=server_id, channel_id=channel_id, muted=True
+            )
+            current = (await receive(replacement, "voice_joined"))["participant"]
+            assert current["participant_id"] != old_b and current["muted"] is True
+            await receive(
+                alice,
+                "voice_participants",
+                lambda e: any(
+                    p["participant_id"] == current["participant_id"] and p["muted"]
+                    for p in e["participants"]
+                ),
+            )
+            await command(replacement, "voice_set_microphone", participant_id=old_b, muted=False)
+            assert (await receive(replacement, "error"))["code"] == "voice_stale_participant"
+        # Continue the existing signaling/switch/logout probe with a fresh socket.
+        bob = await reopened.enter_async_context(
+            connect(
+                SOCKET,
+                additional_headers={
+                    "Authorization": f"Bearer {bob_account['access_token']}",
+                },
+            )
+        )
+        await receive(bob, "connected")
+        await command(bob, "voice_join", server_id=server_id, channel_id=channel_id)
+        b = (await receive(bob, "voice_joined"))["participant"]["participant_id"]
+        await receive(
+            alice,
+            "voice_participants",
+            lambda e: any(p["participant_id"] == b for p in e["participants"]),
+        )
         (STATE / "channel").write_text(channel_id)
         (STATE / "ready").touch()
         async with asyncio.timeout(30):

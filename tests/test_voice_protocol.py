@@ -173,6 +173,19 @@ def test_websocket_voice_admission_leave_and_safe_validation_errors():
         joined = socket.receive_json()
         assert joined["type"] == "voice_joined" and joined["request_id"] == request
         assert socket.receive_json()["type"] == "voice_participants"
+        assert joined["participant"]["muted"] is False
+        socket.send_json(
+            {
+                "type": "voice_set_microphone",
+                "request_id": request,
+                "participant_id": joined["participant"]["participant_id"],
+                "muted": True,
+            }
+        )
+        ack = socket.receive_json()
+        assert ack["type"] == "voice_microphone_set" and ack["request_id"] == request
+        assert ack["participant"]["muted"] is True
+        assert socket.receive_json()["participants"][0]["muted"] is True
         socket.send_json({"type": "voice_signal", "signal": {"sdp": "do-not-echo"}})
         error = socket.receive_json()
         assert error["code"] == "invalid_voice_command" and "do-not-echo" not in str(error)
@@ -188,3 +201,29 @@ def test_websocket_voice_admission_leave_and_safe_validation_errors():
         }
     client.close()
     assert not manager.voice.participants
+
+
+@pytest.mark.parametrize("value", ["true", "false", 1, 0, None, [], {}])
+def test_microphone_state_requires_json_boolean(value):
+    base = dict(type="voice_set_microphone", request_id=str(uuid4()), participant_id=str(uuid4()))
+    with pytest.raises(ValidationError):
+        VoiceCommand.validate_python(base | {"muted": value})
+    with pytest.raises(ValidationError):
+        VoiceCommand.validate_python(
+            dict(
+                type="voice_join",
+                request_id=str(uuid4()),
+                server_id=str(uuid4()),
+                channel_id=str(uuid4()),
+                muted=value,
+            )
+        )
+
+
+def test_microphone_command_rejects_client_identity_and_requires_state():
+    base = dict(type="voice_set_microphone", request_id=str(uuid4()), participant_id=str(uuid4()))
+    with pytest.raises(ValidationError):
+        VoiceCommand.validate_python(base)
+    for field in ["user_id", "session_id", "target_id", "channel_id"]:
+        with pytest.raises(ValidationError):
+            VoiceCommand.validate_python(base | {"muted": True, field: str(uuid4())})

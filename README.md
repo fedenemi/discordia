@@ -284,12 +284,15 @@ real Users, Gateway, two Communications processes, MongoDB, and RabbitMQ.
 ## Voice signaling
 
 The existing `/ws` accepts `voice_join`, `voice_leave`, directed `voice_signal`,
-and observer `voice_watch` / `voice_unwatch`
+`voice_set_microphone`, and observer `voice_watch` / `voice_unwatch`
 commands. Read [the protocol](docs/voice-protocol.md) and
 [room decision](docs/adr/0003-transient-voice-rooms.md). Servers must support
 `connect_voice`; without that provider, voice fails closed. Observers instead require
 `view_channels` on a voice channel and receive current ID rosters without joining.
-No microphone state, media transport, new database or migration is added.
+Microphone declarations use `voice_set_microphone` and the existing transient
+rosters; clients control the actual audio tracks. See
+[the microphone decision](docs/adr/0005-own-microphone-state.md).
+No media transport, new database or migration is added.
 See [observer decisions](docs/adr/0004-authorized-voice-observers.md).
 
 Run `RUN_RABBITMQ_INTEGRATION_TESTS=1 uv run pytest tests/integration/test_voice_fanout.py`
