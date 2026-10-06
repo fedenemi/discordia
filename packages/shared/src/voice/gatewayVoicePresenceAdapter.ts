@@ -16,6 +16,9 @@ type WatchedChannel = {
   withdrawn: boolean;
   roster?: readonly VoiceParticipant[];
   lookup?: AbortController;
+  names?: ReadonlyMap<string, string>;
+  namesError?: boolean;
+  namesResolved?: boolean;
 };
 
 /**
@@ -23,7 +26,8 @@ type WatchedChannel = {
  * Communications owns each roster and Servers its visibility. Names are read from
  * Users only after authorized presence. A withdrawal cancels its pending read;
  * an obsolete HTTP completion cannot restore a hidden participant. Identical broker
- * snapshots keep the resolved names until the roster changes or a fresh watch.
+ * snapshots keep resolved names; microphone-only changes reuse the names and
+ * pending lookup because user identity has not changed.
  */
 class VoicePresenceAttempt {
   private active = true;
@@ -171,9 +175,24 @@ class VoicePresenceAttempt {
     channel.admitted = true;
     this.checkReady();
     const next = event.participants;
-    if (channel.roster && sameRoster(channel.roster, next)) return;
+    if (channel.roster && sameRoster(channel.roster, next)) {
+      const previous = new Map(
+        channel.roster.map((p) => [p.participant_id, p.muted]),
+      );
+      if (next.every((p) => previous.get(p.participant_id) === p.muted)) return;
+      channel.roster = next;
+      this.input.onChannel(event.channel_id, {
+        status: channel.namesResolved ? 'ready' : 'loading',
+        participants: namedRoster(next, channel.names),
+        ...(channel.namesResolved ? { namesError: channel.namesError } : {}),
+      });
+      return;
+    }
     channel.lookup?.abort();
     channel.roster = next;
+    channel.names = undefined;
+    channel.namesError = undefined;
+    channel.namesResolved = false;
     channel.lookup = new AbortController();
     this.input.onChannel(event.channel_id, {
       status: next.length ? 'loading' : 'ready',
@@ -199,11 +218,19 @@ class VoicePresenceAttempt {
     } catch {
       namesError = true;
     }
-    if (!this.current() || lookup.signal.aborted || channel.roster !== roster)
+    if (
+      !this.current() ||
+      lookup.signal.aborted ||
+      !channel.roster ||
+      !sameRoster(channel.roster, roster)
+    )
       return;
+    channel.names = names;
+    channel.namesError = namesError;
+    channel.namesResolved = true;
     this.input.onChannel(channelId, {
       status: 'ready',
-      participants: namedRoster(roster, names),
+      participants: namedRoster(channel.roster, names),
       namesError,
     });
   }

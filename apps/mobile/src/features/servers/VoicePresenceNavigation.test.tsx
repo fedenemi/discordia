@@ -93,11 +93,12 @@ describe('voice presence in Android navigation', () => {
       participant_id: 'temporary',
       user_id: 'user',
       displayName: 'Bruno',
+      muted: true,
     };
     await act(async () =>
       calls[0].onChannel('voice', { status: 'ready', participants: [participant] }),
     );
-    expect(text(view.container, 'Bruno')).toHaveLength(1);
+    expect(text(view.container, 'Bruno — Micrófono silenciado')).toHaveLength(1);
     await act(async () =>
       calls[0].onChannel('voice', { status: 'ready', participants: [] }),
     );
@@ -107,7 +108,7 @@ describe('voice presence in Android navigation', () => {
     await act(async () =>
       calls[0].onChannel('voice', { status: 'ready', participants: [participant] }),
     );
-    expect(text(view.container, 'Bruno')).toHaveLength(0);
+    expect(text(view.container, 'Bruno — Micrófono silenciado')).toHaveLength(0);
     await act(async () => lifecycle.change?.('active'));
     expect(calls).toHaveLength(2);
     await act(async () =>
@@ -116,7 +117,7 @@ describe('voice presence in Android navigation', () => {
     await act(async () =>
       calls[1].onChannel('voice', { status: 'unavailable', participants: [] }),
     );
-    expect(text(view.container, 'Bruno')).toHaveLength(0);
+    expect(text(view.container, 'Bruno — Micrófono silenciado')).toHaveLength(0);
     const button = view.container.queryAll(
       node =>
         node.type === 'Pressable' && text(node, 'Reintentar participantes').length > 0,

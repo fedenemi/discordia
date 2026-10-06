@@ -56,6 +56,7 @@ describe('voice presence in Web channel navigation', () => {
       participant_id: 'temporary',
       user_id: 'user',
       displayName: 'Bruno',
+      muted: true,
     };
     act(() =>
       watches[0].onChannel('one', {
@@ -64,8 +65,9 @@ describe('voice presence in Web channel navigation', () => {
       }),
     );
     expect(
-      screen.getByText('Bruno').closest('.voice-presence')?.parentElement
-        ?.textContent,
+      screen
+        .getByText('Bruno — Micrófono silenciado')
+        .closest('.voice-presence')?.parentElement?.textContent,
     ).toContain('Sala uno');
     act(() => {
       watches[0].onChannel('one', { status: 'ready', participants: [] });
@@ -77,15 +79,18 @@ describe('voice presence in Web channel navigation', () => {
     expect(
       screen.getByText('Sin participantes por ahora.'),
     ).toBeInTheDocument();
-    expect(screen.getAllByText('Bruno')).toHaveLength(1);
+    expect(screen.getAllByText('Bruno — Micrófono silenciado')).toHaveLength(1);
     expect(
-      screen.getByText('Bruno').closest('.voice-presence')?.parentElement
-        ?.textContent,
+      screen
+        .getByText('Bruno — Micrófono silenciado')
+        .closest('.voice-presence')?.parentElement?.textContent,
     ).toContain('Sala dos');
     act(() =>
       watches[0].onChannel('two', { status: 'unavailable', participants: [] }),
     );
-    expect(screen.queryByText('Bruno')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Bruno — Micrófono silenciado'),
+    ).not.toBeInTheDocument();
     fireEvent.click(
       screen.getByRole('button', { name: 'Reintentar participantes' }),
     );

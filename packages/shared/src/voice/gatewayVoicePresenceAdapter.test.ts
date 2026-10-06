@@ -61,7 +61,11 @@ function watch(channelIds = [id(3), id(4)]) {
   socket.emit({ type: 'connected' });
   function roster(
     channelId = id(3),
-    participants = [{ participant_id: id(6), user_id: id(1) }],
+    participants: {
+      participant_id: string;
+      user_id: string;
+      muted?: boolean;
+    }[] = [{ participant_id: id(6), user_id: id(1) }],
     initial = true,
   ) {
     socket.emit({
@@ -246,4 +250,41 @@ describe('Gateway voice observation', () => {
     controller.abort();
     expect(socket.close).toHaveBeenCalledTimes(1);
   });
+});
+
+it('updates microphone state without reloading names, even during the name lookup', async () => {
+  let resolve!: (value: Response) => void;
+  fetcher.mockImplementation(
+    () =>
+      new Promise<Response>((done) => {
+        resolve = done;
+      }),
+  );
+  const view = watch();
+  view.roster(id(3), [{ participant_id: id(6), user_id: id(1), muted: false }]);
+  view.roster(
+    id(3),
+    [{ participant_id: id(6), user_id: id(1), muted: true }],
+    false,
+  );
+  expect(view.onChannel.mock.calls.at(-1)?.[1].participants[0].muted).toBe(
+    true,
+  );
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  resolve(new Response(JSON.stringify([{ user_id: id(1), name: 'Ana' }])));
+  await flush();
+  expect(view.onChannel.mock.calls.at(-1)?.[1]).toMatchObject({
+    status: 'ready',
+    participants: [{ displayName: 'Ana', muted: true }],
+  });
+  view.roster(
+    id(3),
+    [{ participant_id: id(6), user_id: id(1), muted: false }],
+    false,
+  );
+  expect(view.onChannel.mock.calls.at(-1)?.[1]).toMatchObject({
+    status: 'ready',
+    participants: [{ displayName: 'Ana', muted: false }],
+  });
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });

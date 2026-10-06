@@ -14,7 +14,11 @@ const runtime = vi.hoisted(() => ({
     join: ReturnType<typeof vi.fn>;
     close: ReturnType<typeof vi.fn>;
     leave: ReturnType<typeof vi.fn>;
-    options: { onChange: (snapshot: VoiceRoomSnapshot) => void };
+    setMuted: ReturnType<typeof vi.fn>;
+    options: {
+      initialMuted?: boolean;
+      onChange: (snapshot: VoiceRoomSnapshot) => void;
+    };
   }[],
 }));
 vi.mock('../../core/config', () => ({
@@ -27,6 +31,7 @@ vi.mock('./voiceRoom', () => ({
     ) {
       runtime.attempts.push(this);
     }
+    setMuted = vi.fn();
     join = vi.fn(async () => this.emit('connecting'));
     close = vi.fn(() => this.emit('idle'));
     leave = vi.fn(() => this.emit('left'));
@@ -35,6 +40,11 @@ vi.mock('./voiceRoom', () => ({
         status,
         participants: [],
         remoteStreams: new Map(),
+        microphone: {
+          muted: false,
+          trackAvailable: true,
+          announcement: 'confirmed',
+        },
         connectedPeers: 0,
       });
     }
@@ -74,6 +84,11 @@ describe('Web voice controls', () => {
         status: 'joined',
         participants: [],
         remoteStreams: new Map([['peer', {} as MediaStream]]),
+        microphone: {
+          muted: false,
+          trackAvailable: true,
+          announcement: 'confirmed',
+        },
         connectedPeers: 1,
       });
     });
@@ -94,6 +109,11 @@ describe('Web voice controls', () => {
         status: 'joined',
         participants: [],
         remoteStreams: new Map(),
+        microphone: {
+          muted: false,
+          trackAvailable: true,
+          announcement: 'confirmed',
+        },
         connectedPeers: 1,
       });
     });
@@ -113,4 +133,91 @@ describe('Web voice controls', () => {
     unmount();
     expect(runtime.attempts[1].close).toHaveBeenCalledOnce();
   });
+});
+
+it('renders local pending/failure separately from the roster and retains mute on rejoin', async () => {
+  mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+  const attempt = runtime.attempts[0];
+  const snapshot: VoiceRoomSnapshot = {
+    status: 'joined',
+    connectedPeers: 1,
+    remoteStreams: new Map(),
+    participants: [{ participant_id: 'peer', user_id: 'other', muted: true }],
+    microphone: {
+      muted: false,
+      trackAvailable: true,
+      announcement: 'confirmed',
+    },
+  };
+  await act(async () => attempt.options.onChange(snapshot));
+  expect(
+    screen.getByText('Participante 1 — Micrófono silenciado'),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Silenciar micrófono' }));
+  expect(attempt.setMuted).toHaveBeenCalledWith(true);
+  await act(async () =>
+    attempt.options.onChange({
+      ...snapshot,
+      microphone: {
+        muted: true,
+        trackAvailable: true,
+        announcement: 'pending',
+      },
+    }),
+  );
+  expect(
+    screen.getByRole('button', { name: 'Reactivar micrófono' }),
+  ).toBeDisabled();
+  expect(
+    screen.getByText('Micrófono silenciado. Avisando a los demás…'),
+  ).toBeInTheDocument();
+  await act(async () =>
+    attempt.options.onChange({
+      ...snapshot,
+      microphone: {
+        muted: true,
+        trackAvailable: true,
+        announcement: 'error',
+        error: 'No pudimos confirmar el aviso.',
+      },
+    }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Reintentar aviso' }));
+  expect(attempt.setMuted).toHaveBeenLastCalledWith(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Reactivar micrófono' }));
+  expect(attempt.setMuted).toHaveBeenLastCalledWith(false);
+  // Failure/cleanup snapshots from the real controller retain the local choice.
+  await act(async () =>
+    attempt.options.onChange({
+      ...snapshot,
+      status: 'error',
+      microphone: { muted: true, trackAvailable: false, announcement: 'idle' },
+    }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Reintentar voz' }));
+  expect(runtime.attempts[1].options.initialMuted).toBe(true);
+});
+
+it('keeps local mute available while unmute is awaiting confirmation', async () => {
+  mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+  const attempt = runtime.attempts[0];
+  await act(async () =>
+    attempt.options.onChange({
+      status: 'joined',
+      connectedPeers: 1,
+      participants: [],
+      remoteStreams: new Map(),
+      microphone: {
+        muted: false,
+        trackAvailable: true,
+        announcement: 'pending',
+      },
+    }),
+  );
+  const mute = screen.getByRole('button', { name: 'Silenciar micrófono' });
+  expect(mute).toBeEnabled();
+  fireEvent.click(mute);
+  expect(attempt.setMuted).toHaveBeenCalledWith(true);
 });

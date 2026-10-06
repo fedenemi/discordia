@@ -1,4 +1,6 @@
 import {
+  VoiceMicrophone,
+  type VoiceMicrophoneSnapshot,
   getActiveSession,
   parseVoiceEvent,
   type VoiceEvent,
@@ -11,6 +13,7 @@ export type VoiceRoomSnapshot = Readonly<{
   participants: readonly VoiceParticipant[];
   remoteStreams: ReadonlyMap<string, MediaStream>;
   connectedPeers: number;
+  microphone: VoiceMicrophoneSnapshot;
   error?: string;
 }>;
 
@@ -19,6 +22,7 @@ type Peer = {
   pendingIce: RTCIceCandidateInit[];
 };
 type RoomOptions = Readonly<{
+  initialMuted?: boolean;
   apiBaseUrl: string;
   serverId: string;
   channelId: string;
@@ -70,6 +74,7 @@ function leaveError(reason: string): string {
  * peer audio, so every exit path must also close peers and stop microphone tracks.
  */
 export class WebVoiceRoom {
+  private readonly microphoneState: VoiceMicrophone;
   private socket?: WebSocket;
   private microphone?: MediaStream;
   private participantId?: string;
@@ -85,7 +90,26 @@ export class WebVoiceRoom {
   private events: Promise<void> = Promise.resolve();
   private seenSignalIds = new Set<string>();
 
-  constructor(private readonly options: RoomOptions) {}
+  constructor(private readonly options: RoomOptions) {
+    this.microphoneState = new VoiceMicrophone({
+      initialMuted: options.initialMuted ?? false,
+      channelId: options.channelId,
+      getTracks: () => this.microphone?.getAudioTracks() ?? [],
+      newRequestId: () => crypto.randomUUID(),
+      send: (command) => {
+        if (!this.active || this.socket?.readyState !== WebSocket.OPEN)
+          return false;
+        this.socket.send(JSON.stringify(command));
+        return true;
+      },
+      onChange: () => this.emit(),
+    });
+  }
+
+  setMuted(muted: boolean): void {
+    if (this.active && this.status === 'joined')
+      this.microphoneState.setMuted(muted);
+  }
 
   /** Ask for audio only after a user action; admission still belongs to Servers. */
   async join(): Promise<void> {
@@ -109,6 +133,12 @@ export class WebVoiceRoom {
         return;
       }
       this.microphone = microphone;
+      if (!this.microphoneState.prepare()) {
+        this.fail(
+          'El micrófono no está disponible. Revisá el dispositivo y reintentá.',
+        );
+        return;
+      }
     } catch (error) {
       this.fail(microphoneError(error));
       return;
@@ -170,23 +200,42 @@ export class WebVoiceRoom {
       );
   }
 
-  private async handle(event: VoiceEvent): Promise<void> {
-    if (!this.active) return;
+  /** Transport readiness precedes room admission; neither grants a login session. */
+  private handleAdmission(event: VoiceEvent): boolean {
     if (event.type === 'connected') {
       this.joinRequestId = crypto.randomUUID();
       this.send({
         type: 'voice_join',
         request_id: this.joinRequestId,
+        muted: this.microphoneState.snapshot.muted,
         server_id: this.options.serverId,
         channel_id: this.options.channelId,
       });
+      return true;
     } else if (event.type === 'voice_joined') {
       if (event.request_id !== this.joinRequestId || !this.sameRoom(event))
-        return;
+        return true;
+      this.microphoneState.admitted(event.participant);
       this.participantId = event.participant.participant_id;
       this.participants = [event.participant];
       clearTimeout(this.timeout);
       this.update('joined');
+
+      return true;
+    }
+    return false;
+  }
+
+  private async handle(event: VoiceEvent): Promise<void> {
+    if (!this.active || this.handleAdmission(event)) return;
+    if (event.type === 'voice_microphone_set') {
+      this.microphoneState.accept(event);
+    } else if (
+      event.type === 'error' &&
+      event.code === 'invalid_voice_command' &&
+      this.microphoneState.handleError(event.request_id)
+    ) {
+      return;
     } else if (event.type === 'voice_participants') {
       if (!this.participantId || !this.sameRoom(event)) return;
       await this.applyRoster(event.participants);
@@ -390,6 +439,7 @@ export class WebVoiceRoom {
       connectedPeers: [...this.peers.values()].filter(
         ({ connection }) => connection.connectionState === 'connected',
       ).length,
+      microphone: this.microphoneState.snapshot,
       error: this.error,
     });
   }
@@ -426,6 +476,7 @@ export class WebVoiceRoom {
 
   private stop(): void {
     this.active = false;
+    this.microphoneState.close();
     clearTimeout(this.timeout);
     this.microphone?.getTracks().forEach((track) => track.stop());
     this.microphone = undefined;

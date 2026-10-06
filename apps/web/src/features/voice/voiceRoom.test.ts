@@ -13,6 +13,7 @@ const bob = '123e4567-e89b-42d3-a456-426614174003';
 const sockets: FakeSocket[] = [];
 const connections: FakePeer[] = [];
 const stopTrack = vi.fn();
+const track = { enabled: true, readyState: 'live', stop: stopTrack };
 
 class FakeSocket extends EventTarget {
   static OPEN = 1;
@@ -91,7 +92,11 @@ function joined(socket: FakeSocket, self = alice) {
       request_id: request!.request_id,
       server_id: server,
       channel_id: channel,
-      participant: { participant_id: self, user_id: server },
+      participant: {
+        participant_id: self,
+        user_id: server,
+        muted: request!.muted,
+      },
     });
   });
 }
@@ -100,6 +105,8 @@ beforeEach(() => {
   sockets.length = 0;
   connections.length = 0;
   stopTrack.mockClear();
+  track.enabled = true;
+  track.readyState = 'live';
   setActiveSession({
     accessToken: 'test.jwt.token',
     tokenType: 'Bearer',
@@ -114,8 +121,8 @@ beforeEach(() => {
     configurable: true,
     value: {
       getUserMedia: vi.fn().mockResolvedValue({
-        getTracks: () => [{ stop: stopTrack }],
-        getAudioTracks: () => [{ stop: stopTrack }],
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
       }),
     },
   });
@@ -383,7 +390,7 @@ describe('Web departure races', () => {
     room.leave();
     await room.join();
     finish({
-      getTracks: () => [{ stop: stopTrack }],
+      getTracks: () => [track],
     } as unknown as MediaStream);
     await joining;
     expect(stopTrack).toHaveBeenCalledOnce();
@@ -464,4 +471,149 @@ it('completes local departure even when sending leave fails', async () => {
   expect(stopTrack).toHaveBeenCalledOnce();
   expect(sockets[0].readyState).toBe(3);
   expect(states.at(-1)?.status).toBe('left');
+});
+
+it('mutes and resumes the outgoing track without closing incoming audio or login', async () => {
+  const states: VoiceRoomSnapshot[] = [];
+  const { room } = createRoom((state) => states.push(state));
+  const session = getActiveSession();
+  await room.join();
+  const socket = sockets[0];
+  await joined(socket);
+  socket.receive({
+    type: 'voice_participants',
+    server_id: server,
+    channel_id: channel,
+    participants: [
+      { participant_id: alice, user_id: server, muted: false },
+      { participant_id: bob, user_id: channel, muted: true },
+    ],
+  });
+  await vi.waitFor(() => expect(connections).toHaveLength(1));
+  const stopRemote = vi.fn();
+  const remote = {
+    getTracks: () => [{ stop: stopRemote }],
+  } as unknown as MediaStream;
+  connections[0].ontrack?.({ streams: [remote] } as unknown as RTCTrackEvent);
+  room.setMuted(true);
+  room.setMuted(false);
+  expect(track.enabled).toBe(false);
+  const mute = socket.sent.filter((c) => c.type === 'voice_set_microphone');
+  expect(mute).toHaveLength(1);
+  expect(mute[0]).toMatchObject({ participant_id: alice, muted: true });
+  expect(states.at(-1)?.microphone.announcement).toBe('pending');
+  socket.receive({
+    type: 'voice_microphone_set',
+    request_id: mute[0].request_id,
+    channel_id: channel,
+    participant: { participant_id: alice, user_id: server, muted: true },
+  });
+  await vi.waitFor(() =>
+    expect(states.at(-1)?.microphone.announcement).toBe('confirmed'),
+  );
+  expect(states.at(-1)?.participants[1].muted).toBe(true);
+  expect(states.at(-1)?.remoteStreams.get(bob)).toBe(remote);
+  expect(stopRemote).not.toHaveBeenCalled();
+  expect(connections[0].close).not.toHaveBeenCalled();
+  expect(stopTrack).not.toHaveBeenCalled();
+  expect(getActiveSession()).toBe(session);
+  room.setMuted(false);
+  expect(track.enabled).toBe(true);
+  const unmute = socket.sent.at(-1)!;
+  socket.receive({
+    type: 'voice_microphone_set',
+    request_id: unmute.request_id,
+    channel_id: channel,
+    participant: { participant_id: alice, user_id: server, muted: false },
+  });
+  await vi.waitFor(() =>
+    expect(states.at(-1)?.microphone.announcement).toBe('confirmed'),
+  );
+  room.leave();
+});
+
+it('keeps a failed announcement recoverable but stops audio on revoked access', async () => {
+  const states: VoiceRoomSnapshot[] = [];
+  const { room } = createRoom((state) => states.push(state));
+  await room.join();
+  const socket = sockets[0];
+  await joined(socket);
+  room.setMuted(true);
+  const request = socket.sent.at(-1)!;
+  socket.receive({
+    type: 'error',
+    request_id: request.request_id,
+    code: 'invalid_voice_command',
+  });
+  await vi.waitFor(() =>
+    expect(states.at(-1)?.microphone.announcement).toBe('error'),
+  );
+  expect(states.at(-1)?.status).toBe('joined');
+  expect(track.enabled).toBe(false);
+  expect(socket.readyState).toBe(1);
+  room.setMuted(true);
+  socket.receive({
+    type: 'error',
+    request_id: socket.sent.at(-1)!.request_id,
+    code: 'voice_forbidden',
+  });
+  await vi.waitFor(() => expect(states.at(-1)?.status).toBe('error'));
+  expect(stopTrack).toHaveBeenCalled();
+});
+
+it('applies a retained mute before joining again and refuses a missing track', async () => {
+  const room = new WebVoiceRoom({
+    serverId: server,
+    channelId: channel,
+    apiBaseUrl: 'https://gateway.example.test',
+    refreshSession: vi.fn(),
+    initialMuted: true,
+    onChange: vi.fn(),
+  });
+  await room.join();
+  expect(track.enabled).toBe(false);
+  await joined(sockets[0]);
+  expect(sockets[0].sent[0]).toMatchObject({ type: 'voice_join', muted: true });
+  room.close();
+  const states: VoiceRoomSnapshot[] = [];
+  vi.spyOn(navigator.mediaDevices, 'getUserMedia').mockResolvedValue({
+    getTracks: () => [],
+    getAudioTracks: () => [],
+  } as unknown as MediaStream);
+  await createRoom((state) => states.push(state)).room.join();
+  expect(states.at(-1)?.status).toBe('error');
+  expect(sockets).toHaveLength(1);
+});
+
+it('immediately remutes the browser track while an unmute ACK is pending', async () => {
+  const { room } = createRoom();
+  await room.join();
+  const socket = sockets[0];
+  await joined(socket);
+  const ack = (command: Record<string, unknown>) =>
+    socket.receive({
+      type: 'voice_microphone_set',
+      request_id: command.request_id,
+      channel_id: channel,
+      participant: {
+        participant_id: alice,
+        user_id: server,
+        muted: command.muted,
+      },
+    });
+  room.setMuted(true);
+  ack(socket.sent.at(-1)!);
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.muted).toBe(true));
+  for (let i = 0; i < 12; i++) await Promise.resolve();
+  room.setMuted(false);
+  const unmute = socket.sent.at(-1)!;
+  expect(track.enabled).toBe(true);
+  room.setMuted(true);
+  expect(track.enabled).toBe(false);
+  expect(socket.sent.at(-1)).toBe(unmute);
+  ack(unmute);
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.muted).toBe(true));
+  expect(track.enabled).toBe(false);
+  ack(socket.sent.at(-1)!);
+  room.close();
 });
