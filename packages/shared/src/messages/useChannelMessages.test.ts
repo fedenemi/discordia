@@ -57,11 +57,13 @@ function persistedFor(command: SendChannelMessage, id: string): ChannelMessage {
 }
 
 function adapter(
-  send = vi.fn(async (command: SendChannelMessage) => ({
-    ...message(),
-    clientMessageId: command.clientMessageId,
-    content: command.content,
-  })),
+  send = vi.fn(
+    async (command: SendChannelMessage): Promise<ChannelMessage> => ({
+      ...message(),
+      clientMessageId: command.clientMessageId,
+      content: command.content,
+    }),
+  ),
 ) {
   let listener: ChannelMessagesListener;
   const close = vi.fn();
@@ -730,6 +732,7 @@ describe('useChannelMessages', () => {
       serverId: 'server-1',
       channelId: 'channel-1',
       before: 2,
+      signal: expect.any(AbortSignal),
     });
     expect(result.current.messages.map(({ sequence }) => sequence)).toEqual([
       1, 2, 3, 4,
@@ -889,6 +892,7 @@ describe('useChannelMessages', () => {
         nextCursor: 2,
       })
       .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce({ messages: [messageAt(2)], nextCursor: 2 })
       .mockResolvedValueOnce({
         messages: [messageAt(1)],
       });

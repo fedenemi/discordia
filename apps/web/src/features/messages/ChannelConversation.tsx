@@ -1,3 +1,4 @@
+import { MessageEditor } from './MessageEditor';
 import {
   CHANNEL_MESSAGE_MAX_LENGTH,
   useChannelMessages,
@@ -133,10 +134,34 @@ export function ChannelConversation({
               <div className="message-avatar" aria-hidden="true">
                 {message.own ? 'VO' : 'MI'}
               </div>
-              <div>
+              <div className="message-body">
                 <strong>{message.own ? 'Vos' : 'Miembro'}</strong>
-                <p>{message.content}</p>
+                {conversation.editing?.messageId === message.id ? (
+                  <MessageEditor conversation={conversation} />
+                ) : (
+                  <p>{message.content}</p>
+                )}
+                {message.editedAt && (
+                  <span className="message-edited">editado</span>
+                )}
               </div>
+              {message.own &&
+                conversation.canEdit &&
+                conversation.editing?.messageId !== message.id && (
+                  <button
+                    id={`edit-${message.id}`}
+                    type="button"
+                    className="message-edit-button"
+                    disabled={
+                      conversation.sending ||
+                      conversation.editing?.saving ||
+                      conversation.status !== 'connected'
+                    }
+                    onClick={() => conversation.startEdit(message)}
+                  >
+                    Editar mensaje
+                  </button>
+                )}
             </article>
           ))
         )}
@@ -156,7 +181,7 @@ export function ChannelConversation({
           rows={3}
           placeholder={`Escribí en #${channelName}`}
           value={conversation.draft}
-          disabled={conversation.sending}
+          disabled={conversation.sending || conversation.editing?.saving}
           aria-invalid={Boolean(conversation.draftError)}
           aria-describedby="channel-message-error channel-message-count"
           onChange={(event) => conversation.setDraft(event.target.value)}
@@ -185,7 +210,9 @@ export function ChannelConversation({
             type="submit"
             className="servers-primary"
             disabled={
-              conversation.sending || conversation.status !== 'connected'
+              conversation.sending ||
+              conversation.editing?.saving ||
+              conversation.status !== 'connected'
             }
           >
             {conversation.sending ? 'Enviando…' : 'Enviar mensaje'}

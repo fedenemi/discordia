@@ -138,6 +138,18 @@ Fixtures establish UI behavior only. Runtime acceptance must exercise browser
 protocol negotiation, authorized history, delivery between connected clients,
 reload and reconnect through Gateway, Communications and MongoDB.
 
+## Own-message editing
+
+Both clients consume the Communications `edit_message`, `message_edit_ack`, and
+`message_updated` contract through the existing Gateway socket. Shared code
+owns validation, one pending send/edit per connection, revision-aware merging,
+separate edit drafts, uncertain outcomes, and history refresh after every
+admission. Platform screens expose own-message Edit, Save, Cancel, and `editado`.
+The history refresh covers previously loaded pages; a creation replay cursor
+alone cannot recover edits to older messages. See the [maintained behavior and
+acceptance guide](../../../docs/message-editing.md) for protocol, retries,
+compatibility, and Web/Android verification commands.
+
 ## Voice
 
 Voice uses the browser handshake now. A person explicitly joins from the voice
