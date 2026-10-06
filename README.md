@@ -35,10 +35,13 @@ commit the real value.
 read-only endpoint for Communications and Notifications. It accepts either a
 single-channel request (`user_id`, `channel_id`, optional `server_id`, and
 optional `permission`) or a visibility page (`user_id`, required `server_id`,
-`limit`, optional `cursor`). Communications subscription and history requests
-omit `server_id`; Servers derives it from the channel and, when supplied,
-enforces that it matches. Servers evaluates current membership, ownership,
-role grants, and channel scope for every request.
+`limit`, optional `cursor`). Single-channel permissions are `view_channels`,
+`send_messages`, `connect_voice`, and `speak`. Communications subscription and
+history requests omit `server_id`; Servers derives it from the channel and, when
+supplied, enforces that it matches. Servers evaluates current membership,
+ownership, role grants, channel scope, and temporary moderation state for every
+request. A current mute denies `send_messages` and `speak`; it does not deny
+`view_channels` or `connect_voice`.
 
 ## Migrations
 
@@ -74,6 +77,13 @@ send `servers.channel_deleted.v1` and Servers can consume the two owner receipts
 Without broker settings the outbox remains pending; the HTTP response never
 means both remote purges are already complete. See the [deletion event decision](docs/adr/0002-channel-deletion-events.md).
 
+Applying or manually revoking a member mute commits the mute state, increments
+the server `access_version`, and adds a `servers.permissions_changed.v1` outbox
+row in the same transaction. Broker publication is retried with a stable event
+ID. Consumers must requery Servers; the event is an invalidation notice rather
+than permission authority. The existing `RABBITMQ_*` settings publish this event,
+so DIS-216 adds no configuration variables.
+
 | Endpoint | Local process | Docker Compose |
 | --- | --- | --- |
 | Liveness | `http://127.0.0.1:8002/livez` | `http://127.0.0.1:18002/livez` |
@@ -102,6 +112,37 @@ non-member continues to receive `404 {"detail":"Server not found"}`.
 Render production also requires the runtime-only `GATEWAY_SERVICE_CREDENTIAL`;
 direct public API requests without Kong's matching header are rejected while
 health probes stay public.
+
+## Temporary member mutes
+
+Owners, administrators, and members with `ban_members` may temporarily restrict
+a lower-ranked membership. Non-owners cannot target themselves, the owner, or a
+member of equal or higher rank. The public routes are:
+
+- `POST /api/v1/servers/{server_id}/members/{membership_id}/mutes` creates a mute
+  and returns `201`; an exact retry by the same actor and `request_id` returns the
+  retained result with `200`. A different command with the same identity, or a
+  different command while another mute is effective, returns `409`.
+- `GET /api/v1/servers/{server_id}/members/{membership_id}/mutes/current` returns
+  the current effective mute or `404`.
+- `DELETE /api/v1/servers/{server_id}/members/{membership_id}/mutes/{mute_id}`
+  revokes that retained row and is idempotent for the same row.
+
+The create body contains `request_id`, an aware future `expires_at`, and an
+optional reason of at most 500 characters. Responses use the
+`Cache-Control: no-store` header. A mute belongs to one membership incarnation
+and disappears if that
+membership is deleted, so leaving and later rejoining cannot inherit it. It never
+edits role grants. Current access decisions treat it as effective only while it
+is unrevoked and `expires_at` is later than PostgreSQL's current time; no cleanup
+job is required at the deadline.
+
+The restriction applies to text `send_messages` and voice `speak` only.
+`view_channels` and `connect_voice` remain separate decisions, which lets a muted
+member see permitted channels and listen in permitted voice rooms. Publication
+of `servers.permissions_changed.v1` is implemented, but Communications consumption
+and active connection revalidation belong to DIS-217. Web and Mobile controls
+belong to DIS-218. See the [temporary mute decision](docs/adr/0005-temporary-member-mutes.md).
 
 ## Tests
 
