@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { AppState, ScrollView, Text, View } from 'react-native';
-import { getActiveSession } from '@discordia/shared';
+import {
+  getActiveSession,
+  voiceMicrophoneFeedback,
+  voiceParticipantMicrophoneLabel,
+} from '@discordia/shared';
 import { loadMobileConfig } from '../../core/config';
 import { mobileGatewaySession } from '../../core/mobileGatewaySession';
 import { ServerButton } from '../servers/ServerControls';
@@ -12,6 +16,7 @@ const initial: MobileVoiceSnapshot = {
   status: 'idle',
   participants: [],
   connectedPeers: 0,
+  microphone: { muted: false, trackAvailable: false, announcement: 'idle' },
 };
 const labels = {
   idle: 'Todavía no entraste a la sala.',
@@ -58,6 +63,7 @@ function useVoiceVisibility(close: (message?: string) => void) {
 function useVoiceAttempt(serverId: string, channelId: string) {
   const [snapshot, setSnapshot] = useState(initial);
   const room = useRef<MobileVoiceRoom | undefined>(undefined);
+  const muted = useRef(false);
 
   const close = useCallback((message?: string) => {
     room.current?.close(message);
@@ -67,15 +73,20 @@ function useVoiceAttempt(serverId: string, channelId: string) {
   const visible = useVoiceVisibility(close);
 
   function join() {
+    const initialMuted = muted.current;
     if (!visible.current) return;
     close();
     const attempt = new MobileVoiceRoom({
+      initialMuted,
       apiBaseUrl: loadMobileConfig().apiBaseUrl,
       serverId,
       channelId,
       refreshSession: mobileGatewaySession.refresh,
       onChange: next => {
-        if (room.current === attempt) setSnapshot(next);
+        if (room.current === attempt) {
+          muted.current = next.microphone.muted;
+          setSnapshot(next);
+        }
       },
     });
     room.current = attempt;
@@ -87,7 +98,11 @@ function useVoiceAttempt(serverId: string, channelId: string) {
     room.current = undefined;
   }
 
-  return { snapshot, join, close, leave };
+  function setMuted(value: boolean) {
+    room.current?.setMuted(value);
+  }
+
+  return { snapshot, join, close, leave, setMuted };
 }
 
 type VoiceChannelProps = {
@@ -97,9 +112,39 @@ type VoiceChannelProps = {
   back: () => void;
 };
 
+function MicrophoneControls({
+  snapshot,
+  setMuted,
+}: {
+  snapshot: MobileVoiceSnapshot;
+  setMuted: (value: boolean) => void;
+}) {
+  return (
+    <>
+      <ServerButton
+        primary
+        disabled={
+          snapshot.microphone.announcement === 'pending' && snapshot.microphone.muted
+        }
+        title={snapshot.microphone.muted ? 'Reactivar micrófono' : 'Silenciar micrófono'}
+        onPress={() => setMuted(!snapshot.microphone.muted)}
+      />
+      <Text accessibilityLiveRegion="polite" style={styles.text}>
+        {voiceMicrophoneFeedback(snapshot.microphone)}
+      </Text>
+      {snapshot.microphone.announcement === 'error' && (
+        <ServerButton
+          title="Reintentar aviso"
+          onPress={() => setMuted(snapshot.microphone.muted)}
+        />
+      )}
+    </>
+  );
+}
+
 export function VoiceChannel(props: VoiceChannelProps) {
   const { serverId, channelId, channelName, back } = props;
-  const { snapshot, join, close, leave } = useVoiceAttempt(serverId, channelId);
+  const { snapshot, join, close, leave, setMuted } = useVoiceAttempt(serverId, channelId);
   const busy = snapshot.status === 'microphone' || snapshot.status === 'connecting';
   const joined = snapshot.status === 'joined';
 
@@ -125,7 +170,12 @@ export function VoiceChannel(props: VoiceChannelProps) {
           onPress={join}
         />
       )}
-      {joined && <VoiceParticipants snapshot={snapshot} />}
+      {joined && (
+        <>
+          <MicrophoneControls snapshot={snapshot} setMuted={setMuted} />
+          <VoiceParticipants snapshot={snapshot} />
+        </>
+      )}
       {(busy || joined) && (
         <ServerButton title={busy ? 'Cancelar unión' : 'Salir de voz'} onPress={leave} />
       )}
@@ -151,7 +201,8 @@ function VoiceParticipants({ snapshot }: { snapshot: MobileVoiceSnapshot }) {
       <Text style={styles.hint}>Conexiones de audio: {snapshot.connectedPeers}</Text>
       {snapshot.participants.map((participant, index) => (
         <Text key={participant.participant_id} style={styles.text}>
-          {participant.user_id === userId ? 'Tu cuenta' : `Participante ${index + 1}`}
+          {participant.user_id === userId ? 'Tu cuenta' : `Participante ${index + 1}`} —{' '}
+          {voiceParticipantMicrophoneLabel(participant)}
         </Text>
       ))}
     </View>

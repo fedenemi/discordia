@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import type { RefreshSessionHandler } from '@discordia/shared';
+import {
+  voiceMicrophoneFeedback,
+  voiceParticipantMicrophoneLabel,
+  type RefreshSessionHandler,
+} from '@discordia/shared';
 import { loadWebConfig } from '../../core/config';
 import { WebVoiceRoom, type VoiceRoomSnapshot } from './voiceRoom';
 import './voice.css';
@@ -18,6 +22,7 @@ const initial: VoiceRoomSnapshot = {
   participants: [],
   remoteStreams: new Map(),
   connectedPeers: 0,
+  microphone: { muted: false, trackAvailable: false, announcement: 'idle' },
 };
 
 function RemoteAudio({ stream }: { stream: MediaStream }) {
@@ -46,6 +51,7 @@ function RemoteAudio({ stream }: { stream: MediaStream }) {
 function useVoiceAttempt({ serverId, channelId, refreshSession }: Props) {
   const [state, setState] = useState<VoiceRoomSnapshot>(initial);
   const room = useRef<WebVoiceRoom | null>(null);
+  const muted = useRef(false);
   useEffect(
     () => () => {
       room.current?.close();
@@ -55,14 +61,19 @@ function useVoiceAttempt({ serverId, channelId, refreshSession }: Props) {
   );
 
   function join() {
+    const initialMuted = muted.current;
     room.current?.close();
     const attempt = new WebVoiceRoom({
+      initialMuted,
       apiBaseUrl: loadWebConfig().apiBaseUrl,
       serverId,
       channelId,
       refreshSession,
       onChange: (next) => {
-        if (room.current === attempt) setState(next);
+        if (room.current === attempt) {
+          muted.current = next.microphone.muted;
+          setState(next);
+        }
       },
     });
     room.current = attempt;
@@ -74,7 +85,11 @@ function useVoiceAttempt({ serverId, channelId, refreshSession }: Props) {
     room.current = null;
   }
 
-  return { state, join, leave };
+  function setMuted(value: boolean) {
+    room.current?.setMuted(value);
+  }
+
+  return { state, join, leave, setMuted };
 }
 
 const labels = {
@@ -92,7 +107,9 @@ function VoiceParticipants({ state }: { state: VoiceRoomSnapshot }) {
       <h2>Participantes ({state.participants.length})</h2>
       <ul>
         {state.participants.map((person, index) => (
-          <li key={person.participant_id}>Participante {index + 1}</li>
+          <li key={person.participant_id}>
+            Participante {index + 1} — {voiceParticipantMicrophoneLabel(person)}
+          </li>
         ))}
       </ul>
       <p>Conexiones de audio: {state.connectedPeers}</p>
@@ -102,8 +119,43 @@ function VoiceParticipants({ state }: { state: VoiceRoomSnapshot }) {
   );
 }
 
+function MicrophoneControls({
+  state,
+  setMuted,
+}: {
+  state: VoiceRoomSnapshot;
+  setMuted: (value: boolean) => void;
+}) {
+  return (
+    <>
+      <button
+        className="servers-primary"
+        type="button"
+        disabled={
+          state.microphone.announcement === 'pending' && state.microphone.muted
+        }
+        onClick={() => setMuted(!state.microphone.muted)}
+      >
+        {state.microphone.muted ? 'Reactivar micrófono' : 'Silenciar micrófono'}
+      </button>
+      <p role={state.microphone.announcement === 'error' ? 'alert' : 'status'}>
+        {voiceMicrophoneFeedback(state.microphone)}
+      </p>
+      {state.microphone.announcement === 'error' && (
+        <button
+          type="button"
+          className="servers-back"
+          onClick={() => setMuted(state.microphone.muted)}
+        >
+          Reintentar aviso
+        </button>
+      )}
+    </>
+  );
+}
+
 export function VoiceChannel(props: Props) {
-  const { state, join, leave } = useVoiceAttempt(props);
+  const { state, join, leave, setMuted } = useVoiceAttempt(props);
   const busy = state.status === 'connecting' || state.status === 'microphone';
   return (
     <section className="voice-view">
@@ -132,7 +184,12 @@ export function VoiceChannel(props: Props) {
           {busy ? 'Cancelar unión' : 'Salir de voz'}
         </button>
       )}
-      {state.status === 'joined' && <VoiceParticipants state={state} />}
+      {state.status === 'joined' && (
+        <>
+          <MicrophoneControls state={state} setMuted={setMuted} />
+          <VoiceParticipants state={state} />
+        </>
+      )}
       <div className="voice-audio">
         {[...state.remoteStreams].map(([id, stream]) => (
           <RemoteAudio key={id} stream={stream} />

@@ -119,6 +119,13 @@ Local voice needs Gateway, Users, Servers with `connect_voice`, Communications,
 RabbitMQ, and browser microphone permission. Start the stack from
 `discordia-infra`; use HTTPS/WSS outside loopback development.
 
+Web and Android offer own microphone mute/unmute without leaving the call.
+Outgoing tracks change immediately; server acknowledgement and participant rosters
+report the announcement separately. Retry keeps the local choice and incoming audio;
+explicit rejoin within the screen starts with that choice. Both Communications
+instances need the DIS-204 contract. See [control and verification](docs/voice-microphone.md)
+and [ADR 0015](docs/adr/0015-own-microphone-control.md).
+
 Both clients offer explicit leave and pending-join cancellation without leaving
 the channel screen or ending login. See [departure behavior](docs/voice-departure.md)
 and [ADR 0014](docs/adr/0014-explicit-voice-departure.md).

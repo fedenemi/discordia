@@ -85,3 +85,48 @@ describe('voice wire protocol', () => {
     expect(parseVoiceEvent('{bad json')).toBeUndefined();
   });
 });
+
+it('validates microphone ACKs and boolean states in every roster', () => {
+  const participant = { participant_id: self, user_id: peer, muted: true };
+  const ack = {
+    type: 'voice_microphone_set',
+    request_id: self,
+    channel_id: peer,
+    participant,
+  };
+  expect(parse(ack)).toEqual(ack);
+  expect(parse({ ...ack, request_id: 'bad' })).toBeUndefined();
+  expect(parse({ ...ack, channel_id: 'bad' })).toBeUndefined();
+  for (const muted of [undefined, null, 'true', 1]) {
+    expect(
+      parse({ ...ack, participant: { ...participant, muted } }),
+    ).toBeUndefined();
+  }
+  for (const type of ['voice_participants', 'voice_presence']) {
+    expect(
+      parse({
+        type,
+        server_id: self,
+        channel_id: peer,
+        participants: [participant],
+      })?.type,
+    ).toBe(type);
+    expect(
+      parse({
+        type,
+        server_id: self,
+        channel_id: peer,
+        participants: [{ ...participant, muted: 'false' }],
+      }),
+    ).toBeUndefined();
+  }
+  expect(
+    parse({
+      type: 'voice_joined',
+      request_id: self,
+      server_id: self,
+      channel_id: peer,
+      participant: { ...participant, muted: 0 },
+    }),
+  ).toBeUndefined();
+});

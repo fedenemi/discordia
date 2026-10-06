@@ -1,5 +1,9 @@
 import { Text, View } from 'react-native';
-import { voicePresenceFeedback, type VoiceChannelPresence } from '@discordia/shared';
+import {
+  voiceParticipantMicrophoneLabel,
+  voicePresenceFeedback,
+  type VoiceChannelPresence,
+} from '@discordia/shared';
 import { ServerButton } from './ServerControls';
 import { styles } from './styles';
 
@@ -18,7 +22,7 @@ export function VoicePresenceList({
       {feedback ? <Text style={styles.hint}>{feedback}</Text> : null}
       {state?.participants.map(participant => (
         <Text key={participant.participant_id} style={styles.text}>
-          {participant.displayName}
+          {participant.displayName} — {voiceParticipantMicrophoneLabel(participant)}
         </Text>
       ))}
       {failed && <ServerButton title="Reintentar participantes" onPress={retry} />}

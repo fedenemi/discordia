@@ -41,3 +41,5 @@ export * from './voice/voicePresence';
 export * from './voice/gatewayVoicePresenceAdapter';
 export * from './voice/useVoicePresence';
 export * from './profile/gatewayProfileNames';
+
+export * from './voice/voiceMicrophone';

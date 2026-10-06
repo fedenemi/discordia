@@ -1,4 +1,5 @@
 import {
+  voiceParticipantMicrophoneLabel,
   voicePresenceFeedback,
   type VoiceChannelPresence,
 } from '@discordia/shared';
@@ -21,7 +22,10 @@ export function VoicePresenceList({
       {state?.participants.length ? (
         <ul aria-label="Participantes en voz">
           {state.participants.map((participant) => (
-            <li key={participant.participant_id}>{participant.displayName}</li>
+            <li key={participant.participant_id}>
+              {participant.displayName} —{' '}
+              {voiceParticipantMicrophoneLabel(participant)}
+            </li>
           ))}
         </ul>
       ) : null}
