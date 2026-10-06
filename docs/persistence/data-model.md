@@ -2,7 +2,7 @@
 
 [Persistence index](../persistence-design.md) · [System architecture](../system-architecture.md)
 
-All 24 business tables and three collections below are implemented. Arrows point
+All 25 business tables and three collections below are implemented. Arrows point
 from referencing records to their source: **solid = internal SQL FK**;
 **dotted = logical reference, never a cross-database FK**. Representative external
 references are shown; repeated server IDs and actor references are omitted for clarity.
@@ -36,6 +36,7 @@ flowchart LR
     perm["role_permissions<br/>PK role_id + permission"]
     grant["membership_roles<br/>PK membership_id + role_id"]
     ban["server_bans<br/>PK id · server_id / user_id"]
+    mute["member_mutes<br/>PK id · server_id / membership_id"]
     transfer["ownership_transfers<br/>PK id · retained target_membership_id"]
     deletion["channel_deletions<br/>PK channel_id · retained tombstone"]
     co["community_outbox<br/>PK id · FK server_id"]
@@ -50,6 +51,8 @@ flowchart LR
     grant -->|same server| role
     grant --> srv
     ban --> srv
+    mute --> srv
+    mute -->|membership incarnation| mem
     transfer --> srv
     deletion --> srv
     co --> srv
@@ -96,7 +99,7 @@ flowchart LR
   classDef historyNode fill:#fff4d6,stroke:#b7791f,color:#553c13;
   classDef deliveryNode fill:#f3e8ff,stroke:#8054a6,color:#3d2259;
   class u,p,sess,reset,audit,io identityNode;
-  class srv,mem,inv,cat,ch,role,perm,grant,ban,transfer,deletion,co communityNode;
+  class srv,mem,inv,cat,ch,role,perm,grant,ban,mute,transfer,deletion,co communityNode;
   class stream,msg,mo historyNode;
   class activity,scope,reads,job,attempt,ack deliveryNode;
 ```
