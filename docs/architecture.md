@@ -197,9 +197,11 @@ in one SQL statement without caching, so a removed permission, assignment, or
 membership is reflected by the next request. Its positive `access_version` describes
 the queried snapshot, not a lease against subsequent changes.
 
-Communications uses this decision only for deleting another author's message;
-it owns author checks, message state, and deletion. Servers never accepts a
-client assertion of moderation authority or a message author's identity as proof.
+Communications uses the `manage_messages` decision only for deleting another
+author's message; it owns author checks, message state, and deletion. Servers
+never accepts a client assertion of moderation authority or a message author's
+identity as proof.
+
 The `role_permissions` vocabulary is extended by migration `0004_manage_messages`,
 which grants nothing automatically and refuses a downgrade while moderation grants
 remain. Role assignment and editing continue to use the existing permission model.
@@ -209,6 +211,24 @@ La decisión `connect_voice` exige un canal de voz y, para miembros ordinarios,
 su excepción de permisos, nunca del tipo de canal. El resultado usa el contrato
 existente con `text_channel: false`; la versión describe el estado consultado,
 no un permiso permanente. Véase la [decisión de entrada a voz](adr/0004-voice-channel-admission.md).
+
+## Role access versioning contract
+
+Current decisions use the union of allowlisted grants on roles explicitly assigned
+to the current membership incarnation. There are no deny rows, channel overrides,
+or synthesized base-role grants. The owner membership and an `administrator` grant
+bypass permission-specific grants, while membership, server scope, channel kind,
+and suspension still apply. A leave and later rejoin has a new membership ID and
+does not regain the old role assignments; suspension filters access without
+deleting that membership or its role state.
+
+The agreed contract for real role permission edits, grants, removals, and permitted
+role deletion is to advance the shared `Server.access_version` once and commit one
+`servers.permissions_changed.v1` intent in the same transaction. No-op and
+uncommitted mutations do neither. This producer behavior is not implemented, and
+the current outbox publisher does not select the event type; Notifications has no
+consumer for it. The complete matrix, wire contract, and delivery limits are in
+the [role access versioning decision](adr/0006-role-access-versioning.md).
 
 ## Persistence and lifecycle
 

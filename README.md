@@ -100,6 +100,11 @@ Without broker settings the outbox remains pending; the HTTP response never
 means a downstream projection or session invalidation is already complete. See the
 [deletion event decision](docs/adr/0002-channel-deletion-events.md).
 
+The outbox schema also reserves `servers.permissions_changed.v1`. Its agreed
+[role access versioning contract](docs/adr/0006-role-access-versioning.md) does not
+activate publication: the current worker does not select this event type, and
+Notifications does not consume it.
+
 | Endpoint | Local process | Docker Compose |
 | --- | --- | --- |
 | Liveness | `http://127.0.0.1:8002/livez` | `http://127.0.0.1:18002/livez` |
