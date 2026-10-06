@@ -58,7 +58,7 @@ flowchart TB
   broker -->|Channel deletion request| notifications
   broker -->|Channel deletion request| communications
   broker -->|Purge receipts| servers
-  broker -. "Permission invalidation pending · DIS-217" .-> communications
+  broker -->|Durable permission-change invalidation| communications
 
   subgraph pending["External and realtime integrations · pending"]
     smtp["Email delivery<br/>Mailpit provisioned locally; production provider TBD"]
@@ -157,9 +157,11 @@ plus the
   affected membership/user, `send_messages` and `speak`, restriction state,
   optional effective deadline, actor and change time. It is an invalidation event:
   consumers must tolerate duplicates and requery Servers. Natural expiry emits no
-  punctual event, and `access_version` is not an authorization lease. Production of
-  this event is implemented; Communications consumption and active connection
-  revalidation remain pending in DIS-217. See the Servers
+  punctual event, and `access_version` is not an authorization lease. Communications
+  consumes the event with one durable queue per instance, validates its envelope, and
+  rechecks the affected local voice participants with Servers. A denied current
+  `speak` decision withdraws only voice participation; it does not close the
+  authenticated socket or decide text access. See the Servers
   [temporary mute decision](../../discordia-servers/docs/adr/0005-temporary-member-mutes.md).
 - Notifications consumes the Communications-owned
   `communications.message_created.v1` event with a monotonic channel-activity
