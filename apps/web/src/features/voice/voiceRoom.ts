@@ -11,6 +11,8 @@ import {
 export type VoiceRoomSnapshot = Readonly<{
   status: 'idle' | 'microphone' | 'connecting' | 'joined' | 'left' | 'error';
   participants: readonly VoiceParticipant[];
+  participantId?: string;
+  locallyMutedParticipants: ReadonlySet<string>;
   remoteStreams: ReadonlyMap<string, MediaStream>;
   connectedPeers: number;
   microphone: VoiceMicrophoneSnapshot;
@@ -81,6 +83,7 @@ export class WebVoiceRoom {
   private joinRequestId?: string;
   private participants: readonly VoiceParticipant[] = [];
   private peers = new Map<string, Peer>();
+  private locallyMutedParticipants = new Set<string>();
   private remoteStreams = new Map<string, MediaStream>();
   private status: VoiceRoomSnapshot['status'] = 'idle';
   private error?: string;
@@ -109,6 +112,21 @@ export class WebVoiceRoom {
   setMuted(muted: boolean): void {
     if (this.active && this.status === 'joined')
       this.microphoneState.setMuted(muted);
+  }
+
+  /**
+   * Silence only this client's received audio, without changing the sender's
+   * microphone or signaling. Keep the peer alive so unmute needs no negotiation.
+   * The temporary participant owns the choice; removal or call exit forgets it.
+   */
+  setParticipantMuted(id: string, muted: boolean): void {
+    const peer = this.peers.get(id);
+    if (!this.active || this.status !== 'joined' || !peer) return;
+    if (muted) this.locallyMutedParticipants.add(id);
+    else this.locallyMutedParticipants.delete(id);
+    for (const track of this.remoteStreams.get(id)?.getAudioTracks() ?? [])
+      track.enabled = !muted;
+    this.emit();
   }
 
   /** Ask for audio only after a user action; admission still belongs to Servers. */
@@ -328,7 +346,11 @@ export class WebVoiceRoom {
     };
     connection.ontrack = ({ streams, track }) => {
       if (!this.currentPeer(id, peer)) return;
-      this.remoteStreams.set(id, streams[0] ?? new MediaStream([track]));
+      const stream = streams[0] ?? new MediaStream([track]);
+      // Arrival may follow the click: apply the choice before exposing playback.
+      for (const audio of stream.getAudioTracks())
+        audio.enabled = !this.locallyMutedParticipants.has(id);
+      this.remoteStreams.set(id, stream);
       this.emit();
     };
     connection.onconnectionstatechange = () => {
@@ -422,6 +444,7 @@ export class WebVoiceRoom {
   private removePeer(id: string): void {
     const peer = this.peers.get(id);
     this.peers.delete(id);
+    this.locallyMutedParticipants.delete(id);
     peer?.connection.close();
     this.remoteStreams
       .get(id)
@@ -435,6 +458,8 @@ export class WebVoiceRoom {
     this.options.onChange({
       status: this.status,
       participants: [...this.participants],
+      participantId: this.participantId,
+      locallyMutedParticipants: new Set(this.locallyMutedParticipants),
       remoteStreams: new Map(this.remoteStreams),
       connectedPeers: [...this.peers.values()].filter(
         ({ connection }) => connection.connectionState === 'connected',
@@ -497,6 +522,7 @@ export class WebVoiceRoom {
     this.socket = undefined;
     this.participantId = undefined;
     this.participants = [];
+    this.locallyMutedParticipants.clear();
     this.remoteStreams.clear();
     this.seenSignalIds.clear();
   }

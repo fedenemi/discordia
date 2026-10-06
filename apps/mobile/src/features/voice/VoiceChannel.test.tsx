@@ -10,6 +10,7 @@ const runtime = vi.hoisted(() => ({
     close: ReturnType<typeof vi.fn>;
     leave: ReturnType<typeof vi.fn>;
     setMuted: ReturnType<typeof vi.fn>;
+    setParticipantMuted: ReturnType<typeof vi.fn>;
     options: {
       initialMuted?: boolean;
       serverId: string;
@@ -27,15 +28,18 @@ vi.mock('./mobileVoiceRoom', () => ({
     leave = vi.fn(() => {
       this.options.onChange({
         status: 'left',
+        locallyMutedParticipants: new Set(),
         participants: [],
         connectedPeers: 0,
         microphone: { muted: false, trackAvailable: false, announcement: 'idle' },
       });
     });
     setMuted = vi.fn();
+    setParticipantMuted = vi.fn();
     join = vi.fn(async () => {
       this.options.onChange({
         status: 'connecting',
+        locallyMutedParticipants: new Set(),
         participants: [],
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
@@ -44,6 +48,7 @@ vi.mock('./mobileVoiceRoom', () => ({
     close = vi.fn((error?: string) => {
       this.options.onChange({
         status: 'idle',
+        locallyMutedParticipants: new Set(),
         participants: [],
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
@@ -147,6 +152,7 @@ describe('Android voice screen', () => {
     await act(async () => {
       runtime.attempts[0].options.onChange({
         status: 'joined',
+        locallyMutedParticipants: new Set(),
         participants: [],
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 1,
@@ -161,6 +167,7 @@ describe('Android voice screen', () => {
     await act(async () => {
       runtime.attempts[0].options.onChange({
         status: 'joined',
+        locallyMutedParticipants: new Set(),
         participants: [],
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 1,
@@ -196,6 +203,7 @@ describe('Android voice screen', () => {
     await act(async () => {
       runtime.attempts[0].options.onChange({
         status: 'joined',
+        locallyMutedParticipants: new Set(),
         participants: [{ participant_id: 'peer-1', user_id: 'user-1' }],
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
@@ -271,6 +279,7 @@ describe('Android voice screen', () => {
     await act(async () => {
       runtime.attempts[0].options.onChange({
         status: 'error',
+        locallyMutedParticipants: new Set(),
         participants: [],
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
@@ -288,6 +297,7 @@ it('offers native mute, pending feedback, safe retry, and rejoin with the retain
   const snapshot: MobileVoiceSnapshot = {
     status: 'joined',
     connectedPeers: 1,
+    locallyMutedParticipants: new Set(),
     participants: [{ participant_id: 'peer', user_id: 'other', muted: true }],
     microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
   };
@@ -340,6 +350,7 @@ it('keeps the Android mute control enabled during pending unmute', async () => {
     attempt.options.onChange({
       status: 'joined',
       connectedPeers: 1,
+      locallyMutedParticipants: new Set(),
       participants: [],
       microphone: { muted: false, trackAvailable: true, announcement: 'pending' },
     }),
@@ -350,4 +361,34 @@ it('keeps the Android mute control enabled during pending unmute', async () => {
   expect(mute?.props.disabled).toBe(false);
   await press('Silenciar micrófono');
   expect(attempt.setMuted).toHaveBeenCalledWith(true);
+});
+
+it('offers local mute only for remote native participants and permits unmute', async () => {
+  await mount('voice-1', vi.fn());
+  await press('Unirme a voz');
+  const attempt = runtime.attempts[0];
+  const snapshot: MobileVoiceSnapshot = {
+    status: 'joined',
+    participantId: 'self',
+    connectedPeers: 1,
+    participants: [
+      { participant_id: 'self', user_id: 'me' },
+      { participant_id: 'peer', user_id: 'other' },
+    ],
+    locallyMutedParticipants: new Set(),
+    microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
+  };
+  await act(async () => attempt.options.onChange(snapshot));
+  expect(text(root.container, 'Silenciar para mí participante 1')).toBe(false);
+  await press('Silenciar para mí participante 2');
+  expect(attempt.setParticipantMuted).toHaveBeenCalledWith('peer', true);
+  await act(async () =>
+    attempt.options.onChange({
+      ...snapshot,
+      locallyMutedParticipants: new Set(['peer']),
+    }),
+  );
+  await press('Volver a oír participante 2');
+  expect(attempt.setParticipantMuted).toHaveBeenCalledWith('peer', false);
+  expect(attempt.setMuted).not.toHaveBeenCalled();
 });

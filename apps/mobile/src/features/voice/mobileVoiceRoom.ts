@@ -2,6 +2,7 @@ import { randomUUID } from 'expo-crypto';
 import { PermissionsAndroid, Platform } from 'react-native';
 import type {
   MediaStream,
+  MediaStreamTrack,
   RTCPeerConnection,
   RTCIceCandidate,
 } from 'react-native-webrtc';
@@ -18,6 +19,8 @@ import {
 export type MobileVoiceSnapshot = Readonly<{
   status: 'idle' | 'microphone' | 'connecting' | 'joined' | 'left' | 'error';
   participants: readonly VoiceParticipant[];
+  participantId?: string;
+  locallyMutedParticipants: ReadonlySet<string>;
   connectedPeers: number;
   microphone: VoiceMicrophoneSnapshot;
   error?: string;
@@ -71,6 +74,7 @@ export class MobileVoiceRoom {
   private joinRequestId?: string;
   private participants: readonly VoiceParticipant[] = [];
   private peers = new Map<string, Peer>();
+  private locallyMutedParticipants = new Set<string>();
   private status: MobileVoiceSnapshot['status'] = 'idle';
   private error?: string;
   private active = false;
@@ -96,6 +100,22 @@ export class MobileVoiceRoom {
 
   setMuted(muted: boolean): void {
     if (this.active && this.status === 'joined') this.microphoneState.setMuted(muted);
+  }
+
+  /**
+   * Silence only this client's received audio, without changing the sender's
+   * microphone or signaling. Keep the peer alive so unmute needs no negotiation.
+   * The temporary participant owns the choice; removal or call exit forgets it.
+   */
+  setParticipantMuted(id: string, muted: boolean): void {
+    const peer = this.peers.get(id);
+    if (!this.active || this.status !== 'joined' || !peer) return;
+    if (muted) this.locallyMutedParticipants.add(id);
+    else this.locallyMutedParticipants.delete(id);
+    for (const receiver of peer.connection.getReceivers()) {
+      if (receiver.track?.kind === 'audio') receiver.track.enabled = !muted;
+    }
+    this.emit();
   }
 
   /** Ask only after explicit join; denied permission never opens the socket. */
@@ -287,6 +307,12 @@ export class MobileVoiceRoom {
         sdp_mline_index: candidate?.sdpMLineIndex ?? null,
       });
     };
+    connection.ontrack = (event: unknown) => {
+      if (!this.currentPeer(id, peer)) return;
+      const { track } = event as { track: MediaStreamTrack };
+      // Native playback has no audio element; control the received track itself.
+      if (track.kind === 'audio') track.enabled = !this.locallyMutedParticipants.has(id);
+    };
     connection.onconnectionstatechange = () => {
       if (!this.currentPeer(id, peer)) return;
       if (connection.connectionState === 'failed')
@@ -387,6 +413,7 @@ export class MobileVoiceRoom {
   private removePeer(id: string): void {
     const peer = this.peers.get(id);
     this.peers.delete(id);
+    this.locallyMutedParticipants.delete(id);
     peer?.connection.close();
   }
 
@@ -394,6 +421,8 @@ export class MobileVoiceRoom {
     this.options.onChange({
       status: this.status,
       participants: [...this.participants],
+      participantId: this.participantId,
+      locallyMutedParticipants: new Set(this.locallyMutedParticipants),
       connectedPeers: [...this.peers.values()].filter(
         p => p.connection.connectionState === 'connected',
       ).length,
@@ -459,6 +488,7 @@ export class MobileVoiceRoom {
     this.socket = undefined;
     this.participantId = undefined;
     this.participants = [];
+    this.locallyMutedParticipants.clear();
     this.seenSignals.clear();
   }
 }

@@ -14,6 +14,7 @@ import { MobileVoiceRoom, type MobileVoiceSnapshot } from './mobileVoiceRoom';
 
 const initial: MobileVoiceSnapshot = {
   status: 'idle',
+  locallyMutedParticipants: new Set(),
   participants: [],
   connectedPeers: 0,
   microphone: { muted: false, trackAvailable: false, announcement: 'idle' },
@@ -102,7 +103,11 @@ function useVoiceAttempt(serverId: string, channelId: string) {
     room.current?.setMuted(value);
   }
 
-  return { snapshot, join, close, leave, setMuted };
+  function setParticipantMuted(id: string, muted: boolean) {
+    room.current?.setParticipantMuted(id, muted);
+  }
+
+  return { snapshot, join, close, leave, setMuted, setParticipantMuted };
 }
 
 type VoiceChannelProps = {
@@ -144,7 +149,10 @@ function MicrophoneControls({
 
 export function VoiceChannel(props: VoiceChannelProps) {
   const { serverId, channelId, channelName, back } = props;
-  const { snapshot, join, close, leave, setMuted } = useVoiceAttempt(serverId, channelId);
+  const { snapshot, join, close, leave, setMuted, setParticipantMuted } = useVoiceAttempt(
+    serverId,
+    channelId,
+  );
   const busy = snapshot.status === 'microphone' || snapshot.status === 'connecting';
   const joined = snapshot.status === 'joined';
 
@@ -173,7 +181,10 @@ export function VoiceChannel(props: VoiceChannelProps) {
       {joined && (
         <>
           <MicrophoneControls snapshot={snapshot} setMuted={setMuted} />
-          <VoiceParticipants snapshot={snapshot} />
+          <VoiceParticipants
+            snapshot={snapshot}
+            setParticipantMuted={setParticipantMuted}
+          />
         </>
       )}
       {(busy || joined) && (
@@ -193,17 +204,36 @@ export function VoiceChannel(props: VoiceChannelProps) {
   );
 }
 
-function VoiceParticipants({ snapshot }: { snapshot: MobileVoiceSnapshot }) {
+function VoiceParticipants({
+  snapshot,
+  setParticipantMuted,
+}: {
+  snapshot: MobileVoiceSnapshot;
+  setParticipantMuted: (id: string, muted: boolean) => void;
+}) {
   const userId = getActiveSession()?.identity.userId;
   return (
     <View style={styles.cardBody}>
       <Text style={styles.subtitle}>Participantes: {snapshot.participants.length}</Text>
       <Text style={styles.hint}>Conexiones de audio: {snapshot.connectedPeers}</Text>
       {snapshot.participants.map((participant, index) => (
-        <Text key={participant.participant_id} style={styles.text}>
-          {participant.user_id === userId ? 'Tu cuenta' : `Participante ${index + 1}`} —{' '}
-          {voiceParticipantMicrophoneLabel(participant)}
-        </Text>
+        <View key={participant.participant_id}>
+          <Text style={styles.text}>
+            {participant.user_id === userId ? 'Tu cuenta' : `Participante ${index + 1}`} —{' '}
+            {voiceParticipantMicrophoneLabel(participant)}
+          </Text>
+          {participant.participant_id !== snapshot.participantId && (
+            <ServerButton
+              title={`${snapshot.locallyMutedParticipants.has(participant.participant_id) ? 'Volver a oír' : 'Silenciar para mí'} participante ${index + 1}`}
+              onPress={() =>
+                setParticipantMuted(
+                  participant.participant_id,
+                  !snapshot.locallyMutedParticipants.has(participant.participant_id),
+                )
+              }
+            />
+          )}
+        </View>
       ))}
     </View>
   );

@@ -19,6 +19,7 @@ type Props = Readonly<{
 
 const initial: VoiceRoomSnapshot = {
   status: 'idle',
+  locallyMutedParticipants: new Set(),
   participants: [],
   remoteStreams: new Map(),
   connectedPeers: 0,
@@ -89,7 +90,11 @@ function useVoiceAttempt({ serverId, channelId, refreshSession }: Props) {
     room.current?.setMuted(value);
   }
 
-  return { state, join, leave, setMuted };
+  function setParticipantMuted(id: string, muted: boolean) {
+    room.current?.setParticipantMuted(id, muted);
+  }
+
+  return { state, join, leave, setMuted, setParticipantMuted };
 }
 
 const labels = {
@@ -101,7 +106,13 @@ const labels = {
   error: 'No pudimos conectar la llamada.',
 };
 
-function VoiceParticipants({ state }: { state: VoiceRoomSnapshot }) {
+function VoiceParticipants({
+  state,
+  setParticipantMuted,
+}: {
+  state: VoiceRoomSnapshot;
+  setParticipantMuted: (id: string, muted: boolean) => void;
+}) {
   return (
     <div>
       <h2>Participantes ({state.participants.length})</h2>
@@ -109,6 +120,25 @@ function VoiceParticipants({ state }: { state: VoiceRoomSnapshot }) {
         {state.participants.map((person, index) => (
           <li key={person.participant_id}>
             Participante {index + 1} — {voiceParticipantMicrophoneLabel(person)}
+            {person.participant_id !== state.participantId && (
+              <button
+                type="button"
+                aria-label={`${state.locallyMutedParticipants.has(person.participant_id) ? 'Volver a oír' : 'Silenciar para mí'} participante ${index + 1}`}
+                aria-pressed={state.locallyMutedParticipants.has(
+                  person.participant_id,
+                )}
+                onClick={() =>
+                  setParticipantMuted(
+                    person.participant_id,
+                    !state.locallyMutedParticipants.has(person.participant_id),
+                  )
+                }
+              >
+                {state.locallyMutedParticipants.has(person.participant_id)
+                  ? 'Volver a oír'
+                  : 'Silenciar para mí'}
+              </button>
+            )}
           </li>
         ))}
       </ul>
@@ -155,7 +185,8 @@ function MicrophoneControls({
 }
 
 export function VoiceChannel(props: Props) {
-  const { state, join, leave, setMuted } = useVoiceAttempt(props);
+  const { state, join, leave, setMuted, setParticipantMuted } =
+    useVoiceAttempt(props);
   const busy = state.status === 'connecting' || state.status === 'microphone';
   return (
     <section className="voice-view">
@@ -187,7 +218,10 @@ export function VoiceChannel(props: Props) {
       {state.status === 'joined' && (
         <>
           <MicrophoneControls state={state} setMuted={setMuted} />
-          <VoiceParticipants state={state} />
+          <VoiceParticipants
+            state={state}
+            setParticipantMuted={setParticipantMuted}
+          />
         </>
       )}
       <div className="voice-audio">
