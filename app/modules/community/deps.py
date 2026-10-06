@@ -15,6 +15,14 @@ from app.modules.community.invitations import (
     InvitationService,
     InvitationUnavailableError,
 )
+from app.modules.community.moderation import (
+    ActiveMuteConflictError,
+    InvalidMuteExpiryError,
+    ModerationPermissionDeniedError,
+    ModerationService,
+    ModerationUnavailableError,
+)
+from app.modules.community.moderation_repository import SqlAlchemyModerationRepository
 from app.modules.community.repository import SqlAlchemyInvitationRepository
 
 
@@ -112,3 +120,34 @@ async def get_invitation_service(
             detail="Invitation link creation is unavailable",
             headers={"Cache-Control": "no-store"},
         ) from exc
+
+
+async def get_moderation_service(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AsyncIterator[ModerationService]:
+    """Compose moderation policy and expose only its stable HTTP failures.
+
+    The request session rolls back unexpected or rejected mutations. Translation
+    stays here so authorization and concurrency policy remain independent of
+    FastAPI, and every route keeps missing resources non-discoverable and private.
+    """
+    service = ModerationService(SqlAlchemyModerationRepository(session))
+    try:
+        yield service
+    except ModerationPermissionDeniedError as exc:
+        raise _moderation_error(403, "Missing required permission") from exc
+    except ModerationUnavailableError as exc:
+        raise _moderation_error(404, "Member mute unavailable") from exc
+    except ActiveMuteConflictError as exc:
+        raise _moderation_error(409, "Member already has an active mute") from exc
+    except InvalidMuteExpiryError as exc:
+        raise _moderation_error(422, "Mute expiry must be in the future") from exc
+
+
+def _moderation_error(status_code: int, detail: str) -> HTTPException:
+    """Build the non-cacheable response shared by moderation routes."""
+    return HTTPException(
+        status_code=status_code,
+        detail=detail,
+        headers={"Cache-Control": "no-store"},
+    )
