@@ -123,7 +123,7 @@ async def test_rabbitmq_revocation_consumer_declares_durable_instance_queue(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Retain revocations while one configured Communications instance is offline."""
-    from unittest.mock import AsyncMock, MagicMock
+    from unittest.mock import AsyncMock, MagicMock, call
 
     from app.core.config import RabbitMQSettings
     from app.integrations.rabbitmq import RabbitMQRevocationConsumer
@@ -157,8 +157,141 @@ async def test_rabbitmq_revocation_consumer_declares_durable_instance_queue(
         exclusive=False,
         auto_delete=False,
     )
-    assert queue.bind.await_count == 3
+    assert queue.bind.await_args_list == [
+        call(exchange, routing_key="servers.membership_changed.v1"),
+        call(exchange, routing_key="users.session_revoked.v1"),
+        call(exchange, routing_key="servers.channel_deleted.v1"),
+        call(exchange, routing_key="servers.permissions_changed.v1"),
+    ]
     queue.consume.assert_awaited_once_with(consumer._on_message)
+
+
+def _permissions_changed_event(*, user_id=None, server_id=None, access_version=4, restricted=True):
+    """Build the complete DIS-216 invalidation contract for consumer tests."""
+    return {
+        "id": str(uuid4()),
+        "type": "servers.permissions_changed.v1",
+        "occurred_at": "2026-10-06T12:00:00Z",
+        "payload": {
+            "server_id": str(server_id or uuid4()),
+            "user_id": str(user_id or uuid4()),
+            "membership_id": str(uuid4()),
+            "access_version": access_version,
+            "permissions": ["send_messages", "speak"],
+            "restricted": restricted,
+            "effective_until": "2026-10-06T12:30:00Z" if restricted else None,
+            "actor_id": str(uuid4()),
+            "changed_at": "2026-10-06T12:00:00Z",
+        },
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("restricted", [True, False])
+async def test_rabbitmq_revocation_consumer_dispatches_valid_permission_invalidation(
+    restricted: bool,
+) -> None:
+    """A complete DIS-216 event selects the affected user and server for revalidation."""
+    import json
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.core.config import RabbitMQSettings
+    from app.integrations.rabbitmq import RabbitMQRevocationConsumer
+
+    user_id, server_id = uuid4(), uuid4()
+    handler = AsyncMock()
+    settings = RabbitMQSettings(
+        host="localhost",
+        user="test",
+        password="pwd",  # type: ignore[arg-type]
+    )
+    consumer = RabbitMQRevocationConsumer(settings, handler)
+    message = MagicMock()
+    message.routing_key = "servers.permissions_changed.v1"
+    message.body = json.dumps(
+        _permissions_changed_event(user_id=user_id, server_id=server_id, restricted=restricted)
+    ).encode()
+    message.process.return_value.__aenter__ = AsyncMock()
+    message.process.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    await consumer._on_message(message)
+
+    handler.handle_permissions_changed.assert_awaited_once_with(user_id, server_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("type", "servers.membership_changed.v1"),
+        ("access_version", 0),
+        ("permissions", ["speak"]),
+        ("restricted", "true"),
+        ("effective_until", "not-a-date"),
+        ("actor_id", "not-a-uuid"),
+    ],
+)
+async def test_rabbitmq_revocation_consumer_discards_malformed_permission_event(
+    field: str, value: object
+) -> None:
+    """Poison invalidations never reach local enforcement or enter a retry loop."""
+    import json
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.core.config import RabbitMQSettings
+    from app.integrations.rabbitmq import RabbitMQRevocationConsumer
+
+    event = _permissions_changed_event()
+    if field == "type":
+        event[field] = value
+    else:
+        event["payload"][field] = value
+    handler = AsyncMock()
+    settings = RabbitMQSettings(
+        host="localhost",
+        user="test",
+        password="pwd",  # type: ignore[arg-type]
+    )
+    consumer = RabbitMQRevocationConsumer(settings, handler)
+    message = MagicMock()
+    message.routing_key = "servers.permissions_changed.v1"
+    message.body = json.dumps(event).encode()
+    message.process.return_value.__aenter__ = AsyncMock()
+    message.process.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    await consumer._on_message(message)
+
+    message.process.assert_called_once_with(requeue=True)
+    handler.handle_permissions_changed.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_rabbitmq_revocation_consumer_requeues_permission_handler_failure() -> None:
+    """A valid invalidation remains pending until local voice revalidation succeeds."""
+    import json
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.core.config import RabbitMQSettings
+    from app.integrations.rabbitmq import RabbitMQRevocationConsumer
+
+    handler = AsyncMock()
+    handler.handle_permissions_changed.side_effect = RuntimeError("voice cleanup failed")
+    settings = RabbitMQSettings(
+        host="localhost",
+        user="test",
+        password="pwd",  # type: ignore[arg-type]
+    )
+    consumer = RabbitMQRevocationConsumer(settings, handler)
+    message = MagicMock()
+    message.routing_key = "servers.permissions_changed.v1"
+    message.body = json.dumps(_permissions_changed_event()).encode()
+    message.process.return_value.__aenter__ = AsyncMock()
+    message.process.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    with pytest.raises(RuntimeError, match="voice cleanup failed"):
+        await consumer._on_message(message)
+
+    message.process.assert_called_once_with(requeue=True)
 
 
 @pytest.mark.asyncio
