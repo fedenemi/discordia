@@ -15,6 +15,7 @@ const runtime = vi.hoisted(() => ({
     close: ReturnType<typeof vi.fn>;
     leave: ReturnType<typeof vi.fn>;
     setMuted: ReturnType<typeof vi.fn>;
+    setParticipantMuted: ReturnType<typeof vi.fn>;
     options: {
       initialMuted?: boolean;
       onChange: (snapshot: VoiceRoomSnapshot) => void;
@@ -32,12 +33,14 @@ vi.mock('./voiceRoom', () => ({
       runtime.attempts.push(this);
     }
     setMuted = vi.fn();
+    setParticipantMuted = vi.fn();
     join = vi.fn(async () => this.emit('connecting'));
     close = vi.fn(() => this.emit('idle'));
     leave = vi.fn(() => this.emit('left'));
     emit(status: VoiceRoomSnapshot['status']) {
       this.options.onChange({
         status,
+        locallyMutedParticipants: new Set(),
         participants: [],
         remoteStreams: new Map(),
         microphone: {
@@ -82,6 +85,7 @@ describe('Web voice controls', () => {
     await act(async () => {
       runtime.attempts[0].options.onChange({
         status: 'joined',
+        locallyMutedParticipants: new Set(),
         participants: [],
         remoteStreams: new Map([['peer', {} as MediaStream]]),
         microphone: {
@@ -107,6 +111,7 @@ describe('Web voice controls', () => {
     await act(async () => {
       runtime.attempts[0].options.onChange({
         status: 'joined',
+        locallyMutedParticipants: new Set(),
         participants: [],
         remoteStreams: new Map(),
         microphone: {
@@ -143,6 +148,7 @@ it('renders local pending/failure separately from the roster and retains mute on
     status: 'joined',
     connectedPeers: 1,
     remoteStreams: new Map(),
+    locallyMutedParticipants: new Set(),
     participants: [{ participant_id: 'peer', user_id: 'other', muted: true }],
     microphone: {
       muted: false,
@@ -207,6 +213,7 @@ it('keeps local mute available while unmute is awaiting confirmation', async () 
     attempt.options.onChange({
       status: 'joined',
       connectedPeers: 1,
+      locallyMutedParticipants: new Set(),
       participants: [],
       remoteStreams: new Map(),
       microphone: {
@@ -220,4 +227,47 @@ it('keeps local mute available while unmute is awaiting confirmation', async () 
   expect(mute).toBeEnabled();
   fireEvent.click(mute);
   expect(attempt.setMuted).toHaveBeenCalledWith(true);
+});
+
+it('offers local mute only for remote participants and reflects unmute', async () => {
+  mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+  const attempt = runtime.attempts[0];
+  const snapshot: VoiceRoomSnapshot = {
+    status: 'joined',
+    participantId: 'self',
+    connectedPeers: 1,
+    participants: [
+      { participant_id: 'self', user_id: 'me' },
+      { participant_id: 'peer', user_id: 'other' },
+    ],
+    remoteStreams: new Map(),
+    locallyMutedParticipants: new Set(),
+    microphone: {
+      muted: false,
+      trackAvailable: true,
+      announcement: 'confirmed',
+    },
+  };
+  await act(async () => attempt.options.onChange(snapshot));
+  expect(
+    screen.queryByRole('button', { name: 'Silenciar para mí participante 1' }),
+  ).toBeNull();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Silenciar para mí participante 2' }),
+  );
+  expect(attempt.setParticipantMuted).toHaveBeenCalledWith('peer', true);
+  await act(async () =>
+    attempt.options.onChange({
+      ...snapshot,
+      locallyMutedParticipants: new Set(['peer']),
+    }),
+  );
+  const unmute = screen.getByRole('button', {
+    name: 'Volver a oír participante 2',
+  });
+  expect(unmute).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(unmute);
+  expect(attempt.setParticipantMuted).toHaveBeenCalledWith('peer', false);
+  expect(attempt.setMuted).not.toHaveBeenCalled();
 });

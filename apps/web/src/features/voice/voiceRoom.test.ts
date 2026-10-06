@@ -169,7 +169,10 @@ describe('Web voice room', () => {
       ).type,
     ).toBe('offer');
     expect(connections).toHaveLength(1);
-    const remote = { getTracks: () => [] } as unknown as MediaStream;
+    const remote = {
+      getAudioTracks: () => [],
+      getTracks: () => [],
+    } as unknown as MediaStream;
     connections[0].ontrack?.({ streams: [remote] } as unknown as RTCTrackEvent);
     await vi.waitFor(() => expect(states.at(-1)?.remoteStreams.size).toBe(1));
     expect(states.at(-1)?.participants).toHaveLength(2);
@@ -312,6 +315,7 @@ describe('Web departure races', () => {
     await vi.waitFor(() => expect(connections).toHaveLength(1));
     const stopRemote = vi.fn();
     const remote = {
+      getAudioTracks: () => [],
       getTracks: () => [{ stop: stopRemote }],
     } as unknown as MediaStream;
     connections[0].ontrack?.({ streams: [remote] } as unknown as RTCTrackEvent);
@@ -492,6 +496,7 @@ it('mutes and resumes the outgoing track without closing incoming audio or login
   await vi.waitFor(() => expect(connections).toHaveLength(1));
   const stopRemote = vi.fn();
   const remote = {
+    getAudioTracks: () => [],
     getTracks: () => [{ stop: stopRemote }],
   } as unknown as MediaStream;
   connections[0].ontrack?.({ streams: [remote] } as unknown as RTCTrackEvent);
@@ -616,4 +621,61 @@ it('immediately remutes the browser track while an unmute ACK is pending', async
   expect(track.enabled).toBe(false);
   ack(socket.sent.at(-1)!);
   room.close();
+});
+
+it('mutes only the selected receiver, applies late tracks and forgets departed participants', async () => {
+  const states: VoiceRoomSnapshot[] = [];
+  const { room } = createRoom((state) => states.push(state));
+  await room.join();
+  const socket = sockets[0];
+  await joined(socket);
+  const third = '123e4567-e89b-42d3-a456-426614174004';
+  const roster = (ids: string[]) =>
+    socket.receive({
+      type: 'voice_participants',
+      server_id: server,
+      channel_id: channel,
+      participants: ids.map((id) => ({ participant_id: id, user_id: channel })),
+    });
+  roster([alice, bob, third]);
+  await vi.waitFor(() => expect(connections).toHaveLength(2));
+  await vi.waitFor(() => expect(states.at(-1)?.participants).toHaveLength(3));
+  const before = socket.sent.length;
+  const selected = { enabled: true, stop: vi.fn() };
+  const other = { enabled: true, stop: vi.fn() };
+  const incoming = (peer: FakePeer, audio: typeof selected) =>
+    peer.ontrack?.({
+      track: audio,
+      streams: [{ getAudioTracks: () => [audio], getTracks: () => [audio] }],
+    } as unknown as RTCTrackEvent);
+  room.setParticipantMuted(bob, true);
+  incoming(connections[0], selected);
+  incoming(connections[1], other);
+  expect(selected.enabled).toBe(false);
+  expect(other.enabled).toBe(true);
+  expect(track.enabled).toBe(true);
+  expect(socket.sent).toHaveLength(before);
+  expect(connections[0].close).not.toHaveBeenCalled();
+  room.setParticipantMuted(alice, true);
+  room.setParticipantMuted('unknown', true);
+  expect([...states.at(-1)!.locallyMutedParticipants]).toEqual([bob]);
+  room.setParticipantMuted(bob, false);
+  expect(selected.enabled).toBe(true);
+  room.setParticipantMuted(bob, true);
+  roster([alice, third]);
+  await vi.waitFor(() =>
+    expect(states.at(-1)!.locallyMutedParticipants.size).toBe(0),
+  );
+  // Reappearing participation starts audible; the old callback cannot mute it.
+  roster([alice, bob, third]);
+  await vi.waitFor(() => expect(connections).toHaveLength(3));
+  const replacement = { enabled: true, stop: vi.fn() };
+  incoming(connections[2], replacement);
+  expect(replacement.enabled).toBe(true);
+  room.setParticipantMuted(bob, true);
+  room.leave();
+  expect(states.at(-1)!.locallyMutedParticipants.size).toBe(0);
+  expect(getActiveSession()).toBeDefined();
+  room.setParticipantMuted(bob, true);
+  expect(states.at(-1)!.locallyMutedParticipants.size).toBe(0);
 });

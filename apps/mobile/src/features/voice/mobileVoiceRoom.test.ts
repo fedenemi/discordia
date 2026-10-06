@@ -65,6 +65,9 @@ class FakePeer {
   connectionState = 'new';
   signalingState = 'stable';
   remoteDescription: { type: string; sdp: string } | null = null;
+  ontrack?: (event: unknown) => void;
+  receivers: { track: { kind: string; enabled: boolean } }[] = [];
+  getReceivers = () => this.receivers;
   onicecandidate?: (event: unknown) => void;
   onconnectionstatechange?: () => void;
   addTrack = vi.fn();
@@ -557,4 +560,47 @@ it('immediately remutes the native track while an unmute ACK is pending', async 
   ack(socket.sent.at(-1)!);
   await settle();
   room.close();
+});
+
+it('locally silences one native receiver without signaling, and resets on departure', async () => {
+  const { room, states } = createRoom();
+  await room.join();
+  const socket = await admit();
+  const third = '123e4567-e89b-42d3-a456-426614174004';
+  await roster(socket, [alice, bob, third]);
+  const before = socket.sent.length;
+  const selected = { kind: 'audio', enabled: true };
+  const other = { kind: 'audio', enabled: true };
+  room.setParticipantMuted(bob, true);
+  peers[0].receivers.push({ track: selected });
+  peers[0].ontrack?.({ track: selected });
+  peers[1].receivers.push({ track: other });
+  peers[1].ontrack?.({ track: other });
+  expect(selected.enabled).toBe(false);
+  expect(other.enabled).toBe(true);
+  expect(track.enabled).toBe(true);
+  expect(socket.sent).toHaveLength(before);
+  expect(peers[0].close).not.toHaveBeenCalled();
+  room.setParticipantMuted(alice, true);
+  room.setParticipantMuted('unknown', true);
+  expect([...states.at(-1)!.locallyMutedParticipants]).toEqual([bob]);
+  room.setParticipantMuted(bob, false);
+  expect(selected.enabled).toBe(true);
+  room.setParticipantMuted(bob, true);
+  await roster(socket, [alice, third]);
+  expect(states.at(-1)!.locallyMutedParticipants.size).toBe(0);
+  await roster(socket, [alice, bob, third]);
+  const replacement = { kind: 'audio', enabled: true };
+  peers[2].receivers.push({ track: replacement });
+  peers[2].ontrack?.({ track: replacement });
+  expect(replacement.enabled).toBe(true);
+  // A departed peer's late event must not change a replacement's audio.
+  peers[0].ontrack?.({ track: replacement });
+  expect(replacement.enabled).toBe(true);
+  room.setParticipantMuted(bob, true);
+  room.leave();
+  expect(states.at(-1)!.locallyMutedParticipants.size).toBe(0);
+  expect(getActiveSession()).toBeDefined();
+  room.setParticipantMuted(bob, true);
+  expect(states.at(-1)!.locallyMutedParticipants.size).toBe(0);
 });

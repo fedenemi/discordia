@@ -126,6 +126,10 @@ explicit rejoin within the screen starts with that choice. Both Communications
 instances need the DIS-204 contract. See [control and verification](docs/voice-microphone.md)
 and [ADR 0015](docs/adr/0015-own-microphone-control.md).
 
+Both clients offer local participant mute without changing the sender or login.
+See [local playback controls](docs/local-voice-audio.md) and
+[ADR 0016](docs/adr/0016-local-participant-audio.md).
+
 Both clients offer explicit leave and pending-join cancellation without leaving
 the channel screen or ending login. See [departure behavior](docs/voice-departure.md)
 and [ADR 0014](docs/adr/0014-explicit-voice-departure.md).
