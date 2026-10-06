@@ -272,7 +272,9 @@ async def _handle_send_message(
     """Authorize, commit, and fan out a new channel message.
 
     Servers checks membership and write permission for this specific channel. Once
-    persistence commits, delivery unavailable must not pretend the write failed.
+    persistence commits, delivery unavailable must not pretend the write failed. The
+    command retains no mute state, so a future unmute or PostgreSQL expiry is resolved
+    only by the next current Servers decision without disconnecting the socket.
     """
     try:
         cmd = SendMessageCommand.model_validate(data)
