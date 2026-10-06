@@ -2,8 +2,9 @@
 
 The HTTP request commits authoritative state and an outbox row together. This
 worker sends stable events later, so a broker outage cannot undo an accepted
-join or deletion. Broker confirmation can precede the database progress update;
-consumers must handle a repeated event ID.
+join, moderation change, or deletion. Broker confirmation can precede the database
+progress update; consumers must handle a repeated event ID and requery Servers for
+current authority after permission invalidation.
 """
 
 import asyncio
@@ -24,6 +25,7 @@ from app.modules.community.repository import record_purge_acknowledgement
 logger = logging.getLogger(__name__)
 DELETION_EVENT = "servers.channel_deleted.v1"
 MEMBERSHIP_EVENT = "servers.membership_changed.v1"
+PERMISSIONS_EVENT = "servers.permissions_changed.v1"
 HISTORY_ACK = "communications.channel_history_deleted.v1"
 STATE_ACK = "notifications.channel_state_deleted.v1"
 
@@ -41,7 +43,7 @@ class CommunityOutboxPublisherWorker:
 
     ``SKIP LOCKED`` lets another Servers process work without publishing the same
     row concurrently. A rollback after a crash releases the row for retry. No retry
-    is terminal: an inaccessible broker must leave accepted deletion work visible.
+    is terminal: an inaccessible broker must leave accepted community work visible.
     """
 
     def __init__(
@@ -78,7 +80,9 @@ class CommunityOutboxPublisherWorker:
             row = await session.scalar(
                 select(CommunityOutbox)
                 .where(
-                    CommunityOutbox.event_type.in_((DELETION_EVENT, MEMBERSHIP_EVENT)),
+                    CommunityOutbox.event_type.in_(
+                        (DELETION_EVENT, MEMBERSHIP_EVENT, PERMISSIONS_EVENT)
+                    ),
                     CommunityOutbox.published_at.is_(None),
                     CommunityOutbox.failed_at.is_(None),
                     CommunityOutbox.available_at <= now,
@@ -90,11 +94,7 @@ class CommunityOutboxPublisherWorker:
             if row is None:
                 return False
             row.attempt_count += 1
-            payload = dict(row.payload)
-            # Notifications requires canonical UTC Z timestamps on the shared wire.
-            timestamp_key = "requested_at" if row.event_type == DELETION_EVENT else "changed_at"
-            event_time = datetime.fromisoformat(str(payload[timestamp_key]))
-            payload[timestamp_key] = event_time.astimezone(UTC).isoformat().replace("+00:00", "Z")
+            payload = _canonical_payload(row.event_type, dict(row.payload))
             body = json.dumps(
                 {
                     "id": str(row.id),
@@ -117,6 +117,25 @@ class CommunityOutboxPublisherWorker:
                 row.published_at = datetime.now(UTC)
                 row.last_error_code = None
             return True
+
+
+def _canonical_payload(event_type: str, payload: dict[str, object]) -> dict[str, object]:
+    """Normalize contract timestamps while preserving the committed payload.
+
+    The database stores aware ISO strings, but the shared event wire requires UTC
+    ``Z`` timestamps. Permission invalidation has both change and optional expiry
+    times; a null expiry on manual revoke must remain null rather than gain a lease.
+    """
+    keys = ["requested_at"] if event_type == DELETION_EVENT else ["changed_at"]
+    if event_type == PERMISSIONS_EVENT:
+        keys.append("effective_until")
+    for key in keys:
+        value = payload.get(key)
+        if value is None:
+            continue
+        event_time = datetime.fromisoformat(str(value))
+        payload[key] = event_time.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    return payload
 
 
 class HistoryDeletedPayload(BaseModel):
