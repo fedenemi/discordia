@@ -306,6 +306,7 @@ sequenceDiagram
     participant Servers
     participant Broker as RabbitMQ voice routes
     participant Other as VoiceRooms B
+    participant Peer as Other client
     Client->>Rooms: voice_join over authenticated /ws
     Rooms->>Servers: connect_voice decision
     Servers-->>Rooms: current admission
@@ -318,4 +319,25 @@ sequenceDiagram
     Client->>Rooms: directed offer / answer / ICE
     Rooms->>Broker: authorized peer signal
     Broker->>Other: forward only to admitted target socket
+    Client->>Rooms: voice_set_microphone for own participant
+    Rooms->>Servers: current connect_voice decision
+    Rooms->>Broker: full sequenced roster with muted state
+    Rooms-->>Client: voice_microphone_set (local acceptance)
+    Broker->>Other: updated roster
+    Other-->>Peer: voice_participants / authorized voice_presence
 ```
+
+### Own microphone declarations
+
+`VoiceRooms` owns each participant's temporary `muted` state, independently of
+other tabs/devices. The authenticated socket can assign only its own current
+participant after a fresh Servers `connect_voice` check; identity is rechecked
+after permission and broker awaits. `voice_microphone_set` confirms local
+acceptance after publishing, while the existing full process snapshots distribute
+state to peers and authorized observers. Sequence fences and periodic discovery
+remain the ordering and recovery mechanism. Reconnect creates a new participant
+with the state supplied by its new join. No MongoDB write or session change occurs.
+The flag reports client intent; audio track control stays in Web/Android.
+See [ADR 0005](adr/0005-own-microphone-state.md) and the
+[wire contract](voice-protocol.md#own-microphone-state), including coordinated
+replacement/rollback of the two backend instances.
