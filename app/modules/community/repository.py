@@ -1,10 +1,10 @@
-"""Persistence operations for server creation and current access decisions."""
+"""Persist community state and resolve current authoritative access decisions."""
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, exists, or_, select, true, tuple_, update
+from sqlalchemy import and_, exists, func, or_, select, true, tuple_, update
 from sqlalchemy import delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +15,7 @@ from app.modules.community.models import (
     ChannelDeletion,
     CommunityOutbox,
     Invitation,
+    MemberMute,
     Membership,
     MembershipRole,
     Role,
@@ -286,18 +287,38 @@ def _channel_access_filter(permission: str):
     than the creator identity, so a completed transfer is reflected
     immediately. Other members must have current role grants; ``administrator``
     bypasses permission-specific grants. Ordinary members need visibility plus
-    the requested send or voice-connect grant, possibly from different roles:
+    the requested send, voice-connect, or speak grant, possibly from different roles:
     knowing a hidden channel's ID must not authorize entry. Channel kind is a
-    separate constraint, so even an owner cannot connect to a text channel.
+    separate constraint, so even an owner cannot use a voice operation on text.
+    Temporary mute state is deliberately applied outside this grant predicate so
+    owner or administrator shortcuts cannot bypass the send/speak restriction.
     """
 
     owner = Membership.id == Server.owner_membership_id
     administrator = _permission_grant_exists(Membership.id, Server.id, "administrator")
     view_channels = _permission_grant_exists(Membership.id, Server.id, "view_channels")
-    if permission in ("send_messages", "connect_voice"):
+    if permission in ("send_messages", "connect_voice", "speak"):
         requested_grant = _permission_grant_exists(Membership.id, Server.id, permission)
         return or_(owner, administrator, and_(view_channels, requested_grant))
     return or_(owner, administrator, view_channels)
+
+
+def _active_mute_exists():
+    """Correlate the current membership with an unrevoked, unexpired mute.
+
+    PostgreSQL evaluates ``now()`` in the same statement as membership, grants,
+    and channel kind. The exclusive comparison makes the restriction inactive at
+    the exact deadline without a cleanup job or application-side cache.
+    """
+
+    return exists(
+        select(MemberMute.id).where(
+            MemberMute.server_id == Server.id,
+            MemberMute.membership_id == Membership.id,
+            MemberMute.revoked_at.is_(None),
+            MemberMute.expires_at > func.clock_timestamp(),
+        )
+    )
 
 
 async def find_internal_channel_access(
@@ -320,11 +341,13 @@ async def find_internal_channel_access(
     """
 
     access_conditions = [_channel_access_filter(permission)]
+    if permission in ("send_messages", "speak"):
+        access_conditions.append(~_active_mute_exists())
     if server_id is not None:
         access_conditions.append(Server.id == server_id)
     if permission == "send_messages":
         access_conditions.append(Channel.kind == "text")
-    elif permission == "connect_voice":
+    elif permission in ("connect_voice", "speak"):
         access_conditions.append(Channel.kind == "voice")
     statement = (
         select(
