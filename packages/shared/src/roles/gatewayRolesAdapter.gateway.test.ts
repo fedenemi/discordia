@@ -1,0 +1,326 @@
+import { readFileSync } from 'node:fs';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { clearActiveSession, setActiveSession } from '../auth/activeSession';
+import {
+  createGatewaySessionClient,
+  type AuthenticatedSession,
+} from '../auth/gatewaySessionClient';
+import { createGatewayRolesAdapter } from './gatewayRolesAdapter';
+import { validateRoleName, type ServerRole } from './roles';
+import { baseline } from './testFixtures';
+
+// Only the narrow App runner supplies these. Never silently skip live acceptance.
+const gatewayInput = process.env.DISCORDIA_ROLE_TEST_GATEWAY_URL;
+const stateFile = process.env.DISCORDIA_ROLE_TEST_STATE_FILE;
+if (!gatewayInput || !stateFile) {
+  throw new Error(
+    'Role Gateway acceptance requires both test-only runtime inputs.',
+  );
+}
+const gateway = new URL(gatewayInput);
+if (
+  gateway.protocol !== 'http:' ||
+  !['127.0.0.1', 'localhost'].includes(gateway.hostname) ||
+  !gateway.port ||
+  gateway.pathname !== '/' ||
+  gateway.search ||
+  gateway.hash ||
+  gateway.username ||
+  gateway.password
+) {
+  throw new Error(
+    'Role acceptance requires the disposable public loopback Gateway origin.',
+  );
+}
+// The DIS-174 bootstrap file contains credentials: project only its public IDs.
+const privateState: unknown = JSON.parse(readFileSync(stateFile, 'utf8'));
+if (
+  !privateState ||
+  typeof privateState !== 'object' ||
+  !('server_id' in privateState) ||
+  !('default_role_id' in privateState) ||
+  typeof privateState.server_id !== 'string' ||
+  typeof privateState.default_role_id !== 'string'
+) {
+  throw new Error('Role acceptance bootstrap metadata is incomplete.');
+}
+const server = privateState.server_id;
+const defaultId = privateState.default_role_id;
+const path = `/api/v1/servers/${server}/roles`;
+const requests: { method: string; path: string; status: number }[] = [];
+const publicFetch: typeof fetch = async (input, init) => {
+  const url = new URL(
+    typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.href
+        : input.url,
+  );
+  if (url.origin !== gateway.origin)
+    throw new Error('App role acceptance attempted a non-Gateway request.');
+  const headers = new Headers(init?.headers);
+  let reservedHeader = false;
+  headers.forEach((_value, key) => {
+    if (key.startsWith('x-discordia-')) reservedHeader = true;
+  });
+  if (reservedHeader) {
+    throw new Error('App supplied a reserved trusted identity header.');
+  }
+  const response = await fetch(input, init);
+  requests.push({
+    method: init?.method ?? 'GET',
+    path: url.pathname,
+    status: response.status,
+  });
+  return response;
+};
+const sessionClient = createGatewaySessionClient({
+  apiBaseUrl: gateway.origin,
+  refreshTokenDelivery: 'body',
+  fetch: publicFetch,
+});
+const adapter = createGatewayRolesAdapter({
+  apiBaseUrl: gateway.origin,
+  fetch: publicFetch,
+});
+const signal = () => new AbortController().signal;
+const postCount = () =>
+  requests.filter(
+    (request) => request.method === 'POST' && request.path === path,
+  ).length;
+let owner: AuthenticatedSession;
+let member: AuthenticatedSession;
+let outsider: AuthenticatedSession;
+let created: ServerRole;
+let duplicate: ServerRole;
+
+beforeAll(async () => {
+  // Known disposable accounts come from the existing DIS-174 fixture SQL.
+  const login = (email: string) =>
+    sessionClient.createSession({
+      email,
+      password: 'role-catalog-test-only-password',
+    });
+  owner = await login('role-owner@example.test');
+  member = await login('role-member@example.test');
+  outsider = await login('role-outsider@example.test');
+});
+afterAll(clearActiveSession);
+
+describe(
+  'App role adapter through real Gateway, Users and DIS-174 Servers',
+  { concurrent: false, shuffle: false },
+  () => {
+    it('creates one authoritative tail role, refreshes its ID and preserves the bootstrap default', async () => {
+      setActiveSession(owner);
+      const initial = await adapter.list(server, null, signal());
+      expect(initial.nextCursor).toBeNull();
+      expect(initial.roles).toHaveLength(1);
+      const bootstrap = initial.roles[0];
+      expect(bootstrap).toMatchObject({
+        id: defaultId,
+        name: 'Member',
+        isDefault: true,
+        permissions: baseline,
+        version: 1,
+        hierarchyPosition: 0,
+      });
+      const before = postCount();
+      created = await adapter.create(
+        server,
+        { name: '  App Role  TEAM  ' },
+        signal(),
+      );
+      expect(postCount() - before).toBe(1);
+      expect(requests.at(-1)?.status).toBe(201);
+      expect(created).toMatchObject({
+        serverId: server,
+        name: 'App Role  TEAM',
+        permissions: baseline,
+        version: 1,
+        hierarchyPosition: bootstrap.hierarchyPosition + 1,
+        isDefault: false,
+      });
+      expect(Object.keys(created).sort()).toEqual([
+        'hierarchyPosition',
+        'id',
+        'isDefault',
+        'name',
+        'permissions',
+        'serverId',
+        'version',
+      ]);
+      const refreshed = await adapter.list(server, null, signal());
+      expect(refreshed.roles).toEqual([bootstrap, created]);
+      // Observable rows, not Gateway retries configuration, prove this ordinary create.
+      expect(refreshed.roles.length - initial.roles.length).toBe(1);
+      expect(
+        refreshed.roles.filter((role) => role.isDefault).map((role) => role.id),
+      ).toEqual([defaultId]);
+    });
+
+    it('allows a deliberately repeated equal name as a second distinct role', async () => {
+      setActiveSession(owner);
+      const before = postCount();
+      duplicate = await adapter.create(
+        server,
+        { name: created.name },
+        signal(),
+      );
+      expect(postCount() - before).toBe(1);
+      expect(duplicate.id).not.toBe(created.id);
+      expect(duplicate.name).toBe(created.name);
+      expect(duplicate.hierarchyPosition).toBe(created.hierarchyPosition + 1);
+      const refreshed = await adapter.list(server, null, signal());
+      expect(refreshed.roles.map((role) => role.id)).toEqual([
+        defaultId,
+        created.id,
+        duplicate.id,
+      ]);
+    });
+
+    it('lets an ordinary member list but denies creation without changing rows', async () => {
+      setActiveSession(member);
+      const before = await adapter.list(server, null, signal());
+      expect(before.roles.map((role) => role.id)).toEqual([
+        defaultId,
+        created.id,
+        duplicate.id,
+      ]);
+      const posts = postCount();
+      await expect(
+        adapter.create(server, { name: 'Denied' }, signal()),
+      ).rejects.toMatchObject({ code: 'forbidden' });
+      expect(requests.at(-1)?.status).toBe(403);
+      expect(postCount() - posts).toBe(1);
+      const after = await adapter.list(server, null, signal());
+      expect(after.roles.map((role) => role.id)).toEqual(
+        before.roles.map((role) => role.id),
+      );
+      expect(after.roles).toHaveLength(before.roles.length);
+    });
+
+    it('denies outsider catalog and create without leaking server information', async () => {
+      setActiveSession(outsider);
+      await expect(adapter.list(server, null, signal())).rejects.toMatchObject({
+        code: 'unavailable',
+      });
+      expect(requests.at(-1)?.status).toBe(404);
+      await expect(
+        adapter.create(server, { name: 'Outsider' }, signal()),
+      ).rejects.toMatchObject({ code: 'unavailable' });
+      expect(requests.at(-1)?.status).toBe(404);
+      setActiveSession(owner);
+      expect((await adapter.list(server, null, signal())).roles).toHaveLength(
+        3,
+      );
+    });
+
+    it('rejects malformed original names locally without sending and verifies Gateway 422', async () => {
+      setActiveSession(owner);
+      const malformed = '\nInvalid';
+      expect(validateRoleName(malformed).input).toBeUndefined();
+      const before = requests.length;
+      await expect(
+        adapter.create(server, { name: malformed }, signal()),
+      ).rejects.toMatchObject({ code: 'invalid_input' });
+      expect(requests).toHaveLength(before);
+      const response = await publicFetch(`${gateway.origin}${path}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${owner.accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ name: malformed }),
+        cache: 'no-store',
+      });
+      expect(response.status).toBe(422);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      await expect(
+        adapter.list(server, '00000000-0000-4000-8000-000000999999', signal()),
+      ).rejects.toMatchObject({ code: 'invalid_cursor' });
+      expect(requests.at(-1)?.status).toBe(422);
+      expect((await adapter.list(server, null, signal())).roles).toHaveLength(
+        3,
+      );
+    });
+
+    it('exercises every bounded page after seeding >50 role fixtures through the owning Gateway contract', async () => {
+      setActiveSession(owner);
+      // Fixture setup remains through Servers' public contract in the owning
+      // disposable DB. It requires no production internals or fixture RPC.
+      const fixtureRoles: ServerRole[] = [];
+      for (let index = 0; index < 51; index += 1) {
+        const before = postCount();
+        fixtureRoles.push(
+          await adapter.create(
+            server,
+            { name: `Pagination fixture ${index}` },
+            signal(),
+          ),
+        );
+        expect(postCount() - before).toBe(1);
+      }
+      setActiveSession(member);
+      const all: ServerRole[] = [];
+      const cursors = new Set<string>();
+      let cursor: string | null = null;
+      for (let pageNumber = 0; pageNumber < 3; pageNumber += 1) {
+        const page = await adapter.list(server, cursor, signal());
+        expect(page.roles.length).toBeLessThanOrEqual(50);
+        if (pageNumber === 0) expect(page.roles).toHaveLength(50);
+        all.push(...page.roles);
+        if (page.nextCursor === null) break;
+        expect(page.nextCursor).toBe(page.roles.at(-1)?.id);
+        expect(cursors.has(page.nextCursor)).toBe(false);
+        cursors.add(page.nextCursor);
+        cursor = page.nextCursor;
+      }
+      expect(all).toHaveLength(54);
+      expect(new Set(all.map((role) => role.id)).size).toBe(54);
+      expect(all.map((role) => role.id)).toEqual([
+        defaultId,
+        created.id,
+        duplicate.id,
+        ...fixtureRoles.map((role) => role.id),
+      ]);
+      for (let index = 1; index < all.length; index += 1) {
+        const previous = all[index - 1];
+        const current = all[index];
+        expect(
+          current.hierarchyPosition > previous.hierarchyPosition ||
+            (current.hierarchyPosition === previous.hierarchyPosition &&
+              current.id > previous.id),
+        ).toBe(true);
+      }
+      expect(cursors.size).toBe(1);
+    });
+
+    it('sends nothing for missing local session and receives real 401 after revocation', async () => {
+      clearActiveSession();
+      const before = requests.length;
+      await expect(adapter.list(server, null, signal())).rejects.toMatchObject({
+        code: 'session_expired',
+      });
+      await expect(
+        adapter.create(server, { name: 'Missing session' }, signal()),
+      ).rejects.toMatchObject({ code: 'session_expired' });
+      expect(requests).toHaveLength(before);
+      setActiveSession(member);
+      await sessionClient.revokeCurrentSession(member.refreshToken);
+      // Keep the genuine now-revoked access session locally to exercise Gateway.
+      await expect(adapter.list(server, null, signal())).rejects.toMatchObject({
+        code: 'session_expired',
+      });
+      expect(requests.at(-1)?.status).toBe(401);
+      await expect(
+        adapter.create(server, { name: 'Revoked session' }, signal()),
+      ).rejects.toMatchObject({ code: 'session_expired' });
+      expect(requests.at(-1)?.status).toBe(401);
+      setActiveSession(owner);
+      const first = await adapter.list(server, null, signal());
+      const last = await adapter.list(server, first.nextCursor, signal());
+      expect(first.roles.length + last.roles.length).toBe(54);
+    });
+  },
+);
