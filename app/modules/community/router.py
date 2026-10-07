@@ -1,4 +1,4 @@
-"""HTTP transport for server and channel operations."""
+"""HTTP transport for community server, role, channel, and invitation operations."""
 
 from typing import Annotated
 from uuid import UUID
@@ -24,6 +24,7 @@ from app.modules.community.deps import (
     get_invitation_service,
 )
 from app.modules.community.invitations import InvitationService, InvitationUnavailableError
+from app.modules.community.roles import create_role, list_roles
 from app.modules.community.schemas import (
     AdminServerListQuery,
     AdminServerListResponse,
@@ -34,6 +35,7 @@ from app.modules.community.schemas import (
     CreateChannelRequest,
     CreatedInvitationResponse,
     CreateInvitationRequest,
+    CreateRoleRequest,
     CreateServerRequest,
     CreateServerResponse,
     DeleteChannelRequest,
@@ -41,6 +43,9 @@ from app.modules.community.schemas import (
     InvitationPageRequest,
     InvitationPageResponse,
     RedeemInvitationRequest,
+    RoleListQuery,
+    RoleListResponse,
+    RoleResponse,
     ServerListQuery,
     ServerListResponse,
     ServerNavigationResponse,
@@ -366,6 +371,66 @@ async def reactivate_server_endpoint(
     result = await reactivate_server(
         SqlAlchemyServerSuspensionRepository(session), actor, server_id
     )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.get(
+    "/{server_id}/roles",
+    response_model=RoleListResponse,
+    summary="List the current server role catalog",
+    description=(
+        "Return bounded role metadata to any current member of an active server. "
+        "Pages use ascending hierarchy_position and role UUID; the cursor is the "
+        "last role UUID from the preceding page and is not an authorization token. "
+        "Every page reflects current state, and a removed or invalid cursor requires "
+        "restarting from the first page."
+    ),
+    responses={
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server not found"},
+        422: {"description": "Invalid query or role list cursor"},
+    },
+)
+async def list_roles_endpoint(
+    server_id: UUID,
+    query: Annotated[RoleListQuery, Query()],
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> RoleListResponse:
+    """Keep current membership-dependent catalog pages out of shared caches."""
+    result = await list_roles(session, user_id, server_id, query.limit, query.cursor)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.post(
+    "/{server_id}/roles",
+    response_model=RoleResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a server role",
+    description=(
+        "Create an unassigned, non-default role with the five bootstrap member "
+        "grants. Current owners and administrators may create it; a manage_roles "
+        "member must already hold every initial grant. The unwrapped response uses "
+        "the common seven-field role object."
+    ),
+    responses={
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server not found"},
+        422: {"description": "Invalid role name or request fields"},
+    },
+)
+async def create_role_endpoint(
+    server_id: UUID,
+    body: CreateRoleRequest,
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> RoleResponse:
+    """Delegate role policy and return only after its transaction commits."""
+    result = await create_role(session, user_id, server_id, body)
     response.headers["Cache-Control"] = "no-store"
     return result
 
