@@ -85,14 +85,26 @@ consumes this capability; no administrative UI or new service boundary is introd
 
 `GET /api/v1/servers/{server_id}` returns a server-owned navigation contract:
 `categories` plus channels that each carry `category_id`, current `topic`, and
-optimistic `version`, as well as `can_delete_channels` for the current member.
+optimistic `version`, as well as `can_delete_channels` and `can_manage_messages`
+for the current member.
 Categories are listed in stable creation order so a client can reconstruct
 groups after a reload. General is synthetic rather than a `categories` row:
-`category_id: null` places a channel there. Servers derives the presentation
-capability from ownership, `manage_channels`, or `administrator`; channel
+`category_id: null` places a channel there. Servers derives the channel-deletion
+hint from ownership, `manage_channels`, or `administrator`; channel
 mutations check the rule again because membership and roles may change after
 navigation is loaded. The response is `Cache-Control: no-store` because both
-channel visibility and this UI hint are specific to the current member.
+channel visibility and these UI hints are specific to the current member.
+
+The message-moderation hint reuses the same effective grant read. It is true
+for the owner or a member with `administrator`, or for an ordinary member with
+both `view_channels` and `manage_messages`, including grants supplied by different
+assigned roles. Sending permission is unnecessary. This server-wide hint is only
+for presentation: Communications checks current channel visibility and persisted
+authorship on each deletion, then uses the existing internal moderation decision
+for a foreign message. Clients may expose author-owned deletion independently of
+the hint. A later permission change appears on the next navigation read; an earlier
+true hint never authorizes a mutation. Older clients ignore the additive field,
+and newer clients must treat its absence from an older server as no moderation hint.
 
 ### Staff suspension
 
