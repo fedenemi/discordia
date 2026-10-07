@@ -1,8 +1,9 @@
-"""Persist server-scoped role creation and bounded role-catalog pages.
+"""Persist role creation, bounded catalogs, and membership assignments.
 
 The application service owns membership and grant policy. This adapter uses
-the existing SQLAlchemy models and the active server row as a mutation fence;
-the service keeps the resulting role and grant rows in one transaction.
+the active server row as the mutation fence, then locks scoped child rows in
+stable order. Assignment state, the access counter, and pending event intent
+remain in the caller's PostgreSQL transaction.
 """
 
 from uuid import UUID
@@ -10,7 +11,14 @@ from uuid import UUID
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.community.models import Role, RolePermission, Server
+from app.modules.community.models import (
+    CommunityOutbox,
+    Membership,
+    MembershipRole,
+    Role,
+    RolePermission,
+    Server,
+)
 
 
 async def lock_server(session: AsyncSession, server_id: UUID) -> Server | None:
@@ -122,3 +130,137 @@ async def read_role_page(
         for role_id, permission in rows:
             grants[role_id].append(permission)
     return roles, grants, has_more
+
+
+async def lock_assignment_memberships(
+    session: AsyncSession,
+    server_id: UUID,
+    actor_user_id: UUID,
+    target_membership_id: UUID,
+) -> tuple[Membership | None, Membership | None]:
+    """Lock current actor and scoped target memberships in stable UUID order.
+
+    The service calls this only after the server fence and role-management
+    check. Filtering both references by ``server_id`` prevents a foreign
+    membership ID from being resolved, while locking both rows in ID order
+    cooperates with other server-first child mutations.
+    """
+    statement = (
+        select(Membership)
+        .where(
+            Membership.server_id == server_id,
+            or_(
+                Membership.user_id == actor_user_id,
+                Membership.id == target_membership_id,
+            ),
+        )
+        .order_by(Membership.id)
+        .with_for_update()
+    )
+    rows = list((await session.execute(statement)).scalars().all())
+    actor = next((row for row in rows if row.user_id == actor_user_id), None)
+    target = next((row for row in rows if row.id == target_membership_id), None)
+    return actor, target
+
+
+async def lock_role(session: AsyncSession, server_id: UUID, role_id: UUID) -> Role | None:
+    """Lock a role only inside the authorized server's existing mutation fence.
+
+    Role rows and their grant children are resolved after membership policy.
+    The server predicate makes an absent or foreign role indistinguishable to
+    the application service, and the caller rechecks authority after this lock.
+    """
+    result = await session.execute(
+        select(Role).where(Role.server_id == server_id, Role.id == role_id).with_for_update()
+    )
+    return result.scalar_one_or_none()
+
+
+async def read_role_permissions(session: AsyncSession, role_id: UUID) -> set[str]:
+    """Read only a locked target role's explicit grants for the manager ceiling.
+
+    Assignment changes do not edit permission rows or ``Role.version``. The
+    server fence keeps this bounded grant set stable against compliant role
+    mutations until the assignment transaction commits.
+    """
+    result = await session.execute(
+        select(RolePermission.permission)
+        .where(RolePermission.role_id == role_id)
+        .order_by(RolePermission.permission)
+    )
+    return {row[0] for row in result}
+
+
+async def lock_assignment(
+    session: AsyncSession,
+    server_id: UUID,
+    membership_id: UUID,
+    role_id: UUID,
+) -> MembershipRole | None:
+    """Lock the exact scoped assignment after actor, member, and role checks.
+
+    The server fence also serializes the absent-pair case, where PostgreSQL has
+    no row to lock. This lookup therefore supports checked idempotent retries
+    without a duplicate insert or an assignment-state race.
+    """
+    result = await session.execute(
+        select(MembershipRole)
+        .where(
+            MembershipRole.server_id == server_id,
+            MembershipRole.membership_id == membership_id,
+            MembershipRole.role_id == role_id,
+        )
+        .with_for_update()
+    )
+    return result.scalar_one_or_none()
+
+
+async def persist_assignment_change(
+    session: AsyncSession,
+    server: Server,
+    membership_id: UUID,
+    role_id: UUID,
+    actor_user_id: UUID,
+    assigned: bool,
+    assignment: MembershipRole | None,
+    changed_at: str,
+) -> None:
+    """Write one real pair transition with its counter and pending event intent.
+
+    The caller holds server, membership, and role locks plus any existing pair
+    lock; the server fence also serializes absence. After no-ops are rejected,
+    the pair, one access-version increment, and one outbox intent flush in one
+    transaction; the caller commits them, so failures roll back all three. The
+    intent remains pending because the publisher does not deliver this event type.
+    """
+    if assigned:
+        if assignment is not None:
+            raise ValueError("A persisted grant must change an absent assignment")
+        session.add(
+            MembershipRole(
+                server_id=server.id,
+                membership_id=membership_id,
+                role_id=role_id,
+                assigned_by_user_id=actor_user_id,
+            )
+        )
+    else:
+        if assignment is None:
+            raise ValueError("A persisted removal must change an existing assignment")
+        await session.delete(assignment)
+
+    server.access_version += 1
+    session.add(
+        CommunityOutbox(
+            server_id=server.id,
+            event_type="servers.permissions_changed.v1",
+            access_version=server.access_version,
+            payload={
+                "server_id": str(server.id),
+                "access_version": server.access_version,
+                "actor_id": str(actor_user_id),
+                "changed_at": changed_at,
+            },
+        )
+    )
+    await session.flush()
