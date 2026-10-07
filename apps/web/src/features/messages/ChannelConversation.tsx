@@ -59,6 +59,8 @@ export function ChannelConversation({
   return (
     <section
       className="messages-view"
+      data-server-id={serverId}
+      data-channel-id={channelId}
     >
       <button className="servers-back" onClick={back}>
         ← {serverName}
@@ -144,6 +146,7 @@ export function ChannelConversation({
               className={message.own ? 'message message--own' : 'message'}
               key={message.id}
               data-sequence={message.sequence}
+              tabIndex={-1}
             >
               <div className="message-avatar" aria-hidden="true">
                 {message.own ? 'VO' : 'MI'}

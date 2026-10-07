@@ -45,6 +45,38 @@ function moveMenuFocus(event: React.KeyboardEvent<HTMLDivElement>) {
   buttons[next]?.focus();
 }
 
+/** Restore focus only when removal destroys an open menu in the same conversation.
+ * Closing for an editor/dialog leaves its trigger mounted, so those controls keep
+ * their own focus. A conversation change must not use the old message's sequence
+ * to move focus, even when React reuses its surrounding section.
+ */
+function useRemovedMenuFocus(
+  message: ChannelMessage,
+  trigger: RefObject<HTMLButtonElement | null>,
+) {
+  useEffect(() => {
+    const button = trigger.current;
+    const conversation = button?.closest<HTMLElement>('.messages-view');
+    return () => {
+      if (
+        button &&
+        !button.isConnected &&
+        conversation?.isConnected &&
+        conversation.dataset.serverId === message.serverId &&
+        conversation.dataset.channelId === message.channelId
+      )
+        restoreMessageFocus(message.id, message.sequence);
+    };
+  }, [
+    message.id,
+    message.sequence,
+    message.serverId,
+    message.channelId,
+    trigger,
+  ]);
+}
+
+/** Portals escape list clipping; close on outside input or viewport movement. */
 function useMessageMenu(
   opened: boolean,
   trigger: RefObject<HTMLButtonElement | null>,
@@ -123,6 +155,7 @@ function ActionMenu({
   trigger: RefObject<HTMLButtonElement | null>;
   position: { top: number; left: number };
 }) {
+  useRemovedMenuFocus(message, trigger);
   return createPortal(
     <div
       ref={menu}
