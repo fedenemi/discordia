@@ -65,7 +65,8 @@ VALUES
 ('00000000-0000-4000-8000-000000000176', 'role-outsider@example.test', :'password_hash', 'active', false, 1),
 ('00000000-0000-4000-8000-000000000177', 'role-peer@example.test', :'password_hash', 'active', false, 1),
 ('00000000-0000-4000-8000-000000000178', 'role-manager@example.test', :'password_hash', 'active', false, 1),
-('00000000-0000-4000-8000-000000000179', 'role-administrator@example.test', :'password_hash', 'active', false, 1);
+('00000000-0000-4000-8000-000000000179', 'role-administrator@example.test', :'password_hash', 'active', false, 1),
+('00000000-0000-4000-8000-000000000180', 'role-stranger@example.test', :'password_hash', 'active', false, 1);
 INSERT INTO profiles (user_id, display_name, bio)
 VALUES
 ('00000000-0000-4000-8000-000000000174', 'Role owner', ''),
@@ -73,7 +74,8 @@ VALUES
 ('00000000-0000-4000-8000-000000000176', 'Role outsider', ''),
 ('00000000-0000-4000-8000-000000000177', 'Role peer', ''),
 ('00000000-0000-4000-8000-000000000178', 'Role manager', ''),
-('00000000-0000-4000-8000-000000000179', 'Role administrator', '');
+('00000000-0000-4000-8000-000000000179', 'Role administrator', ''),
+('00000000-0000-4000-8000-000000000180', 'Role stranger', '');
 SQL
 unset password_hash
 "${compose[@]}" exec -T servers python /test-support/role-permissions-probe.py bootstrap
