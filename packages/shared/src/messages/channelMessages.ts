@@ -22,6 +22,11 @@ export type EditChannelMessage = Readonly<{
   content: string;
 }>;
 
+export type DeleteChannelMessage = Readonly<{
+  channelId: string;
+  messageId: string;
+}>;
+
 export type SendChannelMessage = Readonly<{
   serverId: string;
   channelId: string;
@@ -57,6 +62,8 @@ export type ChannelMessagesConnection = Readonly<{
   send(command: SendChannelMessage): Promise<ChannelMessage>;
   /** Existing read/send fixtures can omit editing; real and mutation fixtures implement it. */
   edit?(command: EditChannelMessage): Promise<ChannelMessage>;
+  /** Read/send fixtures may omit deletion; real connections return a persisted tombstone. */
+  delete?(command: DeleteChannelMessage): Promise<ChannelMessage>;
   close(): void;
 }>;
 
