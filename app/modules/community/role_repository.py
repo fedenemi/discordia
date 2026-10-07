@@ -227,12 +227,12 @@ async def persist_assignment_change(
 ) -> None:
     """Write one real pair transition with its counter and pending event intent.
 
-    The caller holds server, membership, role, and any existing pair locks; the
-    server fence serializes absence. After no-ops are rejected, the assignment
-    pair, access version, and event intent flush in one transaction; the caller
-    commits it, so rollback before commit leaves all three unchanged. A separately
-    configured worker may later attempt publication, but flush, commit, or HTTP
-    success does not promise broker confirmation or downstream refresh or eviction.
+    The caller holds server, membership, role and existing pair locks; the server
+    fence serializes absence. After rejecting no-ops, pair, access version and
+    intent flush in one transaction. The caller commits; rollback before commit
+    leaves all three unchanged. A configured worker may later attempt publication.
+    Flush, commit and HTTP success do not guarantee broker confirmation,
+    downstream refresh or eviction.
     """
     if assigned:
         if assignment is not None:
