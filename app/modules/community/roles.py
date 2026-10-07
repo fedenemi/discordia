@@ -1,8 +1,10 @@
-"""Apply current member policy for role creation and catalog reads.
+"""Apply current member policy for role creation, selection, and catalog reads.
 
 Routers delegate transport validation here, and persistence stays in
-``role_repository``. A creation checks authority only after taking the server
-fence; a catalog read checks membership before looking up its cursor or role data.
+``role_repository``. Mutations take the shared server fence before checking
+current authority; catalog reads check membership before looking up a cursor or
+role data. Default selection changes future join policy without rewriting
+current assignments or emitting an access-change event.
 """
 
 from uuid import UUID
@@ -16,6 +18,7 @@ from app.modules.community.schemas import (
     CreateRoleRequest,
     RoleListResponse,
     RoleResponse,
+    SelectDefaultRoleRequest,
 )
 
 _INITIAL_ROLE_PERMISSIONS = frozenset(repository._DEFAULT_ROLE_PERMISSIONS)
@@ -99,6 +102,54 @@ async def create_role(
     return response
 
 
+async def select_default_role(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+    request: SelectDefaultRoleRequest,
+) -> RoleResponse:
+    """Select a same-server role for later joins after fresh locked checks.
+
+    The server row fence orders selection with invitation joins and cooperating
+    role writers. Membership and the actor's explicit grant union are read only
+    after acquiring it; an owner or administrator bypasses the target-grant
+    ceiling, while a manage_roles member may select only grants they already
+    hold. This ordering hides target details from non-managers and makes even a
+    repeated selection revalidate current authority.
+
+    Only ``Server.default_role_id`` changes. Existing membership assignments,
+    role versions, ``access_version``, and permission events remain untouched;
+    a join before the commit gets the old role and a join after gets the new
+    role. The session commits before success and retains rollback ownership on
+    persistence failure.
+    """
+    server = await role_repository.lock_server(session, server_id)
+    if server is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
+    await _require_active_member(session, user_id, server_id)
+    is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
+    owner_or_admin = is_owner or "administrator" in permissions
+    if not owner_or_admin and "manage_roles" not in permissions:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing required permission",
+        )
+    role = await role_repository.find_role(session, server_id, request.role_id)
+    if role is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
+    role_permissions = await role_repository.read_role_permissions(session, role.id)
+    if not owner_or_admin and not set(role_permissions).issubset(permissions):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing required permission",
+        )
+    if server.default_role_id != role.id:
+        await role_repository.set_default_role(session, server, role.id)
+    response = _role_response(role, role_permissions, server.default_role_id)
+    await session.commit()
+    return response
+
+
 async def list_roles(
     session: AsyncSession,
     user_id: UUID,
@@ -115,7 +166,7 @@ async def list_roles(
     server = await _require_active_member(session, user_id, server_id)
     anchor = None
     if cursor is not None:
-        anchor = await role_repository.find_role_cursor(session, server_id, cursor)
+        anchor = await role_repository.find_role(session, server_id, cursor)
         if anchor is None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
