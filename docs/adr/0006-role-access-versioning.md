@@ -2,8 +2,10 @@
 
 Status: accepted Servers-owned contract for role access versioning. Role deletion
 and temporary member-mute changes persist permission-change intents with their
-state and access-version updates. The publisher and consumers for this event
-remain unimplemented.
+state and access-version updates. The existing publisher maps and selects this
+event type and calls the configured transport when the RabbitMQ worker starts.
+The publisher path is covered only through a mocked call here: that evidence does
+not establish RabbitMQ delivery, and no permission-change consumer is implemented.
 
 The deletion route and its server-first persistence flow are described in the
 [role administration architecture](../architecture.md#role-creation-catalog-default-selection-and-deletion)
@@ -35,13 +37,16 @@ These are snapshots, not permission leases; later requests read current state.
 Suspension filters access decisions while retaining the server's memberships
 and role state.
 
-The outbox schema already allows `servers.permissions_changed.v1`, but that
-allowlist permits rows to be stored, and role deletion persists this event intent
-for each committed deletion. The current publisher selects
-`channel_deleted`, `membership_changed`, and `access_changed` rows; it has no
-timestamp mapping for `permissions_changed`, so it does not publish this type.
-Notifications currently consumes membership events, not permission-change
-events. This contract does not enable publication or consumption.
+The outbox schema allows `servers.permissions_changed.v1`, and role deletion
+persists this event intent for each committed deletion. The publisher maps this
+type to `changed_at`, and its due-row selector includes the mapped event types.
+Application startup starts the transport and worker only when RabbitMQ settings
+are present. For a permission-change row, pending status can mean the worker is
+not configured or started, the broker is absent or unavailable, or retry,
+routing, confirmation, or database progress is outstanding. It does not mean the
+event type lacks a timestamp mapping or selector entry. Notifications currently
+consumes membership events, not permission-change events, and no permission-
+change consumer is implemented.
 
 ## Decision
 
@@ -121,6 +126,12 @@ additive unknown fields within v1, consistently with the existing event
 contracts. The timestamp and ID checks apply to the parsed values, not just to
 JSON syntax.
 
+Role-deletion events contain exactly the four payload fields above. The
+member-mute producer adds separate member-scoped fields under
+[ADR0005](0005-temporary-member-mutes.md); its `effective_until` field is
+optional, normalized to UTC when present, and an explicit null remains null.
+That mute-specific field is not part of a role-deletion payload.
+
 The envelope maps to the existing `CommunityOutbox` row: `id` is the stable row
 ID, `type` is `event_type`, `occurred_at` is `created_at`, and the payload's
 `server_id` and `access_version` match the row columns and committed server
@@ -179,10 +190,12 @@ intent pending. Broker confirmation can precede the database commit that marks
 the row published, so a crash can publish the same stable event ID again.
 `SKIP LOCKED` and retries do not guarantee per-server delivery order,
 contiguous versions, exactly-once effects, or completed downstream handling.
-Enabling this event requires a publisher timestamp mapping and selection for
-`permissions_changed`, plus publisher tests. The schema allowlist alone does
-not enable delivery. Required consumer bindings must exist before relying on
-mandatory publication.
+The timestamp mapping and row selection for `permissions_changed` are
+implemented, as is envelope construction and the call to a mocked publisher in
+the focused unit test. Runtime publication still depends on RabbitMQ settings,
+worker startup, broker availability, routing, and confirmation; a mock call does
+not demonstrate that RabbitMQ received the event. Required consumer bindings
+must exist before relying on mandatory publication.
 
 ### Future invalidation and membership ordering
 
@@ -242,22 +255,23 @@ cross-service atomic permission lease is introduced.
 
 The examples in this ADR are illustrative fixtures, not executable validation.
 Existing focused checks substantiate current access and persistence behavior,
-and role-deletion tests cover the scoped producer. No check proves permission-event
-publication or consumer delivery.
+and role-deletion tests cover the scoped producer. No check proves permission-
+event delivery to RabbitMQ or downstream consumer handling.
 
 | Case | Existing evidence | Required follow-up evidence |
 | --- | --- | --- |
 | Current owner/admin decisions, explicit grants, cross-server and denied access, role-grant union, channel visibility, membership loss, current version reads, moderation without send, and channel-kind constraints | [Internal access provider tests](../../tests/integration/test_internal_access_provider.py). | No new behavior is claimed by this ADR. |
 | Same-server references, restricted role deletion, positive versions, scoped persistence, and rollback invariants | [Community schema tests](../../tests/integration/test_community_schema.py) and [model tests](../../tests/test_models.py). | These are schema/model evidence, not role mutation or outbox-atomicity evidence. |
-| Existing event envelope, membership routing, suspension mapping, and stable retry IDs | [Community event tests](../../tests/modules/community/test_community_events.py). | They do not prove `permissions_changed` mapping or publication; add that evidence only when a later change enables the publisher type. |
+| Permission-change publisher construction and canonical payload mapping | [`test_permissions_event_keeps_invalidation_payload_and_stable_identity`](../../tests/modules/community/test_community_events.py) runs the worker with a mocked publisher and checks the stable event ID, envelope, payload, and UTC timestamp normalization, including a mute's `effective_until`. | This proves the mocked publisher call and payload construction only. It does not connect to RabbitMQ, prove broker delivery, or exercise a downstream consumer. Source mapping and selection are implemented; transport and consumer evidence remain separate. |
 | Identical permission replacement; already-present grant; absent removal; repeated deletion; rejected command | [Role-deletion service tests](../../tests/modules/community/test_role_deletion_service.py), [role-deletion integration tests](../../tests/integration/test_role_deletion.py), and the [Gateway role contract runner](../../scripts/assert-role-catalog-contract.sh) with its [probe](../../scripts/support/role-catalog-probe.py) cover deletion. These test sources do not establish that validation passed. | DIS-190 implements scoped absent-role outcomes and prevents a repeat from producing another version increment or intent after fresh authorization checks. Permission replacement and assignment no-ops remain future tests under DIS-178 and DIS-182. |
 | Permission edit on an unassigned role; empty or redundant assignment change | None for these role mutations. | Future mutation tests under DIS-178 or DIS-182. |
-| Deleting multiple assignments and permissions advances once and stores one version-13 event | [Role-deletion integration tests](../../tests/integration/test_role_deletion.py) and [role-deletion concurrency tests](../../tests/integration/test_role_deletion_concurrency.py) cover scoped cleanup and serialization; the exact example remains illustrative. | Role deletion stages one outbox intent and one access-version increment for the whole operation. The event remains pending because the current publisher does not select this type. |
+| Deleting multiple assignments and permissions advances once and stores one version-13 event | [Role-deletion integration tests](../../tests/integration/test_role_deletion.py) and [role-deletion concurrency tests](../../tests/integration/test_role_deletion_concurrency.py) cover scoped cleanup and serialization; the exact example remains illustrative. The integration assertion checks the deletion payload's exact four keys and normalized `changed_at`. | Role deletion stages one outbox intent and one access-version increment for the whole operation. The stored row is not evidence of broker delivery; the mocked publisher test above is the current publisher-call evidence. |
 | Concurrent committed role mutations receive distinct increments; rollback leaves no version or intent | The suspension repository demonstrates the existing server-first lock and atomic state/version/event pattern; [role-deletion concurrency tests](../../tests/integration/test_role_deletion_concurrency.py) cover the deletion fence. These sources do not establish that full validation passed. | Role deletion is serialized with one increment and intent; equivalent tests remain with DIS-178 and DIS-182. |
 | Default-role assignment on a join remains inside its membership event, without a synthetic permission event | Existing join/bootstrap behavior remains owned by DIS-127; default-role selection remains owned by DIS-186. | Preserve join coverage there; selection changes future-join policy and creates no permission event. |
-| Stable retry of this event, duplicate or reversed delivery, lower/higher versions, gaps, malformed fields, conflicting ID/version, and permission version 12 before membership version 11 | Current event tests cover existing event types only; no permission consumer is implemented. | Future publisher tests when enabled and consumer tests under separately scoped consumer work. |
+| Stable retry of this event, duplicate or reversed delivery, lower/higher versions, gaps, malformed fields, conflicting ID/version, and permission version 12 before membership version 11 | The focused event test checks a stable ID and mocked call only; no permission consumer or real-broker delivery check is implemented here. | Broker-delivery and consumer behavior require separate evidence and consumer tests under separately scoped work. |
 
-Role-deletion tests cover the scoped producer, transaction, and server-fence
-behavior. They do not prove that the current publisher emits this event or that
-any downstream consumer invalidates access; those capabilities remain outside
-this service contract.
+Role-deletion integration tests cover the scoped producer, exact four-key
+payload, transaction, and server-fence behavior. The focused event test covers
+canonical envelope construction and a mocked publisher call. Neither proves
+RabbitMQ delivery, and no downstream consumer test proves access invalidation;
+those capabilities remain outside this service contract.
