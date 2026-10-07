@@ -232,6 +232,64 @@ describe('Web message deletion controls', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(test.remove).toHaveBeenCalledTimes(2);
   });
+  it.each([1, 2])(
+    'restores focus after remote deletion while message %i menu is open',
+    async (sequence) => {
+      const test = fixture();
+      show(test, true);
+      await screen.findByText(own.content!);
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: `Acciones del mensaje ${sequence}`,
+        }),
+      );
+      expect(screen.getByRole('menu').contains(document.activeElement)).toBe(
+        true,
+      );
+      act(() => test.emit(tombstone(sequence === 1 ? own : foreign)));
+      expect(screen.queryByRole('menu')).toBeNull();
+      const target =
+        sequence === 1
+          ? screen.getByText(foreign.content!).closest('article')
+          : screen.getByRole('textbox', { name: 'Mensaje para #general' });
+      expect(target).toHaveFocus();
+      expect(test.remove).not.toHaveBeenCalled();
+    },
+  );
+  it('keeps editor focus when closing the actions menu to edit', async () => {
+    const test = fixture();
+    show(test);
+    await screen.findByText(own.content!);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Acciones del mensaje 1' }),
+    );
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Editar mensaje' }));
+    expect(
+      screen.getByRole('textbox', { name: 'Editar mensaje' }),
+    ).toHaveFocus();
+  });
+  it('does not restore an old menu focus into a reused conversation after navigation', async () => {
+    const test = fixture();
+    const view = show(test);
+    await screen.findByText(own.content!);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Acciones del mensaje 1' }),
+    );
+    view.rerender(
+      <ChannelConversation
+        serverName="Community"
+        serverId="server"
+        channelId="another-channel"
+        channelName="another"
+        adapter={test.adapter}
+        back={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(
+      screen.getByRole('textbox', { name: 'Mensaje para #another' }),
+    ).not.toHaveFocus();
+  });
   it('keeps safe errors and offers an explicit retry', async () => {
     const test = fixture();
     test.remove.mockRejectedValueOnce(
