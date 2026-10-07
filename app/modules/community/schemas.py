@@ -1,4 +1,4 @@
-"""Transport shapes for community creation, access decisions, and role catalogs."""
+"""Transport shapes for community creation, access decisions, and role administration."""
 
 import base64
 import binascii
@@ -416,6 +416,19 @@ class SelectDefaultRoleRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     role_id: UUID
+
+
+class DeleteRoleRequest(BaseModel):
+    """Require only the caller's last observed role revision for deletion."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: StrictInt = Field(
+        gt=0,
+        le=9223372036854775807,
+        description="Positive signed 64-bit role revision returned by the role catalog",
+        json_schema_extra={"maximum": 9223372036854775807},
+    )
 
 
 class RoleListQuery(BaseModel):
