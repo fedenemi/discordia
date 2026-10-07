@@ -102,15 +102,20 @@ Notifications to serve unread snapshots for both old and new communities.
 
 Channel deletion commits an immediate access fence and a durable outbox row.
 Local Compose supplies `RABBITMQ_*` settings so the background publisher can
-send `servers.channel_deleted.v1`, `servers.membership_changed.v1`, and
-`servers.access_changed.v1`, and Servers can consume the two owner receipts.
-Without broker settings the outbox remains pending; the HTTP response never
-means a downstream projection or session invalidation is already complete. See the
+send `servers.channel_deleted.v1`, `servers.membership_changed.v1`,
+`servers.access_changed.v1`, and `servers.permissions_changed.v1`, and Servers
+can consume the two owner receipts. Without broker settings the outbox remains
+pending. The common worker maps and selects permission-change rows when it starts
+with RabbitMQ settings; an intent can remain pending while the broker is absent
+or unavailable, retry/progress is outstanding, or routing and confirmation have
+not completed. The HTTP response never means a downstream projection or session
+invalidation is already complete. See the
 [deletion event decision](docs/adr/0002-channel-deletion-events.md).
 
 The [role access versioning contract](docs/adr/0006-role-access-versioning.md)
 also applies to future role-permission changes. DIS-216 activates publication for
-member mutes; other role-edit producers and Notifications consumption remain
+member mutes. The same publisher now selects role-deletion permission intents;
+permission-edit and assignment producers and permission-change consumers remain
 pending.
 
 Applying or manually revoking a member mute commits the mute state, increments
@@ -118,7 +123,8 @@ the server `access_version`, and adds a `servers.permissions_changed.v1` outbox
 row in the same transaction. Broker publication is retried with a stable event
 ID. Consumers must requery Servers; the event is an invalidation notice rather
 than permission authority. The existing `RABBITMQ_*` settings publish this event,
-so DIS-216 adds no configuration variables.
+so DIS-216 adds no configuration variables. Its member-scoped payload may carry
+`effective_until`; role-deletion events use a separate server-scoped payload.
 
 | Endpoint | Local process | Docker Compose |
 | --- | --- | --- |
@@ -307,14 +313,19 @@ and creates no second version increment or outbox intent.
 
 Each successful deletion advances `Server.access_version` once and stores one
 `servers.permissions_changed.v1` outbox intent in the same transaction,
-including for an empty or unassigned role. Its payload records `server_id`,
-`access_version`, the authenticated `actor_id`, and UTC `changed_at`. A fresh
+including for an empty or unassigned role. Its payload contains exactly the
+four required keys: `server_id`, `access_version`, the authenticated `actor_id`,
+and UTC `changed_at`. A fresh
 Servers access decision observes the committed role removal, while an
-overlapping grant from another role remains effective. On this selected base,
-the event publisher does not select permission-change rows, so the intent stays
-pending. This response does not promise proactive socket eviction or unread
-refresh, and an in-flight access decision may finish from its earlier
-snapshot. The set-based cleanup keeps affected members out of Python, but
+overlapping grant from another role remains effective. The common worker maps
+`changed_at` and selects permission-change rows when it starts with RabbitMQ
+settings. A committed intent can remain pending while the broker is absent or
+unavailable, retry/progress is outstanding, or routing and confirmation have
+not completed. Pending status reflects publication progress; the event type is
+mapped and selected. Publication does not promise downstream
+consumption, proactive socket eviction, or unread refresh, and an in-flight
+access decision may finish from its earlier snapshot. The set-based cleanup
+keeps affected members out of Python, but
 PostgreSQL holds the server mutation lock while it removes the child rows.
 
 The extended [role contract runner](scripts/assert-role-catalog-contract.sh)
