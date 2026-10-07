@@ -12,6 +12,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -96,6 +97,7 @@ def bootstrap():
     owner = login("role-owner@example.test")
     member = login("role-member@example.test")
     outsider = login("role-outsider@example.test")
+    stranger = login("role-stranger@example.test")
     status, body, _ = request(
         "POST",
         "/api/v1/servers",
@@ -108,6 +110,7 @@ def bootstrap():
         "member": member["access_token"],
         "member_refresh": member["refresh_token"],
         "outsider": outsider["access_token"],
+        "stranger": stranger["access_token"],
         "server_id": body["server"]["id"],
         "default_role_id": body["server"]["default_role_id"],
     }
@@ -311,6 +314,10 @@ def revoked():
         state["member"],
     )
     assert status == 401 and body["code"] == "invalid_session", "Revoked selection session accepted"
+    status, body, _ = request(
+        "DELETE", path + "/" + state["default_role_id"], {"version": 1}, state["member"]
+    )
+    assert status == 401 and body["code"] == "invalid_session", "Revoked deletion session accepted"
 
 
 def unavailable():
@@ -327,6 +334,189 @@ def unavailable():
         state["owner"],
     )
     assert status == 503 and body["code"] == "session_validation_unavailable"
+    status, body, _ = request(
+        "DELETE",
+        f"/api/v1/servers/{state['server_id']}/roles/{state['default_role_id']}",
+        {"version": 1},
+        state["owner"],
+    )
+    assert status == 503 and body["code"] == "session_validation_unavailable"
+
+
+def prepare_deletion():
+    """Create a target through Gateway before fixture-only assignment/grant seeding."""
+    state = json.loads(STATE.read_text())
+    target = servers_result(
+        request(
+            "POST",
+            f"/api/v1/servers/{state['server_id']}/roles",
+            {"name": "Delete assigned"},
+            state["owner"],
+        ),
+        201,
+    )
+    role_object(target, state)
+    state["deletion_role_id"] = target["id"]
+    STATE.write_text(json.dumps(state))
+    STATE.chmod(0o600)
+
+
+def deletion_denials():
+    """Reject stale/default/forged/nonmember requests before comparing private SQL counts."""
+    state = json.loads(STATE.read_text())
+    path = f"/api/v1/servers/{state['server_id']}/roles/"
+    target = path + state["deletion_role_id"]
+    for forged in (None, {"X-Discordia-User-Id": OWNER, "X-Discordia-Is-Staff": "true"}):
+        servers_result(
+            request("DELETE", target, {"version": 1}, state["member"], forged),
+            403,
+            {"detail": "Missing required permission"},
+        )
+    servers_result(
+        request("DELETE", target, {"version": 1}, state["stranger"]),
+        404,
+        {"detail": "Server not found"},
+    )
+    servers_result(
+        request("DELETE", target, {"version": 2}, state["owner"]),
+        409,
+        {"detail": "Role version conflict"},
+    )
+    for version in (1, 2):
+        servers_result(
+            request(
+                "DELETE", path + state["default_role_id"], {"version": version}, state["owner"]
+            ),
+            409,
+            {"detail": "Default role cannot be deleted"},
+        )
+    for version in (None, True, "1", 0, 2**63):
+        servers_result(request("DELETE", target, {"version": version}, state["owner"]), 422)
+    status, body, _ = request("DELETE", target, {"version": 1})
+    assert status == 401 and body["code"] == "invalid_session", "Deletion session bypass"
+    servers_result(
+        request(
+            "DELETE",
+            target,
+            {"version": 1},
+            extra_headers={"X-Discordia-User-Id": OWNER},
+            origin="http://servers:8000",
+        ),
+        401,
+        {"code": "invalid_gateway", "message": "Request must use the API Gateway."},
+    )
+    member = "00000000-0000-4000-8000-000000000175"
+    assert current_access(state, member, "manage_messages")[0] == 200
+
+
+def current_access(state, actor, permission):
+    """Use private runtime service authentication; never print headers or credentials."""
+    header = os.environ.get("INTERNAL_SERVICE_AUTH_HEADER", "X-Service-Authorization")
+    return request(
+        "POST",
+        "/internal/v1/channel-access-decisions",
+        {
+            "user_id": actor,
+            "server_id": state["server_id"],
+            "channel_id": state["deletion_before"]["text_channel_id"],
+            "permission": permission,
+        },
+        extra_headers={header: os.environ["INTERNAL_SERVICE_CREDENTIAL"]},
+        origin="http://servers:8000",
+    )
+
+
+def deletion_success():
+    """Delete an assigned target, repeat safely, and observe fresh unique/overlapping access."""
+    state = json.loads(STATE.read_text())
+    path = f"/api/v1/servers/{state['server_id']}/roles/{state['deletion_role_id']}"
+    body = servers_result(request("DELETE", path, {"version": 1}, state["owner"]), 204)
+    assert body is None, "Deletion returned a body"
+    servers_result(
+        request("DELETE", path, {"version": 1}, state["owner"]),
+        404,
+        {"detail": "Role not found"},
+    )
+    member = "00000000-0000-4000-8000-000000000175"
+    denied = current_access(state, member, "manage_messages")
+    assert denied[0] == 404 and denied[1] == {"allowed": False}, "Deleted grant survived"
+    view = current_access(state, member, "view_channels")
+    assert view[0] == 200 and view[1]["access_version"] == 3, "Overlapping grant disappeared"
+    assert current_access(state, OWNER, "manage_messages")[0] == 200, "Owner bypass disappeared"
+
+
+def bootstrap_deletion():
+    """The earlier real selection permits deleting the originally bootstrapped default."""
+    state = json.loads(STATE.read_text())
+    path = f"/api/v1/servers/{state['server_id']}/roles/{state['bootstrap_role_id']}"
+    assert servers_result(request("DELETE", path, {"version": 1}, state["owner"]), 204) is None
+    servers_result(
+        request("DELETE", path, {"version": 1}, state["owner"]),
+        404,
+        {"detail": "Role not found"},
+    )
+    servers_result(
+        request("DELETE", path, {"version": 1}, state["member"]),
+        403,
+        {"detail": "Missing required permission"},
+    )
+    catalog = servers_result(request("GET", path.rsplit("/", 1)[0], token=state["owner"]), 200)
+    assert [role["id"] for role in catalog["roles"]] == [state["default_role_id"]]
+    assert catalog["roles"][0]["is_default"] is True
+    outsider = "00000000-0000-4000-8000-000000000176"
+    assert current_access(state, outsider, "view_channels")[0] == 200, "Selected join lost access"
+
+
+def deletion_snapshot(mode):
+    """Assert private SQL observations without exposing sessions or credential-bearing state."""
+    state = json.loads(STATE.read_text())
+    snapshot = json.load(sys.stdin)
+    if mode == "before":
+        assert snapshot["access_version"] == 2 and len(snapshot["roles"]) == 3
+        target = state["deletion_role_id"]
+        assert len([row for row in snapshot["assignments"] if row["role_id"] == target]) == 2
+        assert len([row for row in snapshot["permissions"] if row["role_id"] == target]) == 6
+        state["deletion_before"] = snapshot
+    elif mode in {"denied", "unchanged"}:
+        previous = state["deletion_before"] if mode == "denied" else state["post_deletion_snapshot"]
+        assert snapshot == previous, "Rejected deletion changed owned state"
+    else:
+        before = state["deletion_before"] if mode == "after" else state["post_deletion_snapshot"]
+        target = state["deletion_role_id"] if mode == "after" else state["bootstrap_role_id"]
+        event = assert_deletion_cleanup(before, snapshot, target)
+        assert_permission_intent(event, state, snapshot["access_version"])
+        state["post_deletion_snapshot"] = snapshot
+    STATE.write_text(json.dumps(state))
+    STATE.chmod(0o600)
+
+
+def assert_deletion_cleanup(before, after, target):
+    """Compare all scoped child state and require exactly one conservative increment/intent."""
+    assert after["access_version"] == before["access_version"] + 1
+    for key in ("roles", "permissions", "assignments"):
+        id_key = "id" if key == "roles" else "role_id"
+        assert after[key] == [row for row in before[key] if row[id_key] != target]
+    for key in ("default_role_id", "memberships", "text_channel_id", "invitation_uses"):
+        assert after[key] == before[key], "Deletion changed unrelated state"
+    prior = {row["id"]: row for row in before["events"]}
+    assert {row["id"]: row for row in after["events"] if row["id"] in prior} == prior
+    events = [row for row in after["events"] if row["id"] not in prior]
+    assert len(events) == 1, "Deletion did not emit exactly one intent"
+    return events[0]
+
+
+def assert_permission_intent(event, state, version):
+    """Check the persisted server-wide wire contract without claiming broker delivery."""
+    assert event["event_type"] == "servers.permissions_changed.v1"
+    assert event["access_version"] == version
+    payload = event["payload"]
+    assert set(payload) == {"server_id", "access_version", "actor_id", "changed_at"}
+    assert payload["server_id"] == event["server_id"] == state["server_id"]
+    assert payload["actor_id"] == OWNER
+    assert type(payload["access_version"]) is int and payload["access_version"] == version
+    assert payload["changed_at"].endswith("Z")
+    assert datetime.fromisoformat(payload["changed_at"]).utcoffset().total_seconds() == 0
+    assert event["published_at"] is None, "Pending intent incorrectly marked published"
 
 
 if __name__ == "__main__":
@@ -345,5 +535,15 @@ if __name__ == "__main__":
         revoked()
     elif action == "unavailable":
         unavailable()
+    elif action == "prepare-deletion":
+        prepare_deletion()
+    elif action == "deletion-denials":
+        deletion_denials()
+    elif action == "deletion-success":
+        deletion_success()
+    elif action == "bootstrap-deletion":
+        bootstrap_deletion()
+    elif action == "deletion-snapshot":
+        deletion_snapshot(sys.argv[2])
     else:
         raise ValueError("Unknown role catalog test action")
