@@ -1,8 +1,9 @@
 # Role data and administration contract
 
 Status: accepted as the shared v1 role contract. DIS-174 implements role
-creation and catalog reads; the remaining role-operation endpoints are future
-work.
+creation and catalog reads, and DIS-186 implements default selection.
+Permission replacement, assignments, deletion, and member-by-role listing
+remain future endpoint work.
 
 ## Context and scope
 
@@ -18,9 +19,11 @@ membership-scoped assignments. DIS-174 adds
 `POST /api/v1/servers/{server_id}/roles` to create a role and
 `GET /api/v1/servers/{server_id}/roles` to read a bounded catalog. Creation returns
 an unwrapped role object with status `201`; catalog reads return status `200`
-with `roles` and `next_cursor`. The public router and schemas still have no
-routes for permission replacement, assignments, default selection, deletion,
-or member-by-role listing. A role row does not itself grant authority, and
+with `roles` and `next_cursor`. DIS-186 adds
+`PUT /api/v1/servers/{server_id}/default-role`, which accepts only a required
+`role_id` UUID and returns the same unwrapped seven-field role object with status
+`200`. The public router and schemas still have no routes for permission
+replacement, assignments, deletion, or member-by-role listing. A role row does not itself grant authority, and
 existing channel-access policy does not implement this role-administration
 policy. See the current
 [community models](../../app/modules/community/models.py),
@@ -38,7 +41,7 @@ the remaining operation families stay with their implementing issues:
 | Create a role | DIS-174 | Implemented: `POST /api/v1/servers/{server_id}/roles` |
 | Replace role permissions | DIS-178 | Future work |
 | Grant or remove a member's role | DIS-182 | Future work |
-| Select the default role | DIS-186 | Future work |
+| Select the default role | DIS-186 | Implemented: `PUT /api/v1/servers/{server_id}/default-role` |
 | Delete a role | DIS-190 | Future work |
 | List members assigned to a role | DIS-194 | Future work |
 
@@ -84,7 +87,8 @@ behavior:
 - Ownership is the current membership referenced by
   Server.owner_membership_id, not created_by_user_id or a role name.
   Server.default_role_id is a same-server role reference. The default role
-  is not automatically assigned to every existing member.
+  is not automatically assigned to existing members; it is the explicit role
+  assigned to each subsequently created membership by the join flow.
 - Server creation currently creates and selects a Member role at position 0,
   version 1, assigns it to the owner, and gives it exactly the five baseline
   grants below. No administrative grant is automatic. Invitation redemption
@@ -101,7 +105,8 @@ behavior:
 
 Every role object uses exactly these seven fields. An endpoint may wrap it in
 its own response envelope; DIS-174 returns one unwrapped object from creation
-and wraps catalog items in `roles` with `next_cursor`.
+and wraps catalog items in `roles` with `next_cursor`. DIS-186 returns the same
+unwrapped object from default selection.
 
 | Field | JSON type | Meaning |
 | --- | --- | --- |
@@ -137,8 +142,9 @@ in the role object's lexicographic order:
 connect_voice, create_invites, send_messages, speak, view_channels.
 
 Role creation starts at version 1 with this same baseline, makes the new role
-non-default, and does not assign it to members. Default selection remains a
-separate operation.
+non-default, and does not assign it to members. The default-selection endpoint
+changes the future-join pointer; a join explicitly assigns the selected role
+to its new membership.
 
 Hierarchy positions order catalog display only. Position 0 is the bootstrap
 position; creation appends at max(position) + 1. Deletion may leave gaps;
@@ -150,10 +156,12 @@ A real edit to a role's explicit permission set advances that role's version
 once. Replacing it with an identical set does not. A stale supplied version
 still conflicts before an identical replacement is accepted as a no-op.
 Assignment changes and changing the selected default do not edit the Role row
-or advance its version. Role.version is distinct from the server-wide
-Server.access_version; no access-event payload or consumer contract is
-defined here. Client adapters must preserve version values without lossy
-numeric coercion.
+or advance its version. Selection also leaves Server.access_version and the
+outbox unchanged because it changes only future-join policy. A later invitation
+join records its explicit assignment in the existing membership-change event
+transaction; selection creates no synthetic permission event. Role.version is
+distinct from Server.access_version and any separate access-event contract.
+Client adapters must preserve version values without lossy numeric coercion.
 
 The is_default marker is derived in each response's current state. Selecting
 a different default may change that marker without changing either role's
@@ -243,11 +251,15 @@ restrict those deletions. Other roles and assignments remain intact.
 
 The next authoritative access query observes a committed assignment or
 permission change. That commit is not a lease for an already-running request
-and does not itself promise invalidation of an already-open socket. The
-separate access-version and event work is tracked by
-[DIS-246](https://linear.app/discordia-is2/issue/DIS-246); this ADR does not
-duplicate that work item's event, publication, or consumer contract and does
-not claim those future role-change effects are implemented.
+and does not itself promise invalidation of an already-open socket. Default
+selection alone changes no current assignment or access state, so it leaves
+`Server.access_version` and the outbox unchanged. A later invitation join
+commits its membership, explicit default-role assignment, access-version
+increment, and `servers.membership_changed.v1` intent together; see the
+[invitation redemption decision](0003-invitation-redemption.md). Selection
+does not publish a permission-change event. Other role access-event work is
+tracked by [DIS-246](https://linear.app/discordia-is2/issue/DIS-246); this ADR
+does not duplicate its separate event, publication, or consumer contract.
 
 Every current member may read the common role catalog metadata, including
 permission names and the default marker. Permission names are not credentials.
@@ -263,8 +275,9 @@ tokens, private content, or effective channel decisions.
 
 ## Shared denial and conflict outcomes
 
-The following are the shared future role-operation outcomes. The exact
-transport fields that carry a target ID or version remain endpoint-specific.
+The following are the shared role-operation outcomes. The exact transport
+fields that carry a target ID or version remain endpoint-specific; outcomes
+for endpoint families not yet implemented describe their required contract.
 
 | Condition | HTTP outcome | Ordering and disclosure |
 | --- | --- | --- |
@@ -277,22 +290,29 @@ transport fields that carry a target ID or version remain endpoint-specific.
 | Deletion targets the current default role | 409 {"detail":"Default role cannot be deleted"} | Owner and administrator cannot bypass this guard; select another role first. |
 | Permission replacement removes administrator from a role assigned to the actor's current membership | 409 {"detail":"Cannot remove your own administrator permission"} | Preserve the DIS-60 acceptance rule even when the actor is owner or has another administrative grant. |
 
+The selected-default deletion row describes the future public DIS-190
+response. DIS-186 adds no deletion route: the existing deferred same-server
+`fk_servers_default_role` constraint prevents a transaction that removes the
+selected role from committing. DIS-190 owns the locked friendly `409`, explicit
+assignment and grant cleanup, and deletion API.
+
 Servers-owned role responses, including expected errors, use
 Cache-Control: no-store because they reflect current membership and
 permission-specific state. DIS-174 applies this to role creation and catalog
-reads; remaining role endpoints must follow the same rule. This does not
-retrofit cache behavior into unrelated routes. Gateway session and ingress
-errors remain at their existing boundary.
+reads, and DIS-186 applies it to default selection, including expected
+validation, identity, and domain errors. Future role endpoints must follow the
+same rule. This does not retrofit cache behavior into unrelated routes. Gateway
+session and ingress errors remain at their existing boundary.
 
 ## Illustrative request and response fragments
 
 These JSON values use fictitious canonical UUIDs and are syntactically complete
-where shown. The role object is the complete common role payload; an endpoint
-may wrap it in an issue-owned response envelope. The permission-replacement
-and assignment examples below are illustrative input portions for future
-endpoints; their full routes and transport shapes remain with those issues.
-The actor always comes from Gateway's trusted identity context, never an actor
-ID in client input.
+where shown. Creation and default selection return the complete common role
+object without an envelope; catalog responses wrap objects in `roles` with
+`next_cursor`. The permission-replacement and assignment examples below are
+illustrative input portions for future endpoints; their full routes and
+transport shapes remain with those issues. The actor always comes from
+Gateway's trusted identity context, never an actor ID in client input.
 
 Complete common role object for the bootstrap default:
 
@@ -312,6 +332,18 @@ Complete common role object for the bootstrap default:
   "version": 1,
   "is_default": true
 }
+```
+
+Default selection accepts one required role UUID and returns the same role
+object shown above with `is_default: true`:
+
+```http
+PUT /api/v1/servers/7a4e1543-7718-469d-8a54-28d19950ac71/default-role
+Content-Type: application/json
+```
+
+```json
+{"role_id":"2a7c0df1-5bc3-48d3-94c1-0b771c001002"}
 ```
 
 An administrator role has only the explicit grant shown. The name does not
@@ -396,28 +428,33 @@ conflicts:
 {"detail":"Cannot remove your own administrator permission"}
 ```
 
-## Implementation evidence and future endpoint coverage
+## Implementation evidence and remaining endpoint coverage
 
-The links identify test sources for the implemented role creation and catalog
-routes, plus existing model, scope, access, and join behavior. They are coverage
-references, not claims that the checks have passed. The final column records
-implemented DIS-174 scope and guidance for endpoint issues that remain future.
+The links identify test sources for the implemented role creation, catalog,
+and default-selection routes, plus existing model, scope, access, and join
+behavior. They are coverage references, not claims that the checks have passed.
+The final column records implemented DIS-174 and DIS-186 scope and guidance
+for endpoint issues that remain future.
 
 | Contract case | Current evidence | Implementation status and remaining work |
 | --- | --- | --- |
-| Role fields, permission vocabulary, default reference, and scoped relationships | [Model tests](../../tests/test_models.py), [community schema tests](../../tests/integration/test_community_schema.py), [role schema tests](../../tests/modules/community/test_role_schemas.py), and [catalog integration tests](../../tests/integration/test_role_catalog.py) | DIS-174 covers the common object, baseline, equal names, bounded pages, current default, and create authorization. |
-| Same-server role/member references, old membership incarnation, protected default | Community schema tests cover scoped references, membership departure, and deferred owner/default references. | DIS-182, DIS-186, DIS-190: cross-server and departed targets fail without discovery; default selection serializes with join and deletion; deleting the current default returns 409 without cleanup. |
+| Role fields, permission vocabulary, default reference, and scoped relationships | [Model tests](../../tests/test_models.py), [community schema tests](../../tests/integration/test_community_schema.py), [role schema tests](../../tests/modules/community/test_role_schemas.py), and [catalog integration tests](../../tests/integration/test_role_catalog.py) | DIS-174 covers the common object, baseline, equal names, bounded pages, current default, and create authorization; DIS-186 reuses the same seven-field object for selection. |
+| Same-server role/member references, old membership incarnation, protected default | Community schema tests cover scoped references, membership departure, and deferred owner/default references; [default-role integration tests](../../tests/integration/test_default_role.py) cover selection and the deferred default foreign key. | DIS-182 and DIS-186 keep targets same-server and non-discoverable; selection serializes with invitation joins. The FK prevents deletion of the selected role; DIS-190 still owns the public locked `409` and explicit child cleanup. |
 | Current grant union, ownership, administrator channel behavior, and overlapping grants | [Internal access tests](../../tests/integration/test_internal_access_provider.py), including moderation overlap and current-owner cases. | DIS-178 and DIS-182: the next authoritative query sees changes; another role can retain an overlapping grant; position and client hints do not bypass authorization. Existing channel tests do not prove role-admin policy. |
-| Limited manager cannot escalate | [Role service tests](../../tests/modules/community/test_role_service.py), [catalog integration tests](../../tests/integration/test_role_catalog.py), and [role concurrency tests](../../tests/integration/test_role_concurrency.py) | DIS-178, DIS-182, DIS-186, and DIS-190 must apply their operation-specific grant ceilings and recheck authority after the server fence. |
+| Limited manager cannot escalate | [Role service tests](../../tests/modules/community/test_role_service.py), [catalog integration tests](../../tests/integration/test_role_catalog.py), [role concurrency tests](../../tests/integration/test_role_concurrency.py), and [default-role service tests](../../tests/modules/community/test_default_role_service.py) | DIS-178, DIS-182, DIS-186, and DIS-190 apply their operation-specific grant ceilings and recheck authority after the server fence. |
 | Own-administrator guard and optimistic conflicts | No permission-edit endpoint or evidence. | DIS-178: removing administrator from a role assigned to the actor returns 409; other assignments do not trigger that guard; stale identical replacement conflicts; a real permission edit increments Role.version once. DIS-190: a stale delete cannot remove a newer role revision. |
-| Default applies to new joins | [Invitation redemption tests](../../tests/integration/test_invitation_redemption.py) verify assignment from the selected default and retry behavior. | DIS-186: selection leaves existing assignments intact; a later join gets the selected role; concurrent joins observe one complete default choice. |
+| Default applies to new joins | [Invitation redemption tests](../../tests/integration/test_invitation_redemption.py), [default-role integration tests](../../tests/integration/test_default_role.py), [default-role concurrency tests](../../tests/integration/test_default_role_concurrency.py), and the [Gateway role contract runner](../../scripts/assert-role-catalog-contract.sh) with its [probe](../../scripts/support/role-catalog-probe.py). | DIS-186 selects the future-join role, preserves existing assignments, and shares the server fence with redemption so each new join receives one complete choice. Selection does not change role versions, access_version, or outbox state. |
 | Duplicate grant, absent removal, and atomic role deletion | No assignment or deletion endpoint evidence. | DIS-182, DIS-190, and DIS-246: authorized no-ops succeed after checks; a real operation is atomic; rejection or rollback leaves no partial cleanup, version, or event state. |
-| Safe catalog metadata and privileged member enumeration | [Role router tests](../../tests/modules/community/test_role_router.py), [catalog integration tests](../../tests/integration/test_role_catalog.py), and the [Gateway role assertion runner](../../scripts/assert-role-catalog-contract.sh) with its [probe](../../scripts/support/role-catalog-probe.py) | DIS-194: privileged enumeration must be denied to unauthorized members; results must be bounded and omit audit, profile, and secret fields. |
+| Safe catalog metadata and privileged member enumeration | [Role router tests](../../tests/modules/community/test_role_router.py), [catalog integration tests](../../tests/integration/test_role_catalog.py), and the [Gateway role assertion runner](../../scripts/assert-role-catalog-contract.sh) with its [probe](../../scripts/support/role-catalog-probe.py) | DIS-186 includes selection in the real Gateway role contract run. DIS-194 still owns privileged member enumeration, including bounded results without audit, profile, or secret fields. |
 
-The DIS-174 test sources cover creation and catalog behavior only; they do not
-cover permission replacement, assignment, default selection, deletion, or
-member-by-role listing. DIS-174 adds no database schema declaration or
-migration, event producer or consumer, new dependency, or client UI.
+The DIS-174 test sources cover creation and catalog behavior. DIS-186 adds
+selection policy, committed pointer state, join ordering, real invitation
+redemption, and the existing deferred foreign-key guard to the coverage set.
+Permission replacement, assignment management, the public deletion handler,
+and member-by-role listing remain outside those implemented routes. DIS-186
+adds no schema declaration or migration, event producer or consumer, new
+dependency, environment variable, or client UI; selection itself creates no
+event.
 
 ## Consequences and compatibility
 
@@ -436,7 +473,8 @@ own-administrator guard preserves the product acceptance rule.
 
 Role versions protect edits to one role row; server access versions and any
 future event-driven invalidation have a separate owner and contract. Current
-source documents the create and catalog HTTP behavior described above; the
-other role operations remain future work. Later changes to this v1 contract
-require coordination with the six endpoint owners and direct App consumers
-before they publish an incompatible shape or authorization rule.
+source documents creation, catalog reads, and future-join default selection;
+permission replacement, assignment management, role deletion, and member
+enumeration remain future endpoint work. Later changes to this v1 contract
+require coordination with the endpoint owners and direct App consumers before
+they publish an incompatible shape or authorization rule.

@@ -22,6 +22,16 @@ BASELINE = ["connect_voice", "create_invites", "send_messages", "speak", "view_c
 FIELDS = {"id", "server_id", "name", "permissions", "hierarchy_position", "version", "is_default"}
 
 
+def fixture_configuration(arguments):
+    """Enable real invitation creation only in the generated disposable stack."""
+    path = Path(arguments[0])
+    config = json.loads(path.read_text())
+    config["services"]["servers"]["environment"]["INVITATIONS_LANDING_URL"] = (
+        "https://discordia-app.onrender.com/invite"
+    )
+    path.write_text(json.dumps(config))
+
+
 def contexts(arguments):
     """Reject shared resource attachments and report only safe build/revision facts."""
     filename, repository, project = arguments
@@ -170,6 +180,7 @@ def verify():
         )
     current = servers_result(request("GET", path, token=state["owner"]), 200)
     assert len(current["roles"]) == 2, "Denied create wrote a role"
+    verify_selection(state, created)
 
 
 def assert_pages(state, path, created):
@@ -185,6 +196,96 @@ def assert_pages(state, path, created):
     )
     assert servers_result(request("GET", path + "?limit=101", token=state["member"]), 422)
     assert servers_result(request("POST", path, {"name": "\nInvalid"}, state["owner"]), 422)
+
+
+def verify_selection(state, created):
+    """Select and replay through Gateway, then refresh derived catalog markers."""
+    path = f"/api/v1/servers/{state['server_id']}/default-role"
+    payload = {"role_id": created["id"]}
+    for forged in (None, {"X-Discordia-User-Id": OWNER, "X-Discordia-Is-Staff": "true"}):
+        servers_result(
+            request("PUT", path, payload, state["member"], forged),
+            403,
+            {"detail": "Missing required permission"},
+        )
+    servers_result(
+        request("PUT", path, payload, state["outsider"]), 404, {"detail": "Server not found"}
+    )
+    status, body, _ = request("PUT", path, payload)
+    assert status == 401 and body["code"] == "invalid_session", "Selection session bypass"
+    servers_result(
+        request(
+            "PUT",
+            path,
+            payload,
+            extra_headers={"X-Discordia-User-Id": OWNER},
+            origin="http://servers:8000",
+        ),
+        401,
+        {"code": "invalid_gateway", "message": "Request must use the API Gateway."},
+    )
+    selected = servers_result(request("PUT", path, payload, state["owner"]), 200)
+    assert selected == created | {"is_default": True}, "Selection changed intrinsic role state"
+    for _ in range(2):
+        servers_result(request("PUT", path, payload, state["owner"]), 200, selected)
+    catalog = servers_result(
+        request("GET", path.replace("/default-role", "/roles"), token=state["member"]), 200
+    )
+    assert len(catalog["roles"]) == 2, "Selection changed the catalog"
+    assert [role["id"] for role in catalog["roles"] if role["is_default"]] == [created["id"]]
+    state["bootstrap_role_id"] = state["default_role_id"]
+    state["default_role_id"] = created["id"]
+    for role in catalog["roles"]:
+        role_object(role, state)
+    join_selected_default(state)
+    STATE.write_text(json.dumps(state))
+    STATE.chmod(0o600)
+
+
+def join_selected_default(state):
+    """Redeem a real invitation using the outsider's real session, without logging its bearer."""
+    result = servers_result(
+        request("POST", f"/api/v1/servers/{state['server_id']}/invitations", {}, state["owner"]),
+        201,
+    )
+    bearer = urllib.parse.parse_qs(urllib.parse.urlsplit(result["invite_url"]).fragment)["token"][0]
+    joined = servers_result(
+        request("POST", "/api/v1/servers/invitations/redeem", {"token": bearer}, state["outsider"]),
+        201,
+    )
+    assert joined["joined"] is True and joined["server_id"] == state["server_id"]
+    state["joined_membership_id"] = joined["membership_id"]
+    navigation = request("GET", f"/api/v1/servers/{state['server_id']}", token=state["outsider"])
+    assert navigation[0] == 200, "Joined member cannot read Gateway navigation"
+    assert navigation[1]["server"]["id"] == state["server_id"]
+    summaries = request("GET", "/api/v1/servers", token=state["outsider"])
+    assert summaries[0] == 200
+    assert state["server_id"] in [item["id"] for item in summaries[1]["servers"]]
+
+
+def verify_join_snapshot():
+    """Read fixture SQL from a private pipe and assert the persisted assignment/event boundary."""
+    state = json.loads(STATE.read_text())
+    snapshot = json.load(sys.stdin)
+    assert snapshot["default_role_id"] == state["default_role_id"], "Wrong persisted default"
+    assert snapshot["access_version"] == 2, "Selection/replay advanced access state"
+    assert snapshot["member_roles"] == [state["bootstrap_role_id"]], "Existing member reassigned"
+    assert snapshot["outsider_roles"] == [state["default_role_id"]], "Join used another role"
+    assert snapshot["outsider_memberships"] == [state["joined_membership_id"]], (
+        "Join duplicated membership"
+    )
+    assert snapshot["invitation_uses"] == [1], "Join/replay consumed extra invitation uses"
+    events = snapshot["events"]
+    assert len(events) == 2, "Selection emitted an event or join omitted its membership intent"
+    assert all(event["event_type"] == "servers.membership_changed.v1" for event in events)
+    joined = [
+        event
+        for event in events
+        if event["payload"]["membership_id"] == state["joined_membership_id"]
+    ]
+    assert len(joined) == 1 and joined[0]["payload"]["access_version"] == 2
+    assert joined[0]["payload"]["present"] is True
+    print("Default selection and real Gateway join persisted one selected-role assignment.")
 
 
 def revoked():
@@ -203,6 +304,13 @@ def revoked():
             method, path, {"name": "Revoked"} if method == "POST" else None, state["member"]
         )
         assert status == 401 and body["code"] == "invalid_session", "Revoked session accepted"
+    status, body, _ = request(
+        "PUT",
+        path.replace("/roles", "/default-role"),
+        {"role_id": state["default_role_id"]},
+        state["member"],
+    )
+    assert status == 401 and body["code"] == "invalid_session", "Revoked selection session accepted"
 
 
 def unavailable():
@@ -212,16 +320,27 @@ def unavailable():
         "GET", f"/api/v1/servers/{state['server_id']}/roles", token=state["owner"]
     )
     assert status == 503 and body["code"] == "session_validation_unavailable"
+    status, body, _ = request(
+        "PUT",
+        f"/api/v1/servers/{state['server_id']}/default-role",
+        {"role_id": state["default_role_id"]},
+        state["owner"],
+    )
+    assert status == 503 and body["code"] == "session_validation_unavailable"
 
 
 if __name__ == "__main__":
     action = sys.argv[1]
     if action == "contexts":
         contexts(sys.argv[2:])
+    elif action == "fixture-configuration":
+        fixture_configuration(sys.argv[2:])
     elif action == "bootstrap":
         bootstrap()
     elif action == "verify":
         verify()
+    elif action == "join-snapshot":
+        verify_join_snapshot()
     elif action == "revoked":
         revoked()
     elif action == "unavailable":
