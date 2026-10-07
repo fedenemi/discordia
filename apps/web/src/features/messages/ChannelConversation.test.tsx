@@ -400,20 +400,26 @@ describe('Web message editing', () => {
     show(test.adapter);
     await screen.findByText('Original');
     expect(
-      screen.getAllByRole('button', { name: 'Editar mensaje' }),
+      screen.getAllByRole('button', { name: /Acciones del mensaje/ }),
     ).toHaveLength(1);
     const composer = screen.getByLabelText('Mensaje para #general');
     fireEvent.change(composer, { target: { value: 'New draft' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Editar mensaje' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Acciones del mensaje 1' }),
+    );
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Editar mensaje' }));
     const editor = screen.getByRole('textbox', { name: 'Editar mensaje' });
     expect(editor).toHaveFocus();
     fireEvent.change(editor, { target: { value: 'Discard' } });
     fireEvent.keyDown(editor, { key: 'Escape' });
     expect(test.edit).not.toHaveBeenCalled();
     expect(
-      screen.getByRole('button', { name: 'Editar mensaje' }),
+      screen.getByRole('button', { name: 'Acciones del mensaje 1' }),
     ).toHaveFocus();
-    fireEvent.click(screen.getByRole('button', { name: 'Editar mensaje' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Acciones del mensaje 1' }),
+    );
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Editar mensaje' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Editar mensaje' }), {
       target: { value: 'Corrected' },
     });
@@ -435,7 +441,10 @@ describe('Web message editing', () => {
     const test = editingAdapter();
     show(test.adapter);
     await screen.findByText('Original');
-    fireEvent.click(screen.getByRole('button', { name: 'Editar mensaje' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Acciones del mensaje 1' }),
+    );
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Editar mensaje' }));
     const editor = screen.getByRole('textbox', { name: 'Editar mensaje' });
     fireEvent.change(editor, { target: { value: ' ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
