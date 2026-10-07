@@ -66,7 +66,8 @@ export function ChannelConversation({
         <div className="servers-error messages-error" role="alert">
           <p>{conversation.error}</p>
           {(conversation.status === 'error' ||
-            conversation.status === 'closed') && (
+            conversation.status === 'closed' ||
+            conversation.forbidden) && (
             <button type="button" onClick={conversation.retry}>
               Reintentar conexión
             </button>
@@ -156,7 +157,7 @@ export function ChannelConversation({
           rows={3}
           placeholder={`Escribí en #${channelName}`}
           value={conversation.draft}
-          disabled={conversation.sending}
+          disabled={conversation.sending || conversation.forbidden}
           aria-invalid={Boolean(conversation.draftError)}
           aria-describedby="channel-message-error channel-message-count"
           onChange={(event) => conversation.setDraft(event.target.value)}
@@ -185,7 +186,9 @@ export function ChannelConversation({
             type="submit"
             className="servers-primary"
             disabled={
-              conversation.sending || conversation.status !== 'connected'
+              conversation.sending ||
+              conversation.forbidden ||
+              conversation.status !== 'connected'
             }
           >
             {conversation.sending ? 'Enviando…' : 'Enviar mensaje'}
