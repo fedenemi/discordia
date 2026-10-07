@@ -26,7 +26,12 @@ from app.modules.community.deps import (
 )
 from app.modules.community.invitations import InvitationService, InvitationUnavailableError
 from app.modules.community.moderation import ModerationService
-from app.modules.community.roles import create_role, list_roles, select_default_role
+from app.modules.community.roles import (
+    create_role,
+    delete_role,
+    list_roles,
+    select_default_role,
+)
 from app.modules.community.schemas import (
     AdminServerListQuery,
     AdminServerListResponse,
@@ -42,6 +47,7 @@ from app.modules.community.schemas import (
     CreateServerRequest,
     CreateServerResponse,
     DeleteChannelRequest,
+    DeleteRoleRequest,
     InvitationJoinResponse,
     InvitationPageRequest,
     InvitationPageResponse,
@@ -467,6 +473,66 @@ async def select_default_role_endpoint(
     result = await select_default_role(session, user_id, server_id, body)
     response.headers["Cache-Control"] = "no-store"
     return result
+
+
+@router.delete(
+    "/{server_id}/roles/{role_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    summary="Delete a server role",
+    response_description=("Role, assignments, and grants deleted; the response body is empty."),
+    description=(
+        "Delete a non-default role using the required JSON body containing its last "
+        "observed positive signed 64-bit version. Assignments and explicit grants "
+        "are removed atomically. Owners and administrators bypass the limited "
+        "manager grant ceiling; managers must already hold every target grant. "
+        "Select a replacement before deleting the current default."
+    ),
+    responses={
+        403: {"description": "Missing required permission"},
+        404: {
+            "description": (
+                "Server not found (inaccessible, suspended, or non-member) or "
+                "Role not found (absent or cross-server)"
+            )
+        },
+        409: {
+            "description": (
+                "Default role cannot be deleted or Role version conflict; selected "
+                "default rejection takes precedence when both apply"
+            )
+        },
+        422: {"description": "Invalid server/role UUID or version body"},
+    },
+)
+async def delete_role_endpoint(
+    server_id: UUID,
+    role_id: UUID,
+    body: DeleteRoleRequest,
+    user_id: CurrentUserId,
+    session: DbSession,
+) -> Response:
+    """Keep Gateway identity and validated command data separate from policy.
+
+    The Gateway ingress supplies the trusted identity consumed by
+    ``CurrentUserId``; typed UUID path fields and ``DeleteRoleRequest`` carry
+    only the target and revision, never the actor. The service rechecks current
+    membership, authority, and role scope, then commits its transaction.
+    Awaiting it means this handler sends 204 only after assignment/grant cleanup,
+    the access-version increment, and the outbox intent commit together.
+
+    This mutation depends on current membership and permissions, so success uses
+    ``no-store``. The shared error handler applies the same rule to expected
+    identity, validation, and domain failures on this role-resource path.
+    ``DbSession`` is request-scoped and does not commit automatically; if flush
+    or commit fails, dependency teardown rolls back unfinished work and this
+    handler returns no success response.
+    """
+    await delete_role(session, user_id, server_id, role_id, body)
+    return Response(
+        status_code=status.HTTP_204_NO_CONTENT,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get(

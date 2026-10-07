@@ -1,16 +1,21 @@
 # Role access versioning and invalidation contract
 
-Status: accepted Servers-owned contract for the later role mutation work. The
-role mutation producers and permission-change consumers described here are not
-implemented by this decision.
+Status: accepted Servers-owned contract for role access versioning. Role deletion
+and temporary member-mute changes persist permission-change intents with their
+state and access-version updates. The publisher and consumers for this event
+remain unimplemented.
+
+The deletion route and its server-first persistence flow are described in the
+[role administration architecture](../architecture.md#role-creation-catalog-default-selection-and-deletion)
+and [role administration contract](0007-role-administration-contract.md).
 
 ## Context and current behavior
 
 Servers owns the current membership, role assignments, permission grants, and
 channel access decisions. `Server.access_version` is a positive, server-wide
 counter already shared by access-sensitive workflows. Role rows also have an
-optimistic `version`; that version protects a role edit and is not a member
-access version or a replacement for the server counter.
+optimistic `version`; that version protects role edits and deletion and is not
+a member access version or a replacement for the server counter.
 
 Current access queries use the union of allowlisted permissions on explicit
 roles assigned to the current membership. Missing grants mean no grant; the
@@ -31,7 +36,8 @@ Suspension filters access decisions while retaining the server's memberships
 and role state.
 
 The outbox schema already allows `servers.permissions_changed.v1`, but that
-allowlist only permits rows to be stored. The current publisher selects
+allowlist permits rows to be stored, and role deletion persists this event intent
+for each committed deletion. The current publisher selects
 `channel_deleted`, `membership_changed`, and `access_changed` rows; it has no
 timestamp mapping for `permissions_changed`, so it does not publish this type.
 Notifications currently consumes membership events, not permission-change
@@ -146,12 +152,17 @@ extra invalidation and no claim that every member's effective access changed.
 
 ### Transactions, concurrency, and publication
 
-The later mutation implementations must use the shared lock order: lock the
-`Server` row first, then affected child rows in stable ID order. While holding
-that fence, recheck actor authority, same-server membership-incarnation and
-role identity, no-op state, and applicable optimistic conflict conditions.
-Change role state, advance the server counter once, and insert exactly one
-permission-change outbox row in the same PostgreSQL transaction. Role deletion
+Mutation implementations use the shared lock order: lock the `Server` row
+first, then lock the scoped target and any child rows that require explicit
+locking in stable ID order. DIS-190 locks the target `Role` under that server
+fence and uses set-based deletes for its assignments, permission rows, and
+role, rather than loading or locking every affected membership in application
+code. Assignment, default-selection, and join writers must take the same server
+fence. While holding it, recheck actor authority and current same-server
+membership, then resolve scoped role identity and applicable no-op and
+optimistic conflict conditions. Change role state, advance the server counter
+once, and insert exactly one permission-change outbox row in the same PostgreSQL
+transaction. Role deletion
 must explicitly remove its assignments and permission rows with the role; it
 must not advance or emit once per child row. A rollback leaves neither role
 changes, version advancement, nor event intent committed. A successful HTTP
@@ -230,20 +241,23 @@ cross-service atomic permission lease is introduced.
 ## Contract examples and focused checks
 
 The examples in this ADR are illustrative fixtures, not executable validation.
-Existing focused checks substantiate current access and persistence behavior;
-they do not prove the future role mutations or permission-event delivery.
+Existing focused checks substantiate current access and persistence behavior,
+and role-deletion tests cover the scoped producer. No check proves permission-event
+publication or consumer delivery.
 
 | Case | Existing evidence | Required follow-up evidence |
 | --- | --- | --- |
 | Current owner/admin decisions, explicit grants, cross-server and denied access, role-grant union, channel visibility, membership loss, current version reads, moderation without send, and channel-kind constraints | [Internal access provider tests](../../tests/integration/test_internal_access_provider.py). | No new behavior is claimed by this ADR. |
 | Same-server references, restricted role deletion, positive versions, scoped persistence, and rollback invariants | [Community schema tests](../../tests/integration/test_community_schema.py) and [model tests](../../tests/test_models.py). | These are schema/model evidence, not role mutation or outbox-atomicity evidence. |
 | Existing event envelope, membership routing, suspension mapping, and stable retry IDs | [Community event tests](../../tests/modules/community/test_community_events.py). | They do not prove `permissions_changed` mapping or publication; add that evidence only when a later change enables the publisher type. |
-| Identical permission replacement; already-present grant; absent removal; repeated deletion; rejected command | None for these role mutations. | Future mutation tests under DIS-178, DIS-182, or DIS-190. |
+| Identical permission replacement; already-present grant; absent removal; repeated deletion; rejected command | [Role-deletion service tests](../../tests/modules/community/test_role_deletion_service.py), [role-deletion integration tests](../../tests/integration/test_role_deletion.py), and the [Gateway role contract runner](../../scripts/assert-role-catalog-contract.sh) with its [probe](../../scripts/support/role-catalog-probe.py) cover deletion. These test sources do not establish that validation passed. | DIS-190 implements scoped absent-role outcomes and prevents a repeat from producing another version increment or intent after fresh authorization checks. Permission replacement and assignment no-ops remain future tests under DIS-178 and DIS-182. |
 | Permission edit on an unassigned role; empty or redundant assignment change | None for these role mutations. | Future mutation tests under DIS-178 or DIS-182. |
-| Deleting multiple assignments and permissions advances once and stores one version-13 event | The contract example is illustrative; current deletion FKs require explicit child removal. | Future mutation test under DIS-190. |
-| Concurrent committed role mutations receive distinct increments; rollback leaves no version or intent | The suspension repository demonstrates the existing server-first lock and atomic state/version/event pattern, but does not prove role mutation behavior. | Future mutation tests under DIS-178, DIS-182, or DIS-190. |
-| Default-role assignment on a join remains inside its membership event, without a synthetic permission event | Existing join/bootstrap behavior remains owned by DIS-127; default-role selection remains owned by DIS-186. | Preserve join coverage there; add no permission-event assertion to this contract-only change. |
+| Deleting multiple assignments and permissions advances once and stores one version-13 event | [Role-deletion integration tests](../../tests/integration/test_role_deletion.py) and [role-deletion concurrency tests](../../tests/integration/test_role_deletion_concurrency.py) cover scoped cleanup and serialization; the exact example remains illustrative. | Role deletion stages one outbox intent and one access-version increment for the whole operation. The event remains pending because the current publisher does not select this type. |
+| Concurrent committed role mutations receive distinct increments; rollback leaves no version or intent | The suspension repository demonstrates the existing server-first lock and atomic state/version/event pattern; [role-deletion concurrency tests](../../tests/integration/test_role_deletion_concurrency.py) cover the deletion fence. These sources do not establish that full validation passed. | Role deletion is serialized with one increment and intent; equivalent tests remain with DIS-178 and DIS-182. |
+| Default-role assignment on a join remains inside its membership event, without a synthetic permission event | Existing join/bootstrap behavior remains owned by DIS-127; default-role selection remains owned by DIS-186. | Preserve join coverage there; selection changes future-join policy and creates no permission event. |
 | Stable retry of this event, duplicate or reversed delivery, lower/higher versions, gaps, malformed fields, conflicting ID/version, and permission version 12 before membership version 11 | Current event tests cover existing event types only; no permission consumer is implemented. | Future publisher tests when enabled and consumer tests under separately scoped consumer work. |
 
-No endpoint, publisher, or consumer tests are added by this documentation
-decision. Testing and implementation are not routed for DIS-246.
+Role-deletion tests cover the scoped producer, transaction, and server-fence
+behavior. They do not prove that the current publisher emits this event or that
+any downstream consumer invalidates access; those capabilities remain outside
+this service contract.

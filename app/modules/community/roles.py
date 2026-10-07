@@ -1,10 +1,12 @@
-"""Apply current member policy for role creation, selection, and catalog reads.
+"""Apply current member policy for role creation, selection, catalog reads, and
+deletion.
 
 Routers delegate transport validation here, and persistence stays in
 ``role_repository``. Mutations take the shared server fence before checking
 current authority; catalog reads check membership before looking up a cursor or
 role data. Default selection changes future join policy without rewriting
-current assignments or emitting an access-change event.
+current assignments or emitting an access-change event. Deletion checks the
+default pointer and role revision before removing restricted child rows.
 """
 
 from uuid import UUID
@@ -16,6 +18,7 @@ from app.modules.community import repository, role_repository
 from app.modules.community.models import Role, Server
 from app.modules.community.schemas import (
     CreateRoleRequest,
+    DeleteRoleRequest,
     RoleListResponse,
     RoleResponse,
     SelectDefaultRoleRequest,
@@ -148,6 +151,57 @@ async def select_default_role(
     response = _role_response(role, role_permissions, server.default_role_id)
     await session.commit()
     return response
+
+
+async def delete_role(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+    role_id: UUID,
+    request: DeleteRoleRequest,
+) -> None:
+    """Delete one current non-default role after fresh, scoped authorization.
+
+    The active-server fence comes first so membership, the actor's grant union,
+    target grants, default pointer, and role revision are checked after any wait.
+    Owners and administrators bypass only the grant ceiling; a limited manager
+    must already hold every explicit target grant. The selected default is
+    rejected before a stale revision, and holding the target role does not add a
+    separate self-deletion ban. The repository removes restricted children and
+    stages one conservative access-version event in this transaction. Commit
+    precedes success; rollback covers cleanup, version, and intent on failure.
+    Pending publication and already-running access decisions are not completed
+    by this HTTP command.
+    """
+    server = await role_repository.lock_server(session, server_id)
+    if server is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
+    await _require_active_member(session, user_id, server_id)
+    is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
+    owner_or_admin = is_owner or "administrator" in permissions
+    if not owner_or_admin and "manage_roles" not in permissions:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing required permission",
+        )
+    role = await role_repository.lock_role_for_deletion(session, server_id, role_id)
+    if role is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
+    role_permissions = await role_repository.read_role_permissions(session, role.id)
+    if not owner_or_admin and not set(role_permissions).issubset(permissions):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing required permission",
+        )
+    if server.default_role_id == role.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Default role cannot be deleted",
+        )
+    if role.version != request.version:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Role version conflict")
+    await role_repository.delete_role(session, server, role, user_id)
+    await session.commit()
 
 
 async def list_roles(
