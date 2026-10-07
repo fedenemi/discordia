@@ -20,9 +20,10 @@ from app.modules.community.administration import (
 def _is_administrative_path(request: Request) -> bool:
     """Identify staff and role paths whose expected errors must not be cached.
 
-    Role catalog, default-selection, and nested deletion paths use fixed segment
-    shapes rather than parsing UUIDs, so malformed IDs still receive
-    non-cacheable validation errors without marking unrelated paths.
+    Role catalog, default-selection, deletion, and permission-replacement paths
+    use fixed segment counts and literal route names rather than parsing UUIDs.
+    Malformed IDs, body validation failures, identity failures, and domain
+    denials therefore remain non-cacheable without marking unrelated paths.
     """
     path = request.url.path
     if path == "/api/v1/servers/admin" or (
@@ -30,15 +31,18 @@ def _is_administrative_path(request: Request) -> bool:
     ):
         return True
     prefix = "/api/v1/servers/"
-    role_path = path.endswith("/roles") or path.endswith("/default-role")
-    deletion_segments = path.lstrip("/").split("/")
-    deletion_path = (
-        path.startswith(prefix)
-        and len(deletion_segments) == 6
-        and deletion_segments[:3] == ["api", "v1", "servers"]
-        and deletion_segments[4] == "roles"
+    if not path.startswith(prefix):
+        return False
+    segments = path.split("/")
+    return (
+        len(segments) == 6 and segments[5] in {"roles", "default-role"}
+    ) or (
+        len(segments) == 7 and segments[5] == "roles"
+    ) or (
+        len(segments) == 8
+        and segments[5] == "roles"
+        and segments[7] == "permissions"
     )
-    return (path.startswith(prefix) and role_path and path.count("/") == 5) or deletion_path
 
 
 async def _staff_required(request: Request, error: StaffRequiredError) -> JSONResponse:

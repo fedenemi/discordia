@@ -31,8 +31,8 @@ The shared role representation, administration rules, and member-data boundary
 are recorded in the [role administration contract](adr/0007-role-administration-contract.md).
 Servers remains the data and policy owner; future App Web and Mobile adapters
 consume role APIs through Gateway. Role creation, catalog, default-selection,
-and deletion routes are implemented in the live OpenAPI document; permission
-editing, assignments, and member-by-role listing remain future work.
+permission-replacement, and deletion routes are implemented in the live OpenAPI
+document; role assignment and member-by-role listing remain future work.
 
 ## Gateway contract
 
@@ -195,16 +195,17 @@ and inserts one `servers.permissions_changed.v1` outbox row in the same transact
 The underlying role grants are never edited. See the
 [temporary member mute decision](adr/0005-temporary-member-mutes.md).
 
-## Role creation, catalog, default selection, and deletion
+## Role administration
 
 The role routes use the existing protected `/api/v1/servers` Gateway path.
 Gateway supplies the authenticated identity; `community/roles.py` checks
-Servers-owned membership and role policy, while `community/role_repository.py`
-persists the role data. The common role shape and authority contract are recorded
-in [ADR 0007](adr/0007-role-administration-contract.md), and the public request
-and paging contract is in the [README](../README.md#roles-and-permissions).
-The server-wide access version and permission-invalidation intent are defined
-in [ADR 0006](adr/0006-role-access-versioning.md).
+Servers-owned membership and role policy, while
+`community/role_repository.py` persists role data. The common role shape and
+authority contract are recorded in [ADR 0007](adr/0007-role-administration-contract.md),
+and public request and response contracts are in the
+[README](../README.md#roles-and-permissions). The server-wide access version
+and permission-invalidation intent are defined in
+[ADR 0006](adr/0006-role-access-versioning.md).
 
 Creation locks the active server row before reading the actor's membership or
 current grants. After any lock wait it rechecks current authority: the owner or
@@ -229,10 +230,12 @@ active server for that request; later reads may reflect a changed default
 without changing the role's version. Pages are current reads, not a snapshot
 spanning requests.
 The UUID cursor is an ordering position rather than an authorization token, and
-catalog results expose no membership, profile, or assignment-audit data. The
-implemented role routes keep successful and expected error responses out of
-shared caches with `Cache-Control: no-store`; Gateway retains its existing
-session and ingress error boundary.
+catalog results expose no membership, profile, or assignment-audit data. Create,
+catalog, default-selection, and permission-replacement routes keep successful
+and expected error responses out of shared caches with `Cache-Control: no-store`;
+Gateway retains its existing session and ingress error boundary.
+
+### Default-role selection
 
 `PUT /api/v1/servers/{server_id}/default-role` accepts a body containing only
 the required `role_id` UUID and returns the existing unwrapped `RoleResponse`
@@ -305,6 +308,52 @@ confirmation have not completed. Publication progress does not promise
 downstream consumption, active socket eviction, or unread refresh. Role deletion
 adds no migration, dependency, environment setting, or Gateway route.
 
+### Permission replacement
+
+Permission replacement uses
+`PUT /api/v1/servers/{server_id}/roles/{role_id}/permissions` with the complete
+explicit grant set and the current role version. The service locks the active
+server first, then rechecks current membership and authority after any wait.
+Only after the actor passes the base authority check does it resolve the target
+role inside that server. A manage_roles-only actor must hold both the role's
+current grants and the desired grants in their current assigned-role union.
+The service checks the supplied role version before accepting an identical set;
+it also prevents removing administrator from a role assigned to the actor's
+current membership, even for the owner or an actor with another administrator
+role.
+
+For an identical set, the operation commits its checked transaction without
+changing grant rows, `Role.version`, the role edit timestamp,
+`Server.access_version`, or the outbox. For a real replacement, the repository
+replaces only the target role's grants, increments `Role.version` and the
+server-wide `Server.access_version` once, and inserts one
+`servers.permissions_changed.v1` outbox row in the same transaction. The
+common role response is prepared from the locked role/default state and returned
+only after commit. Role version is the optimistic revision for one role;
+`Server.access_version` is the conservative server-wide invalidation version.
+Unassigned roles and edits whose grants overlap another role still advance the
+server version once, avoiding member enumeration and effective-grant diffs.
+
+The existing internal channel-access provider reads the committed role grants
+on each authoritative query, so current assignees observe a replacement on
+their next access decision. A commit is not a lease for a query already in
+progress and does not evict an open socket or promise client refresh.
+
+```mermaid
+flowchart LR
+  gateway["Gateway · trusted actor"] -->|"PUT role permissions"| service["community/roles.py"]
+  service -->|"server-first lock and checks"| database["PostgreSQL transaction<br/>role grants · Role.version<br/>Server.access_version · CommunityOutbox"]
+  database -->|"commit"| service
+  service -->|"200 common role object"| gateway
+  access["Internal channel-access provider"] -->|"fresh current-grant query"| database
+  database -->|"committed outbox row"| publisher["Existing CommunityOutboxPublisherWorker"]
+  publisher -->|"asynchronous, at-least-once delivery"| broker["RabbitMQ"]
+```
+
+This path adds no permission-event consumer. Publication can be delayed or
+repeated after a broker or process failure; the HTTP success reflects the
+Servers database commit, not delivery or downstream completion.
+
 ## Internal channel-access provider
 
 `POST /internal/v1/channel-access-decisions` is mounted separately from the
@@ -373,13 +422,14 @@ and suspension still apply. A leave and later rejoin has a new membership ID and
 does not regain the old role assignments; suspension filters access without
 deleting that membership or its role state.
 
-The agreed contract for real role permission edits, grants, removals, and permitted
-role deletion is to advance the shared `Server.access_version` once and commit one
-`servers.permissions_changed.v1` intent in the same transaction. No-op and
-uncommitted mutations do neither. DIS-216 implements that publisher path for mute
-changes, and the same publisher selects role-deletion intents. Permission-edit and
-assignment producers and permission-change consumers remain pending. The complete
-matrix, wire contract, and delivery limits are in
+Real role-permission replacements and permitted non-default deletions advance
+the shared `Server.access_version` once and commit one
+`servers.permissions_changed.v1` intent in the same transaction. Checked no-op
+replacements and uncommitted mutations do neither. DIS-216 implements the
+publisher path for member-mute changes; DIS-178 adds the permission-replacement
+producer, and DIS-190 adds role-deletion intents selected by the same publisher.
+Assignment producers and permission-change consumers remain separately scoped
+work. The complete matrix, wire contract, and delivery limits are in
 the [role access versioning decision](adr/0006-role-access-versioning.md).
 
 ## Persistence and lifecycle
@@ -406,16 +456,17 @@ against Servers' outbox before marking either owner complete. See the
 [deletion event decision](adr/0002-channel-deletion-events.md).
 
 The same publisher sends `servers.membership_changed.v1` and
-`servers.permissions_changed.v1`. The role-deletion form is server-scoped and
-contains exactly `server_id`, `access_version`, `actor_id`, and UTC `changed_at`.
-Member-mute events have a separate member-scoped payload: target membership/user,
-affected `send_messages` and `speak` permissions, restriction state, actor,
-change time, and access version. That mute payload may also include the optional
-`effective_until` field defined in
-[ADR0005](adr/0005-temporary-member-mutes.md); it is normalized when present,
-and an explicit null remains null. Broker confirmation does not prove a consumer
-updated a connection; consumers must tolerate duplicate stable event IDs and
-requery Servers. Notifications does not consume permission-change events;
+`servers.permissions_changed.v1`. Role-replacement and role-deletion events
+use the server-scoped payload with exactly `server_id`, `access_version`,
+`actor_id`, and UTC `changed_at`. Member-mute events keep a separate
+member-scoped payload with the target membership/user, affected
+`send_messages` and `speak` permissions, restriction state, actor, change
+time, and access version. That mute payload may include the optional
+`effective_until` field defined in [ADR 0005](adr/0005-temporary-member-mutes.md);
+it is normalized when present, and explicit null remains null. The publisher
+canonicalizes timestamps, uses stable outbox IDs, and can retry, so delivery is
+asynchronous and may repeat. Broker confirmation does not prove a consumer
+updated a connection. Notifications does not consume permission-change events;
 Communications connection invalidation remains pending in DIS-217.
 
 ## Invitation management

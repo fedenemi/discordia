@@ -113,18 +113,19 @@ invalidation is already complete. See the
 [deletion event decision](docs/adr/0002-channel-deletion-events.md).
 
 The [role access versioning contract](docs/adr/0006-role-access-versioning.md)
-also applies to future role-permission changes. DIS-216 activates publication for
-member mutes. The same publisher now selects role-deletion permission intents;
-permission-edit and assignment producers and permission-change consumers remain
-pending.
+also applies to role-permission changes. DIS-216 activates publication for
+member mutes; DIS-178 adds the replacement producer, and DIS-190 adds deletion
+intents selected by the same publisher. Assignment producers and permission-
+change consumers remain pending.
 
 Applying or manually revoking a member mute commits the mute state, increments
 the server `access_version`, and adds a `servers.permissions_changed.v1` outbox
 row in the same transaction. Broker publication is retried with a stable event
 ID. Consumers must requery Servers; the event is an invalidation notice rather
 than permission authority. The existing `RABBITMQ_*` settings publish this event,
-so DIS-216 adds no configuration variables. Its member-scoped payload may carry
-`effective_until`; role-deletion events use a separate server-scoped payload.
+so the mute, permission-replacement, and role-deletion producers add no
+configuration variables. Member-mute payloads may carry `effective_until`;
+role-replacement and deletion events use a separate server-scoped payload.
 
 | Endpoint | Local process | Docker Compose |
 | --- | --- | --- |
@@ -144,9 +145,9 @@ server names or membership lists are cached in the client as authority.
 
 The shared v1 role object and administration policy are in
 [ADR 0007](docs/adr/0007-role-administration-contract.md). Servers owns the
-policy. The create, catalog, default-selection, and deletion routes below are
-available through the protected Gateway path; client adapters must not call the
-Servers port directly or supply trusted identity headers.
+policy. The create, catalog, default-selection, permission-replacement, and
+deletion routes below use the protected Gateway path; client adapters must not
+call the Servers port directly or supply trusted identity headers.
 
 #### Create a role
 
@@ -269,6 +270,80 @@ environment variable.
 
 Verify selection through the real Gateway and its subsequent invitation join
 with the extended [role contract runner](scripts/assert-role-catalog-contract.sh).
+#### Replace role permissions
+
+`PUT /api/v1/servers/{server_id}/roles/{role_id}/permissions` replaces the
+role's complete explicit grant set. The body has exactly these two fields:
+
+```json
+{
+  "permissions": ["manage_messages", "view_channels"],
+  "version": 7
+}
+```
+
+`permissions` accepts only the allowlisted names: `administrator`,
+`ban_members`, `connect_voice`, `create_invites`, `manage_channels`,
+`manage_messages`, `manage_roles`, `send_messages`, `speak`, and
+`view_channels`. The array is treated as a mathematical set, so input order
+and duplicates do not change the result. An empty array removes every grant.
+`version` must be the current positive signed-64-bit role version; strings,
+booleans, and fractional numbers are not coerced. Unknown names, missing or
+extra fields, and malformed values return `422`.
+
+The current owner or a member with the explicit `administrator` grant may
+replace any allowlisted set. A manager relying on `manage_roles` must already
+hold both every current grant on the target role and every requested grant in
+their current explicit grant union. Role names, display hierarchy, and global
+staff status do not grant this authority. A member without owner,
+administrator, or manage_roles authority, or a limited manager failing either
+grant ceiling, receives `403 {"detail":"Missing required permission"}`.
+
+If the target currently grants `administrator`, removing it returns
+`409 {"detail":"Cannot remove your own administrator permission"}` when the
+actor's current membership is assigned that role. This guard also applies to
+the owner and to an actor holding a second administrator role. It does not
+apply to an unassigned role or one assigned only to other members. An
+authorized replacement returns `200` with the same seven-field role object
+used by creation and catalog reads; its permission array is unique and sorted.
+The role keeps its ID, name, position, default status, and assignments; the
+route does not add channel overrides.
+An authorized absent or cross-server target returns
+`404 {"detail":"Role not found"}`; the missing, inaccessible, suspended, or
+nonmember server result remains
+`404 {"detail":"Server not found"}`. A stale version returns
+`409 {"detail":"Role version conflict"}`.
+
+After the server mutation lock, Servers rechecks current membership, authority,
+the role, and the supplied version before deciding whether the set changed.
+A real replacement advances `Role.version` and the server-wide
+`Server.access_version` once and stores exactly one
+`servers.permissions_changed.v1` outbox row atomically with the new grants.
+This conservative invalidation also applies to an unassigned role or a change
+whose grants overlap another role. An identical set preserves the role edit
+timestamp, both versions, and outbox; a stale version conflicts even when the
+requested set is identical.
+
+Every assigned member sees the committed grants on their next authoritative
+Servers access query. The existing internal channel-access provider reads those
+current grants, so this route does not enumerate assignees or emit one event per
+member. The role event payload contains only `server_id`, `access_version`,
+`actor_id`, and `changed_at`. The existing outbox publisher delivers it
+asynchronously and may retry the same event; broker delivery does not promise
+immediate socket eviction, client refresh, or protection for an already-running
+access decision. Rolling back the endpoint code does not undo committed grant
+changes or delete pending outbox rows.
+
+Role successes and expected body, path, domain, and trusted-identity responses
+use `Cache-Control: no-store`. The existing Gateway session and ingress error
+contracts remain in force; an invalid trusted user identity returns `401`.
+Role permission replacement adds no configuration variables or migrations.
+Verify the isolated real Gateway and Servers contract with:
+
+```bash
+bash scripts/assert-role-permissions-contract.sh \
+  ../../../discordia-infra/.env.test.example ../../../discordia-infra/compose.test.yaml
+```
 
 #### Delete a non-default role
 
@@ -347,9 +422,10 @@ Gateway session and ingress failures retain their existing
 `invalid_session`, `session_validation_unavailable`, and `invalid_gateway`
 contracts.
 
-Permission editing, assignments, and member-by-role listing remain separate
-endpoint work tracked by DIS-178, DIS-182, and DIS-194. In particular, role
-creation does not select or assign the new role.
+Role permission replacement and permitted non-default deletion are implemented.
+Role assignment and member-by-role listing remain separate endpoint work tracked
+by DIS-182 and DIS-194. In particular, role creation does not select a default
+or assign the new role.
 
 ### Administrative server listing
 
