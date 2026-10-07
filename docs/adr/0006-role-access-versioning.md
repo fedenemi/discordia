@@ -59,8 +59,9 @@ exactly one `servers.permissions_changed.v1` outbox row in the same transaction.
 The counter is a conservative server-wide invalidation fence. It orders
 authorization state; it does not claim that every member's effective permission
 set changed.
-DIS-178 implements the permission-replacement case; the other role mutation
-producers remain future work.
+The DIS-178 permission-replacement producer, DIS-182 assignment/removal
+producers, and DIS-190 permitted non-default deletion producer are implemented
+on this integration. Permission-change consumers remain unimplemented.
 
 ### Mutation-to-version matrix
 
