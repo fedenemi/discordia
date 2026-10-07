@@ -49,6 +49,7 @@ def _navigation_response(server_id: UUID) -> ServerNavigationResponse:
             NavigationChannelResponse(id=uuid4(), name="lounge", kind="voice", topic="", version=1),
         ],
         can_delete_channels=True,
+        can_moderate_members=True,
     )
 
 
