@@ -16,6 +16,7 @@ from app.modules.community.deps import (
 )
 from app.modules.community.invitations import InvitationService, InvitationUnavailableError
 from app.modules.community.moderation import ModerationService
+from app.modules.community.moderation_repository import SqlAlchemyModerationRepository
 from app.modules.community.schemas import (
     ChannelDeletionResponse,
     ChannelDetailResponse,
@@ -30,6 +31,8 @@ from app.modules.community.schemas import (
     InvitationPageRequest,
     InvitationPageResponse,
     MemberMuteResponse,
+    ModeratableMemberPageQuery,
+    ModeratableMemberPageResponse,
     RedeemInvitationRequest,
     ServerListQuery,
     ServerListResponse,
@@ -197,6 +200,64 @@ async def delete_channel_endpoint(
 
 
 Moderation = Annotated[ModerationService, Depends(get_moderation_service)]
+
+
+async def list_moderatable_members(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+    limit: int,
+    cursor: UUID | None,
+) -> dict[str, object]:
+    """Build the non-authoritative UI projection from current Servers authority.
+
+    The route intentionally reconstructs the short-lived moderation service for
+    this read so it shares the same authorization and hierarchy checks as writes.
+    It returns only identifiers and effective-mute timing; profile names belong to
+    Users and audit fields remain private to Servers moderation records.
+    """
+    members, next_cursor = await ModerationService(
+        SqlAlchemyModerationRepository(session)
+    ).list_members(server_id, user_id, limit, cursor)
+    return {
+        "members": [
+            {
+                "membership_id": member.membership_id,
+                "user_id": member.user_id,
+                "current_mute": (
+                    {"id": member.current_mute.id, "expires_at": member.current_mute.expires_at}
+                    if member.current_mute is not None
+                    else None
+                ),
+            }
+            for member in members
+        ],
+        "next_cursor": next_cursor,
+    }
+
+
+@router.get(
+    "/{server_id}/moderation/members",
+    response_model=ModeratableMemberPageResponse,
+    summary="List current members the requester may temporarily moderate",
+    responses={
+        403: {"description": "Missing required permission"},
+        404: {"description": "Member mute unavailable"},
+    },
+)
+async def list_moderatable_members_endpoint(
+    server_id: UUID,
+    query: Annotated[ModeratableMemberPageQuery, Query()],
+    user_id: CurrentUserId,
+    session: DbSession,
+    moderation: Moderation,
+    response: Response,
+) -> ModeratableMemberPageResponse:
+    """Return one non-cacheable target page after current authorization rechecks."""
+    del moderation
+    result = await list_moderatable_members(session, user_id, server_id, query.limit, query.cursor)
+    response.headers["Cache-Control"] = "no-store"
+    return ModeratableMemberPageResponse.model_validate(result)
 
 
 @router.post(
