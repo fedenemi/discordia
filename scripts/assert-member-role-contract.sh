@@ -59,12 +59,14 @@ INSERT INTO users (id, email, password_hash, status, is_staff, security_version)
 VALUES
 ('00000000-0000-4000-8000-000000000174', 'role-owner@example.test', :'password_hash', 'active', false, 1),
 ('00000000-0000-4000-8000-000000000175', 'role-member@example.test', :'password_hash', 'active', false, 1),
-('00000000-0000-4000-8000-000000000176', 'role-outsider@example.test', :'password_hash', 'active', false, 1);
+('00000000-0000-4000-8000-000000000176', 'role-outsider@example.test', :'password_hash', 'active', false, 1),
+('00000000-0000-4000-8000-000000000180', 'role-stranger@example.test', :'password_hash', 'active', false, 1);
 INSERT INTO profiles (user_id, display_name, bio)
 VALUES
 ('00000000-0000-4000-8000-000000000174', 'Role owner', ''),
 ('00000000-0000-4000-8000-000000000175', 'Role member', ''),
-('00000000-0000-4000-8000-000000000176', 'Role outsider', '');
+('00000000-0000-4000-8000-000000000176', 'Role outsider', ''),
+('00000000-0000-4000-8000-000000000180', 'Role stranger', '');
 SQL
 unset password_hash
 "${compose[@]}" exec -T servers python /test-support/member-role-probe.py bootstrap
