@@ -32,6 +32,10 @@ changes. For a contract owned by another repository, agree on its versioned
 examples and branch independently in each repository; Git branches cannot
 carry commits across repositories.
 
+When more than one required change is absent from this repository's `main`,
+follow [Multiple prerequisites in one repository](#multiple-prerequisites-in-one-repository)
+before implementing the dependent issue.
+
 When creating a work branch from a remote ref, prevent Git from assigning that
 ref as its upstream:
 
@@ -56,6 +60,75 @@ never bypass CI or merge directly into `main`.
 Direct pushes and force pushes to `dev` and `main` are not allowed. Discordia
 promotes to `main` only from `release/*`. Never merge or rebase `dev` into a
 feature, fix, chore, hotfix, or dependent work branch.
+
+### Multiple prerequisites in one repository
+
+An issue may require two or more prerequisite changes in the same repository
+before those changes reach `main`. Build the dependent work branch from the
+required work histories, using this procedure:
+
+1. Inspect every direct blocker and linked shared-contract issue. Fetch current
+   refs and identify the required changes missing from `main`, their owning
+   issues, work branches, and exact commit SHAs. A change merged only into `dev`
+   still belongs in this prerequisite set. If a required work ref is unavailable,
+   stop branch setup until its original history is recovered; do not substitute
+   `dev`, copy files, or recreate prerequisite commits.
+2. If one prerequisite work branch already contains all required prerequisite
+   tips as ancestors, use it as the base. Otherwise choose one prerequisite work
+   branch as the base and record why, plus the order for merging the others.
+   Create the dependent branch with its own issue ID and no inherited upstream.
+   Merge each remaining required work tip into it, in the recorded order,
+   preserving commit ancestry. Skip tips already present as ancestors; do not
+   cherry-pick, squash, or rewrite prerequisite commits into the dependent branch.
+3. Resolve conflicts caused by combining prerequisite work on the dependent
+   branch before adding dependent implementation. Preserve both approved outcomes.
+   A defect in a prerequisite belongs on its owning work branch; bring that fix
+   into the dependent branch afterward. If resolution needs a new contract,
+   changes an approved outcome, or cannot combine the prerequisites safely, stop
+   dependent implementation and resolve the decision with the prerequisite owners.
+4. Run the repository's required checks on the combined prerequisite revision,
+   including affected integration or runtime cases. Then implement and validate
+   the dependent issue. Record the chosen base, every prerequisite issue and work
+   branch, the incorporated SHAs, merge order, conflict decisions, and validation
+   evidence in the dependent pull request. Keep dependency composition separate
+   from the dependent implementation in its summary.
+5. When a prerequisite changes, fetch and merge its updated work tip into the
+   dependent branch, update the recorded SHA, and rerun the affected verification.
+   Earlier results do not validate the changed combined revision. Follow the
+   normal final full-validation requirement before publishing the updated work.
+   Do not import updates by merging `dev` or an `integrate/*` branch back into
+   the dependent branch.
+6. Deliver every completed prerequisite to `dev` through its own checked pull
+   request before delivering the dependent issue. Respect any ordering between
+   the prerequisites; independent prerequisites may arrive in either order.
+   Preserve their original commit ancestry when merging, including through
+   integration branches; do not squash or rebase away commits on which the
+   dependent branch is based. Never use the dependent pull request to deliver
+   unfinished prerequisites. Review its remaining diff against current `dev`
+   after all prerequisites arrive, then use the normal integration procedure if
+   it conflicts. Promotion to `main` still requires a verified `release/*` branch.
+
+For prerequisites owned by different repositories, apply this procedure only
+to the missing work within each repository. Agree on the versioned shared
+contract examples separately; a merge cannot carry another repository's work.
+
+Example: DIS-102 requires independent DIS-98 and DIS-99 changes in the same
+repository, both absent from `main`. After inspecting their current tips:
+
+```bash
+git fetch origin
+git switch --no-track -c feature/DIS-102 origin/feature/DIS-98
+git merge --no-ff origin/feature/DIS-99
+```
+
+Resolve prerequisite conflicts and validate this combined revision before
+implementing DIS-102. Record both prerequisite SHAs and the selected base in its
+pull request. If DIS-99 later advances, merge its updated work tip and revalidate.
+Deliver DIS-98 and DIS-99 first. If DIS-102 then conflicts with current `dev`,
+create `integrate/DIS-102` from `dev`, merge `feature/DIS-102` into it, and resolve
+and verify there; never merge that integration branch back into `feature/DIS-102`.
+If DIS-99 had already contained the required DIS-98 tip, start DIS-102 from
+DIS-99 instead and omit the redundant prerequisite merge.
 
 ## Integration and promotion
 

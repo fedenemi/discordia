@@ -92,6 +92,10 @@ acceptance criterion, constraint, or out-of-scope decision.
   diff statistics. Identify unrelated dirty paths without modifying them.
 - Confirm the issue, affected repositories, expected base branch, and required
   verification.
+- Inspect direct blockers and linked shared-contract issues before choosing the
+  base. When multiple required changes are absent from the same repository's
+  `main`, follow the [multiple-prerequisite procedure](repository-workflow.md#multiple-prerequisites-in-one-repository)
+  before dependent implementation.
 - For branch or publication work, enforce the branch/upstream invariant in
   [Repository workflow](repository-workflow.md) before committing or pushing.
 - For a pull request into `main`, refuse to open, approve, or merge it unless
