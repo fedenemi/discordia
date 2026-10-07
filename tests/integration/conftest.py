@@ -248,18 +248,56 @@ async def role_state(runtime_engine):
             ).all()
             outbox = (
                 await session.execute(
-                    select(CommunityOutbox.id, CommunityOutbox.event_type, CommunityOutbox.payload)
+                    select(
+                        CommunityOutbox.id,
+                        CommunityOutbox.event_type,
+                        CommunityOutbox.payload,
+                        CommunityOutbox.server_id,
+                        CommunityOutbox.access_version,
+                        CommunityOutbox.created_at,
+                        CommunityOutbox.published_at,
+                        CommunityOutbox.failed_at,
+                    )
                     .where(CommunityOutbox.server_id == server_id)
                     .order_by(CommunityOutbox.id)
                 )
             ).all()
+            memberships = (
+                await session.execute(
+                    select(Membership.id, Membership.user_id, Membership.joined_at)
+                    .where(Membership.server_id == server_id)
+                    .order_by(Membership.id)
+                )
+            ).all()
+            channels = (
+                await session.execute(
+                    select(
+                        Channel.id, Channel.name, Channel.kind, Channel.version, Channel.category_id
+                    )
+                    .where(Channel.server_id == server_id)
+                    .order_by(Channel.id)
+                )
+            ).all()
+            invitations = (
+                await session.execute(
+                    select(Invitation.id, Invitation.use_count, Invitation.revoked_at)
+                    .where(Invitation.server_id == server_id)
+                    .order_by(Invitation.id)
+                )
+            ).all()
             return {
+                "server_id": server.id,
+                "owner_membership_id": server.owner_membership_id,
+                "suspended_at": server.suspended_at,
                 "default_role_id": server.default_role_id,
                 "access_version": server.access_version,
                 "roles": roles,
                 "permissions": permissions,
                 "assignments": assignments,
                 "outbox": outbox,
+                "memberships": memberships,
+                "channels": channels,
+                "invitations": invitations,
             }
 
     return snapshot

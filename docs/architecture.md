@@ -31,9 +31,9 @@ The shared role representation, administration rules, and member-data boundary
 are recorded in the [role administration contract](adr/0007-role-administration-contract.md).
 Servers remains the data and policy owner; future App Web and Mobile adapters
 consume role APIs through Gateway. Role creation, catalog, default selection,
-and permission replacement, member assignment, and member-role removal
-routes are implemented in the live OpenAPI document. Role deletion and
-member-by-role listing remain future work.
+permission replacement, member assignment and removal, and role deletion are
+implemented in the live OpenAPI document; member-by-role listing remains future
+work.
 
 ## Gateway contract
 
@@ -198,14 +198,16 @@ The underlying role grants are never edited. See the
 
 ## Role administration
 
-Role creation, catalog, default selection, permission replacement, and member
-role assignment and removal use the existing protected
+Role creation, catalog, default selection, permission replacement, member
+role assignment and removal, and role deletion use the existing protected
 `/api/v1/servers` Gateway path. Gateway supplies the authenticated identity;
 `community/roles.py` checks Servers-owned membership and role policy, while
 `community/role_repository.py` persists role data. The common role shape and
 authority contract are recorded in [ADR 0007](adr/0007-role-administration-contract.md),
-and the public request and response contracts are in the
-[README](../README.md#roles-and-permissions).
+and public request and response contracts are in the
+[README](../README.md#roles-and-permissions). The server-wide access version
+and permission-invalidation intent are defined in
+[ADR 0006](adr/0006-role-access-versioning.md).
 
 Creation locks the active server row before reading the actor's membership or
 current grants. After any lock wait it rechecks current authority: the owner or
@@ -261,12 +263,52 @@ together, as documented in [ADR 0003](adr/0003-invitation-redemption.md). The
 event projects membership presence; selection creates no event and does not
 change permissions for existing members.
 
-The existing deferred composite `fk_servers_default_role` constraint prevents
-the current same-server default role from being deleted at commit. There is no
-public role-deletion route yet. DIS-190 owns that route's locked `409` response
-and explicit assignment/grant cleanup; any such mutation must cooperate with
-the server-first fence and retain the database constraint as the final guard.
-Selection adds no migration, dependency, environment setting, or Gateway route.
+The existing deferred composite `fk_servers_default_role` constraint protects
+the current same-server default as a final database guard. To remove it, an
+administrator first selects a replacement; selection changes only future-join
+policy and leaves existing assignments intact.
+
+`DELETE /api/v1/servers/{server_id}/roles/{role_id}` accepts the last observed
+role `version` in a strict JSON body and returns an empty `204` only after
+commit. After acquiring the active server's mutation fence, the service reads
+current membership and authority before resolving the same-server role. Owners
+and administrators bypass the limited-manager grant ceiling; a `manage_roles`
+member may delete only a role whose explicit grants are all in the actor's
+current grant union. The service rejects the selected default before checking
+the role version, so the default-role `409` wins when both conflicts apply.
+An absent or foreign target remains a non-disclosing role `404` after the
+membership and authority checks.
+
+Deletion and default selection share the server-first fence. If a selection
+commits first and makes the target the default, deletion returns the protected
+default `409`. If deletion commits first for a non-default target, a waiting
+selection receives the absent-role `404`. Invitation redemption uses the same
+fence when assigning the current default to a new membership. Any assignment
+mutation must cooperate with this fence; the scoped role lock and restrictive
+foreign keys remain persistence guards.
+
+The repository locks and refreshes the scoped target role after the server
+fence, then uses set-based deletes for its assignments and explicit grants
+before deleting the role row. These explicit deletes satisfy the RESTRICT
+foreign keys; the deferred same-server default constraint remains a backstop.
+Other roles and assignments are untouched, overlapping grants remain
+effective, and hierarchy positions are not compacted. No affected-members
+query or per-assignment application loop is needed. A large deletion can hold
+the server lock longer while PostgreSQL removes its child rows.
+
+Every committed deletion advances `Server.access_version` once and stores one
+`servers.permissions_changed.v1` outbox intent in the same transaction,
+regardless of how many assignments or grants were removed. The outbox payload
+uses the committed server version, authenticated actor ID, and one UTC
+`changed_at` instant. A flush or commit failure rolls back the row cleanup,
+version, and intent together. Fresh access-provider requests read the committed
+role state; an in-flight decision can still reflect its earlier snapshot.
+The common worker maps `changed_at` and selects permission-change rows when it
+starts with RabbitMQ settings. A committed intent can remain pending while the
+broker is absent or unavailable, retry/progress is outstanding, or routing and
+confirmation have not completed. Publication progress does not promise
+downstream consumption, active socket eviction, or unread refresh. Role deletion
+adds no migration, dependency, environment setting, or Gateway route.
 
 ### Member role assignment
 
@@ -459,16 +501,14 @@ and suspension still apply. A leave and later rejoin has a new membership ID and
 does not regain the old role assignments; suspension filters access without
 deleting that membership or its role state.
 
-Every real role permission replacement and member-role assignment or
-removal (and any permitted role deletion) advances the shared
-`Server.access_version` once and commits one
-`servers.permissions_changed.v1` intent in the same transaction. No-ops and
-uncommitted mutations do neither. DIS-216 implements mute-change event
-production and the shared publisher path. DIS-178 and DIS-182 add role permission
-replacement and assignment producers that reuse that integrated capability.
-Other role mutation producers and permission-event consumers remain separately
-scoped work. The complete mutation matrix, wire contract, and delivery limits
-are in
+Real role-permission replacements, member-role assignments and removals, and
+permitted non-default deletions advance the shared `Server.access_version` once
+and commit one `servers.permissions_changed.v1` intent in the same transaction.
+Checked no-ops and uncommitted mutations do neither. DIS-216 implements mute
+event production and the shared publisher path; DIS-178, DIS-182, and DIS-190
+add the permission-replacement, assignment/removal, and role-deletion
+producers. The complete mutation matrix, wire contract, and delivery limits are
+in
 the [role access versioning decision](adr/0006-role-access-versioning.md).
 
 ## Persistence and lifecycle
@@ -507,12 +547,13 @@ consumer applies the event.
 The mute payload retains the target membership and user, affected
 `send_messages` and `speak` permissions, restriction state, optional effective
 deadline, actor, change time, and access version defined in ADR 0005. Role
-permission replacement and assignment use the smaller invalidation payload
-`server_id`, `access_version`, `actor_id`, and `changed_at`; it contains no
-mute-specific recipient, restriction, or expiry fields. The shared event type
-does not make those fields part of a role payload. Permission-event consumers
-and active connection enforcement remain separately scoped; broker confirmation
-does not prove consumer refresh or socket eviction.
+permission replacement, assignment/removal, and deletion use the smaller
+invalidation payload `server_id`, `access_version`, `actor_id`, and `changed_at`; it
+contains no mute-specific recipient, restriction, or expiry fields. The shared
+event type does not make those fields part of a role payload. Notifications
+does not consume permission-change events, and Communications connection
+invalidation remains pending in DIS-217. Broker confirmation does not prove
+consumer refresh or socket eviction.
 
 ## Invitation management
 

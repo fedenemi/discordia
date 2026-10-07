@@ -1,18 +1,18 @@
-"""Persist role creation, catalog, selection, permission edits, and assignments.
+"""Persist server-scoped role creation, catalog, edits, assignments, and deletion.
 
 The application service owns membership and grant policy. This adapter uses the
-active server row as the mutation fence, then locks scoped child rows in stable
-order. Role and assignment state stays in the caller-owned transaction;
-assignment changes share that transaction with the access counter and pending
-event intent, while permission replacement updates grants, versions, and its
-invalidation intent atomically. Default selection changes only the future-join
-pointer.
+active server row as a mutation fence, then locks scoped child rows in stable
+order. Role, assignment, server-version, and outbox state stays in the
+caller-owned transaction. Default selection changes only the future-join
+pointer; permission replacement and deletion keep grants, versions, and
+invalidation intent together.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy import delete as sql_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community.models import (
@@ -141,7 +141,7 @@ async def replace_role_permissions_and_record_event(
     rolls everything back. The existing publisher may delay or repeat the
     committed intent; this is not a socket-eviction or consumer-completion guarantee.
     """
-    await session.execute(delete(RolePermission).where(RolePermission.role_id == role.id))
+    await session.execute(sql_delete(RolePermission).where(RolePermission.role_id == role.id))
     role.version += 1
     role.updated_at = changed_at
     server.access_version += 1
@@ -181,6 +181,29 @@ async def find_role(
     return result.scalar_one_or_none()
 
 
+async def lock_role_for_deletion(
+    session: AsyncSession,
+    server_id: UUID,
+    role_id: UUID,
+) -> Role | None:
+    """Lock and refresh only a target role inside its requested server.
+
+    The caller holds the server mutation fence and has checked actor authority
+    before resolving this target. Refreshing after the lock wait makes the
+    optimistic revision and default comparison use committed role state. The
+    row lock also prevents a new assignment or grant foreign key from attaching
+    while explicit child cleanup proceeds; the caller retains transaction
+    ownership.
+    """
+    result = await session.execute(
+        select(Role)
+        .where(Role.server_id == server_id, Role.id == role_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one_or_none()
+
+
 async def read_role_permissions(session: AsyncSession, role_id: UUID) -> list[str]:
     """Read only a role's explicit grants after its scoped target lookup.
 
@@ -194,6 +217,50 @@ async def read_role_permissions(session: AsyncSession, role_id: UUID) -> list[st
         .order_by(RolePermission.permission)
     )
     return list(result)
+
+
+async def delete_role(
+    session: AsyncSession,
+    server: Server,
+    role: Role,
+    actor_id: UUID,
+) -> None:
+    """Remove restricted role children and stage one permission-change intent.
+
+    The service holds the active server fence and this role's scoped row lock.
+    Set-based deletes remove assignments and explicit grants before the role so
+    the RESTRICT foreign keys remain a final guard; other roles and members are
+    untouched. One version increment and UTC event payload share the caller's
+    transaction. The flush surfaces persistence failures before commit, while
+    the request session retains rollback ownership. Large child sets therefore
+    hold the server fence until PostgreSQL finishes the scoped deletes. The
+    outbox stores intent only and does not assert broker publication.
+    """
+    server.access_version += 1
+    await session.execute(
+        sql_delete(MembershipRole).where(
+            MembershipRole.server_id == server.id,
+            MembershipRole.role_id == role.id,
+        )
+    )
+    role_scope = select(Role.id).where(Role.server_id == server.id, Role.id == role.id)
+    await session.execute(sql_delete(RolePermission).where(RolePermission.role_id.in_(role_scope)))
+    await session.execute(sql_delete(Role).where(Role.server_id == server.id, Role.id == role.id))
+    changed_at = datetime.now(UTC)
+    session.add(
+        CommunityOutbox(
+            server_id=server.id,
+            event_type="servers.permissions_changed.v1",
+            access_version=server.access_version,
+            payload={
+                "server_id": str(server.id),
+                "access_version": server.access_version,
+                "actor_id": str(actor_id),
+                "changed_at": changed_at.isoformat().replace("+00:00", "Z"),
+            },
+        )
+    )
+    await session.flush()
 
 
 async def set_default_role(session: AsyncSession, server: Server, role_id: UUID) -> None:

@@ -102,25 +102,30 @@ Notifications to serve unread snapshots for both old and new communities.
 
 Channel deletion commits an immediate access fence and a durable outbox row.
 Local Compose supplies `RABBITMQ_*` settings so the background publisher can
-send `servers.channel_deleted.v1`, `servers.membership_changed.v1`, and
-`servers.access_changed.v1`, and Servers can consume the two owner receipts.
-Without broker settings the outbox remains pending; the HTTP response never
-means a downstream projection or session invalidation is already complete. See the
+send `servers.channel_deleted.v1`, `servers.membership_changed.v1`,
+`servers.access_changed.v1`, and `servers.permissions_changed.v1`, and Servers
+can consume the two owner receipts. Without broker settings the outbox remains
+pending. The common worker maps and selects permission-change rows when it starts
+with RabbitMQ settings; an intent can remain pending while the broker is absent
+or unavailable, retry/progress is outstanding, or routing and confirmation have
+not completed. The HTTP response never means a downstream projection or session
+invalidation is already complete. See the
 [deletion event decision](docs/adr/0002-channel-deletion-events.md).
 
 The [role access versioning contract](docs/adr/0006-role-access-versioning.md)
 also applies to role-permission changes. DIS-216 activates publication for
-member mutes, and DIS-178 adds the permission-replacement producer described
-below. Other role mutation producers and Notifications consumption remain
-pending.
+member mutes; DIS-178 adds the replacement producer, and DIS-190 adds deletion
+intents selected by the same publisher. Assignment producers and permission-
+change consumers remain pending.
 
 Applying or manually revoking a member mute commits the mute state, increments
 the server `access_version`, and adds a `servers.permissions_changed.v1` outbox
 row in the same transaction. Broker publication is retried with a stable event
 ID. Consumers must requery Servers; the event is an invalidation notice rather
 than permission authority. The existing `RABBITMQ_*` settings publish this event,
-so neither mute publication nor permission replacement adds configuration
-variables.
+so the mute, permission-replacement, and role-deletion producers add no
+configuration variables. Member-mute payloads may carry `effective_until`;
+role-replacement and deletion events use a separate server-scoped payload.
 
 | Endpoint | Local process | Docker Compose |
 | --- | --- | --- |
@@ -140,9 +145,9 @@ server names or membership lists are cached in the client as authority.
 
 The shared v1 role object and administration policy are in
 [ADR 0007](docs/adr/0007-role-administration-contract.md). Servers owns the
-policy. The create, catalog, default-selection, and permission-replacement
-routes below use the protected Gateway path; client adapters must not call the
-Servers port directly or supply trusted identity headers.
+policy. The create, catalog, default-selection, permission-replacement, and
+deletion routes below use the protected Gateway path; client adapters must not
+call the Servers port directly or supply trusted identity headers.
 
 #### Create a role
 
@@ -256,10 +261,12 @@ change that member's assignments. See the
 [redemption decision](docs/adr/0003-invitation-redemption.md).
 
 The existing deferred same-server `fk_servers_default_role` constraint keeps
-the selected role from being deleted at commit. The public deletion operation,
-including its friendly `409 {"detail":"Default role cannot be deleted"}`
-response and explicit child cleanup, remains DIS-190 work. This selection API
-adds no database migration or environment variable.
+the selected role from being deleted at commit and remains a final database
+guard. To remove the current default, first select a replacement with this
+endpoint. Selection changes future joins only; existing assignments remain
+until the old role is deleted. The deletion request then removes those
+assignments with the old role. This selection API adds no database migration or
+environment variable.
 
 Verify selection through the real Gateway and its subsequent invitation join
 with the extended [role contract runner](scripts/assert-role-catalog-contract.sh).
@@ -338,6 +345,68 @@ Verify the isolated real Gateway and Servers contract with:
 bash scripts/assert-role-permissions-contract.sh \
   ../../../discordia-infra/.env.test.example ../../../discordia-infra/compose.test.yaml
 ```
+
+#### Delete a non-default role
+
+`DELETE /api/v1/servers/{server_id}/roles/{role_id}` requires a JSON body with
+only the role's last observed positive version:
+
+```json
+{"version":4}
+```
+
+Use the `version` from the role object returned by the catalog. It must be a
+strict JSON integer from 1 through 9,223,372,036,854,775,807; booleans,
+strings, missing values, and extra fields are rejected with `422`. The actor
+comes from Gateway identity, never from the request body.
+
+The actor must be a current member of the requested active server. The current
+owner or a member with the explicit `administrator` grant may delete any
+non-default role. A limited manager must also hold `manage_roles`, and every
+explicit grant on the target role must be in that member's current grant union.
+Under the server mutation lock, Servers reads current membership and authority
+before resolving the role. Role names, hierarchy
+position, creator ID, and platform staff status do not grant authority.
+There is no separate ban on deleting a non-default role assigned to the actor:
+the service evaluates current authority before removing any assignments or
+grants.
+
+Success is an empty `204` response with `Cache-Control: no-store`, sent only
+after the transaction commits. The operation explicitly removes the target
+role's membership assignments and permission rows before deleting the role.
+Other roles, memberships, and assignments remain. A permission also granted by
+another role still applies, and hierarchy positions are not compacted.
+
+After current membership, authority, and any manager grant-ceiling checks, a
+target that is still the selected default returns
+`409 {"detail":"Default role cannot be deleted"}`. Select a replacement
+first. The current-default check takes precedence over a stale role version;
+an otherwise eligible stale request returns
+`409 {"detail":"Role version conflict"}`. An authorized request for an absent
+or cross-server role returns `404 {"detail":"Role not found"}`. A retry that
+still passes fresh membership and authority checks returns the absent-role 404
+and creates no second version increment or outbox intent.
+
+Each successful deletion advances `Server.access_version` once and stores one
+`servers.permissions_changed.v1` outbox intent in the same transaction,
+including for an empty or unassigned role. Its payload contains exactly the
+four required keys: `server_id`, `access_version`, the authenticated `actor_id`,
+and UTC `changed_at`. A fresh
+Servers access decision observes the committed role removal, while an
+overlapping grant from another role remains effective. The common worker maps
+`changed_at` and selects permission-change rows when it starts with RabbitMQ
+settings. A committed intent can remain pending while the broker is absent or
+unavailable, retry/progress is outstanding, or routing and confirmation have
+not completed. Pending status reflects publication progress; the event type is
+mapped and selected. Publication does not promise downstream
+consumption, proactive socket eviction, or unread refresh, and an in-flight
+access decision may finish from its earlier snapshot. The set-based cleanup
+keeps affected members out of Python, but
+PostgreSQL holds the server mutation lock while it removes the child rows.
+
+The extended [role contract runner](scripts/assert-role-catalog-contract.sh)
+covers the real Gateway deletion path alongside role creation, catalog,
+default selection, and invitation join behavior.
 
 #### Assign or remove a role
 
@@ -422,11 +491,7 @@ Gateway session and ingress failures retain their existing
 `invalid_session`, `session_validation_unavailable`, and `invalid_gateway`
 contracts.
 
-Default selection, assignment and removal, and permission replacement are
-separate operations tracked by DIS-186, DIS-182, and DIS-178. Role deletion and
-member-by-role listing remain future endpoint work under DIS-190 and DIS-194.
-Role creation does not select a default or assign the new role; use the
-corresponding route above for each operation.
+Default selection, assignment and removal, permission replacement, and non-default role deletion are implemented as separate operations. Role creation does not select a default or assign the new role; use the corresponding route above. Member-by-role listing remains future endpoint work under DIS-194.
 
 ### Administrative server listing
 
