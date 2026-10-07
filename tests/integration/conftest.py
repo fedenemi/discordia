@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
@@ -292,6 +293,134 @@ async def default_role_candidate(invitation_client, runtime_engine, fixture_comm
         return role_id
 
     return candidate
+
+
+@pytest_asyncio.fixture
+async def assignment_community(runtime_engine, role_community):
+    """Own committed assignment data until assertions and contender draining finish.
+
+    The child fixture owns this uniquely identified community, including test
+    mutations and roles created through HTTP. Teardown runs on failures too,
+    removing only recorded fixture servers and their children. Owner/default
+    references are deferred, so child rows and their server can be deleted in
+    the same transaction without changing constraints. This removes suspension
+    and moderation residue before unrelated migration regressions run.
+    """
+    c = role_community
+    factory = create_session_factory(runtime_engine)
+    c.cleanup_server_ids = {c.server_id}
+    try:
+        async with factory.begin() as session:
+            for name, position, grants in [
+                ("Moderation", 19, ["manage_messages"]),
+                ("Visible", 20, ["view_channels"]),
+            ]:
+                role = Role(server_id=c.server_id, name=name, hierarchy_position=position)
+                session.add(role)
+                await session.flush([role])
+                c.roles[name] = role.id
+                session.add_all(RolePermission(role_id=role.id, permission=p) for p in grants)
+            c.channels = {}
+            for kind in ("text", "voice"):
+                channel = Channel(server_id=c.server_id, name=f"assignment {kind}", kind=kind)
+                session.add(channel)
+                await session.flush([channel])
+                c.channels[kind] = channel.id
+        yield c
+    finally:
+        async with factory.begin() as session:
+            for server_id in sorted(c.cleanup_server_ids):
+                await session.scalar(
+                    select(Server.id).where(Server.id == server_id).with_for_update()
+                )
+                await session.execute(
+                    delete(MembershipRole).where(MembershipRole.server_id == server_id)
+                )
+                await session.execute(
+                    delete(RolePermission).where(
+                        RolePermission.role_id.in_(
+                            select(Role.id).where(Role.server_id == server_id)
+                        )
+                    )
+                )
+                for model in (CommunityOutbox, Channel, Membership, Role):
+                    await session.execute(delete(model).where(model.server_id == server_id))
+                await session.execute(delete(Server).where(Server.id == server_id))
+
+
+@pytest.fixture
+def assignment_internal_settings():
+    """Share disposable provider authentication between the fixture app and its caller."""
+    return InternalServiceSettings(
+        service_auth_header="X-Assignment-Service-Authorization",
+        service_credential=str(uuid4()),
+    )
+
+
+@pytest_asyncio.fixture
+async def assignment_client(runtime_engine, integration_database, assignment_internal_settings):
+    """Serve committed HTTP operations and the authenticated internal decision boundary."""
+    settings = integration_database.runtime.model_copy(
+        update={
+            "gateway": GatewayIngressSettings(service_credential="assignment-integration-only"),
+            "internal": assignment_internal_settings,
+        }
+    )
+    app = create_app(settings=settings)
+    app.state.settings = settings
+    app.state.session_factory = create_session_factory(runtime_engine)
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"X-Discordia-Gateway-Authorization": "assignment-integration-only"},
+    ) as client:
+        yield client
+
+
+@pytest_asyncio.fixture
+async def assignment_state(runtime_engine, role_state):
+    """Observe committed memberships and full intent metadata in independent sessions."""
+    factory = create_session_factory(runtime_engine)
+
+    async def snapshot(server_id):
+        state = await role_state(server_id)
+        async with factory() as session:
+            state["role_audit"] = (
+                await session.execute(
+                    select(Role.id, Role.created_at, Role.updated_at)
+                    .where(Role.server_id == server_id)
+                    .order_by(Role.id)
+                )
+            ).all()
+            state["memberships"] = (
+                await session.execute(
+                    select(Membership.id, Membership.user_id, Membership.joined_at)
+                    .where(Membership.server_id == server_id)
+                    .order_by(Membership.id)
+                )
+            ).all()
+            state["intents"] = (
+                await session.execute(
+                    select(
+                        CommunityOutbox.id,
+                        CommunityOutbox.server_id,
+                        CommunityOutbox.access_version,
+                        CommunityOutbox.payload,
+                        CommunityOutbox.created_at,
+                        CommunityOutbox.published_at,
+                        CommunityOutbox.failed_at,
+                        CommunityOutbox.attempt_count,
+                    )
+                    .where(
+                        CommunityOutbox.server_id == server_id,
+                        CommunityOutbox.event_type == "servers.permissions_changed.v1",
+                    )
+                    .order_by(CommunityOutbox.access_version, CommunityOutbox.id)
+                )
+            ).all()
+        return state
+
+    return snapshot
 
 
 @pytest_asyncio.fixture
