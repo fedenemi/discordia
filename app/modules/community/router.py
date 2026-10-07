@@ -24,7 +24,7 @@ from app.modules.community.deps import (
     get_invitation_service,
 )
 from app.modules.community.invitations import InvitationService, InvitationUnavailableError
-from app.modules.community.roles import create_role, list_roles
+from app.modules.community.roles import assign_role, create_role, list_roles, remove_role
 from app.modules.community.schemas import (
     AdminServerListQuery,
     AdminServerListResponse,
@@ -42,6 +42,7 @@ from app.modules.community.schemas import (
     InvitationJoinResponse,
     InvitationPageRequest,
     InvitationPageResponse,
+    MemberRoleResponse,
     RedeemInvitationRequest,
     RoleListQuery,
     RoleListResponse,
@@ -431,6 +432,68 @@ async def create_role_endpoint(
 ) -> RoleResponse:
     """Delegate role policy and return only after its transaction commits."""
     result = await create_role(session, user_id, server_id, body)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.put(
+    "/{server_id}/members/{membership_id}/roles/{role_id}",
+    response_model=MemberRoleResponse,
+    summary="Assign a role to a current membership incarnation",
+    description=(
+        "Assign one server-scoped role to the target's current membership incarnation. "
+        "An existing assignment returns the same 200 response after current checks. "
+        "The actor comes from Gateway identity; Servers rechecks role-management authority "
+        "and target scope before committing a real change."
+    ),
+    responses={
+        401: {"description": "Invalid trusted Gateway identity"},
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server, member, or role not found"},
+        422: {"description": "Invalid UUID path parameter or trusted identity"},
+    },
+)
+async def assign_role_endpoint(
+    server_id: UUID,
+    membership_id: UUID,
+    role_id: UUID,
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> MemberRoleResponse:
+    """Delegate the bodyless grant and return only after its transaction commits."""
+    result = await assign_role(session, user_id, server_id, membership_id, role_id)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.delete(
+    "/{server_id}/members/{membership_id}/roles/{role_id}",
+    response_model=MemberRoleResponse,
+    summary="Remove a role from a current membership incarnation",
+    description=(
+        "Remove one server-scoped role from the target's current membership incarnation. "
+        "An absent assignment returns the same 200 response after current checks. Other "
+        "assigned roles retain their grants; the selected default is not implicit. The "
+        "actor comes from Gateway identity and Servers rechecks current authority."
+    ),
+    responses={
+        401: {"description": "Invalid trusted Gateway identity"},
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server, member, or role not found"},
+        422: {"description": "Invalid UUID path parameter or trusted identity"},
+    },
+)
+async def remove_role_endpoint(
+    server_id: UUID,
+    membership_id: UUID,
+    role_id: UUID,
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> MemberRoleResponse:
+    """Delegate the bodyless removal and return only after its transaction commits."""
+    result = await remove_role(session, user_id, server_id, membership_id, role_id)
     response.headers["Cache-Control"] = "no-store"
     return result
 
