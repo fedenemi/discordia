@@ -262,6 +262,70 @@ adds no database migration or environment variable.
 Verify selection through the real Gateway and its subsequent invitation join
 with the extended [role contract runner](scripts/assert-role-catalog-contract.sh).
 
+#### Assign or remove a role
+
+Use the bodyless `PUT /api/v1/servers/{server_id}/members/{membership_id}/roles/{role_id}`
+to assign a role, and `DELETE` on the same path to remove it. The target is a
+current `membership_id` incarnation in that server, not a user ID; a membership
+created after leaving has a new ID. All path IDs are UUIDs. The authenticated
+actor comes from Gateway, not from a request field.
+
+Both routes return `200` with the same bounded response shape for a real change
+and a checked no-op:
+
+```json
+{
+  "server_id": "7a4e1543-7718-469d-8a54-28d19950ac71",
+  "membership_id": "3f04af9e-073a-4621-a1df-020b70110001",
+  "role_id": "2a7c0df1-5bc3-48d3-94c1-0b771c001002",
+  "assigned": true,
+  "access_version": 13
+}
+```
+
+For DELETE, `assigned` is `false`. A real change returns the newly committed
+`access_version`; an already-present grant or absent assignment returns the
+current version without rewriting assignment audit data or adding an event.
+The version is a positive signed 64-bit integer.
+
+The actor must be a current member of an active server and must be its owner,
+hold `administrator`, or hold `manage_roles`. A limited manager may assign or
+remove only a role whose current explicit grants are all in the manager's own
+current grant union. Owners and administrators bypass that ceiling. Role names,
+display hierarchy, creator identity, and platform staff status do not grant
+authority. Servers checks authority before resolving targets, then resolves the
+membership before the role. An inaccessible server or nonmember actor receives
+`404 {"detail":"Server not found"}`; an authorized actor receives
+`404 {"detail":"Member not found"}` or `404 {"detail":"Role not found"}`
+for an absent, foreign, or stale target. A failed authority or grant-ceiling
+check returns `403 {"detail":"Missing required permission"}`.
+
+Each real pair change commits the assignment, one `Server.access_version`
+increment, and one `servers.permissions_changed.v1` outbox intent in the same
+transaction. A successful response follows that commit. A fresh authoritative
+access query then evaluates the member's current role-grant union, so grants
+still supplied by another role remain effective. The selected default is not an
+implicit current-member assignment; removing its explicit assignment does not
+change which role is selected. The permission-change intent remains pending:
+the current publisher has no route for this event, so these endpoints do not
+promise socket eviction or downstream refresh. Success and expected
+Servers-owned errors use `Cache-Control: no-store`, including malformed nested
+UUID paths. Gateway session and ingress failures retain their existing
+contracts.
+
+Verify assignment and removal through real Gateway sessions with the isolated
+runtime runner. Set `infra_dir` to the absolute path of your `discordia-infra`
+checkout:
+
+```bash
+infra_dir=/absolute/path/to/discordia-infra
+bash scripts/assert-member-role-contract.sh \
+  "$infra_dir/.env.test.example" \
+  "$infra_dir/compose.test.yaml"
+```
+
+Assignment support adds no environment variables or database migrations.
+
 #### Denials and caching
 
 A missing, inaccessible, or suspended server and a nonmember all receive the
@@ -277,9 +341,11 @@ Gateway session and ingress failures retain their existing
 `invalid_session`, `session_validation_unavailable`, and `invalid_gateway`
 contracts.
 
-Permission editing, assignments, deletion, and member-by-role listing remain
-separate endpoint work tracked by DIS-178, DIS-182, DIS-190, and DIS-194. In
-particular, role creation does not select or assign the new role.
+Default selection and assignment are separate operations tracked by DIS-186
+and DIS-182. Permission editing, deletion, and member-by-role listing remain
+future endpoint work tracked by DIS-178, DIS-190, and DIS-194. Role creation
+does not select or assign the new role; use the corresponding route above for
+each operation.
 
 ### Administrative server listing
 

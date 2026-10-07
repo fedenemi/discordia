@@ -1,8 +1,8 @@
-"""Translate administrative domain failures without duplicating policy in routes.
+"""Translate administrative failures and prevent scoped results being cached.
 
-Administrative responses and member-dependent role results must never enter
-shared caches, including expected validation and identity failures. Other routes
-retain FastAPI's existing exception behavior.
+Staff, role-catalog, and member-assignment responses must never enter shared
+caches, including expected validation and identity failures. Other routes retain
+FastAPI's existing exception behavior.
 """
 
 from fastapi import FastAPI, Request
@@ -18,11 +18,11 @@ from app.modules.community.administration import (
 
 
 def _is_administrative_path(request: Request) -> bool:
-    """Identify staff and role paths whose expected errors must not be cached.
+    """Identify staff, catalog, and member-assignment paths for no-store errors.
 
-    Role catalog and default-selection paths use a fixed segment count rather
-    than parsing the server UUID, so malformed IDs still receive non-cacheable
-    validation errors.
+    These route families use fixed segment shapes rather than parsing UUIDs, so
+    malformed resource IDs still receive non-cacheable validation errors. Exact
+    shape checks keep deeper or unrelated nested routes outside this policy.
     """
     path = request.url.path
     if path == "/api/v1/servers/admin" or (
@@ -31,7 +31,15 @@ def _is_administrative_path(request: Request) -> bool:
         return True
     prefix = "/api/v1/servers/"
     role_path = path.endswith("/roles") or path.endswith("/default-role")
-    return path.startswith(prefix) and role_path and path.count("/") == 5
+    if path.startswith(prefix) and role_path and path.count("/") == 5:
+        return True
+    parts = path.split("/")
+    return (
+        len(parts) == 9
+        and parts[1:4] == ["api", "v1", "servers"]
+        and parts[5] == "members"
+        and parts[7] == "roles"
+    )
 
 
 async def _staff_required(request: Request, error: StaffRequiredError) -> JSONResponse:
