@@ -18,11 +18,12 @@ from app.modules.community.administration import (
 
 
 def _is_administrative_path(request: Request) -> bool:
-    """Identify staff and role paths whose expected errors must not be cached.
+    """Identify staff, role-catalog, and permission-edit paths that must not cache.
 
-    Role catalog and default-selection paths use a fixed segment count rather
-    than parsing the server UUID, so malformed IDs still receive non-cacheable
-    validation errors.
+    Role catalog, default-selection, and permission-edit paths use fixed segment
+    counts and literal route names rather than parsing UUIDs. Malformed IDs,
+    body validation failures, identity failures, and domain denials therefore
+    remain non-cacheable.
     """
     path = request.url.path
     if path == "/api/v1/servers/admin" or (
@@ -30,8 +31,12 @@ def _is_administrative_path(request: Request) -> bool:
     ):
         return True
     prefix = "/api/v1/servers/"
-    role_path = path.endswith("/roles") or path.endswith("/default-role")
-    return path.startswith(prefix) and role_path and path.count("/") == 5
+    if not path.startswith(prefix):
+        return False
+    segments = path.split("/")
+    return (len(segments) == 6 and segments[5] in {"roles", "default-role"}) or (
+        len(segments) == 8 and segments[5] == "roles" and segments[7] == "permissions"
+    )
 
 
 async def _staff_required(request: Request, error: StaffRequiredError) -> JSONResponse:
