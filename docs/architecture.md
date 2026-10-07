@@ -30,9 +30,10 @@ the gateway or another service merely to avoid a contract.
 The shared role representation, administration rules, and member-data boundary
 are recorded in the [role administration contract](adr/0007-role-administration-contract.md).
 Servers remains the data and policy owner; future App Web and Mobile adapters
-consume role APIs through Gateway. Role creation and catalog routes are
-implemented in the live OpenAPI document; permission editing, assignments,
-default selection, deletion, and member-by-role listing remain future work.
+consume role APIs through Gateway. Role creation, catalog, and member
+assignment/removal routes are implemented in the live OpenAPI document.
+Permission editing, default selection, deletion, and member-by-role listing
+remain future work.
 
 ## Gateway contract
 
@@ -208,6 +209,68 @@ catalog results expose no membership, profile, or assignment-audit data. Both
 role routes keep successful and expected error responses out of shared caches
 with `Cache-Control: no-store`; Gateway retains its existing session and ingress
 error boundary.
+
+## Member role assignment
+
+The bodyless `PUT` and `DELETE`
+`/api/v1/servers/{server_id}/members/{membership_id}/roles/{role_id}` routes
+grant or remove one role from a current membership incarnation. The actor comes
+from Gateway's trusted identity. A current owner or member with `administrator`
+may manage the assignment; a member relying on `manage_roles` must also hold
+every explicit grant on the target role in their own current grant union. Role
+names, hierarchy position, creator identity, and global staff status do not
+provide authority.
+
+`community/roles.py` locks the active server before checking authority or
+resolving targets. It checks the actor first, locks the actor and target
+membership rows in stable UUID order, then locks the scoped role and assignment.
+After each potentially blocking lock it rechecks current authority; it checks
+the target role's grant ceiling again before writing or accepting a no-op.
+Foreign and departed membership IDs are not resolved globally, and membership
+is checked before the role so unauthorized callers cannot discover target data.
+
+An existing assignment on PUT or an absent assignment on DELETE is a checked
+`200` no-op. It does not rewrite assignment audit data, advance the version, or
+stage an outbox row. A real transition writes or deletes only the requested
+membership-role pair, increments `Server.access_version` once, and stages one
+`servers.permissions_changed.v1` outbox row in the same PostgreSQL transaction.
+The bounded response contains `server_id`, `membership_id`, `role_id`,
+`assigned`, and the committed `access_version`; it is returned only after commit.
+Neither `Role.version`, role grants, hierarchy, nor the selected default changes.
+The default role is not an implicit assignment to current members, and another
+assigned role continues to supply any overlapping grants.
+
+Every later authoritative access query reads current assignments and combines
+their explicit grants, so it observes a committed change without a separate
+permission cache. The access-version field describes the committed state; it is
+not a lease for an in-flight request. Its outbox payload contains only
+`server_id`, `access_version`, `actor_id`, and canonical UTC `changed_at`. The
+current event publisher does not map or route `servers.permissions_changed.v1`,
+so the intent remains pending.
+This mutation does not promise proactive socket eviction or downstream refresh.
+The routes use `Cache-Control: no-store` for success and expected errors,
+including malformed UUID paths, and require no new migration or environment
+variable.
+
+```mermaid
+sequenceDiagram
+    actor Client
+    participant Gateway
+    participant Servers
+    participant DB as PostgreSQL
+    participant Access as Next access decision
+    Client->>Gateway: PUT or DELETE role assignment
+    Gateway->>Servers: Request with trusted actor identity
+    Servers->>DB: Lock server, authorize, scope and recheck targets
+    Servers->>DB: Change pair, increment access_version, stage outbox intent
+    DB-->>Servers: Commit assignment, counter and intent
+    Servers-->>Gateway: 200 result and committed access_version
+    Access->>Servers: Fresh authoritative access query
+    Servers->>DB: Read current membership and role-grant union
+    DB-->>Servers: Current committed state
+    Servers-->>Access: Current access decision
+    Note over DB: permissions_changed intent is stored but not published
+```
 
 ## Internal channel-access provider
 
