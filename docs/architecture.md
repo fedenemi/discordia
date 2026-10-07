@@ -298,10 +298,12 @@ uses the committed server version, authenticated actor ID, and one UTC
 `changed_at` instant. A flush or commit failure rolls back the row cleanup,
 version, and intent together. Fresh access-provider requests read the committed
 role state; an in-flight decision can still reflect its earlier snapshot.
-The current event publisher has no permission-change timestamp mapping or
-selection, so this intent remains pending. No publisher delivery, active
-socket eviction, or unread refresh is part of this route. Role deletion adds no
-migration, dependency, environment setting, or Gateway route.
+The common worker maps `changed_at` and selects permission-change rows when it
+starts with RabbitMQ settings. A committed intent can remain pending while the
+broker is absent or unavailable, retry/progress is outstanding, or routing and
+confirmation have not completed. Publication progress does not promise
+downstream consumption, active socket eviction, or unread refresh. Role deletion
+adds no migration, dependency, environment setting, or Gateway route.
 
 ## Internal channel-access provider
 
@@ -375,8 +377,9 @@ The agreed contract for real role permission edits, grants, removals, and permit
 role deletion is to advance the shared `Server.access_version` once and commit one
 `servers.permissions_changed.v1` intent in the same transaction. No-op and
 uncommitted mutations do neither. DIS-216 implements that publisher path for mute
-changes; the broader role-edit producer behavior and Notifications consumption remain
-pending. The complete matrix, wire contract, and delivery limits are in
+changes, and the same publisher selects role-deletion intents. Permission-edit and
+assignment producers and permission-change consumers remain pending. The complete
+matrix, wire contract, and delivery limits are in
 the [role access versioning decision](adr/0006-role-access-versioning.md).
 
 ## Persistence and lifecycle
@@ -403,12 +406,17 @@ against Servers' outbox before marking either owner complete. See the
 [deletion event decision](adr/0002-channel-deletion-events.md).
 
 The same publisher sends `servers.membership_changed.v1` and
-`servers.permissions_changed.v1`. Permission-change payloads identify the target
-membership/user, affected `send_messages` and `speak` permissions, restriction
-state, optional effective deadline, actor, change time, and access version.
-Broker confirmation does not prove a consumer updated a connection; consumers
-must tolerate duplicate stable event IDs and requery Servers. Communications
-consumption and active connection enforcement remain pending in DIS-217.
+`servers.permissions_changed.v1`. The role-deletion form is server-scoped and
+contains exactly `server_id`, `access_version`, `actor_id`, and UTC `changed_at`.
+Member-mute events have a separate member-scoped payload: target membership/user,
+affected `send_messages` and `speak` permissions, restriction state, actor,
+change time, and access version. That mute payload may also include the optional
+`effective_until` field defined in
+[ADR0005](adr/0005-temporary-member-mutes.md); it is normalized when present,
+and an explicit null remains null. Broker confirmation does not prove a consumer
+updated a connection; consumers must tolerate duplicate stable event IDs and
+requery Servers. Notifications does not consume permission-change events;
+Communications connection invalidation remains pending in DIS-217.
 
 ## Invitation management
 
