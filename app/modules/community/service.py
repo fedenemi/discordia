@@ -75,8 +75,8 @@ async def get_server_navigation(
 
     A missing server and a server unavailable to the requester intentionally
     share one not-found response so this read does not become a discovery API.
-    The deletion flag is a current UI hint from the same permission rule as the
-    mutation; the mutation must recheck because roles can change after this read.
+    The capability flags are current UI hints from the same permission rules as
+    mutations; each mutation must recheck because roles can change after this read.
     """
     server = await repository.find_server_for_member(session, user_id, server_id)
     if server is None:
@@ -104,6 +104,7 @@ async def get_server_navigation(
             for channel in channels
         ],
         can_delete_channels=is_owner or bool(permissions & _CHANNEL_MANAGEMENT_PERMISSIONS),
+        can_moderate_members=is_owner or bool(permissions & {"administrator", "ban_members"}),
     )
 
 
