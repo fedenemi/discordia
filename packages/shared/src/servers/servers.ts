@@ -27,6 +27,8 @@ export type ServerDetail = ServerSummary &
     channels: readonly ServerChannel[];
     /** A current UI hint; Servers rechecks permission when deletion is requested. */
     canDeleteChannels?: boolean;
+    /** Presentation only; Communications checks current authority on every deletion. */
+    canManageMessages?: boolean;
   }>;
 
 export type ServerIconUpload =
