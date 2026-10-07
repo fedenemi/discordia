@@ -263,8 +263,9 @@ selection alone changes no current assignment or access state, so it leaves
 `Server.access_version` and the outbox unchanged. A later invitation join
 commits its membership, explicit default-role assignment, access-version
 increment, and `servers.membership_changed.v1` intent together; see the
-[invitation redemption decision](0003-invitation-redemption.md). Selection
-does not publish a permission-change event. Other role access-event work is
+[invitation redemption decision](0003-invitation-redemption.md). Changing
+default-role selection does not publish a permission-change event. Other role
+access-event work is
 tracked by [DIS-246](https://linear.app/discordia-is2/issue/DIS-246); this ADR
 does not duplicate its separate event, publication, or consumer contract.
 
@@ -485,8 +486,13 @@ selection policy, committed pointer state, join ordering, real invitation
 redemption, and the existing deferred foreign-key guard to the coverage set.
 DIS-190 adds the public deletion handler, explicit child cleanup, one
 server-wide version increment, and one `servers.permissions_changed.v1`
-outbox intent per committed deletion. The current publisher still does not
-select or publish this event type, and no permission-change consumer is added.
+outbox intent per committed deletion with exactly the required `server_id`,
+`access_version`, `actor_id`, and UTC `changed_at` payload keys. The existing
+publisher maps and selects this event type when the RabbitMQ worker starts;
+pending status can reflect absent RabbitMQ settings (so the worker is not
+started), an unavailable broker, an outstanding retry, or incomplete routing or
+confirmation progress. This enables publication attempts but does not establish
+broker delivery. No permission-change consumer is added.
 Permission replacement, assignment management, and member-by-role listing
 remain outside the implemented routes. DIS-190 adds no schema declaration or
 migration, dependency, environment variable, or client UI.
