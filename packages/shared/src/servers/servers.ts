@@ -27,7 +27,25 @@ export type ServerDetail = ServerSummary &
     channels: readonly ServerChannel[];
     /** A current UI hint; Servers rechecks permission when deletion is requested. */
     canDeleteChannels?: boolean;
+    /** A current UI hint; Servers rechecks moderation authority for every command. */
+    canModerateMembers?: boolean;
   }>;
+
+export type CurrentMemberMute = Readonly<{ id: string; expiresAt: string }>;
+export type ModeratableMember = Readonly<{
+  membershipId: string;
+  displayName: string;
+  currentMute: CurrentMemberMute | null;
+}>;
+export type ModeratableMemberPage = Readonly<{
+  members: readonly ModeratableMember[];
+  nextCursor: string | null;
+}>;
+export type ApplyMemberMuteInput = Readonly<{
+  requestId: string;
+  expiresAt: string;
+  reason?: string;
+}>;
 
 export type ServerIconUpload =
   | Readonly<{
@@ -110,6 +128,20 @@ export type ServersAdapter = Readonly<{
     serverId: string,
     channelId: string,
     confirmName: string,
+  ): Promise<void>;
+  listModeratableMembers?(
+    serverId: string,
+    cursor?: string | null,
+  ): Promise<ModeratableMemberPage>;
+  applyMemberMute?(
+    serverId: string,
+    membershipId: string,
+    input: ApplyMemberMuteInput,
+  ): Promise<CurrentMemberMute & Readonly<{ membershipId: string }>>;
+  revokeMemberMute?(
+    serverId: string,
+    membershipId: string,
+    muteId: string,
   ): Promise<void>;
 }>;
 

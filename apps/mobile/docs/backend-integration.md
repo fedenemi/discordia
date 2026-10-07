@@ -184,6 +184,36 @@ state during UI work, but it must not become a second production protocol.
 For realtime stories, prove cross-client behavior: a Web action must appear in
 Mobile and a Mobile action must appear in Web.
 
+## Temporary member moderation
+
+The shared Servers adapter reads
+`GET /api/v1/servers/{server_id}/moderation/members` only through Gateway. The
+non-cacheable page contains targets that the current moderator may act on now,
+their `membership_id`, and an optional active mute ID and expiry. It is neither a
+profile directory nor a durable permission. The adapter resolves the returned
+`user_id` values in one `POST /api/v1/users/profile-names` request and uses a safe
+generic member label if a profile is unavailable.
+
+`can_moderate_members` controls whether the native moderation panel is shown.
+That navigation value is only a UI affordance: Servers rechecks membership,
+hierarchy, and authority for every read, apply, and revoke request. The panel
+surfaces safe feedback for current `401`, `403`, `404`, `409`, `422`, network,
+and malformed-response outcomes, and offers an explicit member refresh after an
+unsuccessful operation. It never treats an earlier list entry as authorization.
+
+Applying a mute sends a positive duration in minutes as `expires_at` with a
+native-generated `request_id`. An uncertain explicit retry retains the same
+request ID and expiry; a later new action is a new command. Revocation uses the
+active mute ID returned by Servers. Idempotency, expiry, target eligibility, and
+authorization belong to Servers and must not be reimplemented in Android UI.
+
+A mute denies `send_messages` and `speak`; it does not deny `connect_voice`.
+After a text `forbidden` outcome, the composer remains disabled until the user
+explicitly reconnects. That new connection lets Communications obtain a new
+Servers decision after an unmute or expiry; it does not grant access locally.
+Voice keeps its existing explicit join/retry path. Native feedback must refer to
+current permissions and must not claim that every text or voice denial is a mute.
+
 ## Channel-message UI
 
 DIS-136 keeps the accessible Mobile text-channel route and composer behind the

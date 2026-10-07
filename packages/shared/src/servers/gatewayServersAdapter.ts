@@ -5,6 +5,9 @@ import {
   normalizeUpdateChannelInput,
   type CreateServerInput,
   type CreateChannelInput,
+  type ApplyMemberMuteInput,
+  type CurrentMemberMute,
+  type ModeratableMemberPage,
   type ServerChannel,
   type ServerDetail,
   type ServerPage,
@@ -211,6 +214,25 @@ function updateResponseError(status: number): ServerError {
   return new ServerError('No pudimos guardar los cambios. Intentá nuevamente.');
 }
 
+function moderationResponseError(status: number): ServerError {
+  if (status === 401)
+    return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+  if (status === 403)
+    return new ServerError('Ya no tenés permiso para moderar miembros acá.');
+  if (status === 404)
+    return new ServerError('El miembro o el mute ya no está disponible.');
+  if (status === 409)
+    return new ServerError(
+      'El mute cambió. Actualizá los miembros antes de intentar de nuevo.',
+    );
+  if (status === 422)
+    return new ServerError('Revisá la duración del mute e intentá nuevamente.');
+  return new ServerError(
+    'No pudimos completar la moderación. Intentá nuevamente.',
+    status >= 500,
+  );
+}
+
 function parseChannel(value: unknown): ServerDetail['channels'][number] {
   if (
     !isRecord(value) ||
@@ -267,7 +289,9 @@ function parseDetailWithCategories(
       server.icon_url !== undefined &&
       typeof server.icon_url !== 'string') ||
     (value.can_delete_channels !== undefined &&
-      typeof value.can_delete_channels !== 'boolean')
+      typeof value.can_delete_channels !== 'boolean') ||
+    (value.can_moderate_members !== undefined &&
+      typeof value.can_moderate_members !== 'boolean')
   ) {
     throw unexpectedResponse();
   }
@@ -281,6 +305,9 @@ function parseDetailWithCategories(
     channels: value.channels.map(parseChannel),
     ...(typeof value.can_delete_channels === 'boolean'
       ? { canDeleteChannels: value.can_delete_channels }
+      : {}),
+    ...(typeof value.can_moderate_members === 'boolean'
+      ? { canModerateMembers: value.can_moderate_members }
       : {}),
   };
 }
@@ -316,6 +343,79 @@ function parseNavigationDetail(value: unknown): ServerDetail {
     throw unexpectedResponse();
   }
   return detail;
+}
+
+function parseModeratableMemberPage(value: unknown): Readonly<{
+  members: readonly (ModeratableMemberPage['members'][number] &
+    Readonly<{ userId: string }>)[];
+  nextCursor: string | null;
+}> {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.members) ||
+    (value.next_cursor !== null && typeof value.next_cursor !== 'string')
+  )
+    throw unexpectedResponse();
+  return {
+    members: value.members.map((entry) => {
+      if (
+        !isRecord(entry) ||
+        typeof entry.membership_id !== 'string' ||
+        typeof entry.user_id !== 'string'
+      )
+        throw unexpectedResponse();
+      const mute = entry.current_mute;
+      let currentMute = null;
+      if (mute !== null) {
+        if (!isRecord(mute)) throw unexpectedResponse();
+        const id = mute.id;
+        const expiresAt = mute.expires_at;
+        if (typeof id !== 'string' || typeof expiresAt !== 'string') {
+          throw unexpectedResponse();
+        }
+        currentMute = { id, expiresAt };
+      }
+      return {
+        membershipId: entry.membership_id,
+        userId: entry.user_id,
+        displayName: 'Miembro',
+        currentMute,
+      };
+    }),
+    nextCursor: value.next_cursor,
+  };
+}
+
+function parseMute(
+  value: unknown,
+): CurrentMemberMute & Readonly<{ membershipId: string }> {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'string' ||
+    typeof value.membership_id !== 'string' ||
+    typeof value.expires_at !== 'string'
+  )
+    throw unexpectedResponse();
+  return {
+    id: value.id,
+    membershipId: value.membership_id,
+    expiresAt: value.expires_at,
+  };
+}
+
+function parseProfileNames(value: unknown): ReadonlyMap<string, string> {
+  if (!Array.isArray(value)) throw unexpectedResponse();
+  const names = new Map<string, string>();
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.user_id !== 'string' ||
+      typeof entry.name !== 'string'
+    )
+      throw unexpectedResponse();
+    names.set(entry.user_id, entry.name);
+  }
+  return names;
 }
 
 function parseServerPage(value: unknown): ServerPage {
@@ -622,6 +722,72 @@ export function createGatewayServersAdapter({
       } finally {
         clearTimeout(timeout);
       }
+    },
+    async listModeratableMembers(serverId, cursor = null) {
+      const suffix = cursor
+        ? `?limit=50&cursor=${encodeURIComponent(cursor)}`
+        : '?limit=50';
+      const response = await authorizedFetch(
+        `${serversUrl}/${encodeURIComponent(serverId)}/moderation/members${suffix}`,
+        { method: 'GET' },
+      );
+      if (response.status !== 200)
+        throw moderationResponseError(response.status);
+      try {
+        const page = parseModeratableMemberPage(await response.json());
+        const profiles = await authorizedFetch(
+          `${apiBaseUrl.replace(/\/$/, '')}/api/v1/users/profile-names`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              user_ids: page.members.map((member) => member.userId),
+            }),
+          },
+        );
+        if (profiles.status !== 200)
+          throw moderationResponseError(profiles.status);
+        const names = parseProfileNames(await profiles.json());
+        return {
+          members: page.members.map(({ userId, ...member }) => ({
+            ...member,
+            displayName: names.get(userId) ?? 'Miembro',
+          })),
+          nextCursor: page.nextCursor,
+        };
+      } catch (error) {
+        if (error instanceof ServerError) throw error;
+        throw unexpectedResponse();
+      }
+    },
+    async applyMemberMute(serverId, membershipId, input: ApplyMemberMuteInput) {
+      const response = await authorizedFetch(
+        `${serversUrl}/${encodeURIComponent(serverId)}/members/${encodeURIComponent(membershipId)}/mutes`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            request_id: input.requestId,
+            expires_at: input.expiresAt,
+            reason: input.reason ?? null,
+          }),
+        },
+      );
+      if (response.status !== 200 && response.status !== 201)
+        throw moderationResponseError(response.status);
+      try {
+        return parseMute(await response.json());
+      } catch {
+        throw unexpectedResponse(true);
+      }
+    },
+    async revokeMemberMute(serverId, membershipId, muteId) {
+      const response = await authorizedFetch(
+        `${serversUrl}/${encodeURIComponent(serverId)}/members/${encodeURIComponent(membershipId)}/mutes/${encodeURIComponent(muteId)}`,
+        { method: 'DELETE' },
+      );
+      if (response.status !== 204)
+        throw moderationResponseError(response.status);
     },
   };
 }

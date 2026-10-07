@@ -122,7 +122,7 @@ export function ChannelConversation({
             <Text accessibilityRole="alert" style={styles.error}>
               {conversation.error}
             </Text>
-            {conversation.status === 'error' && !conversation.forbidden && (
+            {(conversation.status === 'error' || conversation.forbidden) && (
               <ServerButton title="Reintentar conexión" onPress={conversation.retry} />
             )}
           </View>

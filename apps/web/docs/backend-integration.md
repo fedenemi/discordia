@@ -168,6 +168,39 @@ alone cannot recover edits to older messages. See the [maintained behavior and
 acceptance guide](../../../docs/message-editing.md) for protocol, retries,
 compatibility, and Web/Android verification commands.
 
+## Temporary member moderation
+
+The shared Servers adapter reads
+`GET /api/v1/servers/{server_id}/moderation/members` through Gateway. The page is
+non-cacheable and contains only the current moderator's eligible targets,
+`membership_id`, and the active mute's ID and expiry when one exists. It is not a
+directory or a permission grant. The adapter resolves the page's `user_id` values
+in one `POST /api/v1/users/profile-names` request; an unavailable profile is shown
+with a safe generic label rather than exposing a raw identifier.
+
+`can_moderate_members` from server navigation controls whether the browser shows
+the moderation panel. Servers remains authoritative: the panel must handle safe
+feedback from current `401`, `403`, `404`, `409`, `422`, network, and malformed
+response outcomes, and a user can explicitly refresh the member page after an
+unsuccessful operation. It must not infer that a member is still a valid target
+from an earlier page.
+
+Applying a mute sends the selected `membership_id`, an `expires_at` computed from
+a positive duration in minutes, and a client-generated `request_id` to the
+existing mute route. If the result is uncertain, the browser keeps that same
+request ID and expiry for its explicit retry; a new submission is a new command.
+Revocation uses the returned mute ID. Servers owns idempotency, expiry,
+membership, hierarchy, and authorization; the client does not emulate any of
+those rules.
+
+A mute affects `send_messages` and `speak`, not `connect_voice`. A rejected text
+connection disables composition and offers an explicit reconnect. That retry
+creates a new connection so Communications can ask Servers for the current
+decision after an expiry or manual revocation; it never treats the retry as local
+authorization. Voice uses the existing explicit join/retry flow for the same
+reason. The UI must describe a denial as current permissions rather than assume
+that every denial is a mute.
+
 ## Voice
 
 Voice uses the browser handshake now. A person explicitly joins from the voice

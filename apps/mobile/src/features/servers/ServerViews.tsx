@@ -47,6 +47,7 @@ import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { EditChannelForm } from './EditChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
 import { ReadFeedback, ServerButton } from './ServerControls';
+import { ModerationPanel } from './ModerationPanel';
 import { styles } from './styles';
 
 export function ServerList({
@@ -275,6 +276,13 @@ export function ServerDetails({
             />
           ) : null}
           <InvitationsPanel serverId={state.data.id} />
+          {state.data.canModerateMembers && (
+            <ModerationPanel
+              key={state.data.id}
+              serverId={state.data.id}
+              adapter={mobileServersAdapter}
+            />
+          )}
           <ServerButton
             title="Crear canal"
             primary

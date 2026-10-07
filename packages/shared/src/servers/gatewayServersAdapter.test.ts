@@ -251,6 +251,36 @@ function setup(response = jsonResponse(creationResponse, 201)) {
   return { adapter, fetch, getAuthorization };
 }
 
+type ModerationClient = Readonly<{
+  listModeratableMembers(
+    serverId: string,
+    cursor?: string | null,
+  ): Promise<{
+    members: readonly {
+      membershipId: string;
+      displayName: string;
+      currentMute: { id: string; expiresAt: string } | null;
+    }[];
+    nextCursor: string | null;
+  }>;
+  applyMemberMute(
+    serverId: string,
+    membershipId: string,
+    input: { requestId: string; expiresAt: string; reason?: string },
+  ): Promise<{ id: string; membershipId: string; expiresAt: string }>;
+  revokeMemberMute(
+    serverId: string,
+    membershipId: string,
+    muteId: string,
+  ): Promise<void>;
+}>;
+
+function moderationClient(
+  adapter: ReturnType<typeof createGatewayServersAdapter>,
+): ModerationClient {
+  return adapter as unknown as ModerationClient;
+}
+
 describe('Gateway Servers adapter', () => {
   it('creates a server through the Gateway', async () => {
     const { adapter, fetch } = setup();
@@ -324,6 +354,7 @@ describe('Gateway Servers adapter', () => {
         },
       ],
       can_delete_channels: true,
+      can_moderate_members: true,
     };
     const { adapter, fetch } = setup(jsonResponse(navigationResponse));
 
@@ -339,6 +370,7 @@ describe('Gateway Servers adapter', () => {
         },
       ],
       canDeleteChannels: true,
+      canModerateMembers: true,
     });
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       `https://gateway.example.test/api/v1/servers/${creationResponse.server.id}`,
@@ -350,6 +382,236 @@ describe('Gateway Servers adapter', () => {
         },
       },
     );
+  });
+
+  describe('temporary member moderation (DIS-218)', () => {
+    const serverId = creationResponse.server.id;
+    const membershipId = '77777777-7777-4777-8777-777777777777';
+    const unnamedMembershipId = '88888888-8888-4888-8888-888888888888';
+    const userId = '99999999-9999-4999-8999-999999999999';
+    const unnamedUserId = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+    const muteId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const expiresAt = '2026-10-06T13:00:00Z';
+
+    it('loads one bounded Servers page and resolves its names in one Users request', async () => {
+      const page = {
+        members: [
+          {
+            membership_id: membershipId,
+            user_id: userId,
+            current_mute: { id: muteId, expires_at: expiresAt },
+          },
+          {
+            membership_id: unnamedMembershipId,
+            user_id: unnamedUserId,
+            current_mute: null,
+          },
+        ],
+        next_cursor: unnamedMembershipId,
+      };
+      const { adapter, fetch } = setup(jsonResponse(page));
+      fetch.mockResolvedValueOnce(jsonResponse(page));
+      fetch.mockResolvedValueOnce(
+        jsonResponse([{ user_id: userId, name: 'Ana' }]),
+      );
+
+      await expect(
+        moderationClient(adapter).listModeratableMembers(serverId),
+      ).resolves.toEqual({
+        members: [
+          {
+            membershipId,
+            displayName: 'Ana',
+            currentMute: { id: muteId, expiresAt },
+          },
+          {
+            membershipId: unnamedMembershipId,
+            displayName: 'Miembro',
+            currentMute: null,
+          },
+        ],
+        nextCursor: unnamedMembershipId,
+      });
+      expect(fetch).toHaveBeenNthCalledWith(
+        1,
+        `https://gateway.example.test/api/v1/servers/${serverId}/moderation/members?limit=50`,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            Authorization: 'Bearer access-token',
+          },
+        },
+      );
+      expect(fetch).toHaveBeenNthCalledWith(
+        2,
+        'https://gateway.example.test/api/v1/users/profile-names',
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            Authorization: 'Bearer access-token',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ user_ids: [userId, unnamedUserId] }),
+        },
+      );
+    });
+
+    it('preserves the caller request identity across an uncertain apply retry', async () => {
+      const response = {
+        id: muteId,
+        server_id: serverId,
+        membership_id: membershipId,
+        created_by_user_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        request_id: requestId,
+        reason: null,
+        created_at: '2026-10-06T12:00:00Z',
+        expires_at: expiresAt,
+        revoked_at: null,
+        revoked_by_user_id: null,
+      };
+      const { adapter, fetch } = setup();
+      fetch.mockResolvedValueOnce(jsonResponse({ detail: 'private' }, 503));
+      fetch.mockResolvedValueOnce(jsonResponse(response, 200));
+      const input = { requestId, expiresAt };
+
+      await expect(
+        moderationClient(adapter).applyMemberMute(
+          serverId,
+          membershipId,
+          input,
+        ),
+      ).rejects.toBeInstanceOf(ServerError);
+      await expect(
+        moderationClient(adapter).applyMemberMute(
+          serverId,
+          membershipId,
+          input,
+        ),
+      ).resolves.toEqual({ id: muteId, membershipId, expiresAt });
+      const bodies = fetch.mock.calls.map(([, options]) =>
+        JSON.parse(options?.body as string),
+      );
+      expect(bodies).toEqual([
+        { request_id: requestId, expires_at: expiresAt, reason: null },
+        { request_id: requestId, expires_at: expiresAt, reason: null },
+      ]);
+      expect(fetch).toHaveBeenNthCalledWith(
+        1,
+        `https://gateway.example.test/api/v1/servers/${serverId}/members/${membershipId}/mutes`,
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            Authorization: 'Bearer access-token',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            request_id: requestId,
+            expires_at: expiresAt,
+            reason: null,
+          }),
+        },
+      );
+    });
+
+    it('revokes the exact retained mute without a request body', async () => {
+      const { adapter, fetch } = setup(new Response(null, { status: 204 }));
+
+      await expect(
+        moderationClient(adapter).revokeMemberMute(
+          serverId,
+          membershipId,
+          muteId,
+        ),
+      ).resolves.toBeUndefined();
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(
+        `https://gateway.example.test/api/v1/servers/${serverId}/members/${membershipId}/mutes/${muteId}`,
+        {
+          method: 'DELETE',
+          headers: {
+            Accept: 'application/json',
+            Authorization: 'Bearer access-token',
+          },
+        },
+      );
+    });
+
+    it.each([401, 403, 404, 409, 422])(
+      'maps moderation HTTP %s without exposing upstream details',
+      async (status) => {
+        const { adapter } = setup(
+          jsonResponse({ detail: 'private moderation details' }, status),
+        );
+        let failure: unknown;
+        try {
+          await moderationClient(adapter).applyMemberMute(
+            serverId,
+            membershipId,
+            { requestId, expiresAt },
+          );
+        } catch (error) {
+          failure = error;
+        }
+        expect(failure).toBeInstanceOf(ServerError);
+        expect((failure as Error).message).not.toContain(
+          'private moderation details',
+        );
+      },
+    );
+
+    it('marks a malformed successful mute response as outcome-uncertain', async () => {
+      const { adapter } = setup(jsonResponse({ id: muteId }, 201));
+      let failure: unknown;
+
+      try {
+        await moderationClient(adapter).applyMemberMute(
+          serverId,
+          membershipId,
+          { requestId, expiresAt },
+        );
+      } catch (error) {
+        failure = error;
+      }
+
+      expect(failure).toBeInstanceOf(ServerError);
+      expect((failure as ServerError).outcomeUncertain).toBe(true);
+    });
+
+    it('strictly rejects malformed pages and mute summaries', async () => {
+      const malformed = setup(jsonResponse({ members: [{}] }));
+      await expect(
+        moderationClient(malformed.adapter).listModeratableMembers(serverId),
+      ).rejects.toThrow('respuesta inesperada');
+
+      const malformedMute = setup(
+        jsonResponse({
+          members: [
+            {
+              membership_id: membershipId,
+              user_id: userId,
+              current_mute: { expires_at: expiresAt },
+            },
+          ],
+          next_cursor: null,
+        }),
+      );
+      await expect(
+        moderationClient(malformedMute.adapter).listModeratableMembers(
+          serverId,
+        ),
+      ).rejects.toThrow('respuesta inesperada');
+    });
+
+    it('hides network details from moderation failures', async () => {
+      const offline = setup();
+      offline.fetch.mockRejectedValueOnce(new TypeError('private network'));
+
+      await expect(
+        moderationClient(offline.adapter).listModeratableMembers(serverId),
+      ).rejects.toThrow('No pudimos comunicarnos');
+    });
   });
 
   it('creates normalized channel metadata through the protected Gateway route', async () => {

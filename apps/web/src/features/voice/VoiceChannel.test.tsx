@@ -271,3 +271,61 @@ it('offers local mute only for remote participants and reflects unmute', async (
   expect(attempt.setParticipantMuted).toHaveBeenCalledWith('peer', false);
   expect(attempt.setMuted).not.toHaveBeenCalled();
 });
+
+describe('Web voice permission recovery', () => {
+  const permissionSnapshot = (error: string): VoiceRoomSnapshot => ({
+    status: 'error',
+    locallyMutedParticipants: new Set(),
+    participants: [],
+    remoteStreams: new Map(),
+    microphone: {
+      muted: false,
+      trackAvailable: false,
+      announcement: 'idle',
+    },
+    connectedPeers: 0,
+    error,
+  });
+
+  it('shows an accessible permission denial and retries with a fresh room', async () => {
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+    await act(async () => {
+      runtime.attempts[0].options.onChange(
+        permissionSnapshot('No tenés permiso para hablar en este canal.'),
+      );
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'No tenés permiso para hablar en este canal.',
+    );
+    expect(screen.getByRole('alert')).not.toHaveTextContent('mute');
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar voz' }));
+    expect(runtime.attempts).toHaveLength(2);
+    expect(runtime.attempts[0].close).toHaveBeenCalledOnce();
+    expect(runtime.attempts[1].join).toHaveBeenCalledOnce();
+  });
+
+  it('offers the same fresh retry after active access is revoked', async () => {
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+    await act(async () => {
+      runtime.attempts[0].options.onChange({
+        ...permissionSnapshot(''),
+        status: 'joined',
+        microphone: {
+          muted: false,
+          trackAvailable: true,
+          announcement: 'confirmed',
+        },
+      });
+      runtime.attempts[0].options.onChange(
+        permissionSnapshot('Perdiste acceso para hablar. Volvé a intentarlo.'),
+      );
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Perdiste acceso');
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar voz' }));
+    expect(runtime.attempts).toHaveLength(2);
+  });
+});

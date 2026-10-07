@@ -252,4 +252,18 @@ export const mockServersAdapter: ServersAdapter = {
         : item,
     );
   },
+  async listModeratableMembers() {
+    await waitForSession();
+    return { members: [], nextCursor: null };
+  },
+  async applyMemberMute() {
+    throw new ServerError(
+      'La moderación no está disponible en la demostración.',
+    );
+  },
+  async revokeMemberMute() {
+    throw new ServerError(
+      'La moderación no está disponible en la demostración.',
+    );
+  },
 };
