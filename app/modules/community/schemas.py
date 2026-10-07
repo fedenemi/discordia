@@ -1,4 +1,4 @@
-"""Strict request and response schemas for public and internal community contracts."""
+"""Strict transport schemas for community, role, moderation, and access contracts."""
 
 import base64
 import binascii
@@ -13,6 +13,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StrictInt,
     field_validator,
     model_validator,
@@ -20,6 +21,18 @@ from pydantic import (
 
 AccessPermission = Literal[
     "view_channels", "send_messages", "connect_voice", "speak", "manage_messages"
+]
+RolePermissionName = Literal[
+    "administrator",
+    "ban_members",
+    "connect_voice",
+    "create_invites",
+    "manage_channels",
+    "manage_messages",
+    "manage_roles",
+    "send_messages",
+    "speak",
+    "view_channels",
 ]
 
 _CURSOR_PREFIX = "v1."
@@ -382,6 +395,69 @@ class ServerListResponse(BaseModel):
     """Return only member-visible server summaries and an optional next position."""
 
     servers: list[NavigationServerResponse]
+    next_cursor: UUID | None
+
+
+class CreateRoleRequest(BaseModel):
+    """Accept only a printable role name, preserving its visible spelling.
+
+    Validate the complete string before trimming so a control character at an
+    edge cannot disappear and turn invalid input into a valid role name.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def name_must_be_printable(cls, value: object) -> object:
+        """Reject controls on the original value before outer spaces are removed."""
+        if not isinstance(value, str):
+            raise ValueError("Role name must be a string")
+        if not all(character.isprintable() for character in value):
+            raise ValueError("Role name must only contain printable characters")
+        return value.strip()
+
+
+class RoleResponse(BaseModel):
+    """Expose only the shared seven-field role object and explicit grants."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    server_id: UUID
+    name: str
+    permissions: list[RolePermissionName]
+    hierarchy_position: StrictInt = Field(ge=0)
+    version: StrictInt = Field(gt=0)
+    is_default: StrictBool
+
+    @field_validator("permissions")
+    @classmethod
+    def permissions_are_sorted_and_unique(cls, value: list[str]) -> list[str]:
+        """Keep role objects stable even when callers pass unordered grant rows."""
+        return sorted(set(value))
+
+
+class RoleListQuery(BaseModel):
+    """Bound a current role-catalog page and its UUID continuation position."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=100, description="Maximum number of roles to return")
+    cursor: UUID | None = Field(
+        default=None,
+        description="UUID returned for the last role in the preceding page",
+    )
+
+
+class RoleListResponse(BaseModel):
+    """Return one bounded role page and its optional next role UUID."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    roles: list[RoleResponse]
     next_cursor: UUID | None
 
 

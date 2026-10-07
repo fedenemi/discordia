@@ -30,8 +30,9 @@ the gateway or another service merely to avoid a contract.
 The shared role representation, administration rules, and member-data boundary
 are recorded in the [role administration contract](adr/0007-role-administration-contract.md).
 Servers remains the data and policy owner; future App Web and Mobile adapters
-consume role APIs through Gateway. The role-management routes and schemas are
-not implemented in this revision and are not live OpenAPI promises.
+consume role APIs through Gateway. Role creation and catalog routes are
+implemented in the live OpenAPI document; permission editing, assignments,
+default selection, deletion, and member-by-role listing remain future work.
 
 ## Gateway contract
 
@@ -193,6 +194,43 @@ deletion. Applying or manually revoking a mute increments `Server.access_version
 and inserts one `servers.permissions_changed.v1` outbox row in the same transaction.
 The underlying role grants are never edited. See the
 [temporary member mute decision](adr/0005-temporary-member-mutes.md).
+
+## Role creation and catalog
+
+The role routes use the existing protected `/api/v1/servers` Gateway path.
+Gateway supplies the authenticated identity; `community/roles.py` checks
+Servers-owned membership and role policy, while `community/role_repository.py`
+persists the role data. The common role shape and authority contract are recorded
+in [ADR 0007](adr/0007-role-administration-contract.md), and the public request
+and paging contract is in the [README](../README.md#roles-and-permissions).
+
+Creation locks the active server row before reading the actor's membership or
+current grants. After any lock wait it rechecks current authority: the owner or
+an `administrator` grant bypasses the grant ceiling, while a `manage_roles`
+member must already hold all five initial grants. Under this server-first
+fence, persistence appends at `max(hierarchy_position) + 1`, flushes the role
+before its five grant rows, and leaves the service to commit both together
+before returning success. A failed transaction leaves neither half behind.
+
+A created role starts at version 1, is non-default, and is not assigned to any
+membership. Creation leaves the bootstrap `Member` role, current default,
+assignments, `Server.access_version`, and outbox unchanged; no migration or
+event is needed for this operation.
+
+Catalog reads require current membership in an active server but no management
+grant. The service checks membership before resolving a cursor. Persistence
+selects at most `limit + 1` roles in `(hierarchy_position, id)` order, then loads
+the explicit grants for only the returned page in one bounded query. This keeps
+the requested page size based on role rows and avoids a query per role. Each
+role's `is_default` value is derived from the `default_role_id` read from the
+active server for that request; later reads may reflect a changed default
+without changing the role's version. Pages are current reads, not a snapshot
+spanning requests.
+The UUID cursor is an ordering position rather than an authorization token, and
+catalog results expose no membership, profile, or assignment-audit data. Both
+role routes keep successful and expected error responses out of shared caches
+with `Cache-Control: no-store`; Gateway retains its existing session and ingress
+error boundary.
 
 ## Internal channel-access provider
 
