@@ -243,14 +243,18 @@ assigned role continues to supply any overlapping grants.
 Every later authoritative access query reads current assignments and combines
 their explicit grants, so it observes a committed change without a separate
 permission cache. The access-version field describes the committed state; it is
-not a lease for an in-flight request. Its outbox payload contains only
-`server_id`, `access_version`, `actor_id`, and canonical UTC `changed_at`. The
-current event publisher does not map or route `servers.permissions_changed.v1`,
-so the intent remains pending.
-This mutation does not promise proactive socket eviction or downstream refresh.
-The routes use `Cache-Control: no-store` for success and expected errors,
-including malformed UUID paths, and require no new migration or environment
-variable.
+not a lease for an in-flight request. An assignment event has the minimal
+payload `server_id`, `access_version`, `actor_id`, and canonical UTC
+`changed_at`.
+
+The integrated baseline maps this event through the shared publisher. The
+application lifespan starts that worker only when the existing RabbitMQ
+settings are present, so publication is a conditional later attempt after the
+transaction commits. DIS-182 adds no publisher implementation, dependency,
+environment setting, or migration. The HTTP response reports the PostgreSQL
+commit only; it does not promise broker confirmation, consumer refresh, or
+socket eviction. The routes use `Cache-Control: no-store` for success and
+expected errors, including malformed UUID paths.
 
 ```mermaid
 sequenceDiagram
@@ -259,17 +263,28 @@ sequenceDiagram
     participant Servers
     participant DB as PostgreSQL
     participant Access as Next access decision
+    participant Worker as Shared outbox worker
+    participant Broker as RabbitMQ
     Client->>Gateway: PUT or DELETE role assignment
     Gateway->>Servers: Request with trusted actor identity
     Servers->>DB: Lock server, authorize, scope and recheck targets
     Servers->>DB: Change pair, increment access_version, stage outbox intent
     DB-->>Servers: Commit assignment, counter and intent
-    Servers-->>Gateway: 200 result and committed access_version
-    Access->>Servers: Fresh authoritative access query
-    Servers->>DB: Read current membership and role-grant union
-    DB-->>Servers: Current committed state
-    Servers-->>Access: Current access decision
-    Note over DB: permissions_changed intent is stored but not published
+    par API response
+        Servers-->>Gateway: 200 follows database commit
+    and next fresh access decision
+        Access->>Servers: Read current authoritative access
+        Servers->>DB: Read membership and current role-grant union
+        DB-->>Servers: Current committed state
+        Servers-->>Access: Current access decision
+    and optional later publication
+        opt RabbitMQ configured and worker started
+            Worker->>DB: Claim committed permissions_changed row
+            DB-->>Worker: Pending outbox intent
+            Worker->>Broker: Attempt routed publication
+        end
+    end
+    Note over Gateway,Broker: HTTP success reports the database commit; publication and consumer effects are separate.
 ```
 
 ## Internal channel-access provider
@@ -328,16 +343,40 @@ The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
 with a bounded timeout.
 
-## Channel deletion delivery
+## Community event delivery
 
 The delete request removes the channel row and commits a tombstone plus one
 `servers.channel_deleted.v1` outbox event. When RabbitMQ is configured, the
-background worker retries publication until the broker confirms routing. The
-receipt consumer binds one durable queue to
-`communications.channel_history_deleted.v1` and
+background worker attempts publication and schedules failed attempts for retry.
+The transport requires broker routing confirmation for a successful call, but
+a configured attempt can still fail, and the delete response does not report
+that later outcome or consumer progress. The receipt consumer binds one durable
+queue to `communications.channel_history_deleted.v1` and
 `notifications.channel_state_deleted.v1`; it validates the original event ID
 against Servers' outbox before marking either owner complete. See the
 [deletion event decision](adr/0002-channel-deletion-events.md).
+
+The same integrated publisher supports committed membership and permission-
+invalidation events. Application lifespan starts the shared worker only when
+the existing RabbitMQ settings are present. It claims due rows for event types
+with mapped timestamp fields, canonicalizes their payload timestamps, and asks
+`RabbitMqCommunityTransport.publish` to use persistent, mandatory routing and
+publisher confirms. A successful call lets the worker mark the row published;
+a failed attempt remains eligible for a later retry. This is a conditional
+publication attempt, not a guarantee that a broker confirms or a consumer
+applies the event. DIS-182 reuses this integrated capability and adds no
+publisher implementation, dependency, environment setting, or migration.
+
+The role-assignment payload for `servers.permissions_changed.v1` contains only
+`server_id`, `access_version`, `actor_id`, and `changed_at`. Mute payloads use
+the same event type and add `user_id`, `membership_id`, `permissions` containing
+`send_messages` and `speak`, `restricted`, and nullable `effective_until`.
+`community_events._canonical_payload` normalizes `changed_at` and a non-null
+`effective_until` to UTC `Z` timestamps and preserves a null expiry on manual
+revocation. The shared event type does not make those mute-specific fields part
+of an assignment payload. Permission consumers and active connection
+enforcement remain separately scoped; broker confirmation does not prove
+consumer refresh or socket eviction.
 
 ## Invitation management
 
