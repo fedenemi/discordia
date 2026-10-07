@@ -1,28 +1,80 @@
 """Committed community fixtures for real transaction and HTTP boundary tests."""
 
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
-from app.core.config import GatewayIngressSettings, InvitationSettings
+from app.core.config import GatewayIngressSettings, InternalServiceSettings, InvitationSettings
 from app.core.factory import create_app
 from app.db.session import create_session_factory
 from app.modules.community.models import (
+    Category,
+    Channel,
+    ChannelDeletion,
     CommunityOutbox,
+    Invitation,
     Membership,
     MembershipRole,
+    OwnershipTransfer,
     Role,
     RolePermission,
     Server,
+    ServerBan,
 )
 from app.modules.community.repository import create_server_atomically
 
 
+async def _remove_fixture_community(factory, server_id):
+    """Remove one registered disposable community after requests and contenders finish.
+
+    The server fence also covers suspended fixture rows. Child rows are removed
+    explicitly before their restricted parents; the root's owner/default FKs are
+    already deferred, so removing membership, role and root in one transaction
+    preserves the real constraints. Only this exact fixture UUID is affected.
+    """
+    async with factory.begin() as session:
+        await session.scalar(select(Server.id).where(Server.id == server_id).with_for_update())
+        for model in (
+            CommunityOutbox,
+            ChannelDeletion,
+            OwnershipTransfer,
+            ServerBan,
+            Invitation,
+            MembershipRole,
+            Channel,
+            Category,
+        ):
+            await session.execute(delete(model).where(model.server_id == server_id))
+        role_ids = select(Role.id).where(Role.server_id == server_id)
+        await session.execute(delete(RolePermission).where(RolePermission.role_id.in_(role_ids)))
+        await session.execute(delete(Role).where(Role.server_id == server_id))
+        await session.execute(delete(Membership).where(Membership.server_id == server_id))
+        await session.execute(delete(Server).where(Server.id == server_id))
+
+
 @pytest_asyncio.fixture
-async def invitation_community(runtime_engine):
+async def fixture_community_cleanup(runtime_engine):
+    """Own exact community UUIDs until all test assertions and task draining finish.
+
+    Register bootstrap UUIDs before seeding and candidates before their API calls,
+    so subsequent setup failures also reach teardown. Deleting these communities
+    removes suspension and moderation grants before later migration tests,
+    without erasing other tests' committed state.
+    """
+    factory = create_session_factory(runtime_engine)
+    server_ids = set()
+    try:
+        yield server_ids
+    finally:
+        for server_id in sorted(server_ids):
+            await _remove_fixture_community(factory, server_id)
+
+
+@pytest_asyncio.fixture
+async def invitation_community(runtime_engine, fixture_community_cleanup):
     factory = create_session_factory(runtime_engine)
     owner, inviter, peer, administrator, unprivileged = [uuid4() for _ in range(5)]
     async with factory.begin() as session:
@@ -34,6 +86,7 @@ async def invitation_community(runtime_engine):
             request_id=uuid4(),
         )
         server = created.server
+        fixture_community_cleanup.add(server.id)
         admin_role = Role(server_id=server.id, name="Admin", hierarchy_position=1)
         session.add(admin_role)
         await session.flush()
@@ -77,6 +130,10 @@ async def invitation_client(runtime_engine, integration_database):
             "invitations": InvitationSettings(
                 landing_url="https://discordia-app.onrender.com/invite"
             ),
+            "internal": InternalServiceSettings(
+                service_auth_header="X-Test-Selection-Service",
+                service_credential="selection-access-test-only",
+            ),
         }
     )
     app = create_app(settings=settings)
@@ -91,7 +148,7 @@ async def invitation_client(runtime_engine, integration_database):
 
 
 @pytest_asyncio.fixture
-async def role_community(runtime_engine):
+async def role_community(runtime_engine, fixture_community_cleanup):
     """Commit split grants and position gaps so independent transactions can observe them."""
     factory = create_session_factory(runtime_engine)
     owner, member, manager, administrator, named_admin, channel_manager, outsider = (
@@ -102,6 +159,7 @@ async def role_community(runtime_engine):
             session, name="Role study group", icon_url=None, user_id=owner, request_id=uuid4()
         )
         server = created.server
+        fixture_community_cleanup.add(server.id)
         definitions = [
             ("Manager", 1, ["manage_roles"]),
             ("Voice", 3, ["speak", "connect_voice"]),
@@ -204,3 +262,33 @@ async def role_state(runtime_engine):
             }
 
     return snapshot
+
+
+@pytest_asyncio.fixture
+async def default_role_candidate(invitation_client, runtime_engine, fixture_community_cleanup):
+    """Create through the catalog API, then seed distinguishable disposable grants.
+
+    Permission editing belongs to another issue. Fixture-only replacement gives
+    selection tests an unassigned target whose grants differ from bootstrap.
+    The shared community teardown owns candidates and any later join assignments,
+    even if grant seeding or a test fails after the catalog API commits the role.
+    """
+    factory = create_session_factory(runtime_engine)
+
+    async def candidate(community, permissions=("manage_messages", "view_channels")):
+        fixture_community_cleanup.add(community.server_id)
+        response = await invitation_client.post(
+            f"/api/v1/servers/{community.server_id}/roles",
+            headers={"X-Discordia-User-Id": str(community.owner)},
+            json={"name": "Selected newcomer"},
+        )
+        assert response.status_code == 201
+        role_id = UUID(response.json()["id"])
+        async with factory.begin() as session:
+            await session.execute(delete(RolePermission).where(RolePermission.role_id == role_id))
+            session.add_all(
+                RolePermission(role_id=role_id, permission=permission) for permission in permissions
+            )
+        return role_id
+
+    return candidate
