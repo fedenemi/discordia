@@ -1,0 +1,522 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearActiveSession, setActiveSession } from '../auth/activeSession';
+import { createGatewayRolesAdapter } from './gatewayRolesAdapter';
+import {
+  baseline,
+  deferred,
+  otherServerId,
+  role,
+  roleId,
+  secondRoleId,
+  serverId,
+  session,
+  wireRole,
+} from './testFixtures';
+
+const fetcher = vi.fn<typeof fetch>();
+const client = () =>
+  createGatewayRolesAdapter({
+    apiBaseUrl: 'https://gateway.test/',
+    fetch: fetcher,
+  });
+const signal = () => new AbortController().signal;
+const page = (roles: unknown[] = [wireRole], next_cursor: unknown = null) =>
+  Response.json({ roles, next_cursor });
+const created = () => Response.json(wireRole, { status: 201 });
+const create = (abortSignal = signal()) =>
+  client().create(serverId, { name: '  Study  TEAM  ' }, abortSignal);
+
+beforeEach(() => {
+  fetcher.mockReset();
+  setActiveSession(session);
+});
+afterEach(() => {
+  clearActiveSession();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe('Gateway role transport and projection', () => {
+  it('sends exactly normalized name through Gateway and retains only public fields', async () => {
+    fetcher.mockResolvedValue(
+      Response.json({ ...wireRole, private_audit: 'private' }, { status: 201 }),
+    );
+    expect(await create()).toEqual(role);
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      `https://gateway.test/api/v1/servers/${serverId}/roles`,
+      expect.objectContaining({
+        method: 'POST',
+        cache: 'no-store',
+        body: JSON.stringify({ name: 'Study  TEAM' }),
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer role-test-access',
+          'Content-Type': 'application/json',
+        },
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    const headers = new Headers(fetcher.mock.calls[0][1]?.headers);
+    const reserved: string[] = [];
+    headers.forEach((_value, key) => {
+      if (key.startsWith('x-discordia-')) reserved.push(key);
+    });
+    expect(reserved).toEqual([]);
+    expect(fetcher.mock.calls[0][1]?.credentials).not.toBe('include');
+  });
+  it('reads exactly one bounded page with encoded scope/cursor and no metadata leak', async () => {
+    fetcher.mockResolvedValue(page([{ ...wireRole, audit: 'secret' }], roleId));
+    expect(await client().list(serverId, roleId, signal())).toEqual({
+      roles: [role],
+      nextCursor: roleId,
+    });
+    expect(fetcher.mock.calls[0][0]).toBe(
+      `https://gateway.test/api/v1/servers/${encodeURIComponent(serverId)}/roles?limit=50&cursor=${encodeURIComponent(roleId)}`,
+    );
+    expect(fetcher.mock.calls[0][1]).toMatchObject({
+      method: 'GET',
+      cache: 'no-store',
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it('accepts an empty catalog, explicit administrator, empty grants, and safe integer edges', async () => {
+    fetcher.mockResolvedValueOnce(page([])).mockResolvedValueOnce(
+      page([
+        {
+          ...wireRole,
+          permissions: ['administrator'],
+          hierarchy_position: 0,
+          version: Number.MAX_SAFE_INTEGER,
+          is_default: true,
+        },
+        {
+          ...wireRole,
+          id: secondRoleId,
+          permissions: [],
+          hierarchy_position: Number.MAX_SAFE_INTEGER,
+        },
+      ]),
+    );
+    expect(await client().list(serverId, null, signal())).toEqual({
+      roles: [],
+      nextCursor: null,
+    });
+    expect((await client().list(serverId, null, signal())).roles).toMatchObject(
+      [
+        {
+          permissions: ['administrator'],
+          hierarchyPosition: 0,
+          version: Number.MAX_SAFE_INTEGER,
+          isDefault: true,
+        },
+        { permissions: [], hierarchyPosition: Number.MAX_SAFE_INTEGER },
+      ],
+    );
+  });
+  it('accepts all explicit allowlisted grants without expanding authority', async () => {
+    const grants = [
+      'administrator',
+      'ban_members',
+      'connect_voice',
+      'create_invites',
+      'manage_channels',
+      'manage_messages',
+      'manage_roles',
+      'send_messages',
+      'speak',
+      'view_channels',
+    ];
+    fetcher.mockResolvedValue(page([{ ...wireRole, permissions: grants }]));
+    expect(
+      (await client().list(serverId, null, signal())).roles[0].permissions,
+    ).toEqual(grants);
+  });
+  it('encodes untrusted cursor characters instead of appending query parameters', async () => {
+    fetcher.mockResolvedValue(Response.json({}, { status: 422 }));
+    await expect(
+      client().list(serverId, 'bad&limit=100', signal()),
+    ).rejects.toMatchObject({ code: 'invalid_cursor' });
+    expect(fetcher.mock.calls[0][0]).toBe(
+      `https://gateway.test/api/v1/servers/${serverId}/roles?limit=50&cursor=bad%26limit%3D100`,
+    );
+  });
+  it('encodes server scope as one URL segment', async () => {
+    fetcher.mockResolvedValue(new Response(null, { status: 404 }));
+    await expect(
+      client().list('scope/with?query', null, signal()),
+    ).rejects.toMatchObject({ code: 'unavailable' });
+    expect(fetcher.mock.calls[0][0]).toBe(
+      'https://gateway.test/api/v1/servers/scope%2Fwith%3Fquery/roles?limit=50',
+    );
+  });
+  it.each(['', '  ', '\nValid', 'Valid\u00a0', 'a'.repeat(101)])(
+    'validates before dispatch (%j)',
+    async (name) => {
+      await expect(
+        client().create(serverId, { name }, signal()),
+      ).rejects.toMatchObject({ code: 'invalid_input' });
+      expect(fetcher).not.toHaveBeenCalled();
+    },
+  );
+});
+
+const invalidRows: [string, unknown][] = Object.keys(wireRole).flatMap<
+  [string, unknown]
+>((field) => {
+  const missing: Record<string, unknown> = { ...wireRole };
+  delete missing[field];
+  return [
+    [`missing ${field}`, missing],
+    [`null ${field}`, { ...wireRole, [field]: null }],
+    [`wrong type ${field}`, { ...wireRole, [field]: {} }],
+  ];
+});
+invalidRows.push(
+  ['array role', []],
+  ['null role', null],
+  [
+    'noncanonical ID',
+    { ...wireRole, id: roleId.toUpperCase().replace('2222', 'ABCD') },
+  ],
+  ['invalid ID', { ...wireRole, id: 'not-a-uuid' }],
+  ['invalid server ID', { ...wireRole, server_id: 'not-a-uuid' }],
+  ['cross-server', { ...wireRole, server_id: otherServerId }],
+  ['unnormalized name', { ...wireRole, name: ' Role ' }],
+  ['blank name', { ...wireRole, name: '' }],
+  ['control name', { ...wireRole, name: 'Role\n' }],
+  ['separator name', { ...wireRole, name: 'Role\u00a0' }],
+  ['overlong name', { ...wireRole, name: '😀'.repeat(101) }],
+  ['unknown grants', { ...wireRole, permissions: ['root'] }],
+  ['duplicate grants', { ...wireRole, permissions: ['speak', 'speak'] }],
+  ['unsorted grants', { ...wireRole, permissions: [...baseline].reverse() }],
+  ['wrong grant type', { ...wireRole, permissions: [1] }],
+  ['string marker', { ...wireRole, is_default: 'false' }],
+);
+for (const value of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, '1']) {
+  invalidRows.push([
+    `invalid position ${value}`,
+    { ...wireRole, hierarchy_position: value },
+  ]);
+  invalidRows.push([
+    `invalid version ${value}`,
+    { ...wireRole, version: value },
+  ]);
+}
+invalidRows.push(['zero version', { ...wireRole, version: 0 }]);
+
+describe('untrusted role responses', () => {
+  it.each(invalidRows)(
+    'rejects %s on read and treats creation acknowledgement as uncertain',
+    async (_label, row) => {
+      fetcher
+        .mockResolvedValueOnce(page([row]))
+        .mockResolvedValueOnce(Response.json(row, { status: 201 }));
+      await expect(
+        client().list(serverId, null, signal()),
+      ).rejects.toMatchObject({ code: 'unexpected_response' });
+      await expect(create()).rejects.toMatchObject({
+        code: 'creation_uncertain',
+      });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    },
+  );
+  it.each([
+    { roles: [wireRole, wireRole], next_cursor: null },
+    { roles: [{ ...wireRole, id: secondRoleId }, wireRole], next_cursor: null },
+    {
+      roles: [
+        { ...wireRole, hierarchy_position: 2 },
+        { ...wireRole, id: secondRoleId, hierarchy_position: 1 },
+      ],
+      next_cursor: null,
+    },
+    {
+      roles: Array.from({ length: 51 }, (_, index) => ({
+        ...wireRole,
+        id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+        hierarchy_position: index,
+      })),
+      next_cursor: null,
+    },
+    { roles: [wireRole], next_cursor: secondRoleId },
+    { roles: [], next_cursor: roleId },
+    { roles: [wireRole], next_cursor: 1 },
+    { roles: [wireRole] },
+    { next_cursor: null },
+    { roles: {}, next_cursor: null },
+    null,
+    [],
+  ])(
+    'rejects invalid page structure/order/continuation without repair',
+    async (body) => {
+      fetcher.mockResolvedValue(Response.json(body));
+      await expect(
+        client().list(serverId, null, signal()),
+      ).rejects.toMatchObject({ code: 'unexpected_response' });
+    },
+  );
+  it('rejects unreadable JSON with safe read versus uncertain mutation outcomes', async () => {
+    fetcher
+      .mockResolvedValueOnce(new Response('{', { status: 200 }))
+      .mockResolvedValueOnce(new Response('{', { status: 201 }));
+    await expect(client().list(serverId, null, signal())).rejects.toMatchObject(
+      { code: 'unexpected_response' },
+    );
+    await expect(create()).rejects.toMatchObject({
+      code: 'creation_uncertain',
+    });
+  });
+});
+
+describe('safe status and non-idempotent command outcomes', () => {
+  it.each([
+    [401, 'session_expired'],
+    [403, 'forbidden'],
+    [404, 'unavailable'],
+    [422, 'invalid_input'],
+    [429, 'service_unavailable'],
+  ])('maps definitive POST %s safely without replay', async (status, code) => {
+    fetcher.mockResolvedValue(
+      Response.json(
+        { detail: 'private database credentials', code: 'secret' },
+        { status: status as number },
+      ),
+    );
+    const error = await create().catch((failure: unknown) => failure);
+    expect(error).toMatchObject({ code, message: expect.any(String) });
+    expect(String(error)).not.toMatch(/private|credentials|secret/);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    [401, 'session_expired'],
+    [403, 'forbidden'],
+    [404, 'unavailable'],
+    [422, 'invalid_input'],
+    [429, 'service_unavailable'],
+    [500, 'service_unavailable'],
+    [503, 'service_unavailable'],
+    [201, 'unexpected_response'],
+  ])(
+    'maps GET %s without disclosing upstream content',
+    async (status, code) => {
+      fetcher.mockResolvedValue(
+        Response.json({ detail: 'private' }, { status: status as number }),
+      );
+      await expect(
+        client().list(serverId, null, signal()),
+      ).rejects.toMatchObject({ code });
+    },
+  );
+  it('distinguishes an invalid cursor and does not automatically restart a read', async () => {
+    fetcher.mockResolvedValue(
+      Response.json({ detail: 'Invalid role list cursor' }, { status: 422 }),
+    );
+    await expect(
+      client().list(serverId, roleId, signal()),
+    ).rejects.toMatchObject({ code: 'invalid_cursor' });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each([200, 202, 204, 400, 409, 500, 502, 503, 504])(
+    'treats unclassified POST %s as uncertain, including 409',
+    async (status) => {
+      fetcher.mockResolvedValue(new Response(null, { status }));
+      const error = await create().catch((failure: unknown) => failure);
+      expect(error).toMatchObject({ code: 'creation_uncertain' });
+      expect(String(error)).not.toMatch(/duplicate|duplicado|nombre.*existe/i);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    },
+  );
+  it('does not retry a rejected fetch and hides raw exception text', async () => {
+    fetcher.mockRejectedValue(new TypeError('private credentials'));
+    const error = await create().catch((failure: unknown) => failure);
+    expect(error).toMatchObject({ code: 'creation_uncertain' });
+    expect(String(error)).not.toContain('private credentials');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await expect(client().list(serverId, null, signal())).rejects.toMatchObject(
+      { code: 'network_error' },
+    );
+  });
+});
+
+describe('request/session lifetime', () => {
+  it('sends nothing without a local session or for pre-aborted work', async () => {
+    clearActiveSession();
+    await expect(create()).rejects.toMatchObject({ code: 'session_expired' });
+    await expect(client().list(serverId, null, signal())).rejects.toMatchObject(
+      { code: 'session_expired' },
+    );
+    setActiveSession(session);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(create(controller.signal)).rejects.toMatchObject({
+      code: 'cancelled',
+    });
+    await expect(
+      client().list(serverId, null, controller.signal),
+    ).rejects.toMatchObject({ code: 'cancelled' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it.each(['read', 'create'])(
+    'bounds %s fetch waiting to 15 seconds',
+    async (operation) => {
+      vi.useFakeTimers();
+      // Deliberately ignores abort: the deadline must bound the caller, too.
+      fetcher.mockImplementation(() => new Promise<Response>(() => {}));
+      const outcome = (
+        operation === 'read'
+          ? client().list(serverId, null, signal())
+          : create()
+      ).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await outcome).toMatchObject({
+        code: operation === 'read' ? 'network_error' : 'creation_uncertain',
+      });
+      expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+  it.each(['read', 'create'])(
+    'keeps the %s deadline active while parsing the body',
+    async (operation) => {
+      vi.useFakeTimers();
+      const body = deferred<unknown>();
+      const response = operation === 'read' ? page() : created();
+      vi.spyOn(response, 'json').mockReturnValue(body.promise);
+      fetcher.mockResolvedValue(response);
+      const outcome = (
+        operation === 'read'
+          ? client().list(serverId, null, signal())
+          : create()
+      ).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await outcome).toMatchObject({
+        code: operation === 'read' ? 'network_error' : 'creation_uncertain',
+      });
+      body.resolve(
+        operation === 'read'
+          ? { roles: [wireRole], next_cursor: null }
+          : wireRole,
+      );
+      await Promise.resolve();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+  it.each(['read', 'create'])(
+    'aborts dispatched %s locally without assuming mutation rollback',
+    async (operation) => {
+      const controller = new AbortController();
+      fetcher.mockImplementation(() => new Promise<Response>(() => {}));
+      const outcome = (
+        operation === 'read'
+          ? client().list(serverId, null, controller.signal)
+          : create(controller.signal)
+      ).catch((error: unknown) => error);
+      controller.abort();
+      expect(await outcome).toMatchObject({
+        code: operation === 'read' ? 'cancelled' : 'creation_uncertain',
+      });
+      expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    },
+  );
+  it.each(['read', 'create'])(
+    'checks %s cancellation after response body parsing',
+    async (operation) => {
+      const controller = new AbortController();
+      const response = operation === 'read' ? page() : created();
+      vi.spyOn(response, 'json').mockImplementation(async () => {
+        controller.abort();
+        return operation === 'read'
+          ? { roles: [wireRole], next_cursor: null }
+          : wireRole;
+      });
+      fetcher.mockResolvedValue(response);
+      const outcome =
+        operation === 'read'
+          ? client().list(serverId, null, controller.signal)
+          : create(controller.signal);
+      await expect(outcome).rejects.toMatchObject({
+        code: operation === 'read' ? 'cancelled' : 'creation_uncertain',
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    },
+  );
+  it('cleans up caller abort listeners and timers after success and definitive failure', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const add = vi.spyOn(controller.signal, 'addEventListener');
+    const remove = vi.spyOn(controller.signal, 'removeEventListener');
+    fetcher
+      .mockResolvedValueOnce(page())
+      .mockResolvedValueOnce(new Response(null, { status: 403 }));
+    await client().list(serverId, null, controller.signal);
+    await expect(create(controller.signal)).rejects.toMatchObject({
+      code: 'forbidden',
+    });
+    const listeners = add.mock.calls.filter(([name]) => name === 'abort');
+    expect(listeners.length).toBeGreaterThan(0);
+    for (const [name, listener] of listeners) {
+      expect(
+        remove.mock.calls.some(
+          ([removedName, removedListener]) =>
+            removedName === name && removedListener === listener,
+        ),
+      ).toBe(true);
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it.each(['logout', 'new-session', 'new-user'])(
+    'retires %s before or after JSON parsing',
+    async (change) => {
+      const replace = () => {
+        if (change === 'logout') clearActiveSession();
+        else
+          setActiveSession({
+            ...session,
+            identity: {
+              ...session.identity,
+              ...(change === 'new-session'
+                ? { sessionId: 'new-login' }
+                : { userId: 'new-user' }),
+            },
+          });
+      };
+      for (const phase of ['response', 'body']) {
+        for (const operation of ['read', 'create']) {
+          setActiveSession(session);
+          const response = operation === 'read' ? page() : created();
+          if (phase === 'body')
+            vi.spyOn(response, 'json').mockImplementation(async () => {
+              replace();
+              return operation === 'read'
+                ? { roles: [wireRole], next_cursor: null }
+                : wireRole;
+            });
+          fetcher.mockImplementationOnce(async () => {
+            if (phase === 'response') replace();
+            return response;
+          });
+          await expect(
+            operation === 'read'
+              ? client().list(serverId, null, signal())
+              : create(),
+          ).rejects.toMatchObject({ code: 'session_expired' });
+        }
+      }
+    },
+  );
+  it('preserves logical-session results on token rotation and uses the new token next time', async () => {
+    fetcher
+      .mockImplementationOnce(async () => {
+        setActiveSession({ ...session, accessToken: 'renewed-token' });
+        return created();
+      })
+      .mockResolvedValueOnce(page());
+    expect(await create()).toEqual(role);
+    await client().list(serverId, null, signal());
+    expect(
+      new Headers(fetcher.mock.calls[1][1]?.headers).get('Authorization'),
+    ).toBe('Bearer renewed-token');
+  });
+});
