@@ -270,7 +270,7 @@ describe('Mobile channel conversation', () => {
     await act(async () => view.unmount());
   });
 
-  it('validates the composer, preserves a failed draft, and disables after forbidden', async () => {
+  it('preserves a forbidden draft and reconnects to recheck current permission', async () => {
     const send = vi
       .fn()
       .mockRejectedValue(
@@ -279,12 +279,11 @@ describe('Mobile channel conversation', () => {
           'forbidden',
         ),
       );
-    const adapter: ChannelMessagesAdapter = {
-      async connect(_context, listener) {
-        listener.onStatus('connected');
-        return { send, close: vi.fn() };
-      },
-    };
+    const connect = vi.fn(async (_context, listener: ChannelMessagesListener) => {
+      listener.onStatus('connected');
+      return { send, close: vi.fn() };
+    });
+    const adapter: ChannelMessagesAdapter = { connect };
     const view: Root = createRoot({ textComponentTypes: ['Text'] });
     await act(async () => {
       view.render(
@@ -320,9 +319,16 @@ describe('Mobile channel conversation', () => {
       .queryAll(node => typeof node.props.onPress === 'function')
       .find(node => node.props.accessibilityLabel === 'Enviar mensaje');
     expect(sendButton?.props.disabled).toBe(true);
-    expect(text(view.container, 'Reintentar conexión')).toBeUndefined();
+    expect(text(view.container, 'Reintentar conexión')).toBeDefined();
     await settle(() => press(view.container, 'Enviar mensaje'));
     expect(send).toHaveBeenCalledOnce();
+    await settle(() => press(view.container, 'Reintentar conexión'));
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(input(view.container).props.editable).toBe(true);
+    const reconnectedSendButton = view.container
+      .queryAll(node => typeof node.props.onPress === 'function')
+      .find(node => node.props.accessibilityLabel === 'Enviar mensaje');
+    expect(reconnectedSendButton?.props.disabled).toBe(false);
 
     await act(async () => view.unmount());
   });
