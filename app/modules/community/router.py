@@ -24,7 +24,7 @@ from app.modules.community.deps import (
     get_invitation_service,
 )
 from app.modules.community.invitations import InvitationService, InvitationUnavailableError
-from app.modules.community.roles import create_role, list_roles
+from app.modules.community.roles import create_role, list_roles, select_default_role
 from app.modules.community.schemas import (
     AdminServerListQuery,
     AdminServerListResponse,
@@ -46,6 +46,7 @@ from app.modules.community.schemas import (
     RoleListQuery,
     RoleListResponse,
     RoleResponse,
+    SelectDefaultRoleRequest,
     ServerListQuery,
     ServerListResponse,
     ServerNavigationResponse,
@@ -431,6 +432,35 @@ async def create_role_endpoint(
 ) -> RoleResponse:
     """Delegate role policy and return only after its transaction commits."""
     result = await create_role(session, user_id, server_id, body)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.put(
+    "/{server_id}/default-role",
+    response_model=RoleResponse,
+    summary="Select the default role for future members",
+    description=(
+        "Select an existing role in this server for subsequently joined members. "
+        "Current owners and administrators may select any role; a manage_roles "
+        "member must already hold every explicit grant on the selected role. "
+        "Existing assignments and role/access versions are unchanged."
+    ),
+    responses={
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server or role not found"},
+        422: {"description": "Invalid role ID or request fields"},
+    },
+)
+async def select_default_role_endpoint(
+    server_id: UUID,
+    body: SelectDefaultRoleRequest,
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> RoleResponse:
+    """Delegate the locked selection and return only after its commit succeeds."""
+    result = await select_default_role(session, user_id, server_id, body)
     response.headers["Cache-Control"] = "no-store"
     return result
 
