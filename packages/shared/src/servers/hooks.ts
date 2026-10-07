@@ -13,11 +13,13 @@ import {
   createServerRequestId,
   ServerError,
   serverErrorMessage,
+  validateCategoryName,
   validateChannelName,
   validateChannelTopic,
   validateServerIcon,
   validateServerName,
   type ChannelKind,
+  type ServerCategory,
   type ServerChannel,
   type ServerDetail,
   type ServerIconUpload,
@@ -546,6 +548,96 @@ export function useCreateChannel(
     busy,
     submit,
   };
+}
+
+export function useCreateCategory(
+  serverId: string,
+  onCreated: (category: ServerCategory) => void,
+  adapter: ServersAdapter = mockServersAdapter,
+) {
+  const [name, setName] = useState('');
+  const [nameError, setNameError] = useState<string>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  async function submit() {
+    if (submitting.current) return;
+    const invalid = validateCategoryName(name);
+    setNameError(invalid);
+    setError('');
+    if (invalid) return;
+    submitting.current = true;
+    setBusy(true);
+    try {
+      const category = await adapter.createCategory(serverId, name);
+      if (mounted.current) onCreated(category);
+    } catch (failure) {
+      if (mounted.current) setError(serverErrorMessage(failure));
+    } finally {
+      submitting.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  return { name, setName, nameError, error, busy, submit };
+}
+
+/**
+ * Sends one placement command with the version visible in navigation.  A
+ * placement response can race with another editor, so errors deliberately keep
+ * the displayed grouping for the caller to refresh instead of retrying a PATCH.
+ */
+export function useMoveChannel(
+  serverId: string,
+  channel: ServerChannel,
+  onMoved: (channel: ServerChannel) => void,
+  adapter: ServersAdapter = mockServersAdapter,
+) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const moving = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  async function move(categoryId: string | null) {
+    if (moving.current) return;
+    if (!Number.isInteger(channel.version) || channel.version < 1) {
+      setError('Actualizá la lista antes de mover este canal.');
+      return;
+    }
+    moving.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const moved = await adapter.moveChannel(
+        serverId,
+        channel.id,
+        categoryId,
+        channel.version,
+      );
+      if (mounted.current) onMoved(moved);
+    } catch (failure) {
+      if (mounted.current) setError(serverErrorMessage(failure));
+    } finally {
+      moving.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  return { error, busy, move };
 }
 
 /** Requires a typed channel name before sending one destructive request.

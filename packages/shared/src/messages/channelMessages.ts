@@ -7,9 +7,24 @@ export type ChannelMessage = Readonly<{
   authorId: string;
   clientMessageId: string;
   sequence: number;
-  content: string;
+  content: string | null;
   createdAt: string;
+  /** Legacy fixtures may omit mutation fields; wire readers normalize revision to zero. */
+  revision?: number;
+  editedAt?: string | null;
+  deletedAt?: string | null;
   own: boolean;
+}>;
+
+export type EditChannelMessage = Readonly<{
+  channelId: string;
+  messageId: string;
+  content: string;
+}>;
+
+export type DeleteChannelMessage = Readonly<{
+  channelId: string;
+  messageId: string;
 }>;
 
 export type SendChannelMessage = Readonly<{
@@ -32,6 +47,7 @@ export type ChannelHistoryRequest = Readonly<{
   channelId: string;
   before?: number;
   limit?: number;
+  signal?: AbortSignal;
 }>;
 
 export type ChannelMessagesListener = Readonly<{
@@ -44,6 +60,10 @@ export type ChannelMessagesListener = Readonly<{
 export type ChannelMessagesConnection = Readonly<{
   /** Resolves with the persisted acknowledgement or rejects on command or connection failure. */
   send(command: SendChannelMessage): Promise<ChannelMessage>;
+  /** Existing read/send fixtures can omit editing; real and mutation fixtures implement it. */
+  edit?(command: EditChannelMessage): Promise<ChannelMessage>;
+  /** Read/send fixtures may omit deletion; real connections return a persisted tombstone. */
+  delete?(command: DeleteChannelMessage): Promise<ChannelMessage>;
   close(): void;
 }>;
 
@@ -73,7 +93,9 @@ export class ChannelMessagesError extends Error {
       | 'forbidden'
       | 'validation'
       | 'unavailable'
-      | 'delivery_failed' = 'unavailable',
+      | 'delivery_failed'
+      | 'not_found'
+      | 'uncertain' = 'unavailable',
   ) {
     super(message);
   }
@@ -103,6 +125,10 @@ export function channelMessagesErrorMessage(error: unknown): string {
       return 'El mensaje no es válido.';
     case 'delivery_failed':
       return 'Se interrumpió la entrega en vivo. El resultado de un mensaje pendiente puede ser incierto.';
+    case 'not_found':
+      return 'Este mensaje ya no está disponible para editar.';
+    case 'uncertain':
+      return 'No recibimos confirmación de la edición. Reconectá y actualizá el historial antes de reintentar.';
     case 'unavailable':
       return 'No pudimos completar la operación. Intentá nuevamente.';
     default:
@@ -110,12 +136,18 @@ export function channelMessagesErrorMessage(error: unknown): string {
   }
 }
 
-/** Merge acknowledgements and broadcasts without rendering a persisted message twice. */
+/**
+ * Merge creation, history and mutation state by persisted identity. Revisions
+ * advance the existing row without advancing its creation cursor. Keeping
+ * tombstones in this list prevents delayed active states from restoring text.
+ * Creation ACKs may include microseconds that MongoDB truncates on persistence;
+ * compare creation times at millisecond precision and retain the original value.
+ */
 export function mergeChannelMessage(
   current: readonly ChannelMessage[],
   incoming: ChannelMessage,
 ): readonly ChannelMessage[] {
-  const duplicate = current.some(
+  const index = current.findIndex(
     (message) =>
       message.id === incoming.id ||
       (message.serverId === incoming.serverId &&
@@ -126,7 +158,26 @@ export function mergeChannelMessage(
         message.authorId === incoming.authorId &&
         message.clientMessageId === incoming.clientMessageId),
   );
-  if (duplicate) return current;
+  if (index >= 0) {
+    const previous = current[index];
+    if (
+      previous.id !== incoming.id ||
+      previous.serverId !== incoming.serverId ||
+      previous.channelId !== incoming.channelId ||
+      previous.sequence !== incoming.sequence ||
+      previous.authorId !== incoming.authorId ||
+      previous.clientMessageId !== incoming.clientMessageId ||
+      Date.parse(previous.createdAt) !== Date.parse(incoming.createdAt) ||
+      (incoming.revision ?? 0) <= (previous.revision ?? 0) ||
+      previous.deletedAt
+    )
+      return current;
+    return current.map((message, position) =>
+      position === index
+        ? { ...incoming, createdAt: previous.createdAt }
+        : message,
+    );
+  }
   return [...current, incoming].sort(
     (left, right) =>
       left.sequence - right.sequence ||

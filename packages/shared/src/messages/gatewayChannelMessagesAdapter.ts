@@ -1,3 +1,4 @@
+import { parseChannelMessage } from './channelMessageWire';
 import {
   ChannelMessagesError,
   type ChannelMessage,
@@ -5,6 +6,8 @@ import {
   type ChannelMessagesConnection,
   type ChannelMessagesListener,
   type SendChannelMessage,
+  type EditChannelMessage,
+  type DeleteChannelMessage,
 } from './channelMessages';
 
 import { createGatewayChannelHistory } from './gatewayChannelHistory';
@@ -20,19 +23,9 @@ type ConnectionContext = Readonly<{
   afterSequence?: number;
 }>;
 
-type WireMessage = Readonly<{
-  id: string;
-  server_id: string;
-  channel_id: string;
-  author_id: string;
-  client_message_id: string;
-  sequence: number;
-  content: string;
-  created_at: string;
-}>;
-
 type PendingSend = Readonly<{
-  clientMessageId: string;
+  key: string;
+  operation: 'send' | 'edit' | 'delete';
   resolve(message: ChannelMessage): void;
   reject(error: ChannelMessagesError): void;
   timer: ReturnType<typeof setTimeout>;
@@ -52,44 +45,9 @@ function parseEnvelope(data: unknown): Record<string, unknown> | undefined {
   }
 }
 
-function parseMessage(
-  value: unknown,
-  context: Readonly<{ serverId: string; channelId: string; userId: string }>,
-): ChannelMessage | undefined {
-  if (!isObject(value)) return undefined;
-  const message = value as Partial<WireMessage>;
-  if (
-    typeof message.id !== 'string' ||
-    typeof message.server_id !== 'string' ||
-    typeof message.channel_id !== 'string' ||
-    typeof message.author_id !== 'string' ||
-    typeof message.client_message_id !== 'string' ||
-    typeof message.sequence !== 'number' ||
-    !Number.isSafeInteger(message.sequence) ||
-    message.sequence < 1 ||
-    typeof message.content !== 'string' ||
-    typeof message.created_at !== 'string' ||
-    message.server_id !== context.serverId ||
-    message.channel_id !== context.channelId
-  ) {
-    return undefined;
-  }
-  return {
-    id: message.id,
-    serverId: message.server_id,
-    channelId: message.channel_id,
-    authorId: message.author_id,
-    clientMessageId: message.client_message_id,
-    sequence: message.sequence,
-    content: message.content,
-    createdAt: message.created_at,
-    own: message.author_id === context.userId,
-  };
-}
-
 function safeServerError(
   code: unknown,
-  operation: 'view' | 'send' = 'send',
+  operation: 'view' | 'send' | 'edit' | 'delete' = 'send',
 ): ChannelMessagesError {
   if (code === 'forbidden') {
     return new ChannelMessagesError(
@@ -110,6 +68,12 @@ function safeServerError(
       'No pudimos validar el mensaje. Revisá el contenido e intentá nuevamente.',
       'validation',
     );
+  }
+  if (
+    code === 'not_found' &&
+    (operation === 'edit' || operation === 'delete')
+  ) {
+    return new ChannelMessagesError('', 'not_found');
   }
   if (code === 'not_found' || code === 'channel_deleted') {
     return new ChannelMessagesError(
@@ -196,6 +160,40 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
   }
 
   send(command: SendChannelMessage): Promise<ChannelMessage> {
+    return this.execute('send', command.clientMessageId, sendCommand(command));
+  }
+
+  edit(command: EditChannelMessage): Promise<ChannelMessage> {
+    return this.execute(
+      'edit',
+      command.messageId,
+      JSON.stringify({
+        type: 'edit_message',
+        channel_id: command.channelId,
+        message_id: command.messageId,
+        content: command.content,
+      }),
+    );
+  }
+
+  delete(command: DeleteChannelMessage): Promise<ChannelMessage> {
+    return this.execute(
+      'delete',
+      command.messageId,
+      JSON.stringify({
+        type: 'delete_message',
+        channel_id: command.channelId,
+        message_id: command.messageId,
+      }),
+    );
+  }
+
+  /** One in-flight command lets uncorrelated protocol errors resolve safely. */
+  private execute(
+    operation: 'send' | 'edit' | 'delete',
+    key: string,
+    payload: string,
+  ): Promise<ChannelMessage> {
     if (
       !this.ready ||
       this.closed ||
@@ -206,25 +204,19 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
     if (this.pendingSend) {
       return Promise.reject(
         new ChannelMessagesError(
-          'Esperá a que termine el envío actual.',
+          'Esperá a que termine la operación actual.',
           'unavailable',
         ),
       );
     }
-
     return new Promise((resolve, reject) => {
       const timer = setTimeout(
-        () => this.handleAcknowledgementTimeout(command.clientMessageId),
+        () => this.handleAcknowledgementTimeout(key),
         ACKNOWLEDGEMENT_TIMEOUT_MS,
       );
-      this.pendingSend = {
-        clientMessageId: command.clientMessageId,
-        resolve,
-        reject,
-        timer,
-      };
+      this.pendingSend = { key, operation, resolve, reject, timer };
       try {
-        this.socket.send(sendCommand(command));
+        this.socket.send(payload);
       } catch {
         this.failConnection(connectionError());
       }
@@ -256,13 +248,26 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
   }
 
   private handleEnvelope(envelope: Record<string, unknown>): void {
+    if (envelope.type === 'message_delete_ack') {
+      this.handleDeleteAcknowledgement(envelope);
+      return;
+    }
+    if (envelope.type === 'message_edit_ack') {
+      this.handleEditAcknowledgement(envelope);
+      return;
+    }
     if (envelope.type === 'message_ack') {
       this.handleAcknowledgement(envelope);
       return;
     }
     if (envelope.type === 'connected') this.handleConnected();
     else if (envelope.type === 'subscribed') this.handleSubscribed(envelope);
-    else if (envelope.type === 'message_created') this.handleCreated(envelope);
+    else if (
+      envelope.type === 'message_created' ||
+      envelope.type === 'message_updated' ||
+      envelope.type === 'message_deleted'
+    )
+      this.handleCreated(envelope);
     else if (envelope.type === 'error') this.handleServerError(envelope.code);
   }
 
@@ -301,8 +306,17 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
   private handleCreated(envelope: Record<string, unknown>): void {
     if (envelope.channel_id !== this.context.channelId) return;
     const message = this.parseWireMessage(envelope.message);
-    if (message) this.listener.onMessage(message);
-    else this.listener.onError(safeServerError('invalid_payload'));
+    const valid =
+      message &&
+      (envelope.type === 'message_created' ||
+        (envelope.type === 'message_updated' &&
+          message.editedAt &&
+          !message.deletedAt) ||
+        (envelope.type === 'message_deleted' && message.deletedAt));
+    if (valid) {
+      this.listener.onMessage(message);
+      if (message.deletedAt) this.resolveDelete(message);
+    } else this.listener.onError(safeServerError('invalid_payload'));
   }
 
   private handleAcknowledgement(envelope: Record<string, unknown>): void {
@@ -313,16 +327,54 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
       return;
     }
     this.listener.onMessage(message);
-    if (this.pendingSend?.clientMessageId !== message.clientMessageId) return;
+    if (
+      this.pendingSend?.operation !== 'send' ||
+      this.pendingSend.key !== message.clientMessageId
+    )
+      return;
     clearTimeout(this.pendingSend.timer);
     const pending = this.pendingSend;
     this.pendingSend = undefined;
     pending.resolve(message);
   }
 
+  private handleEditAcknowledgement(envelope: Record<string, unknown>): void {
+    const message = this.parseWireMessage(envelope.message);
+    if (!message || !message.own || !message.editedAt || message.deletedAt) {
+      this.failConnection(new ChannelMessagesError('', 'uncertain'));
+      return;
+    }
+    this.listener.onMessage(message);
+    const pending = this.pendingSend;
+    if (pending?.operation !== 'edit' || pending.key !== message.id) return;
+    clearTimeout(pending.timer);
+    this.pendingSend = undefined;
+    pending.resolve(message);
+  }
+
+  /** Moderators receive foreign tombstones too; persisted identity binds the result to this channel. */
+  private handleDeleteAcknowledgement(envelope: Record<string, unknown>): void {
+    const message = this.parseWireMessage(envelope.message);
+    if (!message?.deletedAt || message.content !== null) {
+      this.failConnection(new ChannelMessagesError('', 'uncertain'));
+      return;
+    }
+    this.listener.onMessage(message);
+    this.resolveDelete(message);
+  }
+
+  /** A matching authoritative deletion event can settle a lost command ACK safely. */
+  private resolveDelete(message: ChannelMessage): void {
+    const pending = this.pendingSend;
+    if (pending?.operation !== 'delete' || pending.key !== message.id) return;
+    clearTimeout(pending.timer);
+    this.pendingSend = undefined;
+    pending.resolve(message);
+  }
+
   private handleServerError(code: unknown): void {
     const pendingSend = this.pendingSend;
-    const error = safeServerError(code, pendingSend ? 'send' : 'view');
+    const error = safeServerError(code, pendingSend?.operation ?? 'view');
 
     if (!this.ready) {
       this.failConnection(error);
@@ -343,12 +395,22 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
       return;
     }
 
+    if (
+      (pendingSend?.operation === 'edit' ||
+        pendingSend?.operation === 'delete') &&
+      (error.code === 'not_found' ||
+        code === 'edit_unavailable' ||
+        code === 'delete_unavailable')
+    ) {
+      this.rejectPending(error);
+      return;
+    }
     this.rejectPending(error);
     this.listener.onError(error);
   }
 
   private parseWireMessage(value: unknown): ChannelMessage | undefined {
-    return parseMessage(value, {
+    return parseChannelMessage(value, {
       serverId: this.context.serverId,
       channelId: this.context.channelId,
       userId: this.identity.userId,
@@ -401,9 +463,13 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
     pending.reject(error);
   }
 
-  private handleAcknowledgementTimeout(clientMessageId: string): void {
-    if (this.pendingSend?.clientMessageId !== clientMessageId) return;
+  private handleAcknowledgementTimeout(key: string): void {
+    if (this.pendingSend?.key !== key) return;
     const pending = this.pendingSend;
+    if (pending.operation === 'edit' || pending.operation === 'delete') {
+      this.failConnection(new ChannelMessagesError('', 'uncertain'));
+      return;
+    }
     this.pendingSend = undefined;
     pending.reject(
       new ChannelMessagesError(

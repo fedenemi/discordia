@@ -1,8 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useChannelMessageActions } from './useChannelMessageActions';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { getSessionState, subscribeToSession } from '../auth/activeSession';
+import { useChannelMessageList } from './useChannelMessageList';
 import {
   ChannelMessagesError,
   channelMessagesErrorMessage,
-  mergeChannelMessage,
   validateChannelMessage,
   type ChannelConnectionStatus,
   type ChannelMessage,
@@ -22,11 +30,6 @@ function createClientMessageId(): string {
   return randomUUID.call(globalThis.crypto);
 }
 
-type ScopedMessages = Readonly<{
-  destination: string;
-  messages: readonly ChannelMessage[];
-}>;
-
 type PendingMessage = Readonly<{
   destination: string;
   content: string;
@@ -44,63 +47,6 @@ type ConnectionLifecycle = {
 type TerminalStatus = Extract<ChannelConnectionStatus, 'error' | 'closed'>;
 type TerminalTransition = (status: TerminalStatus, failure: unknown) => void;
 type ConnectionHolder = { current: ChannelMessagesConnection | undefined };
-
-function useScopedMessageList(serverId: string, channelId: string) {
-  const destination = JSON.stringify([serverId, channelId]);
-  const [state, setState] = useState<ScopedMessages>(() => ({
-    destination,
-    messages: [],
-  }));
-  const currentRef = useRef(state);
-  const historyBaseRef = useRef<{ destination: string; sequence?: number }>({
-    destination,
-  });
-  if (currentRef.current.destination !== destination) {
-    currentRef.current = { destination, messages: [] };
-    historyBaseRef.current = { destination };
-  }
-  const receive = useCallback(
-    (message: ChannelMessage) => {
-      if (message.serverId !== serverId || message.channelId !== channelId) {
-        return;
-      }
-      const next = {
-        destination,
-        messages: mergeChannelMessage(currentRef.current.messages, message),
-      };
-      currentRef.current = next;
-      setState(next);
-    },
-    [channelId, destination, serverId],
-  );
-  const markHistoryLoaded = useCallback(
-    (page: readonly ChannelMessage[]) => {
-      historyBaseRef.current = {
-        destination,
-        sequence: page.length ? page[0].sequence - 1 : 0,
-      };
-    },
-    [destination],
-  );
-  const getRecoveryCursor = useCallback(() => {
-    const base = historyBaseRef.current;
-    if (base.destination !== destination || base.sequence === undefined) {
-      return undefined;
-    }
-    let contiguous = base.sequence;
-    for (const message of currentRef.current.messages) {
-      if (message.sequence === contiguous + 1) contiguous = message.sequence;
-    }
-    return contiguous > 0 ? contiguous : undefined;
-  }, [destination]);
-  return {
-    destination,
-    messages: state.destination === destination ? state.messages : [],
-    receive,
-    markHistoryLoaded,
-    getRecoveryCursor,
-  };
-}
 
 function closeCurrentConnection(connection: ConnectionHolder) {
   const opened = connection.current;
@@ -174,6 +120,7 @@ type LifecycleConfig = {
   channelId: string;
   adapter: ChannelMessagesAdapter;
   getRecoveryCursor: () => number | undefined;
+  captureAdmission: () => void;
   receive: (message: ChannelMessage) => void;
   invalidateSend: () => void;
   connection: ConnectionHolder;
@@ -285,6 +232,7 @@ function disposeConnectionLifecycle(
 }
 
 function activateConnectionLifecycle(args: LifecycleConfig) {
+  args.captureAdmission();
   const runtime = initializeConnectionLifecycle(args);
   void resolveConnection(args, runtime);
   return () => disposeConnectionLifecycle(args, runtime);
@@ -326,6 +274,7 @@ function useChannelConnection(
   channelId: string,
   adapter: ChannelMessagesAdapter,
   getRecoveryCursor: () => number | undefined,
+  captureAdmission: () => void,
   receive: (message: ChannelMessage) => void,
   invalidateSend: () => void,
 ) {
@@ -345,6 +294,7 @@ function useChannelConnection(
         channelId,
         adapter,
         getRecoveryCursor,
+        captureAdmission,
         receive,
         invalidateSend,
         connection,
@@ -359,6 +309,7 @@ function useChannelConnection(
       attempt,
       channelId,
       getRecoveryCursor,
+      captureAdmission,
       invalidateSend,
       receive,
       serverId,
@@ -442,7 +393,14 @@ function useSendAttempt() {
     sendingRef.current = false;
     setSending(false);
   }, []);
-  return { sending, invalidate, begin, isCurrent, finish };
+  return {
+    sending,
+    invalidate,
+    begin,
+    isCurrent,
+    finish,
+    isSending: () => sendingRef.current,
+  };
 }
 
 async function executeChannelSend(args: {
@@ -510,7 +468,7 @@ type ChannelSendContext = {
   destination: string;
   destinationRef: { current: string };
   generateClientMessageId: () => string;
-  messages: ReturnType<typeof useScopedMessageList>;
+  messages: ReturnType<typeof useChannelMessageList>;
   draft: ReturnType<typeof useMessageDraft>;
   attempt: ReturnType<typeof useSendAttempt>;
   channel: ReturnType<typeof useChannelConnection>;
@@ -573,7 +531,7 @@ function useChannelMessageSender(
   channelId: string,
   destination: string,
   generateClientMessageId: () => string,
-  messages: ReturnType<typeof useScopedMessageList>,
+  messages: ReturnType<typeof useChannelMessageList>,
   draft: ReturnType<typeof useMessageDraft>,
   attempt: ReturnType<typeof useSendAttempt>,
   channel: ReturnType<typeof useChannelConnection>,
@@ -594,14 +552,38 @@ function useChannelMessageSender(
     });
 }
 
+/** Capture before subscribe replay can introduce rows outside the recovery snapshot. */
+function useAdmissionSnapshot(read: () => readonly ChannelMessage[]) {
+  const represented = useRef<readonly ChannelMessage[]>([]);
+  const capture = useCallback(() => {
+    represented.current = read();
+  }, [read]);
+  const snapshot = useCallback(() => represented.current, []);
+  return { capture, read: snapshot };
+}
+
 export function useChannelMessages(
   serverId: string,
   channelId: string,
   adapter: ChannelMessagesAdapter = mockChannelMessagesAdapter,
   generateClientMessageId: () => string = createClientMessageId,
+  options: Readonly<{
+    canManageMessages?: boolean;
+    refreshNavigation?: () => void;
+  }> = {},
 ) {
-  const destination = JSON.stringify([serverId, channelId]);
-  const messages = useScopedMessageList(serverId, channelId);
+  const session = useSyncExternalStore(
+    subscribeToSession,
+    getSessionState,
+    getSessionState,
+  );
+  const scope = JSON.stringify([
+    session.session?.identity.userId ?? session.user?.email,
+    session.session?.identity.sessionId,
+  ]);
+  const messages = useChannelMessageList(serverId, channelId, scope);
+  const admission = useAdmissionSnapshot(messages.representedMessages);
+  const destination = messages.destination;
   const draft = useMessageDraft(destination);
   const attempt = useSendAttempt();
   const channel = useChannelConnection(
@@ -609,6 +591,7 @@ export function useChannelMessages(
     channelId,
     adapter,
     messages.getRecoveryCursor,
+    admission.capture,
     messages.receive,
     attempt.invalidate,
   );
@@ -621,6 +604,21 @@ export function useChannelMessages(
     connection: channel.connection,
     receive: messages.receive,
     markHistoryLoaded: messages.markHistoryLoaded,
+    representedMessages: messages.representedMessages,
+    representedOnAdmission: admission.read,
+    reconcileHistory: messages.reconcileHistory,
+  });
+  const actions = useChannelMessageActions({
+    destination,
+    messages: messages.messages,
+    connection: channel.connection,
+    status: channel.status,
+    historyReady: history.historyReady,
+    isSending: attempt.isSending,
+    receive: messages.receive,
+    failConnection: channel.failConnection,
+    refreshHistory: history.refreshHistory,
+    ...options,
   });
   const send = useChannelMessageSender(
     serverId,
@@ -634,6 +632,7 @@ export function useChannelMessages(
   );
 
   return {
+    ...actions,
     messages: messages.messages,
     contiguousSequence: history.historyReady
       ? messages.getRecoveryCursor()
@@ -651,7 +650,7 @@ export function useChannelMessages(
     historyReady: history.historyReady,
     loadPrevious: history.loadPrevious,
     retryHistory: history.retryHistory,
-    send,
+    send: () => (actions.isMutating() ? Promise.resolve() : send()),
     retry: channel.retry,
   };
 }

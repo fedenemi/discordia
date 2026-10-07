@@ -1,5 +1,6 @@
 import {
   ServerError,
+  normalizeCategoryName,
   normalizeChannelInput,
   normalizeUpdateChannelInput,
   type CreateServerInput,
@@ -137,6 +138,44 @@ function channelResponseError(status: number): ServerError {
   return new ServerError('No pudimos crear el canal. Intentá nuevamente.');
 }
 
+function categoryResponseError(status: number): ServerError {
+  if (status === 401)
+    return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+  if (status === 403)
+    return new ServerError('No tenés permiso para crear categorías acá.');
+  if (status === 404)
+    return new ServerError('Este servidor no está disponible.');
+  if (status === 409)
+    return new ServerError('Ya existe una categoría con ese nombre.');
+  if (status === 422)
+    return new ServerError(
+      'Revisá el nombre de la categoría e intentá nuevamente.',
+    );
+  return new ServerError('No pudimos crear la categoría. Intentá nuevamente.');
+}
+
+function movementResponseError(status: number): ServerError {
+  if (status === 401)
+    return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+  if (status === 403)
+    return new ServerError('Ya no tenés permiso para mover canales acá.');
+  if (status === 404)
+    return new ServerError(
+      'El canal o la categoría ya no está disponible. Actualizá la lista.',
+    );
+  if (status === 409)
+    return new ServerError(
+      'El canal cambió o la categoría ya no admite ese nombre. Actualizá la lista.',
+    );
+  if (status === 422)
+    return new ServerError(
+      'Revisá los datos del movimiento e intentá nuevamente.',
+    );
+  return new ServerError(
+    'No pudimos mover el canal. Actualizá la lista antes de intentar de nuevo.',
+  );
+}
+
 function deletionResponseError(status: number): ServerError {
   if (status === 401)
     return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
@@ -179,7 +218,10 @@ function parseChannel(value: unknown): ServerDetail['channels'][number] {
     typeof value.name !== 'string' ||
     (value.kind !== 'text' && value.kind !== 'voice') ||
     (value.topic !== undefined && typeof value.topic !== 'string') ||
-    (value.version !== undefined && typeof value.version !== 'number')
+    (value.category_id !== null && typeof value.category_id !== 'string') ||
+    typeof value.version !== 'number' ||
+    !Number.isInteger(value.version) ||
+    value.version < 1
   ) {
     throw unexpectedResponse();
   }
@@ -188,11 +230,28 @@ function parseChannel(value: unknown): ServerDetail['channels'][number] {
     name: value.name,
     kind: value.kind,
     ...(value.topic ? { topic: value.topic } : {}),
-    ...(typeof value.version === 'number' ? { version: value.version } : {}),
+    ...(typeof value.category_id === 'string'
+      ? { categoryId: value.category_id }
+      : {}),
+    version: value.version,
   };
 }
 
-function parseDetail(value: unknown): ServerDetail {
+function parseCategory(value: unknown): ServerDetail['categories'][number] {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'string' ||
+    typeof value.name !== 'string'
+  ) {
+    throw unexpectedResponse();
+  }
+  return { id: value.id, name: value.name };
+}
+
+function parseDetailWithCategories(
+  value: unknown,
+  categories: ServerDetail['categories'],
+): ServerDetail {
   if (
     !isRecord(value) ||
     !isRecord(value.server) ||
@@ -208,7 +267,9 @@ function parseDetail(value: unknown): ServerDetail {
       server.icon_url !== undefined &&
       typeof server.icon_url !== 'string') ||
     (value.can_delete_channels !== undefined &&
-      typeof value.can_delete_channels !== 'boolean')
+      typeof value.can_delete_channels !== 'boolean') ||
+    ('can_manage_messages' in value &&
+      typeof value.can_manage_messages !== 'boolean')
   ) {
     throw unexpectedResponse();
   }
@@ -218,11 +279,46 @@ function parseDetail(value: unknown): ServerDetail {
     ...(typeof server.icon_url === 'string'
       ? { iconUrl: server.icon_url }
       : {}),
+    categories,
     channels: value.channels.map(parseChannel),
+    canManageMessages: value.can_manage_messages === true,
     ...(typeof value.can_delete_channels === 'boolean'
       ? { canDeleteChannels: value.can_delete_channels }
       : {}),
   };
+}
+
+/** Keeps the older create response compatible when it omits category navigation. */
+function parseCreatedDetail(value: unknown): ServerDetail {
+  if (!isRecord(value)) throw unexpectedResponse();
+  let categories: ServerDetail['categories'] = [];
+  if (Array.isArray(value.categories)) {
+    categories = value.categories.map(parseCategory);
+  } else if (value.categories !== undefined) {
+    throw unexpectedResponse();
+  }
+  return parseDetailWithCategories(value, categories);
+}
+
+/**
+ * Navigation must be complete: otherwise categorized channels would disappear
+ * from every rendered group while appearing to have loaded successfully.
+ */
+function parseNavigationDetail(value: unknown): ServerDetail {
+  if (!isRecord(value) || !Array.isArray(value.categories)) {
+    throw unexpectedResponse();
+  }
+  const categories = value.categories.map(parseCategory);
+  const detail = parseDetailWithCategories(value, categories);
+  const categoryIds = new Set(categories.map((category) => category.id));
+  if (
+    detail.channels.some(
+      (channel) => channel.categoryId && !categoryIds.has(channel.categoryId),
+    )
+  ) {
+    throw unexpectedResponse();
+  }
+  return detail;
 }
 
 function parseServerPage(value: unknown): ServerPage {
@@ -265,7 +361,9 @@ function parseCreatedChannel(value: unknown): ServerChannel {
     (value.category_id !== null &&
       value.category_id !== undefined &&
       typeof value.category_id !== 'string') ||
-    (value.version !== undefined && typeof value.version !== 'number')
+    typeof value.version !== 'number' ||
+    !Number.isInteger(value.version) ||
+    value.version < 1
   ) {
     throw unexpectedResponse();
   }
@@ -277,13 +375,20 @@ function parseCreatedChannel(value: unknown): ServerChannel {
     ...(typeof value.category_id === 'string'
       ? { categoryId: value.category_id }
       : {}),
-    ...(typeof value.version === 'number' ? { version: value.version } : {}),
+    version: value.version,
   };
+}
+
+function parseCreatedCategory(
+  value: unknown,
+): ServerDetail['categories'][number] {
+  return parseCategory(value);
 }
 
 async function readDetail(
   response: Response,
   expectedStatuses: readonly number[],
+  parse: (value: unknown) => ServerDetail,
   serverCreation = false,
 ) {
   if (!expectedStatuses.includes(response.status)) {
@@ -292,7 +397,7 @@ async function readDetail(
       : responseError(response.status);
   }
   try {
-    return parseDetail(await response.json());
+    return parse(await response.json());
   } catch (error) {
     if (serverCreation) throw unexpectedResponse(true);
     if (error instanceof ServerError) throw error;
@@ -300,9 +405,13 @@ async function readDetail(
   }
 }
 
-async function readCreatedChannel(response: Response) {
-  if (response.status !== 201) {
-    throw channelResponseError(response.status);
+async function readChannel(
+  response: Response,
+  expectedStatuses: readonly number[],
+  errorForStatus: (status: number) => ServerError,
+) {
+  if (!expectedStatuses.includes(response.status)) {
+    throw errorForStatus(response.status);
   }
   try {
     return parseCreatedChannel(await response.json());
@@ -318,6 +427,18 @@ async function readUpdatedChannel(response: Response) {
   }
   try {
     return parseCreatedChannel(await response.json());
+  } catch (error) {
+    if (error instanceof ServerError) throw error;
+    throw unexpectedResponse();
+  }
+}
+
+async function readCategory(response: Response) {
+  if (response.status !== 201) {
+    throw categoryResponseError(response.status);
+  }
+  try {
+    return parseCreatedCategory(await response.json());
   } catch (error) {
     if (error instanceof ServerError) throw error;
     throw unexpectedResponse();
@@ -360,10 +481,11 @@ export function createGatewayServersAdapter({
     url: string,
     init: RequestInit,
     expectedStatuses: readonly number[],
+    parse: (value: unknown) => ServerDetail,
     serverCreation = false,
   ): Promise<ServerDetail> {
     const response = await authorizedFetch(url, init);
-    return readDetail(response, expectedStatuses, serverCreation);
+    return readDetail(response, expectedStatuses, parse, serverCreation);
   }
 
   return {
@@ -385,6 +507,7 @@ export function createGatewayServersAdapter({
         `${serversUrl}/${encodeURIComponent(id)}`,
         { method: 'GET' },
         [200],
+        parseNavigationDetail,
       );
     },
     async create(input) {
@@ -399,7 +522,18 @@ export function createGatewayServersAdapter({
               request_id: input.requestId,
             }),
           };
-      return request(serversUrl, init, [200, 201], true);
+      return request(serversUrl, init, [200, 201], parseCreatedDetail, true);
+    },
+    async createCategory(serverId, name) {
+      const response = await authorizedFetch(
+        `${serversUrl}/${encodeURIComponent(serverId)}/categories`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: normalizeCategoryName(name) }),
+        },
+      );
+      return readCategory(response);
     },
     async createChannel(serverId, input: CreateChannelInput) {
       const channel = normalizeChannelInput(input);
@@ -416,7 +550,23 @@ export function createGatewayServersAdapter({
           }),
         },
       );
-      return readCreatedChannel(response);
+      return readChannel(response, [201], channelResponseError);
+    },
+    /**
+     * Send one optimistic placement update.  A timeout or transport failure is
+     * intentionally not retried because Servers may already have committed the
+     * move; callers must reload navigation before another attempt.
+     */
+    async moveChannel(serverId, channelId, categoryId, version) {
+      const response = await authorizedFetch(
+        `${serversUrl}/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ category_id: categoryId, version }),
+        },
+      );
+      return readChannel(response, [200], movementResponseError);
     },
     async updateChannel(
       serverId: string,

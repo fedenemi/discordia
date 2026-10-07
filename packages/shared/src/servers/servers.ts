@@ -9,19 +9,26 @@ export type ServerPage = Readonly<{
   nextCursor: string | null;
 }>;
 export type ChannelKind = 'text' | 'voice';
+export type ServerCategory = Readonly<{
+  id: string;
+  name: string;
+}>;
 export type ServerChannel = Readonly<{
   id: string;
   name: string;
   kind: ChannelKind;
   topic?: string;
   categoryId?: string;
-  version?: number;
+  version: number;
 }>;
 export type ServerDetail = ServerSummary &
   Readonly<{
+    categories: readonly ServerCategory[];
     channels: readonly ServerChannel[];
     /** A current UI hint; Servers rechecks permission when deletion is requested. */
     canDeleteChannels?: boolean;
+    /** Presentation only; Communications checks current authority on every deletion. */
+    canManageMessages?: boolean;
   }>;
 
 export type ServerIconUpload =
@@ -85,6 +92,7 @@ export type ServersAdapter = Readonly<{
   list(cursor?: string | null): Promise<ServerPage>;
   open(id: string): Promise<ServerDetail>;
   create(input: CreateServerInput): Promise<ServerDetail>;
+  createCategory(serverId: string, name: string): Promise<ServerCategory>;
   createChannel(
     serverId: string,
     input: CreateChannelInput,
@@ -93,6 +101,12 @@ export type ServersAdapter = Readonly<{
     serverId: string,
     channelId: string,
     input: UpdateChannelInput,
+  ): Promise<ServerChannel>;
+  moveChannel(
+    serverId: string,
+    channelId: string,
+    categoryId: string | null,
+    version: number,
   ): Promise<ServerChannel>;
   deleteChannel(
     serverId: string,
@@ -138,6 +152,21 @@ export function validateServerIcon(icon: ServerIconUpload): string | undefined {
 
 export function serverInitials(name: string): string {
   return [...name.trim()].slice(0, 2).join('').toLocaleUpperCase('es-AR');
+}
+
+/** Mirrors the category contract while retaining the member's visible casing. */
+export function validateCategoryName(value: string): string | undefined {
+  if (!value.trim()) return 'Ingresá un nombre para la categoría.';
+  if ([...value].length > 100)
+    return 'El nombre puede tener hasta 100 caracteres.';
+  if (/[^\S ]|[\p{C}\p{Zl}\p{Zp}]/u.test(value.trim())) {
+    return 'Usá un nombre sin saltos de línea ni caracteres de control.';
+  }
+  return undefined;
+}
+
+export function normalizeCategoryName(value: string): string {
+  return value.trim();
 }
 
 /** Mirrors the DIS-121 channel metadata contract before transport. */

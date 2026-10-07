@@ -140,6 +140,7 @@ export const styles = StyleSheet.create({
   },
   channelGroup: { gap: 14, padding: 20, backgroundColor: '#1B1B29', borderRadius: 16 },
   channelRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  voicePresence: { paddingLeft: 24, paddingTop: 6, gap: 4 },
   channelName: { flex: 1 },
   channelButton: {
     flex: 1,

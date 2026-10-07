@@ -7,6 +7,7 @@ import {
   mockServersAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type RefreshSessionHandler,
+  type VoicePresenceAdapter,
 } from '@discordia/shared';
 import {
   ServerList,
@@ -26,6 +27,7 @@ type Props = Readonly<{
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
+  voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession: RefreshSessionHandler;
 }>;
 
@@ -61,6 +63,7 @@ export function ServersScreen({
   messagesAdapter,
   invitationsAdapter,
   unreadAdapter,
+  voicePresenceAdapter,
   refreshSession,
 }: Props) {
   const { page, navigate } = useServerNavigation();
@@ -108,6 +111,8 @@ export function ServersScreen({
             }
             invitationsAdapter={invitationsAdapter}
             unreadAdapter={unreadAdapter}
+            voicePresenceAdapter={voicePresenceAdapter}
+            refreshSession={refreshSession}
           />
         ) : (
           <ServerList

@@ -1,4 +1,10 @@
-import { act, createElement, type PropsWithChildren } from 'react';
+import {
+  act,
+  createElement,
+  useImperativeHandle,
+  type PropsWithChildren,
+  type Ref,
+} from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'expo-crypto';
@@ -13,9 +19,14 @@ import {
 
 import { ChannelConversation } from './ChannelConversation';
 
-const { nativeClientMessageId } = vi.hoisted(() => ({
-  nativeClientMessageId: '77777777-7777-4777-8777-777777777777',
-}));
+const { nativeClientMessageId, keyboardListeners, scrollTo, scrollToEnd } = vi.hoisted(
+  () => ({
+    nativeClientMessageId: '77777777-7777-4777-8777-777777777777',
+    keyboardListeners: new Map<string, () => void>(),
+    scrollTo: vi.fn(),
+    scrollToEnd: vi.fn(),
+  }),
+);
 
 vi.mock('expo-crypto', () => ({
   randomUUID: vi.fn(() => nativeClientMessageId),
@@ -24,6 +35,14 @@ vi.mock('expo-crypto', () => ({
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 vi.mock('react-native', () => {
+  function ScrollHost({
+    children,
+    ref,
+    ...props
+  }: PropsWithChildren<Record<string, unknown>>) {
+    useImperativeHandle(ref as Ref<unknown>, () => ({ scrollTo, scrollToEnd }), []);
+    return createElement('ScrollView', props, children);
+  }
   function host(name: string) {
     return function Host({
       children,
@@ -38,11 +57,17 @@ vi.mock('react-native', () => {
       currentState: 'active',
       addEventListener: () => ({ remove: () => undefined }),
     },
-    Keyboard: { addListener: () => ({ remove: () => undefined }) },
+    Keyboard: {
+      addListener: (name: string, listener: () => void) => {
+        keyboardListeners.set(name, listener);
+        return { remove: () => keyboardListeners.delete(name) };
+      },
+    },
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
     Platform: { OS: 'android' },
     Pressable: host('Pressable'),
-    ScrollView: host('ScrollView'),
+    Modal: host('Modal'),
+    ScrollView: ScrollHost,
     Text: host('Text'),
     TextInput: host('TextInput'),
     View: host('View'),
@@ -51,6 +76,8 @@ vi.mock('react-native', () => {
 });
 
 afterEach(() => {
+  keyboardListeners.clear();
+  vi.useRealTimers();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
@@ -266,6 +293,7 @@ describe('Mobile channel conversation', () => {
       serverId: 'server-1',
       channelId: 'channel-1',
       before: 2,
+      signal: expect.any(AbortSignal),
     });
     await act(async () => view.unmount());
   });
@@ -576,5 +604,191 @@ describe('Mobile channel conversation', () => {
     expect(vi.mocked(randomUUID)).toHaveBeenCalledTimes(2);
     await act(async () => view.unmount());
     expect(liveDeliveryFeedback).toBeDefined();
+  });
+});
+
+describe('Android message editing controls', () => {
+  it('keeps the selected editor visible when the keyboard opens or is already open', async () => {
+    const original: ChannelMessage = {
+      id: 'own-message',
+      serverId: 'server-1',
+      channelId: 'channel-1',
+      authorId: 'author-1',
+      clientMessageId: 'client-1',
+      sequence: 1,
+      content: 'Original',
+      createdAt: '2026-09-25T00:00:00Z',
+      own: true,
+    };
+    const adapter: ChannelMessagesAdapter = {
+      loadHistory: async () => ({ messages: [original] }),
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return { send: vi.fn(), edit: vi.fn(), close: vi.fn() };
+      },
+    };
+    const view = createRoot({ textComponentTypes: ['Text'] });
+    await settle(() =>
+      view.render(
+        <ChannelConversation
+          serverName="Community"
+          serverId="server-1"
+          channelName="general"
+          channelId="channel-1"
+          adapter={adapter}
+          back={vi.fn()}
+        />,
+      ),
+    );
+    vi.useFakeTimers();
+    const viewport = view.container.queryAll(node => node.type === 'ScrollView')[0];
+    const list = view.container.queryAll(
+      node => node.props.accessibilityLabel === 'Mensajes de general',
+    )[0];
+    const row = view.container
+      .queryAll(
+        node =>
+          node.type === 'View' &&
+          Boolean(text(node, 'Original')) &&
+          typeof node.props.onLayout === 'function',
+      )
+      .find(node => node !== list)!;
+    const layout = (y: number, height: number) => ({
+      nativeEvent: { layout: { y, height, x: 0, width: 320 } },
+    });
+    try {
+      await settle(() => press(view.container, 'Acciones del mensaje 1'));
+      await settle(() => {
+        viewport.props.onLayout(layout(0, 400));
+        list.props.onLayout(layout(40, 800));
+        row.props.onLayout(layout(600, 120));
+        keyboardListeners.get('keyboardDidShow')!();
+        press(view.container, 'Editar mensaje');
+      });
+      await settle(() => vi.runOnlyPendingTimers());
+      const editor = view.container.queryAll(
+        node =>
+          node.type === 'TextInput' && node.props.accessibilityLabel === 'Editar mensaje',
+      )[0];
+      expect(editor?.props.autoFocus).toBe(true);
+      expect(scrollTo).toHaveBeenLastCalledWith({ y: 628, animated: false });
+      expect(scrollToEnd).not.toHaveBeenCalled();
+      scrollTo.mockClear();
+      await settle(() => {
+        keyboardListeners.get('keyboardDidShow')!();
+        viewport.props.onLayout(layout(0, 240));
+      });
+      await settle(() => vi.runOnlyPendingTimers());
+      expect(scrollTo).toHaveBeenLastCalledWith({ y: 628, animated: false });
+      expect(scrollToEnd).not.toHaveBeenCalled();
+      await settle(() => press(view.container, 'Cancelar'));
+      await settle(() => keyboardListeners.get('keyboardDidShow')!());
+      await settle(() => vi.runOnlyPendingTimers());
+      expect(scrollToEnd).toHaveBeenCalledOnce();
+    } finally {
+      await settle(() => view.unmount());
+      expect(keyboardListeners.has('keyboardDidShow')).toBe(false);
+    }
+  });
+  it('edits own messages, cancels, preserves the composer and displays live revisions', async () => {
+    const original: ChannelMessage = {
+      id: 'own-message',
+      serverId: 'server-1',
+      channelId: 'channel-1',
+      authorId: 'author-1',
+      clientMessageId: 'client-1',
+      sequence: 1,
+      content: 'Original',
+      createdAt: '2026-09-25T00:00:00Z',
+      own: true,
+    };
+    let listener!: ChannelMessagesListener;
+    const edit = vi.fn(async (command: { content: string }) => ({
+      ...original,
+      content: command.content,
+      revision: 1,
+      editedAt: '2026-10-05T12:00:00Z',
+    }));
+    const adapter: ChannelMessagesAdapter = {
+      loadHistory: async () => ({
+        messages: [
+          original,
+          {
+            ...original,
+            id: 'foreign',
+            clientMessageId: 'client-2',
+            sequence: 2,
+            content: 'Foreign',
+            own: false,
+          },
+        ],
+      }),
+      async connect(_context, next) {
+        listener = next;
+        next.onStatus('connected');
+        return { send: vi.fn(), edit, close: vi.fn() };
+      },
+    };
+    const view = createRoot({ textComponentTypes: ['Text'] });
+    await settle(() =>
+      view.render(
+        <ChannelConversation
+          serverName="Community"
+          serverId="server-1"
+          channelName="general"
+          channelId="channel-1"
+          adapter={adapter}
+          back={vi.fn()}
+        />,
+      ),
+    );
+    const editorInput = () =>
+      view.container
+        .queryAll(node => node.type === 'TextInput')
+        .find(node => node.props.accessibilityLabel === 'Editar mensaje')!;
+    try {
+      expect(
+        view.container.queryAll(
+          node =>
+            node.type === 'Pressable' &&
+            node.props.accessibilityLabel === 'Acciones del mensaje 1',
+        ),
+      ).toHaveLength(1);
+      await settle(() => input(view.container).props.onChangeText('New draft'));
+      await settle(() => press(view.container, 'Acciones del mensaje 1'));
+      await settle(() => press(view.container, 'Editar mensaje'));
+      expect(editorInput().props.value).toBe('Original');
+      await settle(() => editorInput().props.onChangeText('Discard'));
+      await settle(() => press(view.container, 'Cancelar'));
+      expect(edit).not.toHaveBeenCalled();
+      await settle(() => press(view.container, 'Acciones del mensaje 1'));
+      await settle(() => press(view.container, 'Editar mensaje'));
+      await settle(() => editorInput().props.onChangeText(' '));
+      await settle(() => press(view.container, 'Guardar'));
+      expect(text(view.container, 'Escribí un mensaje antes de enviarlo.')).toBeDefined();
+      edit.mockRejectedValueOnce(new ChannelMessagesError('', 'not_found'));
+      await settle(() => editorInput().props.onChangeText('Keep draft'));
+      await settle(() => press(view.container, 'Guardar'));
+      expect(editorInput().props.value).toBe('Keep draft');
+      expect(
+        text(view.container, 'Este mensaje ya no está disponible para editar.'),
+      ).toBeDefined();
+      await settle(() => press(view.container, 'Guardar'));
+      expect(text(view.container, 'Keep draft')).toBeDefined();
+      expect(text(view.container, 'editado')).toBeDefined();
+      expect(input(view.container).props.value).toBe('New draft');
+      await settle(() =>
+        listener.onMessage({
+          ...original,
+          revision: 2,
+          editedAt: '2026-10-05T13:00:00Z',
+          content: 'Newest',
+        }),
+      );
+      expect(text(view.container, 'Newest')).toBeDefined();
+      expect(text(view.container, 'Keep draft')).toBeUndefined();
+    } finally {
+      await settle(() => view.unmount());
+    }
   });
 });

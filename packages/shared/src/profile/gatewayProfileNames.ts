@@ -1,0 +1,90 @@
+import { getActiveSession } from '../auth/activeSession';
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type ProfileNamesReader = (
+  userIds: readonly string[],
+  signal: AbortSignal,
+) => Promise<ReadonlyMap<string, string>>;
+
+function parseNames(value: unknown, requested: readonly string[]) {
+  if (!Array.isArray(value) || value.length > requested.length)
+    throw new Error('Invalid profile names response');
+  const names = new Map<string, string>();
+  for (const item of value) {
+    if (!item || typeof item !== 'object')
+      throw new Error('Invalid profile name');
+    const { user_id: userId, name } = item;
+    if (
+      typeof userId !== 'string' ||
+      !requested.includes(userId) ||
+      names.has(userId) ||
+      typeof name !== 'string' ||
+      !name.trim() ||
+      name.length > 100
+    )
+      throw new Error('Invalid profile name');
+    names.set(userId, name);
+  }
+  return names;
+}
+
+async function readBatch(
+  url: string,
+  batch: readonly string[],
+  signal: AbortSignal,
+  fetchImplementation: typeof fetch,
+) {
+  const token = getActiveSession()?.accessToken;
+  if (!token || signal.aborted) throw new Error('Session unavailable');
+  // React Native does not guarantee AbortSignal.any/timeout; use its AbortController.
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(cancel, 10_000);
+  try {
+    const response = await fetchImplementation(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ user_ids: batch }),
+      signal: controller.signal,
+    });
+    if (response.status !== 200) throw new Error('Profile names unavailable');
+    return parseNames(await response.json(), batch);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+/**
+ * Resolve only explicit Users IDs through Gateway, never temporary participant IDs.
+ * Deduplicate before splitting into the published 50-ID batches. Unknown profiles
+ * stay absent; there is no public-profile fallback or persistent name cache.
+ * Cancellation and a ten-second deadline bound each HTTP read. Authorization uses
+ * the current in-memory access token, not refresh credentials or client identity.
+ */
+export function createGatewayProfileNamesReader(
+  apiBaseUrl: string,
+  fetchImplementation: typeof fetch = globalThis.fetch,
+): ProfileNamesReader {
+  return async (userIds, signal) => {
+    const ids = [...new Set(userIds)];
+    if (ids.some((id) => !uuid.test(id))) throw new Error('Invalid user ID');
+    const names = new Map<string, string>();
+    for (let index = 0; index < ids.length; index += 50) {
+      const batch = ids.slice(index, index + 50);
+      const result = await readBatch(
+        `${apiBaseUrl.replace(/\/$/, '')}/api/v1/users/profile-names`,
+        batch,
+        signal,
+        fetchImplementation,
+      );
+      for (const [id, name] of result) names.set(id, name);
+    }
+    return names;
+  };
+}

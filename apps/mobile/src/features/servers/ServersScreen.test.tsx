@@ -34,6 +34,12 @@ vi.mock('../../core/mobileChannelMessagesAdapter', () => ({
   mobileChannelMessagesAdapter: {},
 }));
 vi.mock('../../core/mobileUnreadAdapter', () => ({ mobileUnreadAdapter: {} }));
+vi.mock('../../core/mobileVoicePresenceAdapter', () => ({
+  mobileVoicePresenceAdapter: {},
+}));
+vi.mock('../../core/mobileGatewaySession', () => ({
+  mobileGatewaySession: { refresh: vi.fn() },
+}));
 vi.mock('../../components/ui/MobileBottomNavigation', () => ({
   MobileBottomNavigation: () => createElement('MobileBottomNavigation'),
 }));

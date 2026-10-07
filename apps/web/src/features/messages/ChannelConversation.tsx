@@ -1,3 +1,6 @@
+import { MessageEditor } from './MessageEditor';
+import { MessageActions } from './MessageActions';
+import { DeleteMessageConfirmation } from './DeleteMessageConfirmation';
 import {
   CHANNEL_MESSAGE_MAX_LENGTH,
   useChannelMessages,
@@ -14,6 +17,8 @@ type Props = Readonly<{
   channelId: string;
   adapter: ChannelMessagesWithHistoryAdapter;
   unreadAdapter?: UnreadAdapter;
+  canManageMessages?: boolean;
+  refreshNavigation?: () => void;
   back: () => void;
 }>;
 
@@ -31,9 +36,17 @@ export function ChannelConversation({
   channelId,
   adapter,
   unreadAdapter,
+  canManageMessages = false,
+  refreshNavigation,
   back,
 }: Props) {
-  const conversation = useChannelMessages(serverId, channelId, adapter);
+  const conversation = useChannelMessages(
+    serverId,
+    channelId,
+    adapter,
+    undefined,
+    { canManageMessages, refreshNavigation },
+  );
   const viewed = useViewedReadProgress({
     serverId,
     channelId,
@@ -44,7 +57,11 @@ export function ChannelConversation({
   const remaining = CHANNEL_MESSAGE_MAX_LENGTH - [...conversation.draft].length;
 
   return (
-    <section className="messages-view">
+    <section
+      className="messages-view"
+      data-server-id={serverId}
+      data-channel-id={channelId}
+    >
       <button className="servers-back" onClick={back}>
         ← {serverName}
       </button>
@@ -129,19 +146,36 @@ export function ChannelConversation({
               className={message.own ? 'message message--own' : 'message'}
               key={message.id}
               data-sequence={message.sequence}
+              tabIndex={-1}
             >
               <div className="message-avatar" aria-hidden="true">
                 {message.own ? 'VO' : 'MI'}
               </div>
-              <div>
+              <div className="message-body">
                 <strong>{message.own ? 'Vos' : 'Miembro'}</strong>
-                <p>{message.content}</p>
+                {conversation.editing?.messageId === message.id ? (
+                  <MessageEditor conversation={conversation} />
+                ) : (
+                  <p>{message.content}</p>
+                )}
+                {message.editedAt && (
+                  <span className="message-edited">editado</span>
+                )}
               </div>
+              <MessageActions message={message} conversation={conversation} />
             </article>
           ))
         )}
       </div>
 
+      {(conversation.messageFeedback || conversation.editFeedback) && (
+        <p role="status">
+          {conversation.messageFeedback || conversation.editFeedback}
+        </p>
+      )}
+      {conversation.deleting && (
+        <DeleteMessageConfirmation conversation={conversation} />
+      )}
       <form
         className="message-composer"
         noValidate
@@ -156,7 +190,11 @@ export function ChannelConversation({
           rows={3}
           placeholder={`Escribí en #${channelName}`}
           value={conversation.draft}
-          disabled={conversation.sending}
+          disabled={
+            conversation.sending ||
+            conversation.editing?.saving ||
+            conversation.deleting?.pending
+          }
           aria-invalid={Boolean(conversation.draftError)}
           aria-describedby="channel-message-error channel-message-count"
           onChange={(event) => conversation.setDraft(event.target.value)}
@@ -185,7 +223,10 @@ export function ChannelConversation({
             type="submit"
             className="servers-primary"
             disabled={
-              conversation.sending || conversation.status !== 'connected'
+              conversation.sending ||
+              conversation.editing?.saving ||
+              conversation.deleting?.pending ||
+              conversation.status !== 'connected'
             }
           >
             {conversation.sending ? 'Enviando…' : 'Enviar mensaje'}

@@ -27,6 +27,9 @@ export * from './invitations/invitations';
 export * from './invitations/gatewayInvitationsAdapter';
 export * from './invitations/redeemInvitation';
 export * from './invitations/hooks';
+export * from './roles/roles';
+export * from './roles/gatewayRolesAdapter';
+export * from './roles/hooks';
 export * from './notifications/unread';
 export * from './notifications/unreadLive';
 export * from './notifications/gatewayUnreadAdapter';
@@ -37,3 +40,9 @@ export * from './notifications/useUnread';
 
 export { createGatewayChannelMessagesAdapter } from './messages/gatewayChannelMessagesAdapter';
 export * from './voice/voiceProtocol';
+export * from './voice/voicePresence';
+export * from './voice/gatewayVoicePresenceAdapter';
+export * from './voice/useVoicePresence';
+export * from './profile/gatewayProfileNames';
+
+export * from './voice/voiceMicrophone';

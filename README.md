@@ -43,6 +43,14 @@ supports an optional icon upload; iconless requests keep the existing JSON
 contract, while selected files use multipart through the same adapter. Returned
 icon URLs appear in server navigation and detail.
 
+Shared role types, validation, the Gateway adapter, and hooks let Web and
+Mobile load a server's catalog and create roles through the same behavior;
+each platform continues to own its role screen. See the
+[shared role guide](docs/roles-shared.md) for the contract and prerequisites.
+Run `bash scripts/assert-role-gateway-contract.sh` from the App repository
+root for the isolated check; the guide's [real-Gateway section](docs/roles-shared.md#real-gateway-acceptance)
+lists its inputs.
+
 DIS-265 passed local Verification 13 on 2026-10-01. App validation passed
 with Node 22.22.3/npm 11.19.0: Shared 323 tests (89.57% coverage), Web 99
 (88.56%), Mobile 90, lint, typecheck, and Web plus Android/iOS exports.
@@ -60,6 +68,16 @@ Web and Mobile channel creation use the merged DIS-121 contract through the
 same protected Gateway adapter. Both clients support text/voice metadata and
 refresh server navigation after creation. Web and physical Android have local
 integrated evidence through Gateway and Servers. See `docs/channels-ui.md`.
+
+Web and Mobile category organization use the DIS-221 Servers contract through
+that same adapter. Navigation renders synthetic **General** first and then the
+persisted categories in Servers order. Members with the current management
+capability can create categories, move a channel with its observed version, or
+return it to General; Servers reauthorizes every mutation. Navigation rejects a
+missing category collection or a channel that references an unknown category,
+so an incomplete response cannot silently hide channels. Automated client
+coverage is present; persistence after reload still needs integrated Gateway →
+Servers and physical Android acceptance. See `docs/channels-ui.md`.
 
 Web and Mobile channel deletion use the Servers name-confirmation contract through
 the shared Gateway adapter. Both remove an acknowledged deletion from navigation;
@@ -107,6 +125,13 @@ A native bearer client delivered to Web and verified idempotent retry, invalid
 content, denied subscription and authorized history. Physical Android acceptance
 remains pending; a bearer probe and Expo exports do not prove device behavior.
 
+Web and Android offer confirmed own-message deletion and foreign-message deletion
+when Servers navigation supplies the moderation hint. Shared uses the existing
+Gateway socket, preserves composer drafts, and reconciles missing historical
+messages after reconnect without inventing backend tombstones. Communications
+reauthorizes every command. See [message deletion](docs/message-deletion.md) for
+errors, recovery, accessible controls, and runtime acceptance.
+
 Web voice channels offer an explicit join. The browser uses its in-memory
 access token for Gateway `/ws`, waits for Communications room admission, and
 exchanges WebRTC audio directly with other peers. It closes peer connections and
@@ -119,6 +144,21 @@ Local voice needs Gateway, Users, Servers with `connect_voice`, Communications,
 RabbitMQ, and browser microphone permission. Start the stack from
 `discordia-infra`; use HTTPS/WSS outside loopback development.
 
+Web and Android offer own microphone mute/unmute without leaving the call.
+Outgoing tracks change immediately; server acknowledgement and participant rosters
+report the announcement separately. Retry keeps the local choice and incoming audio;
+explicit rejoin within the screen starts with that choice. Both Communications
+instances need the DIS-204 contract. See [control and verification](docs/voice-microphone.md)
+and [ADR 0015](docs/adr/0015-own-microphone-control.md).
+
+Both clients offer local participant mute without changing the sender or login.
+See [local playback controls](docs/local-voice-audio.md) and
+[ADR 0016](docs/adr/0016-local-participant-audio.md).
+
+Both clients offer explicit leave and pending-join cancellation without leaving
+the channel screen or ending login. See [departure behavior](docs/voice-departure.md)
+and [ADR 0014](docs/adr/0014-explicit-voice-departure.md).
+
 Android voice uses the same room protocol through the native bearer handshake.
 It requires a development build with native WebRTC and microphone permission;
 Expo Go cannot run voice. Leaving the route or backgrounding closes the call,
@@ -126,6 +166,10 @@ and returning requires explicit join. Native APK compilation and audible
 Android–Android / Web–Android acceptance are pending. See
 [Android setup](apps/mobile/docs/voice.md) and
 [the Android decision](docs/adr/0012-android-voice-client.md).
+
+Web y Android muestran participantes por canal de voz en la navegación del
+servidor, sin iniciar una llamada. Véanse el [flujo y comprobación](docs/voice-presence.md)
+y el [ADR del cliente](docs/adr/0013-voice-presence-navigation.md).
 
 Web and Mobile unread badges share one `NotificationSessionProvider` mounted above
 route navigation. It owns one steady-state Gateway `/ws` feed for the authenticated

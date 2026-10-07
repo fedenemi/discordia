@@ -40,6 +40,24 @@ results for the person to inspect by refreshing the server list. The response
 acknowledges the immediate access fence; Communications and Notifications purge
 their data asynchronously. See [the UI decision](../../../docs/adr/0001-channel-deletion-ui.md).
 
+## Category organization
+
+Web reads the complete category collection and each channel's `category_id` and
+`version` from protected server navigation. The shared adapter rejects navigation
+without `categories` or with a channel that references an unknown category, so
+the screen cannot report success while hiding that channel. **General** is a
+synthetic first group for channels whose category is `null`; persisted categories
+follow in the order returned by Servers.
+
+When `can_delete_channels` is true, Web exposes category creation and channel
+placement controls. `POST /api/v1/servers/{server_id}/categories` creates a
+category; `PATCH /api/v1/servers/{server_id}/channels/{channel_id}` sends the
+selected `category_id` and observed version, with `null` returning the channel to
+General. The capability only controls presentation: Servers authorizes each
+request. Moves are not retried automatically, and a conflict leaves the current
+grouping visible until navigation is refreshed. Live persistence after reload
+still requires the DIS-221 Servers contract through Gateway.
+
 ## Registration response recovery
 
 The shared Gateway registration client treats only an exact `504` from
@@ -138,6 +156,18 @@ Fixtures establish UI behavior only. Runtime acceptance must exercise browser
 protocol negotiation, authorized history, delivery between connected clients,
 reload and reconnect through Gateway, Communications and MongoDB.
 
+## Own-message editing
+
+Both clients consume the Communications `edit_message`, `message_edit_ack`, and
+`message_updated` contract through the existing Gateway socket. Shared code
+owns validation, one pending send/edit per connection, revision-aware merging,
+separate edit drafts, uncertain outcomes, and history refresh after every
+admission. Platform screens expose own-message Edit, Save, Cancel, and `editado`.
+The history refresh covers previously loaded pages; a creation replay cursor
+alone cannot recover edits to older messages. See the [maintained behavior and
+acceptance guide](../../../docs/message-editing.md) for protocol, retries,
+compatibility, and Web/Android verification commands.
+
 ## Voice
 
 Voice uses the browser handshake now. A person explicitly joins from the voice
@@ -174,6 +204,14 @@ request body. `200` (existing member) and `201` (new member) navigate to the
 server. Servers uses the same `404` for invalid links and bans; Web cannot reveal
 which condition applies. The page offers an explicit Android handoff to the
 native `discordia://invite` route. See the [Web joining decision](../../../docs/adr/0004-web-invitation-entry.md).
+
+## Message deletion
+
+Both clients consume Servers' `can_manage_messages` navigation hint and the
+existing Communications deletion command, acknowledgement, and tombstones.
+Shared owns selection, confirmation state, serialized mutations, and complete
+history reconciliation; each platform presents its menu and modal controls.
+See [message deletion behavior and acceptance](../../../docs/message-deletion.md).
 
 ## Unread indicators
 
@@ -269,6 +307,7 @@ service code.
 | Save the current profile                       | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                                  |
 | Create or open a server                        | Versioned HTTP through the gateway                            | Web/Gateway icon storage verified; physical Android acceptance pending |
 | Create text or voice channel metadata          | Versioned HTTP through the gateway                            | Integrated and verified locally                                        |
+| Create categories and move channels            | Versioned HTTP through the gateway                            | Client integrated; live persistence pending                            |
 | Load server and channel unread indicators      | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                          |
 | Change a role or load a remote list or history | Versioned HTTP through the gateway                            | Frontend integration pending                                           |
 | Deliver a live channel message                 | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required              |

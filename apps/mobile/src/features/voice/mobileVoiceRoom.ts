@@ -2,10 +2,13 @@ import { randomUUID } from 'expo-crypto';
 import { PermissionsAndroid, Platform } from 'react-native';
 import type {
   MediaStream,
+  MediaStreamTrack,
   RTCPeerConnection,
   RTCIceCandidate,
 } from 'react-native-webrtc';
 import {
+  VoiceMicrophone,
+  type VoiceMicrophoneSnapshot,
   getActiveSession,
   parseVoiceEvent,
   type VoiceEvent,
@@ -14,9 +17,12 @@ import {
 } from '@discordia/shared';
 
 export type MobileVoiceSnapshot = Readonly<{
-  status: 'idle' | 'microphone' | 'connecting' | 'joined' | 'error';
+  status: 'idle' | 'microphone' | 'connecting' | 'joined' | 'left' | 'error';
   participants: readonly VoiceParticipant[];
+  participantId?: string;
+  locallyMutedParticipants: ReadonlySet<string>;
   connectedPeers: number;
+  microphone: VoiceMicrophoneSnapshot;
   error?: string;
 }>;
 
@@ -24,6 +30,7 @@ type NativeRtc = typeof import('react-native-webrtc');
 type Ice = { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null };
 type Peer = { connection: RTCPeerConnection; pendingIce: Ice[] };
 type Options = Readonly<{
+  initialMuted?: boolean;
   apiBaseUrl: string;
   serverId: string;
   channelId: string;
@@ -60,12 +67,14 @@ function roomError(code: string): string {
  */
 export class MobileVoiceRoom {
   private rtc?: NativeRtc;
+  private readonly microphoneState: VoiceMicrophone;
   private socket?: WebSocket;
   private microphone?: MediaStream;
   private participantId?: string;
   private joinRequestId?: string;
   private participants: readonly VoiceParticipant[] = [];
   private peers = new Map<string, Peer>();
+  private locallyMutedParticipants = new Set<string>();
   private status: MobileVoiceSnapshot['status'] = 'idle';
   private error?: string;
   private active = false;
@@ -74,7 +83,40 @@ export class MobileVoiceRoom {
   private events: Promise<void> = Promise.resolve();
   private seenSignals = new Set<string>();
 
-  constructor(private readonly options: Options) {}
+  constructor(private readonly options: Options) {
+    this.microphoneState = new VoiceMicrophone({
+      initialMuted: options.initialMuted ?? false,
+      channelId: options.channelId,
+      getTracks: () => this.microphone?.getAudioTracks() ?? [],
+      newRequestId: () => randomUUID(),
+      send: command => {
+        if (!this.active || this.socket?.readyState !== WebSocket.OPEN) return false;
+        this.socket.send(JSON.stringify(command));
+        return true;
+      },
+      onChange: () => this.emit(),
+    });
+  }
+
+  setMuted(muted: boolean): void {
+    if (this.active && this.status === 'joined') this.microphoneState.setMuted(muted);
+  }
+
+  /**
+   * Silence only this client's received audio, without changing the sender's
+   * microphone or signaling. Keep the peer alive so unmute needs no negotiation.
+   * The temporary participant owns the choice; removal or call exit forgets it.
+   */
+  setParticipantMuted(id: string, muted: boolean): void {
+    const peer = this.peers.get(id);
+    if (!this.active || this.status !== 'joined' || !peer) return;
+    if (muted) this.locallyMutedParticipants.add(id);
+    else this.locallyMutedParticipants.delete(id);
+    for (const receiver of peer.connection.getReceivers()) {
+      if (receiver.track?.kind === 'audio') receiver.track.enabled = !muted;
+    }
+    this.emit();
+  }
 
   /** Ask only after explicit join; denied permission never opens the socket. */
   async join(): Promise<void> {
@@ -111,6 +153,10 @@ export class MobileVoiceRoom {
         return;
       }
       this.microphone = stream;
+      if (!this.microphoneState.prepare()) {
+        this.fail('El micrófono no está disponible. Revisá el dispositivo y reintentá.');
+        return;
+      }
     } catch {
       this.fail('No pudimos abrir el micrófono. Revisá el dispositivo y reintentá.');
       return;
@@ -155,22 +201,41 @@ export class MobileVoiceRoom {
       .catch(() => this.fail('No pudimos conectar el audio. Volvé a entrar.'));
   }
 
-  private async handle(event: VoiceEvent): Promise<void> {
-    if (!this.active) return;
+  /** Transport readiness precedes room admission; neither grants a login session. */
+  private handleAdmission(event: VoiceEvent): boolean {
     if (event.type === 'connected' && !this.joinRequestId) {
       this.joinRequestId = randomUUID();
       this.send({
         type: 'voice_join',
         request_id: this.joinRequestId,
+        muted: this.microphoneState.snapshot.muted,
         server_id: this.options.serverId,
         channel_id: this.options.channelId,
       });
+      return true;
     } else if (event.type === 'voice_joined') {
-      if (event.request_id !== this.joinRequestId || !this.sameRoom(event)) return;
+      if (event.request_id !== this.joinRequestId || !this.sameRoom(event)) return true;
+      this.microphoneState.admitted(event.participant);
       this.participantId = event.participant.participant_id;
       this.participants = [event.participant];
       clearTimeout(this.timer);
       this.update('joined');
+
+      return true;
+    }
+    return false;
+  }
+
+  private async handle(event: VoiceEvent): Promise<void> {
+    if (!this.active || this.handleAdmission(event)) return;
+    if (event.type === 'voice_microphone_set') {
+      this.microphoneState.accept(event);
+    } else if (
+      event.type === 'error' &&
+      event.code === 'invalid_voice_command' &&
+      this.microphoneState.handleError(event.request_id)
+    ) {
+      return;
     } else if (event.type === 'voice_participants') {
       if (this.participantId && this.sameRoom(event))
         await this.applyRoster(event.participants);
@@ -241,6 +306,12 @@ export class MobileVoiceRoom {
         sdp_mid: candidate?.sdpMid ?? null,
         sdp_mline_index: candidate?.sdpMLineIndex ?? null,
       });
+    };
+    connection.ontrack = (event: unknown) => {
+      if (!this.currentPeer(id, peer)) return;
+      const { track } = event as { track: MediaStreamTrack };
+      // Native playback has no audio element; control the received track itself.
+      if (track.kind === 'audio') track.enabled = !this.locallyMutedParticipants.has(id);
     };
     connection.onconnectionstatechange = () => {
       if (!this.currentPeer(id, peer)) return;
@@ -342,6 +413,7 @@ export class MobileVoiceRoom {
   private removePeer(id: string): void {
     const peer = this.peers.get(id);
     this.peers.delete(id);
+    this.locallyMutedParticipants.delete(id);
     peer?.connection.close();
   }
 
@@ -349,9 +421,12 @@ export class MobileVoiceRoom {
     this.options.onChange({
       status: this.status,
       participants: [...this.participants],
+      participantId: this.participantId,
+      locallyMutedParticipants: new Set(this.locallyMutedParticipants),
       connectedPeers: [...this.peers.values()].filter(
         p => p.connection.connectionState === 'connected',
       ).length,
+      microphone: this.microphoneState.snapshot,
       error: this.error,
     });
   }
@@ -374,6 +449,17 @@ export class MobileVoiceRoom {
     this.update('idle');
   }
 
+  /**
+   * Stop native audio immediately, without waiting for server confirmation. The
+   * dedicated voice socket closes too, providing disconnect cleanup if leave is
+   * lost; messaging and the login session keep their independent lifetimes.
+   */
+  leave(): void {
+    this.stop();
+    this.error = undefined;
+    this.update('left');
+  }
+
   private releaseMicrophone(stream: MediaStream): void {
     stream.getTracks().forEach(track => track.stop());
     stream.release();
@@ -382,20 +468,27 @@ export class MobileVoiceRoom {
   /** Stop capture and native peers too: socket closure cannot terminate peer media. */
   private stop(): void {
     this.active = false;
+    this.microphoneState.close();
     clearTimeout(this.timer);
-    if (this.participantId)
-      this.send({
-        type: 'voice_leave',
-        request_id: randomUUID(),
-        participant_id: this.participantId,
-      });
-    this.socket?.close();
-    this.socket = undefined;
     for (const id of this.peers.keys()) this.removePeer(id);
     if (this.microphone) this.releaseMicrophone(this.microphone);
     this.microphone = undefined;
+    try {
+      if (this.participantId)
+        this.send({
+          type: 'voice_leave',
+          request_id: randomUUID(),
+          participant_id: this.participantId,
+        });
+    } catch {
+      // Native writes can fail during disconnect. Audio is already released;
+      // closing the dedicated socket remains the backend cleanup fallback.
+    }
+    this.socket?.close();
+    this.socket = undefined;
     this.participantId = undefined;
     this.participants = [];
+    this.locallyMutedParticipants.clear();
     this.seenSignals.clear();
   }
 }

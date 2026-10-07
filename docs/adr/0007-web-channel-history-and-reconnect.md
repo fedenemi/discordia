@@ -27,3 +27,13 @@ approved subprotocol list. The shared socket adapter distinguishes `connected`
 and resolves the connection only after the latter. The history hook therefore
 cannot start its first HTTP read during pending channel admission. Authorization,
 persistence, and delivery still require integrated runtime verification.
+
+## Mutation recovery
+
+Message edits retain their original creation sequence. After every new channel
+admission, Shared refreshes HTTP history through the oldest represented message,
+including pages loaded before disconnection. Results merge by message ID and
+highest revision, retaining newer live events. Refresh cancellation and readiness
+are tied to the current connection; failure cannot unlock an uncertain edit.
+Received deletion tombstones stay in internal cursor tracking without rendering
+removed content. See the [message editing guide](../message-editing.md).

@@ -10,8 +10,10 @@ import { mockServersAdapter } from './mockServersAdapter';
 import { createGatewayServersAdapter } from './gatewayServersAdapter';
 import {
   useCreateChannel,
+  useCreateCategory,
   useDeleteChannel,
   useCreateServer,
+  useMoveChannel,
   useServerDetail,
   useServerList,
   useUpdateChannel,
@@ -19,9 +21,11 @@ import {
 import {
   ServerError,
   type CreateServerInput,
+  normalizeCategoryName,
   normalizeChannelInput,
   normalizeUpdateChannelInput,
   serverInitials,
+  validateCategoryName,
   validateChannelName,
   validateChannelTopic,
   validateServerName,
@@ -32,17 +36,26 @@ import {
 const fixture: ServerDetail = {
   id: 'server-1',
   name: 'La Taberna',
+  categories: [{ id: 'category-1', name: 'Equipo' }],
   channels: [
-    { id: 'text-1', name: 'general', kind: 'text' },
-    { id: 'voice-1', name: 'general', kind: 'voice' },
+    { id: 'text-1', name: 'general', kind: 'text', version: 1 },
+    {
+      id: 'voice-1',
+      name: 'reuniones',
+      kind: 'voice',
+      categoryId: 'category-1',
+      version: 3,
+    },
   ],
 };
 const adapter = (): ServersAdapter => ({
   list: vi.fn().mockResolvedValue({ servers: [fixture], nextCursor: null }),
   open: vi.fn().mockResolvedValue(fixture),
   create: vi.fn().mockResolvedValue(fixture),
+  createCategory: vi.fn().mockResolvedValue(fixture.categories[0]),
   createChannel: vi.fn().mockResolvedValue(fixture.channels[0]),
   updateChannel: vi.fn().mockResolvedValue(fixture.channels[0]),
+  moveChannel: vi.fn().mockResolvedValue(fixture.channels[0]),
   deleteChannel: vi.fn().mockResolvedValue(undefined),
 });
 beforeEach(() => {
@@ -103,6 +116,25 @@ describe('Server fixtures and validation', () => {
       topic: 'Solo anuncios',
       version: 1,
     });
+  });
+  it('validates category names while preserving printable capitalization', () => {
+    for (const invalid of [
+      '',
+      '   ',
+      'a'.repeat(101),
+      'a\nb',
+      'a\tb',
+      'a\u0000b',
+      'a\u00a0b',
+    ]) {
+      expect(validateCategoryName(invalid)).toBeTruthy();
+    }
+    for (const valid of [' Equipo ', 'Sala de Rol', '🎮'.repeat(100)]) {
+      expect(validateCategoryName(valid)).toBeUndefined();
+    }
+    expect(normalizeCategoryName('  Equipo Creativo  ')).toBe(
+      'Equipo Creativo',
+    );
   });
   it('creates once, opens both channels and clears data across logout', async () => {
     expect(await mockServersAdapter.list()).toEqual({
@@ -199,6 +231,63 @@ describe('Server fixtures and validation', () => {
     expect(await mockServersAdapter.list()).toEqual({
       servers: [],
       nextCursor: null,
+    });
+  });
+  it('models category-scoped collisions and explicit moves in the fixture', async () => {
+    const created = await mockServersAdapter.create({
+      name: 'Comunidad',
+      requestId: crypto.randomUUID(),
+    });
+    const equipo = await mockServersAdapter.createCategory(
+      created.id,
+      ' Equipo ',
+    );
+    const proyectos = await mockServersAdapter.createCategory(
+      created.id,
+      'Proyectos',
+    );
+    expect(equipo.name).toBe('Equipo');
+
+    const noticias = await mockServersAdapter.createChannel(created.id, {
+      name: 'Noticias',
+      kind: 'text',
+      categoryId: equipo.id,
+    });
+    await expect(
+      mockServersAdapter.createChannel(created.id, {
+        name: 'NOTICIAS',
+        kind: 'voice',
+        categoryId: equipo.id,
+      }),
+    ).rejects.toThrow('Ya existe un canal');
+    await expect(
+      mockServersAdapter.createChannel(created.id, {
+        name: 'NOTICIAS',
+        kind: 'voice',
+        categoryId: proyectos.id,
+      }),
+    ).resolves.toMatchObject({ categoryId: proyectos.id });
+
+    const inGeneral = await mockServersAdapter.moveChannel(
+      created.id,
+      noticias.id,
+      null,
+      noticias.version,
+    );
+    expect(inGeneral).toMatchObject({
+      id: noticias.id,
+      version: noticias.version + 1,
+    });
+    expect(inGeneral.categoryId).toBeUndefined();
+    const backInEquipo = await mockServersAdapter.moveChannel(
+      created.id,
+      noticias.id,
+      equipo.id,
+      inGeneral.version,
+    );
+    expect(backInEquipo).toMatchObject({
+      categoryId: equipo.id,
+      version: inGeneral.version + 1,
     });
   });
 });
@@ -908,6 +997,81 @@ describe('Shared server screen behavior', () => {
       await pending;
     });
     expect(created).toHaveBeenCalledExactlyOnceWith(fixture.channels[1]);
+  });
+  it('retains category input after failure and submits only once while pending', async () => {
+    const service = adapter();
+    const created = vi.fn();
+    const form = renderHook(() =>
+      useCreateCategory('server-1', created, service),
+    );
+    await act(async () => form.result.current.submit());
+    expect(service.createCategory).not.toHaveBeenCalled();
+
+    act(() => form.result.current.setName('Equipo Creativo'));
+    vi.mocked(service.createCategory).mockRejectedValueOnce(
+      new ServerError('Ya existe una categoría con ese nombre.'),
+    );
+    await act(async () => form.result.current.submit());
+    expect(form.result.current.name).toBe('Equipo Creativo');
+    expect(form.result.current.error).toContain('Ya existe');
+
+    let complete!: (category: ServerDetail['categories'][number]) => void;
+    vi.mocked(service.createCategory).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    let pending!: Promise<void>;
+    act(() => {
+      pending = form.result.current.submit();
+      void form.result.current.submit();
+    });
+    expect(service.createCategory).toHaveBeenCalledTimes(2);
+    expect(service.createCategory).toHaveBeenLastCalledWith(
+      'server-1',
+      'Equipo Creativo',
+    );
+    await act(async () => {
+      complete(fixture.categories[0]);
+      await pending;
+    });
+    expect(created).toHaveBeenCalledExactlyOnceWith(fixture.categories[0]);
+  });
+  it('moves with the observed version and never repeats a pending mutation', async () => {
+    const service = adapter();
+    const moved = vi.fn();
+    let complete!: (channel: ServerDetail['channels'][number]) => void;
+    vi.mocked(service.moveChannel).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const move = renderHook(() =>
+      useMoveChannel('server-1', fixture.channels[1], moved, service),
+    );
+    let pending!: Promise<void>;
+    act(() => {
+      pending = move.result.current.move(null);
+      void move.result.current.move(null);
+    });
+    expect(service.moveChannel).toHaveBeenCalledExactlyOnceWith(
+      'server-1',
+      'voice-1',
+      null,
+      3,
+    );
+    await act(async () => {
+      complete({
+        id: fixture.channels[1].id,
+        name: fixture.channels[1].name,
+        kind: fixture.channels[1].kind,
+        version: 4,
+      });
+      await pending;
+    });
+    expect(moved).toHaveBeenCalledOnce();
   });
   it('requires the typed name and sends only one deletion while pending', async () => {
     const service = adapter();

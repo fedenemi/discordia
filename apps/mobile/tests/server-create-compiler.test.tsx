@@ -80,6 +80,7 @@ const uuid = vi.fn(() => requestId);
 const detail: shared.ServerDetail = {
   id: 'server-1',
   name: 'Android study',
+  categories: [],
   channels: [],
 };
 const create = vi.fn(async (_input: shared.CreateServerInput) => detail);

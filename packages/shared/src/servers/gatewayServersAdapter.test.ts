@@ -18,6 +18,8 @@ const creationResponse = {
       name: 'general',
       kind: 'text',
       topic: 'Charlas generales',
+      category_id: null,
+      version: 1,
       created_at: '2026-09-18T18:00:00Z',
     },
     {
@@ -25,22 +27,32 @@ const creationResponse = {
       server_id: '11111111-1111-4111-8111-111111111111',
       name: 'general',
       kind: 'voice',
+      category_id: null,
+      version: 1,
       created_at: '2026-09-18T18:00:00Z',
     },
   ],
 };
 
 const detail = {
+  canManageMessages: false,
   id: creationResponse.server.id,
   name: 'La Taberna',
+  categories: [],
   channels: [
     {
       id: creationResponse.channels[0].id,
       name: 'general',
       kind: 'text',
       topic: 'Charlas generales',
+      version: 1,
     },
-    { id: creationResponse.channels[1].id, name: 'general', kind: 'voice' },
+    {
+      id: creationResponse.channels[1].id,
+      name: 'general',
+      kind: 'voice',
+      version: 1,
+    },
   ],
 };
 
@@ -96,7 +108,7 @@ describe('Optional server icon transport (DIS-265)', () => {
     );
     expect((await fresh.adapter.list()).servers[0].iconUrl).toBe(iconUrl);
     fresh.fetch.mockResolvedValueOnce(
-      jsonResponse({ ...withIcon, can_delete_channels: true }),
+      jsonResponse({ ...withIcon, categories: [], can_delete_channels: true }),
     );
     expect((await fresh.adapter.open(detail.id)).iconUrl).toBe(iconUrl);
   });
@@ -187,6 +199,21 @@ describe('Optional server icon transport (DIS-265)', () => {
   });
 });
 
+const categories = [
+  {
+    id: '77777777-7777-4777-8777-777777777777',
+    server_id: creationResponse.server.id,
+    name: 'Equipo',
+    position: 0,
+  },
+  {
+    id: '88888888-8888-4888-8888-888888888888',
+    server_id: creationResponse.server.id,
+    name: 'Proyectos',
+    position: 1,
+  },
+];
+
 const createdChannelResponse = {
   id: '66666666-6666-4666-8666-666666666666',
   server_id: creationResponse.server.id,
@@ -196,6 +223,11 @@ const createdChannelResponse = {
   topic: 'Novedades del servidor',
   version: 1,
   created_at: '2026-09-18T19:00:00Z',
+};
+
+const createdCategoryResponse = {
+  ...categories[0],
+  created_at: '2026-09-18T19:30:00Z',
 };
 
 const jsonResponse = (body: unknown, status = 200) =>
@@ -283,13 +315,30 @@ describe('Gateway Servers adapter', () => {
   it('opens a server through its protected navigation route', async () => {
     const navigationResponse = {
       server: creationResponse.server,
-      channels: creationResponse.channels,
+      categories,
+      channels: [
+        creationResponse.channels[1],
+        {
+          ...creationResponse.channels[0],
+          category_id: categories[1].id,
+          version: 4,
+        },
+      ],
       can_delete_channels: true,
     };
     const { adapter, fetch } = setup(jsonResponse(navigationResponse));
 
     await expect(adapter.open(creationResponse.server.id)).resolves.toEqual({
       ...detail,
+      categories: categories.map(({ id, name }) => ({ id, name })),
+      channels: [
+        detail.channels[1],
+        {
+          ...detail.channels[0],
+          categoryId: categories[1].id,
+          version: 4,
+        },
+      ],
       canDeleteChannels: true,
     });
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
@@ -380,6 +429,89 @@ describe('Gateway Servers adapter', () => {
     );
   });
 
+  it('creates a category through Gateway while preserving capitalization', async () => {
+    const { adapter, fetch } = setup(
+      jsonResponse(createdCategoryResponse, 201),
+    );
+
+    await expect(
+      adapter.createCategory(creationResponse.server.id, ' Equipo '),
+    ).resolves.toEqual({ id: categories[0].id, name: 'Equipo' });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `https://gateway.example.test/api/v1/servers/${creationResponse.server.id}/categories`,
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer access-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ name: 'Equipo' }),
+      },
+    );
+  });
+
+  it('moves a channel with its observed version and uses null for General', async () => {
+    const categorized = {
+      ...createdChannelResponse,
+      category_id: categories[0].id,
+      version: 2,
+    };
+    const inGeneral = {
+      ...categorized,
+      category_id: null,
+      version: 3,
+    };
+    const { adapter, fetch } = setup(jsonResponse(categorized));
+    fetch.mockResolvedValueOnce(jsonResponse(categorized));
+    fetch.mockResolvedValueOnce(jsonResponse(inGeneral));
+
+    await expect(
+      adapter.moveChannel(
+        creationResponse.server.id,
+        createdChannelResponse.id,
+        categories[0].id,
+        1,
+      ),
+    ).resolves.toMatchObject({
+      categoryId: categories[0].id,
+      version: 2,
+    });
+    await expect(
+      adapter.moveChannel(
+        creationResponse.server.id,
+        createdChannelResponse.id,
+        null,
+        2,
+      ),
+    ).resolves.toMatchObject({ version: 3 });
+
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      `https://gateway.example.test/api/v1/servers/${creationResponse.server.id}/channels/${createdChannelResponse.id}`,
+      {
+        method: 'PATCH',
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer access-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          category_id: categories[0].id,
+          version: 1,
+        }),
+      },
+    );
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      `https://gateway.example.test/api/v1/servers/${creationResponse.server.id}/channels/${createdChannelResponse.id}`,
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ category_id: null, version: 2 }),
+      }),
+    );
+  });
+
   it.each([
     [401, 'La sesión terminó. Volvé a iniciar sesión.'],
     [403, 'No tenés permiso para editar canales acá.'],
@@ -402,6 +534,72 @@ describe('Gateway Servers adapter', () => {
       ).rejects.toThrow(message);
     },
   );
+
+  it.each([
+    [401, 'sesión'],
+    [403, 'permiso'],
+    [404, 'servidor'],
+    [409, 'categoría'],
+    [422, 'nombre'],
+  ])(
+    'maps category creation status %i to a safe message',
+    async (status, message) => {
+      const { adapter } = setup(jsonResponse({}, status));
+      await expect(adapter.createCategory(detail.id, 'Equipo')).rejects.toThrow(
+        message,
+      );
+    },
+  );
+
+  it.each([
+    [401, 'sesión'],
+    [403, 'permiso'],
+    [404, 'disponible'],
+    [409, 'Actualizá'],
+    [422, 'datos'],
+  ])(
+    'maps channel movement status %i to a safe message',
+    async (status, message) => {
+      const { adapter } = setup(jsonResponse({}, status));
+      await expect(
+        adapter.moveChannel(detail.id, createdChannelResponse.id, null, 1),
+      ).rejects.toThrow(message);
+    },
+  );
+
+  it('does not retry an uncertain movement and rejects malformed mutation responses', async () => {
+    const offline = setup();
+    offline.fetch.mockRejectedValueOnce(
+      new TypeError('private network details'),
+    );
+    await expect(
+      offline.adapter.moveChannel(
+        detail.id,
+        createdChannelResponse.id,
+        categories[0].id,
+        1,
+      ),
+    ).rejects.toThrow('comunicarnos');
+    expect(offline.fetch).toHaveBeenCalledTimes(1);
+
+    const malformedCategory = setup(
+      jsonResponse({ id: categories[0].id }, 201),
+    );
+    await expect(
+      malformedCategory.adapter.createCategory(detail.id, 'Equipo'),
+    ).rejects.toThrow('respuesta inesperada');
+    const malformedMove = setup(
+      jsonResponse({ ...createdChannelResponse, version: 'two' }),
+    );
+    await expect(
+      malformedMove.adapter.moveChannel(
+        detail.id,
+        createdChannelResponse.id,
+        null,
+        1,
+      ),
+    ).rejects.toThrow('respuesta inesperada');
+  });
 
   it('sends one confirmed deletion and checks the acknowledged channel', async () => {
     const channelId = creationResponse.channels[0].id;
@@ -516,6 +714,54 @@ describe('Gateway Servers adapter', () => {
     await expect(malformed.adapter.open(detail.id)).rejects.toThrow(
       'El servidor devolvió una respuesta inesperada.',
     );
+
+    const incompleteNavigation = setup(
+      jsonResponse({
+        server: creationResponse.server,
+        categories: [],
+        channels: [
+          {
+            ...creationResponse.channels[0],
+            version: undefined,
+          },
+        ],
+      }),
+    );
+    await expect(incompleteNavigation.adapter.open(detail.id)).rejects.toThrow(
+      'El servidor devolvió una respuesta inesperada.',
+    );
+  });
+
+  it('rejects navigation without the categories collection', async () => {
+    const { adapter } = setup(
+      jsonResponse({
+        server: creationResponse.server,
+        channels: creationResponse.channels,
+      }),
+    );
+
+    await expect(adapter.open(detail.id)).rejects.toThrow(
+      'El servidor devolvió una respuesta inesperada.',
+    );
+  });
+
+  it('rejects navigation when a channel references an unknown category', async () => {
+    const { adapter } = setup(
+      jsonResponse({
+        server: creationResponse.server,
+        categories,
+        channels: [
+          {
+            ...creationResponse.channels[0],
+            category_id: '99999999-9999-4999-8999-999999999999',
+          },
+        ],
+      }),
+    );
+
+    await expect(adapter.open(detail.id)).rejects.toThrow(
+      'El servidor devolvió una respuesta inesperada.',
+    );
   });
 
   it('requires an active session for each list read', async () => {
@@ -525,4 +771,42 @@ describe('Gateway Servers adapter', () => {
       'La sesión terminó. Volvé a iniciar sesión.',
     );
   });
+});
+
+describe('navigation message moderation hint', () => {
+  it.each([true, false, undefined])(
+    'maps %s without borrowing channel-management authority',
+    async (capability) => {
+      const navigation = {
+        ...creationResponse,
+        categories: [],
+        can_delete_channels: true,
+        ...(capability === undefined
+          ? {}
+          : { can_manage_messages: capability }),
+      };
+      const { adapter } = setup(jsonResponse(navigation));
+      await expect(
+        adapter.open(creationResponse.server.id),
+      ).resolves.toMatchObject({
+        canManageMessages: capability === true,
+        canDeleteChannels: true,
+      });
+    },
+  );
+  it.each([null, 'true', 1, {}, []])(
+    'rejects present non-boolean capability %j',
+    async (capability) => {
+      const { adapter } = setup(
+        jsonResponse({
+          ...creationResponse,
+          categories: [],
+          can_manage_messages: capability,
+        }),
+      );
+      await expect(
+        adapter.open(creationResponse.server.id),
+      ).rejects.toBeInstanceOf(ServerError);
+    },
+  );
 });

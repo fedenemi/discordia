@@ -8,7 +8,11 @@ const runtime = vi.hoisted(() => ({
   attempts: [] as {
     join: ReturnType<typeof vi.fn>;
     close: ReturnType<typeof vi.fn>;
+    leave: ReturnType<typeof vi.fn>;
+    setMuted: ReturnType<typeof vi.fn>;
+    setParticipantMuted: ReturnType<typeof vi.fn>;
     options: {
+      initialMuted?: boolean;
       serverId: string;
       channelId: string;
       onChange: (state: MobileVoiceSnapshot) => void;
@@ -21,17 +25,32 @@ const runtime = vi.hoisted(() => ({
 
 vi.mock('./mobileVoiceRoom', () => ({
   MobileVoiceRoom: class {
+    leave = vi.fn(() => {
+      this.options.onChange({
+        status: 'left',
+        locallyMutedParticipants: new Set(),
+        participants: [],
+        connectedPeers: 0,
+        microphone: { muted: false, trackAvailable: false, announcement: 'idle' },
+      });
+    });
+    setMuted = vi.fn();
+    setParticipantMuted = vi.fn();
     join = vi.fn(async () => {
       this.options.onChange({
         status: 'connecting',
+        locallyMutedParticipants: new Set(),
         participants: [],
+        microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
       });
     });
     close = vi.fn((error?: string) => {
       this.options.onChange({
         status: 'idle',
+        locallyMutedParticipants: new Set(),
         participants: [],
+        microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
         error,
       });
@@ -126,6 +145,46 @@ afterEach(async () => {
 });
 
 describe('Android voice screen', () => {
+  it('leaves without navigating or accepting late events and permits a fresh join', async () => {
+    const back = vi.fn();
+    await mount('voice-1', back);
+    await press('Unirme a voz');
+    await act(async () => {
+      runtime.attempts[0].options.onChange({
+        status: 'joined',
+        locallyMutedParticipants: new Set(),
+        participants: [],
+        microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
+        connectedPeers: 1,
+      });
+    });
+    await press('Salir de voz');
+    expect(runtime.attempts[0].leave).toHaveBeenCalledOnce();
+    expect(back).not.toHaveBeenCalled();
+    expect(
+      text(root.container, 'Saliste de voz. El micrófono y el audio están apagados.'),
+    ).toBe(true);
+    await act(async () => {
+      runtime.attempts[0].options.onChange({
+        status: 'joined',
+        locallyMutedParticipants: new Set(),
+        participants: [],
+        microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
+        connectedPeers: 1,
+      });
+    });
+    expect(text(root.container, 'Participantes: 0')).toBe(false);
+    await press('Unirme a voz');
+    expect(runtime.attempts).toHaveLength(2);
+  });
+
+  it('can cancel a pending join without leaving the screen', async () => {
+    await mount();
+    await press('Unirme a voz');
+    await press('Cancelar unión');
+    expect(runtime.attempts[0].leave).toHaveBeenCalledOnce();
+    expect(text(root.container, 'Unirme a voz')).toBe(true);
+  });
   it('requires explicit join and blocks another join while admission is pending', async () => {
     await mount();
     expect(runtime.attempts).toHaveLength(0);
@@ -144,7 +203,9 @@ describe('Android voice screen', () => {
     await act(async () => {
       runtime.attempts[0].options.onChange({
         status: 'joined',
+        locallyMutedParticipants: new Set(),
         participants: [{ participant_id: 'peer-1', user_id: 'user-1' }],
+        microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
       });
     });
@@ -218,11 +279,116 @@ describe('Android voice screen', () => {
     await act(async () => {
       runtime.attempts[0].options.onChange({
         status: 'error',
+        locallyMutedParticipants: new Set(),
         participants: [],
+        microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
         error: 'Old error',
       });
     });
     expect(text(root.container, 'Old error')).toBe(false);
   });
+});
+
+it('offers native mute, pending feedback, safe retry, and rejoin with the retained choice', async () => {
+  await mount();
+  await press('Unirme a voz');
+  const attempt = runtime.attempts[0];
+  const snapshot: MobileVoiceSnapshot = {
+    status: 'joined',
+    connectedPeers: 1,
+    locallyMutedParticipants: new Set(),
+    participants: [{ participant_id: 'peer', user_id: 'other', muted: true }],
+    microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
+  };
+  await act(async () => attempt.options.onChange(snapshot));
+  expect(text(root.container, 'Participante 1 — Micrófono silenciado')).toBe(true);
+  await press('Silenciar micrófono');
+  expect(attempt.setMuted).toHaveBeenCalledWith(true);
+  await act(async () =>
+    attempt.options.onChange({
+      ...snapshot,
+      microphone: { muted: true, trackAvailable: true, announcement: 'pending' },
+    }),
+  );
+  const toggle = root.container
+    .queryAll(node => node.type === 'Pressable')
+    .find(node => text(node, 'Reactivar micrófono'));
+  expect(toggle?.props.disabled).toBe(true);
+  expect(text(root.container, 'Micrófono silenciado. Avisando a los demás…')).toBe(true);
+  await act(async () =>
+    attempt.options.onChange({
+      ...snapshot,
+      microphone: {
+        muted: true,
+        trackAvailable: true,
+        announcement: 'error',
+        error: 'No pudimos confirmar el aviso.',
+      },
+    }),
+  );
+  await press('Reintentar aviso');
+  expect(attempt.setMuted).toHaveBeenLastCalledWith(true);
+  await press('Reactivar micrófono');
+  expect(attempt.setMuted).toHaveBeenLastCalledWith(false);
+  await act(async () =>
+    attempt.options.onChange({
+      ...snapshot,
+      status: 'error',
+      microphone: { muted: true, trackAvailable: false, announcement: 'idle' },
+    }),
+  );
+  await press('Unirme a voz');
+  expect(runtime.attempts[1].options.initialMuted).toBe(true);
+});
+
+it('keeps the Android mute control enabled during pending unmute', async () => {
+  await mount();
+  await press('Unirme a voz');
+  const attempt = runtime.attempts[0];
+  await act(async () =>
+    attempt.options.onChange({
+      status: 'joined',
+      connectedPeers: 1,
+      locallyMutedParticipants: new Set(),
+      participants: [],
+      microphone: { muted: false, trackAvailable: true, announcement: 'pending' },
+    }),
+  );
+  const mute = root.container
+    .queryAll(node => node.type === 'Pressable')
+    .find(node => text(node, 'Silenciar micrófono'));
+  expect(mute?.props.disabled).toBe(false);
+  await press('Silenciar micrófono');
+  expect(attempt.setMuted).toHaveBeenCalledWith(true);
+});
+
+it('offers local mute only for remote native participants and permits unmute', async () => {
+  await mount('voice-1', vi.fn());
+  await press('Unirme a voz');
+  const attempt = runtime.attempts[0];
+  const snapshot: MobileVoiceSnapshot = {
+    status: 'joined',
+    participantId: 'self',
+    connectedPeers: 1,
+    participants: [
+      { participant_id: 'self', user_id: 'me' },
+      { participant_id: 'peer', user_id: 'other' },
+    ],
+    locallyMutedParticipants: new Set(),
+    microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
+  };
+  await act(async () => attempt.options.onChange(snapshot));
+  expect(text(root.container, 'Silenciar para mí participante 1')).toBe(false);
+  await press('Silenciar para mí participante 2');
+  expect(attempt.setParticipantMuted).toHaveBeenCalledWith('peer', true);
+  await act(async () =>
+    attempt.options.onChange({
+      ...snapshot,
+      locallyMutedParticipants: new Set(['peer']),
+    }),
+  );
+  await press('Volver a oír participante 2');
+  expect(attempt.setParticipantMuted).toHaveBeenCalledWith('peer', false);
+  expect(attempt.setMuted).not.toHaveBeenCalled();
 });

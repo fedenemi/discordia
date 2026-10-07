@@ -366,6 +366,23 @@
   gap: 24px;
   margin-bottom: 24px;
 }
+.server-channel-groups .voice-presence {
+  flex-basis: 100%;
+  padding: 0 16px 8px;
+  color: #bcbcd0;
+  font-size: 0.9rem;
+}
+.server-channel-groups .voice-presence ul {
+  padding: 0 0 0 20px;
+  gap: 4px;
+}
+.server-channel-groups .voice-presence li {
+  display: list-item;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
 .server-channel-groups section {
   background: #191925;
   border: 1px solid #303044;
@@ -393,6 +410,24 @@
 }
 .server-channel-delete {
   margin-left: auto;
+}
+.server-channel-placement select {
+  min-height: 36px;
+  max-width: 180px;
+  border: 1px solid #505068;
+  border-radius: 8px;
+  background: #10101a;
+  color: #f5f5fa;
+  padding: 6px 10px;
+  font: inherit;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 .server-delete-confirmation {
   border: 1px solid #92525d;
