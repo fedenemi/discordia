@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, insert
+from sqlalchemy import delete, insert, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.core.factory import create_app
@@ -335,3 +335,30 @@ async def test_navigation_exposes_owner_and_administrator_moderation(
     )
     assert response.status_code == 200
     assert response.json()["can_manage_messages"] is True
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("inaccessible", ["outsider", "departed", "suspended"])
+async def test_navigation_does_not_expose_hints_for_inaccessible_servers(
+    runtime_engine, invitation_community, invitation_client, inaccessible: str
+) -> None:
+    community = invitation_community
+    actor = community.inviter if inaccessible != "outsider" else uuid4()
+    factory = create_session_factory(runtime_engine)
+    async with factory.begin() as session:
+        if inaccessible == "departed":
+            await session.execute(
+                delete(Membership).where(Membership.id == community.memberships[actor])
+            )
+        elif inaccessible == "suspended":
+            await session.execute(
+                update(Server)
+                .where(Server.id == community.server_id)
+                .values(suspended_at=datetime.now(UTC), suspended_by_user_id=community.owner)
+            )
+    response = await invitation_client.get(
+        f"/api/v1/servers/{community.server_id}",
+        headers={"X-Discordia-User-Id": str(actor)},
+    )
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Server not found"}
