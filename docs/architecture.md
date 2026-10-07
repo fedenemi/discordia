@@ -90,6 +90,9 @@ Violation) prior to accepting the connection.
 Channel operations are verified via the `ChannelAccessVerifier` port:
 - `can_view_channel(user_id, channel_id)`: gates `subscribe`, `edit_message`, and `delete_message` on every command. Read-only channel access still permits an author to correct or remove their own text.
 - `can_send_message(user_id, channel_id)`: gates the `send_message` command.
+- `can_speak(user_id, channel_id, server_id)`: gates voice participation and
+  signaling alongside `connect_voice`, and requires the matching voice channel and
+  server so a decision for another resource cannot become a voice grant.
 - `can_manage_messages(user_id, channel_id, server_id)`: asks Servers whether a current member may delete another author's message.
 
 In integrated environments, `HttpServersChannelAccessVerifier` checks permissions against Servers at `POST /internal/v1/channel-access-decisions`. Standalone development uses `DefaultChannelAccessVerifier`.
@@ -198,12 +201,26 @@ lease against later deletion.
 Active connections are registered in `ConnectionManager` by both `user_id` and
 `session_id`:
 
-- An asynchronous consumer (`RabbitMQRevocationConsumer`) listens to `servers.membership_changed.v1` (with `present: false`) and `users.session_revoked.v1` events on the topic exchange `discordia.events`.
+- An asynchronous consumer (`RabbitMQRevocationConsumer`) listens to
+  `servers.membership_changed.v1` (with `present: false`),
+  `users.session_revoked.v1`, and `servers.permissions_changed.v1` events on the
+  topic exchange `discordia.events`.
 - A session revocation closes only sockets carrying that session. Membership loss is
   user-wide and closes every local session for that user.
 - Each Communications instance owns a uniquely named durable revocation queue. This
   retains enforcement events while its consumer is temporarily offline and ensures
   every instance gets a copy; sharing one queue would load-balance events incorrectly.
+
+`servers.permissions_changed.v1` is different from a session or membership
+revocation. Communications validates its versioned envelope, then uses the affected
+user and server only to select local voice participants for a fresh Servers query.
+The event never grants access and is not persisted as mute state. Duplicates, delays,
+and reordering merely cause another current `connect_voice` plus `speak` check. A
+denied check removes only that voice participant with `voice_left: access_revoked` and
+publishes the roster update; it keeps the authenticated WebSocket, readable text,
+text subscriptions, watches, and unrelated server rooms. Text authorization remains
+per `send_message` command, so unmute and PostgreSQL-driven expiry take effect on the
+next decision even though natural expiry has no broker event.
 
 Local active connections are tracked by `ConnectionManager`. Multi-instance event
 distribution is abstracted behind the `FanoutAdapter` protocol. Standalone execution
@@ -280,9 +297,11 @@ Communications uses a hybrid RabbitMQ topology:
 
 Voice shares authenticated sockets and revocation enforcement with text, while
 `VoiceRooms` owns room admission, per-connection participant identities, current
-`connect_voice` checks and transient presence/signaling. Its separate fan-out
-adapter uses `voice.<channel-id>` routes so SDP/ICE cannot enter text history or
-sequence recovery. No voice state is written to MongoDB.
+`connect_voice` and `speak` checks, and transient presence/signaling. A mute can
+leave `connect_voice` allowed, so both decisions are required before joining,
+forwarding a signal, or retaining a participant. Its separate fan-out adapter uses
+`voice.<channel-id>` routes so SDP/ICE cannot enter text history or sequence recovery.
+No voice state or mute policy is written to MongoDB.
 
 `voice_watch` / `voice_unwatch` extend the same room coordinator with independent
 observer subscriptions. Servers `view_channels`, matching server and voice kind
@@ -304,10 +323,11 @@ sequenceDiagram
     participant Client
     participant Rooms as VoiceRooms A
     participant Servers
-    participant Broker as RabbitMQ voice routes
+    participant Broker as RabbitMQ
     participant Other as VoiceRooms B
+    participant Peer as Other client
     Client->>Rooms: voice_join over authenticated /ws
-    Rooms->>Servers: connect_voice decision
+    Rooms->>Servers: connect_voice + speak decisions
     Servers-->>Rooms: current admission
     Rooms-->>Client: voice_joined
     Rooms->>Broker: local presence + snapshot request
@@ -318,4 +338,33 @@ sequenceDiagram
     Client->>Rooms: directed offer / answer / ICE
     Rooms->>Broker: authorized peer signal
     Broker->>Other: forward only to admitted target socket
+    Client->>Rooms: voice_set_microphone for own participant
+    Rooms->>Servers: current connect_voice decision
+    Rooms->>Broker: full sequenced roster with muted state
+    Rooms-->>Client: voice_microphone_set (local acceptance)
+    Broker->>Other: updated roster
+    Other-->>Peer: voice_participants / authorized voice_presence
+    Servers->>Broker: servers.permissions_changed.v1
+    Broker->>Rooms: durable invalidation for local user/server
+    Rooms->>Servers: requery connect_voice + speak
+    alt speak is denied
+        Rooms-->>Client: voice_left: access_revoked + roster update
+    else access is currently allowed
+        Rooms-->>Rooms: retain participant
+    end
 ```
+
+### Own microphone declarations
+
+`VoiceRooms` owns each participant's temporary `muted` state, independently of
+other tabs/devices. The authenticated socket can assign only its own current
+participant after a fresh Servers `connect_voice` check; identity is rechecked
+after permission and broker awaits. `voice_microphone_set` confirms local
+acceptance after publishing, while the existing full process snapshots distribute
+state to peers and authorized observers. Sequence fences and periodic discovery
+remain the ordering and recovery mechanism. Reconnect creates a new participant
+with the state supplied by its new join. No MongoDB write or session change occurs.
+The flag reports client intent; audio track control stays in Web/Android.
+See [ADR 0005](adr/0005-own-microphone-state.md) and the
+[wire contract](voice-protocol.md#own-microphone-state), including coordinated
+replacement/rollback of the two backend instances.

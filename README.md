@@ -284,12 +284,37 @@ real Users, Gateway, two Communications processes, MongoDB, and RabbitMQ.
 ## Voice signaling
 
 The existing `/ws` accepts `voice_join`, `voice_leave`, directed `voice_signal`,
-and observer `voice_watch` / `voice_unwatch`
+`voice_set_microphone`, and observer `voice_watch` / `voice_unwatch`
 commands. Read [the protocol](docs/voice-protocol.md) and
 [room decision](docs/adr/0003-transient-voice-rooms.md). Servers must support
-`connect_voice`; without that provider, voice fails closed. Observers instead require
-`view_channels` on a voice channel and receive current ID rosters without joining.
-No microphone state, media transport, new database or migration is added.
+`connect_voice` and `speak`; without both current decisions, voice fails closed.
+Deploy the Servers temporary-mute contract before Communications. Servers remains the
+authority for `send_messages` and `speak`, while Communications consumes
+`servers.permissions_changed.v1` through its existing durable, per-instance
+revocation queue. The event is an invalidation hint, not a permission grant: its
+consumer validates the envelope and rechecks Servers for affected local voice
+participants. Duplicate, delayed, and out-of-order events therefore cannot create a
+local authorization cache. Text still rechecks `send_messages` for every command; a
+denied send returns `forbidden` without closing the authenticated socket.
+
+A denied join or signal returns `voice_forbidden`. If a current recheck withdraws an
+active participant, it emits `voice_left` with `reason: "access_revoked"`, updates the
+room roster, and leaves the socket, text subscriptions, and authorized watches in
+place. Recovering access never rejoins automatically: the client must issue a new
+`voice_join`. Observers instead require `view_channels` on a voice channel and receive
+current ID rosters without joining.
+
+This work adds no environment variables, dependencies, or migrations. It reuses the
+existing `SERVERS_*` and `RABBITMQ_*` settings and the unique
+`RABBITMQ_REVOCATION_QUEUE_NAME` required for each running Communications instance.
+Rolling Communications back removes immediate active-voice invalidation and the
+`speak` gate, but Servers still denies new text sends through its existing current
+decision. Voice enforcement stops at room lifecycle and WebRTC signaling: peer media
+is direct between clients, so this service cannot prove that a modified client has
+stopped transmitting audio over an already-negotiated peer connection.
+Microphone declarations use `voice_set_microphone` and the existing transient
+rosters; clients control the actual audio tracks. See
+[the microphone decision](docs/adr/0005-own-microphone-state.md).
 See [observer decisions](docs/adr/0004-authorized-voice-observers.md).
 
 Run `RUN_RABBITMQ_INTEGRATION_TESTS=1 uv run pytest tests/integration/test_voice_fanout.py`

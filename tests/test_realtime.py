@@ -670,6 +670,63 @@ def test_websocket_send_message_forbidden_when_write_denied():
         app.dependency_overrides.pop(get_channel_access_verifier, None)
 
 
+def test_websocket_rechecks_text_mute_without_closing_or_caching_the_socket(
+    override_message_service,
+) -> None:
+    """Each command uses current Servers authority, so unmute needs no socket reset."""
+
+    class MutableAccessVerifier(ChannelAccessVerifier):
+        can_send = True
+
+        async def can_view_channel(
+            self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
+        ) -> bool:
+            return True
+
+        async def can_send_message(
+            self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
+        ) -> bool:
+            return self.can_send
+
+    verifier = MutableAccessVerifier()
+    app.dependency_overrides[get_channel_access_verifier] = lambda: verifier
+    adapter = MemoryFanoutAdapter()
+    adapter.publish = AsyncMock(wraps=adapter.publish)
+    manager = ConnectionManager(adapter)
+    app.dependency_overrides[get_connection_manager] = lambda: manager
+    channel_id, server_id = uuid4(), uuid4()
+
+    def send(ws, content):
+        ws.send_json(
+            {
+                "type": "send_message",
+                "server_id": str(server_id),
+                "channel_id": str(channel_id),
+                "client_message_id": str(uuid4()),
+                "content": content,
+            }
+        )
+        return ws.receive_json()
+
+    with TestClient(app).websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
+        assert ws.receive_json() == {"type": "connected"}
+        assert send(ws, "Before mute")["type"] == "message_ack"
+        assert override_message_service.persist_channel_message.await_count == 1
+        assert adapter.publish.await_count == 1
+
+        verifier.can_send = False
+        denied = send(ws, "During mute")
+        assert denied["type"] == "error" and denied["code"] == "forbidden"
+        assert override_message_service.persist_channel_message.await_count == 1
+        assert adapter.publish.await_count == 1
+
+        verifier.can_send = True
+        restored = send(ws, "After unmute or expiry")
+        assert restored["type"] == "message_ack"
+        assert override_message_service.persist_channel_message.await_count == 2
+        assert adapter.publish.await_count == 2
+
+
 def test_websocket_reports_live_delivery_failure_after_persistence() -> None:
     """Keep the persistence acknowledgement when transient fan-out is unavailable."""
 

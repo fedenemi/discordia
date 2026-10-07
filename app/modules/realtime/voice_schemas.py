@@ -20,6 +20,14 @@ class VoiceJoin(VoiceModel):
     request_id: UUID
     server_id: UUID
     channel_id: UUID
+    muted: bool = Field(default=False, strict=True)
+
+
+class VoiceSetMicrophone(VoiceModel):
+    type: Literal["voice_set_microphone"]
+    request_id: UUID
+    participant_id: UUID
+    muted: bool = Field(strict=True)
 
 
 class VoiceLeave(VoiceModel):
@@ -67,7 +75,7 @@ class VoiceSignal(VoiceModel):
 
 VoiceCommand = TypeAdapter(
     Annotated[
-        VoiceJoin | VoiceLeave | VoiceSignal | VoiceWatch | VoiceUnwatch,
+        VoiceJoin | VoiceLeave | VoiceSignal | VoiceWatch | VoiceUnwatch | VoiceSetMicrophone,
         Field(discriminator="type"),
     ]
 )
@@ -76,6 +84,7 @@ VoiceCommand = TypeAdapter(
 class Participant(VoiceModel):
     participant_id: UUID
     user_id: UUID
+    muted: bool = Field(default=False, strict=True)
 
 
 class Presence(VoiceModel):

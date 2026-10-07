@@ -58,6 +58,7 @@ from app.modules.realtime.voice_schemas import (
     VoiceCommand,
     VoiceJoin,
     VoiceLeave,
+    VoiceSetMicrophone,
     VoiceUnwatch,
     VoiceWatch,
 )
@@ -272,7 +273,9 @@ async def _handle_send_message(
     """Authorize, commit, and fan out a new channel message.
 
     Servers checks membership and write permission for this specific channel. Once
-    persistence commits, delivery unavailable must not pretend the write failed.
+    persistence commits, delivery unavailable must not pretend the write failed. The
+    command retains no mute state, so a future unmute or PostgreSQL expiry is resolved
+    only by the next current Servers decision without disconnecting the socket.
     """
     try:
         cmd = SendMessageCommand.model_validate(data)
@@ -435,6 +438,8 @@ async def _handle_voice(websocket: WebSocket, data: dict[str, Any], manager: Con
             await manager.voice.join(websocket, command)
         elif isinstance(command, VoiceLeave):
             await manager.voice.leave(websocket, command)
+        elif isinstance(command, VoiceSetMicrophone):
+            await manager.voice.set_microphone(websocket, command)
         elif isinstance(command, VoiceWatch):
             await manager.voice.watch(websocket, command)
         elif isinstance(command, VoiceUnwatch):
@@ -483,6 +488,7 @@ async def _dispatch_command(
     elif command_type in (
         "voice_join",
         "voice_leave",
+        "voice_set_microphone",
         "voice_signal",
         "voice_watch",
         "voice_unwatch",

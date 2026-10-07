@@ -3,6 +3,14 @@
 set -Eeuo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 infra="$(cd "${DISCORDIA_INFRA_ROOT:-$repo/../discordia-infra}" && pwd)"
+context_root="$(cd "$infra/.." && pwd)"
+if [[ ! -d "$context_root/discordia-users" ]]; then
+  context_root="$(cd "$infra/../../.." && pwd)"
+fi
+communications_root="$(cd "${DISCORDIA_COMMUNICATIONS_ROOT:-$repo}" && pwd)"
+servers_root="$(cd "${DISCORDIA_SERVERS_ROOT:-$context_root/discordia-servers}" && pwd)"
+users_root="$(cd "${DISCORDIA_USERS_ROOT:-$context_root/discordia-users}" && pwd)"
+gateway_root="$(cd "${DISCORDIA_GATEWAY_ROOT:-$context_root/discordia-gateway}" && pwd)"
 temporary="$(mktemp -d /tmp/discordia-voice.XXXXXX)"
 project="discordia-voice-$$"
 export USERS_AUTH_PRIVATE_KEY_PATH="$temporary/keys/private.pem"
@@ -16,6 +24,24 @@ chmod 0777 "$temporary/state"
 # Notifications or the old channel-access fixture. No runtime config is changed.
 cat > "$temporary/voice.yaml" <<EOF
 services:
+  users-migrations:
+    build:
+      context: $users_root
+      dockerfile: Dockerfile
+  users:
+    build:
+      context: $users_root
+      dockerfile: Dockerfile
+    ports: !reset []
+  gateway:
+    build:
+      context: $gateway_root
+      dockerfile: Dockerfile
+    ports: !reset []
+  communications-migrations-test:
+    build:
+      context: $communications_root
+      dockerfile: Dockerfile
   users-db-test:
     ports: !reset []
   servers-db-test:
@@ -24,11 +50,10 @@ services:
     ports: !reset []
   rabbitmq-test:
     ports: !reset []
-  users:
-    ports: !reset []
-  gateway:
-    ports: !reset []
   servers:
+    build:
+      context: $servers_root
+      dockerfile: Dockerfile
     environment:
       INVITATIONS_LANDING_URL: http://localhost:5173/invite
     depends_on: !override
@@ -37,6 +62,9 @@ services:
       rabbitmq-test:
         condition: service_healthy
   communications:
+    build:
+      context: $communications_root
+      dockerfile: Dockerfile
     depends_on: !override
       communications-migrations-test:
         condition: service_completed_successfully
@@ -45,6 +73,9 @@ services:
       rabbitmq-test:
         condition: service_healthy
   communications-replica:
+    build:
+      context: $communications_root
+      dockerfile: Dockerfile
     depends_on: !override
       communications-migrations-test:
         condition: service_completed_successfully
@@ -52,6 +83,10 @@ services:
         condition: service_healthy
       rabbitmq-test:
         condition: service_healthy
+  servers-migrations-test:
+    build:
+      context: $servers_root
+      dockerfile: Dockerfile
 EOF
 compose=(docker compose --project-name "$project" --env-file "$infra/.env.test.example"
   -f "$infra/compose.test.yaml" -f "$temporary/voice.yaml")
@@ -97,6 +132,9 @@ fi
 bindings=$("${compose[@]}" exec -T rabbitmq-test rabbitmqctl -q list_bindings source_name routing_key | \
   awk -v key="voice.$channel_id" '$1 == "discordia.realtime.test" && $2 == key { count++ } END { print count+0 }')
 test "$bindings" -eq 2
+permission_bindings=$("${compose[@]}" exec -T rabbitmq-test rabbitmqctl -q list_bindings source_name routing_key | \
+  awk '$1 == "discordia.events" && $2 == "servers.permissions_changed.v1" { count++ } END { print count+0 }')
+test "$permission_bindings" -eq 2
 touch "$temporary/state/continue"
 if [[ "${VOICE_FLOW_PROBE:-}" == 'voice_observers_probe.py' ]]; then
   for (( attempt=0; attempt<120; attempt++ )); do
