@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import insert
+from sqlalchemy import delete, insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.core.factory import create_app
@@ -284,6 +284,43 @@ async def test_navigation_reads_committed_grants_across_assigned_roles(
     assert response.headers["Cache-Control"] == "no-store"
     assert response.json()["can_manage_messages"] is expected
     assert response.json()["can_delete_channels"] is ("administrator" in permissions)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("removed", ["grant", "assignment"])
+async def test_next_navigation_read_observes_committed_moderation_revocation(
+    runtime_engine, invitation_community, invitation_client, removed: str
+) -> None:
+    community = invitation_community
+    factory = create_session_factory(runtime_engine)
+    async with factory.begin() as session:
+        role = Role(server_id=community.server_id, name="Moderator", hierarchy_position=2)
+        session.add(role)
+        await session.flush()
+        session.add(RolePermission(role_id=role.id, permission="manage_messages"))
+        session.add(
+            MembershipRole(
+                server_id=community.server_id,
+                membership_id=community.memberships[community.inviter],
+                role_id=role.id,
+            )
+        )
+        role_id = role.id
+    path = f"/api/v1/servers/{community.server_id}"
+    headers = {"X-Discordia-User-Id": str(community.inviter)}
+    before = await invitation_client.get(path, headers=headers)
+    assert before.status_code == 200
+    assert before.json()["can_manage_messages"] is True
+
+    async with factory.begin() as session:
+        if removed == "grant":
+            await session.execute(delete(RolePermission).where(RolePermission.role_id == role_id))
+        else:
+            await session.execute(delete(MembershipRole).where(MembershipRole.role_id == role_id))
+
+    after = await invitation_client.get(path, headers=headers)
+    assert after.status_code == 200
+    assert after.json()["can_manage_messages"] is False
 
 
 @pytest.mark.integration
