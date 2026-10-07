@@ -1,12 +1,11 @@
-"""Apply current member policy for role creation, edits, selection, reads, and deletion.
+"""Apply current member policy for role creation, edits, selection, reads, assignment, and deletion.
 
 Routers delegate transport validation here, and persistence stays in
-role_repository. Mutations take the shared server fence before rechecking
-current authority; catalog reads check membership before looking up a cursor or
-role data. Default selection changes future-join policy without rewriting current
-assignments, while permission replacement updates grants, role and server
-versions, and one invalidation intent atomically. Deletion removes restricted
-children after checking the current default pointer and role revision.
+role_repository. Mutations take the active server fence before rechecking
+current authority and resolving targets; catalog reads check membership before
+looking up role data. Default selection changes future-join policy, while
+assignment, permission replacement, and deletion commit their access-version
+and invalidation intent with the corresponding role state.
 """
 
 from datetime import UTC, datetime
@@ -16,10 +15,11 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community import repository, role_repository
-from app.modules.community.models import Role, Server
+from app.modules.community.models import Membership, Role, Server
 from app.modules.community.schemas import (
     CreateRoleRequest,
     DeleteRoleRequest,
+    MemberRoleResponse,
     ReplaceRolePermissionsRequest,
     RoleListResponse,
     RoleResponse,
@@ -56,6 +56,58 @@ def _may_create_role(is_owner: bool, permissions: set[str]) -> bool:
         or "administrator" in permissions
         or ("manage_roles" in permissions and permissions >= _INITIAL_ROLE_PERMISSIONS)
     )
+
+
+def _may_manage_roles(is_owner: bool, permissions: set[str]) -> bool:
+    """Require current ownership, administrator, or the explicit management grant.
+
+    Names, hierarchy position, creator identity, and global staff status are
+    not community authority. The caller first proves active-server membership.
+    """
+    return is_owner or "administrator" in permissions or "manage_roles" in permissions
+
+
+def _check_assignment_grant_ceiling(
+    is_owner: bool,
+    actor_permissions: set[str],
+    role_permissions: set[str],
+) -> None:
+    """Keep limited managers from delegating grants outside their current union.
+
+    Owners and explicit administrators bypass this ceiling. An empty role is
+    safe for a manager, while a role containing even one extra grant is denied.
+    """
+    if (
+        not is_owner
+        and "administrator" not in actor_permissions
+        and not role_permissions.issubset(actor_permissions)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing required permission",
+        )
+
+
+async def _require_role_manager(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+) -> tuple[bool, set[str]]:
+    """Re-read the current actor and grants after each potentially blocking lock.
+
+    The active membership check hides inaccessible servers before role data is
+    resolved. ``get_effective_permissions`` unions explicit grants on that
+    membership incarnation; this helper does not trust client hints or staff
+    state and does not turn ``manage_roles`` into unrestricted delegation.
+    """
+    await _require_active_member(session, user_id, server_id)
+    is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
+    if not _may_manage_roles(is_owner, permissions):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing required permission",
+        )
+    return is_owner, permissions
 
 
 def _require_role_edit_authority(is_owner: bool, permissions: set[str]) -> None:
@@ -407,3 +459,138 @@ async def list_roles(
     ]
     next_cursor = response_roles[-1].id if has_more and response_roles else None
     return RoleListResponse(roles=response_roles, next_cursor=next_cursor)
+
+
+async def _lock_member_role_context(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+    membership_id: UUID,
+    role_id: UUID,
+) -> tuple[Server, Membership, Role]:
+    """Lock scoped child rows only after checking actor authority.
+
+    The server row serializes assignment, grant, membership, and suspension
+    changes. The adapter then locks actor and target memberships in UUID order,
+    followed by the target role. Authority is re-read after each child-lock
+    wait; missing targets are reported only to an actor who still may manage roles.
+    """
+    server = await role_repository.lock_server(session, server_id)
+    if server is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
+    await _require_role_manager(session, user_id, server_id)
+
+    actor_membership, target_membership = await role_repository.lock_assignment_memberships(
+        session, server_id, user_id, membership_id
+    )
+    is_owner, actor_permissions = await _require_role_manager(session, user_id, server_id)
+    if actor_membership is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
+    if target_membership is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+
+    role = await role_repository.lock_role(session, server_id, role_id)
+    is_owner, actor_permissions = await _require_role_manager(session, user_id, server_id)
+    if role is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
+    role_permissions = await role_repository.read_role_permissions(session, role.id)
+    _check_assignment_grant_ceiling(is_owner, actor_permissions, set(role_permissions))
+    return server, target_membership, role
+
+
+async def _commit_member_role_result(
+    session: AsyncSession,
+    server: Server,
+    membership: Membership,
+    role: Role,
+    assigned: bool,
+) -> MemberRoleResponse:
+    """Return the bounded result only after ending the request transaction."""
+    response = MemberRoleResponse(
+        server_id=server.id,
+        membership_id=membership.id,
+        role_id=role.id,
+        assigned=assigned,
+        access_version=server.access_version,
+    )
+    await session.commit()
+    return response
+
+
+async def _change_member_role(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+    membership_id: UUID,
+    role_id: UUID,
+    *,
+    assigned: bool,
+) -> MemberRoleResponse:
+    """Apply one checked assignment transition and commit its invalidation intent.
+
+    The target is a current membership incarnation, not a user ID. Server and
+    child-row locks serialize retries; after the assignment lock, authority and
+    the limited-manager grant ceiling are checked again before a no-op or write.
+    A real pair change, one ``access_version`` increment, and one pending outbox
+    row commit together. Fresh access queries see the commit, but this snapshot
+    does not revoke an in-flight request or publish to downstream consumers.
+    """
+    server, target, role = await _lock_member_role_context(
+        session, user_id, server_id, membership_id, role_id
+    )
+    assignment = await role_repository.lock_assignment(session, server_id, target.id, role.id)
+    is_owner, actor_permissions = await _require_role_manager(session, user_id, server_id)
+    role_permissions = await role_repository.read_role_permissions(session, role.id)
+    _check_assignment_grant_ceiling(is_owner, actor_permissions, set(role_permissions))
+
+    if assigned == (assignment is not None):
+        return await _commit_member_role_result(session, server, target, role, assigned)
+
+    changed_at = datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    await role_repository.persist_assignment_change(
+        session,
+        server,
+        target.id,
+        role.id,
+        user_id,
+        assigned,
+        assignment,
+        changed_at,
+    )
+    return await _commit_member_role_result(session, server, target, role, assigned)
+
+
+async def assign_role(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+    membership_id: UUID,
+    role_id: UUID,
+) -> MemberRoleResponse:
+    """Grant one explicit role to a current same-server membership incarnation.
+
+    The service checks current role-management authority and the role's grant
+    ceiling before it accepts an existing pair as a no-op. The successful
+    response follows commit of any real assignment and access intent.
+    """
+    return await _change_member_role(
+        session, user_id, server_id, membership_id, role_id, assigned=True
+    )
+
+
+async def remove_role(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+    membership_id: UUID,
+    role_id: UUID,
+) -> MemberRoleResponse:
+    """Remove one explicit role without altering the membership or other roles.
+
+    Remaining role grants continue to form the member's effective union, and
+    the selected default has no implicit assignment. An absent pair succeeds
+    only after the same current authority, target, and grant-ceiling checks.
+    """
+    return await _change_member_role(
+        session, user_id, server_id, membership_id, role_id, assigned=False
+    )

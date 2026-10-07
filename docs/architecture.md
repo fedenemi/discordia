@@ -30,9 +30,10 @@ the gateway or another service merely to avoid a contract.
 The shared role representation, administration rules, and member-data boundary
 are recorded in the [role administration contract](adr/0007-role-administration-contract.md).
 Servers remains the data and policy owner; future App Web and Mobile adapters
-consume role APIs through Gateway. Role creation, catalog, default-selection,
-permission-replacement, and deletion routes are implemented in the live OpenAPI
-document; role assignment and member-by-role listing remain future work.
+consume role APIs through Gateway. Role creation, catalog, default selection,
+permission replacement, member assignment and removal, and role deletion are
+implemented in the live OpenAPI document; member-by-role listing remains future
+work.
 
 ## Gateway contract
 
@@ -197,9 +198,10 @@ The underlying role grants are never edited. See the
 
 ## Role administration
 
-The role routes use the existing protected `/api/v1/servers` Gateway path.
-Gateway supplies the authenticated identity; `community/roles.py` checks
-Servers-owned membership and role policy, while
+Role creation, catalog, default selection, permission replacement, member
+role assignment and removal, and role deletion use the existing protected
+`/api/v1/servers` Gateway path. Gateway supplies the authenticated identity;
+`community/roles.py` checks Servers-owned membership and role policy, while
 `community/role_repository.py` persists role data. The common role shape and
 authority contract are recorded in [ADR 0007](adr/0007-role-administration-contract.md),
 and public request and response contracts are in the
@@ -307,6 +309,83 @@ broker is absent or unavailable, retry/progress is outstanding, or routing and
 confirmation have not completed. Publication progress does not promise
 downstream consumption, active socket eviction, or unread refresh. Role deletion
 adds no migration, dependency, environment setting, or Gateway route.
+
+### Member role assignment
+
+The bodyless `PUT` and `DELETE`
+`/api/v1/servers/{server_id}/members/{membership_id}/roles/{role_id}` routes
+grant or remove one role from a current membership incarnation. The actor comes
+from Gateway's trusted identity. A current owner or member with `administrator`
+may manage the assignment; a member relying on `manage_roles` must also hold
+every explicit grant on the target role in their own current grant union. Role
+names, hierarchy position, creator identity, and global staff status do not
+provide authority.
+
+`community/roles.py` locks the active server before checking authority or
+resolving targets. It checks the actor first, locks the actor and target
+membership rows in stable UUID order, then locks the scoped role and assignment.
+After each potentially blocking lock it rechecks current authority; it checks
+the target role's grant ceiling again before writing or accepting a no-op.
+Foreign and departed membership IDs are not resolved globally, and membership
+is checked before the role so unauthorized callers cannot discover target data.
+
+An existing assignment on PUT or an absent assignment on DELETE is a checked
+`200` no-op. It does not rewrite assignment audit data, advance the version, or
+stage an outbox row. A real transition writes or deletes only the requested
+membership-role pair, increments `Server.access_version` once, and stages one
+`servers.permissions_changed.v1` outbox row in the same PostgreSQL transaction.
+The bounded response contains `server_id`, `membership_id`, `role_id`,
+`assigned`, and the committed `access_version`; it is returned only after commit.
+Neither `Role.version`, role grants, hierarchy, nor the selected default changes.
+The default role is not an implicit assignment to current members, and another
+assigned role continues to supply any overlapping grants.
+
+Every later authoritative access query reads current assignments and combines
+their explicit grants, so it observes a committed change without a separate
+permission cache. The access-version field describes the committed state; it is
+not a lease for an in-flight request. An assignment event has the minimal
+payload `server_id`, `access_version`, `actor_id`, and canonical UTC
+`changed_at`.
+
+The integrated baseline maps this event through the shared publisher. The
+application lifespan starts that worker only when the existing RabbitMQ
+settings are present, so publication is a conditional later attempt after the
+transaction commits. DIS-182 adds no publisher implementation, dependency,
+environment setting, or migration. The HTTP response reports the PostgreSQL
+commit only; it does not promise broker confirmation, consumer refresh, or
+socket eviction. The routes use `Cache-Control: no-store` for success and
+expected errors, including malformed UUID paths.
+
+```mermaid
+sequenceDiagram
+    actor Client
+    participant Gateway
+    participant Servers
+    participant DB as PostgreSQL
+    participant Access as Next access decision
+    participant Worker as Shared outbox worker
+    participant Broker as RabbitMQ
+    Client->>Gateway: PUT or DELETE role assignment
+    Gateway->>Servers: Request with trusted actor identity
+    Servers->>DB: Lock server, authorize, scope and recheck targets
+    Servers->>DB: Change pair, increment access_version, stage outbox intent
+    DB-->>Servers: Commit assignment, counter and intent
+    par API response
+        Servers-->>Gateway: 200 follows database commit
+    and next fresh access decision
+        Access->>Servers: Read current authoritative access
+        Servers->>DB: Read membership and current role-grant union
+        DB-->>Servers: Current committed state
+        Servers-->>Access: Current access decision
+    and optional later publication
+        opt RabbitMQ configured and worker started
+            Worker->>DB: Claim committed permissions_changed row
+            DB-->>Worker: Pending outbox intent
+            Worker->>Broker: Attempt routed publication
+        end
+    end
+    Note over Gateway,Broker: HTTP success reports the database commit; publication and consumer effects are separate.
+```
 
 ### Permission replacement
 
@@ -422,14 +501,14 @@ and suspension still apply. A leave and later rejoin has a new membership ID and
 does not regain the old role assignments; suspension filters access without
 deleting that membership or its role state.
 
-Real role-permission replacements and permitted non-default deletions advance
-the shared `Server.access_version` once and commit one
-`servers.permissions_changed.v1` intent in the same transaction. Checked no-op
-replacements and uncommitted mutations do neither. DIS-216 implements the
-publisher path for member-mute changes; DIS-178 adds the permission-replacement
-producer, and DIS-190 adds role-deletion intents selected by the same publisher.
-Assignment producers and permission-change consumers remain separately scoped
-work. The complete matrix, wire contract, and delivery limits are in
+Real role-permission replacements, member-role assignments and removals, and
+permitted non-default deletions advance the shared `Server.access_version` once
+and commit one `servers.permissions_changed.v1` intent in the same transaction.
+Checked no-ops and uncommitted mutations do neither. DIS-216 implements mute
+event production and the shared publisher path; DIS-178, DIS-182, and DIS-190
+add the permission-replacement, assignment/removal, and role-deletion
+producers. The complete mutation matrix, wire contract, and delivery limits are
+in
 the [role access versioning decision](adr/0006-role-access-versioning.md).
 
 ## Persistence and lifecycle
@@ -448,26 +527,33 @@ with a bounded timeout. Readiness requires migration `0007_member_mutes`, the
 
 The delete request removes the channel row and commits a tombstone plus one
 `servers.channel_deleted.v1` outbox event. When RabbitMQ is configured, the
-background worker retries publication until the broker confirms routing. The
-receipt consumer binds one durable queue to
-`communications.channel_history_deleted.v1` and
+background worker attempts publication and schedules failed attempts for retry.
+The transport requires broker routing confirmation for a successful call, but
+a configured attempt can still fail, and the delete response does not report
+that later outcome or consumer progress. The receipt consumer binds one durable
+queue to `communications.channel_history_deleted.v1` and
 `notifications.channel_state_deleted.v1`; it validates the original event ID
 against Servers' outbox before marking either owner complete. See the
 [deletion event decision](adr/0002-channel-deletion-events.md).
 
-The same publisher sends `servers.membership_changed.v1` and
-`servers.permissions_changed.v1`. Role-replacement and role-deletion events
-use the server-scoped payload with exactly `server_id`, `access_version`,
-`actor_id`, and UTC `changed_at`. Member-mute events keep a separate
-member-scoped payload with the target membership/user, affected
-`send_messages` and `speak` permissions, restriction state, actor, change
-time, and access version. That mute payload may include the optional
-`effective_until` field defined in [ADR 0005](adr/0005-temporary-member-mutes.md);
-it is normalized when present, and explicit null remains null. The publisher
-canonicalizes timestamps, uses stable outbox IDs, and can retry, so delivery is
-asynchronous and may repeat. Broker confirmation does not prove a consumer
-updated a connection. Notifications does not consume permission-change events;
-Communications connection invalidation remains pending in DIS-217.
+The shared publisher sends `servers.membership_changed.v1` and
+`servers.permissions_changed.v1`. Application lifespan starts the integrated
+worker only when the existing RabbitMQ settings are present. It claims due
+mapped rows, canonicalizes payload timestamps, and publishes with persistent,
+mandatory routing and publisher confirms; failed attempts remain eligible for a
+later retry. This is a conditional publication attempt, not a guarantee that a
+consumer applies the event.
+
+The mute payload retains the target membership and user, affected
+`send_messages` and `speak` permissions, restriction state, optional effective
+deadline, actor, change time, and access version defined in ADR 0005. Role
+permission replacement, assignment/removal, and deletion use the smaller
+invalidation payload `server_id`, `access_version`, `actor_id`, and `changed_at`; it
+contains no mute-specific recipient, restriction, or expiry fields. The shared
+event type does not make those fields part of a role payload. Notifications
+does not consume permission-change events, and Communications connection
+invalidation remains pending in DIS-217. Broker confirmation does not prove
+consumer refresh or socket eviction.
 
 ## Invitation management
 

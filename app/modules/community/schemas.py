@@ -510,6 +510,24 @@ class RoleListResponse(BaseModel):
     next_cursor: UUID | None
 
 
+class MemberRoleResponse(BaseModel):
+    """Expose only the committed role-assignment outcome and access fence."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    server_id: UUID
+    membership_id: UUID = Field(
+        description="The target's current membership incarnation in this server"
+    )
+    role_id: UUID
+    assigned: StrictBool
+    access_version: StrictInt = Field(
+        ge=1,
+        le=2**63 - 1,
+        description="Committed server access version; preserve the full signed 64-bit value",
+    )
+
+
 class CreateChannelRequest(BaseModel):
     """Client payload for creating a text or voice channel in a server."""
 
