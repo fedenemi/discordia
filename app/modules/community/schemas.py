@@ -420,6 +420,34 @@ class CreateRoleRequest(BaseModel):
         return value.strip()
 
 
+class ReplaceRolePermissionsRequest(BaseModel):
+    """Describe a complete permission-set replacement with an exact role revision.
+
+    An empty list removes every explicit grant. Permission names are a mathematical
+    set, so this schema sorts and deduplicates them before the service compares or
+    persists them. ``version`` is strict to prevent JSON coercion from bypassing the
+    optimistic concurrency precondition used by the locked role mutation.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    permissions: list[RolePermissionName] = Field(
+        description="The complete explicit grant set; an empty list removes every grant"
+    )
+    version: StrictInt = Field(
+        ge=1,
+        le=2**63 - 1,
+        json_schema_extra={"maximum": 2**63 - 1},
+        description="The current positive signed-64-bit role version",
+    )
+
+    @field_validator("permissions")
+    @classmethod
+    def permissions_are_sorted_and_unique(cls, value: list[str]) -> list[str]:
+        """Canonicalize grants so input order and duplicates never change meaning."""
+        return sorted(set(value))
+
+
 class RoleResponse(BaseModel):
     """Expose only the shared seven-field role object and explicit grants."""
 
