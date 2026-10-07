@@ -440,6 +440,14 @@ class RoleResponse(BaseModel):
         return sorted(set(value))
 
 
+class SelectDefaultRoleRequest(BaseModel):
+    """Accept one existing role UUID as the server's future-join default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role_id: UUID
+
+
 class RoleListQuery(BaseModel):
     """Bound a current role-catalog page and its UUID continuation position."""
 

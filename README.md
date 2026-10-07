@@ -138,9 +138,9 @@ server names or membership lists are cached in the client as authority.
 
 The shared v1 role object and administration policy are in
 [ADR 0007](docs/adr/0007-role-administration-contract.md). Servers owns the
-policy. The create and catalog routes below are available through the protected
-Gateway path; client adapters must not call the Servers port directly or supply
-trusted identity headers.
+policy. The create, catalog, and default-selection routes below are available
+through the protected Gateway path; client adapters must not call the Servers
+port directly or supply trusted identity headers.
 
 #### Create a role
 
@@ -207,21 +207,79 @@ frozen snapshot. If the anchor is unknown, removed, or belongs to another
 server, the API returns `422 {"detail":"Invalid role list cursor"}`; restart
 from the first page.
 
+#### Select the default role for future members
+
+`PUT /api/v1/servers/{server_id}/default-role` accepts exactly one required
+UUID, `role_id`:
+
+```json
+{"role_id":"2a7c0df1-5bc3-48d3-94c1-0b771c001002"}
+```
+
+The role must belong to the requested server. The current owner or a current
+member with the explicit `administrator` grant may select any role, including
+one with no grants. A limited manager must have `manage_roles`, and every
+explicit grant on the selected role must already be in that member's current
+grant union. The service checks current membership and authority before it
+looks up the target, then repeats those checks after waiting for the server
+mutation lock. Role names, hierarchy position, creator ID, and platform staff
+status do not grant authority.
+
+Success returns `200` with the existing unwrapped seven-field role object and
+`is_default: true`; it is the same representation used by the catalog. Selecting
+the role that is already current is also a `200` after the same fresh checks.
+
+```json
+{
+  "id": "2a7c0df1-5bc3-48d3-94c1-0b771c001002",
+  "server_id": "7a4e1543-7718-469d-8a54-28d19950ac71",
+  "name": "Support Crew",
+  "permissions": ["send_messages", "view_channels"],
+  "hierarchy_position": 4,
+  "version": 1,
+  "is_default": true
+}
+```
+
+The operation changes only `Server.default_role_id`. It does not rewrite
+existing member assignments, edit role grants, increment role or access
+versions, or create an outbox event. A later invitation join uses the shared
+server lock to receive one complete default choice: a join ordered before the
+selection gets the old role, and one ordered after it gets the selected role.
+The join transaction commits the new assignment, one access-version increment,
+and the usual `servers.membership_changed.v1` outbox intent together. That event
+projects membership presence; it is not a role-permission change event.
+Redeeming an invitation as an existing member does not add the new default or
+change that member's assignments. See the
+[redemption decision](docs/adr/0003-invitation-redemption.md).
+
+The existing deferred same-server `fk_servers_default_role` constraint keeps
+the selected role from being deleted at commit. The public deletion operation,
+including its friendly `409 {"detail":"Default role cannot be deleted"}`
+response and explicit child cleanup, remains DIS-190 work. This selection API
+adds no database migration or environment variable.
+
+Verify selection through the real Gateway and its subsequent invitation join
+with the extended [role contract runner](scripts/assert-role-catalog-contract.sh).
+
 #### Denials and caching
 
 A missing, inaccessible, or suspended server and a nonmember all receive the
-same `404 {"detail":"Server not found"}`. A current member who fails role
-creation authority receives `403 {"detail":"Missing required permission"}`.
-Invalid request, path, query, or cursor input receives a safe `422` response.
-Servers role successes and expected body, path, query, domain, and trusted
-identity responses set `Cache-Control: no-store`.
+same `404 {"detail":"Server not found"}`. A current member who lacks the
+authority required by a role operation or fails its manager grant ceiling
+receives `403 {"detail":"Missing required permission"}`. An authorized
+selection request for a missing or foreign role receives
+`404 {"detail":"Role not found"}`. Invalid request, path, query, or cursor
+input receives a safe `422` response. Implemented role-route successes and
+expected body, path, query, domain, and trusted-identity responses set
+`Cache-Control: no-store`.
 Gateway session and ingress failures retain their existing
 `invalid_session`, `session_validation_unavailable`, and `invalid_gateway`
 contracts.
 
-Permission editing, assignments, default selection, deletion, and member-by-role
-listing remain separate endpoint work tracked by DIS-178, DIS-182, DIS-186,
-DIS-190, and DIS-194. In particular, role creation does not assign the new role.
+Permission editing, assignments, deletion, and member-by-role listing remain
+separate endpoint work tracked by DIS-178, DIS-182, DIS-190, and DIS-194. In
+particular, role creation does not select or assign the new role.
 
 ### Administrative server listing
 

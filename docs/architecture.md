@@ -30,9 +30,9 @@ the gateway or another service merely to avoid a contract.
 The shared role representation, administration rules, and member-data boundary
 are recorded in the [role administration contract](adr/0007-role-administration-contract.md).
 Servers remains the data and policy owner; future App Web and Mobile adapters
-consume role APIs through Gateway. Role creation and catalog routes are
-implemented in the live OpenAPI document; permission editing, assignments,
-default selection, deletion, and member-by-role listing remain future work.
+consume role APIs through Gateway. Role creation, catalog, and default-selection
+routes are implemented in the live OpenAPI document; permission editing,
+assignments, deletion, and member-by-role listing remain future work.
 
 ## Gateway contract
 
@@ -195,7 +195,7 @@ and inserts one `servers.permissions_changed.v1` outbox row in the same transact
 The underlying role grants are never edited. See the
 [temporary member mute decision](adr/0005-temporary-member-mutes.md).
 
-## Role creation and catalog
+## Role creation, catalog, and default selection
 
 The role routes use the existing protected `/api/v1/servers` Gateway path.
 Gateway supplies the authenticated identity; `community/roles.py` checks
@@ -227,10 +227,41 @@ active server for that request; later reads may reflect a changed default
 without changing the role's version. Pages are current reads, not a snapshot
 spanning requests.
 The UUID cursor is an ordering position rather than an authorization token, and
-catalog results expose no membership, profile, or assignment-audit data. Both
-role routes keep successful and expected error responses out of shared caches
-with `Cache-Control: no-store`; Gateway retains its existing session and ingress
-error boundary.
+catalog results expose no membership, profile, or assignment-audit data. The
+implemented role routes keep successful and expected error responses out of
+shared caches with `Cache-Control: no-store`; Gateway retains its existing
+session and ingress error boundary.
+
+`PUT /api/v1/servers/{server_id}/default-role` accepts a body containing only
+the required `role_id` UUID and returns the existing unwrapped `RoleResponse`
+with status `200`. The role service takes the same active-server row lock before
+checking current membership and the actor's explicit grant union. It checks
+selection authority before resolving the same-server target: the current owner
+and a member with `administrator` may select any role, while a `manage_roles`
+member may select only a role whose explicit grants are a subset of that
+member's current union. After a lock wait, the service uses fresh server,
+membership, grant, and target state. Repeating the current choice succeeds only
+after these checks run again.
+
+The selection repository helper flushes only `Server.default_role_id`; the
+operation-scoped session commits before the router returns success and rolls
+back unexpected persistence failures. Existing membership assignments,
+role versions, `access_version`, and the outbox remain unchanged. The
+invitation-redemption adapter holds the same server lock before it reads the
+default and writes a new membership's explicit `MembershipRole`, so a join
+ordered before a selection gets the old role and a join ordered after gets the
+new role. The redemption commit keeps that assignment, its access-version
+increment, and the usual `servers.membership_changed.v1` outbox intent
+together, as documented in [ADR 0003](adr/0003-invitation-redemption.md). The
+event projects membership presence; selection creates no event and does not
+change permissions for existing members.
+
+The existing deferred composite `fk_servers_default_role` constraint prevents
+the current same-server default role from being deleted at commit. There is no
+public role-deletion route yet. DIS-190 owns that route's locked `409` response
+and explicit assignment/grant cleanup; any such mutation must cooperate with
+the server-first fence and retain the database constraint as the final guard.
+Selection adds no migration, dependency, environment setting, or Gateway route.
 
 ## Internal channel-access provider
 

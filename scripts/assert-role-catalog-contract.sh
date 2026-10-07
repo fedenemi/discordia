@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise role creation/catalogs through real Users, Gateway and the issue Servers image.
+# Exercise role creation, catalog, default selection and real joins through Gateway.
 set -Eeuo pipefail
 umask 077
 
@@ -42,6 +42,8 @@ docker compose --env-file "$env_file" -f "$compose_file" config --format json \
 python3 "$repository/scripts/support/admin-server-list-probe.py" prepare \
   "$temporary_directory/base.json" "$temporary_directory/compose.json" \
   "$repository" "$temporary_directory/state" "$project"
+python3 "$repository/scripts/support/role-catalog-probe.py" fixture-configuration \
+  "$temporary_directory/compose.json"
 python3 "$repository/scripts/support/role-catalog-probe.py" contexts \
   "$temporary_directory/compose.json" "$repository" "$project"
 compose=(docker compose --project-name "$project" -f "$temporary_directory/compose.json")
@@ -86,9 +88,32 @@ SQL
 
 stage=roles-and-forgery
 "${compose[@]}" exec -T servers python /test-support/role-catalog-probe.py verify
+stage=selected-join-snapshot
+# Private fixture output goes directly to the non-root assertion process, never to logs.
+"${compose[@]}" exec -T servers-db-test sh -c \
+  'exec psql -tA -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL' \
+  | "${compose[@]}" exec -T servers python /test-support/role-catalog-probe.py join-snapshot
+SELECT json_build_object(
+  'default_role_id', s.default_role_id,
+  'access_version', s.access_version,
+  'member_roles', (SELECT json_agg(mr.role_id ORDER BY mr.role_id)
+    FROM membership_roles mr JOIN memberships m ON m.id = mr.membership_id
+    WHERE m.server_id = s.id AND m.user_id = '00000000-0000-4000-8000-000000000175'),
+  'outsider_roles', (SELECT json_agg(mr.role_id ORDER BY mr.role_id)
+    FROM membership_roles mr JOIN memberships m ON m.id = mr.membership_id
+    WHERE m.server_id = s.id AND m.user_id = '00000000-0000-4000-8000-000000000176'),
+  'outsider_memberships', (SELECT json_agg(m.id ORDER BY m.id) FROM memberships m
+    WHERE m.server_id = s.id AND m.user_id = '00000000-0000-4000-8000-000000000176'),
+  'invitation_uses', (SELECT json_agg(i.use_count ORDER BY i.id) FROM invitations i
+    WHERE i.server_id = s.id),
+  'events', (SELECT json_agg(json_build_object('event_type', o.event_type, 'payload', o.payload)
+    ORDER BY o.id) FROM community_outbox o WHERE o.server_id = s.id)
+)
+FROM servers s WHERE s.created_by_user_id = '00000000-0000-4000-8000-000000000174';
+SQL
 stage=logout-and-revoked-session
 "${compose[@]}" exec -T servers python /test-support/role-catalog-probe.py revoked
 stage=session-validation-unavailable
 "${compose[@]}" stop users >/dev/null
 "${compose[@]}" exec -T servers python /test-support/role-catalog-probe.py unavailable
-echo 'Role catalog Gateway contract passed.'
+echo 'Role catalog, default selection and real join Gateway contract passed.'
