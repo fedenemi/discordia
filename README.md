@@ -118,9 +118,9 @@ server names or membership lists are cached in the client as authority.
 
 The shared v1 role object and administration policy are in
 [ADR 0007](docs/adr/0007-role-administration-contract.md). Servers owns the
-policy. The create, catalog, and default-selection routes below are available
-through the protected Gateway path; client adapters must not call the Servers
-port directly or supply trusted identity headers.
+policy. The create, catalog, default-selection, and deletion routes below are
+available through the protected Gateway path; client adapters must not call the
+Servers port directly or supply trusted identity headers.
 
 #### Create a role
 
@@ -234,13 +234,72 @@ change that member's assignments. See the
 [redemption decision](docs/adr/0003-invitation-redemption.md).
 
 The existing deferred same-server `fk_servers_default_role` constraint keeps
-the selected role from being deleted at commit. The public deletion operation,
-including its friendly `409 {"detail":"Default role cannot be deleted"}`
-response and explicit child cleanup, remains DIS-190 work. This selection API
-adds no database migration or environment variable.
+the selected role from being deleted at commit and remains a final database
+guard. To remove the current default, first select a replacement with this
+endpoint. Selection changes future joins only; existing assignments remain
+until the old role is deleted. The deletion request then removes those
+assignments with the old role. This selection API adds no database migration or
+environment variable.
 
 Verify selection through the real Gateway and its subsequent invitation join
 with the extended [role contract runner](scripts/assert-role-catalog-contract.sh).
+
+#### Delete a non-default role
+
+`DELETE /api/v1/servers/{server_id}/roles/{role_id}` requires a JSON body with
+only the role's last observed positive version:
+
+```json
+{"version":4}
+```
+
+Use the `version` from the role object returned by the catalog. It must be a
+strict JSON integer from 1 through 9,223,372,036,854,775,807; booleans,
+strings, missing values, and extra fields are rejected with `422`. The actor
+comes from Gateway identity, never from the request body.
+
+The actor must be a current member of the requested active server. The current
+owner or a member with the explicit `administrator` grant may delete any
+non-default role. A limited manager must also hold `manage_roles`, and every
+explicit grant on the target role must be in that member's current grant union.
+Under the server mutation lock, Servers reads current membership and authority
+before resolving the role. Role names, hierarchy
+position, creator ID, and platform staff status do not grant authority.
+There is no separate ban on deleting a non-default role assigned to the actor:
+the service evaluates current authority before removing any assignments or
+grants.
+
+Success is an empty `204` response with `Cache-Control: no-store`, sent only
+after the transaction commits. The operation explicitly removes the target
+role's membership assignments and permission rows before deleting the role.
+Other roles, memberships, and assignments remain. A permission also granted by
+another role still applies, and hierarchy positions are not compacted.
+
+After current membership, authority, and any manager grant-ceiling checks, a
+target that is still the selected default returns
+`409 {"detail":"Default role cannot be deleted"}`. Select a replacement
+first. The current-default check takes precedence over a stale role version;
+an otherwise eligible stale request returns
+`409 {"detail":"Role version conflict"}`. An authorized request for an absent
+or cross-server role returns `404 {"detail":"Role not found"}`. A retry that
+still passes fresh membership and authority checks returns the absent-role 404
+and creates no second version increment or outbox intent.
+
+Each successful deletion advances `Server.access_version` once and stores one
+`servers.permissions_changed.v1` outbox intent in the same transaction,
+including for an empty or unassigned role. Its payload records `server_id`,
+`access_version`, the authenticated `actor_id`, and UTC `changed_at`. A fresh
+Servers access decision observes the committed role removal, while an
+overlapping grant from another role remains effective. On this selected base,
+the event publisher does not select permission-change rows, so the intent stays
+pending. This response does not promise proactive socket eviction or unread
+refresh, and an in-flight access decision may finish from its earlier
+snapshot. The set-based cleanup keeps affected members out of Python, but
+PostgreSQL holds the server mutation lock while it removes the child rows.
+
+The extended [role contract runner](scripts/assert-role-catalog-contract.sh)
+covers the real Gateway deletion path alongside role creation, catalog,
+default selection, and invitation join behavior.
 
 #### Denials and caching
 
@@ -257,9 +316,9 @@ Gateway session and ingress failures retain their existing
 `invalid_session`, `session_validation_unavailable`, and `invalid_gateway`
 contracts.
 
-Permission editing, assignments, deletion, and member-by-role listing remain
-separate endpoint work tracked by DIS-178, DIS-182, DIS-190, and DIS-194. In
-particular, role creation does not select or assign the new role.
+Permission editing, assignments, and member-by-role listing remain separate
+endpoint work tracked by DIS-178, DIS-182, and DIS-194. In particular, role
+creation does not select or assign the new role.
 
 ### Administrative server listing
 
