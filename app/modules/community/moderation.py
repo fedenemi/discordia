@@ -71,6 +71,15 @@ class MemberMuteDetails:
     revoked_by_user_id: UUID | None
 
 
+@dataclass(frozen=True, slots=True)
+class ModeratableMember:
+    """A target the current moderator may act on, with no audit-only fields."""
+
+    membership_id: UUID
+    user_id: UUID
+    current_mute: MemberMuteDetails | None
+
+
 class ModerationRepository(Protocol):
     """Describe the transactional persistence needed by temporary moderation.
 
@@ -124,6 +133,10 @@ class ModerationRepository(Protocol):
     ) -> None: ...
 
     async def commit(self) -> None: ...
+
+    async def list_moderatable_members(
+        self, server_id: UUID, actor: ModerationActor, limit: int, cursor: UUID | None
+    ) -> tuple[list[ModeratableMember], UUID | None]: ...
 
 
 class ModerationService:
@@ -215,6 +228,22 @@ class ModerationService:
                 changed_at=max(self._clock(), mute.created_at),
             )
         await self._repository.commit()
+
+    async def list_members(
+        self, server_id: UUID, actor_user_id: UUID, limit: int, cursor: UUID | None
+    ) -> tuple[list[ModeratableMember], UUID | None]:
+        """Return a bounded target page after rechecking current moderator authority.
+
+        This projection is deliberately not a cached membership directory. Servers
+        applies the same ownership, role, and hierarchy rule used by mutations so a
+        client cannot turn a stale navigation affordance into target discovery.
+        """
+        actor = await self._repository.find_actor(server_id, actor_user_id)
+        if actor is None:
+            raise ModerationUnavailableError
+        if not actor.can_moderate:
+            raise ModerationPermissionDeniedError
+        return await self._repository.list_moderatable_members(server_id, actor, limit, cursor)
 
     async def _lock_server(self, server_id: UUID) -> None:
         """Acquire the shared community mutation fence before mutable authority reads."""

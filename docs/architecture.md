@@ -49,6 +49,14 @@ summaries. It uses the existing `(user_id, joined_at, id)` index for keyset page
 the cursor is a position, not permission. Each page rechecks membership, so a
 removed member cannot keep discovering a server from an earlier list response.
 
+`GET /api/v1/servers/{server_id}` returns each channel's current `topic` and
+optimistic `version`, plus `can_delete_channels` and `can_moderate_members` for
+the current member. Servers derives these presentation capabilities from the
+current ownership and permission rules; their corresponding mutations check the
+rule again because membership and roles may change after navigation is loaded.
+The response is `Cache-Control: no-store` because both channel visibility and
+these UI hints are specific to the current member.
+
 ### Platform staff discovery
 
 `GET /api/v1/servers/admin` is a separate global read capability, not a broader
@@ -193,6 +201,29 @@ deletion. Applying or manually revoking a mute increments `Server.access_version
 and inserts one `servers.permissions_changed.v1` outbox row in the same transaction.
 The underlying role grants are never edited. See the
 [temporary member mute decision](adr/0005-temporary-member-mutes.md).
+
+### Moderatable-member projection
+
+`GET /api/v1/servers/{server_id}/moderation/members` is a bounded, public
+projection for a moderator UI. It returns only members that the current requester
+could target at the time of the read, with their `membership_id`, `user_id`, and an
+optional active mute summary (`id` and `expires_at`). `limit` is constrained to
+1–100 and `next_cursor` resumes the current keyset traversal; it is not a
+membership snapshot or a grant that can be reused for a later mutation.
+
+The read repeats the current membership, moderation-authority, and hierarchy
+checks used by mute commands. It returns `403` when the requester lacks current
+moderation authority and the existing non-discoverable `404` when moderation is
+unavailable. Its response is `Cache-Control: no-store`: both the target set and a
+mute's effective state can change after navigation has loaded.
+
+The projection deliberately excludes the mute actor, reason, and revocation audit
+fields. Names remain owned by Users, so a client resolves the returned `user_id`
+values through the approved Users contract rather than treating Servers as a
+profile directory. Server navigation also exposes `can_moderate_members` as a
+current UI affordance. That flag can hide controls, but neither it nor this page
+authorizes a create or revoke operation; the existing mutation routes always
+repeat their own authorization and hierarchy checks.
 
 ## Internal channel-access provider
 

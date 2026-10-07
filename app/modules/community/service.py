@@ -184,8 +184,9 @@ async def get_server_navigation(
 
     A missing server and a server unavailable to the requester intentionally
     share one not-found response so this read does not become a discovery API.
-    The deletion flag is a current UI hint from the same permission rule as the
-    mutation; the mutation must recheck because roles can change after this read.
+    The deletion and moderation capability flags are current UI hints from the
+    same permission rules as their mutations; each mutation must recheck because
+    roles can change after this read.
     Categories and each channel's category ID are returned together so clients
     can regroup after a reload, while null continues to mean synthetic General.
     """
@@ -221,6 +222,7 @@ async def get_server_navigation(
             for channel in channels
         ],
         can_delete_channels=is_owner or bool(permissions & _CHANNEL_MANAGEMENT_PERMISSIONS),
+        can_moderate_members=is_owner or bool(permissions & {"administrator", "ban_members"}),
     )
 
 

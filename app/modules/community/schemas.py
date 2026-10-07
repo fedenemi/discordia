@@ -294,12 +294,50 @@ class NavigationCategoryResponse(BaseModel):
 
 
 class ServerNavigationResponse(BaseModel):
-    """Accessible server, channels, and current deletion affordance."""
+    """Accessible server, channels, and non-authoritative current UI affordances."""
 
     server: NavigationServerResponse
     categories: list[NavigationCategoryResponse]
     channels: list[NavigationChannelResponse]
     can_delete_channels: bool
+    can_moderate_members: bool
+
+
+class ModeratableMuteResponse(BaseModel):
+    """Expose only the active mute facts needed to render a moderation action."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    expires_at: datetime
+
+
+class ModeratableMemberResponse(BaseModel):
+    """One bounded moderation target without audit actor or reason details."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    membership_id: UUID
+    user_id: UUID
+    current_mute: ModeratableMuteResponse | None
+
+
+class ModeratableMemberPageResponse(BaseModel):
+    """A cursor-bounded page whose authorization is rechecked by Servers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    members: list[ModeratableMemberResponse]
+    next_cursor: UUID | None
+
+
+class ModeratableMemberPageQuery(BaseModel):
+    """Keep moderation target reads bounded to a small keyset page."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=100)
+    cursor: UUID | None = None
 
 
 class AdminServerListQuery(BaseModel):
