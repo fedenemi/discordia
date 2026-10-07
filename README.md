@@ -302,13 +302,19 @@ check returns `403 {"detail":"Missing required permission"}`.
 
 Each real pair change commits the assignment, one `Server.access_version`
 increment, and one `servers.permissions_changed.v1` outbox intent in the same
-transaction. A successful response follows that commit. A fresh authoritative
-access query then evaluates the member's current role-grant union, so grants
-still supplied by another role remain effective. The selected default is not an
-implicit current-member assignment; removing its explicit assignment does not
-change which role is selected. The permission-change intent remains pending:
-the current publisher has no route for this event, so these endpoints do not
-promise socket eviction or downstream refresh. Success and expected
+transaction. The assignment payload is exactly `server_id`, `access_version`,
+`actor_id`, and `changed_at`. A successful response follows that commit. A fresh
+authoritative access query then evaluates the member's current role-grant union,
+so grants still supplied by another role remain effective. The selected default
+is not an implicit current-member assignment; removing its explicit assignment
+does not change which role is selected.
+
+The intent is staged as pending at commit. If RabbitMQ is configured and the
+integrated baseline's shared outbox worker starts, it may attempt publication
+later. This capability is inherited from that baseline: DIS-182 adds no
+publisher implementation, dependency, environment setting, or migration. The
+HTTP success reports the database commit only; it does not promise broker
+confirmation, consumer refresh, or socket eviction. Success and expected
 Servers-owned errors use `Cache-Control: no-store`, including malformed nested
 UUID paths. Gateway session and ingress failures retain their existing
 contracts.
@@ -323,8 +329,6 @@ bash scripts/assert-member-role-contract.sh \
   "$infra_dir/.env.test.example" \
   "$infra_dir/compose.test.yaml"
 ```
-
-Assignment support adds no environment variables or database migrations.
 
 #### Denials and caching
 

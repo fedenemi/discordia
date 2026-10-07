@@ -165,7 +165,7 @@ Assignment changes and changing the selected default do not edit the Role row
 or advance its intrinsic version. A real assignment transition advances the
 server-wide `Server.access_version` once and stores one
 `servers.permissions_changed.v1` intent; a checked no-op stores neither. The
-event payload, publication, and consumer contract remain under
+event wire and consumer contract remain under
 [DIS-246](https://linear.app/discordia-is2/issue/DIS-246). Default selection
 remains future-join policy and does not rewrite current assignments. Selection
 also leaves `Server.access_version` and the outbox unchanged. A later
@@ -272,19 +272,21 @@ permission change. That commit is not a lease for an already-running request
 and does not itself promise invalidation of an already-open socket. The
 DIS-182 assignment operation increments `Server.access_version` once and
 commits one `servers.permissions_changed.v1` outbox intent with each real pair
-change; checked no-ops do neither. The accepted version and event contract is
-tracked by [DIS-246](https://linear.app/discordia-is2/issue/DIS-246). The
-current publisher does not map or route this event type, and no permission
-consumer is introduced here. A fresh access query observes the committed
-assignment, but publication, downstream refresh, and socket eviction are not
-part of the assignment response guarantee. Default selection alone changes no
-current assignment or access state, so it leaves `Server.access_version` and
-the outbox unchanged. A later invitation join commits its membership, explicit
-default-role assignment, access-version increment, and
-`servers.membership_changed.v1` intent together; see the
+change; checked no-ops do neither. The event contract is tracked by
+[DIS-246](https://linear.app/discordia-is2/issue/DIS-246). In the integrated
+baseline, the shared worker maps this event and may attempt publication later
+when the application starts it from existing RabbitMQ settings. The assignment
+response means only that PostgreSQL committed; it does not promise broker
+confirmation, consumer refresh, or socket eviction. DIS-182 adds no publisher
+implementation, dependency, environment setting, or migration, and introduces
+no permission consumer. A fresh access query observes the committed assignment. Default
+selection alone changes no current assignment or access state, so it leaves
+`Server.access_version` and the outbox unchanged. A later invitation join
+commits its membership, explicit default-role assignment, access-version
+increment, and `servers.membership_changed.v1` intent together; see the
 [invitation redemption decision](0003-invitation-redemption.md). Selection
 does not publish a permission-change event. This ADR does not duplicate the
-separate event, publication, or consumer contract owned by DIS-246.
+separate event wire and consumer contract owned by DIS-246.
 
 Every current member may read the common role catalog metadata, including
 permission names and the default marker. Permission names are not credentials.
@@ -486,7 +488,7 @@ DIS-186 scope and remaining work.
 | Limited manager cannot escalate | [Role service tests](../../tests/modules/community/test_role_service.py), [catalog integration tests](../../tests/integration/test_role_catalog.py), [role concurrency tests](../../tests/integration/test_role_concurrency.py), [default-role service tests](../../tests/modules/community/test_default_role_service.py), [assignment service tests](../../tests/modules/community/test_member_roles.py), [assignment integration tests](../../tests/integration/test_member_role_assignments.py), and [assignment concurrency tests](../../tests/integration/test_member_role_concurrency.py). | DIS-178, DIS-182, DIS-186, and DIS-190 apply operation-specific grant ceilings and recheck authority after the server fence. |
 | Own-administrator guard and optimistic conflicts | No permission-edit endpoint or evidence. | DIS-178: removing administrator from a role assigned to the actor returns 409; other assignments do not trigger that guard; stale identical replacement conflicts; a real permission edit increments Role.version once. DIS-190: a stale delete cannot remove a newer role revision. |
 | Default applies to new joins | [Invitation redemption tests](../../tests/integration/test_invitation_redemption.py), [default-role integration tests](../../tests/integration/test_default_role.py), [default-role concurrency tests](../../tests/integration/test_default_role_concurrency.py), and the [Gateway role contract runner](../../scripts/assert-role-catalog-contract.sh) with its [probe](../../scripts/support/role-catalog-probe.py). | DIS-186 selects the future-join role, preserves existing assignments, and shares the server fence with redemption so each new join receives one complete choice. Selection does not change role versions, `access_version`, or outbox state. |
-| Duplicate grant, absent removal, and atomic assignment intent | [Assignment router tests](../../tests/modules/community/test_member_role_router.py), [assignment integration tests](../../tests/integration/test_member_role_assignments.py), [assignment concurrency tests](../../tests/integration/test_member_role_concurrency.py), and the [Gateway assignment runner](../../scripts/assert-member-role-contract.sh) cover transport, checked retries, serialized changes, and committed state. | DIS-182 implements checked no-ops and atomically commits each real pair change, one access-version increment, and one pending outbox intent. The publisher and consumers remain separately scoped under DIS-246. |
+| Duplicate grant, absent removal, and atomic assignment intent | [Assignment router tests](../../tests/modules/community/test_member_role_router.py), [assignment integration tests](../../tests/integration/test_member_role_assignments.py), [assignment concurrency tests](../../tests/integration/test_member_role_concurrency.py), and the [Gateway assignment runner](../../scripts/assert-member-role-contract.sh) cover transport, checked retries, serialized changes, and committed state. | DIS-182 implements checked no-ops and atomically commits each real pair change, one access-version increment, and one outbox intent. The integrated baseline supplies a conditional shared-worker publication attempt; DIS-182 adds no publisher, dependency, environment setting, or migration. Permission consumers remain separately scoped under DIS-246. |
 | Atomic role deletion | No deletion endpoint evidence. | DIS-190 remains future work; a permitted deletion must remove its child rows, version, and event intent atomically. |
 | Safe catalog metadata and privileged member enumeration | [Role router tests](../../tests/modules/community/test_role_router.py), [catalog integration tests](../../tests/integration/test_role_catalog.py), and the [Gateway role assertion runner](../../scripts/assert-role-catalog-contract.sh) with its [probe](../../scripts/support/role-catalog-probe.py) | DIS-186 includes selection in the Gateway role contract run. DIS-194 still owns privileged member enumeration, including bounded results without audit, profile, or secret fields. |
 
