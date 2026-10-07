@@ -366,9 +366,13 @@ function useChannelConnection(
   );
 
   const retry = useCallback(() => {
-    if (forbidden) return;
+    // A denial is current at the old connection, not a permanent client-side ban.
+    // Replacing the socket asks Communications to consult Servers again after an
+    // unmute or expiry without granting any local authorization.
+    setForbidden(false);
+    setError('');
     setAttempt((value) => value + 1);
-  }, [forbidden]);
+  }, []);
   return {
     connection,
     status,
