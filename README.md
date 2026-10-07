@@ -136,13 +136,92 @@ server names or membership lists are cached in the client as authority.
 
 ### Roles and permissions
 
-The shared v1 role data and administration contract is in
-[ADR 0007](docs/adr/0007-role-administration-contract.md). Servers owns this
-policy; future App Web and Mobile adapters consume it through Gateway. Role
-creation, permission editing, assignment, default selection, deletion, and
-member-by-role listing remain future endpoint work tracked by DIS-174, DIS-178,
-DIS-182, DIS-186, DIS-190, and DIS-194. Those role routes and schemas are not
-implemented or present in the live OpenAPI document.
+The shared v1 role object and administration policy are in
+[ADR 0007](docs/adr/0007-role-administration-contract.md). Servers owns the
+policy. The create and catalog routes below are available through the protected
+Gateway path; client adapters must not call the Servers port directly or supply
+trusted identity headers.
+
+#### Create a role
+
+`POST /api/v1/servers/{server_id}/roles` accepts exactly one field:
+
+```json
+{"name":"  Support Crew  "}
+```
+
+The name is trimmed at its printable outer spaces; capitalization and internal
+spaces are preserved. It must contain 1–100 characters after trimming. Blank
+names, controls or other non-printable characters (including at either edge),
+non-string values, and extra fields are rejected with `422`. Equal names are
+allowed, including `Member`; role IDs distinguish them.
+
+The caller must be a current member of an active server. The current owner or a
+member with the explicit `administrator` grant may create a role. A limited
+manager must have `manage_roles` and already hold all five initial grants in
+their current explicit grant union. A role name, display position, creator ID,
+or platform staff status does not grant this authority.
+
+Success returns `201` and the complete, unwrapped seven-field role object. The
+new role is appended after the current maximum hierarchy position, starts at
+version 1, and receives the bootstrap baseline in lexicographic order:
+
+```json
+{
+  "id": "2a7c0df1-5bc3-48d3-94c1-0b771c001002",
+  "server_id": "7a4e1543-7718-469d-8a54-28d19950ac71",
+  "name": "Support Crew",
+  "permissions": [
+    "connect_voice",
+    "create_invites",
+    "send_messages",
+    "speak",
+    "view_channels"
+  ],
+  "hierarchy_position": 1,
+  "version": 1,
+  "is_default": false
+}
+```
+
+Creation does not select the role as default or assign it to a member; those are
+separate operations. It preserves the bootstrap `Member` role and its existing
+assignments. The create request is not idempotent: each successful POST creates
+a new role ID, even when its name matches an existing role. There is no
+request-ID or exactly-once retry contract.
+
+#### List roles
+
+`GET /api/v1/servers/{server_id}/roles` returns `200` with `roles` and
+`next_cursor`. An empty catalog is `{"roles": [], "next_cursor": null}`.
+Every current member of an active server may read the catalog without
+role-management grants. Each item uses the same seven-field object shown above.
+Responses contain role metadata and explicit grant names, not member
+assignments, profiles, or assignment audit data.
+
+`limit` defaults to 50 and accepts 1–100. Results are ordered by ascending
+`hierarchy_position`, then role UUID. Pass the last role UUID from a page as
+`cursor`; `next_cursor` contains that UUID only when another page exists, and
+otherwise is `null`. Pages reflect current state independently rather than one
+frozen snapshot. If the anchor is unknown, removed, or belongs to another
+server, the API returns `422 {"detail":"Invalid role list cursor"}`; restart
+from the first page.
+
+#### Denials and caching
+
+A missing, inaccessible, or suspended server and a nonmember all receive the
+same `404 {"detail":"Server not found"}`. A current member who fails role
+creation authority receives `403 {"detail":"Missing required permission"}`.
+Invalid request, path, query, or cursor input receives a safe `422` response.
+Servers role successes and expected body, path, query, domain, and trusted
+identity responses set `Cache-Control: no-store`.
+Gateway session and ingress failures retain their existing
+`invalid_session`, `session_validation_unavailable`, and `invalid_gateway`
+contracts.
+
+Permission editing, assignments, default selection, deletion, and member-by-role
+listing remain separate endpoint work tracked by DIS-178, DIS-182, DIS-186,
+DIS-190, and DIS-194. In particular, role creation does not assign the new role.
 
 ### Administrative server listing
 

@@ -1,7 +1,8 @@
 """Translate administrative domain failures without duplicating policy in routes.
 
-Administrative responses must never enter shared caches, including validation and
-identity failures. Other routes retain FastAPI's existing exception behavior.
+Administrative responses and member-dependent role results must never enter
+shared caches, including expected validation and identity failures. Other routes
+retain FastAPI's existing exception behavior.
 """
 
 from fastapi import FastAPI, Request
@@ -17,11 +18,19 @@ from app.modules.community.administration import (
 
 
 def _is_administrative_path(request: Request) -> bool:
-    """Identify staff-only server routes whose identity failures must not be cached."""
+    """Identify staff and role paths whose expected errors must not be cached.
+
+    The role path check uses its fixed segment count rather than parsing the
+    server UUID, so malformed IDs still receive non-cacheable validation errors.
+    """
     path = request.url.path
-    return path == "/api/v1/servers/admin" or (
+    if path == "/api/v1/servers/admin" or (
         path.startswith("/api/v1/servers/") and path.endswith("/suspension")
-    )
+    ):
+        return True
+    prefix = "/api/v1/servers/"
+    suffix = "/roles"
+    return path.startswith(prefix) and path.endswith(suffix) and path.count("/") == 5
 
 
 async def _staff_required(request: Request, error: StaffRequiredError) -> JSONResponse:
@@ -43,7 +52,7 @@ async def _invalid_cursor(request: Request, error: InvalidServerListCursorError)
 
 
 async def _http_error(request: Request, error: HTTPException):
-    """Preserve HTTP errors and make administrative identity denials non-cacheable."""
+    """Preserve error bodies and keep administrative or role denials non-cacheable."""
     response = await http_exception_handler(request, error)
     if _is_administrative_path(request):
         response.headers["Cache-Control"] = "no-store"
@@ -51,7 +60,7 @@ async def _http_error(request: Request, error: HTTPException):
 
 
 async def _validation_error(request: Request, error: RequestValidationError):
-    """Keep invalid administrative query responses out of shared caches too."""
+    """Keep invalid administrative and role request responses out of shared caches."""
     response = await request_validation_exception_handler(request, error)
     if _is_administrative_path(request):
         response.headers["Cache-Control"] = "no-store"

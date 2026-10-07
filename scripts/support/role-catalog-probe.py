@@ -1,0 +1,230 @@
+"""Role acceptance through real native login, Gateway headers and Servers transactions.
+
+This runner imports no application internals. Only disposable fixture state contains
+credentials, under a private temporary parent and 0600 file permissions. Assertion
+messages contain no tokens, authorization headers or raw credential-bearing bodies.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from uuid import UUID, uuid4
+
+GATEWAY = "http://gateway:8000"
+STATE = Path("/test-state/role-session.json")
+OWNER = "00000000-0000-4000-8000-000000000174"
+BASELINE = ["connect_voice", "create_invites", "send_messages", "speak", "view_channels"]
+FIELDS = {"id", "server_id", "name", "permissions", "hierarchy_position", "version", "is_default"}
+
+
+def contexts(arguments):
+    """Reject shared resource attachments and report only safe build/revision facts."""
+    filename, repository, project = arguments
+    services = json.loads(Path(filename).read_text())["services"]
+    assert Path(services["servers"]["build"]["context"]).resolve() == Path(repository).resolve()
+    for name, service in services.items():
+        assert not service.get("container_name"), "Shared container names are unsupported"
+        for port in service.get("ports", []):
+            assert port["published"] == "0" and port["host_ip"] == "127.0.0.1"
+        if name in {"users-db-test", "servers-db-test"}:
+            assert "/var/lib/postgresql/data" in service.get("tmpfs", [])
+            for mount in service.get("volumes", []):
+                assert (
+                    mount["type"] == "bind"
+                    and mount.get("read_only")
+                    and mount["target"] == "/docker-entrypoint-initdb.d"
+                ), "Database may bind only read-only initialization scripts"
+    for owner in ("servers", "users", "gateway"):
+        service = services[owner]
+        assert service["image"] == f"{project}-{owner}:test"
+        path = service["build"]["context"]
+        revision = subprocess.check_output(
+            ["git", "-C", path, "rev-parse", "HEAD"], text=True, timeout=10
+        ).strip()
+        # Executed under WSL bash; local repository facts are read with WSL Git.
+        print(f"{owner} build context: {path}; revision: {revision}")
+
+
+def request(method, path, payload=None, token=None, extra_headers=None, origin=GATEWAY):
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    headers.update(extra_headers or {})
+    body = json.dumps(payload).encode() if payload is not None else None
+    operation = urllib.request.Request(origin + path, method=method, data=body, headers=headers)
+    try:
+        response = urllib.request.urlopen(operation, timeout=15)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        raw = response.read()
+        return response.status, json.loads(raw) if raw else None, response.headers
+
+
+def login(email):
+    status, body, _ = request(
+        "POST",
+        "/api/v1/users/sessions",
+        {
+            "email": email,
+            "password": "role-catalog-test-only-password",
+            "refresh_token_delivery": "body",
+        },
+    )
+    assert status == 201, "Fixture login failed"
+    assert body.get("access_token") and body.get("refresh_token"), "Native session missing"
+    return body
+
+
+def bootstrap():
+    """Obtain real sessions and create the server through its maintained HTTP bootstrap."""
+    owner = login("role-owner@example.test")
+    member = login("role-member@example.test")
+    outsider = login("role-outsider@example.test")
+    status, body, _ = request(
+        "POST",
+        "/api/v1/servers",
+        {"name": "Role Gateway fixture", "request_id": str(uuid4())},
+        token=owner["access_token"],
+    )
+    assert status == 201, "Fixture server creation failed"
+    state = {
+        "owner": owner["access_token"],
+        "member": member["access_token"],
+        "member_refresh": member["refresh_token"],
+        "outsider": outsider["access_token"],
+        "server_id": body["server"]["id"],
+        "default_role_id": body["server"]["default_role_id"],
+    }
+    with open(STATE, "w", opener=lambda path, flags: os.open(path, flags, 0o600)) as output:
+        json.dump(state, output)
+    STATE.chmod(0o600)
+
+
+def role_object(role, state):
+    assert set(role) == FIELDS, "Unexpected role response fields"
+    assert str(UUID(role["id"])) == role["id"]
+    assert role["server_id"] == state["server_id"]
+    assert role["permissions"] == BASELINE, "Incorrect baseline grants"
+    assert type(role["version"]) is int and role["version"] == 1
+    assert type(role["hierarchy_position"]) is int and role["hierarchy_position"] >= 0
+    assert role["is_default"] == (role["id"] == state["default_role_id"])
+
+
+def servers_result(result, status, expected=None):
+    actual, body, headers = result
+    assert actual == status, "Unexpected Servers role status"
+    assert headers.get("Cache-Control") == "no-store", "Servers result was cacheable"
+    if expected is not None:
+        assert body == expected, "Unexpected Servers role body"
+    return body
+
+
+def verify():
+    state = json.loads(STATE.read_text())
+    path = f"/api/v1/servers/{state['server_id']}/roles"
+    for health in ("/livez", "/readyz"):
+        assert request("GET", health, origin="http://servers:8000")[0] == 200, "Servers unhealthy"
+    page = servers_result(request("GET", path, token=state["member"]), 200)
+    assert set(page) == {"roles", "next_cursor"} and page["next_cursor"] is None
+    assert len(page["roles"]) == 1
+    role_object(page["roles"][0], state)
+    assert page["roles"][0]["name"] == "Member"
+    created = servers_result(
+        request("POST", path, {"name": "  Study  TEAM  "}, state["owner"]), 201
+    )
+    role_object(created, state)
+    assert created["name"] == "Study  TEAM" and created["hierarchy_position"] == 1
+    assert created["is_default"] is False and created["id"] != state["default_role_id"]
+    assert_pages(state, path, created)
+    for forged in (None, {"X-Discordia-User-Id": OWNER, "X-Discordia-Is-Staff": "true"}):
+        servers_result(
+            request("POST", path, {"name": "Denied"}, state["member"], forged),
+            403,
+            {"detail": "Missing required permission"},
+        )
+    for method in ("GET", "POST"):
+        payload = {"name": "Hidden"} if method == "POST" else None
+        servers_result(
+            request(method, path, payload, state["outsider"]),
+            404,
+            {"detail": "Server not found"},
+        )
+        status, body, _ = request(method, path, payload)
+        assert status == 401 and body["code"] == "invalid_session", "Session boundary changed"
+        servers_result(
+            request(
+                method,
+                path,
+                payload,
+                extra_headers={"X-Discordia-User-Id": OWNER},
+                origin="http://servers:8000",
+            ),
+            401,
+            {"code": "invalid_gateway", "message": "Request must use the API Gateway."},
+        )
+    current = servers_result(request("GET", path, token=state["owner"]), 200)
+    assert len(current["roles"]) == 2, "Denied create wrote a role"
+
+
+def assert_pages(state, path, created):
+    first = servers_result(request("GET", path + "?limit=1", token=state["member"]), 200)
+    assert len(first["roles"]) == 1 and first["next_cursor"] == state["default_role_id"]
+    query = urllib.parse.urlencode({"limit": 1, "cursor": first["next_cursor"]})
+    last = servers_result(request("GET", path + "?" + query, token=state["member"]), 200)
+    assert last == {"roles": [created], "next_cursor": None}
+    servers_result(
+        request("GET", path + "?cursor=" + str(uuid4()), token=state["member"]),
+        422,
+        {"detail": "Invalid role list cursor"},
+    )
+    assert servers_result(request("GET", path + "?limit=101", token=state["member"]), 422)
+    assert servers_result(request("POST", path, {"name": "\nInvalid"}, state["owner"]), 422)
+
+
+def revoked():
+    """Revoke the native session with real logout, then reuse its old access token."""
+    state = json.loads(STATE.read_text())
+    status, _, _ = request(
+        "DELETE",
+        "/api/v1/users/sessions/current",
+        {"refresh_token": state["member_refresh"]},
+        token=state["member"],
+    )
+    assert status == 204, "Native logout failed"
+    path = f"/api/v1/servers/{state['server_id']}/roles"
+    for method in ("GET", "POST"):
+        status, body, _ = request(
+            method, path, {"name": "Revoked"} if method == "POST" else None, state["member"]
+        )
+        assert status == 401 and body["code"] == "invalid_session", "Revoked session accepted"
+
+
+def unavailable():
+    """A stopped disposable Users process retains Gateway's established failure boundary."""
+    state = json.loads(STATE.read_text())
+    status, body, _ = request(
+        "GET", f"/api/v1/servers/{state['server_id']}/roles", token=state["owner"]
+    )
+    assert status == 503 and body["code"] == "session_validation_unavailable"
+
+
+if __name__ == "__main__":
+    action = sys.argv[1]
+    if action == "contexts":
+        contexts(sys.argv[2:])
+    elif action == "bootstrap":
+        bootstrap()
+    elif action == "verify":
+        verify()
+    elif action == "revoked":
+        revoked()
+    elif action == "unavailable":
+        unavailable()
+    else:
+        raise ValueError("Unknown role catalog test action")

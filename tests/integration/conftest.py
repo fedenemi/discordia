@@ -1,15 +1,23 @@
-"""Committed invitation fixtures for real transaction and HTTP boundary tests."""
+"""Committed community fixtures for real transaction and HTTP boundary tests."""
 
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 
 from app.core.config import GatewayIngressSettings, InvitationSettings
 from app.core.factory import create_app
 from app.db.session import create_session_factory
-from app.modules.community.models import Membership, MembershipRole, Role, RolePermission
+from app.modules.community.models import (
+    CommunityOutbox,
+    Membership,
+    MembershipRole,
+    Role,
+    RolePermission,
+    Server,
+)
 from app.modules.community.repository import create_server_atomically
 
 
@@ -80,3 +88,119 @@ async def invitation_client(runtime_engine, integration_database):
         headers={"X-Discordia-Gateway-Authorization": "integration-only-gateway"},
     ) as client:
         yield client
+
+
+@pytest_asyncio.fixture
+async def role_community(runtime_engine):
+    """Commit split grants and position gaps so independent transactions can observe them."""
+    factory = create_session_factory(runtime_engine)
+    owner, member, manager, administrator, named_admin, channel_manager, outsider = (
+        uuid4() for _ in range(7)
+    )
+    async with factory.begin() as session:
+        created = await create_server_atomically(
+            session, name="Role study group", icon_url=None, user_id=owner, request_id=uuid4()
+        )
+        server = created.server
+        definitions = [
+            ("Manager", 1, ["manage_roles"]),
+            ("Voice", 3, ["speak", "connect_voice"]),
+            ("Text", 7, ["view_channels", "send_messages", "create_invites"]),
+            ("Operations", 12, ["administrator"]),
+            ("Admin", 15, []),
+            ("Channels", 18, ["manage_channels"]),
+        ]
+        roles = {}
+        for name, position, grants in definitions:
+            role = Role(server_id=server.id, name=name, hierarchy_position=position)
+            session.add(role)
+            await session.flush([role])
+            roles[name] = role.id
+            session.add_all([RolePermission(role_id=role.id, permission=grant) for grant in grants])
+        memberships = {owner: server.owner_membership_id}
+        for actor, assigned in [
+            (member, [server.default_role_id]),
+            (manager, [roles["Manager"], roles["Voice"], roles["Text"]]),
+            (administrator, [roles["Operations"]]),
+            (named_admin, [roles["Admin"]]),
+            (channel_manager, [roles["Channels"]]),
+        ]:
+            membership = Membership(server_id=server.id, user_id=actor)
+            session.add(membership)
+            await session.flush([membership])
+            memberships[actor] = membership.id
+            session.add_all(
+                [
+                    MembershipRole(
+                        server_id=server.id, membership_id=membership.id, role_id=role_id
+                    )
+                    for role_id in assigned
+                ]
+            )
+    return SimpleNamespace(
+        server_id=server.id,
+        default_role_id=server.default_role_id,
+        owner=owner,
+        member=member,
+        manager=manager,
+        administrator=administrator,
+        named_admin=named_admin,
+        channel_manager=channel_manager,
+        outsider=outsider,
+        memberships=memberships,
+        roles=roles,
+    )
+
+
+@pytest_asyncio.fixture
+async def role_state(runtime_engine):
+    """Read persisted state from a separate transaction, including protected side effects."""
+    factory = create_session_factory(runtime_engine)
+
+    async def snapshot(server_id):
+        async with factory() as session:
+            server = await session.get(Server, server_id)
+            roles = (
+                await session.execute(
+                    select(Role.id, Role.name, Role.hierarchy_position, Role.version)
+                    .where(Role.server_id == server_id)
+                    .order_by(Role.hierarchy_position, Role.id)
+                )
+            ).all()
+            permissions = (
+                await session.execute(
+                    select(RolePermission.role_id, RolePermission.permission)
+                    .join(Role, Role.id == RolePermission.role_id)
+                    .where(Role.server_id == server_id)
+                    .order_by(RolePermission.role_id, RolePermission.permission)
+                )
+            ).all()
+            assignments = (
+                await session.execute(
+                    select(
+                        MembershipRole.membership_id,
+                        MembershipRole.role_id,
+                        MembershipRole.assigned_by_user_id,
+                        MembershipRole.assigned_at,
+                    )
+                    .where(MembershipRole.server_id == server_id)
+                    .order_by(MembershipRole.membership_id, MembershipRole.role_id)
+                )
+            ).all()
+            outbox = (
+                await session.execute(
+                    select(CommunityOutbox.id, CommunityOutbox.event_type, CommunityOutbox.payload)
+                    .where(CommunityOutbox.server_id == server_id)
+                    .order_by(CommunityOutbox.id)
+                )
+            ).all()
+            return {
+                "default_role_id": server.default_role_id,
+                "access_version": server.access_version,
+                "roles": roles,
+                "permissions": permissions,
+                "assignments": assignments,
+                "outbox": outbox,
+            }
+
+    return snapshot

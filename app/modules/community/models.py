@@ -245,12 +245,13 @@ class Channel(Base):
 
 
 class Role(Base):
-    """Order a versioned role at one unambiguous position inside its community.
+    """Give a server role a unique per-server display position and revision.
 
-    Positions are unique per server so higher/lower comparisons cannot tie, and the
-    version supports optimistic conflict detection by role-changing workflows. The row
-    does not grant authority on its own: permissions and membership assignments remain
-    explicit, server-scoped records, and application policy must interpret hierarchy.
+    The per-server position supports deterministic catalog order only; it does
+    not rank members or authorize role administration. The role row grants no
+    access by itself because permissions and membership assignments remain
+    explicit, server-scoped records. Role-changing workflows own policy and
+    increment ``version`` when the role's editable permission state changes.
     """
 
     __tablename__ = "roles"
