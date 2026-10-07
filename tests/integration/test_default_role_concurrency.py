@@ -2,7 +2,7 @@
 
 Lock probes wrap existing adapters and still acquire real PostgreSQL locks.
 pg_blocking_pids establishes overlap; all waits are bounded and contenders drained.
-Fixture-only deletion cooperates with the fence until DIS-190 owns a public API.
+Deletion contenders use the real DIS-190 command and share selection's fence.
 """
 
 import asyncio
@@ -11,8 +11,8 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.exc import IntegrityError
 
 from app.db.session import create_session_factory
 from app.modules.community import role_repository
@@ -20,11 +20,12 @@ from app.modules.community.models import (
     Invitation,
     Membership,
     MembershipRole,
-    Role,
     RolePermission,
     Server,
 )
 from app.modules.community.repository import SqlAlchemyInvitationRepository
+from app.modules.community.roles import delete_role
+from app.modules.community.schemas import DeleteRoleRequest
 
 pytestmark = pytest.mark.integration
 
@@ -307,18 +308,22 @@ async def test_candidate_deletion_committed_ahead_of_waiting_selection_returns_r
     c = role_community
     target = await default_role_candidate(c, [])
     factory = create_session_factory(runtime_engine)
-    pid = asyncio.get_running_loop().create_future()
-    probe_selection_lock(monkeypatch, [pid])
     tasks = []
+    held, release = asyncio.Event(), asyncio.Event()
+    deletion_pid, selection_pid = [asyncio.get_running_loop().create_future() for _ in range(2)]
+    # The deletion service acquires the first real fence; selection then waits.
+    probe_selection_lock(monkeypatch, [deletion_pid, selection_pid], held=held, release=release)
     try:
-        async with factory.begin() as holder:
-            await holder.scalar(select(Server.id).where(Server.id == c.server_id).with_for_update())
-            await holder.execute(delete(Role).where(Role.id == target))
-            tasks.append(asyncio.create_task(choose(invitation_client, c, c.owner, target)))
-            await wait_until_blocked(factory, pid)
+        tasks.append(asyncio.create_task(delete_with_fence(factory, c, target)))
+        await asyncio.wait_for(held.wait(), timeout=5)
+        tasks.append(asyncio.create_task(choose(invitation_client, c, c.owner, target)))
+        await wait_until_blocked(factory, selection_pid)
+        release.set()
+        await asyncio.wait_for(tasks[0], timeout=10)
         committed = await role_state(c.server_id)
-        response = await asyncio.wait_for(tasks[0], timeout=10)
+        response = await asyncio.wait_for(tasks[1], timeout=10)
     finally:
+        release.set()
         await cancel_pending(tasks)
     assert response.status_code == 404 and response.json() == {"detail": "Role not found"}
     assert response.headers["Cache-Control"] == "no-store"
@@ -327,15 +332,14 @@ async def test_candidate_deletion_committed_ahead_of_waiting_selection_returns_r
     assert await role_state(c.server_id) == committed
 
 
-async def delete_with_fence(factory, server_id, target, pid):
+async def delete_with_fence(factory, community, target):
     async with factory() as session:
-        pid.set_result(await session.scalar(select(func.pg_backend_pid())))
-        await session.scalar(select(Server.id).where(Server.id == server_id).with_for_update())
-        await session.execute(delete(Role).where(Role.id == target))
-        await session.commit()
+        return await delete_role(
+            session, community.owner, community.server_id, target, DeleteRoleRequest(version=1)
+        )
 
 
-async def test_selection_committed_ahead_of_waiting_fixture_deletion_keeps_protected_default(
+async def test_selection_committed_ahead_of_waiting_deletion_keeps_protected_default(
     invitation_client,
     role_community,
     role_state,
@@ -349,22 +353,20 @@ async def test_selection_committed_ahead_of_waiting_fixture_deletion_keeps_prote
     factory = create_session_factory(runtime_engine)
     held, release = asyncio.Event(), asyncio.Event()
     selection_pid, deletion_pid = [asyncio.get_running_loop().create_future() for _ in range(2)]
-    probe_selection_lock(monkeypatch, [selection_pid], held=held, release=release)
+    probe_selection_lock(monkeypatch, [selection_pid, deletion_pid], held=held, release=release)
     tasks = []
     try:
         tasks.append(asyncio.create_task(choose(invitation_client, c, c.owner, target)))
         await asyncio.wait_for(held.wait(), timeout=5)
-        tasks.append(
-            asyncio.create_task(delete_with_fence(factory, c.server_id, target, deletion_pid))
-        )
+        tasks.append(asyncio.create_task(delete_with_fence(factory, c, target)))
         await wait_until_blocked(factory, deletion_pid)
         release.set()
         response = await asyncio.wait_for(tasks[0], timeout=10)
         assert response.status_code == 200
-        with pytest.raises(IntegrityError) as error:
+        with pytest.raises(HTTPException) as error:
             await asyncio.wait_for(tasks[1], timeout=10)
-        assert error.value.orig.sqlstate == "23503"
-        assert "fk_servers_default_role" in str(error.value.orig)
+        assert error.value.status_code == 409
+        assert error.value.detail == "Default role cannot be deleted"
     finally:
         release.set()
         await cancel_pending(tasks)
