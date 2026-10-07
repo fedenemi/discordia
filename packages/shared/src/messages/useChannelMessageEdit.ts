@@ -31,6 +31,8 @@ type EditController = {
   current: { current: EditState | undefined };
   generation: { current: number };
   editing: EditState | undefined;
+  setFeedback: (message: string) => void;
+  editFeedback: string;
   setEditing: (
     value:
       | EditState
@@ -41,25 +43,35 @@ type EditController = {
 
 function useEditState(args: EditArgs): EditController {
   const [editing, setEditing] = useState<EditState | undefined>(undefined);
+  const [editFeedback, setFeedback] = useState('');
   const current = useRef(editing);
   current.current = editing;
   const argsRef = useRef(args);
   argsRef.current = args;
   const generation = useRef(0);
-  return { editing, setEditing, current, argsRef, generation };
+  return {
+    editing,
+    setEditing,
+    current,
+    argsRef,
+    generation,
+    setFeedback,
+    editFeedback,
+  };
 }
 
 /** Invalidate late outcomes on navigation; require history after an interrupted save. */
 function useEditLifecycle(args: EditArgs, controller: EditController) {
-  const { current, generation, setEditing } = controller;
+  const { current, generation, setEditing, setFeedback } = controller;
   useEffect(() => {
     generation.current += 1;
     current.current = undefined;
     setEditing(undefined);
+    setFeedback('');
     return () => {
       generation.current += 1;
     };
-  }, [args.destination, current, generation, setEditing]);
+  }, [args.destination, current, generation, setEditing, setFeedback]);
   useEffect(() => {
     if (args.status !== 'connected' && current.current?.saving) {
       generation.current += 1;
@@ -80,6 +92,26 @@ function useEditLifecycle(args: EditArgs, controller: EditController) {
   }, [args.status, args.historyReady, current, generation, setEditing]);
 }
 
+/** A received tombstone or completed history absence retires an editor, including late saves. */
+function useRemovedEdit(args: EditArgs, controller: EditController) {
+  const { current, generation, setEditing, setFeedback } = controller;
+  useEffect(() => {
+    if (
+      current.current &&
+      !args.messages.some(
+        (message) => message.id === current.current?.messageId,
+      )
+    ) {
+      generation.current += 1;
+      current.current = undefined;
+      setEditing(undefined);
+      setFeedback('El mensaje fue eliminado.');
+    }
+    // This effect reacts to removal from the visible shared list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [args.messages]);
+}
+
 function createEditActions(controller: EditController) {
   const { current, generation, setEditing, argsRef } = controller;
   return {
@@ -88,7 +120,7 @@ function createEditActions(controller: EditController) {
         !message.own ||
         message.content === null ||
         message.deletedAt ||
-        current.current?.saving ||
+        current.current ||
         argsRef.current.isSending() ||
         argsRef.current.status !== 'connected' ||
         !argsRef.current.historyReady
@@ -96,6 +128,7 @@ function createEditActions(controller: EditController) {
         return;
       if (!argsRef.current.connection.current?.edit) return;
       generation.current += 1;
+      controller.setFeedback('');
       const next = {
         messageId: message.id,
         draft: message.content,
@@ -119,6 +152,7 @@ function createEditActions(controller: EditController) {
     },
     saveEdit: () => saveChannelEdit(controller),
     isSaving: () => Boolean(current.current?.saving),
+    isEditing: () => Boolean(current.current),
   };
 }
 
@@ -131,10 +165,12 @@ function createEditActions(controller: EditController) {
 export function useChannelMessageEdit(args: EditArgs) {
   const controller = useEditState(args);
   useEditLifecycle(args, controller);
+  useRemovedEdit(args, controller);
   const { editing } = controller;
   return {
     ...createEditActions(controller),
     editing,
+    editFeedback: controller.editFeedback,
     canEdit:
       args.status === 'connected' &&
       args.historyReady &&
