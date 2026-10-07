@@ -1,8 +1,9 @@
 # Role access versioning and invalidation contract
 
-Status: accepted Servers-owned contract for the later role mutation work. The
-role mutation producers and permission-change consumers described here are not
-implemented by this decision.
+Status: accepted Servers-owned contract. DIS-216 implements permission-event
+publication for member mutes, and DIS-178 implements the role-permission
+replacement producer. Other role mutation producers and permission-change
+consumers described here remain future work.
 
 ## Context and current behavior
 
@@ -30,12 +31,12 @@ These are snapshots, not permission leases; later requests read current state.
 Suspension filters access decisions while retaining the server's memberships
 and role state.
 
-The outbox schema already allows `servers.permissions_changed.v1`, but that
-allowlist only permits rows to be stored. The current publisher selects
-`channel_deleted`, `membership_changed`, and `access_changed` rows; it has no
-timestamp mapping for `permissions_changed`, so it does not publish this type.
-Notifications currently consumes membership events, not permission-change
-events. This contract does not enable publication or consumption.
+The outbox schema allows `servers.permissions_changed.v1`. DIS-216 enabled the
+existing publisher to select this type and canonicalize its `changed_at`
+timestamp for member-mute events. DIS-178 reuses that publisher for role
+permission replacement with the four-field role-invalidation payload described
+below. Notifications and Communications do not gain a permission-change
+consumer from this work.
 
 ## Decision
 
@@ -46,6 +47,8 @@ exactly one `servers.permissions_changed.v1` outbox row in the same transaction.
 The counter is a conservative server-wide invalidation fence. It orders
 authorization state; it does not claim that every member's effective permission
 set changed.
+DIS-178 implements the permission-replacement case; the other role mutation
+producers remain future work.
 
 ### Mutation-to-version matrix
 
@@ -80,7 +83,8 @@ shapes, status codes, optimistic preconditions, hierarchy, self-demotion, and
 
 ### Wire contract and scope
 
-The envelope and payload for the new event are:
+For role permission replacement, the existing publisher emits this envelope
+with event type `servers.permissions_changed.v1`:
 
 ```json
 {
@@ -108,37 +112,45 @@ Required field types and validation:
 | `payload.actor_id` | Canonical UUID string for the authenticated actor who committed the mutation. |
 | `payload.changed_at` | UTC ISO-8601 timestamp with a trailing `Z`, recording the mutation audit instant. |
 
-Consumers of this event must reject missing required fields, duplicate JSON
-keys, trailing JSON tokens, wrong field types, invalid UUIDs or timestamps, and
-a body type that does not match the broker routing key. They may ignore
-additive unknown fields within v1, consistently with the existing event
-contracts. The timestamp and ID checks apply to the parsed values, not just to
-JSON syntax.
+These four fields are the complete payload persisted by role replacement.
+Member-mute producers use the same event type and retain their additional
+recipient, permission, restriction, and optional expiry fields as described in
+[ADR 0005](0005-temporary-member-mutes.md). Those fields are not copied into a
+role-replacement row.
+
+A consumer implementing this role-invalidation contract must reject missing
+required fields, duplicate JSON keys, trailing JSON tokens, wrong field types,
+invalid UUIDs or timestamps, and a body type that does not match the broker
+routing key. It may ignore additive unknown fields within v1, consistently
+with the existing event contracts. The timestamp and ID checks apply to the
+parsed values, not just to JSON syntax.
 
 The envelope maps to the existing `CommunityOutbox` row: `id` is the stable row
 ID, `type` is `event_type`, `occurred_at` is `created_at`, and the payload's
 `server_id` and `access_version` match the row columns and committed server
 counter. The row's payload stores the actor and mutation audit time. The event
 uses `servers.permissions_changed.v1` as its routing key on the existing
-configured topic exchange (local default `discordia.events`). Future publication
-uses persistent, confirmed, mandatory delivery. Keep the event ID and persisted
-data unchanged across retries.
+configured topic exchange (local default `discordia.events`). The existing
+publisher sends persistent messages with broker confirms and mandatory
+routing. Keep the event ID and persisted data unchanged across retries.
 
-The affected scope is the entire server. The event is an invalidation signal;
-it contains no effective-permission snapshot, recipient list, role or member
-enumeration, membership-presence state, client capability, or per-member
-access result. A receiver must invalidate and revalidate authority through
-Servers. It cannot infer from this event alone that a particular user gained
-or lost access, or that anyone joined or left. A narrower invalidation scope
-requires a separately agreed contract.
+For role permission replacement, the affected scope is the entire server. The
+role payload is an invalidation signal; it contains no effective-permission
+snapshot, recipient list, role or member enumeration, membership-presence
+state, client capability, or per-member access result. A receiver must
+invalidate and revalidate authority through Servers. It cannot infer from this
+payload alone that a particular user gained or lost access, or that anyone
+joined or left. A narrower invalidation scope requires a separately agreed
+contract.
 
 The server-wide fence is chosen over computing before-and-after effective
 permissions or publishing affected-member lists. Effective access can combine
 overlapping roles and owner or administrator bypass, so a per-member result
 would require enumerating members and calculating their effective permissions.
-The invalidation output is one server-scoped event per mutation with fixed
-required metadata and no member list; its required payload and event count do
-not grow with server membership. This does not bound all mutation work:
+The role invalidation output is one server-scoped event per real replacement
+with fixed required metadata and no member list; its required payload and
+event count do not grow with server membership. This does not bound all
+mutation work:
 permitted role deletion still processes every assignment and permission row for
 that role in the same transaction, so its work and the time holding the server
 lock can grow with the affected assignment count. The tradeoff remains harmless
@@ -146,17 +158,18 @@ extra invalidation and no claim that every member's effective access changed.
 
 ### Transactions, concurrency, and publication
 
-The later mutation implementations must use the shared lock order: lock the
-`Server` row first, then affected child rows in stable ID order. While holding
-that fence, recheck actor authority, same-server membership-incarnation and
-role identity, no-op state, and applicable optimistic conflict conditions.
-Change role state, advance the server counter once, and insert exactly one
-permission-change outbox row in the same PostgreSQL transaction. Role deletion
-must explicitly remove its assignments and permission rows with the role; it
-must not advance or emit once per child row. A rollback leaves neither role
-changes, version advancement, nor event intent committed. A successful HTTP
-mutation means the Servers transaction committed; it does not mean the event
-was published or consumed.
+Role mutations use the shared lock order: lock the `Server` row first, then
+affected child rows in stable ID order. While holding that fence, recheck actor
+authority, same-server membership-incarnation and role identity, no-op state,
+and applicable optimistic conflict conditions. DIS-178 follows this order for
+permission replacement; its role grants, role revision, server counter, and
+one permission-change outbox row commit together. The remaining role producers
+must preserve that transaction boundary. Role deletion must explicitly remove
+its assignments and permission rows with the role; it must not advance or emit
+once per child row. A rollback leaves neither role changes, version
+advancement, nor event intent committed. A successful HTTP mutation means the
+Servers transaction committed; it does not mean the event was published or
+consumed.
 
 Reuse `Server`, `RolePermission`, `MembershipRole`, `CommunityOutbox`, the
 operation-scoped session, and existing outbox and transport boundaries. Do not
@@ -168,10 +181,10 @@ intent pending. Broker confirmation can precede the database commit that marks
 the row published, so a crash can publish the same stable event ID again.
 `SKIP LOCKED` and retries do not guarantee per-server delivery order,
 contiguous versions, exactly-once effects, or completed downstream handling.
-Enabling this event requires a publisher timestamp mapping and selection for
-`permissions_changed`, plus publisher tests. The schema allowlist alone does
-not enable delivery. Required consumer bindings must exist before relying on
-mandatory publication.
+The existing publisher selects `permissions_changed` rows and maps
+`changed_at`; focused tests cover the role payload and stable retry content.
+The schema allowlist alone did not enable delivery. Required consumer bindings
+must exist before relying on mandatory publication.
 
 ### Future invalidation and membership ordering
 
@@ -230,20 +243,23 @@ cross-service atomic permission lease is introduced.
 ## Contract examples and focused checks
 
 The examples in this ADR are illustrative fixtures, not executable validation.
-Existing focused checks substantiate current access and persistence behavior;
-they do not prove the future role mutations or permission-event delivery.
+Focused checks substantiate current access and persistence behavior, DIS-178
+role replacement, and publisher handling for its event payload; they do not
+prove the remaining role mutations or any permission-event consumer.
 
 | Case | Existing evidence | Required follow-up evidence |
 | --- | --- | --- |
 | Current owner/admin decisions, explicit grants, cross-server and denied access, role-grant union, channel visibility, membership loss, current version reads, moderation without send, and channel-kind constraints | [Internal access provider tests](../../tests/integration/test_internal_access_provider.py). | No new behavior is claimed by this ADR. |
 | Same-server references, restricted role deletion, positive versions, scoped persistence, and rollback invariants | [Community schema tests](../../tests/integration/test_community_schema.py) and [model tests](../../tests/test_models.py). | These are schema/model evidence, not role mutation or outbox-atomicity evidence. |
-| Existing event envelope, membership routing, suspension mapping, and stable retry IDs | [Community event tests](../../tests/modules/community/test_community_events.py). | They do not prove `permissions_changed` mapping or publication; add that evidence only when a later change enables the publisher type. |
-| Identical permission replacement; already-present grant; absent removal; repeated deletion; rejected command | None for these role mutations. | Future mutation tests under DIS-178, DIS-182, or DIS-190. |
-| Permission edit on an unassigned role; empty or redundant assignment change | None for these role mutations. | Future mutation tests under DIS-178 or DIS-182. |
+| Existing event envelope, membership routing, suspension mapping, and stable retry IDs | [Community event tests](../../tests/modules/community/test_community_events.py). | The same suite now covers selection, canonical timestamps, the minimal role-invalidation payload, and stable role-event retry content; mute payload coverage remains. No consumer behavior is claimed. |
+| Identical permission replacement, stale identical input, rejected command, and rollback | [Role replacement integration tests](../../tests/integration/test_role_permissions.py). | These tests cover unchanged state for no-ops and rejections, stale-before-no-op conflicts, and adapter-failure rollback; they are references to evidence, not a claim that validation passed. |
+| Permission edit on an unassigned, empty, or grant-redundant role | [Role replacement integration tests](../../tests/integration/test_role_permissions.py). | Real replacements still advance once and store one event without member fan-out. |
 | Deleting multiple assignments and permissions advances once and stores one version-13 event | The contract example is illustrative; current deletion FKs require explicit child removal. | Future mutation test under DIS-190. |
-| Concurrent committed role mutations receive distinct increments; rollback leaves no version or intent | The suspension repository demonstrates the existing server-first lock and atomic state/version/event pattern, but does not prove role mutation behavior. | Future mutation tests under DIS-178, DIS-182, or DIS-190. |
-| Default-role assignment on a join remains inside its membership event, without a synthetic permission event | Existing join/bootstrap behavior remains owned by DIS-127; default-role selection remains owned by DIS-186. | Preserve join coverage there; add no permission-event assertion to this contract-only change. |
-| Stable retry of this event, duplicate or reversed delivery, lower/higher versions, gaps, malformed fields, conflicting ID/version, and permission version 12 before membership version 11 | Current event tests cover existing event types only; no permission consumer is implemented. | Future publisher tests when enabled and consumer tests under separately scoped consumer work. |
+| Concurrent role replacements receive distinct server increments; stale same-role writers conflict; a rolled-back contender consumes no revision or event | [Role replacement concurrency tests](../../tests/integration/test_role_permission_concurrency.py). | The tests exercise the server-first fence, current-state rechecks after waiting, rollback, and independent-server progress. They do not establish consumer ordering or delivery completion. |
+| Default-role assignment on a join remains inside its membership event, without a synthetic permission event | Existing join/bootstrap behavior remains owned by DIS-127; default-role selection remains owned by DIS-186. | DIS-178 does not change joins or default selection; permission replacement emits no per-join event. |
+| Stable retry and canonical role-event payload | [Community event tests](../../tests/modules/community/test_community_events.py). | Publisher selection, the four-field role payload, UTC timestamp normalization, and stable ID/body across broker retry are covered. |
+| Duplicate or reversed delivery, lower/higher versions, gaps, malformed fields, conflicting ID/version, and permission version 12 before membership version 11 | No permission-change consumer is implemented. | Consumer parsing, ordering, and recovery remain separately scoped work. |
 
-No endpoint, publisher, or consumer tests are added by this documentation
-decision. Testing and implementation are not routed for DIS-246.
+DIS-178 adds role replacement, transaction, concurrency, and publisher tests.
+This ADR does not claim that a downstream permission-change consumer or
+proactive client/session refresh is implemented.

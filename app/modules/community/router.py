@@ -31,6 +31,7 @@ from app.modules.community.roles import (
     create_role,
     list_roles,
     remove_role,
+    replace_role_permissions,
     select_default_role,
 )
 from app.modules.community.schemas import (
@@ -54,6 +55,7 @@ from app.modules.community.schemas import (
     MemberMuteResponse,
     MemberRoleResponse,
     RedeemInvitationRequest,
+    ReplaceRolePermissionsRequest,
     RoleListQuery,
     RoleListResponse,
     RoleResponse,
@@ -534,6 +536,45 @@ async def remove_role_endpoint(
 ) -> MemberRoleResponse:
     """Delegate the bodyless removal and return only after its transaction commits."""
     result = await remove_role(session, user_id, server_id, membership_id, role_id)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.put(
+    "/{server_id}/roles/{role_id}/permissions",
+    response_model=RoleResponse,
+    summary="Replace a server role's explicit permissions",
+    description=(
+        "Replace the complete explicit grant set for an existing role; an empty list "
+        "removes every grant. Supply the current positive role version, which changes "
+        "once for a real replacement and conflicts when stale, including on a no-op. "
+        "Current owners and administrators may choose any allowlisted set. A "
+        "manage_roles-only member must already hold every current and desired grant. "
+        "Removing administrator is rejected when the actor's current membership is "
+        "assigned the target role, including for owners and other administrators. "
+        "A committed edit advances the server access version and stages one asynchronous "
+        "invalidation event; fresh Servers access queries use the committed grants, "
+        "while broker delivery and client refresh are not guaranteed by this response. "
+        "Successes and expected errors use Cache-Control: no-store."
+    ),
+    responses={
+        401: {"description": "Invalid trusted user identity"},
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server not found or role not found"},
+        409: {"description": "Role version conflict or own administrator guard"},
+        422: {"description": "Invalid body or server/role UUID"},
+    },
+)
+async def replace_role_permissions_endpoint(
+    server_id: UUID,
+    role_id: UUID,
+    body: ReplaceRolePermissionsRequest,
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> RoleResponse:
+    """Delegate the protected replacement and keep its member-specific result private."""
+    result = await replace_role_permissions(session, user_id, server_id, role_id, body)
     response.headers["Cache-Control"] = "no-store"
     return result
 
