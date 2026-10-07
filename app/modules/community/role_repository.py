@@ -10,7 +10,8 @@ in the caller-owned transaction.
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import and_, delete as sql_delete, func, or_, select
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy import delete as sql_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community.models import (

@@ -35,13 +35,9 @@ def _is_administrative_path(request: Request) -> bool:
         return False
     segments = path.split("/")
     return (
-        len(segments) == 6 and segments[5] in {"roles", "default-role"}
-    ) or (
-        len(segments) == 7 and segments[5] == "roles"
-    ) or (
-        len(segments) == 8
-        and segments[5] == "roles"
-        and segments[7] == "permissions"
+        (len(segments) == 6 and segments[5] in {"roles", "default-role"})
+        or (len(segments) == 7 and segments[5] == "roles")
+        or (len(segments) == 8 and segments[5] == "roles" and segments[7] == "permissions")
     )
 
 
