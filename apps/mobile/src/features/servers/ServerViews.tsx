@@ -675,6 +675,8 @@ export function ChannelRoute({
         channelTopic={channel.topic}
         channelId={channelId}
         adapter={messagesAdapter}
+        canManageMessages={state.data.canManageMessages === true}
+        refreshNavigation={state.retry}
         unreadAdapter={unreadAdapter}
         back={back}
       />
