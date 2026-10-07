@@ -268,8 +268,8 @@ async def role_state(runtime_engine):
 async def default_role_candidate(invitation_client, runtime_engine, fixture_community_cleanup):
     """Create through the catalog API, then seed distinguishable disposable grants.
 
-    Permission editing belongs to another issue. Fixture-only replacement gives
-    selection tests an unassigned target whose grants differ from bootstrap.
+    Fixture-only replacement gives selection tests an unassigned target whose
+    grants differ from bootstrap; permission-edit behavior has focused tests.
     The shared community teardown owns candidates and any later join assignments,
     even if grant seeding or a test fails after the catalog API commits the role.
     """
@@ -292,3 +292,72 @@ async def default_role_candidate(invitation_client, runtime_engine, fixture_comm
         return role_id
 
     return candidate
+
+
+@pytest_asyncio.fixture
+async def role_edit_community(runtime_engine, role_community):
+    """Add a second current assignee without inventing assignment HTTP behavior."""
+    c = role_community
+    factory = create_session_factory(runtime_engine)
+    peer = uuid4()
+    async with factory.begin() as session:
+        membership = Membership(server_id=c.server_id, user_id=peer)
+        session.add(membership)
+        await session.flush([membership])
+        session.add(
+            MembershipRole(
+                server_id=c.server_id, membership_id=membership.id, role_id=c.default_role_id
+            )
+        )
+        channels = (
+            await session.execute(
+                select(Channel.id, Channel.kind).where(Channel.server_id == c.server_id)
+            )
+        ).all()
+    c.peer = peer
+    c.memberships[peer] = membership.id
+    c.text_channel = next(row.id for row in channels if row.kind == "text")
+    c.voice_channel = next(row.id for row in channels if row.kind == "voice")
+    return c
+
+
+@pytest_asyncio.fixture
+async def role_edit_state(runtime_engine, role_state):
+    """Include audit and row identity so no-op and rollback cannot hide a rewrite."""
+    factory = create_session_factory(runtime_engine)
+
+    async def snapshot(server_id):
+        state = await role_state(server_id)
+        async with factory() as session:
+            state["role_audit"] = (
+                await session.execute(
+                    select(Role.id, Role.created_at, Role.updated_at)
+                    .where(Role.server_id == server_id)
+                    .order_by(Role.id)
+                )
+            ).all()
+            state["memberships"] = (
+                await session.execute(
+                    select(Membership.id, Membership.user_id, Membership.joined_at)
+                    .where(Membership.server_id == server_id)
+                    .order_by(Membership.id)
+                )
+            ).all()
+            state["event_rows"] = (
+                await session.execute(
+                    select(
+                        CommunityOutbox.id,
+                        CommunityOutbox.server_id,
+                        CommunityOutbox.access_version,
+                        CommunityOutbox.event_type,
+                        CommunityOutbox.payload,
+                        CommunityOutbox.created_at,
+                        CommunityOutbox.published_at,
+                    )
+                    .where(CommunityOutbox.server_id == server_id)
+                    .order_by(CommunityOutbox.id)
+                )
+            ).all()
+        return state
+
+    return snapshot

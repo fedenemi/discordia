@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI
 
@@ -19,6 +20,29 @@ from app.modules.community.community_events import (
 )
 from app.modules.community.internal_router import router as internal_community_router
 from app.modules.community.router import router as community_router
+
+
+def _preserve_exact_role_version_openapi_limit(application: FastAPI) -> FastAPI:
+    """Keep the signed-bigint maximum exact in the final application OpenAPI.
+
+    Pydantic emits the exact integer bound, but FastAPI normalizes the whole
+    document through an OpenAPI model whose ``maximum`` field is a float; the
+    largest signed 64-bit integer therefore rounds up in the published schema.
+    Wrap FastAPI's existing cached composer and correct only this request field
+    after normalization. Runtime validation and all other OpenAPI contracts stay
+    under their existing owners.
+    """
+    original_openapi = application.openapi
+
+    def openapi_with_exact_role_version_limit() -> dict[str, Any]:
+        """Patch the normalized cached document before it is returned or served."""
+        document = original_openapi()
+        request_schema = document["components"]["schemas"]["ReplaceRolePermissionsRequest"]
+        request_schema["properties"]["version"]["maximum"] = 2**63 - 1
+        return document
+
+    application.openapi = openapi_with_exact_role_version_limit
+    return application
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -83,4 +107,4 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(internal_community_router, tags=["internal"])
 
-    return application
+    return _preserve_exact_role_version_openapi_limit(application)
