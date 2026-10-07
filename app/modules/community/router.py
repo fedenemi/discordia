@@ -1,4 +1,4 @@
-"""HTTP transport for server and channel operations."""
+"""Public HTTP transport for community, role, invitation, and moderation operations."""
 
 from typing import Annotated
 from uuid import UUID
@@ -22,8 +22,19 @@ from app.modules.community.deps import (
     get_administrative_actor,
     get_current_user_id,
     get_invitation_service,
+    get_moderation_service,
 )
 from app.modules.community.invitations import InvitationService, InvitationUnavailableError
+from app.modules.community.moderation import ModerationService
+from app.modules.community.roles import (
+    assign_role,
+    create_role,
+    delete_role,
+    list_roles,
+    remove_role,
+    replace_role_permissions,
+    select_default_role,
+)
 from app.modules.community.schemas import (
     AdminServerListQuery,
     AdminServerListResponse,
@@ -34,13 +45,23 @@ from app.modules.community.schemas import (
     CreateChannelRequest,
     CreatedInvitationResponse,
     CreateInvitationRequest,
+    CreateMemberMuteRequest,
+    CreateRoleRequest,
     CreateServerRequest,
     CreateServerResponse,
     DeleteChannelRequest,
+    DeleteRoleRequest,
     InvitationJoinResponse,
     InvitationPageRequest,
     InvitationPageResponse,
+    MemberMuteResponse,
+    MemberRoleResponse,
     RedeemInvitationRequest,
+    ReplaceRolePermissionsRequest,
+    RoleListQuery,
+    RoleListResponse,
+    RoleResponse,
+    SelectDefaultRoleRequest,
     ServerListQuery,
     ServerListResponse,
     ServerNavigationResponse,
@@ -371,6 +392,256 @@ async def reactivate_server_endpoint(
 
 
 @router.get(
+    "/{server_id}/roles",
+    response_model=RoleListResponse,
+    summary="List the current server role catalog",
+    description=(
+        "Return bounded role metadata to any current member of an active server. "
+        "Pages use ascending hierarchy_position and role UUID; the cursor is the "
+        "last role UUID from the preceding page and is not an authorization token. "
+        "Every page reflects current state, and a removed or invalid cursor requires "
+        "restarting from the first page."
+    ),
+    responses={
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server not found"},
+        422: {"description": "Invalid query or role list cursor"},
+    },
+)
+async def list_roles_endpoint(
+    server_id: UUID,
+    query: Annotated[RoleListQuery, Query()],
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> RoleListResponse:
+    """Keep current membership-dependent catalog pages out of shared caches."""
+    result = await list_roles(session, user_id, server_id, query.limit, query.cursor)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.post(
+    "/{server_id}/roles",
+    response_model=RoleResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a server role",
+    description=(
+        "Create an unassigned, non-default role with the five bootstrap member "
+        "grants. Current owners and administrators may create it; a manage_roles "
+        "member must already hold every initial grant. The unwrapped response uses "
+        "the common seven-field role object."
+    ),
+    responses={
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server not found"},
+        422: {"description": "Invalid role name or request fields"},
+    },
+)
+async def create_role_endpoint(
+    server_id: UUID,
+    body: CreateRoleRequest,
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> RoleResponse:
+    """Delegate role policy and return only after its transaction commits."""
+    result = await create_role(session, user_id, server_id, body)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.put(
+    "/{server_id}/default-role",
+    response_model=RoleResponse,
+    summary="Select the default role for future members",
+    description=(
+        "Select an existing role in this server for subsequently joined members. "
+        "Current owners and administrators may select any role; a manage_roles "
+        "member must already hold every explicit grant on the selected role. "
+        "Existing assignments and role/access versions are unchanged."
+    ),
+    responses={
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server or role not found"},
+        422: {"description": "Invalid role ID or request fields"},
+    },
+)
+async def select_default_role_endpoint(
+    server_id: UUID,
+    body: SelectDefaultRoleRequest,
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> RoleResponse:
+    """Delegate the locked selection and return only after its commit succeeds."""
+    result = await select_default_role(session, user_id, server_id, body)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.delete(
+    "/{server_id}/roles/{role_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    summary="Delete a server role",
+    response_description=("Role, assignments, and grants deleted; the response body is empty."),
+    description=(
+        "Delete a non-default role using the required JSON body containing its last "
+        "observed positive signed 64-bit version. Assignments and explicit grants "
+        "are removed atomically. Owners and administrators bypass the limited "
+        "manager grant ceiling; managers must already hold every target grant. "
+        "Select a replacement before deleting the current default."
+    ),
+    responses={
+        403: {"description": "Missing required permission"},
+        404: {
+            "description": (
+                "Server not found (inaccessible, suspended, or non-member) or "
+                "Role not found (absent or cross-server)"
+            )
+        },
+        409: {
+            "description": (
+                "Default role cannot be deleted or Role version conflict; selected "
+                "default rejection takes precedence when both apply"
+            )
+        },
+        422: {"description": "Invalid server/role UUID or version body"},
+    },
+)
+async def delete_role_endpoint(
+    server_id: UUID,
+    role_id: UUID,
+    body: DeleteRoleRequest,
+    user_id: CurrentUserId,
+    session: DbSession,
+) -> Response:
+    """Keep Gateway identity and validated command data separate from policy.
+
+    The Gateway ingress supplies the trusted identity consumed by
+    ``CurrentUserId``; typed UUID path fields and ``DeleteRoleRequest`` carry
+    only the target and revision, never the actor. The service rechecks current
+    membership, authority, and role scope, then commits its transaction.
+    Awaiting it means this handler sends 204 only after assignment/grant cleanup,
+    the access-version increment, and the outbox intent commit together.
+
+    This mutation depends on current membership and permissions, so success uses
+    ``no-store``. The shared error handler applies the same rule to expected
+    identity, validation, and domain failures on this role-resource path.
+    ``DbSession`` is request-scoped and does not commit automatically; if flush
+    or commit fails, dependency teardown rolls back unfinished work and this
+    handler returns no success response.
+    """
+    await delete_role(session, user_id, server_id, role_id, body)
+    return Response(
+        status_code=status.HTTP_204_NO_CONTENT,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.put(
+    "/{server_id}/members/{membership_id}/roles/{role_id}",
+    response_model=MemberRoleResponse,
+    summary="Assign a role to a current membership incarnation",
+    description=(
+        "Assign one server-scoped role to the target's current membership incarnation. "
+        "An existing assignment returns the same 200 response after current checks. "
+        "The actor comes from Gateway identity; Servers rechecks role-management authority "
+        "and target scope before committing a real change."
+    ),
+    responses={
+        401: {"description": "Invalid trusted Gateway identity"},
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server, member, or role not found"},
+        422: {"description": "Invalid UUID path parameter or trusted identity"},
+    },
+)
+async def assign_role_endpoint(
+    server_id: UUID,
+    membership_id: UUID,
+    role_id: UUID,
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> MemberRoleResponse:
+    """Delegate the bodyless grant and return only after its transaction commits."""
+    result = await assign_role(session, user_id, server_id, membership_id, role_id)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.delete(
+    "/{server_id}/members/{membership_id}/roles/{role_id}",
+    response_model=MemberRoleResponse,
+    summary="Remove a role from a current membership incarnation",
+    description=(
+        "Remove one server-scoped role from the target's current membership incarnation. "
+        "An absent assignment returns the same 200 response after current checks. Other "
+        "assigned roles retain their grants; the selected default is not implicit. The "
+        "actor comes from Gateway identity and Servers rechecks current authority."
+    ),
+    responses={
+        401: {"description": "Invalid trusted Gateway identity"},
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server, member, or role not found"},
+        422: {"description": "Invalid UUID path parameter or trusted identity"},
+    },
+)
+async def remove_role_endpoint(
+    server_id: UUID,
+    membership_id: UUID,
+    role_id: UUID,
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> MemberRoleResponse:
+    """Delegate the bodyless removal and return only after its transaction commits."""
+    result = await remove_role(session, user_id, server_id, membership_id, role_id)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.put(
+    "/{server_id}/roles/{role_id}/permissions",
+    response_model=RoleResponse,
+    summary="Replace a server role's explicit permissions",
+    description=(
+        "Replace the complete explicit grant set for an existing role; an empty list "
+        "removes every grant. Supply the current positive role version, which changes "
+        "once for a real replacement and conflicts when stale, including on a no-op. "
+        "Current owners and administrators may choose any allowlisted set. A "
+        "manage_roles-only member must already hold every current and desired grant. "
+        "Removing administrator is rejected when the actor's current membership is "
+        "assigned the target role, including for owners and other administrators. "
+        "A committed edit advances the server access version and stages one asynchronous "
+        "invalidation event; fresh Servers access queries use the committed grants, "
+        "while broker delivery and client refresh are not guaranteed by this response. "
+        "Successes and expected errors use Cache-Control: no-store."
+    ),
+    responses={
+        401: {"description": "Invalid trusted user identity"},
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server not found or role not found"},
+        409: {"description": "Role version conflict or own administrator guard"},
+        422: {"description": "Invalid body or server/role UUID"},
+    },
+)
+async def replace_role_permissions_endpoint(
+    server_id: UUID,
+    role_id: UUID,
+    body: ReplaceRolePermissionsRequest,
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> RoleResponse:
+    """Delegate the protected replacement and keep its member-specific result private."""
+    result = await replace_role_permissions(session, user_id, server_id, role_id, body)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.get(
     "/{server_id}",
     response_model=ServerNavigationResponse,
     summary="Get accessible server navigation data",
@@ -493,6 +764,87 @@ async def delete_channel_endpoint(
 ) -> ChannelDeletionResponse:
     """Delete a channel after authorization and explicit confirmation."""
     return await delete_channel(session, user_id, server_id, channel_id, body)
+
+
+Moderation = Annotated[ModerationService, Depends(get_moderation_service)]
+
+
+@router.post(
+    "/{server_id}/members/{membership_id}/mutes",
+    response_model=MemberMuteResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Temporarily restrict a member's send and speak permissions",
+    responses={
+        200: {"description": "Existing result for the same request identity"},
+        403: {"description": "Missing required permission or hierarchy"},
+        404: {"description": "Member mute unavailable"},
+        409: {"description": "Member already has an active mute"},
+        422: {"description": "Invalid request or expiry"},
+    },
+)
+async def apply_member_mute_endpoint(
+    server_id: UUID,
+    membership_id: UUID,
+    body: CreateMemberMuteRequest,
+    user_id: CurrentUserId,
+    moderation: Moderation,
+    response: Response,
+) -> MemberMuteResponse:
+    """Return only after mute state, access version, and event intent commit."""
+    result, created = await moderation.apply(
+        server_id,
+        user_id,
+        membership_id,
+        request_id=body.request_id,
+        expires_at=body.expires_at,
+        reason=body.reason,
+    )
+    response.status_code = 201 if created else 200
+    response.headers["Cache-Control"] = "no-store"
+    return MemberMuteResponse.model_validate(result)
+
+
+@router.get(
+    "/{server_id}/members/{membership_id}/mutes/current",
+    response_model=MemberMuteResponse,
+    summary="Read the member's current effective mute",
+    responses={
+        403: {"description": "Missing required permission or hierarchy"},
+        404: {"description": "Member mute unavailable"},
+    },
+)
+async def get_current_member_mute_endpoint(
+    server_id: UUID,
+    membership_id: UUID,
+    user_id: CurrentUserId,
+    moderation: Moderation,
+    response: Response,
+) -> MemberMuteResponse:
+    """Recheck moderator authority and database-time expiry on every request."""
+    result = await moderation.current(server_id, user_id, membership_id)
+    response.headers["Cache-Control"] = "no-store"
+    return MemberMuteResponse.model_validate(result)
+
+
+@router.delete(
+    "/{server_id}/members/{membership_id}/mutes/{mute_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Revoke one retained member mute",
+    responses={
+        403: {"description": "Missing required permission or hierarchy"},
+        404: {"description": "Member mute unavailable"},
+    },
+)
+async def revoke_member_mute_endpoint(
+    server_id: UUID,
+    membership_id: UUID,
+    mute_id: UUID,
+    user_id: CurrentUserId,
+    moderation: Moderation,
+) -> Response:
+    """Acknowledge only a committed revoke or authorized idempotent replay."""
+    await moderation.revoke(server_id, user_id, membership_id, mute_id)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 Invitations = Annotated[InvitationService, Depends(get_invitation_service)]

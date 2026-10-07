@@ -800,8 +800,8 @@ async def test_database_constraint_names_match_mapped_names(
                       AND table_record.relname IN (
                           'servers', 'memberships', 'invitations', 'categories',
                           'channels', 'roles', 'role_permissions', 'membership_roles',
-                          'server_bans', 'ownership_transfers', 'channel_deletions',
-                          'community_outbox'
+                          'server_bans', 'member_mutes', 'ownership_transfers',
+                          'channel_deletions', 'community_outbox'
                       )
                       AND constraint_record.contype IN ('c', 'f')
                     """
@@ -819,11 +819,14 @@ async def test_runtime_role_has_approved_dml_and_read_only_migration_history(
 ) -> None:
     async with runtime_engine.connect() as connection:
         business_privileges = {
-            privilege: await connection.scalar(
-                text("SELECT has_table_privilege(current_user, 'servers', :privilege)"),
-                {"privilege": privilege},
-            )
-            for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE")
+            table_name: {
+                privilege: await connection.scalar(
+                    text("SELECT has_table_privilege(current_user, :table_name, :privilege)"),
+                    {"table_name": table_name, "privilege": privilege},
+                )
+                for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE")
+            }
+            for table_name in ("servers", "member_mutes")
         }
         history_privileges = {
             privilege: await connection.scalar(
@@ -833,7 +836,11 @@ async def test_runtime_role_has_approved_dml_and_read_only_migration_history(
             for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE")
         }
 
-    assert all(business_privileges.values())
+    assert all(
+        granted
+        for table_privileges in business_privileges.values()
+        for granted in table_privileges.values()
+    )
     assert history_privileges == {
         "SELECT": True,
         "INSERT": False,
@@ -895,7 +902,8 @@ def test_real_readiness_is_bounded_and_recovers(
             health,
             "SCHEMA_READINESS_QUERY",
             "SELECT $1 = $1 AS revision_ready, pg_sleep(30) IS NULL AS schema_ready, "
-            "true AS visibility_index_ready, true AS category_name_unique_ready",
+            "true AS visibility_index_ready, true AS category_name_unique_ready, "
+            "true AS member_mutes_index_ready",
         )
         started_at = time.monotonic()
         unavailable_response = client.get("/readyz")
@@ -949,7 +957,7 @@ async def test_category_uniqueness_migration_round_trip(
         else:
             assert completed.returncode != 0
 
-    assert await migration_state() == ("0006_server_suspension", True, True)
+    assert await migration_state() == ("0007_member_mutes", True, True)
 
     run_migration("downgrade", "0003_owner_membership_backfill")
     assert await migration_state() == ("0003_owner_membership_backfill", True, False)
@@ -988,7 +996,7 @@ async def test_category_uniqueness_migration_round_trip(
             )
 
     run_migration("upgrade", "head")
-    assert await migration_state() == ("0006_server_suspension", True, True)
+    assert await migration_state() == ("0007_member_mutes", True, True)
 
     with TestClient(create_app(integration_database.runtime)) as client:
         assert client.get("/readyz").status_code == 200

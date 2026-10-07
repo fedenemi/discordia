@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0006_server_suspension"
+EXPECTED_DATABASE_REVISION = "0007_member_mutes"
 
 SCHEMA_READINESS_QUERY = """
     SELECT
@@ -25,6 +25,7 @@ SCHEMA_READINESS_QUERY = """
         AND to_regclass('public.role_permissions') IS NOT NULL
         AND to_regclass('public.membership_roles') IS NOT NULL
         AND to_regclass('public.server_bans') IS NOT NULL
+        AND to_regclass('public.member_mutes') IS NOT NULL
         AND to_regclass('public.ownership_transfers') IS NOT NULL
         AND to_regclass('public.channel_deletions') IS NOT NULL
         AND to_regclass('public.community_outbox') IS NOT NULL AS schema_ready,
@@ -38,7 +39,15 @@ SCHEMA_READINESS_QUERY = """
             SELECT 1
             FROM pg_constraint
             WHERE conname = 'uq_categories_server_id_name'
-        ) AS category_name_unique_ready
+        ) AS category_name_unique_ready,
+        EXISTS (
+            SELECT 1
+            FROM pg_class
+            WHERE oid = to_regclass(
+                'public.ix_member_mutes_server_membership_expires_at'
+            )
+              AND relkind = 'i'
+        ) AS member_mutes_index_ready
     """
 
 
@@ -81,9 +90,14 @@ async def _database_is_ready(request: Request) -> bool:
         schema_ready,
         visibility_index_ready,
         category_name_unique_ready,
+        member_mutes_index_ready,
     ) = result
     return bool(
-        revision_ready and schema_ready and visibility_index_ready and category_name_unique_ready
+        revision_ready
+        and schema_ready
+        and visibility_index_ready
+        and category_name_unique_ready
+        and member_mutes_index_ready
     )
 
 

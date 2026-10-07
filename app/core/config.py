@@ -152,11 +152,11 @@ class CloudinarySettings(BaseModel):
 
 
 class RabbitMqSettings(BaseModel):
-    """Configure the local durable channel-deletion transport.
+    """Configure durable community event publication and deletion receipts.
 
-    An absent broker leaves deletion intent in PostgreSQL's outbox. Once configured,
-    the publisher retries that intent with its stable event ID; the consumer receives
-    independently committed acknowledgements from the two data owners.
+    An absent broker leaves committed membership, permission, and deletion intent in
+    PostgreSQL's outbox. Once configured, the publisher retries each stable event ID;
+    the consumer also receives deletion acknowledgements from the two data owners.
     """
 
     host: str = Field(min_length=1)

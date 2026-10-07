@@ -1,7 +1,7 @@
 """Checks for the durable deletion publication and receipt boundaries."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -32,6 +32,57 @@ class FakeSession:
 
     async def scalar(self, _statement):
         return self.row
+
+
+async def test_minimal_role_invalidation_is_selected_and_retries_identical_wire_content():
+    """The role producer needs no mute recipient or effective deadline to publish."""
+    event_id, server_id, actor_id = (uuid4() for _ in range(3))
+    changed_at = datetime(2026, 10, 6, 18, 30, tzinfo=timezone(timedelta(hours=-3)))
+    payload = {
+        "server_id": str(server_id),
+        "access_version": 12,
+        "actor_id": str(actor_id),
+        "changed_at": changed_at.isoformat(),
+    }
+    row = SimpleNamespace(
+        id=event_id,
+        server_id=server_id,
+        access_version=12,
+        event_type="servers.permissions_changed.v1",
+        created_at=changed_at,
+        payload=dict(payload),
+        attempt_count=0,
+        available_at=changed_at,
+        published_at=None,
+        last_error_code=None,
+    )
+
+    class SelectingSession(FakeSession):
+        async def scalar(self, statement):
+            parameters = statement.compile().params.values()
+            assert any(
+                isinstance(value, (list, tuple)) and row.event_type in value for value in parameters
+            ), "The existing worker must select permissions_changed rows"
+            return self.row
+
+    publisher = AsyncMock()
+    publisher.publish.side_effect = [RuntimeError("test-only broker unavailable"), None]
+    worker = CommunityOutboxPublisherWorker(lambda: SelectingSession(row), publisher, 1)
+    assert await worker.run_once() is True
+    assert row.published_at is None and row.last_error_code == "rabbitmq_unavailable"
+    assert row.payload == payload and row.id == event_id and row.attempt_count == 1
+    assert await worker.run_once() is True
+    assert row.published_at is not None and row.attempt_count == 2
+    first, second = publisher.publish.call_args_list
+    assert first.args == second.args
+    assert first.args[:3] == (event_id, changed_at, "servers.permissions_changed.v1")
+    assert json.loads(first.args[3]) == {
+        "id": str(event_id),
+        "type": "servers.permissions_changed.v1",
+        "occurred_at": "2026-10-06T21:30:00Z",
+        "payload": payload | {"changed_at": "2026-10-06T21:30:00Z"},
+    }
+    assert row.payload == payload
 
 
 async def test_outbox_keeps_same_event_for_retry_after_broker_failure() -> None:
@@ -122,7 +173,6 @@ async def test_access_change_event_is_published_for_session_invalidation() -> No
     worker = CommunityOutboxPublisherWorker(lambda: FakeSession(row), publisher, 1)
 
     assert await worker.run_once() is True
-
     assert publisher.publish.call_args.args[2] == "servers.access_changed.v1"
     body = json.loads(publisher.publish.call_args.args[3])
     assert body["type"] == "servers.access_changed.v1"
@@ -132,6 +182,54 @@ async def test_access_change_event_is_published_for_session_invalidation() -> No
         "suspended": True,
         "actor_user_id": str(actor_id),
         "acted_at": acted_at.isoformat().replace("+00:00", "Z"),
+    }
+
+
+async def test_permissions_event_keeps_invalidation_payload_and_stable_identity() -> None:
+    event_id, server_id, user_id, membership_id, actor_id = (uuid4() for _ in range(5))
+    changed_at = datetime.now(UTC)
+    effective_until = changed_at.replace(microsecond=0)
+    row = SimpleNamespace(
+        id=event_id,
+        event_type="servers.permissions_changed.v1",
+        created_at=changed_at,
+        payload={
+            "server_id": str(server_id),
+            "user_id": str(user_id),
+            "membership_id": str(membership_id),
+            "access_version": 4,
+            "permissions": ["send_messages", "speak"],
+            "restricted": True,
+            "effective_until": effective_until.isoformat(),
+            "actor_id": str(actor_id),
+            "changed_at": changed_at.isoformat(),
+        },
+        access_version=4,
+        attempt_count=0,
+        available_at=changed_at,
+        published_at=None,
+        last_error_code=None,
+    )
+    publisher = AsyncMock()
+    worker = CommunityOutboxPublisherWorker(lambda: FakeSession(row), publisher, 1)
+
+    assert await worker.run_once() is True
+    assert publisher.publish.call_args.args[0] == event_id
+    assert publisher.publish.call_args.args[2] == "servers.permissions_changed.v1"
+    body = json.loads(publisher.publish.call_args.args[3])
+    assert body["id"] == str(event_id)
+    assert body["type"] == "servers.permissions_changed.v1"
+    assert body["occurred_at"].endswith("Z")
+    assert body["payload"] == {
+        "server_id": str(server_id),
+        "user_id": str(user_id),
+        "membership_id": str(membership_id),
+        "access_version": 4,
+        "permissions": ["send_messages", "speak"],
+        "restricted": True,
+        "effective_until": effective_until.isoformat().replace("+00:00", "Z"),
+        "actor_id": str(actor_id),
+        "changed_at": changed_at.isoformat().replace("+00:00", "Z"),
     }
 
 

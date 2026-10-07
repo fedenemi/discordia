@@ -1,4 +1,4 @@
-"""Request and response schemas for server creation and access decisions."""
+"""Strict schemas for community creation, roles, moderation, and access decisions."""
 
 import base64
 import binascii
@@ -13,12 +13,27 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StrictInt,
     field_validator,
     model_validator,
 )
 
-AccessPermission = Literal["view_channels", "send_messages", "connect_voice", "manage_messages"]
+AccessPermission = Literal[
+    "view_channels", "send_messages", "connect_voice", "speak", "manage_messages"
+]
+RolePermissionName = Literal[
+    "administrator",
+    "ban_members",
+    "connect_voice",
+    "create_invites",
+    "manage_channels",
+    "manage_messages",
+    "manage_roles",
+    "send_messages",
+    "speak",
+    "view_channels",
+]
 
 _CURSOR_PREFIX = "v1."
 _MAX_CURSOR_LENGTH = 512
@@ -97,10 +112,11 @@ class ChannelAccessDecisionRequest(BaseModel):
         default="view_channels",
         description=(
             "Single-channel decision: send_messages and manage_messages require a text channel; "
-            "connect_voice requires a voice channel. Ordinary members need view_channels and "
-            "the requested permission, possibly from different roles. Message moderation does "
+            "connect_voice and speak require a voice channel. Ordinary members need view_channels "
+            "and the requested permission, possibly from different roles. Message moderation does "
             "not require send_messages. Owners and administrators bypass grants, never channel "
-            "kind or current membership."
+            "kind or current membership. A current temporary mute still denies send_messages and "
+            "speak."
         ),
     )
     limit: StrictInt | None = Field(default=None, ge=1, le=100)
@@ -164,6 +180,33 @@ class ChannelVisibilityResponse(BaseModel):
     access_version: int = Field(gt=0)
     text_channel_ids: list[UUID]
     next_cursor: str | None
+
+
+class CreateMemberMuteRequest(BaseModel):
+    """Create one retry-safe temporary restriction from gateway-authenticated input."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: UUID
+    expires_at: AwareDatetime
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class MemberMuteResponse(BaseModel):
+    """Return retained mute state without exposing role grants as changed state."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    id: UUID
+    server_id: UUID
+    membership_id: UUID
+    created_by_user_id: UUID
+    request_id: UUID
+    reason: str | None
+    created_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None
+    revoked_by_user_id: UUID | None
 
 
 class CreateServerRequest(BaseModel):
@@ -264,12 +307,13 @@ class NavigationCategoryResponse(BaseModel):
 
 
 class ServerNavigationResponse(BaseModel):
-    """Accessible server, channels, and current deletion affordance."""
+    """Member navigation and current UI hints, never mutation authorization."""
 
     server: NavigationServerResponse
     categories: list[NavigationCategoryResponse]
     channels: list[NavigationChannelResponse]
     can_delete_channels: bool
+    can_manage_messages: bool
 
 
 class AdminServerListQuery(BaseModel):
@@ -353,6 +397,136 @@ class ServerListResponse(BaseModel):
 
     servers: list[NavigationServerResponse]
     next_cursor: UUID | None
+
+
+class CreateRoleRequest(BaseModel):
+    """Accept only a printable role name, preserving its visible spelling.
+
+    Validate the complete string before trimming so a control character at an
+    edge cannot disappear and turn invalid input into a valid role name.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def name_must_be_printable(cls, value: object) -> object:
+        """Reject controls on the original value before outer spaces are removed."""
+        if not isinstance(value, str):
+            raise ValueError("Role name must be a string")
+        if not all(character.isprintable() for character in value):
+            raise ValueError("Role name must only contain printable characters")
+        return value.strip()
+
+
+class ReplaceRolePermissionsRequest(BaseModel):
+    """Describe a complete permission-set replacement with an exact role revision.
+
+    An empty list removes every explicit grant. Permission names are a mathematical
+    set, so this schema sorts and deduplicates them before the service compares or
+    persists them. ``version`` is strict to prevent JSON coercion from bypassing the
+    optimistic concurrency precondition used by the locked role mutation.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    permissions: list[RolePermissionName] = Field(
+        description="The complete explicit grant set; an empty list removes every grant"
+    )
+    version: StrictInt = Field(
+        ge=1,
+        le=2**63 - 1,
+        json_schema_extra={"maximum": 2**63 - 1},
+        description="The current positive signed-64-bit role version",
+    )
+
+    @field_validator("permissions")
+    @classmethod
+    def permissions_are_sorted_and_unique(cls, value: list[str]) -> list[str]:
+        """Canonicalize grants so input order and duplicates never change meaning."""
+        return sorted(set(value))
+
+
+class RoleResponse(BaseModel):
+    """Expose only the shared seven-field role object and explicit grants."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    server_id: UUID
+    name: str
+    permissions: list[RolePermissionName]
+    hierarchy_position: StrictInt = Field(ge=0)
+    version: StrictInt = Field(gt=0)
+    is_default: StrictBool
+
+    @field_validator("permissions")
+    @classmethod
+    def permissions_are_sorted_and_unique(cls, value: list[str]) -> list[str]:
+        """Keep role objects stable even when callers pass unordered grant rows."""
+        return sorted(set(value))
+
+
+class SelectDefaultRoleRequest(BaseModel):
+    """Accept one existing role UUID as the server's future-join default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role_id: UUID
+
+
+class DeleteRoleRequest(BaseModel):
+    """Require only the caller's last observed role revision for deletion."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: StrictInt = Field(
+        gt=0,
+        le=9223372036854775807,
+        description="Positive signed 64-bit role revision returned by the role catalog",
+        json_schema_extra={"maximum": 9223372036854775807},
+    )
+
+
+class RoleListQuery(BaseModel):
+    """Bound a current role-catalog page and its UUID continuation position."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=100, description="Maximum number of roles to return")
+    cursor: UUID | None = Field(
+        default=None,
+        description="UUID returned for the last role in the preceding page",
+    )
+
+
+class RoleListResponse(BaseModel):
+    """Return one bounded role page and its optional next role UUID."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    roles: list[RoleResponse]
+    next_cursor: UUID | None
+
+
+class MemberRoleResponse(BaseModel):
+    """Expose only the committed role-assignment outcome and access fence."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    server_id: UUID
+    membership_id: UUID = Field(
+        description="The target's current membership incarnation in this server"
+    )
+    role_id: UUID
+    assigned: StrictBool
+    access_version: StrictInt = Field(
+        ge=1,
+        le=2**63 - 1,
+        description="Committed server access version; preserve the full signed 64-bit value",
+    )
 
 
 class CreateChannelRequest(BaseModel):

@@ -177,6 +177,7 @@ async def test_openapi_advertises_voice_decisions(client: AsyncClient) -> None:
         "view_channels",
         "send_messages",
         "connect_voice",
+        "speak",
         "manage_messages",
     ]
     assert permission["default"] == "view_channels"
@@ -217,3 +218,30 @@ async def test_permission_decision_preserves_response_contract(
         if allowed
         else {"allowed": False}
     )
+
+
+async def test_speak_decision_preserves_the_voice_response_contract(
+    client: AsyncClient, session_mock: AsyncMock
+) -> None:
+    body = {**_single_channel_request(), "permission": "speak"}
+    membership_id = uuid4()
+    row = SimpleNamespace(
+        server_id=body["server_id"],
+        membership_id=membership_id,
+        access_version=10,
+        channel_kind="voice",
+    )
+    session_mock.execute.return_value = Mock()
+    session_mock.execute.return_value.one_or_none.return_value = row
+
+    response = await client.post(ENDPOINT, json=body, headers={AUTH_HEADER: AUTH_CREDENTIAL})
+
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {
+        "allowed": True,
+        "server_id": body["server_id"],
+        "membership_id": str(membership_id),
+        "access_version": 10,
+        "text_channel": False,
+    }

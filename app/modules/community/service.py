@@ -184,8 +184,9 @@ async def get_server_navigation(
 
     A missing server and a server unavailable to the requester intentionally
     share one not-found response so this read does not become a discovery API.
-    The deletion flag is a current UI hint from the same permission rule as the
-    mutation; the mutation must recheck because roles can change after this read.
+    Deletion hints describe current role grants, never permission leases. Message
+    moderation requires visibility plus moderation, or owner/admin authority;
+    Communications still checks channel access and authorship on every deletion.
     Categories and each channel's category ID are returned together so clients
     can regroup after a reload, while null continues to mean synthetic General.
     """
@@ -200,11 +201,7 @@ async def get_server_navigation(
     channels = await repository.find_channels_by_server(session, server_id)
     is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
     return ServerNavigationResponse(
-        server=NavigationServerResponse(
-            id=server.id,
-            name=server.name,
-            icon_url=server.icon_url,
-        ),
+        server=NavigationServerResponse(id=server.id, name=server.name, icon_url=server.icon_url),
         categories=[
             NavigationCategoryResponse(id=category.id, name=category.name)
             for category in categories
@@ -221,6 +218,9 @@ async def get_server_navigation(
             for channel in channels
         ],
         can_delete_channels=is_owner or bool(permissions & _CHANNEL_MANAGEMENT_PERMISSIONS),
+        can_manage_messages=is_owner
+        or "administrator" in permissions
+        or {"view_channels", "manage_messages"} <= permissions,
     )
 
 
@@ -466,8 +466,10 @@ async def get_channel_access_decision(
 ) -> ChannelAccessDecisionResponse | None:
     """Return one current channel decision or no row for a safe denial.
 
-    The repository performs membership, ownership, role, server, and channel
-    checks in one statement. Keeping the denial as ``None`` lets the transport
+    The repository performs membership, ownership, role, temporary mute, server,
+    and channel checks in one statement. A current mute overrides even owner or
+    administrator grants for ``send_messages`` and ``speak`` while leaving view
+    and voice admission independent. Keeping denial as ``None`` lets transport
     use the same 404 body for missing and unauthorized resources.
 
     The returned access version describes that statement's snapshot, not a
