@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { restoreMessageFocus } from './MessageActions';
 import { useChannelMessages } from '@discordia/shared';
 
 type Props = { conversation: ReturnType<typeof useChannelMessages> };
@@ -22,9 +23,13 @@ function EditActions({ conversation }: Props) {
 
 export function MessageEditor({ conversation }: Props) {
   const edit = conversation.editing!;
+  const sequence = useRef(
+    conversation.messages.find((message) => message.id === edit.messageId)
+      ?.sequence ?? 0,
+  );
   useEffect(
     () => () => {
-      document.getElementById(`edit-${edit.messageId}`)?.focus();
+      restoreMessageFocus(edit.messageId, sequence.current);
     },
     [edit.messageId],
   );

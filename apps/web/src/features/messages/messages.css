@@ -187,13 +187,6 @@
   color: #a8a8bb;
   font-size: 12px;
 }
-.message-edit-button {
-  grid-column: 3;
-  align-self: start;
-  margin: 0;
-  padding: 6px 10px;
-  font-size: 12px;
-}
 .message-editor {
   margin-top: 8px;
 }
@@ -224,4 +217,84 @@
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
+}
+
+.message-actions-button {
+  grid-column: 3;
+  align-self: start;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 8px;
+  font-size: 24px;
+}
+.message-actions-menu {
+  position: fixed;
+  z-index: 50;
+  display: grid;
+  width: 180px;
+  padding: 6px;
+  gap: 4px;
+  border: 1px solid #505068;
+  border-radius: 10px;
+  background: #202032;
+  box-shadow: 0 8px 24px #0008;
+}
+.message-actions-menu button {
+  text-align: left;
+}
+.message-confirmation-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: #000a;
+}
+.message-confirmation {
+  width: min(100%, 440px);
+  padding: 24px;
+  border: 1px solid #505068;
+  border-radius: 16px;
+  background: #202032;
+  color: #f5f5fa;
+}
+.message-confirmation [role='alert'] {
+  color: #ffb1b9;
+}
+
+:is(
+  .message-actions-menu,
+  .message-confirmation,
+  .message-confirmation-backdrop
+) {
+  box-sizing: border-box;
+}
+:is(.message-actions-menu, .message-confirmation) button {
+  cursor: pointer;
+  min-height: 44px;
+  border: 1px solid #38394e;
+  border-radius: 10px;
+  padding: 10px 16px;
+  background: #242437;
+  color: #f5f5fa;
+  font: inherit;
+}
+:is(.message-actions-menu, .message-confirmation) button:hover {
+  background: #303047;
+}
+:is(.message-actions-menu, .message-confirmation) button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+:is(.message-actions-menu, .message-confirmation) :focus-visible {
+  outline: 3px solid #a7aaff;
+  outline-offset: 4px;
+}
+.message-confirmation .servers-danger {
+  background: #a52e44;
+  color: #fff;
+}
+.message-confirmation .servers-danger:hover {
+  background: #b94259;
 }

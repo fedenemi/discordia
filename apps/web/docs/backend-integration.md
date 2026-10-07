@@ -205,6 +205,14 @@ server. Servers uses the same `404` for invalid links and bans; Web cannot revea
 which condition applies. The page offers an explicit Android handoff to the
 native `discordia://invite` route. See the [Web joining decision](../../../docs/adr/0004-web-invitation-entry.md).
 
+## Message deletion
+
+Both clients consume Servers' `can_manage_messages` navigation hint and the
+existing Communications deletion command, acknowledgement, and tombstones.
+Shared owns selection, confirmation state, serialized mutations, and complete
+history reconciliation; each platform presents its menu and modal controls.
+See [message deletion behavior and acceptance](../../../docs/message-deletion.md).
+
 ## Unread indicators
 
 `NotificationSessionProvider` is mounted once around `App` in `main.tsx`, above

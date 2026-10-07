@@ -35,12 +35,13 @@ export function createMockChannelMessagesAdapter(): ChannelMessagesWithHistoryAd
       }
       const channelKey = JSON.stringify([request.serverId, request.channelId]);
       const channelMessages = messages.get(channelKey) ?? [];
+      const activeMessages = channelMessages.filter(
+        (message) => !message.deletedAt,
+      );
       const older =
         request.before === undefined
-          ? channelMessages
-          : channelMessages.filter(
-              ({ sequence }) => sequence < request.before!,
-            );
+          ? activeMessages
+          : activeMessages.filter(({ sequence }) => sequence < request.before!);
       const limit = Math.min(Math.max(request.limit ?? 50, 1), 100);
       const page = older.slice(-limit);
       return {
@@ -177,6 +178,38 @@ export function createMockChannelMessagesAdapter(): ChannelMessagesWithHistoryAd
           for (const subscriber of channelListeners)
             subscriber.onMessage(edited);
           return edited;
+        },
+        async delete(command) {
+          if (closed || getSessionState().user !== sessionUser)
+            throw new ChannelMessagesError('', 'connection');
+          if (command.channelId !== context.channelId)
+            throw new ChannelMessagesError('', 'validation');
+          await delay();
+          if (closed || getSessionState().user !== sessionUser)
+            throw new ChannelMessagesError('', 'connection');
+          const rows = messages.get(channelKey) ?? [];
+          const previous = rows.find(
+            (message) => message.id === command.messageId,
+          );
+          // Fixtures model author deletion only; real moderation belongs to Servers/Communications.
+          if (!previous?.own) throw new ChannelMessagesError('', 'not_found');
+          const deleted = previous.deletedAt
+            ? previous
+            : {
+                ...previous,
+                content: null,
+                deletedAt: new Date().toISOString(),
+                revision: (previous.revision ?? 0) + 1,
+              };
+          messages.set(
+            channelKey,
+            rows.map((message) =>
+              message.id === deleted.id ? deleted : message,
+            ),
+          );
+          for (const subscriber of channelListeners)
+            subscriber.onMessage(deleted);
+          return deleted;
         },
         close() {
           if (closed) return;

@@ -35,6 +35,7 @@ const creationResponse = {
 };
 
 const detail = {
+  canManageMessages: false,
   id: creationResponse.server.id,
   name: 'La Taberna',
   categories: [],
@@ -770,4 +771,42 @@ describe('Gateway Servers adapter', () => {
       'La sesión terminó. Volvé a iniciar sesión.',
     );
   });
+});
+
+describe('navigation message moderation hint', () => {
+  it.each([true, false, undefined])(
+    'maps %s without borrowing channel-management authority',
+    async (capability) => {
+      const navigation = {
+        ...creationResponse,
+        categories: [],
+        can_delete_channels: true,
+        ...(capability === undefined
+          ? {}
+          : { can_manage_messages: capability }),
+      };
+      const { adapter } = setup(jsonResponse(navigation));
+      await expect(
+        adapter.open(creationResponse.server.id),
+      ).resolves.toMatchObject({
+        canManageMessages: capability === true,
+        canDeleteChannels: true,
+      });
+    },
+  );
+  it.each([null, 'true', 1, {}, []])(
+    'rejects present non-boolean capability %j',
+    async (capability) => {
+      const { adapter } = setup(
+        jsonResponse({
+          ...creationResponse,
+          categories: [],
+          can_manage_messages: capability,
+        }),
+      );
+      await expect(
+        adapter.open(creationResponse.server.id),
+      ).rejects.toBeInstanceOf(ServerError);
+    },
+  );
 });

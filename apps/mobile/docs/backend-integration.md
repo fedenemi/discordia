@@ -251,6 +251,14 @@ alone cannot recover edits to older messages. See the [maintained behavior and
 acceptance guide](../../../docs/message-editing.md) for protocol, retries,
 compatibility, and Web/Android verification commands.
 
+## Message deletion
+
+Both clients consume Servers' `can_manage_messages` navigation hint and the
+existing Communications deletion command, acknowledgement, and tombstones.
+Shared owns selection, confirmation state, serialized mutations, and complete
+history reconciliation; each platform presents its menu and modal controls.
+See [message deletion behavior and acceptance](../../../docs/message-deletion.md).
+
 ## Unread indicators
 
 `RootLayout` mounts one shared `NotificationSessionProvider` above the Expo

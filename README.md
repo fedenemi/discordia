@@ -125,6 +125,13 @@ A native bearer client delivered to Web and verified idempotent retry, invalid
 content, denied subscription and authorized history. Physical Android acceptance
 remains pending; a bearer probe and Expo exports do not prove device behavior.
 
+Web and Android offer confirmed own-message deletion and foreign-message deletion
+when Servers navigation supplies the moderation hint. Shared uses the existing
+Gateway socket, preserves composer drafts, and reconciles missing historical
+messages after reconnect without inventing backend tombstones. Communications
+reauthorizes every command. See [message deletion](docs/message-deletion.md) for
+errors, recovery, accessible controls, and runtime acceptance.
+
 Web voice channels offer an explicit join. The browser uses its in-memory
 access token for Gateway `/ws`, waits for Communications room admission, and
 exchanges WebRTC audio directly with other peers. It closes peer connections and
