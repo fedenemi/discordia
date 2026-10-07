@@ -23,6 +23,7 @@ import { CreateChannelForm } from './CreateChannelForm';
 import { EditChannelForm } from './EditChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
+import { ModerationPanel } from './ModerationPanel';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -367,6 +368,13 @@ export function ServerDetails({
             <InvitationsPanel
               serverId={state.data.id}
               adapter={invitationsAdapter}
+            />
+          )}
+          {state.data.canModerateMembers && (
+            <ModerationPanel
+              key={state.data.id}
+              serverId={state.data.id}
+              adapter={adapter}
             />
           )}
           <ChannelGroups
