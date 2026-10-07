@@ -184,6 +184,54 @@ describe('Web message deletion controls', () => {
     expect(composer).toHaveValue('Preserved draft');
     expect(test.remove).toHaveBeenCalledOnce();
   });
+  it('recovers connection and failed history inside the modal before explicit delete retry', async () => {
+    const test = fixture();
+    test.remove.mockRejectedValueOnce(
+      new ChannelMessagesError('', 'uncertain'),
+    );
+    show(test);
+    await screen.findByText(own.content!);
+    selectDelete();
+    fireEvent.click(screen.getByRole('button', { name: 'Eliminar' }));
+    const reconnect = await screen.findByRole('button', {
+      name: 'Reconectar',
+    });
+    expect(reconnect.closest('[role="dialog"]')).toBeInTheDocument();
+    expect(document.querySelector<HTMLElement>('.messages-view')!.inert).toBe(
+      true,
+    );
+    expect(screen.getByRole('button', { name: 'Eliminar' })).toBeDisabled();
+    test.loadHistory.mockRejectedValueOnce(new Error('History unavailable'));
+    fireEvent.click(reconnect);
+    const dialog = screen.getByRole('dialog');
+    const retryHistory = await within(dialog).findByRole('button', {
+      name: 'Reintentar historial',
+    });
+    expect(test.adapter.connect).toHaveBeenCalledTimes(2);
+    expect(test.remove).toHaveBeenCalledOnce();
+    let resolve!: (page: { messages: ChannelMessage[] }) => void;
+    test.loadHistory.mockImplementationOnce(
+      () =>
+        new Promise((complete) => {
+          resolve = complete;
+        }),
+    );
+    fireEvent.click(retryHistory);
+    expect(
+      within(dialog).getByRole('button', { name: 'Actualizando historial…' }),
+    ).toBeDisabled();
+    expect(
+      within(dialog).getByRole('button', { name: 'Eliminar' }),
+    ).toBeDisabled();
+    await act(async () => resolve({ messages: [own, foreign] }));
+    expect(
+      within(dialog).getByRole('button', { name: 'Eliminar' }),
+    ).toBeEnabled();
+    expect(test.remove).toHaveBeenCalledOnce();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Eliminar' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(test.remove).toHaveBeenCalledTimes(2);
+  });
   it('keeps safe errors and offers an explicit retry', async () => {
     const test = fixture();
     test.remove.mockRejectedValueOnce(
