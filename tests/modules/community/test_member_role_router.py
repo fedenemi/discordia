@@ -175,7 +175,7 @@ def test_openapi_exposes_incarnation_parameters_bodyless_success_and_safe_denial
         ("bad/members/bad/roles/bad", True),
         ("bad/members/bad/roles/bad/permissions", False),
         ("bad/members/bad/channels/bad", False),
-        ("bad/roles/bad", False),
+        ("bad/roles/bad", True),
         ("bad/members/bad/roles", False),
     ],
 )
