@@ -5,12 +5,19 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import insert
+from sqlalchemy import delete, insert, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.core.factory import create_app
-from app.db.session import get_session
-from app.modules.community.models import Channel, Membership, Role, Server
+from app.db.session import create_session_factory, get_session
+from app.modules.community.models import (
+    Channel,
+    Membership,
+    MembershipRole,
+    Role,
+    RolePermission,
+    Server,
+)
 from app.modules.community.repository import (
     create_channel,
     find_list_cursor,
@@ -232,3 +239,126 @@ async def test_category_and_channel_movement_persist_across_fresh_navigation_ses
         )
         assert general_channel["category_id"] is None
         assert general_channel["version"] == 3
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("permissions", "expected"),
+    [
+        ([], False),
+        (["view_channels"], False),
+        (["manage_messages"], False),
+        (["view_channels", "manage_messages"], True),
+        (["administrator"], True),
+    ],
+)
+async def test_navigation_reads_committed_grants_across_assigned_roles(
+    runtime_engine,
+    invitation_community,
+    invitation_client,
+    permissions: list[str],
+    expected: bool,
+) -> None:
+    community = invitation_community
+    factory = create_session_factory(runtime_engine)
+    async with factory.begin() as session:
+        for position, permission in enumerate(permissions, start=2):
+            role = Role(server_id=community.server_id, name=permission, hierarchy_position=position)
+            session.add(role)
+            await session.flush()
+            session.add(RolePermission(role_id=role.id, permission=permission))
+            session.add(
+                MembershipRole(
+                    server_id=community.server_id,
+                    membership_id=community.memberships[community.unprivileged],
+                    role_id=role.id,
+                )
+            )
+
+    response = await invitation_client.get(
+        f"/api/v1/servers/{community.server_id}",
+        headers={"X-Discordia-User-Id": str(community.unprivileged)},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json()["can_manage_messages"] is expected
+    assert response.json()["can_delete_channels"] is ("administrator" in permissions)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("removed", ["grant", "assignment"])
+async def test_next_navigation_read_observes_committed_moderation_revocation(
+    runtime_engine, invitation_community, invitation_client, removed: str
+) -> None:
+    community = invitation_community
+    factory = create_session_factory(runtime_engine)
+    async with factory.begin() as session:
+        role = Role(server_id=community.server_id, name="Moderator", hierarchy_position=2)
+        session.add(role)
+        await session.flush()
+        session.add(RolePermission(role_id=role.id, permission="manage_messages"))
+        session.add(
+            MembershipRole(
+                server_id=community.server_id,
+                membership_id=community.memberships[community.inviter],
+                role_id=role.id,
+            )
+        )
+        role_id = role.id
+    path = f"/api/v1/servers/{community.server_id}"
+    headers = {"X-Discordia-User-Id": str(community.inviter)}
+    before = await invitation_client.get(path, headers=headers)
+    assert before.status_code == 200
+    assert before.json()["can_manage_messages"] is True
+
+    async with factory.begin() as session:
+        if removed == "grant":
+            await session.execute(delete(RolePermission).where(RolePermission.role_id == role_id))
+        else:
+            await session.execute(delete(MembershipRole).where(MembershipRole.role_id == role_id))
+
+    after = await invitation_client.get(path, headers=headers)
+    assert after.status_code == 200
+    assert after.json()["can_manage_messages"] is False
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("actor", ["owner", "administrator"])
+async def test_navigation_exposes_owner_and_administrator_moderation(
+    invitation_community, invitation_client, actor: str
+) -> None:
+    community = invitation_community
+    response = await invitation_client.get(
+        f"/api/v1/servers/{community.server_id}",
+        headers={"X-Discordia-User-Id": str(getattr(community, actor))},
+    )
+    assert response.status_code == 200
+    assert response.json()["can_manage_messages"] is True
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("inaccessible", ["outsider", "departed", "suspended"])
+async def test_navigation_does_not_expose_hints_for_inaccessible_servers(
+    runtime_engine, invitation_community, invitation_client, inaccessible: str
+) -> None:
+    community = invitation_community
+    actor = community.inviter if inaccessible != "outsider" else uuid4()
+    factory = create_session_factory(runtime_engine)
+    async with factory.begin() as session:
+        if inaccessible == "departed":
+            await session.execute(
+                delete(Membership).where(Membership.id == community.memberships[actor])
+            )
+        elif inaccessible == "suspended":
+            await session.execute(
+                update(Server)
+                .where(Server.id == community.server_id)
+                .values(suspended_at=datetime.now(UTC), suspended_by_user_id=community.owner)
+            )
+    response = await invitation_client.get(
+        f"/api/v1/servers/{community.server_id}",
+        headers={"X-Discordia-User-Id": str(actor)},
+    )
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Server not found"}

@@ -63,6 +63,7 @@ def _navigation_response(server_id: UUID) -> ServerNavigationResponse:
             ),
         ],
         can_delete_channels=True,
+        can_manage_messages=False,
     )
 
 
@@ -89,6 +90,7 @@ class TestGetServerNavigation:
 
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
+        assert response.json()["can_manage_messages"] is False
         assert response.json() == mock_get_navigation.return_value.model_dump(mode="json")
         assert response.json()["categories"][0]["name"] == "Study Rooms"
         assert response.json()["channels"][0]["category_id"] == str(

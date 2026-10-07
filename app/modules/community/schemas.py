@@ -307,12 +307,13 @@ class NavigationCategoryResponse(BaseModel):
 
 
 class ServerNavigationResponse(BaseModel):
-    """Accessible server, channels, and current deletion affordance."""
+    """Member navigation and current UI hints, never mutation authorization."""
 
     server: NavigationServerResponse
     categories: list[NavigationCategoryResponse]
     channels: list[NavigationChannelResponse]
     can_delete_channels: bool
+    can_manage_messages: bool
 
 
 class AdminServerListQuery(BaseModel):
