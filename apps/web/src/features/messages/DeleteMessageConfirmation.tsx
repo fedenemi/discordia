@@ -61,6 +61,33 @@ function useConfirmationFocus(
   }, [selected.pending, conversation.status, conversation.historyReady]);
 }
 
+/** Recover inside the modal without replaying an uncertain deletion command. */
+function RecoveryAction({ conversation }: { conversation: Conversation }) {
+  if (!conversation.deleting?.recovering || conversation.forbidden) return null;
+  if (conversation.status === 'error' || conversation.status === 'closed') {
+    return (
+      <button type="button" onClick={conversation.retry}>
+        Reconectar
+      </button>
+    );
+  }
+  if (conversation.status === 'connecting') {
+    return <p role="status">Reconectando…</p>;
+  }
+  if (conversation.historyReady) return null;
+  return (
+    <button
+      type="button"
+      disabled={conversation.loadingHistory}
+      onClick={conversation.retryHistory}
+    >
+      {conversation.loadingHistory
+        ? 'Actualizando historial…'
+        : 'Reintentar historial'}
+    </button>
+  );
+}
+
 function ConfirmationActions({ conversation }: { conversation: Conversation }) {
   const selected = conversation.deleting!;
   return (
@@ -80,6 +107,7 @@ function ConfirmationActions({ conversation }: { conversation: Conversation }) {
       >
         {selected.pending ? 'Eliminando…' : 'Eliminar'}
       </button>
+      <RecoveryAction conversation={conversation} />
     </div>
   );
 }
