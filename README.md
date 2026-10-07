@@ -574,7 +574,30 @@ separately by DIS-242; Web and Android do not consume this administrative endpoi
 
 `GET /api/v1/servers/{server_id}` returns categories and each channel's current
 `category_id`, `topic`, and `version`, so a client can regroup navigation after
-a reload. `category_id: null` is the synthetic **General** grouping; General is
+a reload. The response also includes `can_delete_channels` and
+`can_manage_messages` booleans for the authenticated member. Message moderation
+is true for the current owner, an administrator, or a member holding both
+`view_channels` and `manage_messages`; sending permission is not required, and
+the two grants may come from different assigned roles. These are current UI
+hints, not mutation authorization. Communications rechecks channel access and
+authorship/moderation for every message deletion. Author-owned deletion does not
+require the moderation hint. Responses use `Cache-Control: no-store`; role changes
+appear on the next navigation read. Clients consuming this additive field should
+treat its absence from an older backend as no moderation hint.
+
+Verify navigation, caller-specific hints, forged identity rejection, and grant
+revocation with real Users sessions through Gateway:
+
+```bash
+bash scripts/assert-navigation-contract.sh \
+  ../discordia-infra/.env.test.example ../discordia-infra/compose.test.yaml
+```
+
+The runner uses a unique Compose project, dynamically allocated loopback ports,
+tmpfs databases, disposable signing keys and private session state. It cleans up
+only its own containers and images. It adds no environment variable or migration.
+
+`category_id: null` is the synthetic **General** grouping; General is
 not stored as a category row. Categories are returned in stable creation order.
 Owners, administrators, and members with `manage_channels` can create a
 category with `POST /api/v1/servers/{server_id}/categories`. Names are trimmed,
