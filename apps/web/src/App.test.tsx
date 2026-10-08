@@ -1,3 +1,4 @@
+import { testRolesAdapter } from './test/rolesAdapter';
 import {
   act,
   cleanup,
@@ -49,6 +50,7 @@ function enterLoginCredentials() {
 function renderApp(login = mockAuthAdapter.login) {
   return render(
     <App
+      rolesAdapter={testRolesAdapter}
       messagesAdapter={mockChannelMessagesAdapter}
       login={login}
       register={mockAuthAdapter.register}
@@ -108,6 +110,7 @@ describe('Web authentication journey', () => {
     window.history.replaceState(null, '', `/invite#token=${token}`);
     render(
       <App
+        rolesAdapter={testRolesAdapter}
         messagesAdapter={mockChannelMessagesAdapter}
         login={vi.fn().mockResolvedValue(acceptedLoginUser)}
         register={mockAuthAdapter.register}
@@ -151,6 +154,7 @@ describe('Web authentication journey', () => {
     window.history.replaceState(null, '', `/invite#token=${'b'.repeat(43)}`);
     render(
       <App
+        rolesAdapter={testRolesAdapter}
         messagesAdapter={mockChannelMessagesAdapter}
         login={mockAuthAdapter.login}
         register={mockAuthAdapter.register}
@@ -180,6 +184,7 @@ describe('Web authentication journey', () => {
     const redeemInvitation = vi.fn();
     render(
       <App
+        rolesAdapter={testRolesAdapter}
         messagesAdapter={mockChannelMessagesAdapter}
         login={mockAuthAdapter.login}
         register={mockAuthAdapter.register}
@@ -228,6 +233,7 @@ describe('Web authentication journey', () => {
     );
     render(
       <App
+        rolesAdapter={testRolesAdapter}
         messagesAdapter={mockChannelMessagesAdapter}
         login={mockAuthAdapter.login}
         register={mockAuthAdapter.register}
@@ -259,6 +265,7 @@ describe('Web authentication journey', () => {
     const logout = vi.fn().mockResolvedValue(undefined);
     render(
       <App
+        rolesAdapter={testRolesAdapter}
         messagesAdapter={mockChannelMessagesAdapter}
         login={vi.fn().mockResolvedValue(acceptedLoginUser)}
         register={mockAuthAdapter.register}
@@ -289,6 +296,7 @@ describe('Web authentication journey', () => {
   it('retains values and shows field and service errors', async () => {
     render(
       <App
+        rolesAdapter={testRolesAdapter}
         messagesAdapter={mockChannelMessagesAdapter}
         login={mockAuthAdapter.login}
         register={mockAuthAdapter.register}
@@ -358,6 +366,7 @@ describe('Web authentication journey', () => {
     };
     render(
       <App
+        rolesAdapter={testRolesAdapter}
         messagesAdapter={mockChannelMessagesAdapter}
         login={vi.fn().mockResolvedValue(acceptedLoginUser)}
         register={mockAuthAdapter.register}
@@ -414,6 +423,7 @@ describe('Web authentication journey', () => {
     };
     render(
       <App
+        rolesAdapter={testRolesAdapter}
         messagesAdapter={mockChannelMessagesAdapter}
         login={mockAuthAdapter.login}
         register={mockAuthAdapter.register}
@@ -486,6 +496,7 @@ describe('Web authentication journey', () => {
     );
     render(
       <App
+        rolesAdapter={testRolesAdapter}
         messagesAdapter={mockChannelMessagesAdapter}
         login={mockAuthAdapter.login}
         register={mockAuthAdapter.register}
@@ -551,6 +562,7 @@ describe('Web authentication journey', () => {
     );
     render(
       <App
+        rolesAdapter={testRolesAdapter}
         messagesAdapter={mockChannelMessagesAdapter}
         login={mockAuthAdapter.login}
         register={mockAuthAdapter.register}
@@ -597,6 +609,7 @@ describe('Web authentication journey', () => {
       window.history.replaceState(null, '', path);
       render(
         <App
+          rolesAdapter={testRolesAdapter}
           messagesAdapter={mockChannelMessagesAdapter}
           login={mockAuthAdapter.login}
           register={mockAuthAdapter.register}

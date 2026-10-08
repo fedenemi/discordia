@@ -9,6 +9,7 @@ import {
   NotificationSessionProvider,
   UnreadError,
   type ServerDetail,
+  type RolesAdapter,
   type UnreadAdapter,
   type UnreadLiveAdapter,
 } from '@discordia/shared';
@@ -34,6 +35,13 @@ const adapters = vi.hoisted(() => ({
     deleteChannel: vi.fn(),
   },
 }));
+const rolesAdapter = vi.hoisted(() => ({
+  list: vi.fn<RolesAdapter['list']>(),
+  create: vi.fn<RolesAdapter['create']>(),
+  selectDefault: vi.fn<RolesAdapter['selectDefault']>(),
+  replacePermissions: vi.fn<RolesAdapter['replacePermissions']>(),
+}));
+vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: rolesAdapter }));
 
 vi.mock('expo-router', () => ({
   useFocusEffect: (callback: () => void) => focus.callbacks.add(callback),
