@@ -38,6 +38,8 @@ const adapters = vi.hoisted(() => ({
 const rolesAdapter = vi.hoisted(() => ({
   list: vi.fn<RolesAdapter['list']>(),
   create: vi.fn<RolesAdapter['create']>(),
+  selectDefault: vi.fn<RolesAdapter['selectDefault']>(),
+  replacePermissions: vi.fn<RolesAdapter['replacePermissions']>(),
 }));
 vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: rolesAdapter }));
 

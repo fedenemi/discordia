@@ -6,4 +6,6 @@ import { role } from '../../../../packages/shared/src/roles/testFixtures';
 export const testRolesAdapter: RolesAdapter = {
   list: vi.fn(async () => ({ roles: [], nextCursor: null })),
   create: vi.fn(async () => role),
+  selectDefault: vi.fn(async () => role),
+  replacePermissions: vi.fn(async () => role),
 };

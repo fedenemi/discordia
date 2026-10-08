@@ -20,7 +20,12 @@ import {
 import { RolesPanel } from './RolesPanel';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-const production = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn() }));
+const production = vi.hoisted(() => ({
+  list: vi.fn(),
+  create: vi.fn(),
+  selectDefault: vi.fn(),
+  replacePermissions: vi.fn(),
+}));
 vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: production }));
 vi.mock('react-native', () => {
   function host(type: string) {
@@ -50,6 +55,10 @@ function service() {
       .fn<RolesAdapter['list']>()
       .mockResolvedValue({ roles: [], nextCursor: null }),
     create: vi.fn<RolesAdapter['create']>().mockResolvedValue(role),
+    selectDefault: vi.fn<RolesAdapter['selectDefault']>().mockResolvedValue(role),
+    replacePermissions: vi
+      .fn<RolesAdapter['replacePermissions']>()
+      .mockResolvedValue(role),
   } satisfies RolesAdapter;
 }
 function texts(root: TestInstance, value: string) {

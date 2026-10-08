@@ -22,7 +22,12 @@ const adapter = vi.hoisted(() => ({
 
 vi.mock('../../core/mobileServersAdapter', () => ({ mobileServersAdapter: adapter }));
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
-const rolesAdapter = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn() }));
+const rolesAdapter = vi.hoisted(() => ({
+  list: vi.fn(),
+  create: vi.fn(),
+  selectDefault: vi.fn(),
+  replacePermissions: vi.fn(),
+}));
 vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: rolesAdapter }));
 vi.mock('../voice/VoiceChannel', () => ({
   VoiceChannel: (props: Record<string, unknown>) => createElement('VoiceRoom', props),

@@ -38,6 +38,12 @@ function service() {
       .fn<RolesAdapter['list']>()
       .mockResolvedValue({ roles: [], nextCursor: null }),
     create: vi.fn<RolesAdapter['create']>().mockResolvedValue(role),
+    selectDefault: vi
+      .fn<RolesAdapter['selectDefault']>()
+      .mockResolvedValue(role),
+    replacePermissions: vi
+      .fn<RolesAdapter['replacePermissions']>()
+      .mockResolvedValue(role),
   } satisfies RolesAdapter;
 }
 function click(name: string) {

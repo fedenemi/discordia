@@ -89,12 +89,10 @@ async function finishCatalogPage(
       operation.controller.signal,
     );
     if (isCurrentRead(context, operation)) {
-      context.update(operation.version, (previous) =>
-        ({
-          ...mergeRolePage(previous, page, cursor, operation.version),
-          complete: page.nextCursor === null,
-        }),
-      );
+      context.update(operation.version, (previous) => ({
+        ...mergeRolePage(previous, page, cursor, operation.version),
+        complete: page.nextCursor === null,
+      }));
     }
   } catch (failure) {
     if (isCurrentRead(context, operation)) {
