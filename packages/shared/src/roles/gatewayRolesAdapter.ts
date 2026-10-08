@@ -4,6 +4,7 @@ import {
   validateRoleName,
   type RolePage,
   type RolePermission,
+  type DeleteRoleInput,
   type RolesAdapter,
   type ServerRole,
 } from './roles';
@@ -132,21 +133,42 @@ function parsePage(value: unknown, serverId: string): RolePage {
   return { roles, nextCursor: value.next_cursor };
 }
 
-function responseError(
-  status: number,
-  creating: boolean,
-  hasCursor: boolean,
-): RoleError {
+/** Map stable Gateway statuses to safe feedback. Deletion conflicts are
+ * recognized only from the two exact Servers details; an unclassified DELETE
+ * response stays uncertain because it cannot prove whether this client won.
+ */
+async function responseError(
+  response: Response,
+  operation: Request,
+): Promise<RoleError> {
+  const { status } = response;
+  if (status === 409 && operation.method === 'DELETE') {
+    try {
+      const body: unknown = await response.json();
+      if (isRecord(body) && body.detail === 'Default role cannot be deleted') {
+        return new RoleError('default_role');
+      }
+      if (isRecord(body) && body.detail === 'Role version conflict') {
+        return new RoleError('version_conflict');
+      }
+    } catch {
+      return new RoleError('deletion_uncertain');
+    }
+    return new RoleError('deletion_uncertain');
+  }
   if (status === 401) return new RoleError('session_expired');
   if (status === 403) return new RoleError('forbidden');
   if (status === 404) return new RoleError('unavailable');
   if (status === 422)
-    return new RoleError(hasCursor ? 'invalid_cursor' : 'invalid_input');
+    return new RoleError(
+      operation.hasCursor ? 'invalid_cursor' : 'invalid_input',
+    );
   if (status === 429) return new RoleError('service_unavailable');
-  if (!creating && status >= 500 && status < 600)
+  if (operation.method === 'GET' && status >= 500 && status < 600)
     return new RoleError('service_unavailable');
-  // A generic create failure cannot reveal whether Servers committed the row.
-  return new RoleError(creating ? 'creation_uncertain' : 'unexpected_response');
+  if (operation.method === 'POST') return new RoleError('creation_uncertain');
+  if (operation.method === 'DELETE') return new RoleError('deletion_uncertain');
+  return new RoleError('unexpected_response');
 }
 
 function hasSession(identity: SessionIdentity): boolean {
@@ -162,9 +184,9 @@ function requireSessionIdentity(identity: SessionIdentity): void {
   if (!hasSession(identity)) throw new RoleError('session_expired');
 }
 
-/** Race fetch and JSON reading against both caller cancellation and the deadline.
- * Fetch implementations are allowed to ignore AbortSignal, so aborting alone
- * would leave a hook waiting forever and its operation lock held indefinitely.
+/** Bound the complete request window, including JSON error details, with the
+ * caller's cancellation and a 15-second deadline. Fetch implementations may
+ * ignore AbortSignal, so the explicit race also releases the hook's lock.
  */
 function openRequestWindow(callerSignal: AbortSignal): RequestWindow {
   const controller = new AbortController();
@@ -202,17 +224,20 @@ function openRequestWindow(callerSignal: AbortSignal): RequestWindow {
 
 type Request = Readonly<{
   path: string;
-  method: 'GET' | 'POST';
+  method: 'GET' | 'POST' | 'DELETE';
   signal: AbortSignal;
-  body?: Readonly<{ name: string }>;
+  body?: Readonly<{ name: string }> | Readonly<{ version: number }>;
   hasCursor?: boolean;
 }>;
 
+/** Keep the public Gateway request authenticated and uncached. Mutation bodies
+ * contain only fields from their versioned role command contract.
+ */
 function requestInit(
   method: Request['method'],
   signal: AbortSignal,
   accessToken: string,
-  body?: Readonly<{ name: string }>,
+  body?: Request['body'],
 ): RequestInit {
   return {
     method,
@@ -230,8 +255,8 @@ function requestInit(
 /** Execute one authenticated Gateway request. A changed login retires the
  * response after headers or body parsing; token renewal keeps the logical
  * (userId, sessionId) identity valid and the next request reads its new token.
- * POST is never replayed: timeout, cancellation, or a lost response may follow
- * a committed role because this contract has no request ID.
+ * Mutations are never replayed: a lost response can follow a committed role,
+ * and DELETE has no idempotency key that could prove a later 404 was ours.
  */
 async function request(
   fetcher: typeof fetch,
@@ -261,6 +286,10 @@ async function request(
   }
 }
 
+/** Accept only the operation's one authoritative success status. A DELETE
+ * acknowledges from an empty 204 without reading a body; its conflict detail
+ * is read inside the same deadline and only the two approved strings survive.
+ */
 async function sendRequest(
   fetcher: typeof fetch,
   baseUrl: string,
@@ -276,44 +305,53 @@ async function sendRequest(
     requestInit(operation.method, window.signal, accessToken, operation.body),
   );
   requireSessionIdentity(identity);
-  const creating = operation.method === 'POST';
-  if (response.status !== (creating ? 201 : 200)) {
-    throw responseError(
-      response.status,
-      creating,
-      operation.hasCursor ?? false,
-    );
+  if (window.abortCause()) throw new Error('Role request aborted');
+  const expectedStatus =
+    operation.method === 'GET' ? 200 : operation.method === 'POST' ? 201 : 204;
+  if (response.status !== expectedStatus) {
+    const failure = await responseError(response, operation);
+    requireSessionIdentity(identity);
+    throw failure;
   }
+  if (operation.method === 'DELETE') return undefined;
   let body: unknown;
   try {
     body = await response.json();
   } catch {
     throw new RoleError(
-      creating ? 'creation_uncertain' : 'unexpected_response',
+      operation.method === 'POST'
+        ? 'creation_uncertain'
+        : 'unexpected_response',
     );
   }
   requireSessionIdentity(identity);
   return body;
 }
 
+/** Keep transport failures safe while preserving uncertainty for dispatched
+ * mutations. The dispatch marker distinguishes caller cancellation before the
+ * request starts from cancellation after Servers may have committed it.
+ */
 function throwRequestFailure(
   error: unknown,
   operation: Request,
   identity: SessionIdentity,
   window: RequestWindow,
 ): never {
-  const creating = operation.method === 'POST';
+  const mutation = operation.method !== 'GET';
+  const uncertainCode =
+    operation.method === 'POST' ? 'creation_uncertain' : 'deletion_uncertain';
   if (!hasSession(identity)) throw new RoleError('session_expired');
   if (window.abortCause() === 'caller') {
     throw new RoleError(
-      creating && window.wasDispatched() ? 'creation_uncertain' : 'cancelled',
+      mutation && window.wasDispatched() ? uncertainCode : 'cancelled',
     );
   }
   if (window.abortCause() === 'deadline') {
-    throw new RoleError(creating ? 'creation_uncertain' : 'network_error');
+    throw new RoleError(mutation ? uncertainCode : 'network_error');
   }
   if (error instanceof RoleError) throw error;
-  throw new RoleError(creating ? 'creation_uncertain' : 'network_error');
+  throw new RoleError(mutation ? uncertainCode : 'network_error');
 }
 
 /** Build a role-only adapter for the public Gateway. The caller supplies the
@@ -352,6 +390,18 @@ export function createGatewayRolesAdapter({
       } catch {
         throw new RoleError('creation_uncertain');
       }
+    },
+    async delete(serverId, input: DeleteRoleInput, signal) {
+      if (signal.aborted) throw new RoleError('cancelled');
+      if (!Number.isSafeInteger(input.version) || input.version < 1) {
+        throw new RoleError('invalid_input');
+      }
+      await request(fetcher, base, {
+        path: `/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(input.roleId)}`,
+        method: 'DELETE',
+        signal,
+        body: { version: input.version },
+      });
     },
   };
 }
