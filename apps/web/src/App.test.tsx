@@ -16,10 +16,17 @@ import {
   setAuthenticatedUser,
   type ServersAdapter,
   InvitationJoinError,
+  mockServersAdapter,
+  type RolesAdapter,
 } from '@discordia/shared';
 import { vi } from 'vitest';
 
 import { App } from './App';
+import {
+  defaultRole,
+  serverId,
+  session,
+} from '../../../packages/shared/src/roles/testFixtures';
 
 beforeEach(() => {
   clearActiveSession();
@@ -622,5 +629,55 @@ describe('Web authentication journey', () => {
         screen.getByRole('heading', { name: 'Recuperar acceso' }),
       ).toBeInTheDocument(),
     );
+  });
+});
+
+describe('Web default-role App composition (DIS-188)', () => {
+  it('forwards the roles adapter from App through server navigation to the setting', async () => {
+    setAuthenticatedUser(acceptedLoginUser);
+    setActiveSession({
+      ...session,
+      accessTokenExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+    });
+    window.history.replaceState(null, '', '/home#server/' + serverId);
+    const rolesAdapter: RolesAdapter = {
+      list: vi
+        .fn()
+        .mockResolvedValue({ roles: [defaultRole], nextCursor: null }),
+      create: vi.fn(),
+      selectDefault: vi.fn(),
+    };
+    const serversAdapter = {
+      ...mockServersAdapter,
+      open: vi.fn().mockResolvedValue({
+        id: serverId,
+        name: 'Role setting server',
+        canDeleteChannels: false,
+        categories: [],
+        channels: [],
+      }),
+    };
+    render(
+      <App
+        messagesAdapter={mockChannelMessagesAdapter}
+        login={mockAuthAdapter.login}
+        register={mockAuthAdapter.register}
+        logout={() => Promise.resolve()}
+        refreshSession={() => Promise.resolve()}
+        recoveryAdapter={mockAuthAdapter}
+        serversAdapter={serversAdapter}
+        rolesAdapter={rolesAdapter}
+      />,
+    );
+    await screen.findByRole('heading', { name: 'Role setting server' });
+    click('Rol predeterminado');
+    await screen.findByText(/Rol predeterminado actual:/);
+    expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
+      serverId,
+      null,
+      expect.any(AbortSignal),
+    );
+    click('Cerrar rol predeterminado');
+    expect(screen.queryByRole('combobox')).toBeNull();
   });
 });

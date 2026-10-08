@@ -300,23 +300,43 @@ service code.
 
 ## Transport decision
 
-| Need                                           | Intended transport                                            | Current state                                                          |
-| ---------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Sign in, register, or recover access           | Versioned HTTP through the gateway                            | Integrated through Gateway                                             |
-| Read the current profile                       | Versioned HTTP through the gateway                            | Integrated and verified locally                                        |
-| Save the current profile                       | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                                  |
-| Create or open a server                        | Versioned HTTP through the gateway                            | Web/Gateway icon storage verified; physical Android acceptance pending |
-| Create text or voice channel metadata          | Versioned HTTP through the gateway                            | Integrated and verified locally                                        |
-| Create categories and move channels            | Versioned HTTP through the gateway                            | Client integrated; live persistence pending                            |
-| Load server and channel unread indicators      | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                          |
-| Change a role or load a remote list or history | Versioned HTTP through the gateway                            | Frontend integration pending                                           |
-| Deliver a live channel message                 | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required              |
-| Deliver voice room changes and call signaling  | Authenticated WebSocket through the gateway to Communications | Web wired and locally verified                                         |
-| Send audio frames                              | Peer-to-peer WebRTC                                           | Two local browsers received RTP; STUN/TURN pending                     |
-| Notify a user away from the app                | Notification provider owned by Notifications                  | Push and browser delivery contract pending                             |
+| Need                                          | Intended transport                                            | Current state                                                          |
+| --------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Sign in, register, or recover access          | Versioned HTTP through the gateway                            | Integrated through Gateway                                             |
+| Read the current profile                      | Versioned HTTP through the gateway                            | Integrated and verified locally                                        |
+| Save the current profile                      | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                                  |
+| Create or open a server                       | Versioned HTTP through the gateway                            | Web/Gateway icon storage verified; physical Android acceptance pending |
+| Create text or voice channel metadata         | Versioned HTTP through the gateway                            | Integrated and verified locally                                        |
+| Create categories and move channels           | Versioned HTTP through the gateway                            | Client integrated; live persistence pending                            |
+| Load server and channel unread indicators     | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                          |
+| Select a role as the default for future joins | Versioned HTTP through the gateway                            | Server-detail panel integrated; browser acceptance pending             |
+| Deliver a live channel message                | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required              |
+| Deliver voice room changes and call signaling | Authenticated WebSocket through the gateway to Communications | Web wired and locally verified                                         |
+| Send audio frames                             | Peer-to-peer WebRTC                                           | Two local browsers received RTP; STUN/TURN pending                     |
+| Notify a user away from the app               | Notification provider owned by Notifications                  | Push and browser delivery contract pending                             |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
+
+## Default-role selection
+
+The server-detail setting uses the shared `useDefaultRole` hook and
+`RolesAdapter`. Web production composition creates the Gateway adapter from the
+existing `VITE_API_BASE_URL`; fixture-only compositions can omit it. The panel
+uses role IDs for selection, offers an explicit save, and relies on Servers to
+authorize each mutation. Its displayed current default comes from a confirmed
+catalog read. An unresolved catalog, save acknowledgement, post-save refresh
+failure, and uncertain save outcome remain separate states. See the
+[shared role guide](../../../docs/roles-shared.md#web-and-android-setting-panels)
+for the presentation and recovery contract.
+
+Panel and server-detail navigation coverage is present in the [panel tests](../src/features/servers/DefaultRolePanel.test.tsx)
+and [navigation tests](../src/features/servers/DefaultRoleNavigation.test.tsx).
+No browser runtime acceptance is recorded yet. Verification still needs to
+exercise an authorized selection and reopen, ordinary-member denial, read and
+mutation failures, narrow layout and keyboard access, and the integrated
+invitation join that proves a new member receives the selected role. Existing
+members must remain unchanged.
 
 ## Mock-first workflow
 

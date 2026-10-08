@@ -1,0 +1,122 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  clearActiveSession,
+  setActiveSession,
+  setAuthenticatedUser,
+  mockServersAdapter,
+  mockChannelMessagesAdapter,
+  type ServersAdapter,
+  type RolesAdapter,
+  type RolePage,
+  type ServerDetail,
+} from '@discordia/shared';
+import {
+  deferred,
+  defaultRole,
+  session,
+} from '../../../../../packages/shared/src/roles/testFixtures';
+import { ServersScreen } from './ServersScreen';
+
+const user = { displayName: 'Demo', email: 'demo@example.test' };
+const serverDetail: ServerDetail = {
+  id: defaultRole.serverId,
+  name: 'La Taberna',
+  canDeleteChannels: false,
+  categories: [],
+  channels: [],
+};
+beforeEach(() => {
+  clearActiveSession();
+  setAuthenticatedUser(user);
+  window.history.replaceState(null, '', '/home');
+});
+afterEach(() => {
+  cleanup();
+  clearActiveSession();
+});
+function show(adapter: ServersAdapter, rolesAdapter?: RolesAdapter) {
+  render(
+    <ServersScreen
+      user={user}
+      profile={vi.fn()}
+      logout={vi.fn()}
+      logoutBusy={false}
+      logoutError=""
+      refreshSession={vi.fn().mockResolvedValue(undefined)}
+      adapter={adapter}
+      messagesAdapter={mockChannelMessagesAdapter}
+      rolesAdapter={rolesAdapter}
+    />,
+  );
+}
+function click(name: string) {
+  fireEvent.click(screen.getByRole('button', { name }));
+}
+describe('Web default-role setting navigation (DIS-188)', () => {
+  it('offers the setting without channel-management authority, forwards the supplied adapter and retires reads on close/back', async () => {
+    setActiveSession(session);
+    const detail = { ...serverDetail, canDeleteChannels: false };
+    const adapter = {
+      ...mockServersAdapter,
+      list: vi.fn().mockResolvedValue({ servers: [detail], nextCursor: null }),
+      open: vi.fn().mockResolvedValue(detail),
+    };
+    const pending = deferred<RolePage>();
+    const rolesAdapter: RolesAdapter = {
+      list: vi
+        .fn()
+        .mockReturnValueOnce(pending.promise)
+        .mockResolvedValue({
+          roles: [{ ...defaultRole, serverId: detail.id }],
+          nextCursor: null,
+        }),
+      create: vi.fn(),
+      selectDefault: vi.fn(),
+    };
+    show(adapter, rolesAdapter);
+    await screen.findByRole('button', { name: 'Abrir La Taberna' });
+    click('Abrir La Taberna');
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    click('Rol predeterminado');
+    expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
+      detail.id,
+      null,
+      expect.any(AbortSignal),
+    );
+    click('Cerrar rol predeterminado');
+    expect(vi.mocked(rolesAdapter.list).mock.calls[0][2].aborted).toBe(true);
+    expect(
+      screen.queryByRole('combobox', { name: 'Rol para futuros ingresos' }),
+    ).toBeNull();
+    click('Rol predeterminado');
+    await screen.findByText(/Rol predeterminado actual:/);
+    await act(async () => pending.resolve({ roles: [], nextCursor: null }));
+    expect(
+      screen.queryByText(/No hay roles en las páginas cargadas/),
+    ).toBeNull();
+    expect(rolesAdapter.list).toHaveBeenCalledTimes(2);
+    click('← Mis servidores');
+    await screen.findByRole('heading', { name: 'Mis servidores' });
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(rolesAdapter.selectDefault).not.toHaveBeenCalled();
+  });
+
+  it('preserves an explicitly fixture-only composition when the roles adapter is omitted', async () => {
+    window.history.replaceState(null, '', '/home#server/' + serverDetail.id);
+    show({
+      ...mockServersAdapter,
+      open: vi.fn().mockResolvedValue(serverDetail),
+    });
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    expect(
+      screen.queryByRole('button', { name: 'Rol predeterminado' }),
+    ).toBeNull();
+  });
+});

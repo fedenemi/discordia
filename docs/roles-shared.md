@@ -328,6 +328,32 @@ sequenceDiagram
   Gateway-->>Catalog: page or read error in catalog.error
 ```
 
+## Web and Android setting panels
+
+Both platforms open the setting from server detail. Web uses a labeled native
+select supplied with the production `RolesAdapter`; Android uses native radio
+choices and defaults to the configured Gateway adapter. Choices and keys use
+role IDs. Equal role names remain valid and are distinguished in the visible
+label with hierarchy position metadata.
+
+Choosing a role only proposes it locally. The person must explicitly save it.
+The panels show the current role only when `defaultStatus` is `confirmed`; an
+unresolved marker means the pages read so far did not establish the current
+role, not that no default exists. Refresh and load-more controls perform
+explicit reads, and the displayed catalog reflects those latest reads rather
+than one frozen snapshot.
+
+The acknowledged selection and the refreshed current marker are separate
+feedback. A failed follow-up read does not resend the selection; it leaves a
+read retry available. An uncertain dispatched selection may already have
+applied, so save stays blocked until an explicit read reconciles it. Servers
+rechecks authorization for every save. The panels expose no role-deletion
+action, and changing the default affects future joins without changing existing
+member assignments.
+
+See the [Web integration and acceptance status](../apps/web/docs/backend-integration.md#default-role-selection)
+and [Mobile integration and acceptance status](../apps/mobile/docs/backend-integration.md#default-role-selection).
+
 ## Errors, cancellation, and duplicate submissions
 
 `RoleError.message` is safe es-AR feedback. Consumers should branch on
