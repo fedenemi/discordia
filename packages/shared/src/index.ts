@@ -27,9 +27,23 @@ export * from './invitations/invitations';
 export * from './invitations/gatewayInvitationsAdapter';
 export * from './invitations/redeemInvitation';
 export * from './invitations/hooks';
-export * from './roles/roles';
+export {
+  RoleError,
+  validateRoleName,
+  validateRolePermissions,
+} from './roles/roles';
+export type {
+  CreateRoleInput,
+  ReplaceRolePermissionsInput,
+  RoleErrorCode,
+  RolePage,
+  RolePermission,
+  RolesAdapter,
+  ServerRole,
+} from './roles/roles';
 export * from './roles/gatewayRolesAdapter';
 export * from './roles/hooks';
+export * from './roles/useEditRolePermissions';
 export * from './notifications/unread';
 export * from './notifications/unreadLive';
 export * from './notifications/gatewayUnreadAdapter';
