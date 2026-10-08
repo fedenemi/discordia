@@ -13,7 +13,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
-from app.integrations.channel_access import ChannelAccessVerifier, get_channel_access_verifier
+from app.integrations.channel_access import (
+    ChannelAccessVerifier,
+    get_channel_access_verifier,
+)
 from app.modules.messages.deps import get_message_service
 from app.modules.messages.exceptions import (
     ChannelStreamFencedError,
@@ -23,13 +26,18 @@ from app.modules.messages.exceptions import (
 from app.modules.messages.schemas import SendMessageCommand as InternalSendMessageCommand
 from app.modules.messages.service import MessageService
 from app.modules.realtime.adapter import FanoutPublishError, FanoutSubscriptionError
-from app.modules.realtime.manager import AlreadySubscribedError, ConnectionManager
+from app.modules.realtime.manager import (
+    AlreadySubscribedError,
+    ConnectionManager,
+    ServerSuspendedError,
+)
 from app.modules.realtime.schemas import (
     ChannelMessageEvent,
     ConnectedEvent,
     ErrorEvent,
     MessageAckEvent,
     SendMessageCommand,
+    ServerSuspendedErrorEvent,
     SubscribeCommand,
     SubscribedEvent,
 )
@@ -75,21 +83,44 @@ async def _handle_subscribe(
         await websocket.send_json(err.model_dump(mode="json"))
         return True
 
-    if not await access_verifier.can_view_channel(current_user_id, cmd.channel_id):
+    admission = await access_verifier.resolve_view_admission(current_user_id, cmd.channel_id)
+    if admission is None:
         err = ErrorEvent(code="forbidden", message="Access denied to channel")
         await websocket.send_json(err.model_dump(mode="json"))
         return True
+
+    if admission.server_id is not None and admission.access_version is not None:
+        await manager.observe_server_access_grant(
+            admission.server_id,
+            admission.access_version,
+        )
 
     try:
         # Every subscription begins behind a durable high-water fence. With no
         # cursor, history before that fence is intentionally not replayed; with a
         # cursor, MongoDB fills the requested gap before buffered live events resume.
-        await manager.subscribe(websocket, cmd.channel_id, recovering=True)
+        # The admission's owning server scopes this subscription for server-wide
+        # enforcement such as suspension eviction.
+        await manager.subscribe(
+            websocket, cmd.channel_id, recovering=True, server_id=admission.server_id
+        )
     except AlreadySubscribedError:
         error = ErrorEvent(
             code="already_subscribed",
             message="Already subscribed to channel",
         )
+        await websocket.send_json(error.model_dump(mode="json"))
+        return True
+    except ServerSuspendedError:
+        # Servers normally denies suspended reconnections during the preceding
+        # admission call. This covers only the event-versus-admission race.
+        if admission.server_id is None:
+            error = ErrorEvent(code="forbidden", message="Access denied to channel")
+        else:
+            error = ServerSuspendedErrorEvent(
+                channel_id=cmd.channel_id,
+                server_id=admission.server_id,
+            )
         await websocket.send_json(error.model_dump(mode="json"))
         return True
     except FanoutSubscriptionError:
@@ -182,10 +213,33 @@ async def _handle_send_message(
         await websocket.send_json(err.model_dump(mode="json"))
         return
 
-    if not await access_verifier.can_send_message(
-        current_user_id, cmd.channel_id, server_id=cmd.server_id
-    ):
-        err = ErrorEvent(code="forbidden", message="Access denied to channel")
+    admission = await access_verifier.resolve_send_admission(
+        current_user_id,
+        cmd.channel_id,
+        cmd.server_id,
+    )
+    if admission is None or admission.server_id not in (None, cmd.server_id):
+        if manager.server_is_suspended(cmd.server_id):
+            err = ServerSuspendedErrorEvent(
+                channel_id=cmd.channel_id,
+                server_id=cmd.server_id,
+            )
+        else:
+            err = ErrorEvent(code="forbidden", message="Access denied to channel")
+        await websocket.send_json(err.model_dump(mode="json"))
+        return
+
+    if admission.access_version is not None:
+        await manager.observe_server_access_grant(cmd.server_id, admission.access_version)
+
+    # The external permission check yields control. If the suspension event
+    # arrived while it was in flight, its local fence must win over the stale
+    # positive answer before any durable message is written.
+    if manager.server_is_suspended(cmd.server_id):
+        err = ServerSuspendedErrorEvent(
+            channel_id=cmd.channel_id,
+            server_id=cmd.server_id,
+        )
         await websocket.send_json(err.model_dump(mode="json"))
         return
 
