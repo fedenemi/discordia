@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   RoleError,
+  mergeRoleCatalog,
   createGatewayRolesAdapter,
   useCreateRole,
   useRoleCatalog,
   validateRoleName,
 } from '../index';
+import { role, secondRole } from './testFixtures';
 import type {
   CreateRoleInput,
   RoleErrorCode,
@@ -110,3 +112,63 @@ export type RoleConsumerContract = {
   input: CreateRoleInput;
   adapter: RolesAdapter;
 };
+
+describe('role catalog presentation merge', () => {
+  it('does not mutate frozen catalog inputs or role snapshots', () => {
+    const first = Object.freeze({ ...role });
+    const created = Object.freeze({ ...secondRole });
+    const catalog = Object.freeze([created, first]);
+    expect(mergeRoleCatalog(catalog, created)).toEqual([first, created]);
+    expect(catalog).toEqual([created, first]);
+    expect(created).toEqual(secondRole);
+  });
+
+  it('uses UUID identity even when role names are equal', () => {
+    expect(mergeRoleCatalog([role], secondRole)).toEqual([role, secondRole]);
+    expect(role.name).toBe(secondRole.name);
+  });
+
+  it('orders by hierarchy position and then UUID, without a created row', () => {
+    const tied = { ...secondRole, hierarchyPosition: role.hierarchyPosition };
+    const earlier = {
+      ...role,
+      id: '00000000-0000-4000-8000-000000000001',
+      hierarchyPosition: 0,
+    };
+    expect(mergeRoleCatalog([tied, role, earlier])).toEqual([
+      earlier,
+      role,
+      tied,
+    ]);
+    expect(mergeRoleCatalog([])).toEqual([]);
+  });
+
+  it('adds a confirmed tail row beyond the first fifty rows', () => {
+    const page = Array.from({ length: 50 }, (_, index) => ({
+      ...role,
+      id: `10000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      hierarchyPosition: index,
+    }));
+    const created = { ...secondRole, hierarchyPosition: 80 };
+    expect(mergeRoleCatalog(page, created)).toEqual([...page, created]);
+  });
+
+  it('represents a confirmed UUID once when a later catalog page includes it', () => {
+    expect(
+      mergeRoleCatalog([role, secondRole, secondRole], secondRole),
+    ).toEqual([role, secondRole]);
+  });
+
+  it('prefers the current catalog row and last catalog duplicate over a creation snapshot', () => {
+    const current = {
+      ...secondRole,
+      name: 'Current name',
+      version: 3,
+      hierarchyPosition: 0,
+    };
+    expect(mergeRoleCatalog([role, secondRole, current], secondRole)).toEqual([
+      current,
+      role,
+    ]);
+  });
+});
