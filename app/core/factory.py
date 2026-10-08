@@ -19,6 +19,7 @@ from app.modules.community.community_events import (
     CommunityOutboxPublisherWorker,
 )
 from app.modules.community.internal_router import router as internal_community_router
+from app.modules.community.member_reads_router import router as member_reads_router
 from app.modules.community.router import router as community_router
 from app.modules.community.schemas import DeleteRoleRequest
 
@@ -125,6 +126,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router)
     application.include_router(
         community_router,
+        prefix="/api/v1/servers",
+        tags=["servers"],
+    )
+    application.include_router(
+        member_reads_router,
         prefix="/api/v1/servers",
         tags=["servers"],
     )
