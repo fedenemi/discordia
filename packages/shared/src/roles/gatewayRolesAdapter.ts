@@ -4,7 +4,6 @@ import {
   validateRoleName,
   type RolePage,
   type RolePermission,
-  type DeleteRoleInput,
   type RolesAdapter,
   type ServerRole,
 } from './roles';
@@ -349,7 +348,9 @@ async function sendRequest(
   try {
     body = await response.json();
   } catch {
-    throw new RoleError(uncertainCode(operation.method) ?? 'unexpected_response');
+    throw new RoleError(
+      uncertainCode(operation.method) ?? 'unexpected_response',
+    );
   }
   requireSessionIdentity(identity);
   return body;
@@ -384,6 +385,42 @@ function uncertainCode(method: RequestMethod): RoleError['code'] | undefined {
   if (method === 'PUT') return 'default_selection_uncertain';
   if (method === 'DELETE') return 'deletion_uncertain';
   return undefined;
+}
+
+/** Keep role mutations together at the adapter boundary. Both commands use
+ * exact inputs and share the request layer's no-retry uncertainty handling.
+ */
+function createRoleMutationMethods(
+  fetcher: typeof fetch,
+  base: string,
+): Pick<RolesAdapter, 'selectDefault' | 'delete'> {
+  return {
+    async selectDefault(serverId, input, signal) {
+      if (signal.aborted) throw new RoleError('cancelled');
+      if (!isRecord(input) || !isCanonicalUuid(input.roleId)) {
+        throw new RoleError('invalid_selection');
+      }
+      const value = await request(fetcher, base, {
+        path: `/${encodeURIComponent(serverId)}/default-role`,
+        method: 'PUT',
+        signal,
+        body: { role_id: input.roleId },
+      });
+      return parseSelectedDefaultRole(value, serverId, input.roleId);
+    },
+    async delete(serverId, input, signal) {
+      if (signal.aborted) throw new RoleError('cancelled');
+      if (!Number.isSafeInteger(input.version) || input.version < 1) {
+        throw new RoleError('invalid_input');
+      }
+      await request(fetcher, base, {
+        path: `/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(input.roleId)}`,
+        method: 'DELETE',
+        signal,
+        body: { version: input.version },
+      });
+    },
+  };
 }
 
 /** Build a role-only adapter for the public Gateway. The caller supplies the
@@ -423,30 +460,6 @@ export function createGatewayRolesAdapter({
         throw new RoleError('creation_uncertain');
       }
     },
-    async selectDefault(serverId, input, signal) {
-      if (signal.aborted) throw new RoleError('cancelled');
-      if (!isRecord(input) || !isCanonicalUuid(input.roleId)) {
-        throw new RoleError('invalid_selection');
-      }
-      const value = await request(fetcher, base, {
-        path: `/${encodeURIComponent(serverId)}/default-role`,
-        method: 'PUT',
-        signal,
-        body: { role_id: input.roleId },
-      });
-      return parseSelectedDefaultRole(value, serverId, input.roleId);
-    },
-    async delete(serverId, input: DeleteRoleInput, signal) {
-      if (signal.aborted) throw new RoleError('cancelled');
-      if (!Number.isSafeInteger(input.version) || input.version < 1) {
-        throw new RoleError('invalid_input');
-      }
-      await request(fetcher, base, {
-        path: `/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(input.roleId)}`,
-        method: 'DELETE',
-        signal,
-        body: { version: input.version },
-      });
-    },
+    ...createRoleMutationMethods(fetcher, base),
   };
 }
