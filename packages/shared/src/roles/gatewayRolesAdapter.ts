@@ -99,6 +99,25 @@ function parseRole(value: unknown, serverId: string): ServerRole {
   };
 }
 
+/** Verify a successful selection response against the requested role and the
+ * adapter's public projection; malformed success leaves the mutation uncertain.
+ */
+function parseSelectedDefaultRole(
+  value: unknown,
+  serverId: string,
+  requestedRoleId: string,
+): ServerRole {
+  try {
+    const role = parseRole(value, serverId);
+    if (role.id !== requestedRoleId || !role.isDefault) {
+      throw new RoleError('unexpected_response');
+    }
+    return role;
+  } catch {
+    throw new RoleError('default_selection_uncertain');
+  }
+}
+
 function compareRoles(left: ServerRole, right: ServerRole): number {
   if (left.hierarchyPosition !== right.hierarchyPosition) {
     return left.hierarchyPosition - right.hierarchyPosition;
@@ -132,21 +151,30 @@ function parsePage(value: unknown, serverId: string): RolePage {
   return { roles, nextCursor: value.next_cursor };
 }
 
+type RequestMethod = 'GET' | 'POST' | 'PUT';
+
 function responseError(
   status: number,
-  creating: boolean,
+  method: RequestMethod,
   hasCursor: boolean,
 ): RoleError {
   if (status === 401) return new RoleError('session_expired');
   if (status === 403) return new RoleError('forbidden');
   if (status === 404) return new RoleError('unavailable');
   if (status === 422)
-    return new RoleError(hasCursor ? 'invalid_cursor' : 'invalid_input');
+    return new RoleError(
+      method === 'PUT'
+        ? 'invalid_selection'
+        : hasCursor
+          ? 'invalid_cursor'
+          : 'invalid_input',
+    );
   if (status === 429) return new RoleError('service_unavailable');
-  if (!creating && status >= 500 && status < 600)
+  if (method === 'GET' && status >= 500 && status < 600)
     return new RoleError('service_unavailable');
-  // A generic create failure cannot reveal whether Servers committed the row.
-  return new RoleError(creating ? 'creation_uncertain' : 'unexpected_response');
+  if (method === 'POST') return new RoleError('creation_uncertain');
+  if (method === 'PUT') return new RoleError('default_selection_uncertain');
+  return new RoleError('unexpected_response');
 }
 
 function hasSession(identity: SessionIdentity): boolean {
@@ -202,17 +230,17 @@ function openRequestWindow(callerSignal: AbortSignal): RequestWindow {
 
 type Request = Readonly<{
   path: string;
-  method: 'GET' | 'POST';
+  method: RequestMethod;
   signal: AbortSignal;
-  body?: Readonly<{ name: string }>;
+  body?: Readonly<{ name: string } | { role_id: string }>;
   hasCursor?: boolean;
 }>;
 
 function requestInit(
-  method: Request['method'],
+  method: RequestMethod,
   signal: AbortSignal,
   accessToken: string,
-  body?: Readonly<{ name: string }>,
+  body?: Request['body'],
 ): RequestInit {
   return {
     method,
@@ -230,8 +258,8 @@ function requestInit(
 /** Execute one authenticated Gateway request. A changed login retires the
  * response after headers or body parsing; token renewal keeps the logical
  * (userId, sessionId) identity valid and the next request reads its new token.
- * POST is never replayed: timeout, cancellation, or a lost response may follow
- * a committed role because this contract has no request ID.
+ * Role creation and default selection are each sent once: without a request ID,
+ * timeout, cancellation, or a lost response may follow a Servers commit.
  */
 async function request(
   fetcher: typeof fetch,
@@ -276,11 +304,11 @@ async function sendRequest(
     requestInit(operation.method, window.signal, accessToken, operation.body),
   );
   requireSessionIdentity(identity);
-  const creating = operation.method === 'POST';
-  if (response.status !== (creating ? 201 : 200)) {
+  const expectedStatus = operation.method === 'POST' ? 201 : 200;
+  if (response.status !== expectedStatus) {
     throw responseError(
       response.status,
-      creating,
+      operation.method,
       operation.hasCursor ?? false,
     );
   }
@@ -289,7 +317,7 @@ async function sendRequest(
     body = await response.json();
   } catch {
     throw new RoleError(
-      creating ? 'creation_uncertain' : 'unexpected_response',
+      uncertainCode(operation.method) ?? 'unexpected_response',
     );
   }
   requireSessionIdentity(identity);
@@ -302,18 +330,24 @@ function throwRequestFailure(
   identity: SessionIdentity,
   window: RequestWindow,
 ): never {
-  const creating = operation.method === 'POST';
+  const uncertain = uncertainCode(operation.method);
   if (!hasSession(identity)) throw new RoleError('session_expired');
   if (window.abortCause() === 'caller') {
     throw new RoleError(
-      creating && window.wasDispatched() ? 'creation_uncertain' : 'cancelled',
+      uncertain && window.wasDispatched() ? uncertain : 'cancelled',
     );
   }
   if (window.abortCause() === 'deadline') {
-    throw new RoleError(creating ? 'creation_uncertain' : 'network_error');
+    throw new RoleError(uncertain ?? 'network_error');
   }
   if (error instanceof RoleError) throw error;
-  throw new RoleError(creating ? 'creation_uncertain' : 'network_error');
+  throw new RoleError(uncertain ?? 'network_error');
+}
+
+function uncertainCode(method: RequestMethod): RoleError['code'] | undefined {
+  if (method === 'POST') return 'creation_uncertain';
+  if (method === 'PUT') return 'default_selection_uncertain';
+  return undefined;
 }
 
 /** Build a role-only adapter for the public Gateway. The caller supplies the
@@ -352,6 +386,19 @@ export function createGatewayRolesAdapter({
       } catch {
         throw new RoleError('creation_uncertain');
       }
+    },
+    async selectDefault(serverId, input, signal) {
+      if (signal.aborted) throw new RoleError('cancelled');
+      if (!isRecord(input) || !isCanonicalUuid(input.roleId)) {
+        throw new RoleError('invalid_selection');
+      }
+      const value = await request(fetcher, base, {
+        path: `/${encodeURIComponent(serverId)}/default-role`,
+        method: 'PUT',
+        signal,
+        body: { role_id: input.roleId },
+      });
+      return parseSelectedDefaultRole(value, serverId, input.roleId);
     },
   };
 }
