@@ -1,0 +1,170 @@
+# Application services for assert-voice-flow.sh. This extends infra's dependency-only
+# compose.test.yaml and intentionally uses its disposable databases and broker.
+services:
+  servers-db-test:
+    ports: !reset []
+  communications-db-test:
+    ports: !reset []
+  rabbitmq-test:
+    ports: !reset []
+
+  servers-migrations:
+    build:
+      context: ../discordia-servers
+      dockerfile: Dockerfile
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_HOST: servers-db-test
+      DATABASE_PORT: 5432
+      DATABASE_NAME: ${SERVERS_DATABASE_NAME}
+      DATABASE_MIGRATION_USER: ${SERVERS_DATABASE_MIGRATION_USER}
+      DATABASE_MIGRATION_PASSWORD: ${SERVERS_DATABASE_MIGRATION_PASSWORD}
+      DATABASE_RUNTIME_ROLE: ${SERVERS_DATABASE_RUNTIME_ROLE}
+      DATABASE_MIGRATION_CONNECT_TIMEOUT_SECONDS: ${SERVERS_DATABASE_BOOTSTRAP_CONNECT_TIMEOUT_SECONDS}
+      DATABASE_MIGRATION_STATEMENT_TIMEOUT_SECONDS: 30
+      DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS: 5
+    depends_on:
+      servers-db-bootstrap-test:
+        condition: service_completed_successfully
+
+  servers:
+    build:
+      context: ../discordia-servers
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_HOST: servers-db-test
+      DATABASE_PORT: 5432
+      DATABASE_NAME: ${SERVERS_DATABASE_NAME}
+      DATABASE_USER: ${SERVERS_DATABASE_USER}
+      DATABASE_PASSWORD: ${SERVERS_DATABASE_PASSWORD}
+      HEALTH_READINESS_TIMEOUT_SECONDS: 2
+      INTERNAL_SERVICE_CREDENTIAL: suspension-test-internal-credential
+      INVITATIONS_LANDING_URL: http://localhost:5173/invite
+      RABBITMQ_HOST: rabbitmq-test
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VIRTUAL_HOST: /
+      RABBITMQ_EVENTS_EXCHANGE: discordia.events
+      RABBITMQ_CONNECTION_TIMEOUT_SECONDS: 2
+      RABBITMQ_PUBLISH_TIMEOUT_SECONDS: 2
+      RABBITMQ_POLL_INTERVAL_SECONDS: 0.1
+    depends_on:
+      servers-migrations:
+        condition: service_completed_successfully
+      rabbitmq-test:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
+
+  communications-migrations:
+    build:
+      context: ../discordia-communications
+      dockerfile: Dockerfile
+    command: ["python", "-m", "app.db.migrations"]
+    environment:
+      MONGODB_HOST: communications-db-test
+      MONGODB_PORT: 27017
+      MONGODB_NAME: ${COMMUNICATIONS_MONGODB_NAME}
+      MONGODB_AUTH_SOURCE: ${COMMUNICATIONS_MONGODB_AUTH_SOURCE}
+      MONGODB_MIGRATION_USER: ${COMMUNICATIONS_MONGODB_MIGRATION_USER}
+      MONGODB_MIGRATION_PASSWORD: ${COMMUNICATIONS_MONGODB_MIGRATION_PASSWORD}
+      MONGODB_REPLICA_SET: ${COMMUNICATIONS_MONGODB_REPLICA_SET}
+      MONGODB_DIRECT_CONNECTION: ${COMMUNICATIONS_MONGODB_DIRECT_CONNECTION}
+      MONGODB_TLS: ${COMMUNICATIONS_MONGODB_TLS}
+      MONGODB_SERVER_SELECTION_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_SERVER_SELECTION_TIMEOUT_SECONDS}
+      MONGODB_CONNECT_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_CONNECT_TIMEOUT_SECONDS}
+      MONGODB_SOCKET_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_SOCKET_TIMEOUT_SECONDS}
+      MONGODB_MAX_POOL_SIZE: ${COMMUNICATIONS_MONGODB_MAX_POOL_SIZE}
+      MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS}
+    depends_on:
+      communications-db-bootstrap-test:
+        condition: service_completed_successfully
+
+  communications:
+    build: &communications-build
+      context: ../discordia-communications
+      dockerfile: Dockerfile
+    environment: &communications-environment
+      MONGODB_HOST: communications-db-test
+      MONGODB_PORT: 27017
+      MONGODB_NAME: ${COMMUNICATIONS_MONGODB_NAME}
+      MONGODB_USER: ${COMMUNICATIONS_MONGODB_USER}
+      MONGODB_PASSWORD: ${COMMUNICATIONS_MONGODB_PASSWORD}
+      MONGODB_AUTH_SOURCE: ${COMMUNICATIONS_MONGODB_AUTH_SOURCE}
+      MONGODB_REPLICA_SET: ${COMMUNICATIONS_MONGODB_REPLICA_SET}
+      MONGODB_DIRECT_CONNECTION: ${COMMUNICATIONS_MONGODB_DIRECT_CONNECTION}
+      MONGODB_TLS: ${COMMUNICATIONS_MONGODB_TLS}
+      MONGODB_SERVER_SELECTION_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_SERVER_SELECTION_TIMEOUT_SECONDS}
+      MONGODB_CONNECT_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_CONNECT_TIMEOUT_SECONDS}
+      MONGODB_SOCKET_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_SOCKET_TIMEOUT_SECONDS}
+      MONGODB_MAX_POOL_SIZE: ${COMMUNICATIONS_MONGODB_MAX_POOL_SIZE}
+      MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS}
+      HEALTH_READINESS_TIMEOUT_SECONDS: 2
+      RABBITMQ_HOST: rabbitmq-test
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VIRTUAL_HOST: /
+      RABBITMQ_EVENTS_EXCHANGE: discordia.events
+      RABBITMQ_EVENTS_QUEUE_NAME: discordia.communications.events
+      RABBITMQ_REVOCATION_QUEUE_NAME: discordia.communications.revocations.primary
+      RABBITMQ_FANOUT_EXCHANGE: discordia.realtime.test
+      RABBITMQ_CONNECTION_TIMEOUT_SECONDS: 2
+      RABBITMQ_FANOUT_PUBLISH_TIMEOUT_SECONDS: 2
+      SERVERS_BASE_URL: http://servers:8000
+      SERVERS_SERVICE_CREDENTIAL: suspension-test-internal-credential
+      SERVERS_TIMEOUT_SECONDS: 10
+      OUTBOX_POLL_INTERVAL_SECONDS: 0.1
+    depends_on:
+      communications-migrations:
+        condition: service_completed_successfully
+      servers:
+        condition: service_healthy
+      rabbitmq-test:
+        condition: service_healthy
+    healthcheck: &communications-healthcheck
+      # The test runtime role intentionally stays restricted. Existing readiness
+      # additionally needs MongoDB listCollections permission, so use liveness here
+      # and let the probe exercise the actual message, broker, and voice operations.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/livez', timeout=3).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
+
+  communications-replica:
+    build: *communications-build
+    environment:
+      <<: *communications-environment
+      RABBITMQ_REVOCATION_QUEUE_NAME: discordia.communications.revocations.replica
+    depends_on:
+      communications-migrations:
+        condition: service_completed_successfully
+      servers:
+        condition: service_healthy
+      rabbitmq-test:
+        condition: service_healthy
+    healthcheck: *communications-healthcheck
+
+  gateway:
+    build:
+      context: ../discordia-gateway
+      dockerfile: Dockerfile
+    depends_on:
+      servers:
+        condition: service_healthy
+      communications:
+        condition: service_healthy
+    healthcheck:
+      # Kong 3.9's runtime image has no wget; its bundled health command checks
+      # the configured node without adding packages to the production image.
+      test: ["CMD", "kong", "health"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 3s

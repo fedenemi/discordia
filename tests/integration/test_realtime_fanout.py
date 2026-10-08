@@ -287,3 +287,98 @@ async def test_permission_invalidation_reaches_each_durable_instance_queue() -> 
             await channel.close()
         if connection is not None:
             await connection.close()
+
+
+async def test_server_suspension_waits_in_durable_instance_queue_during_disconnect() -> None:
+    """Prove a queued Servers suspension reaches a restarted local consumer once."""
+    base = _settings()
+    queue_name = f"discordia.communications.revocations.test.{uuid4()}"
+    exchange_name = f"discordia.events.test.{uuid4()}"
+    settings = base.model_copy(
+        update={
+            "events_exchange": exchange_name,
+            "revocation_queue_name": queue_name,
+        }
+    )
+    received = asyncio.Event()
+    server_id = uuid4()
+    actor_user_id = uuid4()
+
+    class RecordingHandler:
+        async def handle_membership_revocation(self, event_user_id: UUID) -> None:
+            raise AssertionError(f"unexpected membership event for {event_user_id}")
+
+        async def handle_session_revocation(
+            self, event_user_id: UUID, event_session_id: UUID
+        ) -> None:
+            raise AssertionError(f"unexpected session event for {event_user_id}")
+
+        async def handle_channel_deletion(
+            self, channel_id: UUID, event_server_id: UUID, deletion_event_id: UUID
+        ) -> None:
+            raise AssertionError(f"unexpected channel event for {channel_id}")
+
+        async def handle_server_access_changed(
+            self, event_server_id: UUID, *, suspended: bool, access_version: int
+        ) -> None:
+            assert event_server_id == server_id
+            assert suspended is True
+            assert access_version == 3
+            received.set()
+
+    consumer = RabbitMQRevocationConsumer(settings, RecordingHandler())
+    await consumer.start()
+    await consumer.stop()
+
+    connection = await aio_pika.connect_robust(
+        host=settings.host,
+        port=settings.port,
+        login=settings.user,
+        password=settings.password.get_secret_value(),
+        virtualhost=settings.virtual_host,
+    )
+    channel = await connection.channel()
+    exchange = await channel.declare_exchange(
+        exchange_name,
+        aio_pika.ExchangeType.TOPIC,
+        durable=True,
+    )
+    body = json.dumps(
+        {
+            "id": str(uuid4()),
+            "type": "servers.access_changed.v1",
+            "occurred_at": "2026-10-05T12:00:00Z",
+            "payload": {
+                "server_id": str(server_id),
+                "access_version": 3,
+                "suspended": True,
+                "actor_user_id": str(actor_user_id),
+                "acted_at": "2026-10-05T12:00:00Z",
+            },
+        }
+    ).encode()
+    await exchange.publish(
+        aio_pika.Message(body=body, delivery_mode=aio_pika.DeliveryMode.PERSISTENT),
+        routing_key="servers.access_changed.v1",
+    )
+
+    restarted = RabbitMQRevocationConsumer(settings, RecordingHandler())
+    try:
+        await restarted.start()
+        await asyncio.wait_for(received.wait(), timeout=5)
+    finally:
+        await restarted.stop()
+        cleanup_connection = await aio_pika.connect_robust(
+            host=settings.host,
+            port=settings.port,
+            login=settings.user,
+            password=settings.password.get_secret_value(),
+            virtualhost=settings.virtual_host,
+        )
+        cleanup_channel = await cleanup_connection.channel()
+        queue = await cleanup_channel.declare_queue(queue_name, passive=True)
+        await queue.delete()
+        await cleanup_channel.close()
+        await cleanup_connection.close()
+        await channel.close()
+        await connection.close()
