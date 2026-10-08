@@ -152,8 +152,8 @@ unset password_hash
 "${compose[@]}" exec -T servers python /test-support/role-catalog-probe.py bootstrap
 
 stage=member-fixture
-# Seed two ordinary current assignees of the edited default role only in this
-# driver's disposable Servers database. This is setup, not a client endpoint.
+# Seed the common ordinary default-role assignee in this driver's disposable
+# Servers database. Together with the owner, this is the member suite's fixture.
 "${compose[@]}" exec -T servers-db-test sh -c \
   'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL' >/dev/null
 INSERT INTO memberships (id, server_id, user_id)
@@ -162,6 +162,13 @@ FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
 INSERT INTO membership_roles (server_id, membership_id, role_id)
 SELECT id, '00000000-0000-4000-8000-000000001175', default_role_id
 FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+SQL
+
+if [[ $suite == catalog ]]; then
+  # Permission replacement checks two ordinary assignees. Keep this extra
+  # membership catalog-only so member enumeration retains owner plus one.
+  "${compose[@]}" exec -T servers-db-test sh -c \
+    'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL' >/dev/null
 INSERT INTO memberships (id, server_id, user_id)
 SELECT '00000000-0000-4000-8000-000000001177', id, '00000000-0000-4000-8000-000000000177'
 FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
@@ -169,6 +176,7 @@ INSERT INTO membership_roles (server_id, membership_id, role_id)
 SELECT id, '00000000-0000-4000-8000-000000001177', default_role_id
 FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
 SQL
+fi
 
 if [[ $suite == members ]]; then
   stage=role-member-pagination-fixtures
