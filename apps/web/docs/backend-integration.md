@@ -27,8 +27,8 @@ Servers route through that adapter. The authenticated profile screen
 calls `GET /api/v1/users/me/profile` through the Gateway with the current access
 token and saves supplied name, description or avatar fields with multipart
 `PATCH` at the same path. Users now consumes the trusted identity supplied by
-Gateway, so no direct-service workaround is needed. Other product HTTP
-integrations remain pending. The DIS-272 unread controls are integrated through
+Gateway, so no direct-service workaround is needed. Other unimplemented product
+HTTP integrations remain pending. The DIS-272 unread controls are integrated through
 the existing authenticated Gateway `/ws`; service-to-Web acceptance remains
 with DIS-273, and other realtime capabilities remain pending.
 
@@ -57,6 +57,29 @@ General. The capability only controls presentation: Servers authorizes each
 request. Moves are not retried automatically, and a conflict leaves the current
 grouping visible until navigation is refreshed. Live persistence after reload
 still requires the DIS-221 Servers contract through Gateway.
+
+## Server roles (DIS-176)
+
+Server detail opens a Web role panel for catalog reads and role creation. The
+shared Gateway adapter sends `GET` and `POST` to
+`/api/v1/servers/{server_id}/roles` with the existing access token; `main.tsx`
+constructs it once from `VITE_API_BASE_URL` and passes it through the server screens. Servers
+owns the catalog, the returned role fields, and create authorization. The panel
+does not infer permission from role names or navigation hints; a `403` is shown
+as safe feedback. It displays the role acknowledged by the create response alongside the
+loaded catalog pages, keeps pagination state separate, and requires explicit
+acknowledgement before retrying an uncertain POST. It does not retry
+automatically.
+
+The panel and its navigation test sources are
+[RolesPanel.test.tsx](../src/features/servers/RolesPanel.test.tsx) and
+[ServersScreen.roles.test.tsx](../src/features/servers/ServersScreen.roles.test.tsx).
+DIS-176's browser walkthrough and live Gateway acceptance are pending; test
+source or a successful adapter check alone does not establish that evidence.
+See the [role UI guide](../../../docs/roles-ui.md),
+[shared role guide](../../../docs/roles-shared.md), and
+[Servers ADR 0007](../../../../discordia-servers/docs/adr/0007-role-administration-contract.md)
+for presentation, adapter behavior, and the canonical authorization contract.
 
 ## Registration response recovery
 
@@ -300,20 +323,20 @@ service code.
 
 ## Transport decision
 
-| Need                                           | Intended transport                                            | Current state                                                          |
-| ---------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Sign in, register, or recover access           | Versioned HTTP through the gateway                            | Integrated through Gateway                                             |
-| Read the current profile                       | Versioned HTTP through the gateway                            | Integrated and verified locally                                        |
-| Save the current profile                       | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                                  |
-| Create or open a server                        | Versioned HTTP through the gateway                            | Web/Gateway icon storage verified; physical Android acceptance pending |
-| Create text or voice channel metadata          | Versioned HTTP through the gateway                            | Integrated and verified locally                                        |
-| Create categories and move channels            | Versioned HTTP through the gateway                            | Client integrated; live persistence pending                            |
-| Load server and channel unread indicators      | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                          |
-| Change a role or load a remote list or history | Versioned HTTP through the gateway                            | Frontend integration pending                                           |
-| Deliver a live channel message                 | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required              |
-| Deliver voice room changes and call signaling  | Authenticated WebSocket through the gateway to Communications | Web wired and locally verified                                         |
-| Send audio frames                              | Peer-to-peer WebRTC                                           | Two local browsers received RTP; STUN/TURN pending                     |
-| Notify a user away from the app                | Notification provider owned by Notifications                  | Push and browser delivery contract pending                             |
+| Need                                          | Intended transport                                            | Current state                                                          |
+| --------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Sign in, register, or recover access          | Versioned HTTP through the gateway                            | Integrated through Gateway                                             |
+| Read the current profile                      | Versioned HTTP through the gateway                            | Integrated and verified locally                                        |
+| Save the current profile                      | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                                  |
+| Create or open a server                       | Versioned HTTP through the gateway                            | Web/Gateway icon storage verified; physical Android acceptance pending |
+| Create text or voice channel metadata         | Versioned HTTP through the gateway                            | Integrated and verified locally                                        |
+| Create categories and move channels           | Versioned HTTP through the gateway                            | Client integrated; live persistence pending                            |
+| Load server and channel unread indicators     | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                          |
+| Create a role and list the server catalog     | Versioned HTTP through the gateway                            | Web UI integrated; browser and live role acceptance pending (DIS-176)  |
+| Deliver a live channel message                | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required              |
+| Deliver voice room changes and call signaling | Authenticated WebSocket through the gateway to Communications | Web wired and locally verified                                         |
+| Send audio frames                             | Peer-to-peer WebRTC                                           | Two local browsers received RTP; STUN/TURN pending                     |
+| Notify a user away from the app               | Notification provider owned by Notifications                  | Push and browser delivery contract pending                             |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
