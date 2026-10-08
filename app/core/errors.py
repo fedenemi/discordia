@@ -1,8 +1,8 @@
 """Translate administrative failures and prevent scoped results being cached.
 
-Staff, role-catalog, default-selection, role-edit and deletion, and
-member-assignment responses must never enter shared caches, including expected
-validation and identity failures. Other routes retain FastAPI's existing
+Staff, role-catalog, default-selection, role-edit and deletion, member-assignment,
+and privileged member-read responses must never enter shared caches, including
+expected validation and identity failures. Other routes retain FastAPI's existing
 exception behavior.
 """
 
@@ -19,7 +19,7 @@ from app.modules.community.administration import (
 
 
 def _is_administrative_path(request: Request) -> bool:
-    """Identify administrative and role paths whose expected errors must not be cached.
+    """Identify administrative, role, and member-read paths whose errors must not be cached.
 
     These route families use fixed path shapes rather than parsing UUIDs.
     Malformed IDs, body validation failures, identity failures, and domain
@@ -36,8 +36,10 @@ def _is_administrative_path(request: Request) -> bool:
     segments = path.split("/")
     return (
         (len(segments) == 6 and segments[5] in {"roles", "default-role"})
+        or (len(segments) == 6 and segments[5] == "members")
         or (len(segments) == 7 and segments[5] == "roles")
         or (len(segments) == 8 and segments[5] == "roles" and segments[7] == "permissions")
+        or (len(segments) == 8 and segments[5] == "members" and segments[7] == "roles")
         or (
             len(segments) == 9
             and segments[1:4] == ["api", "v1", "servers"]
