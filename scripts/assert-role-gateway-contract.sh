@@ -138,7 +138,8 @@ VALUES
 ('00000000-0000-4000-8000-000000000174', 'role-owner@example.test', :'password_hash', 'active', false, 1),
 ('00000000-0000-4000-8000-000000000175', 'role-member@example.test', :'password_hash', 'active', false, 1),
 ('00000000-0000-4000-8000-000000000176', 'role-outsider@example.test', :'password_hash', 'active', false, 1),
-('00000000-0000-4000-8000-000000000177', 'role-stranger@example.test', :'password_hash', 'active', false, 1),
+('00000000-0000-4000-8000-000000000177', 'role-peer@example.test', :'password_hash', 'active', false, 1),
+('00000000-0000-4000-8000-000000000178', 'role-stranger@example.test', :'password_hash', 'active', false, 1),
 ('00000000-0000-4000-8000-000000000180', 'role-stranger-member@example.test', :'password_hash', 'active', false, 1);
 INSERT INTO profiles (user_id, display_name, bio)
 VALUES
@@ -146,6 +147,7 @@ VALUES
 ('00000000-0000-4000-8000-000000000175', 'Role member', ''),
 ('00000000-0000-4000-8000-000000000176', 'Role outsider', ''),
 ('00000000-0000-4000-8000-000000000177', 'Second role assignee', ''),
+('00000000-0000-4000-8000-000000000178', 'Role stranger', ''),
 ('00000000-0000-4000-8000-000000000180', 'Role stranger member', '');
 SQL
 unset password_hash

@@ -8,6 +8,7 @@ import {
   type ChannelMessagesWithHistoryAdapter,
   type RefreshSessionHandler,
   type VoicePresenceAdapter,
+  type RolesAdapter,
 } from '@discordia/shared';
 import {
   ServerList,
@@ -24,6 +25,7 @@ type Props = Readonly<{
   logoutBusy: boolean;
   logoutError: string;
   adapter?: ServersAdapter;
+  rolesAdapter: RolesAdapter;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
@@ -60,6 +62,7 @@ export function ServersScreen({
   logoutBusy,
   logoutError,
   adapter = mockServersAdapter,
+  rolesAdapter,
   messagesAdapter,
   invitationsAdapter,
   unreadAdapter,
@@ -105,6 +108,7 @@ export function ServersScreen({
             key={page}
             id={page.slice(7)}
             adapter={adapter}
+            rolesAdapter={rolesAdapter}
             back={() => navigate('')}
             openChannel={(channelId) =>
               navigate(`${page}/channel/${channelId}`)

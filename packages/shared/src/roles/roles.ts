@@ -27,6 +27,31 @@ export type ServerRole = Readonly<{
   isDefault: boolean;
 }>;
 
+/**
+ * Merge catalog snapshots with an acknowledged create response for display.
+ * UUID is identity because names may repeat; the last catalog row wins when
+ * pages overlap, and a current catalog row wins over an older create snapshot.
+ * Returning a sorted copy preserves hierarchy/UUID order without mutating input.
+ */
+export function mergeRoleCatalog(
+  catalogRoles: readonly ServerRole[],
+  createdRole?: ServerRole,
+): readonly ServerRole[] {
+  const rolesById = new Map<string, ServerRole>();
+  for (const role of catalogRoles) rolesById.set(role.id, role);
+  if (createdRole && !rolesById.has(createdRole.id)) {
+    rolesById.set(createdRole.id, createdRole);
+  }
+  return [...rolesById.values()].sort(compareRoles);
+}
+
+function compareRoles(left: ServerRole, right: ServerRole): number {
+  if (left.hierarchyPosition !== right.hierarchyPosition) {
+    return left.hierarchyPosition - right.hierarchyPosition;
+  }
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+}
+
 export type RolePage = Readonly<{
   roles: readonly ServerRole[];
   nextCursor: string | null;
