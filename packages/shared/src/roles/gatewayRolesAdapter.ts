@@ -1,27 +1,20 @@
 import { getActiveSession } from '../auth/activeSession';
 import {
+  ROLE_PERMISSION_VALUES,
   RoleError,
+  validateRolePermissions,
   validateRoleName,
+  type DeleteRoleInput,
   type RolePage,
   type RolePermission,
+  type ReplaceRolePermissionsInput,
   type RolesAdapter,
+  type SelectDefaultRoleInput,
   type ServerRole,
 } from './roles';
 
 const PAGE_SIZE = 50;
 const REQUEST_TIMEOUT_MS = 15_000;
-const rolePermissions: readonly RolePermission[] = [
-  'administrator',
-  'ban_members',
-  'connect_voice',
-  'create_invites',
-  'manage_channels',
-  'manage_messages',
-  'manage_roles',
-  'send_messages',
-  'speak',
-  'view_channels',
-];
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/;
 
 type SessionIdentity = Readonly<{ userId: string; sessionId: string }>;
@@ -31,6 +24,8 @@ type RequestWindow = Readonly<{
   signal: AbortSignal;
   race<T>(request: Promise<T>): Promise<T>;
   abortCause(): AbortCause | undefined;
+  observeStatus(status: number): void;
+  responseStatus(): number | undefined;
   markDispatched(): void;
   wasDispatched(): boolean;
   close(): void;
@@ -51,7 +46,7 @@ function isNormalizedRoleName(value: unknown): value is string {
 }
 
 function isPermission(value: unknown): value is RolePermission {
-  return rolePermissions.includes(value as RolePermission);
+  return ROLE_PERMISSION_VALUES.includes(value as RolePermission);
 }
 
 function invalidResponse(): never {
@@ -152,44 +147,39 @@ function parsePage(value: unknown, serverId: string): RolePage {
 }
 
 type RequestMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
+type RequestPurpose =
+  | 'catalog'
+  | 'create'
+  | 'defaultRoleSelection'
+  | 'permissionReplacement'
+  | 'delete';
 
-/** Map stable Gateway statuses to safe feedback. Deletion conflicts are
- * recognized only from the two exact Servers details; an unclassified DELETE
- * response stays uncertain because it cannot prove whether this client won.
- */
-async function responseError(
-  response: Response,
-  operation: Request,
-): Promise<RoleError> {
-  const { status } = response;
-  if (status === 409 && operation.method === 'DELETE') {
-    try {
-      const body: unknown = await response.json();
-      if (isRecord(body) && body.detail === 'Default role cannot be deleted') {
-        return new RoleError('default_role');
-      }
-      if (isRecord(body) && body.detail === 'Role version conflict') {
-        return new RoleError('version_conflict');
-      }
-    } catch {
-      return new RoleError('deletion_uncertain');
-    }
-    return new RoleError('deletion_uncertain');
-  }
+function responseError(
+  status: number,
+  purpose: RequestPurpose,
+  hasCursor: boolean,
+): RoleError {
   if (status === 401) return new RoleError('session_expired');
   if (status === 403) return new RoleError('forbidden');
   if (status === 404) return new RoleError('unavailable');
   if (status === 422) {
-    if (operation.method === 'PUT') return new RoleError('invalid_selection');
+    if (purpose === 'defaultRoleSelection')
+      return new RoleError('invalid_selection');
     return new RoleError(
-      operation.hasCursor ? 'invalid_cursor' : 'invalid_input',
+      purpose === 'catalog' && hasCursor ? 'invalid_cursor' : 'invalid_input',
     );
   }
   if (status === 429) return new RoleError('service_unavailable');
-  if (operation.method === 'GET' && status >= 500 && status < 600)
+  if (purpose === 'catalog' && status >= 500 && status < 600)
     return new RoleError('service_unavailable');
-  const uncertain = uncertainCode(operation.method);
-  if (uncertain) return new RoleError(uncertain);
+  // A write can commit before an unclassified response arrives. Its safe
+  // recovery differs from a retryable read and must never replay automatically.
+  if (purpose === 'create') return new RoleError('creation_uncertain');
+  if (purpose === 'defaultRoleSelection')
+    return new RoleError('default_selection_uncertain');
+  if (purpose === 'permissionReplacement')
+    return new RoleError('update_uncertain');
+  if (purpose === 'delete') return new RoleError('deletion_uncertain');
   return new RoleError('unexpected_response');
 }
 
@@ -213,6 +203,7 @@ function requireSessionIdentity(identity: SessionIdentity): void {
 function openRequestWindow(callerSignal: AbortSignal): RequestWindow {
   const controller = new AbortController();
   let cause: AbortCause | undefined;
+  let responseStatus: number | undefined;
   let dispatched = false;
   let rejectAborted!: (reason: unknown) => void;
   const aborted = new Promise<never>((_resolve, reject) => {
@@ -233,6 +224,10 @@ function openRequestWindow(callerSignal: AbortSignal): RequestWindow {
     race: <T>(request: Promise<T>): Promise<T> =>
       Promise.race([request, aborted]),
     abortCause: () => cause,
+    observeStatus: (status) => {
+      responseStatus = status;
+    },
+    responseStatus: () => responseStatus,
     markDispatched: () => {
       dispatched = true;
     },
@@ -246,12 +241,14 @@ function openRequestWindow(callerSignal: AbortSignal): RequestWindow {
 
 type Request = Readonly<{
   path: string;
+  purpose: RequestPurpose;
   method: RequestMethod;
   signal: AbortSignal;
   body?:
     | Readonly<{ name: string }>
     | Readonly<{ role_id: string }>
-    | Readonly<{ version: number }>;
+    | Readonly<{ version: number }>
+    | ReplaceRolePermissionsInput;
   hasCursor?: boolean;
 }>;
 
@@ -280,9 +277,9 @@ function requestInit(
 /** Execute one authenticated Gateway request. A changed login retires the
  * response after headers or body parsing; token renewal keeps the logical
  * (userId, sessionId) identity valid and the next request reads its new token.
- * Mutations are never replayed: a lost response can follow a committed role,
- * and selection or deletion has no idempotency key that could prove a later
- * response belongs to this request.
+ * The shared 15-second window covers fetch and JSON parsing. Mutations are
+ * sent once: cancellation or a lost response can follow a Servers commit,
+ * and none of these operations has a retry key that proves ownership.
  */
 async function request(
   fetcher: typeof fetch,
@@ -331,17 +328,28 @@ async function sendRequest(
     requestInit(operation.method, window.signal, accessToken, operation.body),
   );
   requireSessionIdentity(identity);
-  if (window.abortCause()) throw new Error('Role request aborted');
+  window.observeStatus(response.status);
   const expectedStatus =
-    operation.method === 'POST'
+    operation.purpose === 'create'
       ? 201
-      : operation.method === 'DELETE'
+      : operation.purpose === 'delete'
         ? 204
         : 200;
   if (response.status !== expectedStatus) {
-    const failure = await responseError(response, operation);
-    requireSessionIdentity(identity);
-    throw failure;
+    if (
+      operation.purpose === 'permissionReplacement' &&
+      response.status === 409
+    ) {
+      await readPermissionConflict(response, identity);
+    }
+    if (operation.purpose === 'delete' && response.status === 409) {
+      await readDeleteConflict(response, identity);
+    }
+    throw responseError(
+      response.status,
+      operation.purpose,
+      operation.hasCursor ?? false,
+    );
   }
   if (operation.method === 'DELETE') return undefined;
   let body: unknown;
@@ -349,11 +357,60 @@ async function sendRequest(
     body = await response.json();
   } catch {
     throw new RoleError(
-      uncertainCode(operation.method) ?? 'unexpected_response',
+      uncertainCode(operation.purpose) ?? 'unexpected_response',
     );
   }
   requireSessionIdentity(identity);
   return body;
+}
+
+/** Read only the two documented conflict selectors. A malformed or stalled
+ * error body cannot change the already observed 409 into an uncertain write,
+ * and no upstream detail is retained in presentation feedback.
+ */
+async function readPermissionConflict(
+  response: Response,
+  identity: SessionIdentity,
+): Promise<never> {
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    requireSessionIdentity(identity);
+    throw new RoleError('conflict');
+  }
+  requireSessionIdentity(identity);
+  if (!isRecord(body) || typeof body.detail !== 'string') {
+    throw new RoleError('conflict');
+  }
+  if (body.detail === 'Role version conflict') {
+    throw new RoleError('version_conflict');
+  }
+  if (body.detail === 'Cannot remove your own administrator permission') {
+    throw new RoleError('own_administrator_removal');
+  }
+  throw new RoleError('conflict');
+}
+
+async function readDeleteConflict(
+  response: Response,
+  identity: SessionIdentity,
+): Promise<never> {
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    requireSessionIdentity(identity);
+    throw new RoleError('deletion_uncertain');
+  }
+  requireSessionIdentity(identity);
+  if (isRecord(body) && body.detail === 'Default role cannot be deleted') {
+    throw new RoleError('default_role');
+  }
+  if (isRecord(body) && body.detail === 'Role version conflict') {
+    throw new RoleError('version_conflict');
+  }
+  throw new RoleError('deletion_uncertain');
 }
 
 /** Keep transport failures safe while preserving uncertainty for dispatched
@@ -366,8 +423,28 @@ function throwRequestFailure(
   identity: SessionIdentity,
   window: RequestWindow,
 ): never {
-  const uncertain = uncertainCode(operation.method);
+  const uncertain = uncertainCode(operation.purpose);
   if (!hasSession(identity)) throw new RoleError('session_expired');
+  if (error instanceof RoleError) throw error;
+  if (
+    operation.purpose === 'permissionReplacement' &&
+    window.responseStatus() === 409
+  )
+    throw new RoleError('conflict');
+  const status = window.responseStatus();
+  const expectedStatus =
+    operation.purpose === 'create'
+      ? 201
+      : operation.purpose === 'delete'
+        ? 204
+        : 200;
+  if (status !== undefined && status !== expectedStatus && status !== 409) {
+    throw responseError(
+      status,
+      operation.purpose,
+      operation.hasCursor ?? false,
+    );
+  }
   if (window.abortCause() === 'caller') {
     throw new RoleError(
       uncertain && window.wasDispatched() ? uncertain : 'cancelled',
@@ -376,51 +453,100 @@ function throwRequestFailure(
   if (window.abortCause() === 'deadline') {
     throw new RoleError(uncertain ?? 'network_error');
   }
-  if (error instanceof RoleError) throw error;
   throw new RoleError(uncertain ?? 'network_error');
 }
 
-function uncertainCode(method: RequestMethod): RoleError['code'] | undefined {
-  if (method === 'POST') return 'creation_uncertain';
-  if (method === 'PUT') return 'default_selection_uncertain';
-  if (method === 'DELETE') return 'deletion_uncertain';
+function uncertainCode(purpose: RequestPurpose): RoleError['code'] | undefined {
+  if (purpose === 'create') return 'creation_uncertain';
+  if (purpose === 'defaultRoleSelection') return 'default_selection_uncertain';
+  if (purpose === 'permissionReplacement') return 'update_uncertain';
+  if (purpose === 'delete') return 'deletion_uncertain';
   return undefined;
 }
 
-/** Keep role mutations together at the adapter boundary. Both commands use
- * exact inputs and share the request layer's no-retry uncertainty handling.
+/** Send a complete versioned replacement through Gateway. The response is
+ * accepted only when it confirms this role, server, grant set, and a safe
+ * revision at least as new as the request. A stalled 200 is uncertain; a
+ * received 409 is a known rejection even if its private detail cannot be read.
  */
-function createRoleMutationMethods(
+async function replaceRolePermissions(
   fetcher: typeof fetch,
   base: string,
-): Pick<RolesAdapter, 'selectDefault' | 'delete'> {
-  return {
-    async selectDefault(serverId, input, signal) {
-      if (signal.aborted) throw new RoleError('cancelled');
-      if (!isRecord(input) || !isCanonicalUuid(input.roleId)) {
-        throw new RoleError('invalid_selection');
-      }
-      const value = await request(fetcher, base, {
-        path: `/${encodeURIComponent(serverId)}/default-role`,
-        method: 'PUT',
-        signal,
-        body: { role_id: input.roleId },
-      });
-      return parseSelectedDefaultRole(value, serverId, input.roleId);
-    },
-    async delete(serverId, input, signal) {
-      if (signal.aborted) throw new RoleError('cancelled');
-      if (!Number.isSafeInteger(input.version) || input.version < 1) {
-        throw new RoleError('invalid_input');
-      }
-      await request(fetcher, base, {
-        path: `/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(input.roleId)}`,
-        method: 'DELETE',
-        signal,
-        body: { version: input.version },
-      });
-    },
-  };
+  serverId: string,
+  roleId: string,
+  input: ReplaceRolePermissionsInput,
+  signal: AbortSignal,
+): Promise<ServerRole> {
+  if (signal.aborted) throw new RoleError('cancelled');
+  const validation = validateRolePermissions(input);
+  if (!validation.input) throw new RoleError('invalid_input');
+  const replacement = validation.input;
+  const value = await request(fetcher, base, {
+    path: `/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(roleId)}/permissions`,
+    purpose: 'permissionReplacement',
+    method: 'PUT',
+    signal,
+    body: replacement,
+  });
+  try {
+    const role = parseRole(value, serverId);
+    if (
+      role.id !== roleId ||
+      role.version < replacement.version ||
+      role.permissions.length !== replacement.permissions.length ||
+      role.permissions.some(
+        (permission, index) => permission !== replacement.permissions[index],
+      )
+    ) {
+      throw new RoleError('update_uncertain');
+    }
+    return role;
+  } catch {
+    throw new RoleError('update_uncertain');
+  }
+}
+
+/** Keep default-role selection on its distinct, validated Gateway operation.
+ */
+async function selectDefaultRoleOperation(
+  fetcher: typeof fetch,
+  base: string,
+  serverId: string,
+  input: SelectDefaultRoleInput,
+  signal: AbortSignal,
+): Promise<ServerRole> {
+  if (signal.aborted) throw new RoleError('cancelled');
+  if (!isRecord(input) || !isCanonicalUuid(input.roleId)) {
+    throw new RoleError('invalid_selection');
+  }
+  const value = await request(fetcher, base, {
+    path: `/${encodeURIComponent(serverId)}/default-role`,
+    purpose: 'defaultRoleSelection',
+    method: 'PUT',
+    signal,
+    body: { role_id: input.roleId },
+  });
+  return parseSelectedDefaultRole(value, serverId, input.roleId);
+}
+
+async function deleteRole(
+  fetcher: typeof fetch,
+  base: string,
+  serverId: string,
+  input: DeleteRoleInput,
+  signal: AbortSignal,
+): Promise<void> {
+  if (signal.aborted) throw new RoleError('cancelled');
+  if (!Number.isSafeInteger(input.version) || input.version < 1) {
+    throw new RoleError('invalid_input');
+  }
+  await request(fetcher, base, {
+    path: `/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(input.roleId)}`,
+    purpose: 'delete',
+    method: 'DELETE',
+    signal,
+    body: { version: input.version },
+  });
 }
 
 /** Build a role-only adapter for the public Gateway. The caller supplies the
@@ -438,6 +564,7 @@ export function createGatewayRolesAdapter({
         cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
       const value = await request(fetcher, base, {
         path: `/${encodeURIComponent(serverId)}/roles?limit=${PAGE_SIZE}${continuation}`,
+        purpose: 'catalog',
         method: 'GET',
         signal,
         hasCursor: cursor !== null,
@@ -450,6 +577,7 @@ export function createGatewayRolesAdapter({
       if (!validation.input) throw new RoleError('invalid_input');
       const value = await request(fetcher, base, {
         path: `/${encodeURIComponent(serverId)}/roles`,
+        purpose: 'create',
         method: 'POST',
         signal,
         body: { name: validation.input.name },
@@ -460,6 +588,11 @@ export function createGatewayRolesAdapter({
         throw new RoleError('creation_uncertain');
       }
     },
-    ...createRoleMutationMethods(fetcher, base),
+    selectDefault: (serverId, input, signal) =>
+      selectDefaultRoleOperation(fetcher, base, serverId, input, signal),
+    replacePermissions: (serverId, roleId, input, signal) =>
+      replaceRolePermissions(fetcher, base, serverId, roleId, input, signal),
+    delete: (serverId, input, signal) =>
+      deleteRole(fetcher, base, serverId, input, signal),
   };
 }

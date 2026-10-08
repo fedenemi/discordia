@@ -24,6 +24,7 @@ function adapter(): RolesAdapter {
     create: vi.fn(async () => role),
     selectDefault: vi.fn(async () => selectedDefault),
     delete: vi.fn(async () => {}),
+    replacePermissions: vi.fn(async () => role),
   };
 }
 beforeEach(() => setActiveSession(session));

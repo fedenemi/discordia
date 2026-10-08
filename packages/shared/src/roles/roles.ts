@@ -2,17 +2,20 @@
  * Gateway capability. Servers remains authoritative for grants, defaults,
  * hierarchy placement, and every authorization decision.
  */
-export type RolePermission =
-  | 'administrator'
-  | 'ban_members'
-  | 'connect_voice'
-  | 'create_invites'
-  | 'manage_channels'
-  | 'manage_messages'
-  | 'manage_roles'
-  | 'send_messages'
-  | 'speak'
-  | 'view_channels';
+export const ROLE_PERMISSION_VALUES = [
+  'administrator',
+  'ban_members',
+  'connect_voice',
+  'create_invites',
+  'manage_channels',
+  'manage_messages',
+  'manage_roles',
+  'send_messages',
+  'speak',
+  'view_channels',
+] as const;
+
+export type RolePermission = (typeof ROLE_PERMISSION_VALUES)[number];
 
 export type ServerRole = Readonly<{
   id: string;
@@ -33,11 +36,20 @@ export type CreateRoleInput = Readonly<{ name: string }>;
 
 export type DeleteRoleInput = Readonly<{ roleId: string; version: number }>;
 
+/** A complete explicit grant replacement tied to the role revision observed
+ * in the catalog. A real replacement advances that revision on Servers; a
+ * checked no-op may retain it, so clients must never increment it themselves.
+ */
+export type ReplaceRolePermissionsInput = Readonly<{
+  permissions: readonly RolePermission[];
+  version: number;
+}>;
+
 /** The consumer-sized Gateway boundary keeps UI code independent of HTTP.
- * Servers rechecks every selection, including the current default; returned
+ * Servers rechecks every selection, permission edit, and deletion; returned
  * grant metadata never authorizes a client command. Cancellation can stop
- * local waiting but cannot roll back a dispatched mutation, so uncertain
- * create, selection, and deletion outcomes are not retried automatically.
+ * local waiting but cannot roll back a dispatched mutation, so uncertain create,
+ * selection, permission replacement, and deletion outcomes are not retried.
  */
 export type RolesAdapter = Readonly<{
   list(
@@ -53,6 +65,12 @@ export type RolesAdapter = Readonly<{
   selectDefault(
     serverId: string,
     input: SelectDefaultRoleInput,
+    signal: AbortSignal,
+  ): Promise<ServerRole>;
+  replacePermissions(
+    serverId: string,
+    roleId: string,
+    input: ReplaceRolePermissionsInput,
     signal: AbortSignal,
   ): Promise<ServerRole>;
   delete(
@@ -79,6 +97,9 @@ export type RoleErrorCode =
   | 'default_role'
   | 'version_conflict'
   | 'deletion_uncertain'
+  | 'own_administrator_removal'
+  | 'conflict'
+  | 'update_uncertain'
   | 'cancelled';
 
 const roleErrorMessages: Record<RoleErrorCode, string> = {
@@ -99,9 +120,16 @@ const roleErrorMessages: Record<RoleErrorCode, string> = {
   default_selection_uncertain:
     'No pudimos confirmar el cambio del rol predeterminado. Actualizá la lista antes de volver a seleccionar.',
   default_role: 'No se puede eliminar el rol predeterminado.',
-  version_conflict: 'El rol cambió. Actualizá la lista e intentá de nuevo.',
+  version_conflict:
+    'El rol cambió desde que lo cargaste. Actualizá la lista y revisá los cambios antes de volver a guardar.',
   deletion_uncertain:
     'No pudimos confirmar si se eliminó el rol. Actualizá la lista y reconocé el riesgo antes de volver a intentar.',
+  own_administrator_removal:
+    'No podés quitarte el permiso de administrador del rol que tenés asignado.',
+  conflict:
+    'El rol entró en conflicto con otro cambio. Actualizá la lista y revisá los permisos antes de volver a guardar.',
+  update_uncertain:
+    'No pudimos confirmar la actualización. Actualizá la lista y revisá los permisos antes de volver a intentar.',
   cancelled: 'La operación fue cancelada.',
 };
 
@@ -154,4 +182,51 @@ export function validateRoleName(name: string): {
     };
   }
   return { input: { name: normalized }, nameError: undefined };
+}
+
+function isPermission(value: unknown): value is RolePermission {
+  return ROLE_PERMISSION_VALUES.includes(value as RolePermission);
+}
+
+/** Validate a complete permission set at the shared runtime boundary. Grants
+ * are explicit values, not the actor's effective access; sorting and
+ * deduplication give arrays mathematical set semantics without mutating the
+ * caller. The observed revision must be a positive safe integer because a
+ * larger JSON integer would already be rounded by JavaScript before dispatch.
+ */
+export function validateRolePermissions(input: unknown): {
+  input: ReplaceRolePermissionsInput | undefined;
+  permissionsError: string | undefined;
+  versionError: string | undefined;
+} {
+  const record =
+    typeof input === 'object' && input !== null && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : undefined;
+  const permissions = record?.permissions;
+  const permissionValues = Array.isArray(permissions)
+    ? Array.from(permissions)
+    : undefined;
+  const normalizedPermissions = permissionValues?.every(isPermission)
+    ? [...new Set(permissionValues as RolePermission[])].sort()
+    : undefined;
+  const validPermissions = normalizedPermissions !== undefined;
+  const version = record?.version;
+  const validVersion =
+    typeof version === 'number' && Number.isSafeInteger(version) && version > 0;
+  return {
+    input:
+      validPermissions && validVersion
+        ? {
+            permissions: normalizedPermissions,
+            version: version as number,
+          }
+        : undefined,
+    permissionsError: validPermissions
+      ? undefined
+      : 'Elegí permisos válidos para el rol.',
+    versionError: validVersion
+      ? undefined
+      : 'La versión del rol no es válida. Actualizá la lista antes de guardar.',
+  };
 }
