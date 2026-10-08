@@ -43,12 +43,16 @@ supports an optional icon upload; iconless requests keep the existing JSON
 contract, while selected files use multipart through the same adapter. Returned
 icon URLs appear in server navigation and detail.
 
-Shared role types, validation, the Gateway adapter, and hooks let Web and
-Mobile load role catalogs, create roles, and select the role used for future
-joins through the same behavior. The shared setting adds no platform screen;
-Web and Mobile continue to own their screens and navigation, and no screen or
-device acceptance is claimed. See the
-[shared role guide](docs/roles-shared.md) for the contract and prerequisites.
+The Shared role layer provides role-catalog, role-creation, and future-join
+selection contracts through the Gateway. Web and Android expose a server-detail
+setting for selecting an existing role, with accessible choices, explicit
+save, refresh, and paging. They show the current default only after a loaded
+read confirms it, distinguish a saved selection from the refreshed current
+marker, and recover uncertain outcomes with reads instead of resending the
+mutation. The setting has no deletion action and does not reassign existing
+members. Browser and Android runtime acceptance remains pending. See the
+[shared role guide](docs/roles-shared.md) for the contract and platform
+behavior.
 Run `bash scripts/assert-role-gateway-contract.sh` from the App repository
 root for the isolated check; the guide's [real-Gateway section](docs/roles-shared.md#real-gateway-acceptance)
 lists its inputs.
