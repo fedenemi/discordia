@@ -1,97 +1,22 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
-import {
-  getActiveSession,
-  getSessionState,
-  subscribeToSession,
-} from '../auth/activeSession';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   RoleError,
   validateRoleName,
   type CreateRoleInput,
-  type RolePage,
   type RolesAdapter,
   type ServerRole,
 } from './roles';
-
-const getSessionSnapshot = () => getSessionState().session;
-const getServerSessionSnapshot = () => undefined;
-
-type Scope = Readonly<{
-  serverId: string;
-  adapter: RolesAdapter;
-  sessionKey: string | null;
-  version: number;
-}>;
-type ScopeRef = Readonly<{ current: Scope }>;
-type MutableRef<T> = { current: T };
-
-function sessionKey(identity: { userId: string; sessionId: string }): string {
-  return `${identity.userId}\u0000${identity.sessionId}`;
-}
-
-function activeSessionKey(): string | null {
-  const session = getActiveSession();
-  return session ? sessionKey(session.identity) : null;
-}
-
-/** A scope follows the logical login rather than its rotating access token.
- * Token renewal rerenders subscribers but leaves requests, drafts, and catalog
- * pages intact; a different login, server, or adapter gets a fresh owner.
- */
-function useRoleScope(serverId: string, adapter: RolesAdapter) {
-  const session = useSyncExternalStore(
-    subscribeToSession,
-    getSessionSnapshot,
-    getServerSessionSnapshot,
-  );
-  const key = session ? sessionKey(session.identity) : null;
-  const scopeRef = useRef<Scope>({
-    serverId,
-    adapter,
-    sessionKey: key,
-    version: 0,
-  });
-  const previous = scopeRef.current;
-  if (
-    previous.serverId !== serverId ||
-    previous.adapter !== adapter ||
-    previous.sessionKey !== key
-  ) {
-    scopeRef.current = {
-      serverId,
-      adapter,
-      sessionKey: key,
-      version: previous.version + 1,
-    };
-  }
-  return { version: scopeRef.current.version, scopeRef };
-}
-
-function safeRoleError(error: unknown, fallback: RoleError['code']): RoleError {
-  return error instanceof RoleError
-    ? new RoleError(error.code)
-    : new RoleError(fallback);
-}
-
-function compareRoles(left: ServerRole, right: ServerRole): number {
-  if (left.hierarchyPosition !== right.hierarchyPosition) {
-    return left.hierarchyPosition - right.hierarchyPosition;
-  }
-  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
-}
-
-type VersionedState = Readonly<{ version: number }>;
-type StateChange<T extends VersionedState> = (current: T) => T;
-type ScopedUpdate<T extends VersionedState> = (
-  version: number,
-  change: StateChange<T>,
-) => void;
+import {
+  activeSessionKey,
+  mergeRolePage,
+  safeRoleError,
+  useRoleScope,
+  type MutableRef,
+  type ScopeRef,
+  type ScopedUpdate,
+  type VersionedState,
+  type RoleCatalogState,
+} from './roleHookSupport';
 
 function useScopedState<T extends VersionedState>(
   scopeRef: ScopeRef,
@@ -116,15 +41,7 @@ function useScopedState<T extends VersionedState>(
   return { state, update };
 }
 
-type CatalogState = Readonly<{
-  version: number;
-  roles: readonly ServerRole[];
-  loaded: boolean;
-  loading: boolean;
-  loadingMore: boolean;
-  nextCursor: string | null;
-  error?: RoleError;
-}>;
+type CatalogState = RoleCatalogState;
 
 function emptyCatalog(version: number): CatalogState {
   return {
@@ -134,30 +51,6 @@ function emptyCatalog(version: number): CatalogState {
     loading: true,
     loadingMore: false,
     nextCursor: null,
-  };
-}
-
-function mergeRolePage(
-  current: CatalogState,
-  page: RolePage,
-  cursor: string | null,
-  version: number,
-): CatalogState {
-  const roles =
-    cursor === null
-      ? [...page.roles]
-      : [
-          ...new Map(
-            [...current.roles, ...page.roles].map((role) => [role.id, role]),
-          ).values(),
-        ].sort(compareRoles);
-  return {
-    version,
-    roles,
-    loaded: true,
-    loading: false,
-    loadingMore: false,
-    nextCursor: page.nextCursor,
   };
 }
 
