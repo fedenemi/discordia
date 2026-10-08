@@ -400,6 +400,86 @@ function uncertainCode(method: RequestMethod): RoleError['code'] | undefined {
   return undefined;
 }
 
+async function listRoleCatalog(
+  fetcher: typeof fetch,
+  base: string,
+  serverId: string,
+  cursor: string | null,
+  signal: AbortSignal,
+): Promise<RolePage> {
+  const continuation =
+    cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
+  const value = await request(fetcher, base, {
+    path: `/${encodeURIComponent(serverId)}/roles?limit=${PAGE_SIZE}${continuation}`,
+    method: 'GET',
+    signal,
+    hasCursor: cursor !== null,
+  });
+  return parsePage(value, serverId);
+}
+
+async function listRoleMembers(
+  fetcher: typeof fetch,
+  base: string,
+  serverId: string,
+  roleId: string,
+  cursor: string | null,
+  signal: AbortSignal,
+): Promise<RoleMemberPage> {
+  const continuation =
+    cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
+  const value = await request(fetcher, base, {
+    path: `/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(roleId)}/members?limit=${PAGE_SIZE}${continuation}`,
+    method: 'GET',
+    signal,
+    hasCursor: cursor !== null,
+  });
+  return parseRoleMemberPage(value, cursor);
+}
+
+async function createRole(
+  fetcher: typeof fetch,
+  base: string,
+  serverId: string,
+  input: Parameters<RolesAdapter['create']>[1],
+  signal: AbortSignal,
+): Promise<ServerRole> {
+  if (signal.aborted) throw new RoleError('cancelled');
+  const validation = validateRoleName(input.name);
+  if (!validation.input) throw new RoleError('invalid_input');
+  const value = await request(fetcher, base, {
+    path: `/${encodeURIComponent(serverId)}/roles`,
+    method: 'POST',
+    signal,
+    body: { name: validation.input.name },
+  });
+  try {
+    return parseRole(value, serverId);
+  } catch {
+    throw new RoleError('creation_uncertain');
+  }
+}
+
+async function selectDefaultRole(
+  fetcher: typeof fetch,
+  base: string,
+  serverId: string,
+  input: Parameters<RolesAdapter['selectDefault']>[1],
+  signal: AbortSignal,
+): Promise<ServerRole> {
+  if (signal.aborted) throw new RoleError('cancelled');
+  if (!isRecord(input) || !isCanonicalUuid(input.roleId)) {
+    throw new RoleError('invalid_selection');
+  }
+  const value = await request(fetcher, base, {
+    path: `/${encodeURIComponent(serverId)}/default-role`,
+    method: 'PUT',
+    signal,
+    body: { role_id: input.roleId },
+  });
+  return parseSelectedDefaultRole(value, serverId, input.roleId);
+}
+
 /** Build a role adapter for the public Gateway. The caller supplies the
  * platform's existing Gateway origin; this boundary reads the current in-memory
  * session and never accepts identity headers or a direct Servers address.
@@ -413,56 +493,9 @@ export function createGatewayRolesAdapter({
   RoleMembersAdapter {
   const base = `${apiBaseUrl.replace(/\/+$/, '')}/api/v1/servers`;
   return {
-    async list(serverId, cursor, signal) {
-      const continuation =
-        cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
-      const value = await request(fetcher, base, {
-        path: `/${encodeURIComponent(serverId)}/roles?limit=${PAGE_SIZE}${continuation}`,
-        method: 'GET',
-        signal,
-        hasCursor: cursor !== null,
-      });
-      return parsePage(value, serverId);
-    },
-    async listMembers(serverId, roleId, cursor, signal) {
-      const continuation =
-        cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
-      const value = await request(fetcher, base, {
-        path: `/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(roleId)}/members?limit=${PAGE_SIZE}${continuation}`,
-        method: 'GET',
-        signal,
-        hasCursor: cursor !== null,
-      });
-      return parseRoleMemberPage(value, cursor);
-    },
-    async create(serverId, input, signal) {
-      if (signal.aborted) throw new RoleError('cancelled');
-      const validation = validateRoleName(input.name);
-      if (!validation.input) throw new RoleError('invalid_input');
-      const value = await request(fetcher, base, {
-        path: `/${encodeURIComponent(serverId)}/roles`,
-        method: 'POST',
-        signal,
-        body: { name: validation.input.name },
-      });
-      try {
-        return parseRole(value, serverId);
-      } catch {
-        throw new RoleError('creation_uncertain');
-      }
-    },
-    async selectDefault(serverId, input, signal) {
-      if (signal.aborted) throw new RoleError('cancelled');
-      if (!isRecord(input) || !isCanonicalUuid(input.roleId)) {
-        throw new RoleError('invalid_selection');
-      }
-      const value = await request(fetcher, base, {
-        path: `/${encodeURIComponent(serverId)}/default-role`,
-        method: 'PUT',
-        signal,
-        body: { role_id: input.roleId },
-      });
-      return parseSelectedDefaultRole(value, serverId, input.roleId);
-    },
+    list: listRoleCatalog.bind(undefined, fetcher, base),
+    listMembers: listRoleMembers.bind(undefined, fetcher, base),
+    create: createRole.bind(undefined, fetcher, base),
+    selectDefault: selectDefaultRole.bind(undefined, fetcher, base),
   };
 }
