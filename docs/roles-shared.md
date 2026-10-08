@@ -1,10 +1,11 @@
 # Shared server roles
 
 `@discordia/shared` exports one role model, name validator, Gateway adapter,
-and two hooks for loading a server's role catalog and creating a role. Web and
-Mobile can consume the same contract and state; each platform owns its screen,
-navigation, and presentation. This capability does not include assigning,
-editing, deleting, selecting a default, or reordering roles.
+catalog presentation merge helper, and two hooks for loading a server's role
+catalog and creating a role. Web and Mobile consume the same contract and state;
+each platform owns its panel, navigation, and presentation. This capability does
+not include assigning, editing, deleting, selecting a default, or reordering
+roles.
 
 Servers remains the authority for role permissions, defaults, hierarchy
 positions, membership, and authorization. Shared code calls the public Gateway
@@ -29,6 +30,9 @@ signal: AbortSignal): Promise<ServerRole>`.
 - `validateRoleName(name: string)`, `createGatewayRolesAdapter`,
   `useRoleCatalog(serverId: string, adapter: RolesAdapter)`, and
   `useCreateRole(serverId: string, adapter: RolesAdapter, onCreated?)`.
+- `mergeRoleCatalog(catalogRoles, createdRole?)`: an immutable, ordered display
+  merge for loaded catalog pages and the authoritative response from a
+  successful create.
 
 Each returned role has the seven Servers fields below. The adapter maps the
 wire names to Shared's camelCase names, validates every required value, and
@@ -118,6 +122,7 @@ The platform passes its existing public Gateway origin; Shared reads no
 import { useMemo } from 'react';
 import {
   createGatewayRolesAdapter,
+  mergeRoleCatalog,
   useCreateRole,
   useRoleCatalog,
 } from '@discordia/shared';
@@ -129,18 +134,30 @@ function useServerRoles(serverId: string, gatewayBaseUrl: string) {
   );
   const catalog = useRoleCatalog(serverId, adapter);
   const creation = useCreateRole(serverId, adapter, () => catalog.refresh());
-  return { catalog, creation };
+  const visibleRoles = mergeRoleCatalog(catalog.roles, creation.created);
+  return { catalog, creation, visibleRoles };
 }
 ```
 
 `useRoleCatalog` loads the first page on mount and returns `roles`, `loaded`,
-`loading`, `loadingMore`, `nextCursor`, `error`, `hasMore`, `loadMore`, and
-`refresh`. Each explicit load-more action requests one page. Duplicate
-same-turn paging is ignored; returned pages merge by ID and keep contract
-order. `refresh()` replaces accumulated pages and restarts at the first page.
-An invalid cursor disables continuation until that refresh. A transient read
-failure retains authorized rows for retry; session, permission, or resource
-loss clears them.
+`complete`, `loading`, `loadingMore`, `nextCursor`, `error`, `hasMore`,
+`loadMore`, and `refresh`. Each explicit load-more action requests one page.
+Duplicate same-turn paging is ignored; returned pages merge by ID and keep
+contract order. `refresh()` replaces accumulated pages and restarts at the
+first page. An invalid cursor disables continuation until that refresh. A
+transient read failure retains authorized rows for retry; session, permission,
+or resource loss clears them.
+
+`complete` records whether the retained catalog was established by a successful
+page response with no continuation cursor. It starts false before a page
+succeeds and resets when the server, adapter, or logical-login scope changes or
+terminal access loss clears the catalog. Every successful page response
+replaces it: a null `nextCursor` means complete, and a non-null cursor means
+partial. Pending reads, transient read failures, and same-login access-token
+renewal preserve the prior value with the retained rows. An absent cursor or
+latest error cannot establish completeness; in particular, clearing an invalid
+cursor only disables paging. After that error, an explicit successful refresh
+is required to resume pagination and update `complete` from the returned page.
 
 `useCreateRole(serverId: string, adapter: RolesAdapter, onCreated?:
 (role: ServerRole) => void | Promise<void>)` returns `name`, `nameError`,
@@ -156,6 +173,14 @@ appear in `catalog.error`; a rejected `onCreated` callback appears in
 `creation.refreshError`. Neither changes the successful create
 result or triggers another POST. Call `reset()` after success to intentionally
 start another creation.
+
+`mergeRoleCatalog` uses UUID identity because names may repeat. It sorts a copy
+by hierarchy position and then UUID, keeps the current catalog row when it
+overlaps an older create response, and leaves the server's cursor and loaded
+state untouched. The added row is known to have been created but does not mean
+the remaining catalog pages were loaded. A platform panel must hide catalog and
+created rows after a terminal session, permission, or resource-loss outcome;
+the merge helper is presentation logic, not an authorization check.
 
 ## Errors, cancellation, and duplicate submissions
 
