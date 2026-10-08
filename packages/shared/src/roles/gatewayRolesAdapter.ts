@@ -8,6 +8,7 @@ import {
   type RolePermission,
   type ReplaceRolePermissionsInput,
   type RolesAdapter,
+  type SelectDefaultRoleInput,
   type ServerRole,
 } from './roles';
 
@@ -452,6 +453,28 @@ async function replaceRolePermissions(
   }
 }
 
+/** Keep default-role selection on its distinct, validated Gateway operation. */
+async function selectDefaultRoleOperation(
+  fetcher: typeof fetch,
+  base: string,
+  serverId: string,
+  input: SelectDefaultRoleInput,
+  signal: AbortSignal,
+): Promise<ServerRole> {
+  if (signal.aborted) throw new RoleError('cancelled');
+  if (!isRecord(input) || !isCanonicalUuid(input.roleId)) {
+    throw new RoleError('invalid_selection');
+  }
+  const value = await request(fetcher, base, {
+    path: `/${encodeURIComponent(serverId)}/default-role`,
+    purpose: 'defaultRoleSelection',
+    method: 'PUT',
+    signal,
+    body: { role_id: input.roleId },
+  });
+  return parseSelectedDefaultRole(value, serverId, input.roleId);
+}
+
 /** Build a role-only adapter for the public Gateway. The caller supplies the
  * platform's existing Gateway origin; this boundary reads the current in-memory
  * session and never accepts identity headers or a direct Servers address.
@@ -491,20 +514,8 @@ export function createGatewayRolesAdapter({
         throw new RoleError('creation_uncertain');
       }
     },
-    async selectDefault(serverId, input, signal) {
-      if (signal.aborted) throw new RoleError('cancelled');
-      if (!isRecord(input) || !isCanonicalUuid(input.roleId)) {
-        throw new RoleError('invalid_selection');
-      }
-      const value = await request(fetcher, base, {
-        path: `/${encodeURIComponent(serverId)}/default-role`,
-        purpose: 'defaultRoleSelection',
-        method: 'PUT',
-        signal,
-        body: { role_id: input.roleId },
-      });
-      return parseSelectedDefaultRole(value, serverId, input.roleId);
-    },
+    selectDefault: (serverId, input, signal) =>
+      selectDefaultRoleOperation(fetcher, base, serverId, input, signal),
     replacePermissions: (serverId, roleId, input, signal) =>
       replaceRolePermissions(fetcher, base, serverId, roleId, input, signal),
   };
