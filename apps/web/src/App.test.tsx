@@ -645,6 +645,7 @@ describe('Web default-role App composition (DIS-188)', () => {
         .fn()
         .mockResolvedValue({ roles: [defaultRole], nextCursor: null }),
       create: vi.fn(),
+      replacePermissions: vi.fn<RolesAdapter['replacePermissions']>(),
       selectDefault: vi.fn(),
     };
     const serversAdapter = {
