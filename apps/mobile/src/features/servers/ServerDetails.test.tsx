@@ -1,7 +1,13 @@
 import { act, createElement, type PropsWithChildren } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ServerError, type ServerDetail } from '@discordia/shared';
+import {
+  clearActiveSession,
+  setActiveSession,
+  ServerError,
+  type ServerDetail,
+} from '@discordia/shared';
+import { role, session } from '../../../../../packages/shared/src/roles/testFixtures';
 import { ChannelRoute, ServerDetails } from './ServerViews';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -16,6 +22,13 @@ const adapter = vi.hoisted(() => ({
 
 vi.mock('../../core/mobileServersAdapter', () => ({ mobileServersAdapter: adapter }));
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
+const rolesAdapter = vi.hoisted(() => ({
+  list: vi.fn(),
+  create: vi.fn(),
+  selectDefault: vi.fn(),
+  replacePermissions: vi.fn(),
+}));
+vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: rolesAdapter }));
 vi.mock('../voice/VoiceChannel', () => ({
   VoiceChannel: (props: Record<string, unknown>) => createElement('VoiceRoom', props),
 }));
@@ -137,9 +150,38 @@ beforeEach(() => {
   adapter.deleteChannel.mockReset().mockResolvedValue(undefined);
 });
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  clearActiveSession();
+  vi.clearAllMocks();
+});
 
 describe('Mobile server details, categories, and channel administration', () => {
+  it('opens Roles with the native adapter for a member and preserves back navigation', async () => {
+    setActiveSession(session);
+    adapter.open.mockResolvedValue({ ...detail, canDeleteChannels: false });
+    rolesAdapter.list.mockResolvedValue({
+      roles: [{ ...role, serverId: detail.id }],
+      nextCursor: null,
+    });
+    const back = vi.fn();
+    const view = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () =>
+      view.render(<ServerDetails id={detail.id} back={back} openChannel={vi.fn()} />),
+    );
+    await press(view.container, 'Roles');
+    expect(findText(view.container, role.name)).toBeDefined();
+    expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
+      detail.id,
+      null,
+      expect.any(AbortSignal),
+    );
+    expect(button(view.container, 'Crear rol').props.disabled).not.toBe(true);
+    await press(view.container, 'Cerrar roles');
+    await press(view.container, 'Volver a mis servidores');
+    expect(back).toHaveBeenCalledOnce();
+    expect(rolesAdapter.create).not.toHaveBeenCalled();
+    await act(async () => view.unmount());
+  });
   it('renders the stored server icon and falls back to initials on failure', async () => {
     const uri = 'https://images.example.test/server.png';
     adapter.open.mockResolvedValue({ ...detail, iconUrl: uri });

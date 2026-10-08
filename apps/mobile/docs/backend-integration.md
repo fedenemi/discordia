@@ -32,8 +32,8 @@ native Gateway WebSocket adapter. It sends the in-memory access token in the
 `Authorization: Bearer` handshake header; no token is persisted or placed in the
 URL. The native messaging handshake is approved and implemented. Focused adapter
 and screen tests cover client behavior, but physical Android delivery is still
-pending. Other product HTTP endpoints and public OpenAPI documents remain
-pending. Unread indicators also use the approved authenticated Gateway `/ws`
+pending. The remaining product HTTP endpoints and public OpenAPI documents are
+not yet implemented. Unread indicators also use the approved authenticated Gateway `/ws`
 controls described below; DIS-273 still owns service-to-Android acceptance.
 Mobile reads channel history through the protected Gateway route and requests
 WebSocket replay after its last contiguous sequence. Mobile waits for channel
@@ -79,11 +79,35 @@ mutations. A failed or conflicting move keeps the current grouping and requires
 a refreshed navigation before retry. Persistence after reload and physical
 Android behavior remain live acceptance gates for the DIS-221 dependency.
 
+## Server roles (DIS-176)
+
+The existing server-detail view opens a native role panel for catalog reads and
+role creation. It uses the shared hooks and stable Gateway adapter for `GET` and
+`POST /api/v1/servers/{server_id}/roles`, built from
+`EXPO_PUBLIC_API_BASE_URL`; it does not call Servers directly. The panel shows
+the returned role alongside loaded catalog pages, keeps partial-page state
+explicit, and requires acknowledgement before a second attempt after an
+uncertain create. Servers owns authorization and returned role values. The UI
+does not infer create access from role names, hierarchy, staff status, or
+channel-management hints.
+
+The component test source is
+[RolesPanel.test.tsx](../src/features/servers/RolesPanel.test.tsx), and the
+server-detail integration assertions are in
+[ServerDetails.test.tsx](../src/features/servers/ServerDetails.test.tsx).
+DIS-176 Android runtime acceptance is pending: an Expo export or adapter test is
+not an installed-app check. The walkthrough must cover Gateway-backed creation,
+denial, persistence after restart, server/session replacement, keyboard and
+large-text layout, and accessible controls. Physical-device acceptance remains
+pending. See the [role UI guide](../../../docs/roles-ui.md),
+[shared role guide](../../../docs/roles-shared.md), and
+[Servers ADR 0007](../../../../discordia-servers/docs/adr/0007-role-administration-contract.md).
+
 Mobile server cards and server details now read the existing DIS-156 Notifications
 unread snapshot through Gateway. See [Unread indicators](#unread-indicators) for the
 refresh, failure, and live-verification rules.
 
-Other product HTTP endpoints and public OpenAPI documents remain pending; realtime
+Other unimplemented product HTTP endpoints and public OpenAPI documents remain pending; realtime
 capabilities beyond channel messaging and unread indicators still require their
 owning contracts.
 
@@ -156,7 +180,7 @@ service code.
 | Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                        |
 | Load channel history and older pages               | Versioned HTTP through the gateway                            | Mobile adapter implemented; Android acceptance pending                            |
 | Read server and text-channel unread state          | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                                     |
-| Change a role or load another list                 | Versioned HTTP through the gateway                            | Contract pending                                                                  |
+| Create a role and list the server catalog          | Versioned HTTP through the gateway                            | Mobile UI integrated; Android and live role acceptance pending (DIS-176)          |
 | Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending                            |
 | Deliver voice-room changes and call signaling      | Authenticated WebSocket through the gateway to Communications | Native voice client implemented; physical acceptance pending                      |
 | Send voice audio                                   | Peer-to-peer native WebRTC                                    | No STUN/TURN; physical and cross-client audio pending                             |
