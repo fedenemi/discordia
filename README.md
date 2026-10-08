@@ -44,8 +44,9 @@ contract, while selected files use multipart through the same adapter. Returned
 icon URLs appear in server navigation and detail.
 
 Shared role types, validation, the Gateway adapter, and hooks let Web and
-Mobile load a server's catalog and create roles through the same behavior;
-each platform continues to own its role screen. See the
+Mobile load a server's catalog, create roles, and request deletion of a selected
+non-default role through the same behavior. Platform role screens remain a
+separate responsibility and are not included here. See the
 [shared role guide](docs/roles-shared.md) for the contract and prerequisites.
 Run `bash scripts/assert-role-gateway-contract.sh` from the App repository
 root for the isolated check; the guide's [real-Gateway section](docs/roles-shared.md#real-gateway-acceptance)
