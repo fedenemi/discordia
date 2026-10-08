@@ -124,7 +124,7 @@ describe('shared role name contract', () => {
 });
 
 describe('additive public role-member capability', () => {
-  it('exports the member hook and adapter without extending catalog fixture requirements', () => {
+  it('exports the member hook on a separate adapter capability', () => {
     expect(useRoleMembers).toEqual(expect.any(Function));
     const catalog: RolesAdapter = {
       list: async () => ({ roles: [], nextCursor: null }),
@@ -132,6 +132,9 @@ describe('additive public role-member capability', () => {
         throw new RoleError('forbidden');
       },
       selectDefault: async () => {
+        throw new RoleError('forbidden');
+      },
+      replacePermissions: async () => {
         throw new RoleError('forbidden');
       },
     };
