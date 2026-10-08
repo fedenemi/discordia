@@ -43,13 +43,14 @@ supports an optional icon upload; iconless requests keep the existing JSON
 contract, while selected files use multipart through the same adapter. Returned
 icon URLs appear in server navigation and detail.
 
-Shared role types, validation, the Gateway adapter, and hooks let Web and
-Mobile load a server's catalog and create roles through the same behavior;
-each platform continues to own its role screen. See the
-[shared role guide](docs/roles-shared.md) for the contract and prerequisites.
-Run `bash scripts/assert-role-gateway-contract.sh` from the App repository
-root for the isolated check; the guide's [real-Gateway section](docs/roles-shared.md#real-gateway-acceptance)
-lists its inputs.
+Shared role types, validation, the Gateway adapter, hooks, and catalog merge
+helper let Web and Mobile load a server's catalog and create roles through the
+same behavior; each platform owns its role panel. See the
+[role UI guide](docs/roles-ui.md) for entry points, presentation, and acceptance
+evidence, and the [shared role guide](docs/roles-shared.md) for the shared
+contract and adapter behavior. From the App repository root, run the isolated
+role Gateway check with the Infra test files and a compatible Servers checkout;
+the [role UI guide](docs/roles-ui.md#local-checks) lists the command and inputs.
 
 DIS-265 passed local Verification 13 on 2026-10-01. App validation passed
 with Node 22.22.3/npm 11.19.0: Shared 323 tests (89.57% coverage), Web 99
