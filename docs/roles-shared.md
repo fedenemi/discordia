@@ -44,7 +44,7 @@ version: number }`, a complete explicit grant set tied to an observed role
   - `replacePermissions(serverId: string, roleId: string, input: ReplaceRolePermissionsInput, signal: AbortSignal): Promise<ServerRole>`.
   - `delete(serverId: string, input: DeleteRoleInput, signal: AbortSignal): Promise<void>`.
 - `RoleMembersAdapter`: `listMembers(serverId: string, roleId: string,
-  cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
+cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
 - `RoleError` and `RoleErrorCode`: safe presentation feedback and its stable
   code.
 - `validateRoleName(name: string)`, `validateRolePermissions(input: unknown)`,
@@ -126,13 +126,13 @@ request uses Fetch's `cache: 'no-store'` option, a 15-second deadline, and the
 caller's `AbortSignal`. An action makes one request; the adapter does not
 refresh the session or automatically retry.
 
-| Operation           | Request                                                                                                                                            | Success                                                                                                   |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Catalog             | `GET /api/v1/servers/{server_id}/roles?limit=50`, with an optional URL-encoded `cursor`                                                            | `200 { "roles": [...], "next_cursor": "<last-role-uuid>" }`; the continuation is `null` on the last page. |
-| Create              | `POST /api/v1/servers/{server_id}/roles` with exactly `{ "name": "..." }`                                                                          | `201` with one unwrapped seven-field role object.                                                         |
-| Select default      | `PUT /api/v1/servers/{server_id}/default-role` with exactly `{ "role_id": "<role-uuid>" }`                                                         | `200` with one unwrapped seven-field role object for the requested role and `is_default: true`.           |
-| Replace permissions | `PUT /api/v1/servers/{server_id}/roles/{role_id}/permissions` with exactly `{ "permissions": ["manage_messages", "view_channels"], "version": 7 }` | `200` with one unwrapped seven-field role object.                                                         |
-| Delete              | `DELETE /api/v1/servers/{server_id}/roles/{role_id}` with exactly `{ "version": <observed role version> }`                                         | Empty `204`; the adapter does not read a success body.                                                    |
+| Operation           | Request                                                                                                                                            | Success                                                                                                                                 |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Catalog             | `GET /api/v1/servers/{server_id}/roles?limit=50`, with an optional URL-encoded `cursor`                                                            | `200 { "roles": [...], "next_cursor": "<last-role-uuid>" }`; the continuation is `null` on the last page.                               |
+| Create              | `POST /api/v1/servers/{server_id}/roles` with exactly `{ "name": "..." }`                                                                          | `201` with one unwrapped seven-field role object.                                                                                       |
+| Select default      | `PUT /api/v1/servers/{server_id}/default-role` with exactly `{ "role_id": "<role-uuid>" }`                                                         | `200` with one unwrapped seven-field role object for the requested role and `is_default: true`.                                         |
+| Replace permissions | `PUT /api/v1/servers/{server_id}/roles/{role_id}/permissions` with exactly `{ "permissions": ["manage_messages", "view_channels"], "version": 7 }` | `200` with one unwrapped seven-field role object.                                                                                       |
+| Delete              | `DELETE /api/v1/servers/{server_id}/roles/{role_id}` with exactly `{ "version": <observed role version> }`                                         | Empty `204`; the adapter does not read a success body.                                                                                  |
 | Members             | `GET /api/v1/servers/{server_id}/roles/{role_id}/members?limit=50`, with an optional URL-encoded membership `cursor`                               | `200 { "members": [{ "membership_id": "...", "user_id": "..." }], "next_cursor": "..." }`; the continuation is `null` on the last page. |
 
 Deletion sends the `version` captured from the selected `ServerRole`. The
@@ -406,8 +406,13 @@ function useServerRoles(
 ```
 
 `refreshRepresentedAssignments` is an illustrative consumer-supplied callback,
-not an API currently provided by Shared. This repository has no member-assignment
-reader or store, and the callback does not infer or remove overlapping grants.
+and Shared does not export that callback. Shared also exports `useRoleMembers`,
+backed by the separate `RoleMembersAdapter` capability, for bounded, read-only
+listing of explicit `RoleMember` references for one selected role. That reader
+is not automatically wired to deletion reconciliation. The consumer remains
+responsible for refreshing or invalidating any represented assignment
+presentation and for the callback's asynchronous side effects. Neither the
+reader nor the callback infers or changes overlapping grants.
 `catalog.refresh()` records a catalog read failure in `catalog.error` and still
 resolves; awaiting it does not turn that read failure into a rejected callback
 or set `deletion.refreshError`. A rejected consumer callback is reported
