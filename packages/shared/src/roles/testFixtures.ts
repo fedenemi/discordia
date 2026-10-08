@@ -47,6 +47,8 @@ export const secondRole: ServerRole = {
   id: secondRoleId,
   hierarchyPosition: 2,
 };
+export const defaultRole: ServerRole = { ...role, isDefault: true };
+export const selectedDefault: ServerRole = { ...secondRole, isDefault: true };
 export function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;

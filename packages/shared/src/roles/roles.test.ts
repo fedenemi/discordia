@@ -3,11 +3,13 @@ import {
   RoleError,
   createGatewayRolesAdapter,
   useCreateRole,
+  useDefaultRole,
   useRoleCatalog,
   validateRoleName,
 } from '../index';
 import type {
   CreateRoleInput,
+  SelectDefaultRoleInput,
   RoleErrorCode,
   RolePage,
   RolePermission,
@@ -89,6 +91,8 @@ describe('shared role name contract', () => {
       'network_error',
       'unexpected_response',
       'creation_uncertain',
+      'default_selection_uncertain',
+      'invalid_selection',
       'cancelled',
     ];
     for (const code of codes) {
@@ -99,6 +103,13 @@ describe('shared role name contract', () => {
       expect(error.message).not.toContain('Missing required permission');
     }
   });
+  it('exports default selection with operation-specific safe feedback', () => {
+    expect(useDefaultRole).toEqual(expect.any(Function));
+    expect(new RoleError('invalid_selection').message).not.toMatch(/nombre/i);
+    expect(new RoleError('default_selection_uncertain').message).not.toMatch(
+      /crea/i,
+    );
+  });
 });
 
 // These consumer declarations also require the barrel to export the data contract.
@@ -108,5 +119,6 @@ export type RoleConsumerContract = {
   permission: RolePermission;
   page: RolePage;
   input: CreateRoleInput;
+  selection: SelectDefaultRoleInput;
   adapter: RolesAdapter;
 };

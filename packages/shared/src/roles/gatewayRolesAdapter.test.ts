@@ -11,6 +11,7 @@ import {
   serverId,
   session,
   wireRole,
+  selectedDefault,
 } from './testFixtures';
 
 const fetcher = vi.fn<typeof fetch>();
@@ -25,6 +26,14 @@ const page = (roles: unknown[] = [wireRole], next_cursor: unknown = null) =>
 const created = () => Response.json(wireRole, { status: 201 });
 const create = (abortSignal = signal()) =>
   client().create(serverId, { name: '  Study  TEAM  ' }, abortSignal);
+const selectDefault = (abortSignal = signal()) =>
+  client().selectDefault(serverId, { roleId: secondRoleId }, abortSignal);
+const wireDefault = {
+  ...wireRole,
+  id: secondRoleId,
+  hierarchy_position: 2,
+  is_default: true,
+};
 
 beforeEach(() => {
   fetcher.mockReset();
@@ -518,5 +527,204 @@ describe('request/session lifetime', () => {
     expect(
       new Headers(fetcher.mock.calls[1][1]?.headers).get('Authorization'),
     ).toBe('Bearer renewed-token');
+  });
+});
+
+describe('Gateway default-role selection', () => {
+  it('sends one exact authenticated no-store PUT and projects authoritative public fields', async () => {
+    fetcher.mockImplementation(async () =>
+      Response.json({ ...wireDefault, internal: 'private' }),
+    );
+    expect(await selectDefault()).toEqual(selectedDefault);
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      `https://gateway.test/api/v1/servers/${serverId}/default-role`,
+      expect.objectContaining({
+        method: 'PUT',
+        cache: 'no-store',
+        body: JSON.stringify({ role_id: secondRoleId }),
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer role-test-access',
+          'Content-Type': 'application/json',
+        },
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(fetcher.mock.calls[0][1]?.credentials).not.toBe('include');
+    const headers = new Headers(fetcher.mock.calls[0][1]?.headers);
+    headers.forEach((_value, key) => expect(key).not.toMatch(/^x-discordia-/));
+    // An explicit same-role selection is a fresh authorized command, not a local no-op.
+    await selectDefault();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    '',
+    'bad',
+    ` ${secondRoleId}`,
+    `${secondRoleId}\n`,
+    `${secondRoleId}?role_id=other`,
+    null,
+    42,
+  ])('rejects invalid role UUID %j before dispatch', async (roleId) => {
+    await expect(
+      client().selectDefault(serverId, { roleId: roleId as string }, signal()),
+    ).rejects.toMatchObject({ code: 'invalid_selection' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ...wireDefault, id: roleId },
+    { ...wireDefault, server_id: otherServerId },
+    { ...wireDefault, is_default: false },
+    { ...wireDefault, is_default: undefined },
+    { ...wireDefault, is_default: 'true' },
+    { ...wireDefault, version: 0 },
+    { ...wireDefault, version: Number.MAX_SAFE_INTEGER + 1 },
+    { ...wireDefault, permissions: ['secret'] },
+    { ...wireDefault, permissions: ['speak', 'speak'] },
+    { ...wireDefault, name: '\nInvalid' },
+    { role: wireDefault },
+    null,
+  ])('treats malformed or mismatched 200 as uncertain (%j)', async (body) => {
+    fetcher.mockResolvedValue(Response.json(body));
+    await expect(selectDefault()).rejects.toMatchObject({
+      code: 'default_selection_uncertain',
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [401, 'session_expired'],
+    [403, 'forbidden'],
+    [404, 'unavailable'],
+    [422, 'invalid_selection'],
+    [429, 'service_unavailable'],
+  ])(
+    'maps definitive PUT %s without leaking or replaying',
+    async (status, code) => {
+      fetcher.mockResolvedValue(
+        Response.json(
+          { detail: 'private credentials' },
+          { status: status as number },
+        ),
+      );
+      const error = await selectDefault().catch((failure: unknown) => failure);
+      expect(error).toMatchObject({ code, message: expect.any(String) });
+      expect(String(error)).not.toMatch(/private|credentials/);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([201, 202, 204, 400, 409, 500, 502, 503, 504])(
+    'does not replay unclassified PUT %s',
+    async (status) => {
+      fetcher.mockResolvedValue(new Response(null, { status }));
+      await expect(selectDefault()).rejects.toMatchObject({
+        code: 'default_selection_uncertain',
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('hides rejected fetch and unreadable success body as uncertainty', async () => {
+    fetcher.mockRejectedValueOnce(new TypeError('private credentials'));
+    const error = await selectDefault().catch((failure: unknown) => failure);
+    expect(error).toMatchObject({ code: 'default_selection_uncertain' });
+    expect(String(error)).not.toContain('private credentials');
+    fetcher.mockResolvedValueOnce(new Response('not JSON', { status: 200 }));
+    await expect(selectDefault()).rejects.toMatchObject({
+      code: 'default_selection_uncertain',
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends nothing without login or after pre-dispatch cancellation', async () => {
+    clearActiveSession();
+    await expect(selectDefault()).rejects.toMatchObject({
+      code: 'session_expired',
+    });
+    setActiveSession(session);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(selectDefault(controller.signal)).rejects.toMatchObject({
+      code: 'cancelled',
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each(['fetch', 'body'])(
+    'bounds PUT %s waiting with its 15-second deadline and cleans up',
+    async (stage) => {
+      vi.useFakeTimers();
+      if (stage === 'fetch')
+        fetcher.mockImplementation(() => new Promise<Response>(() => {}));
+      else {
+        const response = Response.json(wireDefault);
+        vi.spyOn(response, 'json').mockReturnValue(new Promise(() => {}));
+        fetcher.mockResolvedValue(response);
+      }
+      const outcome = selectDefault().catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await outcome).toMatchObject({
+        code: 'default_selection_uncertain',
+      });
+      expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it('distinguishes cancellation after dispatch and ignores late success', async () => {
+    const pending = deferred<Response>();
+    const controller = new AbortController();
+    fetcher.mockReturnValue(pending.promise);
+    const outcome = selectDefault(controller.signal).catch(
+      (error: unknown) => error,
+    );
+    controller.abort();
+    expect(await outcome).toMatchObject({
+      code: 'default_selection_uncertain',
+    });
+    pending.resolve(Response.json(wireDefault));
+    expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['logout', 'login', 'user'])(
+    'rejects a PUT result after %s replacement',
+    async (change) => {
+      const pending = deferred<Response>();
+      fetcher.mockReturnValue(pending.promise);
+      const outcome = selectDefault().catch((error: unknown) => error);
+      if (change === 'logout') clearActiveSession();
+      else
+        setActiveSession({
+          ...session,
+          identity: {
+            ...session.identity,
+            ...(change === 'login'
+              ? { sessionId: 'replacement' }
+              : { userId: 'replacement' }),
+          },
+        });
+      pending.resolve(Response.json(wireDefault));
+      expect(await outcome).toMatchObject({ code: 'session_expired' });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('preserves a pending PUT through token renewal and uses the new token next time', async () => {
+    const pending = deferred<Response>();
+    fetcher.mockReturnValueOnce(pending.promise);
+    const outcome = selectDefault();
+    setActiveSession({ ...session, accessToken: 'renewed-role-test-access' });
+    pending.resolve(Response.json(wireDefault));
+    expect(await outcome).toEqual(selectedDefault);
+    fetcher.mockResolvedValueOnce(Response.json(wireDefault));
+    await selectDefault();
+    expect(
+      new Headers(fetcher.mock.calls[1][1]?.headers).get('Authorization'),
+    ).toBe('Bearer renewed-role-test-access');
   });
 });
