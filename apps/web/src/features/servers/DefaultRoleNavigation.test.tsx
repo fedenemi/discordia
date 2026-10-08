@@ -78,6 +78,7 @@ describe('Web default-role setting navigation (DIS-188)', () => {
           nextCursor: null,
         }),
       create: vi.fn(),
+      replacePermissions: vi.fn<RolesAdapter['replacePermissions']>(),
       selectDefault: vi.fn(),
     };
     show(adapter, rolesAdapter);
