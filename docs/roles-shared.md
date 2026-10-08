@@ -1,14 +1,16 @@
 # Shared server roles
 
 `@discordia/shared` exports one role model, name validator, Gateway adapter,
-and two hooks for loading a server's role catalog and creating a role. Web and
-Mobile can consume the same contract and state; each platform owns its screen,
-navigation, and presentation. This capability does not include assigning,
-editing, deleting, selecting a default, or reordering roles.
+and hooks for loading a server's role catalog, creating a role, and selecting
+the role used for future joins. Web and Mobile can consume the same contract
+and state; each platform owns its screen, navigation, and presentation. This
+capability does not include assigning roles to existing members, editing or
+deleting roles, or reordering them.
 
 Servers remains the authority for role permissions, defaults, hierarchy
 positions, membership, and authorization. Shared code calls the public Gateway
-path only. It does not infer whether the current person may create a role.
+path only. It does not infer whether the current person may create a role or
+select a default.
 
 ## Exports and data
 
@@ -21,14 +23,17 @@ The public package barrel exports these symbols:
 version, isDefault }`.
 - `RolePage`: `{ roles, nextCursor }`, where `nextCursor` is a UUID or `null`.
 - `CreateRoleInput`: `{ name: string }`.
-- `RolesAdapter`: `list(serverId: string, cursor: string | null, signal: AbortSignal):
-Promise<RolePage>` and `create(serverId: string, input: CreateRoleInput,
-signal: AbortSignal): Promise<ServerRole>`.
+- `SelectDefaultRoleInput`: `{ roleId: string }`.
+- `RolesAdapter` defines these operations:
+  - `list(serverId: string, cursor: string | null, signal: AbortSignal): Promise<RolePage>`
+  - `create(serverId: string, input: CreateRoleInput, signal: AbortSignal): Promise<ServerRole>`
+  - `selectDefault(serverId: string, input: SelectDefaultRoleInput, signal: AbortSignal): Promise<ServerRole>`.
 - `RoleError` and `RoleErrorCode`: safe presentation feedback and its stable
   code.
 - `validateRoleName(name: string)`, `createGatewayRolesAdapter`,
-  `useRoleCatalog(serverId: string, adapter: RolesAdapter)`, and
-  `useCreateRole(serverId: string, adapter: RolesAdapter, onCreated?)`.
+  `useRoleCatalog(serverId: string, adapter: RolesAdapter)`,
+  `useCreateRole(serverId: string, adapter: RolesAdapter, onCreated?)`, and
+  `useDefaultRole(serverId: string, adapter: RolesAdapter)`.
 
 Each returned role has the seven Servers fields below. The adapter maps the
 wire names to Shared's camelCase names, validates every required value, and
@@ -82,10 +87,11 @@ request uses Fetch's `cache: 'no-store'` option, a 15-second deadline, and the
 caller's `AbortSignal`. An action makes one request; the adapter does not
 refresh the session or automatically retry.
 
-| Operation | Request                                                                                 | Success                                                                                                   |
-| --------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Catalog   | `GET /api/v1/servers/{server_id}/roles?limit=50`, with an optional URL-encoded `cursor` | `200 { "roles": [...], "next_cursor": "<last-role-uuid>" }`; the continuation is `null` on the last page. |
-| Create    | `POST /api/v1/servers/{server_id}/roles` with exactly `{ "name": "..." }`               | `201` with one unwrapped seven-field role object.                                                         |
+| Operation      | Request                                                                                    | Success                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| Catalog        | `GET /api/v1/servers/{server_id}/roles?limit=50`, with an optional URL-encoded `cursor`    | `200 { "roles": [...], "next_cursor": "<last-role-uuid>" }`; the continuation is `null` on the last page. |
+| Create         | `POST /api/v1/servers/{server_id}/roles` with exactly `{ "name": "..." }`                  | `201` with one unwrapped seven-field role object.                                                         |
+| Select default | `PUT /api/v1/servers/{server_id}/default-role` with exactly `{ "role_id": "<role-uuid>" }` | `200` with one unwrapped seven-field role object for the requested role and `is_default: true`.           |
 
 The adapter validates that each page contains at most 50 unique roles in
 contract order and that a non-null continuation matches the page's last role
@@ -107,6 +113,20 @@ The detailed domain and authorization contract is maintained by
 [Servers' roles section](../../discordia-servers/README.md#roles-and-permissions)
 and [ADR 0007](../../discordia-servers/docs/adr/0007-role-administration-contract.md).
 
+Default selection uses the same public role object and sends one `PUT` through
+Gateway. The adapter accepts success only when the returned role ID matches the
+requested role, its server matches the path, and `is_default` is `true`. Servers
+also returns `200` when the selected role is already current, after fresh
+authorization checks. The current owner or a member with `administrator` may
+select any role. A limited manager needs `manage_roles` and must already hold
+every explicit grant on the selected role. Shared does not infer authority from
+role names, positions, or returned grant metadata; Servers rechecks each
+selection.
+
+Selection changes the role used for future joins. It does not rewrite existing
+member assignments, edit role grants, advance role or access versions, or
+create an outbox event.
+
 ## Hook composition
 
 Keep the adapter stable for the mounted consumer. Changing the server, adapter
@@ -119,7 +139,7 @@ import { useMemo } from 'react';
 import {
   createGatewayRolesAdapter,
   useCreateRole,
-  useRoleCatalog,
+  useDefaultRole,
 } from '@discordia/shared';
 
 function useServerRoles(serverId: string, gatewayBaseUrl: string) {
@@ -127,9 +147,11 @@ function useServerRoles(serverId: string, gatewayBaseUrl: string) {
     () => createGatewayRolesAdapter({ apiBaseUrl: gatewayBaseUrl }),
     [gatewayBaseUrl],
   );
-  const catalog = useRoleCatalog(serverId, adapter);
-  const creation = useCreateRole(serverId, adapter, () => catalog.refresh());
-  return { catalog, creation };
+  const roleSetting = useDefaultRole(serverId, adapter);
+  const creation = useCreateRole(serverId, adapter, () =>
+    roleSetting.refresh(),
+  );
+  return { roleSetting, creation };
 }
 ```
 
@@ -157,29 +179,82 @@ appear in `catalog.error`; a rejected `onCreated` callback appears in
 result or triggers another POST. Call `reset()` after success to intentionally
 start another creation.
 
+### Default-role setting
+
+`useDefaultRole(serverId: string, adapter: RolesAdapter)` loads bounded role
+candidates and returns `roles`, `loaded`, `loading`, `loadingMore`,
+`nextCursor`, `hasMore`, `catalogError`, `defaultStatus`, `defaultRole`,
+`selectedRoleId`, `selectionError`, `busy`, `selectedDefault`, `error`,
+`refreshError`, and `uncertain`, with the actions `setSelectedRoleId`,
+`submit`, `loadMore`, and `refresh`.
+
+The candidate fields and `loadMore()` follow the same 50-role pagination as
+`useRoleCatalog`; each action reads one page. `defaultStatus` is `confirmed`
+only when the accumulated pages have one observed `isDefault` marker, available as
+`defaultRole`. If no marker is visible or independently read pages conflict,
+the status is `unresolved` and `defaultRole` is absent. There is no separate
+current-default endpoint: the hook does not claim that an unresolved default
+does not exist or fetch every page automatically. Call `loadMore()` to inspect
+later candidates. Conflicting markers trigger a fresh read from page one; if
+the conflict remains, the current choice stays unresolved.
+
+`setSelectedRoleId()` stores the proposed ID. `submit()` accepts only an ID
+that is present in the currently loaded catalog for this server and takes a
+synchronous lock, so duplicate same-turn submissions are ignored. Local
+candidate feedback is exposed as `selectionError`; `busy` represents an active
+selection. Servers remains the authorization authority and may deny the
+command even when the candidate appears in the catalog.
+
+A validated `200` response appears as `selectedDefault`. The hook retires any
+older catalog read, marks the current default unresolved, and refreshes from
+page one. The refreshed catalog marker, rather than a multi-page snapshot,
+supplies `defaultRole`. A failed post-selection refresh is reported separately
+as `refreshError`; it does not undo the acknowledged selection or send another
+`PUT`. `catalogError` reports a catalog read failure outside that
+post-selection refresh.
+
+If a dispatched selection has an outcome the client cannot confirm,
+`uncertain` is true and `error` uses `default_selection_uncertain`. The server
+may already have applied the choice. The hook never retries the mutation;
+call `refresh()` to explicitly reconcile the catalog, then load more pages if
+the marker is not yet visible. A fresh read that observes one default marker
+can clear the uncertainty. Cancellation after dispatch stops local waiting but
+cannot roll back a Servers commit.
+
+Changing server, adapter, or logical login scope starts fresh state and retires
+older work; unmounting aborts pending requests, and late results cannot update
+the new scope. Renewal of an access token within the same logical session
+preserves hook state.
+
 ## Errors, cancellation, and duplicate submissions
 
 `RoleError.message` is safe es-AR feedback. Consumers should branch on
 `RoleError.code`, never show upstream `detail` or raw exception text.
 
-| Code                  | Meaning                                                                                                                                                                 |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session_expired`     | No active session, a replaced logical session, or Gateway `401`.                                                                                                        |
-| `forbidden`           | Servers denied creation with `403`.                                                                                                                                     |
-| `unavailable`         | `404` for a missing, inaccessible, suspended, or non-member server.                                                                                                     |
-| `invalid_input`       | Local name rejection or `422` without a continuation cursor.                                                                                                            |
-| `invalid_cursor`      | `422` for a continuation; refresh from page one.                                                                                                                        |
-| `service_unavailable` | `429`, or a `5xx` during catalog loading.                                                                                                                               |
-| `network_error`       | Catalog network or deadline failure.                                                                                                                                    |
-| `unexpected_response` | Malformed or unclassified catalog response.                                                                                                                             |
-| `creation_uncertain`  | A dispatched POST whose result cannot be confirmed, including network/deadline failure, cancellation after dispatch, malformed `201`, `5xx`, or an unclassified status. |
-| `cancelled`           | A canceled read or create canceled before dispatch.                                                                                                                     |
+| Code                          | Meaning                                                                                                                                                                  |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `session_expired`             | No active session, a replaced logical session, or Gateway `401`.                                                                                                         |
+| `forbidden`                   | Servers denied the requested role operation with `403`.                                                                                                                  |
+| `unavailable`                 | `404` for an inaccessible server or unavailable role.                                                                                                                    |
+| `invalid_input`               | Local name rejection or `422` without a continuation cursor.                                                                                                             |
+| `invalid_cursor`              | `422` for a continuation; refresh from page one.                                                                                                                         |
+| `service_unavailable`         | `429`, or a `5xx` during catalog loading.                                                                                                                                |
+| `invalid_selection`           | Malformed selection ID or Servers returned `422`; local candidate feedback uses `selectionError`.                                                                        |
+| `network_error`               | Catalog network or deadline failure.                                                                                                                                     |
+| `unexpected_response`         | Malformed or unclassified catalog response.                                                                                                                              |
+| `creation_uncertain`          | A dispatched POST whose result cannot be confirmed, including network/deadline failure, cancellation after dispatch, malformed `201`, `5xx`, or an unclassified status.  |
+| `default_selection_uncertain` | A dispatched `PUT` whose result cannot be confirmed, including network/deadline failure, cancellation after dispatch, malformed `200`, `5xx`, or an unclassified status. |
+| `cancelled`                   | A canceled read, or a create/selection canceled before dispatch.                                                                                                         |
 
-The adapter recognizes `200` for list and `201` for create. A `409` is not a
-duplicate-name result: names may be equal, and an unclassified create response
-is `creation_uncertain`. Servers creates a new role ID for every successful
-POST and has no request ID or exactly-once retry contract. Cancellation stops
-local waiting but cannot roll back a role already committed by Servers.
+The adapter recognizes `200` for list and default selection, and `201` for
+create. `401`, `403`, `404`, `422`, and `429` map to safe operation feedback.
+A dispatched selection with network/deadline failure or cancellation after
+dispatch, malformed success, `5xx`, or an unclassified response is uncertain.
+An unclassified create response is `creation_uncertain`; `409` does not mean a
+duplicate-name conflict because equal role names are valid. Each successful
+Servers POST creates a new role ID, and there is no request-ID or exactly-once
+retry contract. Cancellation stops local waiting but cannot roll back a role
+already committed by Servers.
 
 After `creation_uncertain`, the hook keeps the draft and blocks another POST
 until the consumer obtains explicit acknowledgement with
@@ -204,12 +279,10 @@ It builds the selected Users, Gateway, and Servers sources, uses unique
 temporary Compose state and databases, publishes Gateway on a dynamic loopback
 port, and removes its stack and temporary files on exit. It requires Python 3,
 OpenSSL, Node/npm with the committed lockfile installed, the Infra test
-environment and Compose files, and a registered DIS-174 Servers checkout with
-the role routes and test-support scripts. The runner verifies required source
-files and reports App and build-context revisions. At the time this guide was
-prepared, the registered DIS-174 Servers worktree was at
-`926c05026fca03478f58836daabecb0522a4f825`; the runner accepts a selected
-compatible checkout rather than pinning that SHA.
+environment and Compose files, and a compatible Servers checkout containing
+the DIS-174 role catalog fixtures plus the DIS-186 default-selection route.
+The runner verifies required source files and reports App and build-context
+revisions; it does not pin a Servers SHA.
 
 Set `WORKSPACE_ROOT` to the WSL path for the Discordia workspace, then run:
 
@@ -218,8 +291,14 @@ WORKSPACE_ROOT=/mnt/d/repos/discordia
 bash scripts/assert-role-gateway-contract.sh \
   "$WORKSPACE_ROOT/discordia-infra/.env.test.example" \
   "$WORKSPACE_ROOT/discordia-infra/compose.test.yaml" \
-  "$WORKSPACE_ROOT/discordia-worktrees/DIS-174/discordia-servers"
+  "$WORKSPACE_ROOT/discordia-servers"
 ```
+
+The live suite uses the Shared Gateway adapter and exercises owner selection,
+same-role selection, refreshed catalog markers, ordinary-member denial,
+missing session, and inaccessible-server behavior alongside existing role
+catalog and creation cases. It calls Gateway for client acceptance; it does
+not substitute a direct Servers request.
 
 The driver supplies the dedicated Node Vitest suite with the test-only
 `DISCORDIA_ROLE_TEST_GATEWAY_URL` (the ephemeral public Gateway origin) and
@@ -229,8 +308,8 @@ excludes this live suite. These names are test inputs only, not product
 configuration. Do not copy their generated values into an environment file or
 commit the state file.
 
-This isolated run builds selected source locally; it does not establish that
-DIS-174 is deployed to a remote environment or that Web/Android role screens
-are accepted. The role capability adds no production environment variables or
-migrations. Removing the App capability does not delete roles already stored
-by Servers.
+This isolated run builds selected source locally; it does not establish remote
+deployment or Web/Mobile screen or device acceptance. The role capability adds
+no production environment variables or migrations. Removing the App capability
+does not revert a default already selected in Servers; changing it requires
+another authorized selection.
