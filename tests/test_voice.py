@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.integrations.channel_access import ChannelAccessAdmission
 from app.modules.realtime.adapter import FanoutPublishError, MemoryFanoutAdapter
 from app.modules.realtime.manager import ConnectionManager
 from app.modules.realtime.voice import PRESENCE_TTL_SECONDS, VoiceError, VoiceRooms
@@ -39,6 +40,11 @@ class Access:
 
     async def can_connect_voice(self, user_id, channel_id, server_id):
         return (user_id, channel_id) not in self.denied
+
+    async def resolve_voice_admission(self, user_id, channel_id, server_id):
+        if await self.can_connect_voice(user_id, channel_id, server_id):
+            return ChannelAccessAdmission(server_id=server_id, access_version=None)
+        return None
 
 
 def process(bus, access):
@@ -229,6 +235,41 @@ async def test_join_losing_race_to_revocation_does_not_resurrect_socket(setup):
     assert not a.participants and alice.closed
 
 
+async def test_join_suspended_during_room_setup_never_publishes_presence(setup, monkeypatch):
+    """A suspension fence after broker setup must stop admission before presence."""
+    first, a, _, _, _, alice, _, _, _, _, server, channel = setup
+    preparation_started = asyncio.Event()
+    finish_preparation = asyncio.Event()
+    original_prepare = a.adapter.prepare_subscription
+    original_publish = a.adapter.publish
+
+    async def delayed_prepare(channel_id):
+        preparation_started.set()
+        await finish_preparation.wait()
+        await original_prepare(channel_id)
+
+    publish = AsyncMock(wraps=original_publish)
+    monkeypatch.setattr(a.adapter, "prepare_subscription", delayed_prepare)
+    monkeypatch.setattr(a.adapter, "publish", publish)
+
+    joining = asyncio.create_task(a.join(alice, join_command(server, channel)))
+    await preparation_started.wait()
+    suspending = asyncio.create_task(
+        first.handle_server_access_changed(server, suspended=True, access_version=1)
+    )
+    while not first.server_is_suspended(server):
+        await asyncio.sleep(0)
+    finish_preparation.set()
+
+    with pytest.raises(VoiceError, match="voice_forbidden"):
+        await joining
+    await suspending
+
+    publish.assert_not_awaited()
+    assert alice not in a.participants
+    assert channel not in a.rooms
+
+
 async def test_failed_broker_withdraws_room_without_claiming_join_success(setup, monkeypatch):
     _, a, _, _, _, alice, _, _, _, _, server, channel = setup
     monkeypatch.setattr(a.adapter, "publish", AsyncMock(side_effect=FanoutPublishError()))
@@ -247,6 +288,76 @@ async def test_channel_deletion_and_disconnect_cleanup(setup):
     await a.join(alice, join_command(server, uuid4()))
     await first.disconnect(alice)
     assert not a.participants and not a.rooms
+
+
+async def test_server_suspension_closes_only_that_server_rooms(setup):
+    """Suspending a server withdraws its rooms while other servers keep talking."""
+    first, a, _, _, _, alice, alice_id, alice_session, _, _, server, channel = setup
+    outsider = Socket()
+    first.connect(outsider, uuid4(), uuid4())
+    other_server, other_channel = uuid4(), uuid4()
+    await a.join(alice, join_command(server, channel))
+    await a.join(outsider, join_command(other_server, other_channel))
+
+    await first.handle_server_access_changed(server, suspended=True, access_version=1)
+
+    assert alice not in a.participants
+    assert channel not in a.rooms
+    assert alice.events[-1]["reason"] == "server_suspended"
+    assert alice.closed
+    assert outsider in a.participants
+    assert other_channel in a.rooms
+
+    with pytest.raises(VoiceError, match="voice_forbidden"):
+        await a.join(alice, join_command(server, channel))
+
+    await first.handle_server_access_changed(server, suspended=False, access_version=2)
+    reconnected = Socket()
+    first.connect(reconnected, alice_id, alice_session)
+    await a.join(reconnected, join_command(server, channel))
+    assert reconnected in a.participants
+
+
+async def test_newer_voice_admission_heals_a_stale_local_suspension(setup):
+    """Current Servers state can supersede an older redelivered local event."""
+    first, a, _, _, access, alice, _, _, _, _, server, channel = setup
+    await first.handle_server_access_changed(server, suspended=True, access_version=5)
+
+    async def current_admission(*args):
+        return ChannelAccessAdmission(server_id=server, access_version=6)
+
+    access.resolve_voice_admission = current_admission
+    await a.join(alice, join_command(server, channel))
+
+    assert not first.server_is_suspended(server)
+    assert alice in a.participants
+
+
+async def test_server_suspension_wins_an_inflight_voice_signal(setup):
+    """The local fence gives a racing signal the suspension reason, not a stale grant."""
+    first, a, _, _, access, alice, _, _, _, _, server, _ = setup
+    sender, target = await enter_pair(setup)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed_permission(*args):
+        entered.set()
+        await release.wait()
+        return True
+
+    access.can_connect_voice = delayed_permission
+    signaling = asyncio.create_task(a.signal(alice, signal(sender, target)))
+    await entered.wait()
+    suspending = asyncio.create_task(
+        first.handle_server_access_changed(server, suspended=True, access_version=1)
+    )
+    await asyncio.sleep(0)
+    release.set()
+    with pytest.raises(VoiceError, match="voice_forbidden"):
+        await signaling
+    await suspending
+
+    assert alice not in a.participants
+    assert alice.events[-1]["reason"] == "server_suspended"
 
 
 async def test_two_sessions_same_user_are_independent(setup):
