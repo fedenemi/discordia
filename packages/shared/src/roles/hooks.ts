@@ -1,15 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
-import {
-  getActiveSession,
-  getSessionState,
-  subscribeToSession,
-} from '../auth/activeSession';
+import { useCallback, useEffect, useRef } from 'react';
 import {
   RoleError,
   validateRoleName,
@@ -18,60 +7,14 @@ import {
   type RolesAdapter,
   type ServerRole,
 } from './roles';
-
-const getSessionSnapshot = () => getSessionState().session;
-const getServerSessionSnapshot = () => undefined;
-
-type Scope = Readonly<{
-  serverId: string;
-  adapter: RolesAdapter;
-  sessionKey: string | null;
-  version: number;
-}>;
-type ScopeRef = Readonly<{ current: Scope }>;
-type MutableRef<T> = { current: T };
-
-function sessionKey(identity: { userId: string; sessionId: string }): string {
-  return `${identity.userId}\u0000${identity.sessionId}`;
-}
-
-function activeSessionKey(): string | null {
-  const session = getActiveSession();
-  return session ? sessionKey(session.identity) : null;
-}
-
-/** A scope follows the logical login rather than its rotating access token.
- * Token renewal rerenders subscribers but leaves requests, drafts, and catalog
- * pages intact; a different login, server, or adapter gets a fresh owner.
- */
-function useRoleScope(serverId: string, adapter: RolesAdapter) {
-  const session = useSyncExternalStore(
-    subscribeToSession,
-    getSessionSnapshot,
-    getServerSessionSnapshot,
-  );
-  const key = session ? sessionKey(session.identity) : null;
-  const scopeRef = useRef<Scope>({
-    serverId,
-    adapter,
-    sessionKey: key,
-    version: 0,
-  });
-  const previous = scopeRef.current;
-  if (
-    previous.serverId !== serverId ||
-    previous.adapter !== adapter ||
-    previous.sessionKey !== key
-  ) {
-    scopeRef.current = {
-      serverId,
-      adapter,
-      sessionKey: key,
-      version: previous.version + 1,
-    };
-  }
-  return { version: scopeRef.current.version, scopeRef };
-}
+import {
+  activeSessionKey,
+  useRoleScope,
+  useScopedState,
+  type MutableRef,
+  type ScopeRef,
+  type ScopedUpdate,
+} from './roleScope';
 
 function safeRoleError(error: unknown, fallback: RoleError['code']): RoleError {
   return error instanceof RoleError
@@ -84,36 +27,6 @@ function compareRoles(left: ServerRole, right: ServerRole): number {
     return left.hierarchyPosition - right.hierarchyPosition;
   }
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
-}
-
-type VersionedState = Readonly<{ version: number }>;
-type StateChange<T extends VersionedState> = (current: T) => T;
-type ScopedUpdate<T extends VersionedState> = (
-  version: number,
-  change: StateChange<T>,
-) => void;
-
-function useScopedState<T extends VersionedState>(
-  scopeRef: ScopeRef,
-  initialState: (version: number) => T,
-) {
-  const version = scopeRef.current.version;
-  const [stored, setStored] = useState<T>(() => initialState(version));
-  const update = useCallback<ScopedUpdate<T>>(
-    (expectedVersion, change) => {
-      setStored((previous) => {
-        if (scopeRef.current.version !== expectedVersion) return previous;
-        const current =
-          previous.version === expectedVersion
-            ? previous
-            : initialState(expectedVersion);
-        return change(current);
-      });
-    },
-    [initialState, scopeRef],
-  );
-  const state = stored.version === version ? stored : initialState(version);
-  return { state, update };
 }
 
 type CatalogState = Readonly<{
