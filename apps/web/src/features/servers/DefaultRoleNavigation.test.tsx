@@ -81,6 +81,7 @@ describe('Web default-role setting navigation (DIS-188)', () => {
       create: vi.fn(),
       replacePermissions: vi.fn<RolesAdapter['replacePermissions']>(),
       selectDefault: vi.fn(),
+      delete: vi.fn<RolesAdapter['delete']>().mockResolvedValue(undefined),
     };
     show(adapter, rolesAdapter);
     await screen.findByRole('button', { name: 'Abrir La Taberna' });
