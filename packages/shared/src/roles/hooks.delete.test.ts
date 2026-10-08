@@ -9,6 +9,7 @@ import {
   otherServerId,
   role,
   secondRole,
+  selectedDefault,
   serverId,
   session,
 } from './testFixtures';
@@ -17,6 +18,7 @@ function adapter(): RolesAdapter {
   return {
     list: vi.fn(async () => ({ roles: [role], nextCursor: null })),
     create: vi.fn(async () => role),
+    selectDefault: vi.fn(async () => selectedDefault),
     delete: vi.fn(async () => {}),
   };
 }
