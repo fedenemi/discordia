@@ -4,6 +4,7 @@ import {
   createGatewayRolesAdapter,
   useCreateRole,
   useRoleCatalog,
+  useRoleMembers,
   validateRoleName,
 } from '../index';
 import type {
@@ -11,6 +12,9 @@ import type {
   RoleErrorCode,
   RolePage,
   RolePermission,
+  RoleMember,
+  RoleMemberPage,
+  RoleMembersAdapter,
   RolesAdapter,
   ServerRole,
 } from '../index';
@@ -101,6 +105,22 @@ describe('shared role name contract', () => {
   });
 });
 
+describe('additive public role-member capability', () => {
+  it('exports the member hook and adapter without extending catalog fixture requirements', () => {
+    expect(useRoleMembers).toEqual(expect.any(Function));
+    const catalog: RolesAdapter = {
+      list: async () => ({ roles: [], nextCursor: null }),
+      create: async () => {
+        throw new RoleError('forbidden');
+      },
+    };
+    expect(catalog).not.toHaveProperty('listMembers');
+    const gateway: RolesAdapter & RoleMembersAdapter =
+      createGatewayRolesAdapter({ apiBaseUrl: 'https://gateway.test' });
+    expect(gateway.listMembers).toEqual(expect.any(Function));
+  });
+});
+
 // These consumer declarations also require the barrel to export the data contract.
 // No production implementation or declaration stub is introduced by Testing.
 export type RoleConsumerContract = {
@@ -109,4 +129,7 @@ export type RoleConsumerContract = {
   page: RolePage;
   input: CreateRoleInput;
   adapter: RolesAdapter;
+  member: RoleMember;
+  memberPage: RoleMemberPage;
+  membersAdapter: RoleMembersAdapter;
 };
