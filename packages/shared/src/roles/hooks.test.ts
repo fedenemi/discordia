@@ -21,6 +21,7 @@ function adapter(): RolesAdapter {
   return {
     list: vi.fn(async () => ({ roles: [role], nextCursor: null })),
     create: vi.fn(async () => role),
+    delete: vi.fn(async () => {}),
   };
 }
 beforeEach(() => setActiveSession(session));
