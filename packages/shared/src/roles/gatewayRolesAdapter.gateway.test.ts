@@ -375,6 +375,42 @@ describe(
 
     it('deletes an assigned non-default role once, refreshes the catalog, and preserves the overlapping default role', async () => {
       setActiveSession(owner);
+      // Selection and denial acceptance above deliberately leave created as
+      // default. Start deletion acceptance only after restoring through Gateway
+      // and reading authoritative metadata; bootstrap objects are not a reset.
+      const restored = await adapter.selectDefault(
+        server,
+        { roleId: defaultId },
+        signal(),
+      );
+      expect(restored).toMatchObject({
+        id: defaultId,
+        isDefault: true,
+        permissions: baseline,
+        version: 1,
+      });
+      const baselineFirst = await adapter.list(server, null, signal());
+      const baselineLast = await adapter.list(
+        server,
+        baselineFirst.nextCursor,
+        signal(),
+      );
+      const deletionBaseline = [...baselineFirst.roles, ...baselineLast.roles];
+      expect(deletionBaseline).toHaveLength(54);
+      expect(
+        deletionBaseline
+          .filter((role) => role.isDefault)
+          .map((role) => role.id),
+      ).toEqual([defaultId]);
+      expect(deletionBaseline.find((role) => role.id === defaultId)).toEqual(
+        restored,
+      );
+      const refreshedCreated = deletionBaseline.find(
+        (role) => role.id === created.id,
+      );
+      if (!refreshedCreated) throw new Error('Deletion target is missing.');
+      expect(refreshedCreated).toEqual(created);
+      created = refreshedCreated;
       const assigned = await adapter.create(
         server,
         { name: 'Assigned deletion fixture' },
