@@ -41,6 +41,7 @@ function service() {
     selectDefault: vi
       .fn<RolesAdapter['selectDefault']>()
       .mockResolvedValue(role),
+    delete: vi.fn<RolesAdapter['delete']>().mockResolvedValue(undefined),
     replacePermissions: vi
       .fn<RolesAdapter['replacePermissions']>()
       .mockResolvedValue(role),
