@@ -136,19 +136,57 @@ describe('shared role catalog', () => {
     expect(result.current.roles).toEqual([role]);
     expect(result.current.loaded).toBe(true);
   });
-  it('requires an explicit first-page restart after invalid cursor, without repeating it', async () => {
+  it('retains partial completeness through invalid cursor, pending/failed refresh and token renewal until successful pages replace it', async () => {
     const api = adapter();
+    const first = deferred<RolePage>();
+    const failedRefresh = deferred<RolePage>();
+    const recoveredRefresh = deferred<RolePage>();
     vi.mocked(api.list)
-      .mockResolvedValueOnce({ roles: [role], nextCursor: role.id })
+      .mockReturnValueOnce(first.promise)
       .mockRejectedValueOnce(new RoleError('invalid_cursor'))
-      .mockResolvedValueOnce({ roles: [secondRole], nextCursor: null });
+      .mockReturnValueOnce(failedRefresh.promise)
+      .mockReturnValueOnce(recoveredRefresh.promise)
+      .mockResolvedValueOnce({ roles: [], nextCursor: null });
     const { result } = renderHook(() => useRoleCatalog(serverId, api));
-    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.complete).toBe(false);
+    await act(async () =>
+      first.resolve({ roles: [role], nextCursor: role.id }),
+    );
+    expect(result.current.complete).toBe(false);
     await act(async () => result.current.loadMore());
     expect(result.current.error?.code).toBe('invalid_cursor');
+    expect(result.current.complete).toBe(false);
+    expect(result.current.nextCursor).toBeNull();
     await act(async () => result.current.loadMore());
     expect(api.list).toHaveBeenCalledTimes(2);
-    await act(async () => result.current.refresh());
+    act(() => {
+      void result.current.refresh();
+    });
+    expect(result.current.loading).toBe(true);
+    expect(result.current.roles).toEqual([role]);
+    expect(result.current.complete).toBe(false);
+    expect(result.current.hasMore).toBe(false);
+    act(() => setActiveSession({ ...session, accessToken: 'renewed' }));
+    expect(result.current.complete).toBe(false);
+    expect(api.list).toHaveBeenCalledTimes(3);
+    await act(async () => failedRefresh.reject(new RoleError('network_error')));
+    expect(result.current.error?.code).toBe('network_error');
+    expect(result.current.roles).toEqual([role]);
+    expect(result.current.loaded).toBe(true);
+    expect(result.current.complete).toBe(false);
+    expect(result.current.hasMore).toBe(false);
+    await act(async () => result.current.loadMore());
+    expect(api.list).toHaveBeenCalledTimes(3);
+    act(() => {
+      void result.current.refresh();
+    });
+    expect(result.current.complete).toBe(false);
+    await act(async () =>
+      recoveredRefresh.resolve({
+        roles: [secondRole],
+        nextCursor: secondRole.id,
+      }),
+    );
     expect(api.list).toHaveBeenLastCalledWith(
       serverId,
       null,
@@ -156,7 +194,48 @@ describe('shared role catalog', () => {
     );
     expect(result.current.roles).toEqual([secondRole]);
     expect(result.current.error).toBeUndefined();
+    expect(result.current.complete).toBe(false);
+    expect(result.current.hasMore).toBe(true);
+    await act(async () => result.current.loadMore());
+    expect(result.current.complete).toBe(true);
+    expect(result.current.hasMore).toBe(false);
+    expect(api.list).toHaveBeenCalledTimes(5);
   });
+
+  it.each(['server', 'login'] as const)(
+    'clears cached completeness on %s replacement while the new first page is pending',
+    async (change) => {
+      const api = adapter();
+      const replacement = deferred<RolePage>();
+      vi.mocked(api.list)
+        .mockReturnValueOnce(
+          Promise.resolve({ roles: [role], nextCursor: null }),
+        )
+        .mockReturnValueOnce(replacement.promise);
+      const { result, rerender } = renderHook(
+        ({ id }) => useRoleCatalog(id, api),
+        { initialProps: { id: serverId } },
+      );
+      await waitFor(() => expect(result.current.loaded).toBe(true));
+      expect(result.current.complete).toBe(true);
+      act(() => {
+        if (change === 'server') rerender({ id: otherServerId });
+        else
+          setActiveSession({
+            ...session,
+            identity: { ...session.identity, sessionId: 'replacement' },
+          });
+      });
+      expect(result.current.roles).toEqual([]);
+      expect(result.current.loaded).toBe(false);
+      expect(result.current.complete).toBe(false);
+      await act(async () =>
+        replacement.resolve({ roles: [secondRole], nextCursor: secondRole.id }),
+      );
+      expect(result.current.complete).toBe(false);
+      expect(result.current.hasMore).toBe(true);
+    },
+  );
   it.each([
     'network_error',
     'service_unavailable',
@@ -165,10 +244,12 @@ describe('shared role catalog', () => {
     const api = adapter();
     const { result } = renderHook(() => useRoleCatalog(serverId, api));
     await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.complete).toBe(true);
     vi.mocked(api.list).mockRejectedValueOnce(new RoleError(code));
     await act(async () => result.current.refresh());
     expect(result.current.error?.code).toBe(code);
     expect(result.current.roles).toEqual([role]);
+    expect(result.current.complete).toBe(true);
   });
   it.each(['session_expired', 'unavailable', 'forbidden'] as const)(
     'clears loaded metadata and paging after %s',
@@ -186,6 +267,7 @@ describe('shared role catalog', () => {
       expect(result.current.roles).toEqual([]);
       expect(result.current.nextCursor).toBeNull();
       expect(result.current.hasMore).toBe(false);
+      expect(result.current.complete).toBe(false);
     },
   );
   it('cancels a superseded first-page read and ignores its late completion', async () => {
