@@ -204,7 +204,10 @@ async def test_postgres_page_select_is_bounded_and_projects_only_references(
     statements = []
 
     def capture(connection, cursor, statement, parameters, context, executemany):
-        if "membership_roles" in statement and "ORDER BY" in statement:
+        # Actor grants also join assignments and sort, but project permission names.
+        # Capture public references, including any separate per-member identity reads.
+        projection = statement.split("FROM", 1)[0]
+        if "membership_roles.membership_id" in projection or "memberships.user_id" in projection:
             statements.append((statement, parameters))
 
     event.listen(runtime_engine.sync_engine, "before_cursor_execute", capture)
@@ -216,11 +219,16 @@ async def test_postgres_page_select_is_bounded_and_projects_only_references(
     assert len(statements) == 1, "Expected one set-based page query without per-member reads"
     statement, parameters = statements[0]
     projection = statement.split("FROM", 1)[0]
-    assert "membership_id" in projection and "user_id" in projection
+    assert [field.strip() for field in projection.removeprefix("SELECT ").split(",")] == [
+        "membership_roles.membership_id",
+        "memberships.user_id",
+    ]
     assert "assigned_at" not in projection and "assigned_by_user_id" not in projection
     assert "JOIN memberships" in statement and "LIMIT" in statement
+    assert "ORDER BY membership_roles.membership_id" in statement
     assert parameters[-1] == 3, "PostgreSQL must fetch at most limit + 1"
     assert "FOR UPDATE" not in statement and "count(" not in statement.lower()
+    assert "profile" not in statement.lower()
 
 
 @pytest.mark.parametrize("kind", ["missing", "unassigned", "other-role", "departed"])
