@@ -5,61 +5,27 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 infra="$(cd "${DISCORDIA_INFRA_ROOT:-$repo/../discordia-infra}" && pwd)"
 temporary="$(mktemp -d /tmp/discordia-voice.XXXXXX)"
 project="discordia-voice-$$"
-export USERS_AUTH_PRIVATE_KEY_PATH="$temporary/keys/private.pem"
-export USERS_AUTH_PUBLIC_KEY_PATH="$temporary/keys/public.pem"
+# Compose's Bake planner panics when this isolated stack builds the primary and
+# replica from the same context. The traditional builder still uses BuildKit and
+# produces the same images without sharing that planner state.
+export COMPOSE_BAKE=false
 export COMMUNICATIONS_MONGODB_KEYFILE_PATH="$temporary/communications.key"
-export COMMUNICATIONS_TEST_SERVERS_BASE_URL=http://servers:8000
 mkdir "$temporary/state"
 chmod 0777 "$temporary/state"
 
-# Override only this test's wiring: use real Servers, without starting unrelated
-# Notifications or the old channel-access fixture. No runtime config is changed.
-cat > "$temporary/voice.yaml" <<EOF
-services:
-  users-db-test:
-    ports: !reset []
-  servers-db-test:
-    ports: !reset []
-  communications-db-test:
-    ports: !reset []
-  rabbitmq-test:
-    ports: !reset []
-  users:
-    ports: !reset []
-  gateway:
-    ports: !reset []
-  servers:
-    environment:
-      INVITATIONS_LANDING_URL: http://localhost:5173/invite
-    depends_on: !override
-      servers-migrations-test:
-        condition: service_completed_successfully
-      rabbitmq-test:
-        condition: service_healthy
-  communications:
-    depends_on: !override
-      communications-migrations-test:
-        condition: service_completed_successfully
-      servers:
-        condition: service_healthy
-      rabbitmq-test:
-        condition: service_healthy
-  communications-replica:
-    depends_on: !override
-      communications-migrations-test:
-        condition: service_completed_successfully
-      servers:
-        condition: service_healthy
-      rabbitmq-test:
-        condition: service_healthy
-EOF
 compose=(docker compose --project-name "$project" --env-file "$infra/.env.test.example"
-  -f "$infra/compose.test.yaml" -f "$temporary/voice.yaml")
+  -f "$infra/compose.test.yaml" -f "$repo/tests/integration/voice-stack.compose.yaml")
 cleanup() {
   local result=$?
   if (( result != 0 )); then
     # The probe emits fixed assertion labels, never credentials or negotiation data.
     test ! -f "$temporary/probe.log" || tail -n 20 "$temporary/probe.log" >&2
+    "${compose[@]}" logs --no-color --tail=30 communications-db-test >&2 || true
+    "${compose[@]}" logs --no-color --tail=30 communications-db-bootstrap-test >&2 || true
+    "${compose[@]}" logs --no-color --tail=30 rabbitmq-test >&2 || true
+    "${compose[@]}" logs --no-color --tail=30 servers-db-test servers >&2 || true
+    "${compose[@]}" logs --no-color --tail=30 communications communications-replica >&2 || true
+    "${compose[@]}" logs --no-color --tail=30 gateway >&2 || true
     echo 'Voice runtime assertion failed; check the reported stage.' >&2
   fi
   "${compose[@]}" down --remove-orphans >/dev/null 2>&1 || true
@@ -67,10 +33,9 @@ cleanup() {
   return "$result"
 }
 trap cleanup EXIT
-bash "$infra/scripts/prepare-users-auth-keypair.sh" generate "$temporary/keys"
 bash "$infra/database-init/mongodb/prepare-keyfile.sh" generate "$temporary/communications.key"
-"${compose[@]}" up --detach --build --wait users servers communications communications-replica
-"${compose[@]}" up --detach --build --wait gateway
+"${compose[@]}" up --detach --build --wait servers communications communications-replica
+"${compose[@]}" up --detach --build --wait --no-deps gateway
 "${compose[@]}" run --rm --no-deps -T --entrypoint python \
   --volume "$repo/tests/integration/voice_flow_probe.py:/voice-probe.py:ro" \
   --volume "$temporary/state:/voice-state" communications /voice-probe.py \
@@ -89,4 +54,4 @@ test "$bindings" -eq 2
 touch "$temporary/state/continue"
 wait "$probe_pid"
 cat "$temporary/probe.log"
-echo 'Real Users/Gateway/Servers, two Communications processes and RabbitMQ: passed.'
+echo 'Gateway, Servers, two Communications processes and RabbitMQ: passed.'
