@@ -149,6 +149,9 @@ describe('additive public role-member capability', () => {
       replacePermissions: async () => {
         throw new RoleError('forbidden');
       },
+      delete: async (): Promise<void> => {
+        throw new RoleError('forbidden');
+      },
     };
     expect(catalog).not.toHaveProperty('listMembers');
     const gateway: RolesAdapter & RoleMembersAdapter =
