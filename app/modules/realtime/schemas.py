@@ -84,3 +84,17 @@ class ChannelDeletedErrorEvent(ErrorEvent):
     code: Literal["channel_deleted"] = "channel_deleted"
     message: str = "Channel deleted"
     channel_id: UUID
+
+
+class ServerSuspendedErrorEvent(ErrorEvent):
+    """Server event notifying subscribed sockets that the owning server was suspended.
+
+    Communications emits one event for each affected text subscription before
+    closing the shared socket. Durable history is untouched and becomes readable
+    again once Servers lifts the suspension and the client reconnects.
+    """
+
+    code: Literal["server_suspended"] = "server_suspended"
+    message: str = "Server suspended"
+    channel_id: UUID
+    server_id: UUID
