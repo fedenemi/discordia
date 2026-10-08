@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import {
   RoleError,
   validateRoleName,
@@ -11,36 +11,12 @@ import {
   mergeRolePage,
   safeRoleError,
   useRoleScope,
+  useScopedState,
   type MutableRef,
   type ScopeRef,
   type ScopedUpdate,
-  type VersionedState,
   type RoleCatalogState,
 } from './roleHookSupport';
-
-function useScopedState<T extends VersionedState>(
-  scopeRef: ScopeRef,
-  initialState: (version: number) => T,
-) {
-  const version = scopeRef.current.version;
-  const [stored, setStored] = useState<T>(() => initialState(version));
-  const update = useCallback<ScopedUpdate<T>>(
-    (expectedVersion, change) => {
-      setStored((previous) => {
-        if (scopeRef.current.version !== expectedVersion) return previous;
-        const current =
-          previous.version === expectedVersion
-            ? previous
-            : initialState(expectedVersion);
-        return change(current);
-      });
-    },
-    [initialState, scopeRef],
-  );
-  const state = stored.version === version ? stored : initialState(version);
-  return { state, update };
-}
-
 type CatalogState = RoleCatalogState;
 
 function emptyCatalog(version: number): CatalogState {

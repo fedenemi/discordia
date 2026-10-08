@@ -39,6 +39,7 @@ beforeEach(() => {
   fetcher.mockReset();
   setActiveSession(session);
 });
+
 afterEach(() => {
   clearActiveSession();
   vi.restoreAllMocks();
@@ -229,35 +230,40 @@ describe('untrusted role responses', () => {
       expect(fetcher).toHaveBeenCalledTimes(2);
     },
   );
-  it.each([
-    { roles: [wireRole, wireRole], next_cursor: null },
-    { roles: [{ ...wireRole, id: secondRoleId }, wireRole], next_cursor: null },
-    {
-      roles: [
-        { ...wireRole, hierarchy_position: 2 },
-        { ...wireRole, id: secondRoleId, hierarchy_position: 1 },
-      ],
-      next_cursor: null,
-    },
-    {
-      roles: Array.from({ length: 51 }, (_, index) => ({
-        ...wireRole,
-        id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
-        hierarchy_position: index,
-      })),
-      next_cursor: null,
-    },
-    { roles: [wireRole], next_cursor: secondRoleId },
-    { roles: [], next_cursor: roleId },
-    { roles: [wireRole], next_cursor: 1 },
-    { roles: [wireRole] },
-    { next_cursor: null },
-    { roles: {}, next_cursor: null },
-    null,
-    [],
-  ])(
+  it.each(
+    [
+      { roles: [wireRole, wireRole], next_cursor: null },
+      {
+        roles: [{ ...wireRole, id: secondRoleId }, wireRole],
+        next_cursor: null,
+      },
+      {
+        roles: [
+          { ...wireRole, hierarchy_position: 2 },
+          { ...wireRole, id: secondRoleId, hierarchy_position: 1 },
+        ],
+        next_cursor: null,
+      },
+      {
+        roles: Array.from({ length: 51 }, (_, index) => ({
+          ...wireRole,
+          id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+          hierarchy_position: index,
+        })),
+        next_cursor: null,
+      },
+      { roles: [wireRole], next_cursor: secondRoleId },
+      { roles: [], next_cursor: roleId },
+      { roles: [wireRole], next_cursor: 1 },
+      { roles: [wireRole] },
+      { next_cursor: null },
+      { roles: {}, next_cursor: null },
+      null,
+      [],
+    ].map((body) => ({ body })),
+  )(
     'rejects invalid page structure/order/continuation without repair',
-    async (body) => {
+    async ({ body }) => {
       fetcher.mockResolvedValue(Response.json(body));
       await expect(
         client().list(serverId, null, signal()),

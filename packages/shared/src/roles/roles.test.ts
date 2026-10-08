@@ -7,10 +7,13 @@ import {
   useRoleCatalog,
   useRoleMembers,
   validateRoleName,
+  validateRolePermissions,
+  useEditRolePermissions,
 } from '../index';
 import type {
   CreateRoleInput,
   SelectDefaultRoleInput,
+  ReplaceRolePermissionsInput,
   RoleErrorCode,
   RolePage,
   RolePermission,
@@ -98,6 +101,10 @@ describe('shared role name contract', () => {
       'default_selection_uncertain',
       'invalid_selection',
       'cancelled',
+      'version_conflict',
+      'own_administrator_removal',
+      'conflict',
+      'update_uncertain',
     ];
     for (const code of codes) {
       const error = new RoleError(code);
@@ -143,8 +150,116 @@ export type RoleConsumerContract = {
   page: RolePage;
   input: CreateRoleInput;
   selection: SelectDefaultRoleInput;
+  replacement: ReplaceRolePermissionsInput;
   adapter: RolesAdapter;
   member: RoleMember;
   memberPage: RoleMemberPage;
   membersAdapter: RoleMembersAdapter;
 };
+
+describe('shared complete permission set validation', () => {
+  const all: RolePermission[] = [
+    'administrator',
+    'ban_members',
+    'connect_voice',
+    'create_invites',
+    'manage_channels',
+    'manage_messages',
+    'manage_roles',
+    'send_messages',
+    'speak',
+    'view_channels',
+  ];
+  it('exports validation and the shared edit hook', () => {
+    expect(validateRolePermissions).toEqual(expect.any(Function));
+    expect(useEditRolePermissions).toEqual(expect.any(Function));
+  });
+  it.each([{ permissions: [] }, { permissions: all }])(
+    'accepts the complete published vocabulary including empty (%j)',
+    ({ permissions }) => {
+      expect(validateRolePermissions({ permissions, version: 1 })).toEqual({
+        input: { permissions, version: 1 },
+        permissionsError: undefined,
+        versionError: undefined,
+      });
+    },
+  );
+  it('copies, sorts and deduplicates without modifying the caller', () => {
+    const permissions = Object.freeze([
+      'view_channels',
+      'manage_messages',
+      'view_channels',
+    ]);
+    const input = Object.freeze({
+      permissions,
+      version: Number.MAX_SAFE_INTEGER,
+    });
+    const result = validateRolePermissions(input);
+    expect(result.input).toEqual({
+      permissions: ['manage_messages', 'view_channels'],
+      version: Number.MAX_SAFE_INTEGER,
+    });
+    expect(result.input?.permissions).not.toBe(permissions);
+    expect(permissions).toEqual([
+      'view_channels',
+      'manage_messages',
+      'view_channels',
+    ]);
+  });
+  it.each(
+    [
+      undefined,
+      null,
+      {},
+      [],
+      'permissions',
+      { version: 1 },
+      { permissions: 'view_channels', version: 1 },
+      { permissions: new Set(['speak']), version: 1 },
+      { permissions: ['root'], version: 1 },
+      { permissions: Array(2), version: 1 },
+      { permissions: ['VIEW_CHANNELS'], version: 1 },
+      { permissions: [null, 1, {}], version: 1 },
+    ].map((input) => ({ input })),
+  )(
+    'rejects runtime permission input (%j) with safe field feedback',
+    ({ input }) => {
+      const result = validateRolePermissions(input);
+      expect(result.input).toBeUndefined();
+      expect(result.permissionsError).toEqual(expect.any(String));
+      expect(result.permissionsError).not.toContain('root');
+    },
+  );
+  it.each([
+    undefined,
+    null,
+    0,
+    -1,
+    1.5,
+    NaN,
+    Infinity,
+    -Infinity,
+    Number.MAX_SAFE_INTEGER + 1,
+    '1',
+    true,
+    1n,
+  ])(
+    'rejects a nonpositive, coerced or unrepresentable version (%s)',
+    (version) => {
+      const result = validateRolePermissions({
+        permissions: ['speak'],
+        version,
+      });
+      expect(result.input).toBeUndefined();
+      expect(result.versionError).toEqual(expect.any(String));
+    },
+  );
+  it.each([1, Number.MAX_SAFE_INTEGER])(
+    'retains the observed safe version %s',
+    (version) => {
+      expect(
+        validateRolePermissions({ permissions: [], version }).input,
+      ).toEqual({ permissions: [], version });
+    },
+  );
+});

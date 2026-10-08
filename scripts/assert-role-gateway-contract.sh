@@ -47,11 +47,13 @@ done
 if ! grep -q 'class CreateRoleRequest' "$role_schemas" || \
   ! grep -q 'class RoleResponse' "$role_schemas" || \
   ! grep -q 'class RoleListResponse' "$role_schemas" || \
+  ! grep -q 'class ReplaceRolePermissionsRequest' "$role_schemas" || \
   ! grep -q 'async def create_role_endpoint' "$role_router" || \
   ! grep -q 'async def list_roles_endpoint' "$role_router" || \
+  ! grep -q 'async def replace_role_permissions_endpoint' "$role_router" || \
   ! grep -q 'action == "contexts"' "$role_probe" || \
   ! grep -q 'action == "bootstrap"' "$role_probe"; then
-  echo 'The selected Servers checkout does not contain the DIS-174 role contract and fixture entrypoints.' >&2
+  echo 'The selected Servers checkout lacks the catalog/create/permission replacement contract or fixture entrypoints.' >&2
   exit 2
 fi
 
@@ -143,14 +145,15 @@ VALUES
 ('00000000-0000-4000-8000-000000000174', 'Role owner', ''),
 ('00000000-0000-4000-8000-000000000175', 'Role member', ''),
 ('00000000-0000-4000-8000-000000000176', 'Role outsider', ''),
-('00000000-0000-4000-8000-000000000177', 'Role stranger', ''),
+('00000000-0000-4000-8000-000000000177', 'Second role assignee', ''),
 ('00000000-0000-4000-8000-000000000180', 'Role stranger member', '');
 SQL
 unset password_hash
 "${compose[@]}" exec -T servers python /test-support/role-catalog-probe.py bootstrap
 
 stage=member-fixture
-# Seed one ordinary member only in this driver's disposable Servers database.
+# Seed two ordinary current assignees of the edited default role only in this
+# driver's disposable Servers database. This is setup, not a client endpoint.
 "${compose[@]}" exec -T servers-db-test sh -c \
   'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL' >/dev/null
 INSERT INTO memberships (id, server_id, user_id)
@@ -159,13 +162,17 @@ FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
 INSERT INTO membership_roles (server_id, membership_id, role_id)
 SELECT id, '00000000-0000-4000-8000-000000001175', default_role_id
 FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+INSERT INTO memberships (id, server_id, user_id)
+SELECT '00000000-0000-4000-8000-000000001177', id, '00000000-0000-4000-8000-000000000177'
+FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+INSERT INTO membership_roles (server_id, membership_id, role_id)
+SELECT id, '00000000-0000-4000-8000-000000001177', default_role_id
+FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
 SQL
 
 if [[ $suite == members ]]; then
   stage=role-member-pagination-fixtures
-  # The 55 assignments and management grants belong only to this temporary DB.
-  # One extra current membership has no explicit default assignment, proving that
-  # a default-role pointer must never be treated as an inferred assignment.
+  # Pagination and the unassigned current member belong only to this disposable DB.
   "${compose[@]}" exec -T servers-db-test sh -c \
     'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL' >/dev/null
 INSERT INTO roles (id, server_id, name, hierarchy_position)
@@ -194,8 +201,34 @@ FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
 SQL
 fi
 
+if [[ $suite == catalog ]]; then
+  stage=foreign-role-fixture
+  # Fixture bootstrap belongs to this isolated driver. Use the public Gateway
+  # contract for a second server; retain only its role ID in private metadata.
+  "${compose[@]}" exec -T servers python - <<'PY'
+import json
+import urllib.request
+from pathlib import Path
+from uuid import uuid4
+
+filename = Path("/test-state/role-session.json")
+state = json.loads(filename.read_text())
+request = urllib.request.Request(
+    "http://gateway:8000/api/v1/servers",
+    method="POST",
+    data=json.dumps({"name": "Foreign role scope fixture", "request_id": str(uuid4())}).encode(),
+    headers={"Authorization": "Bearer " + state["owner"], "Content-Type": "application/json"},
+)
+with urllib.request.urlopen(request, timeout=15) as response:
+    assert response.status == 201, "Foreign role fixture creation failed"
+    state["foreign_role_id"] = json.load(response)["server"]["default_role_id"]
+filename.write_text(json.dumps(state))
+filename.chmod(0o600)
+PY
+fi
+
 # Bootstrap metadata is owned by the Servers container (mode 0600). Project
-# only the two non-secret IDs into a runner-owned, private host file for Vitest.
+# only the non-secret IDs into a runner-owned, private host file for Vitest.
 host_state_file="$temporary_directory/role-session.json"
 : >"$host_state_file"
 chmod 600 "$host_state_file"
@@ -204,9 +237,15 @@ if [[ $(stat -c '%a:%u' "$host_state_file") != "600:$(id -u)" ]] || \
   echo 'Projected role metadata must be runner-owned, readable, and mode 0600.' >&2
   exit 1
 fi
-"${compose[@]}" exec -T servers python -c \
-  'import json; from pathlib import Path; state = json.loads(Path("/test-state/role-session.json").read_text()); print(json.dumps({key: state[key] for key in ("server_id", "default_role_id")}))' \
-  >"$host_state_file"
+if [[ $suite == members ]]; then
+  "${compose[@]}" exec -T servers python -c \
+    'import json; from pathlib import Path; state = json.loads(Path("/test-state/role-session.json").read_text()); print(json.dumps({key: state[key] for key in ("server_id", "default_role_id")}))' \
+    >"$host_state_file"
+else
+  "${compose[@]}" exec -T servers python -c \
+    'import json; from pathlib import Path; state = json.loads(Path("/test-state/role-session.json").read_text()); print(json.dumps({key: state[key] for key in ("server_id", "default_role_id", "foreign_role_id")}))' \
+    >"$host_state_file"
+fi
 
 stage=shared-role-gateway-suite
 published_gateway=$("${compose[@]}" port gateway 8000)
