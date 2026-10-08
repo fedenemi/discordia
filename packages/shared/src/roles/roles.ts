@@ -29,6 +29,20 @@ export type RolePage = Readonly<{
   nextCursor: string | null;
 }>;
 
+/** A role assignment is identified by its membership incarnation, not only by
+ * the user it currently references. A person can leave and rejoin, producing
+ * a different membership row for the same user.
+ */
+export type RoleMember = Readonly<{
+  membershipId: string;
+  userId: string;
+}>;
+
+export type RoleMemberPage = Readonly<{
+  members: readonly RoleMember[];
+  nextCursor: string | null;
+}>;
+
 export type CreateRoleInput = Readonly<{ name: string }>;
 
 /** The consumer-sized Gateway boundary keeps UI code independent of HTTP.
@@ -48,6 +62,19 @@ export type RolesAdapter = Readonly<{
   ): Promise<ServerRole>;
 }>;
 
+/** The bounded, public Gateway read for one role's assigned membership rows.
+ * Each page is authorized independently by Servers; accumulated pages are not
+ * an atomic snapshot or a continuing grant of access.
+ */
+export type RoleMembersAdapter = Readonly<{
+  listMembers(
+    serverId: string,
+    roleId: string,
+    cursor: string | null,
+    signal: AbortSignal,
+  ): Promise<RoleMemberPage>;
+}>;
+
 export type RoleErrorCode =
   | 'session_expired'
   | 'forbidden'
@@ -64,7 +91,7 @@ const roleErrorMessages: Record<RoleErrorCode, string> = {
   session_expired: 'La sesión terminó. Volvé a iniciar sesión.',
   forbidden: 'No tenés permiso para completar esta operación con los roles.',
   unavailable: 'Este servidor no está disponible.',
-  invalid_input: 'Revisá el nombre del rol y volvé a intentar.',
+  invalid_input: 'Revisá los datos enviados y volvé a intentar.',
   invalid_cursor: 'La lista cambió. Actualizá los roles desde el principio.',
   service_unavailable:
     'El servicio de roles no está disponible temporalmente. Intentá más tarde.',
