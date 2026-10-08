@@ -12,7 +12,7 @@ Source: [coursework statement](../../../../../Enunciado.md). The statement defin
 | Channels       | Create; edit; delete; organize in categories                               | Server management                                    | Pending |
 | Messaging      | Send channel message; history and reconnection                             | Gateway channel conversation; local runtime verified | Pending |
 | Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                              | Pending |
-| Roles          | Create; edit permissions; assign; default role                             | Server management                                    | Pending |
+| Roles          | Create; edit permissions; assign; default role                             | Server detail                                        | Partial |
 | Moderation     | Ban; revoke ban                                                            | Member actions                                       | Pending |
 | Notifications  | View unread; mark read                                                     | Alerts                                               | Pending |
 | Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                  | Pending |
@@ -24,6 +24,24 @@ The eight mockup screens visually cover authentication, servers, channels, chat,
 Users: registration, login, recovery, federated login, PIN registration, 2FA. Profile: edit, own/public view, activity, custom status. Servers: create, invitation, join, configure, leave, delete, transfer ownership. Channels: create, edit, delete, categories, reorder. Messaging: channel message, DM, block, edit/delete, history, mentions, attachments, reactions, search. Voice: join/leave/mute/participants, private call, speaker indicator, local mute, screen share, video. Roles: create, permissions, assign, default, delete, reorder, channel overrides, members. Moderation: kick, ban, revoke, temporary mute, audit log, report, filter. Notifications: unread, mark read, mute, preferences, push, history. Administration: suspend/reactivate, server list/delete, user filters, suspend server, case file. Metrics: server/global activity, growth, CSV, incidents. Monetization: custom emoji, Premium, cancel, points, boost, benefits.
 
 A story is done only when its frontend and owning backend flow jointly satisfy the statement criteria, relevant loading/empty/error states exist, and browser evidence or automated tests cover the flow. Theme and locale are verified when internationalization is included. Gateway integration requires an approved contract.
+
+## Default-role setting (DIS-188)
+
+Web exposes an explicit default-role setting from server detail. The panel uses
+the production Shared Gateway adapter, allows accessible selection among
+loaded roles, identifies the current default only after a confirming read, and
+offers refresh and paging. A successful selection acknowledgement is distinct
+from the refreshed current marker. Uncertain outcomes require read-only
+reconciliation, and the panel has no deletion action. The selected role applies
+to future joins; existing members are not reassigned.
+
+Automated panel and navigation coverage is present in the [component tests](../src/features/servers/DefaultRolePanel.test.tsx)
+and [navigation tests](../src/features/servers/DefaultRoleNavigation.test.tsx);
+this records test coverage, not a passing test run. Browser acceptance remains
+pending, including keyboard and narrow-layout checks, denial and recovery
+scenarios, and an integrated new-member join verified against the selected
+role ID. DIS-188 covers only default-role selection; it does not establish that
+the broader Roles story or parent DIS-63 is complete.
 
 ## Server creation with optional icon (DIS-265)
 
