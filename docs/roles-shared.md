@@ -96,7 +96,7 @@ refresh the session or automatically retry.
 | -------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | Catalog        | `GET /api/v1/servers/{server_id}/roles?limit=50`, with an optional URL-encoded `cursor`                    | `200 { "roles": [...], "next_cursor": "<last-role-uuid>" }`; the continuation is `null` on the last page. |
 | Create         | `POST /api/v1/servers/{server_id}/roles` with exactly `{ "name": "..." }`                                  | `201` with one unwrapped seven-field role object.                                                         |
-| Select default | `PUT /api/v1/servers/{server_id}/default-role` with exactly `{ "role_id": "<role-uuid>" }`               | `200` with one unwrapped seven-field role object for the requested role and `is_default: true`.           |
+| Select default | `PUT /api/v1/servers/{server_id}/default-role` with exactly `{ "role_id": "<role-uuid>" }`                 | `200` with one unwrapped seven-field role object for the requested role and `is_default: true`.           |
 | Delete         | `DELETE /api/v1/servers/{server_id}/roles/{role_id}` with exactly `{ "version": <observed role version> }` | Empty `204`; the adapter does not read a success body.                                                    |
 
 Deletion sends the `version` captured from the selected `ServerRole`. The
@@ -306,29 +306,28 @@ or a dispatched outcome classified as uncertain. A `404` means the resource is
 unavailable; it does not prove this client deleted it. Reconciliation updates
 presentation only and never sends another mutation.
 
-
 ## Errors, cancellation, and duplicate submissions
 
 `RoleError.message` is safe es-AR feedback. Consumers should branch on
 `RoleError.code`, never show upstream `detail` or raw exception text.
 
-| Code | Meaning |
-| --- | --- |
-| `session_expired` | No active session, a replaced logical session, or Gateway `401`. |
-| `forbidden` | Servers denied the requested role operation with `403`. |
-| `unavailable` | `404` for a missing or inaccessible server or role; it does not identify who removed the role. |
-| `invalid_input` | Local name/version rejection, or `422` without a continuation cursor. |
-| `invalid_cursor` | `422` for a continuation; refresh from page one. |
-| `service_unavailable` | `429` for role requests, or a `5xx` during catalog loading. |
-| `invalid_selection` | Malformed selection ID or Servers returned `422`; local candidate feedback uses `selectionError`. |
-| `network_error` | Catalog network or deadline failure. |
-| `unexpected_response` | Malformed or unclassified catalog response. |
-| `creation_uncertain` | A dispatched POST whose result cannot be confirmed, including network/deadline failure, cancellation after dispatch, malformed `201`, `5xx`, or an unclassified status. |
-| `default_selection_uncertain` | A dispatched PUT whose result cannot be confirmed, including network/deadline failure, cancellation after dispatch, malformed `200`, `5xx`, or an unclassified status. |
-| `default_role` | A locally protected default role or exact `409` detail `Default role cannot be deleted`. |
-| `version_conflict` | Exact `409` detail `Role version conflict`; refresh the selected role and use its current version. |
-| `deletion_uncertain` | A dispatched DELETE whose result cannot be confirmed, including network/deadline failure, cancellation after dispatch, malformed conflict details, or an unclassified status. |
-| `cancelled` | A canceled read, or a mutation canceled before dispatch. |
+| Code                          | Meaning                                                                                                                                                                       |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session_expired`             | No active session, a replaced logical session, or Gateway `401`.                                                                                                              |
+| `forbidden`                   | Servers denied the requested role operation with `403`.                                                                                                                       |
+| `unavailable`                 | `404` for a missing or inaccessible server or role; it does not identify who removed the role.                                                                                |
+| `invalid_input`               | Local name/version rejection, or `422` without a continuation cursor.                                                                                                         |
+| `invalid_cursor`              | `422` for a continuation; refresh from page one.                                                                                                                              |
+| `service_unavailable`         | `429` for role requests, or a `5xx` during catalog loading.                                                                                                                   |
+| `invalid_selection`           | Malformed selection ID or Servers returned `422`; local candidate feedback uses `selectionError`.                                                                             |
+| `network_error`               | Catalog network or deadline failure.                                                                                                                                          |
+| `unexpected_response`         | Malformed or unclassified catalog response.                                                                                                                                   |
+| `creation_uncertain`          | A dispatched POST whose result cannot be confirmed, including network/deadline failure, cancellation after dispatch, malformed `201`, `5xx`, or an unclassified status.       |
+| `default_selection_uncertain` | A dispatched PUT whose result cannot be confirmed, including network/deadline failure, cancellation after dispatch, malformed `200`, `5xx`, or an unclassified status.        |
+| `default_role`                | A locally protected default role or exact `409` detail `Default role cannot be deleted`.                                                                                      |
+| `version_conflict`            | Exact `409` detail `Role version conflict`; refresh the selected role and use its current version.                                                                            |
+| `deletion_uncertain`          | A dispatched DELETE whose result cannot be confirmed, including network/deadline failure, cancellation after dispatch, malformed conflict details, or an unclassified status. |
+| `cancelled`                   | A canceled read, or a mutation canceled before dispatch.                                                                                                                      |
 
 The adapter recognizes `200` for list and default selection, `201` for
 create, and `204` for delete. `401`, `403`, `404`, `422`, and `429` map to
