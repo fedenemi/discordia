@@ -19,20 +19,28 @@ from pydantic import (
     model_validator,
 )
 
+from app.modules.community import member_read_schemas as _member_read_schemas
+
+MemberPermissionEligibility = _member_read_schemas.MemberPermissionEligibility
+MemberPermissionPresentation = _member_read_schemas.MemberPermissionPresentation
+MemberReadCursor = _member_read_schemas.MemberReadCursor
+MemberReadQuery = _member_read_schemas.MemberReadQuery
+MemberReadVersion = _member_read_schemas.MemberReadVersion
+MemberRoleSnapshotPage = _member_read_schemas.MemberRoleSnapshotPage
+RoleManagementMember = _member_read_schemas.RoleManagementMember
+RoleManagementMemberPage = _member_read_schemas.RoleManagementMemberPage
+RolePermissionName = _member_read_schemas.RolePermissionName
+_MAX_ACCESS_VERSION = _member_read_schemas._MAX_ACCESS_VERSION
+_MEMBER_READ_CURSOR_FIELDS = _member_read_schemas._MEMBER_READ_CURSOR_FIELDS
+_canonical_member_read_uuid = _member_read_schemas._canonical_member_read_uuid
+_member_cursor_json_object = _member_read_schemas._member_cursor_json_object
+_validate_member_read_cursor = _member_read_schemas._validate_member_read_cursor
+_validate_member_read_version = _member_read_schemas._validate_member_read_version
+decode_member_read_cursor = _member_read_schemas.decode_member_read_cursor
+encode_member_read_cursor = _member_read_schemas.encode_member_read_cursor
+
 AccessPermission = Literal[
     "view_channels", "send_messages", "connect_voice", "speak", "manage_messages"
-]
-RolePermissionName = Literal[
-    "administrator",
-    "ban_members",
-    "connect_voice",
-    "create_invites",
-    "manage_channels",
-    "manage_messages",
-    "manage_roles",
-    "send_messages",
-    "speak",
-    "view_channels",
 ]
 
 _CURSOR_PREFIX = "v1."

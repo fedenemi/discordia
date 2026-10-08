@@ -12,12 +12,13 @@ invalidation intent together.
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, tuple_
 from sqlalchemy import delete as sql_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community.models import (
     CommunityOutbox,
+    MemberMute,
     Membership,
     MembershipRole,
     Role,
@@ -392,6 +393,199 @@ async def read_role_member_page(
         statement.order_by(MembershipRole.membership_id).limit(limit + 1)
     )
     return [(membership_id, user_id) for membership_id, user_id in result.all()]
+
+
+async def find_member_read_actor_membership_id(
+    session: AsyncSession,
+    server_id: UUID,
+    user_id: UUID,
+) -> UUID | None:
+    """Return the actor incarnation after the service has authorized its role.
+
+    The user ID is scoped to one server and this lookup is deliberately separate
+    from protected target resolution. The member-read service uses the returned
+    ID to bind unsigned cursors to the actor's current membership incarnation.
+    """
+    return await session.scalar(
+        select(Membership.id).where(
+            Membership.server_id == server_id,
+            Membership.user_id == user_id,
+        )
+    )
+
+
+async def find_member_read_target(
+    session: AsyncSession,
+    server_id: UUID,
+    membership_id: UUID,
+) -> tuple[UUID, UUID] | None:
+    """Resolve only the selected current membership and its public user ID.
+
+    No account profile, moderation reason, assignment audit, or global lookup
+    enters this projection. The caller has already checked actor membership and
+    role-management authority in the same database snapshot.
+    """
+    result = await session.execute(
+        select(Membership.id, Membership.user_id).where(
+            Membership.server_id == server_id,
+            Membership.id == membership_id,
+        )
+    )
+    row = result.one_or_none()
+    return (row[0], row[1]) if row is not None else None
+
+
+async def find_member_read_anchor(
+    session: AsyncSession,
+    server_id: UUID,
+    membership_id: UUID,
+) -> datetime | None:
+    """Resolve a discovery cursor's join-order key only inside its server.
+
+    A cursor carries the membership UUID rather than a client-supplied timestamp;
+    loading the indexed key here prevents forged ordering data from being used
+    while allowing a departed anchor to require a clean restart.
+    """
+    return await session.scalar(
+        select(Membership.joined_at).where(
+            Membership.server_id == server_id,
+            Membership.id == membership_id,
+        )
+    )
+
+
+async def read_member_read_page(
+    session: AsyncSession,
+    server_id: UUID,
+    limit: int,
+    anchor: tuple[datetime, UUID] | None,
+) -> tuple[list[tuple[UUID, UUID]], bool]:
+    """Read one bounded current membership page using the server join-order index.
+
+    The ordered keyset is ``(joined_at, id)`` and includes memberships without
+    role assignments. Separate requests are current enumerations; the service
+    checks the server revision but does not hold a roster lock between pages.
+    """
+    statement = select(Membership.id, Membership.user_id).where(Membership.server_id == server_id)
+    if anchor is not None:
+        statement = statement.where(tuple_(Membership.joined_at, Membership.id) > tuple_(*anchor))
+    rows = list(
+        (
+            await session.execute(
+                statement.order_by(Membership.joined_at, Membership.id).limit(limit + 1)
+            )
+        ).all()
+    )
+    has_more = len(rows) > limit
+    return [(row[0], row[1]) for row in rows[:limit]], has_more
+
+
+async def has_member_role_read_anchor(
+    session: AsyncSession,
+    server_id: UUID,
+    membership_id: UUID,
+    role_id: UUID,
+) -> bool:
+    """Check a role-ID cursor anchor against the exact current assignment pair.
+
+    Scoping by both server and selected membership rejects a retained role row,
+    foreign role, or revoked assignment without resolving any target globally.
+    """
+    return (
+        await session.scalar(
+            select(MembershipRole.role_id).where(
+                MembershipRole.server_id == server_id,
+                MembershipRole.membership_id == membership_id,
+                MembershipRole.role_id == role_id,
+            )
+        )
+        is not None
+    )
+
+
+async def read_member_role_page(
+    session: AsyncSession,
+    server_id: UUID,
+    membership_id: UUID,
+    limit: int,
+    anchor_role_id: UUID | None,
+) -> tuple[list[UUID], bool]:
+    """Read only the selected member's bounded, ascending role UUID page.
+
+    The assignment key is already unique by membership and role. Limiting it
+    before returning keeps memory and response size bounded independently of
+    the complete grant union projected by the separate permission query.
+    """
+    statement = select(MembershipRole.role_id).where(
+        MembershipRole.server_id == server_id,
+        MembershipRole.membership_id == membership_id,
+    )
+    if anchor_role_id is not None:
+        statement = statement.where(MembershipRole.role_id > anchor_role_id)
+    rows = list(
+        (await session.scalars(statement.order_by(MembershipRole.role_id).limit(limit + 1))).all()
+    )
+    has_more = len(rows) > limit
+    return rows[:limit], has_more
+
+
+async def read_member_read_grants(
+    session: AsyncSession,
+    server_id: UUID,
+    membership_id: UUID,
+) -> set[str]:
+    """Project the complete assigned-role grant union with fixed result cardinality.
+
+    PostgreSQL deduplicates permission names before transfer to Python. The
+    result is bounded by the persisted allowlist, even when many assigned roles
+    repeat the same grant, and is independent of the role-ID page limit.
+    """
+    statement = (
+        select(RolePermission.permission)
+        .join(MembershipRole, MembershipRole.role_id == RolePermission.role_id)
+        .where(
+            MembershipRole.server_id == server_id,
+            MembershipRole.membership_id == membership_id,
+        )
+        .distinct()
+        .order_by(RolePermission.permission)
+    )
+    return set((await session.scalars(statement)).all())
+
+
+async def read_member_read_clock(session: AsyncSession) -> datetime:
+    """Capture PostgreSQL wall-clock time once for current mute presentation.
+
+    A repeatable-read transaction fixes row state but does not freeze the clock.
+    The member-read service passes this one instant to the mute query so expiry
+    is evaluated consistently within this response without a time lease.
+    """
+    return await session.scalar(select(func.clock_timestamp()))
+
+
+async def read_member_mute_expiry(
+    session: AsyncSession,
+    server_id: UUID,
+    membership_id: UUID,
+    evaluated_at: datetime,
+) -> datetime | None:
+    """Return only the latest unrevoked mute that is active at the captured instant.
+
+    The predicate matches Servers' existing exclusive expiry rule. The projection
+    contains no reason or audit fields, and null means no mute restricts this
+    membership at the response's ``evaluated_at`` instant.
+    """
+    return await session.scalar(
+        select(MemberMute.expires_at)
+        .where(
+            MemberMute.server_id == server_id,
+            MemberMute.membership_id == membership_id,
+            MemberMute.revoked_at.is_(None),
+            MemberMute.expires_at > evaluated_at,
+        )
+        .order_by(MemberMute.created_at.desc(), MemberMute.id.desc())
+        .limit(1)
+    )
 
 
 async def lock_assignment_memberships(

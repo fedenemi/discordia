@@ -98,6 +98,26 @@ SQL
 
 stage=assignment-enumeration-access-retries-and-forgery
 "${compose[@]}" exec -T servers python /test-support/member-role-probe.py verify
+stage=privileged-member-read-contract
+"${compose[@]}" exec -T servers python /test-support/member-role-probe.py reads
+stage=committed-mutation-refresh-failure
+"${compose[@]}" stop users >/dev/null
+"${compose[@]}" exec -T servers python /test-support/member-role-probe.py unavailable
+"${compose[@]}" up --detach --wait users
+stage=departed-incarnation-fixture
+"${compose[@]}" exec -T servers-db-test sh -c \
+  'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL' >/dev/null
+BEGIN;
+-- Fixture-only departure/rejoin; all tested reads and role mutations use HTTP.
+DELETE FROM memberships WHERE id = '00000000-0000-4000-8000-000000001175';
+INSERT INTO memberships (id, server_id, user_id)
+SELECT '00000000-0000-4000-8000-000000001277', server_id,
+       '00000000-0000-4000-8000-000000000175'
+FROM memberships WHERE id = '00000000-0000-4000-8000-000000001180';
+COMMIT;
+SQL
+stage=stale-incarnation-read
+"${compose[@]}" exec -T servers python /test-support/member-role-probe.py stale-incarnation
 stage=revoked-native-session
 "${compose[@]}" exec -T servers python /test-support/member-role-probe.py revoked
 echo 'Member role Gateway contract passed.'
