@@ -180,6 +180,7 @@ import {
   useCreateRole,
   useDefaultRole,
   useEditRolePermissions,
+  useRoleCatalog,
   type ServerRole,
 } from '@discordia/shared';
 
