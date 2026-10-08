@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   clearActiveSession,
+  createGatewayRolesAdapter,
   createGatewayLogin,
   createGatewayLogout,
   createGatewayProfileReader,
@@ -12,7 +13,6 @@ import {
   createGatewayUnreadAdapter,
   NotificationSessionProvider,
   createGatewayInvitationRedemption,
-  createGatewayRolesAdapter,
   setAuthenticatedUser,
   type LoginHandler,
   type LogoutHandler,

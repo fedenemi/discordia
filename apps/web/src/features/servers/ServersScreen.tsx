@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import {
   type AuthenticatedUser,
   type ServersAdapter,
+  type RolesAdapter,
   type InvitationsAdapter,
   type UnreadAdapter,
   mockServersAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type RefreshSessionHandler,
   type VoicePresenceAdapter,
-  type RolesAdapter,
 } from '@discordia/shared';
 import {
   ServerList,

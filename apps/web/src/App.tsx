@@ -14,11 +14,11 @@ import {
   type ProfileReader,
   type ProfileUpdater,
   type ServersAdapter,
+  type RolesAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type UnreadAdapter,
   type VoicePresenceAdapter,
-  type RolesAdapter,
   type InvitationRedemption,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
