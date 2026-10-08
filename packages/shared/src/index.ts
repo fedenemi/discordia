@@ -31,6 +31,7 @@ export * from './roles/roles';
 export * from './roles/gatewayRolesAdapter';
 export * from './roles/hooks';
 export * from './roles/defaultRole';
+export * from './roles/useRoleMembers';
 export * from './notifications/unread';
 export * from './notifications/unreadLive';
 export * from './notifications/gatewayUnreadAdapter';

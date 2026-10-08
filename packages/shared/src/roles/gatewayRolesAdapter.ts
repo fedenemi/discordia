@@ -2,6 +2,9 @@ import { getActiveSession } from '../auth/activeSession';
 import {
   RoleError,
   validateRoleName,
+  type RoleMember,
+  type RoleMemberPage,
+  type RoleMembersAdapter,
   type RolePage,
   type RolePermission,
   type RolesAdapter,
@@ -149,6 +152,53 @@ function parsePage(value: unknown, serverId: string): RolePage {
     return invalidResponse();
   }
   return { roles, nextCursor: value.next_cursor };
+}
+
+/** Validate Servers' membership-ordered page and retain only the two public
+ * references. Membership IDs distinguish leave-and-rejoin incarnations; user
+ * IDs are not unique within the stream, and extra response data must never
+ * become profile or authorization claims in Shared state.
+ */
+function parseRoleMemberPage(
+  value: unknown,
+  requestedCursor: string | null,
+): RoleMemberPage {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.members) ||
+    value.members.length > PAGE_SIZE ||
+    !(value.next_cursor === null || isCanonicalUuid(value.next_cursor))
+  ) {
+    return invalidResponse();
+  }
+  const members: RoleMember[] = value.members.map((member) => {
+    if (
+      !isRecord(member) ||
+      !isCanonicalUuid(member.membership_id) ||
+      !isCanonicalUuid(member.user_id)
+    ) {
+      return invalidResponse();
+    }
+    return {
+      membershipId: member.membership_id,
+      userId: member.user_id,
+    };
+  });
+  if (
+    new Set(members.map((member) => member.membershipId)).size !==
+      members.length ||
+    members.some(
+      (member, index) =>
+        index > 0 && members[index - 1].membershipId >= member.membershipId,
+    ) ||
+    (requestedCursor !== null &&
+      members.some((member) => member.membershipId <= requestedCursor)) ||
+    (value.next_cursor !== null &&
+      value.next_cursor !== members.at(-1)?.membershipId)
+  ) {
+    return invalidResponse();
+  }
+  return { members, nextCursor: value.next_cursor };
 }
 
 type RequestMethod = 'GET' | 'POST' | 'PUT';
@@ -350,14 +400,17 @@ function uncertainCode(method: RequestMethod): RoleError['code'] | undefined {
   return undefined;
 }
 
-/** Build a role-only adapter for the public Gateway. The caller supplies the
+/** Build a role adapter for the public Gateway. The caller supplies the
  * platform's existing Gateway origin; this boundary reads the current in-memory
  * session and never accepts identity headers or a direct Servers address.
+ * Member reads project only membership and user references. Their individual
+ * pages remain separately authorized observations, not a snapshot or lease.
  */
 export function createGatewayRolesAdapter({
   apiBaseUrl,
   fetch: fetcher = globalThis.fetch,
-}: Readonly<{ apiBaseUrl: string; fetch?: typeof fetch }>): RolesAdapter {
+}: Readonly<{ apiBaseUrl: string; fetch?: typeof fetch }>): RolesAdapter &
+  RoleMembersAdapter {
   const base = `${apiBaseUrl.replace(/\/+$/, '')}/api/v1/servers`;
   return {
     async list(serverId, cursor, signal) {
@@ -370,6 +423,17 @@ export function createGatewayRolesAdapter({
         hasCursor: cursor !== null,
       });
       return parsePage(value, serverId);
+    },
+    async listMembers(serverId, roleId, cursor, signal) {
+      const continuation =
+        cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
+      const value = await request(fetcher, base, {
+        path: `/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(roleId)}/members?limit=${PAGE_SIZE}${continuation}`,
+        method: 'GET',
+        signal,
+        hasCursor: cursor !== null,
+      });
+      return parseRoleMemberPage(value, cursor);
     },
     async create(serverId, input, signal) {
       if (signal.aborted) throw new RoleError('cancelled');

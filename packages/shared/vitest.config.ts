@@ -6,6 +6,7 @@ export default defineConfig({
     exclude: [
       ...configDefaults.exclude,
       'src/roles/gatewayRolesAdapter.gateway.test.ts',
+      'src/roles/gatewayRoleMembersAdapter.gateway.test.ts',
     ],
     coverage: {
       provider: 'v8',

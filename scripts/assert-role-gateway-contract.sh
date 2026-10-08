@@ -3,8 +3,13 @@
 set -Eeuo pipefail
 umask 077
 
-if [[ $# -ne 3 ]]; then
-  echo "Usage: assert-role-gateway-contract.sh ENV_FILE COMPOSE_FILE SERVERS_REPOSITORY" >&2
+if [[ $# -ne 3 && $# -ne 4 ]]; then
+  echo "Usage: assert-role-gateway-contract.sh ENV_FILE COMPOSE_FILE SERVERS_REPOSITORY [catalog|members]" >&2
+  exit 2
+fi
+suite=${4:-catalog}
+if [[ $suite != catalog && $suite != members ]]; then
+  echo 'Role Gateway suite must be catalog or members.' >&2
   exit 2
 fi
 
@@ -54,6 +59,17 @@ if ! grep -q 'class SelectDefaultRoleRequest' "$role_schemas" || \
   ! grep -Fq '"/{server_id}/default-role"' "$role_router" || \
   ! grep -q 'async def select_default_role_endpoint' "$role_router"; then
   echo 'The selected Servers checkout does not contain the DIS-186 default-role selection route.' >&2
+  exit 2
+fi
+
+if [[ $suite == members ]] && {
+  ! grep -q 'class RoleMemberResponse' "$role_schemas" ||
+  ! grep -q 'class RoleMemberListResponse' "$role_schemas" ||
+  ! grep -q 'async def list_role_members_endpoint' "$role_router" ||
+  ! grep -q 'async def assign_role_endpoint' "$role_router" ||
+  ! grep -q 'async def remove_role_endpoint' "$role_router";
+}; then
+  echo 'The members suite requires the DIS-194 member-list and public assignment/removal routes.' >&2
   exit 2
 fi
 
@@ -120,13 +136,15 @@ VALUES
 ('00000000-0000-4000-8000-000000000174', 'role-owner@example.test', :'password_hash', 'active', false, 1),
 ('00000000-0000-4000-8000-000000000175', 'role-member@example.test', :'password_hash', 'active', false, 1),
 ('00000000-0000-4000-8000-000000000176', 'role-outsider@example.test', :'password_hash', 'active', false, 1),
-('00000000-0000-4000-8000-000000000177', 'role-stranger@example.test', :'password_hash', 'active', false, 1);
+('00000000-0000-4000-8000-000000000177', 'role-stranger@example.test', :'password_hash', 'active', false, 1),
+('00000000-0000-4000-8000-000000000180', 'role-stranger-member@example.test', :'password_hash', 'active', false, 1);
 INSERT INTO profiles (user_id, display_name, bio)
 VALUES
 ('00000000-0000-4000-8000-000000000174', 'Role owner', ''),
 ('00000000-0000-4000-8000-000000000175', 'Role member', ''),
 ('00000000-0000-4000-8000-000000000176', 'Role outsider', ''),
-('00000000-0000-4000-8000-000000000177', 'Role stranger', '');
+('00000000-0000-4000-8000-000000000177', 'Role stranger', ''),
+('00000000-0000-4000-8000-000000000180', 'Role stranger member', '');
 SQL
 unset password_hash
 "${compose[@]}" exec -T servers python /test-support/role-catalog-probe.py bootstrap
@@ -142,6 +160,39 @@ INSERT INTO membership_roles (server_id, membership_id, role_id)
 SELECT id, '00000000-0000-4000-8000-000000001175', default_role_id
 FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
 SQL
+
+if [[ $suite == members ]]; then
+  stage=role-member-pagination-fixtures
+  # The 55 assignments and management grants belong only to this temporary DB.
+  # One extra current membership has no explicit default assignment, proving that
+  # a default-role pointer must never be treated as an inferred assignment.
+  "${compose[@]}" exec -T servers-db-test sh -c \
+    'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL' >/dev/null
+INSERT INTO roles (id, server_id, name, hierarchy_position)
+SELECT fixture.id::uuid, servers.id, fixture.name, fixture.position
+FROM servers CROSS JOIN (VALUES
+('00000000-0000-4000-8000-000000002195', 'Paged members', 1),
+('00000000-0000-4000-8000-000000003195', 'Management', 2)
+) AS fixture(id, name, position)
+WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+INSERT INTO role_permissions (role_id, permission)
+VALUES ('00000000-0000-4000-8000-000000003195', 'manage_roles');
+INSERT INTO memberships (id, server_id, user_id)
+SELECT ('00000000-0000-4000-8000-' || lpad((2000 + item)::text, 12, '0'))::uuid,
+       servers.id,
+       ('00000000-0000-4000-8000-' || lpad((3000 + item)::text, 12, '0'))::uuid
+FROM servers CROSS JOIN generate_series(1, 55) AS item
+WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+INSERT INTO membership_roles (server_id, membership_id, role_id)
+SELECT server_id, id, '00000000-0000-4000-8000-000000002195'::uuid
+FROM memberships WHERE id BETWEEN '00000000-0000-4000-8000-000000002001'::uuid
+                              AND '00000000-0000-4000-8000-000000002055'::uuid;
+INSERT INTO memberships (id, server_id, user_id)
+SELECT '00000000-0000-4000-8000-000000001180'::uuid, id,
+       '00000000-0000-4000-8000-000000000180'::uuid
+FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+SQL
+fi
 
 # Bootstrap metadata is owned by the Servers container (mode 0600). Project
 # only the two non-secret IDs into a runner-owned, private host file for Vitest.
@@ -166,6 +217,7 @@ if [[ $published_gateway != 127.0.0.1:* ]] || [[ ! $gateway_port =~ ^[0-9]+$ ]];
 fi
 export DISCORDIA_ROLE_TEST_GATEWAY_URL="http://127.0.0.1:$gateway_port"
 export DISCORDIA_ROLE_TEST_STATE_FILE="$host_state_file"
+export DISCORDIA_ROLE_TEST_SUITE="$suite"
 npm run test --workspace=@discordia/shared -- --config vitest.gateway.config.ts
 
-echo 'App role Gateway acceptance passed.'
+echo "App role $suite Gateway acceptance passed."
