@@ -317,15 +317,19 @@ rosters; clients control the actual audio tracks. See
 [the microphone decision](docs/adr/0005-own-microphone-state.md).
 See [observer decisions](docs/adr/0004-authorized-voice-observers.md).
 
-Run `RUN_RABBITMQ_INTEGRATION_TESTS=1 uv run pytest tests/integration/test_voice_fanout.py`
-against the isolated broker to verify discovery, offer/answer/ICE, switching and
-revocation across two independently connected room coordinators.
+Run `RUN_RABBITMQ_INTEGRATION_TESTS=1 uv run pytest tests/integration/test_voice_fanout.py tests/integration/test_realtime_fanout.py`
+against the isolated broker to verify discovery, offer/answer/ICE, switching,
+revocation, and durable delivery of Servers access changes.
 
 `bash tests/integration/assert-voice-flow.sh` creates a disposable stack with real
-Users, Gateway, Servers and two Communications instances, checks their distinct
-voice broker bindings, and exchanges synthetic signals through authenticated
-WebSockets. It requires a Servers checkout with the `connect_voice` provider.
-It does not prove audible WebRTC media, which remains a client verification.
+Users, Gateway, Servers and two Communications instances. It checks their distinct voice
+broker bindings, exchanges synthetic signals, suspends and reactivates the server
+through the trusted staff-identity boundary, verifies text and voice eviction, and
+confirms that retained message history becomes readable again. It uses the temporary
+stack declared in `tests/integration/voice-stack.compose.yaml`; this is necessary
+because the shared test compose file now contains dependencies only. It requires a
+Servers checkout with `connect_voice`, `speak`, and the DIS-229 suspension contract. It does
+not prove audible WebRTC media, which remains a client verification.
 
 Run `VOICE_FLOW_PROBE=voice_observers_probe.py bash tests/integration/assert-voice-flow.sh`
 for real observer verification. The disposable Servers database fixtures remove

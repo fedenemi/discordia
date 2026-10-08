@@ -88,8 +88,13 @@ Missing or malformed identities are rejected with WebSocket close code `1008` (P
 Violation) prior to accepting the connection.
 
 Channel operations are verified via the `ChannelAccessVerifier` port:
-- `can_view_channel(user_id, channel_id)`: gates `subscribe`, `edit_message`, and `delete_message` on every command. Read-only channel access still permits an author to correct or remove their own text.
-- `can_send_message(user_id, channel_id)`: gates the `send_message` command.
+- `can_view_channel(user_id, channel_id)`: gates `edit_message` and `delete_message` on every command. Read-only channel access still permits an author to correct or remove their own text.
+- `resolve_view_admission(user_id, channel_id)`: gates `subscribe` and returns the owning
+  server and access version from that same current Servers decision, so server-scoped
+  enforcement can find the subscription and reconcile its local fence later.
+- `can_send_message(user_id, channel_id)`: remains the boolean current-decision port.
+- `resolve_send_admission(...)` and `resolve_voice_admission(...)`: gate sends and voice
+  joins with a matching server, channel kind, and versioned current decision.
 - `can_speak(user_id, channel_id, server_id)`: gates voice participation and
   signaling alongside `connect_voice`, and requires the matching voice channel and
   server so a decision for another resource cannot become a voice grant.
@@ -203,8 +208,8 @@ Active connections are registered in `ConnectionManager` by both `user_id` and
 
 - An asynchronous consumer (`RabbitMQRevocationConsumer`) listens to
   `servers.membership_changed.v1` (with `present: false`),
-  `users.session_revoked.v1`, and `servers.permissions_changed.v1` events on the
-  topic exchange `discordia.events`.
+  `users.session_revoked.v1`, `servers.permissions_changed.v1`, and
+  `servers.access_changed.v1` events on the topic exchange `discordia.events`.
 - A session revocation closes only sockets carrying that session. Membership loss is
   user-wide and closes every local session for that user.
 - Each Communications instance owns a uniquely named durable revocation queue. This
@@ -221,6 +226,36 @@ publishes the roster update; it keeps the authenticated WebSocket, readable text
 text subscriptions, watches, and unrelated server rooms. Text authorization remains
 per `send_message` command, so unmute and PostgreSQL-driven expiry take effect on the
 next decision even though natural expiry has no broker event.
+
+#### Server suspension
+
+Servers owns the suspension decision (DIS-229) and publishes
+`servers.access_changed.v1` with a monotonic `access_version` and a `suspended` flag.
+Communications applies the decision, never derives it:
+
+- Suspension evicts every local text subscription and voice room whose owning server
+  matches, sending a `server_suspended` error event per channel and a
+  `voice_left: server_suspended` to voice participants before closing their shared
+  WebSockets with policy code `1008`. Closing a global socket also cleans its other
+  transient subscriptions; the client reconnects for unaffected servers. No durable
+  data is fenced or purged, so message history is conserved and readable again after
+  reactivation.
+- Reconnection during suspension is denied by the current synchronous admission
+  decision from Servers. Once the event reaches a process, its local suspension
+  fence also rejects an admission that races with that event, even if that admission's
+  earlier HTTP decision completed just before Servers changed state.
+- A newer reactivation event removes that local fence. A strictly newer positive
+  synchronous decision does the same, which heals stale event state after a process
+  restart; an equal or older grant can never overtake a newer suspension. Clients
+  still re-subscribe or rejoin normally, and Servers remains the authority.
+- The per-server `access_version` fence in `ConnectionManager` makes duplicate and
+  out-of-order deliveries idempotent within a process. The fence is deliberately
+  in-memory: the durable instance queue reapplies unacknowledged events after a
+  restart, while every new subscription or join still asks Servers for the current
+  decision. Communications does not duplicate Servers state in MongoDB.
+- Channel-to-server scope and `access_version` come from the admission decision itself.
+  Channels admitted in standalone mode carry neither and therefore take no part in
+  server-scoped eviction or version reconciliation.
 
 Local active connections are tracked by `ConnectionManager`. Multi-instance event
 distribution is abstracted behind the `FanoutAdapter` protocol. Standalone execution

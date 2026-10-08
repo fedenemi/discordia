@@ -51,7 +51,7 @@ Invalid commands have a null `request_id`; errors never echo raw input.
 Codes are `invalid_voice_command`, `voice_forbidden`, `voice_unavailable`,
 `voice_stale_participant`, `voice_peer_unavailable`, and `voice_watch_limit`. Leave reasons are
 `left`, `switched`, `disconnected`, `access_revoked`, `channel_deleted`,
-`unavailable`, and `shutdown`.
+`server_suspended`, `unavailable`, and `shutdown`.
 
 ## Permission changes and temporary mutes
 
@@ -128,6 +128,10 @@ fresh watch. See [ADR 0004](adr/0004-authorized-voice-observers.md).
 - Close peer connections when a participant disappears and stop all local voice
   media on `voice_left` or WebSocket close. A backend socket close cannot tear
   down an already-established peer-to-peer media connection by itself.
+- `voice_left: server_suspended` ends the local room while Servers investigates the
+  server and is followed by WebSocket closure. Do not retry until the server is
+  reactivated; then open a new socket and issue a fresh `voice_join`, which is
+  authorized against Servers' current state.
 
 ## Cross-instance lifecycle
 

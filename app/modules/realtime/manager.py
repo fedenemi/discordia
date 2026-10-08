@@ -26,6 +26,7 @@ from app.modules.realtime.schemas import (
     ErrorEvent,
     MessageDeletedEvent,
     MessageUpdatedEvent,
+    ServerSuspendedErrorEvent,
 )
 
 if TYPE_CHECKING:
@@ -43,6 +44,15 @@ class AlreadySubscribedError(RuntimeError):
     mutate one delivery cursor concurrently. The router converts this internal
     invariant failure into an explicit client error instead of silently restarting or
     interleaving recovery.
+    """
+
+
+class ServerSuspendedError(RuntimeError):
+    """Reject a subscription while its owning server remains suspended.
+
+    The router normally learns this from its synchronous Servers admission call.
+    This local fence closes the short race where that call granted access just
+    before the durable suspension event reached this process.
     """
 
 
@@ -99,6 +109,14 @@ class ConnectionManager:
         )
         # Map channel_id -> background listening task
         self._listener_tasks: dict[UUID, asyncio.Task[None]] = {}
+        # Map channel_id -> owning server reported by the Servers admission decision.
+        self._channel_servers: dict[UUID, UUID] = {}
+        # Highest applied Servers access version per server (suspension fence).
+        self._server_access_versions: dict[UUID, int] = {}
+        # Servers currently suspended according to the latest local event.
+        self._suspended_servers: set[UUID] = set()
+        # Serialize version fences while an event evicts local state.
+        self._server_access_lock = asyncio.Lock()
         # Serialize first-subscriber setup so one process creates one broker queue.
         self._subscription_lock = asyncio.Lock()
         # Map authenticated identities to their process-local WebSockets.
@@ -154,6 +172,15 @@ class ConnectionManager:
             None if websocket in self._revoked_sockets else self._socket_identities.get(websocket)
         )
 
+    def server_is_suspended(self, server_id: UUID) -> bool:
+        """Return the last suspension state applied for one server in this process.
+
+        This is a local admission fence, not a replacement for the synchronous
+        Servers authorization decision. It only closes the event-versus-admission
+        race after Servers has already published a committed suspension.
+        """
+        return server_id in self._suspended_servers
+
     def forget_identity(self, websocket: WebSocket) -> None:
         """Remove one socket from both revocation indexes atomically in this task.
 
@@ -189,7 +216,13 @@ class ConnectionManager:
         await self.unsubscribe_all(websocket)
         self._socket_write_locks.pop(websocket, None)
 
-    async def _evict_sockets(self, sockets: list[WebSocket]) -> None:
+    async def _evict_sockets(
+        self,
+        sockets: list[WebSocket],
+        *,
+        notify_access_revoked: bool = True,
+        voice_reason: str = "access_revoked",
+    ) -> None:
         """Close selected sockets while keeping failed cleanup retryable.
 
         Socket closure is attempted even when broker cleanup fails; authorization must
@@ -203,7 +236,7 @@ class ConnectionManager:
             cleanup_succeeded = False
             try:
                 if self.voice is not None:
-                    await self.voice.disconnect(ws, "access_revoked")
+                    await self.voice.disconnect(ws, voice_reason)
                 if self.notification_feed is not None:
                     await self.notification_feed.disconnect(ws)
                 await self.unsubscribe_all(ws)
@@ -211,8 +244,9 @@ class ConnectionManager:
             except Exception as exc:
                 cleanup_error = cleanup_error or exc
             try:
-                err = ErrorEvent(code="forbidden", message="Access revoked")
-                await self.send_json(ws, err.model_dump(mode="json"))
+                if notify_access_revoked:
+                    err = ErrorEvent(code="forbidden", message="Access revoked")
+                    await self.send_json(ws, err.model_dump(mode="json"))
                 await ws.close(code=1008)
             except (WebSocketDisconnect, RuntimeError):
                 pass
@@ -264,6 +298,7 @@ class ConnectionManager:
             except Exception:
                 self._subscriptions[channel_id] = {}
                 raise
+            self._channel_servers.pop(channel_id, None)
 
         if channel_subs:
             event = ChannelDeletedErrorEvent(channel_id=channel_id).model_dump(mode="json")
@@ -283,6 +318,114 @@ class ConnectionManager:
         if self.voice is not None:
             await self.voice.revalidate_user(user_id, server_id)
 
+    async def handle_server_access_changed(
+        self, server_id: UUID, *, suspended: bool, access_version: int
+    ) -> None:
+        """Apply one versioned Servers suspension decision to local state.
+
+        Servers increments ``access_version`` on every suspension change, so the
+        fence makes duplicate and out-of-order deliveries idempotent within this
+        process. A current synchronous grant can advance the same fence after a
+        restart, so a stale redelivered suspension cannot block an active server
+        forever. Suspension evicts server-scoped subscriptions and voice admission
+        without fencing or purging durable history. Reactivation clears the local
+        admission fence; clients then re-subscribe and the synchronous admission
+        decision admits them again.
+        Exceptions cross this boundary so the consumer requeues a partially
+        applied suspension instead of acknowledging it.
+        """
+        async with self._server_access_lock:
+            if access_version <= self._server_access_versions.get(server_id, 0):
+                return
+            if suspended:
+                # Set this before yielding to cleanup so a concurrent admission
+                # cannot slip in after the event has reached this process.
+                self._suspended_servers.add(server_id)
+                await self._suspend_server_sessions(server_id)
+            else:
+                self._suspended_servers.discard(server_id)
+            self._server_access_versions[server_id] = access_version
+
+    async def observe_server_access_grant(self, server_id: UUID, access_version: int) -> None:
+        """Reconcile the local fence with a current positive Servers decision.
+
+        Only a strictly newer grant clears suspension. An old permission response
+        therefore cannot overtake a newer suspension event, while a current grant
+        can heal a stale redelivery after this process restarted.
+        """
+        async with self._server_access_lock:
+            if access_version <= self._server_access_versions.get(server_id, 0):
+                return
+            self._suspended_servers.discard(server_id)
+            self._server_access_versions[server_id] = access_version
+
+    async def _evict_suspended_channel(
+        self, channel_id: UUID, server_id: UUID
+    ) -> tuple[dict[WebSocket, _LocalSubscription] | None, Exception | None]:
+        """Remove one channel, retaining a scoped retry marker on release failure."""
+        async with self._subscription_lock:
+            channel_subs = self._subscriptions.pop(channel_id, None)
+            self._channel_servers.pop(channel_id, None)
+            task = self._listener_tasks.pop(channel_id, None)
+            if task is not None and task is not asyncio.current_task():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            try:
+                await self.adapter.release_subscription(channel_id)
+            except Exception as exc:
+                # Access remains revoked. The marker only makes broker cleanup
+                # retryable when RabbitMQ redelivers this suspension event.
+                self._subscriptions[channel_id] = {}
+                self._channel_servers[channel_id] = server_id
+                return channel_subs, exc
+        return channel_subs, None
+
+    async def _suspend_server_sessions(self, server_id: UUID) -> None:
+        """Evict every local subscription and voice room owned by one server.
+
+        Affected global sockets are closed after their server-scoped notifications,
+        so their remaining subscriptions and voice state are cleaned consistently.
+        A failed broker release restores both the cleanup marker and the owning
+        server record, so the requeued event retries the same channel instead of
+        silently losing it.
+        """
+        affected_sockets: set[WebSocket] = set()
+        if self.voice is not None:
+            affected_sockets.update(self.voice.sockets_for_server(server_id))
+            await self.voice.close_server(server_id)
+        suspended_channels = [
+            channel for channel, owner in self._channel_servers.items() if owner == server_id
+        ]
+        evicted: list[tuple[UUID, dict[WebSocket, _LocalSubscription] | None]] = []
+        cleanup_error: Exception | None = None
+        for channel_id in suspended_channels:
+            channel_subs, release_error = await self._evict_suspended_channel(channel_id, server_id)
+            cleanup_error = cleanup_error or release_error
+            evicted.append((channel_id, channel_subs))
+            if channel_subs:
+                affected_sockets.update(sub.websocket for sub in channel_subs.values())
+        for channel_id, channel_subs in evicted:
+            if channel_subs:
+                event = ServerSuspendedErrorEvent(
+                    channel_id=channel_id, server_id=server_id
+                ).model_dump(mode="json")
+                for sub in list(channel_subs.values()):
+                    with suppress(WebSocketDisconnect, RuntimeError):
+                        await self.send_json(sub.websocket, event)
+        socket_cleanup_error: Exception | None = None
+        try:
+            await self._evict_sockets(
+                list(affected_sockets),
+                notify_access_revoked=False,
+                voice_reason="disconnected",
+            )
+        except Exception as exc:
+            socket_cleanup_error = exc
+        if cleanup_error is not None:
+            raise cleanup_error
+        if socket_cleanup_error is not None:
+            raise socket_cleanup_error
+
     def is_subscribed(self, websocket: WebSocket, channel_id: UUID) -> bool:
         """Probe whether one socket is currently actively subscribed to a channel."""
         return websocket in self._subscriptions.get(channel_id, {})
@@ -293,6 +436,7 @@ class ConnectionManager:
         channel_id: UUID,
         *,
         recovering: bool = False,
+        server_id: UUID | None = None,
     ) -> None:
         """Attach a socket after making this process's live binding available.
 
@@ -300,9 +444,13 @@ class ConnectionManager:
         preparation happens before local admission, and a retained cleanup marker is
         released before replacement, so callers never receive success for a stale or
         missing process queue. ``recovering`` causes live arrivals to buffer until the
-        router completes its durable-history handoff.
+        router completes its durable-history handoff. ``server_id`` records the owning
+        server from the admission decision so server-scoped enforcement can find these
+        subscriptions later; None leaves the channel unscoped.
         """
         async with self._subscription_lock:
+            if server_id is not None and self.server_is_suspended(server_id):
+                raise ServerSuspendedError(f"server {server_id} is suspended")
             if websocket in self._subscriptions.get(channel_id, {}):
                 raise AlreadySubscribedError(f"socket is already subscribed to {channel_id}")
             if (
@@ -316,8 +464,25 @@ class ConnectionManager:
                 self._subscriptions.pop(channel_id, None)
             # Prepare before retaining the socket: a broker failure must not leave a
             # local subscription that never receives cross-process events.
-            if channel_id not in self._listener_tasks:
+            prepared_here = channel_id not in self._listener_tasks
+            if prepared_here:
                 await self.adapter.prepare_subscription(channel_id)
+            # Broker preparation yields control. A suspension event may have set
+            # the local fence while this first subscription was being prepared,
+            # before the channel had an owning-server record for the eviction
+            # sweep to discover. Recheck before retaining the socket.
+            if server_id is not None and self.server_is_suspended(server_id):
+                if prepared_here:
+                    try:
+                        await self.adapter.release_subscription(channel_id)
+                    except Exception:
+                        # Keep only a retry marker. No socket gains access, while
+                        # redelivery can still find and release the broker resource.
+                        self._subscriptions[channel_id] = {}
+                        self._channel_servers[channel_id] = server_id
+                raise ServerSuspendedError(f"server {server_id} is suspended")
+            if server_id is not None:
+                self._channel_servers[channel_id] = server_id
             self._subscriptions[channel_id][websocket] = _LocalSubscription(
                 websocket=websocket,
                 recovering=recovering,
@@ -363,7 +528,9 @@ class ConnectionManager:
         Listener cancellation and adapter release occur while first/last-subscriber
         transitions are serialized. If release fails, an empty subscription entry is
         restored as a retry marker; dropping that marker could leak a broker channel
-        and let future admission reuse uncertain state.
+        and let future admission reuse uncertain state. The owning-server record
+        survives that failure so a retried cleanup or a later server-scoped sweep can
+        still find the channel.
         """
         async with self._subscription_lock:
             subscriptions = self._subscriptions.get(channel_id)
@@ -384,6 +551,7 @@ class ConnectionManager:
                 # attempt to release the adapter resource again.
                 self._subscriptions[channel_id] = {}
                 raise
+            self._channel_servers.pop(channel_id, None)
 
     async def unsubscribe_all(self, websocket: WebSocket) -> None:
         """Apply final-subscriber cleanup to every channel owned by one socket.
@@ -458,6 +626,8 @@ class ConnectionManager:
                         channel_id,
                         cleanup_exc,
                     )
+                else:
+                    self._channel_servers.pop(channel_id, None)
             error = ErrorEvent(
                 code="delivery_unavailable",
                 message="Live channel delivery is temporarily unavailable",
@@ -552,6 +722,9 @@ class ConnectionManager:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._listener_tasks.clear()
         self._subscriptions.clear()
+        self._channel_servers.clear()
+        self._server_access_versions.clear()
+        self._suspended_servers.clear()
         self._user_sockets.clear()
         self._session_sockets.clear()
         self._socket_identities.clear()
