@@ -1,4 +1,4 @@
-import { useRef, useSyncExternalStore } from 'react';
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import {
   getActiveSession,
   getSessionState,
@@ -14,8 +14,9 @@ import {
 const getSessionSnapshot = () => getSessionState().session;
 const getServerSessionSnapshot = () => undefined;
 
-type Scope = Readonly<{
+export type Scope = Readonly<{
   serverId: string;
+  resourceId: string | null | undefined;
   adapter: RolesAdapter;
   sessionKey: string | null;
   version: number;
@@ -38,11 +39,16 @@ export function activeSessionKey(): string | null {
   return session ? sessionKey(session.identity) : null;
 }
 
-/** A role-hook scope follows the logical login, not its rotating token.
+/** A role-hook scope follows its server/resource and logical login, not its
+ * rotating token.
  * Renewal preserves catalog state and in-flight work; a different server,
- * adapter, or (userId, sessionId) pair retires that owner.
+ * resource, adapter, or (userId, sessionId) pair retires that owner.
  */
-export function useRoleScope(serverId: string, adapter: RolesAdapter) {
+export function useRoleScope(
+  serverId: string,
+  adapter: RolesAdapter,
+  resourceId?: string | null,
+) {
   const session = useSyncExternalStore(
     subscribeToSession,
     getSessionSnapshot,
@@ -51,6 +57,7 @@ export function useRoleScope(serverId: string, adapter: RolesAdapter) {
   const key = session ? sessionKey(session.identity) : null;
   const scopeRef = useRef<Scope>({
     serverId,
+    resourceId,
     adapter,
     sessionKey: key,
     version: 0,
@@ -58,17 +65,46 @@ export function useRoleScope(serverId: string, adapter: RolesAdapter) {
   const previous = scopeRef.current;
   if (
     previous.serverId !== serverId ||
+    previous.resourceId !== resourceId ||
     previous.adapter !== adapter ||
     previous.sessionKey !== key
   ) {
     scopeRef.current = {
       serverId,
+      resourceId,
       adapter,
       sessionKey: key,
       version: previous.version + 1,
     };
   }
   return { version: scopeRef.current.version, scopeRef };
+}
+
+/** Keep asynchronous updates tied to the render scope that started them. A
+ * retired server, resource, adapter, or login cannot write into the next
+ * consumer's state even if its transport ignores cancellation and resolves late.
+ */
+export function useScopedState<T extends VersionedState>(
+  scopeRef: ScopeRef,
+  initialState: (version: number) => T,
+) {
+  const version = scopeRef.current.version;
+  const [stored, setStored] = useState<T>(() => initialState(version));
+  const update = useCallback<ScopedUpdate<T>>(
+    (expectedVersion, change) => {
+      setStored((previous) => {
+        if (scopeRef.current.version !== expectedVersion) return previous;
+        const current =
+          previous.version === expectedVersion
+            ? previous
+            : initialState(expectedVersion);
+        return change(current);
+      });
+    },
+    [initialState, scopeRef],
+  );
+  const state = stored.version === version ? stored : initialState(version);
+  return { state, update };
 }
 
 export function safeRoleError(
