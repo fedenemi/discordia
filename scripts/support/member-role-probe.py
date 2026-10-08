@@ -21,6 +21,8 @@ request = CATALOG["request"]
 servers_result = CATALOG["servers_result"]
 MEMBER = "00000000-0000-4000-8000-000000000175"
 TARGET = "00000000-0000-4000-8000-000000001175"
+SECOND_TARGET = "00000000-0000-4000-8000-000000001180"
+SECOND_USER = "00000000-0000-4000-8000-000000000180"
 MANAGEMENT = "00000000-0000-4000-8000-000000002182"
 OVERLAP = "00000000-0000-4000-8000-000000003182"
 EMPTY = "00000000-0000-4000-8000-000000004182"
@@ -177,6 +179,50 @@ def deny(state, role, actor, method="PUT", forged=None):
     assert snapshot(state) == before, "Denied command mutated persistence"
 
 
+def list_members(state, role, actor="owner", query="", expected=None):
+    """Observe a fresh Gateway read and prove it writes no disposable owned state."""
+    before = snapshot(state)
+    path = f"/api/v1/servers/{state['server_id']}/roles/{role}/members{query}"
+    body = servers_result(request("GET", path, token=state[actor]), 200, expected)
+    assert set(body) == {"members", "next_cursor"}, "Unexpected listing envelope"
+    assert all(set(item) == {"membership_id", "user_id"} for item in body["members"])
+    assert snapshot(state) == before, "Enumeration changed assignments, counters or outbox"
+    return body
+
+
+def deny_listing(state, role, actor="member", forged=None, query=""):
+    before = snapshot(state)
+    path = f"/api/v1/servers/{state['server_id']}/roles/{role}/members{query}"
+    servers_result(
+        request("GET", path, token=state[actor], extra_headers=forged),
+        404 if actor == "outsider" else 403,
+        {"detail": "Server not found" if actor == "outsider" else "Missing required permission"},
+    )
+    assert snapshot(state) == before, "Denied enumeration changed persistence"
+
+
+def verify_continuation(state, role):
+    """Use public assignment to make two references and a bounded final continuation."""
+    second = f"/api/v1/servers/{state['server_id']}/members/{SECOND_TARGET}/roles/{role}"
+    servers_result(request("PUT", second, token=state["owner"]), 200)
+    first = list_members(
+        state,
+        role,
+        query="?limit=1",
+        expected={"members": [{"membership_id": TARGET, "user_id": MEMBER}], "next_cursor": TARGET},
+    )
+    list_members(
+        state,
+        role,
+        query=f"?limit=1&cursor={first['next_cursor']}",
+        expected={
+            "members": [{"membership_id": SECOND_TARGET, "user_id": SECOND_USER}],
+            "next_cursor": None,
+        },
+    )
+    servers_result(request("DELETE", second, token=state["owner"]), 200)
+
+
 def verify():
     state = json.loads(STATE.read_text())
     path = f"/api/v1/servers/{state['server_id']}/roles"
@@ -188,6 +234,14 @@ def verify():
     page = servers_result(request("GET", path, token=state["member"]), 200)
     assert created in page["roles"], "Created role absent from catalog"
     role = created["id"]
+    list_members(state, role, expected={"members": [], "next_cursor": None})
+    deny_listing(state, role)
+    deny_listing(state, role, "outsider")
+    deny_listing(
+        state,
+        role,
+        forged={"X-Discordia-User-Id": CATALOG["OWNER"], "X-Discordia-Is-Staff": "true"},
+    )
     for method in ("PUT", "DELETE"):
         deny(state, role, "member", method)
         deny(state, role, "outsider", method)
@@ -203,23 +257,34 @@ def verify():
     access(state, before, "voice", "connect_voice", False)
     current = mutate(state, role)
     assert mutate(state, role) == current
+    list_members(
+        state,
+        role,
+        expected={"members": [{"membership_id": TARGET, "user_id": MEMBER}], "next_cursor": None},
+    )
+    verify_continuation(state, role)
+    current = snapshot(state)
     access(state, current, "text", "send_messages", True)
     access(state, current, "voice", "connect_voice", True)
     current = mutate(state, OVERLAP)
     current = mutate(state, role, "DELETE")
     assert mutate(state, role, "DELETE") == current
+    list_members(state, role, expected={"members": [], "next_cursor": None})
     access(state, current, "text", "send_messages", True)
     access(state, current, "text", "manage_messages", True)
     access(state, current, "voice", "connect_voice", False)
     current = mutate(state, OVERLAP, "DELETE")
     access(state, current, "text", "send_messages", False)
     current = mutate(state, MANAGEMENT)
+    # Member has only manage_roles now and may enumerate the stronger baseline role.
+    list_members(state, role, "member", expected={"members": [], "next_cursor": None})
     current = mutate(state, EMPTY, actor="member")
     assert mutate(state, EMPTY, actor="member") == current
     mutate(state, MANAGEMENT, "DELETE")
+    deny_listing(state, EMPTY, query=f"?cursor={TARGET}")
     deny(state, EMPTY, "member")  # Even a duplicate grant needs current authority.
     deny(state, role, "member", "DELETE")
-    print("Gateway assignment, overlap, counter/intent, retries and privilege assertions passed.")
+    print("Gateway assignment, enumeration, continuation, intent and privilege checks passed.")
 
 
 def revoked():
@@ -235,6 +300,10 @@ def revoked():
     for method in ("PUT", "DELETE"):
         status, body, _ = request(method, resource(state, EMPTY), token=state["member"])
         assert status == 401 and body["code"] == "invalid_session", "Revoked session accepted"
+    status, body, _ = request(
+        "GET", f"/api/v1/servers/{state['server_id']}/roles/{EMPTY}/members", token=state["member"]
+    )
+    assert status == 401 and body["code"] == "invalid_session", "Revoked listing session accepted"
     assert snapshot(state) == before, "Rejected session changed state"
 
 
