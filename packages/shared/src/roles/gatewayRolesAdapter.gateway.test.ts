@@ -296,6 +296,79 @@ describe(
       expect(cursors.size).toBe(1);
     });
 
+    it('selects through Gateway, reauthorizes repeated selection, and reconciles catalog markers without changing role revisions', async () => {
+      setActiveSession(owner);
+      const selectionPath = `/api/v1/servers/${server}/default-role`;
+      const count = () =>
+        requests.filter(
+          (request) =>
+            request.method === 'PUT' && request.path === selectionPath,
+        ).length;
+      const before = count();
+      const selected = await adapter.selectDefault(
+        server,
+        { roleId: created.id },
+        signal(),
+      );
+      expect(count() - before).toBe(1);
+      expect(requests.at(-1)).toEqual({
+        method: 'PUT',
+        path: selectionPath,
+        status: 200,
+      });
+      expect(selected).toEqual({ ...created, isDefault: true });
+      const repeated = await adapter.selectDefault(
+        server,
+        { roleId: created.id },
+        signal(),
+      );
+      expect(repeated).toEqual(selected);
+      expect(count() - before).toBe(2);
+      const first = await adapter.list(server, null, signal());
+      const last = await adapter.list(server, first.nextCursor, signal());
+      const roles = [...first.roles, ...last.roles];
+      expect(roles).toHaveLength(54);
+      expect(
+        roles.filter((role) => role.isDefault).map((role) => role.id),
+      ).toEqual([created.id]);
+      expect(roles.find((role) => role.id === defaultId)).toMatchObject({
+        isDefault: false,
+        version: 1,
+      });
+      expect(roles.find((role) => role.id === created.id)).toEqual(selected);
+      expect(roles.find((role) => role.id === duplicate.id)).toEqual(duplicate);
+    });
+
+    it('denies ordinary-member selection even of the current default and leaves the setting unchanged', async () => {
+      setActiveSession(member);
+      const before = requests.length;
+      await expect(
+        adapter.selectDefault(server, { roleId: created.id }, signal()),
+      ).rejects.toMatchObject({ code: 'forbidden' });
+      expect(requests.length - before).toBe(1);
+      expect(requests.at(-1)?.status).toBe(403);
+      const catalog = await adapter.list(server, null, signal());
+      expect(
+        catalog.roles.filter((role) => role.isDefault).map((role) => role.id),
+      ).toEqual([created.id]);
+    });
+
+    it('denies inaccessible-server selection without exposing server details or changing the setting', async () => {
+      setActiveSession(outsider);
+      const before = requests.length;
+      const error = await adapter
+        .selectDefault(server, { roleId: defaultId }, signal())
+        .catch((failure: unknown) => failure);
+      expect(error).toMatchObject({ code: 'unavailable' });
+      expect(String(error)).not.toContain(server);
+      expect(requests.length - before).toBe(1);
+      expect(requests.at(-1)?.status).toBe(404);
+      setActiveSession(owner);
+      const catalog = await adapter.list(server, null, signal());
+      expect(
+        catalog.roles.filter((role) => role.isDefault).map((role) => role.id),
+      ).toEqual([created.id]);
+    });
     it('sends nothing for missing local session and receives real 401 after revocation', async () => {
       clearActiveSession();
       const before = requests.length;
@@ -304,6 +377,9 @@ describe(
       });
       await expect(
         adapter.create(server, { name: 'Missing session' }, signal()),
+      ).rejects.toMatchObject({ code: 'session_expired' });
+      await expect(
+        adapter.selectDefault(server, { roleId: created.id }, signal()),
       ).rejects.toMatchObject({ code: 'session_expired' });
       expect(requests).toHaveLength(before);
       setActiveSession(member);
@@ -315,6 +391,10 @@ describe(
       expect(requests.at(-1)?.status).toBe(401);
       await expect(
         adapter.create(server, { name: 'Revoked session' }, signal()),
+      ).rejects.toMatchObject({ code: 'session_expired' });
+      expect(requests.at(-1)?.status).toBe(401);
+      await expect(
+        adapter.selectDefault(server, { roleId: created.id }, signal()),
       ).rejects.toMatchObject({ code: 'session_expired' });
       expect(requests.at(-1)?.status).toBe(401);
       setActiveSession(owner);
