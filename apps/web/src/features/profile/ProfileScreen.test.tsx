@@ -1,3 +1,4 @@
+import { testRolesAdapter } from '../../test/rolesAdapter';
 import {
   act,
   cleanup,
@@ -39,6 +40,7 @@ function openProfile(
 ) {
   return render(
     <App
+      rolesAdapter={testRolesAdapter}
       messagesAdapter={mockChannelMessagesAdapter}
       login={vi.fn().mockResolvedValue(user)}
       register={vi.fn().mockResolvedValue(user)}
@@ -289,6 +291,7 @@ it('retains session refresh and returns to login on expiry', async () => {
   const refresh = vi.fn().mockRejectedValue(new Error('expired'));
   render(
     <App
+      rolesAdapter={testRolesAdapter}
       messagesAdapter={mockChannelMessagesAdapter}
       login={vi.fn()}
       register={vi.fn()}
