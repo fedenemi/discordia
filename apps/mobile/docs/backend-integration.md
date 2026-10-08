@@ -167,27 +167,48 @@ service code.
 
 ## Transport decision
 
-| Need                                               | Intended transport                                            | Current state                                                                     |
-| -------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts                                      |
-| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending                                      |
-| Create and open a server                           | Versioned HTTP through the gateway                            | Accepted locally on Android 16/API 36; physical-phone acceptance remains separate |
-| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android                                       |
-| Create categories and move channels                | Versioned HTTP through the gateway                            | Client integrated; physical Android pending                                       |
-| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending                                   |
-| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending                                   |
-| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                        |
-| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                        |
-| Load channel history and older pages               | Versioned HTTP through the gateway                            | Mobile adapter implemented; Android acceptance pending                            |
-| Read server and text-channel unread state          | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                                     |
-| Create a role and list the server catalog          | Versioned HTTP through the gateway                            | Mobile UI integrated; Android and live role acceptance pending (DIS-176)          |
-| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending                            |
-| Deliver voice-room changes and call signaling      | Authenticated WebSocket through the gateway to Communications | Native voice client implemented; physical acceptance pending                      |
-| Send voice audio                                   | Peer-to-peer native WebRTC                                    | No STUN/TURN; physical and cross-client audio pending                             |
-| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending                                   |
+| Need                                               | Intended transport                                            | Current state                                                                                                   |
+| -------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts                                                                    |
+| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending                                                                    |
+| Create and open a server                           | Versioned HTTP through the gateway                            | Accepted locally on Android 16/API 36; physical-phone acceptance remains separate                               |
+| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android                                                                     |
+| Create categories and move channels                | Versioned HTTP through the gateway                            | Client integrated; physical Android pending                                                                     |
+| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending                                                                 |
+| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending                                                                 |
+| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                                                      |
+| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                                                      |
+| Load channel history and older pages               | Versioned HTTP through the gateway                            | Mobile adapter implemented; Android acceptance pending                                                          |
+| Read server and text-channel unread state          | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                                                                   |
+| Select a role as the default for future joins      | Versioned HTTP through the gateway                            | Default-role panel integrated; prior Android acceptance passed, current combined verification pending (DIS-188) |
+| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending                                                          |
+| Deliver voice-room changes and call signaling      | Authenticated WebSocket through the gateway to Communications | Native voice client implemented; physical acceptance pending                                                    |
+| Send voice audio                                   | Peer-to-peer native WebRTC                                    | No STUN/TURN; physical and cross-client audio pending                                                           |
+| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending                                                                 |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
+
+## Default-role selection
+
+The server-detail setting uses the shared `useDefaultRole` hook and defaults to
+the native Gateway `RolesAdapter` configured with the existing
+`EXPO_PUBLIC_API_BASE_URL`. The panel presents role IDs as native radio choices
+with selected and disabled accessibility state and uses the shared Servers
+controls for save and recovery. Servers remains the
+authorization authority. Current-default, save acknowledgement, post-save
+refresh failure, and uncertain outcomes are shown separately; an uncertain
+save is reconciled with a read rather than resent. See the
+[shared role guide](../../../docs/roles-shared.md#web-and-android-setting-panels)
+for the presentation and recovery contract.
+
+Panel and server-detail navigation coverage is present in the [panel tests](../src/features/servers/DefaultRolePanel.test.tsx)
+and [server-detail tests](../src/features/servers/ServerDetails.test.tsx).
+No Android runtime acceptance is recorded yet. Verification still needs to
+exercise an authorized selection and reopen, ordinary-member denial, read and
+mutation failures, large text and touch interaction, and the integrated
+invitation join that proves a new member receives the selected role. Existing
+members must remain unchanged. Physical-Android acceptance remains unmet.
 
 ## Mock-first workflow
 

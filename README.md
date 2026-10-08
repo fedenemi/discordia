@@ -44,19 +44,25 @@ contract, while selected files use multipart through the same adapter. Returned
 icon URLs appear in server navigation and detail.
 
 Shared role types, validation, the Gateway adapter, catalog display merge
-helper, and hooks let Web and
-Mobile load role catalogs, create roles, select the role used for future
-joins, read explicit members assigned to a selected role, and replace a role's
-complete explicit permission set through the same behavior. Each platform
-owns role panels, selection, screens, navigation, and presentation. Member
-listing is read-only; the shared logic adds no platform screen or device
-acceptance. See the [shared role guide](docs/roles-shared.md) for the contract,
-recovery flow, and [real-Gateway acceptance inputs and result](docs/roles-shared.md#real-gateway-acceptance),
+helper, and hooks support role catalogs, role creation, future-join selection,
+explicit member listing, complete explicit permission replacement, and
+separate default-role selection. Web and Android provide role panels from
+server detail; each platform owns its screens, navigation, and presentation.
+Member listing is read-only and does not assign or remove memberships. The
+default-role setting offers accessible choices, explicit save, refresh, and
+paging; it confirms the current marker after a read and reconciles uncertain
+outcomes with reads instead of resending a mutation. Changing the default
+affects future joins, not existing assignments, and the setting has no
+deletion action. Default-role runtime acceptance previously passed in a browser
+and Pixel Tablet emulator (Android 15/API 35); verification of this combined
+source is pending, and physical-device and spoken TalkBack checks remain
+unverified. See the [shared role guide](docs/roles-shared.md) for contracts,
+recovery flows, and [real-Gateway acceptance inputs and results](docs/roles-shared.md#real-gateway-acceptance),
 and the [role UI guide](docs/roles-ui.md) for panel behavior and acceptance
 evidence. From the App repository root, run
-`bash scripts/assert-role-gateway-contract.sh` for the isolated catalog check,
-or pass `members` as its fourth argument for member pagination acceptance;
-the guides list its inputs.
+`bash scripts/assert-role-gateway-contract.sh` for catalog acceptance, or pass
+`members` as its fourth argument for member pagination acceptance; the guides
+list the required inputs.
 
 DIS-265 passed local Verification 13 on 2026-10-01. App validation passed
 with Node 22.22.3/npm 11.19.0: Shared 323 tests (89.57% coverage), Web 99
