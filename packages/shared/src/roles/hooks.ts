@@ -11,6 +11,7 @@ import {
   subscribeToSession,
 } from '../auth/activeSession';
 import {
+  mergeRoleCatalog,
   RoleError,
   validateRoleName,
   type CreateRoleInput,
@@ -79,13 +80,6 @@ function safeRoleError(error: unknown, fallback: RoleError['code']): RoleError {
     : new RoleError(fallback);
 }
 
-function compareRoles(left: ServerRole, right: ServerRole): number {
-  if (left.hierarchyPosition !== right.hierarchyPosition) {
-    return left.hierarchyPosition - right.hierarchyPosition;
-  }
-  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
-}
-
 type VersionedState = Readonly<{ version: number }>;
 type StateChange<T extends VersionedState> = (current: T) => T;
 type ScopedUpdate<T extends VersionedState> = (
@@ -120,6 +114,7 @@ type CatalogState = Readonly<{
   version: number;
   roles: readonly ServerRole[];
   loaded: boolean;
+  complete: boolean;
   loading: boolean;
   loadingMore: boolean;
   nextCursor: string | null;
@@ -131,6 +126,7 @@ function emptyCatalog(version: number): CatalogState {
     version,
     roles: [],
     loaded: false,
+    complete: false,
     loading: true,
     loadingMore: false,
     nextCursor: null,
@@ -146,15 +142,12 @@ function mergeRolePage(
   const roles =
     cursor === null
       ? [...page.roles]
-      : [
-          ...new Map(
-            [...current.roles, ...page.roles].map((role) => [role.id, role]),
-          ).values(),
-        ].sort(compareRoles);
+      : mergeRoleCatalog([...current.roles, ...page.roles]);
   return {
     version,
     roles,
     loaded: true,
+    complete: page.nextCursor === null,
     loading: false,
     loadingMore: false,
     nextCursor: page.nextCursor,
@@ -177,6 +170,8 @@ function catalogFailure(
     ...previous,
     loading: false,
     loadingMore: false,
+    // A missing cursor after invalid_cursor only disables paging. It proves
+    // completeness only when a successful page response returned no cursor.
     nextCursor: error.code === 'invalid_cursor' ? null : previous.nextCursor,
     error,
   };
@@ -352,6 +347,7 @@ export function useRoleCatalog(serverId: string, adapter: RolesAdapter) {
   return {
     roles: state.roles,
     loaded: state.loaded,
+    complete: state.complete,
     loading: state.loading,
     loadingMore: state.loadingMore,
     nextCursor: state.nextCursor,
