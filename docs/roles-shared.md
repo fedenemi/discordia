@@ -1,18 +1,20 @@
 # Shared server roles
 
 `@discordia/shared` exports one role model, validators, a Gateway adapter, a
-catalog display merge helper, and hooks for loading a server's role catalog,
-creating roles, selecting the role used for future joins, and replacing a role's
-complete explicit permission set. Web and Mobile consume the same contract and
-state; each platform owns its role panels, navigation, and presentation. The
-default-role hook adds no platform screen. This capability does not include
-assigning roles to existing members, deleting or renaming roles, or reordering
-them.
+catalog display merge helper, and hooks to load a server's role catalog, create
+roles, select the role used for future joins, replace a role's complete
+explicit permission set, and list members explicitly assigned to a selected
+role. Web and Mobile consume the same contract and state; each platform owns
+its role panels, selection, navigation, and presentation. Member listing is
+read-only: it does not assign or remove memberships or enrich member references
+with Users profiles. The default-role hook adds no platform screen. This
+capability does not include assigning roles to existing members, deleting or
+renaming roles, or reordering them.
 
 Servers remains the authority for role permissions, defaults, hierarchy
 positions, membership, and authorization. Shared code calls the public Gateway
-path only. It does not infer whether the current person may create, edit, or
-select a default role.
+path only. It does not infer whether the current person may create, edit,
+select a default role, or enumerate assignments.
 
 ## Exports and data
 
@@ -24,6 +26,10 @@ The public package barrel exports these symbols:
 - `ServerRole`: `{ id, serverId, name, permissions, hierarchyPosition,
 version, isDefault }`.
 - `RolePage`: `{ roles, nextCursor }`, where `nextCursor` is a UUID or `null`.
+- `RoleMember`: `{ membershipId, userId }`. `membershipId` identifies one
+  membership incarnation; `userId` is the referenced account.
+- `RoleMemberPage`: `{ members, nextCursor }`, where members contains only
+  `RoleMember` references and `nextCursor` is a UUID or `null`.
 - `CreateRoleInput`: `{ name: string }`.
 - `SelectDefaultRoleInput`: `{ roleId: string }`.
 - `ReplaceRolePermissionsInput`: `{ permissions: readonly RolePermission[];
@@ -34,13 +40,16 @@ version: number }`, a complete explicit grant set tied to an observed role
   - `create(serverId: string, input: CreateRoleInput, signal: AbortSignal): Promise<ServerRole>`
   - `selectDefault(serverId: string, input: SelectDefaultRoleInput, signal: AbortSignal): Promise<ServerRole>`
   - `replacePermissions(serverId: string, roleId: string, input: ReplaceRolePermissionsInput, signal: AbortSignal): Promise<ServerRole>`.
+- `RoleMembersAdapter`: `listMembers(serverId: string, roleId: string,
+cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
 - `RoleError` and `RoleErrorCode`: safe presentation feedback and its stable
   code.
 - `validateRoleName(name: string)`, `validateRolePermissions(input: unknown)`,
   `createGatewayRolesAdapter`, `useRoleCatalog(serverId: string, adapter: RolesAdapter)`,
   `useCreateRole(serverId: string, adapter: RolesAdapter, onCreated?)`,
   `useDefaultRole(serverId: string, adapter: RolesAdapter)`, and
-  `useEditRolePermissions(role: ServerRole | undefined, adapter: RolesAdapter, onUpdated?)`.
+  `useEditRolePermissions(role: ServerRole | undefined, adapter: RolesAdapter, onUpdated?)`,
+  `useRoleMembers(serverId: string, roleId: string | null, adapter: RoleMembersAdapter)`.
 - `mergeRoleCatalog(catalogRoles, createdRole?)`: an immutable, ordered display
   merge for loaded catalog pages and the authoritative response from a
   successful create.
@@ -63,6 +72,10 @@ The permission list is explicit grants, not an effective permission or an
 authorization decision. An empty permission array is valid. Role names are not
 unique, so consumers must use role IDs as identity and must preserve case and
 internal spaces.
+
+A `RoleMember` is one explicit assignment. Use `membershipId` as the assignment
+row identity; do not deduplicate by `userId` or infer an assignment from the
+default role. Leaving and rejoining creates a new membership incarnation.
 
 ## Name validation
 
@@ -99,7 +112,7 @@ function createGatewayRolesAdapter(
     apiBaseUrl: string;
     fetch?: typeof fetch;
   }>,
-): RolesAdapter;
+): RolesAdapter & RoleMembersAdapter;
 ```
 
 It sends requests through the public Gateway with the active in-memory
@@ -109,12 +122,24 @@ request uses Fetch's `cache: 'no-store'` option, a 15-second deadline, and the
 caller's `AbortSignal`. An action makes one request; the adapter does not
 refresh the session or automatically retry.
 
-| Operation           | Request                                                                                                                                            | Success                                                                                                   |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Catalog             | `GET /api/v1/servers/{server_id}/roles?limit=50`, with an optional URL-encoded `cursor`                                                            | `200 { "roles": [...], "next_cursor": "<last-role-uuid>" }`; the continuation is `null` on the last page. |
-| Create              | `POST /api/v1/servers/{server_id}/roles` with exactly `{ "name": "..." }`                                                                          | `201` with one unwrapped seven-field role object.                                                         |
-| Select default      | `PUT /api/v1/servers/{server_id}/default-role` with exactly `{ "role_id": "<role-uuid>" }`                                                         | `200` with one unwrapped seven-field role object for the requested role and `is_default: true`.           |
-| Replace permissions | `PUT /api/v1/servers/{server_id}/roles/{role_id}/permissions` with exactly `{ "permissions": ["manage_messages", "view_channels"], "version": 7 }` | `200` with one unwrapped seven-field role object.                                                         |
+| Operation           | Request                                                                                                                                            | Success                                                                                                                                 |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Catalog             | `GET /api/v1/servers/{server_id}/roles?limit=50`, with an optional URL-encoded `cursor`                                                            | `200 { "roles": [...], "next_cursor": "<last-role-uuid>" }`; the continuation is `null` on the last page.                               |
+| Create              | `POST /api/v1/servers/{server_id}/roles` with exactly `{ "name": "..." }`                                                                          | `201` with one unwrapped seven-field role object.                                                                                       |
+| Select default      | `PUT /api/v1/servers/{server_id}/default-role` with exactly `{ "role_id": "<role-uuid>" }`                                                         | `200` with one unwrapped seven-field role object for the requested role and `is_default: true`.                                         |
+| Replace permissions | `PUT /api/v1/servers/{server_id}/roles/{role_id}/permissions` with exactly `{ "permissions": ["manage_messages", "view_channels"], "version": 7 }` | `200` with one unwrapped seven-field role object.                                                                                       |
+| Members             | `GET /api/v1/servers/{server_id}/roles/{role_id}/members?limit=50`, with an optional URL-encoded membership `cursor`                               | `200 { "members": [{ "membership_id": "...", "user_id": "..." }], "next_cursor": "..." }`; the continuation is `null` on the last page. |
+
+Member pages are ordered by ascending membership UUID and contain only
+explicit assignments to current memberships. A default role does not itself
+assign existing members. The member route requires current membership plus
+owner, administrator, or `manage_roles` authority; Shared does not decide
+whether the current user may list assignments. Each page rechecks authority
+and current assignments. Accumulated pages are observations, not an atomic
+snapshot or access lease. If an assignment or cursor anchor disappears,
+Servers returns `422`; refresh from the first page. The adapter projects each
+row to only `membershipId` and `userId`, without Users profile or effective
+permission data.
 
 The adapter validates that each page contains at most 50 unique roles in
 contract order and that a non-null continuation matches the page's last role
@@ -186,11 +211,13 @@ import {
   useDefaultRole,
   useEditRolePermissions,
   useRoleCatalog,
+  useRoleMembers,
   type ServerRole,
 } from '@discordia/shared';
 
 function useServerRoles(
   serverId: string,
+  selectedRoleId: string | null,
   gatewayBaseUrl: string,
   selectedRole: ServerRole | undefined,
 ) {
@@ -205,7 +232,8 @@ function useServerRoles(
     catalog.refresh(),
   );
   const visibleRoles = mergeRoleCatalog(catalog.roles, creation.created);
-  return { roleSetting, catalog, creation, visibleRoles, editing };
+  const members = useRoleMembers(serverId, selectedRoleId, adapter);
+  return { roleSetting, catalog, creation, visibleRoles, editing, members };
 }
 ```
 
@@ -228,6 +256,24 @@ renewal preserve the prior value with the retained rows. An absent cursor or
 latest error cannot establish completeness; in particular, clearing an invalid
 cursor only disables paging. After that error, an explicit successful refresh
 is required to resume pagination and update `complete` from the returned page.
+
+### Role-member state
+
+`useRoleMembers(serverId: string, roleId: string | null, adapter:
+RoleMembersAdapter)` returns `members`, `loaded`, `loading`, `loadingMore`,
+`stale`, `nextCursor`, `hasMore`, `error`, `refresh`, and `loadMore`. With a
+null role ID it makes no request and remains unloaded. Selecting a role loads
+one first page; a successful empty page is loaded data with no members. Each
+`loadMore()` requests at most one page; repeated same-turn paging calls are
+ignored. `refresh()` supersedes active work and restarts at page one. A
+successful refresh replaces accumulated rows, while a successful continuation
+appends its page.
+
+Recoverable failures keep previously loaded rows and set `stale`; denial,
+unavailable role or server, or lost session clears them. An invalid cursor
+stops continuation until explicit refresh. There is no fetch-all loop or
+automatic retry. Accumulated rows can span server states because each page is
+authorized and read independently.
 
 The catalog is paginated. `refresh()` starts again at page one; a role missing
 from that page may still be on a later page. Keep an edit tied to its selected
@@ -469,6 +515,11 @@ bash scripts/assert-role-gateway-contract.sh \
   "$WORKSPACE_ROOT/discordia-infra/compose.test.yaml" \
   "$WORKSPACE_ROOT/discordia-servers"
 ```
+
+Append `members` as a fourth argument to run the role-member pagination suite.
+That suite requires the current member-list, assignment, and removal routes;
+the default `catalog` suite covers catalog, creation, default selection, and
+permission replacement.
 
 The live suite uses the Shared Gateway adapter and exercises owner selection,
 same-role selection, refreshed catalog markers, ordinary-member denial,

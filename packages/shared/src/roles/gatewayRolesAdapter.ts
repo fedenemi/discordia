@@ -4,6 +4,9 @@ import {
   RoleError,
   validateRolePermissions,
   validateRoleName,
+  type RoleMember,
+  type RoleMemberPage,
+  type RoleMembersAdapter,
   type RolePage,
   type RolePermission,
   type ReplaceRolePermissionsInput,
@@ -145,9 +148,58 @@ function parsePage(value: unknown, serverId: string): RolePage {
   return { roles, nextCursor: value.next_cursor };
 }
 
+/** Project only public membership and user references. Membership IDs, rather
+ * than user IDs, identify assignment incarnations and provide the cursor.
+ */
+function parseRoleMemberPage(
+  value: unknown,
+  requestedCursor: string | null,
+): RoleMemberPage {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.members) ||
+    value.members.length > PAGE_SIZE ||
+    !(value.next_cursor === null || isCanonicalUuid(value.next_cursor))
+  ) {
+    return invalidResponse();
+  }
+  const members: RoleMember[] = value.members.map((member) => {
+    if (
+      !isRecord(member) ||
+      !isCanonicalUuid(member.membership_id) ||
+      !isCanonicalUuid(member.user_id)
+    ) {
+      return invalidResponse();
+    }
+    return {
+      membershipId: member.membership_id,
+      userId: member.user_id,
+    };
+  });
+  if (
+    new Set(members.map((member) => member.membershipId)).size !==
+      members.length ||
+    members.some(
+      (member, index) =>
+        index > 0 && members[index - 1].membershipId >= member.membershipId,
+    ) ||
+    (requestedCursor !== null &&
+      members.some((member) => member.membershipId <= requestedCursor)) ||
+    (value.next_cursor !== null &&
+      value.next_cursor !== members.at(-1)?.membershipId)
+  ) {
+    return invalidResponse();
+  }
+  return { members, nextCursor: value.next_cursor };
+}
+
 type RequestMethod = 'GET' | 'POST' | 'PUT';
 type RequestPurpose =
-  'catalog' | 'create' | 'defaultRoleSelection' | 'permissionReplacement';
+  | 'catalog'
+  | 'members'
+  | 'create'
+  | 'defaultRoleSelection'
+  | 'permissionReplacement';
 
 function responseError(
   status: number,
@@ -161,11 +213,17 @@ function responseError(
     if (purpose === 'defaultRoleSelection')
       return new RoleError('invalid_selection');
     return new RoleError(
-      purpose === 'catalog' && hasCursor ? 'invalid_cursor' : 'invalid_input',
+      (purpose === 'catalog' || purpose === 'members') && hasCursor
+        ? 'invalid_cursor'
+        : 'invalid_input',
     );
   }
   if (status === 429) return new RoleError('service_unavailable');
-  if (purpose === 'catalog' && status >= 500 && status < 600)
+  if (
+    (purpose === 'catalog' || purpose === 'members') &&
+    status >= 500 &&
+    status < 600
+  )
     return new RoleError('service_unavailable');
   // A write can commit before an unclassified response arrives. Its safe
   // recovery differs from a retryable read and must never replay automatically.
@@ -267,8 +325,8 @@ function requestInit(
 /** Execute one authenticated Gateway request. A changed login retires the
  * response after headers or body parsing; token renewal keeps the logical
  * (userId, sessionId) identity valid and the next request reads its new token.
- * The shared 15-second window covers fetch and JSON parsing. A canceled or
- * Creates, default selection, and permission replacement are sent once: a
+ * The shared 15-second window covers fetch and JSON parsing. Creates, default
+ * selection, and permission replacements are sent once: a
  * timeout or cancellation can follow a Servers commit. An uncertain permission
  * replacement requires a fresh catalog read and review before another edit.
  */
@@ -453,6 +511,26 @@ async function replaceRolePermissions(
   }
 }
 
+async function listRoleMembers(
+  fetcher: typeof fetch,
+  base: string,
+  serverId: string,
+  roleId: string,
+  cursor: string | null,
+  signal: AbortSignal,
+): Promise<RoleMemberPage> {
+  const continuation =
+    cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
+  const value = await request(fetcher, base, {
+    path: `/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(roleId)}/members?limit=${PAGE_SIZE}${continuation}`,
+    purpose: 'members',
+    method: 'GET',
+    signal,
+    hasCursor: cursor !== null,
+  });
+  return parseRoleMemberPage(value, cursor);
+}
+
 /** Keep default-role selection on its distinct, validated Gateway operation. */
 async function selectDefaultRoleOperation(
   fetcher: typeof fetch,
@@ -475,14 +553,17 @@ async function selectDefaultRoleOperation(
   return parseSelectedDefaultRole(value, serverId, input.roleId);
 }
 
-/** Build a role-only adapter for the public Gateway. The caller supplies the
+/** Build a role adapter for the public Gateway. The caller supplies the
  * platform's existing Gateway origin; this boundary reads the current in-memory
  * session and never accepts identity headers or a direct Servers address.
+ * Member reads project only membership and user references; their pages are
+ * separately authorized observations, not a snapshot or access lease.
  */
 export function createGatewayRolesAdapter({
   apiBaseUrl,
   fetch: fetcher = globalThis.fetch,
-}: Readonly<{ apiBaseUrl: string; fetch?: typeof fetch }>): RolesAdapter {
+}: Readonly<{ apiBaseUrl: string; fetch?: typeof fetch }>): RolesAdapter &
+  RoleMembersAdapter {
   const base = `${apiBaseUrl.replace(/\/+$/, '')}/api/v1/servers`;
   return {
     async list(serverId, cursor, signal) {
@@ -518,5 +599,7 @@ export function createGatewayRolesAdapter({
       selectDefaultRoleOperation(fetcher, base, serverId, input, signal),
     replacePermissions: (serverId, roleId, input, signal) =>
       replaceRolePermissions(fetcher, base, serverId, roleId, input, signal),
+    listMembers: (serverId, roleId, cursor, signal) =>
+      listRoleMembers(fetcher, base, serverId, roleId, cursor, signal),
   };
 }

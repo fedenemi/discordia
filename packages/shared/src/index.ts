@@ -37,8 +37,11 @@ export type {
   CreateRoleInput,
   ReplaceRolePermissionsInput,
   RoleErrorCode,
+  RoleMember,
+  RoleMemberPage,
   RolePage,
   RolePermission,
+  RoleMembersAdapter,
   RolesAdapter,
   SelectDefaultRoleInput,
   ServerRole,
@@ -47,6 +50,7 @@ export * from './roles/gatewayRolesAdapter';
 export * from './roles/hooks';
 export * from './roles/defaultRole';
 export * from './roles/useEditRolePermissions';
+export * from './roles/useRoleMembers';
 export * from './notifications/unread';
 export * from './notifications/unreadLive';
 export * from './notifications/gatewayUnreadAdapter';
