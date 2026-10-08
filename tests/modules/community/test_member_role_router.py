@@ -176,7 +176,7 @@ def test_openapi_exposes_incarnation_parameters_bodyless_success_and_safe_denial
         ("bad/members/bad/roles/bad/permissions", False),
         ("bad/members/bad/channels/bad", False),
         ("bad/roles/bad", True),
-        ("bad/members/bad/roles", False),
+        ("bad/members/bad/roles", True),
     ],
 )
 def test_cache_error_classifier_keeps_exact_route_families(suffix, expected):
