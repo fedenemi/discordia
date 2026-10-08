@@ -57,6 +57,20 @@ export type RolePage = Readonly<{
   nextCursor: string | null;
 }>;
 
+/** A role assignment is identified by its membership incarnation, not only by
+ * the user it currently references. A person can leave and rejoin, producing
+ * a different membership row for the same user.
+ */
+export type RoleMember = Readonly<{
+  membershipId: string;
+  userId: string;
+}>;
+
+export type RoleMemberPage = Readonly<{
+  members: readonly RoleMember[];
+  nextCursor: string | null;
+}>;
+
 export type CreateRoleInput = Readonly<{ name: string }>;
 
 export type DeleteRoleInput = Readonly<{ roleId: string; version: number }>;
@@ -106,6 +120,19 @@ export type RolesAdapter = Readonly<{
 }>;
 
 export type SelectDefaultRoleInput = Readonly<{ roleId: string }>;
+
+/** The bounded, public Gateway read for one role's assigned membership rows.
+ * Each page is authorized independently by Servers; accumulated pages are not
+ * an atomic snapshot or a continuing grant of access.
+ */
+export type RoleMembersAdapter = Readonly<{
+  listMembers(
+    serverId: string,
+    roleId: string,
+    cursor: string | null,
+    signal: AbortSignal,
+  ): Promise<RoleMemberPage>;
+}>;
 
 export type RoleErrorCode =
   | 'session_expired'
