@@ -4,12 +4,14 @@ import {
   createGatewayRolesAdapter,
   useCreateRole,
   useDefaultRole,
+  useDeleteRole,
   useRoleCatalog,
   validateRoleName,
 } from '../index';
 import type {
   CreateRoleInput,
   SelectDefaultRoleInput,
+  DeleteRoleInput,
   RoleErrorCode,
   RolePage,
   RolePermission,
@@ -76,7 +78,13 @@ describe('shared role name contract', () => {
     },
   );
   it('exports the additive shared capability and safe error categories', () => {
-    expect([createGatewayRolesAdapter, useRoleCatalog, useCreateRole]).toEqual([
+    expect([
+      createGatewayRolesAdapter,
+      useRoleCatalog,
+      useCreateRole,
+      useDeleteRole,
+    ]).toEqual([
+      expect.any(Function),
       expect.any(Function),
       expect.any(Function),
       expect.any(Function),
@@ -93,6 +101,9 @@ describe('shared role name contract', () => {
       'creation_uncertain',
       'default_selection_uncertain',
       'invalid_selection',
+      'default_role',
+      'version_conflict',
+      'deletion_uncertain',
       'cancelled',
     ];
     for (const code of codes) {
@@ -120,5 +131,6 @@ export type RoleConsumerContract = {
   page: RolePage;
   input: CreateRoleInput;
   selection: SelectDefaultRoleInput;
+  deletion: DeleteRoleInput;
   adapter: RolesAdapter;
 };

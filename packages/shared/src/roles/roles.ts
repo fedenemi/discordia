@@ -31,11 +31,13 @@ export type RolePage = Readonly<{
 
 export type CreateRoleInput = Readonly<{ name: string }>;
 
+export type DeleteRoleInput = Readonly<{ roleId: string; version: number }>;
+
 /** The consumer-sized Gateway boundary keeps UI code independent of HTTP.
  * Servers rechecks every selection, including the current default; returned
  * grant metadata never authorizes a client command. Cancellation can stop
- * local waiting but cannot roll back a dispatched create or selection, so the
- * adapter reports those outcomes as uncertain instead of retrying them.
+ * local waiting but cannot roll back a dispatched mutation, so uncertain
+ * create, selection, and deletion outcomes are not retried automatically.
  */
 export type RolesAdapter = Readonly<{
   list(
@@ -53,6 +55,11 @@ export type RolesAdapter = Readonly<{
     input: SelectDefaultRoleInput,
     signal: AbortSignal,
   ): Promise<ServerRole>;
+  delete(
+    serverId: string,
+    input: DeleteRoleInput,
+    signal: AbortSignal,
+  ): Promise<void>;
 }>;
 
 export type SelectDefaultRoleInput = Readonly<{ roleId: string }>;
@@ -69,13 +76,16 @@ export type RoleErrorCode =
   | 'unexpected_response'
   | 'creation_uncertain'
   | 'default_selection_uncertain'
+  | 'default_role'
+  | 'version_conflict'
+  | 'deletion_uncertain'
   | 'cancelled';
 
 const roleErrorMessages: Record<RoleErrorCode, string> = {
   session_expired: 'La sesión terminó. Volvé a iniciar sesión.',
   forbidden: 'No tenés permiso para completar esta operación con los roles.',
   unavailable: 'Este servidor no está disponible.',
-  invalid_input: 'Revisá el nombre del rol y volvé a intentar.',
+  invalid_input: 'Revisá los datos del rol y volvé a intentar.',
   invalid_cursor: 'La lista cambió. Actualizá los roles desde el principio.',
   service_unavailable:
     'El servicio de roles no está disponible temporalmente. Intentá más tarde.',
@@ -88,6 +98,10 @@ const roleErrorMessages: Record<RoleErrorCode, string> = {
     'No pudimos confirmar la creación. El rol puede haberse creado; actualizá la lista y reconocé el riesgo de crear otro antes de volver a enviar.',
   default_selection_uncertain:
     'No pudimos confirmar el cambio del rol predeterminado. Actualizá la lista antes de volver a seleccionar.',
+  default_role: 'No se puede eliminar el rol predeterminado.',
+  version_conflict: 'El rol cambió. Actualizá la lista e intentá de nuevo.',
+  deletion_uncertain:
+    'No pudimos confirmar si se eliminó el rol. Actualizá la lista y reconocé el riesgo antes de volver a intentar.',
   cancelled: 'La operación fue cancelada.',
 };
 

@@ -34,6 +34,8 @@ const wireDefault = {
   hierarchy_position: 2,
   is_default: true,
 };
+const remove = (abortSignal = signal()) =>
+  client().delete(serverId, { roleId, version: role.version }, abortSignal);
 
 beforeEach(() => {
   fetcher.mockReset();
@@ -43,6 +45,238 @@ afterEach(() => {
   clearActiveSession();
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+describe('Gateway role deletion contract', () => {
+  it('sends one version-only DELETE and acknowledges empty 204 without parsing JSON', async () => {
+    const response = new Response(null, { status: 204 });
+    const json = vi.spyOn(response, 'json');
+    fetcher.mockResolvedValue(response);
+    expect(await remove()).toBeUndefined();
+    expect(json).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      `https://gateway.test/api/v1/servers/${serverId}/roles/${roleId}`,
+      expect.objectContaining({
+        method: 'DELETE',
+        cache: 'no-store',
+        body: JSON.stringify({ version: role.version }),
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer role-test-access',
+          'Content-Type': 'application/json',
+        },
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(fetcher.mock.calls[0][1]?.credentials).not.toBe('include');
+  });
+  it('encodes both scope and target as single path segments', async () => {
+    fetcher.mockResolvedValue(new Response(null, { status: 404 }));
+    await expect(
+      client().delete(
+        'scope/with?query',
+        { roleId: 'role/with?query', version: 1 },
+        signal(),
+      ),
+    ).rejects.toMatchObject({ code: 'unavailable' });
+    expect(fetcher.mock.calls[0][0]).toBe(
+      'https://gateway.test/api/v1/servers/scope%2Fwith%3Fquery/roles/role%2Fwith%3Fquery',
+    );
+  });
+  it.each([
+    0,
+    -1,
+    0.5,
+    NaN,
+    Infinity,
+    Number.MAX_SAFE_INTEGER + 1,
+    '1',
+    true,
+    null,
+  ])('rejects invalid observed version %s before dispatch', async (version) => {
+    await expect(
+      client().delete(
+        serverId,
+        { roleId, version: version as number },
+        signal(),
+      ),
+    ).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it.each([1, Number.MAX_SAFE_INTEGER])(
+    'preserves safe integer version %s',
+    async (version) => {
+      fetcher.mockResolvedValue(new Response(null, { status: 204 }));
+      await client().delete(serverId, { roleId, version }, signal());
+      expect(fetcher.mock.calls[0][1]?.body).toBe(JSON.stringify({ version }));
+    },
+  );
+  it.each([
+    [401, 'session_expired'],
+    [403, 'forbidden'],
+    [404, 'unavailable'],
+    [422, 'invalid_input'],
+    [429, 'service_unavailable'],
+  ])('maps definitive DELETE %s safely without retry', async (status, code) => {
+    fetcher.mockResolvedValue(
+      Response.json(
+        { detail: 'private database credentials' },
+        { status: status as number },
+      ),
+    );
+    const error = await remove().catch((failure: unknown) => failure);
+    expect(error).toMatchObject({ code, message: expect.any(String) });
+    expect(String(error)).not.toMatch(/private|credentials/);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    ['Default role cannot be deleted', 'default_role'],
+    ['Role version conflict', 'version_conflict'],
+  ])('allowlists exact conflict detail %s', async (detail, code) => {
+    fetcher.mockResolvedValue(Response.json({ detail }, { status: 409 }));
+    const error = await remove().catch((failure: unknown) => failure);
+    expect(error).toMatchObject({ code, message: expect.any(String) });
+    expect(String(error)).not.toContain(detail);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    {},
+    null,
+    [],
+    { detail: 1 },
+    { detail: ['Role version conflict'] },
+    { detail: 'Role version conflict ' },
+    { detail: 'private database credentials' },
+  ])('preserves uncertainty for unclassified conflict %j', async (body) => {
+    fetcher.mockResolvedValue(Response.json(body, { status: 409 }));
+    const error = await remove().catch((failure: unknown) => failure);
+    expect(error).toMatchObject({ code: 'deletion_uncertain' });
+    expect(String(error)).not.toMatch(/private|credentials/);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each([200, 201, 202, 400, 500, 502, 503, 504])(
+    'does not acknowledge or replay DELETE %s',
+    async (status) => {
+      fetcher.mockResolvedValue(
+        Response.json({ access_version: 99 }, { status }),
+      );
+      await expect(remove()).rejects.toMatchObject({
+        code: 'deletion_uncertain',
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    },
+  );
+  it('hides malformed conflict JSON and rejected transport text', async () => {
+    fetcher
+      .mockResolvedValueOnce(new Response('{', { status: 409 }))
+      .mockRejectedValueOnce(new Error('private credentials'));
+    for (let index = 0; index < 2; index += 1) {
+      const error = await remove().catch((failure: unknown) => failure);
+      expect(error).toMatchObject({ code: 'deletion_uncertain' });
+      expect(String(error)).not.toMatch(/private|credentials/);
+    }
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it('does not dispatch without session or after pre-dispatch cancellation', async () => {
+    clearActiveSession();
+    await expect(remove()).rejects.toMatchObject({ code: 'session_expired' });
+    setActiveSession(session);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(remove(controller.signal)).rejects.toMatchObject({
+      code: 'cancelled',
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it.each(['fetch', 'conflict body'])(
+    'bounds %s waiting with the same 15-second deadline',
+    async (phase) => {
+      vi.useFakeTimers();
+      const body = deferred<unknown>();
+      const response = Response.json(
+        { detail: 'Role version conflict' },
+        { status: 409 },
+      );
+      vi.spyOn(response, 'json').mockReturnValue(body.promise);
+      fetcher.mockImplementation(() =>
+        phase === 'fetch'
+          ? new Promise<Response>(() => {})
+          : Promise.resolve(response),
+      );
+      const outcome = remove().catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await outcome).toMatchObject({ code: 'deletion_uncertain' });
+      expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      body.resolve({ detail: 'Role version conflict' });
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+  it('preserves uncertainty when caller cancels after dispatch', async () => {
+    const controller = new AbortController();
+    fetcher.mockImplementation(() => new Promise<Response>(() => {}));
+    const outcome = remove(controller.signal).catch((error: unknown) => error);
+    controller.abort();
+    expect(await outcome).toMatchObject({ code: 'deletion_uncertain' });
+    expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it('does not turn a cancellation racing with 204 into acknowledged deletion', async () => {
+    const controller = new AbortController();
+    fetcher.mockImplementation(async () => {
+      controller.abort();
+      return new Response(null, { status: 204 });
+    });
+    await expect(remove(controller.signal)).rejects.toMatchObject({
+      code: 'deletion_uncertain',
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each(['response', 'conflict body'])(
+    'retires replaced logical session during %s',
+    async (phase) => {
+      const replace = () =>
+        setActiveSession({
+          ...session,
+          identity: { ...session.identity, sessionId: 'replacement' },
+        });
+      const response =
+        phase === 'response'
+          ? new Response(null, { status: 204 })
+          : Response.json({ detail: 'Role version conflict' }, { status: 409 });
+      if (phase === 'conflict body')
+        vi.spyOn(response, 'json').mockImplementation(async () => {
+          replace();
+          return { detail: 'Role version conflict' };
+        });
+      fetcher.mockImplementation(async () => {
+        if (phase === 'response') replace();
+        return response;
+      });
+      await expect(remove()).rejects.toMatchObject({ code: 'session_expired' });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    },
+  );
+  it('preserves token renewal and cleans caller listeners/timers on empty success and rejection', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const removeListener = vi.spyOn(controller.signal, 'removeEventListener');
+    fetcher
+      .mockImplementationOnce(async () => {
+        setActiveSession({ ...session, accessToken: 'renewed-token' });
+        return new Response(null, { status: 204 });
+      })
+      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await remove(controller.signal);
+    await expect(remove(controller.signal)).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    expect(
+      new Headers(fetcher.mock.calls[1][1]?.headers).get('Authorization'),
+    ).toBe('Bearer renewed-token');
+    expect(removeListener).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 
 describe('Gateway role transport and projection', () => {
