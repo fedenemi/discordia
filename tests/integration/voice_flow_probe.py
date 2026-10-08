@@ -1,4 +1,4 @@
-"""Exercise public identity, room permission and directed signals through Gateway.
+"""Exercise trusted identity, suspension, and directed signals in a disposable stack.
 
 Only synthetic negotiation data is sent. This proves signaling, not audible media.
 The controller confirms two broker bindings while sockets remain open. Secrets stay
@@ -16,12 +16,17 @@ from websockets.asyncio.client import connect
 
 BASE = "http://gateway:8000"
 SOCKET = "ws://gateway:8000/ws"
+REPLICA_SOCKET = "ws://communications-replica:8000/ws"
 STATE = Path("/voice-state")
 stage = "bootstrap"
 
 
 async def api(client, method, path, payload, account=None, expected=200):
-    headers = {"Authorization": f"Bearer {account['access_token']}"} if account else {}
+    headers = {}
+    if account:
+        headers["X-Discordia-User-Id"] = account["user_id"]
+        if account.get("is_staff") is not None:
+            headers["X-Discordia-Is-Staff"] = str(account["is_staff"]).lower()
     response = await client.request(method, BASE + path, json=payload, headers=headers)
     if response.status_code != expected:
         print(f"HTTP {method} returned {response.status_code} at {stage}", flush=True)
@@ -43,19 +48,40 @@ async def command(socket, kind, **fields):
     await socket.send(json.dumps({"type": kind, "request_id": str(uuid4()), **fields}))
 
 
-async def create_account(client, name):
-    return await api(
-        client,
-        "POST",
-        "/api/v1/users",
-        {
-            "display_name": name,
-            "email": f"voice-{uuid4()}@example.com",
-            "password": "Voice-test-password-123",
-            "refresh_token_delivery": "body",
-        },
-        expected=201,
-    )
+async def await_reactivated_text(socket, channel_id):
+    """Retry admission until this instance consumes the durable reactivation event."""
+    async with asyncio.timeout(15):
+        while True:
+            await command(socket, "subscribe", channel_id=channel_id)
+            event = json.loads(await socket.recv())
+            if event["type"] == "subscribed" and event["channel_id"] == channel_id:
+                return
+            assert event["type"] == "error"
+            assert event["code"] in {"forbidden", "server_suspended"}
+            await asyncio.sleep(0.1)
+
+
+async def await_reactivated_voice(socket, server_id, channel_id):
+    """Retry voice admission until this instance observes current Servers access."""
+    async with asyncio.timeout(15):
+        while True:
+            await command(socket, "voice_join", server_id=server_id, channel_id=channel_id)
+            event = json.loads(await socket.recv())
+            if event["type"] == "voice_joined":
+                return event
+            assert event["type"] == "error" and event["code"] == "voice_forbidden"
+            await asyncio.sleep(0.1)
+
+
+def identity(*, is_staff=False):
+    """Create a test identity forwarded by the current trusted-ingress contract.
+
+    Gateway's production identity injection is not implemented in this repository
+    snapshot. The probe therefore provides the same forwarded fields only inside the
+    isolated Compose network; Servers still authorizes the staff command from its
+    canonical staff flag and Communications receives only the user/session UUIDs.
+    """
+    return {"user_id": str(uuid4()), "session_id": str(uuid4()), "is_staff": is_staff}
 
 
 async def negotiate(alice, bob, alice_id, bob_id):
@@ -72,20 +98,30 @@ async def negotiate(alice, bob, alice_id, bob_id):
         assert received["signal"]["type"] == payload["type"]
 
 
-async def exercise(client, alice_account, bob_account, outsider, server_id, channel_id, text_id):
+async def exercise(
+    client,
+    alice_account,
+    bob_account,
+    staff_account,
+    outsider,
+    server_id,
+    channel_id,
+    text_id,
+):
     global stage
     async with (
         connect(
             SOCKET,
-            subprotocols=[
-                "discordia.auth.v1",
-                f"discordia.jwt.{alice_account['access_token']}",
-            ],
+            additional_headers={
+                "X-Discordia-User-Id": alice_account["user_id"],
+                "X-Discordia-Session-Id": alice_account["session_id"],
+            },
         ) as alice,
         connect(
-            SOCKET,
+            REPLICA_SOCKET,
             additional_headers={
-                "Authorization": f"Bearer {bob_account['access_token']}",
+                "X-Discordia-User-Id": bob_account["user_id"],
+                "X-Discordia-Session-Id": bob_account["session_id"],
             },
         ) as bob,
     ):
@@ -98,6 +134,23 @@ async def exercise(client, alice_account, bob_account, outsider, server_id, chan
         b = (await receive(bob, "voice_joined"))["participant"]["participant_id"]
         await receive(alice, "voice_participants", lambda e: len(e["participants"]) == 2)
         await receive(bob, "voice_participants", lambda e: len(e["participants"]) == 2)
+        stage = "text subscription and durable message"
+        await command(bob, "subscribe", channel_id=text_id)
+        await receive(bob, "subscribed", lambda e: e["channel_id"] == text_id)
+        client_message_id = str(uuid4())
+        await alice.send(
+            json.dumps(
+                {
+                    "type": "send_message",
+                    "server_id": server_id,
+                    "channel_id": text_id,
+                    "client_message_id": client_message_id,
+                    "content": "Retained during suspension",
+                }
+            )
+        )
+        await receive(alice, "message_ack", lambda e: e["client_message_id"] == client_message_id)
+        persisted_message = await receive(bob, "message_created")
         (STATE / "channel").write_text(channel_id)
         (STATE / "ready").touch()
         async with asyncio.timeout(30):
@@ -111,7 +164,8 @@ async def exercise(client, alice_account, bob_account, outsider, server_id, chan
         async with connect(
             SOCKET,
             additional_headers={
-                "Authorization": f"Bearer {outsider['access_token']}",
+                "X-Discordia-User-Id": outsider["user_id"],
+                "X-Discordia-Session-Id": outsider["session_id"],
             },
         ) as stranger:
             await receive(stranger, "connected")
@@ -140,26 +194,122 @@ async def exercise(client, alice_account, bob_account, outsider, server_id, chan
             signal={"type": "offer", "sdp": "v=0"},
         )
         assert (await receive(alice, "error"))["code"] == "voice_stale_participant"
-        stage = "logout withdraws established admission"
+        stage = "staff suspension evicts active text and voice admission"
+        await api(
+            client,
+            "POST",
+            f"/api/v1/servers/{server_id}/suspension",
+            {"reason": "integration test"},
+            staff_account,
+        )
+        assert (await receive(alice, "voice_left", timeout=15))["reason"] == "server_suspended"
+        assert (await receive(bob, "voice_left", timeout=15))["reason"] == "server_suspended"
+        suspended_error = await receive(bob, "error", lambda e: e["code"] == "server_suspended")
+        assert suspended_error["channel_id"] == text_id
+        await asyncio.gather(alice.wait_closed(), bob.wait_closed())
+        assert alice.close_code == bob.close_code == 1008
+
+        stage = "reconnection remains denied while suspended"
+        async with (
+            connect(
+                SOCKET,
+                additional_headers={
+                    "X-Discordia-User-Id": alice_account["user_id"],
+                    "X-Discordia-Session-Id": alice_account["session_id"],
+                },
+            ) as denied_alice,
+            connect(
+                REPLICA_SOCKET,
+                additional_headers={
+                    "X-Discordia-User-Id": bob_account["user_id"],
+                    "X-Discordia-Session-Id": bob_account["session_id"],
+                },
+            ) as denied_bob,
+        ):
+            await receive(denied_alice, "connected")
+            await receive(denied_bob, "connected")
+            await command(
+                denied_alice,
+                "voice_join",
+                server_id=server_id,
+                channel_id=channel_id,
+            )
+            assert (await receive(denied_alice, "error"))["code"] == "voice_forbidden"
+            await command(denied_bob, "subscribe", channel_id=text_id)
+            assert (await receive(denied_bob, "error"))["code"] == "forbidden"
+            rejected_message_id = str(uuid4())
+            await denied_alice.send(
+                json.dumps(
+                    {
+                        "type": "send_message",
+                        "server_id": server_id,
+                        "channel_id": text_id,
+                        "client_message_id": rejected_message_id,
+                        "content": "Must not survive suspension",
+                    }
+                )
+            )
+            assert (await receive(denied_alice, "error"))["code"] in {
+                "forbidden",
+                "server_suspended",
+            }
+        await api(
+            client,
+            "GET",
+            f"/api/v1/messages/channels/{text_id}",
+            None,
+            account=bob_account,
+            expected=403,
+        )
+        stage = "staff reactivation restores current admission and history"
         await api(
             client,
             "DELETE",
-            "/api/v1/users/sessions/current",
-            {
-                "refresh_token": bob_account["refresh_token"],
-            },
-            expected=204,
+            f"/api/v1/servers/{server_id}/suspension",
+            None,
+            account=staff_account,
         )
-        assert (await receive(bob, "voice_left", timeout=15))["reason"] == "access_revoked"
-        await bob.wait_closed()
+        async with (
+            connect(
+                SOCKET,
+                additional_headers={
+                    "X-Discordia-User-Id": alice_account["user_id"],
+                    "X-Discordia-Session-Id": alice_account["session_id"],
+                },
+            ) as reactivated_alice,
+            connect(
+                REPLICA_SOCKET,
+                additional_headers={
+                    "X-Discordia-User-Id": bob_account["user_id"],
+                    "X-Discordia-Session-Id": bob_account["session_id"],
+                },
+            ) as reactivated_bob,
+        ):
+            await receive(reactivated_alice, "connected")
+            await receive(reactivated_bob, "connected")
+            await await_reactivated_text(reactivated_bob, text_id)
+            history = await api(
+                client,
+                "GET",
+                f"/api/v1/messages/channels/{text_id}",
+                None,
+                account=bob_account,
+            )
+            assert any(
+                item["id"] == persisted_message["message"]["id"] for item in history["items"]
+            )
+            assert all(
+                item.get("client_message_id") != rejected_message_id for item in history["items"]
+            )
+            await await_reactivated_voice(reactivated_alice, server_id, channel_id)
+            await await_reactivated_voice(reactivated_bob, server_id, channel_id)
 
 
 async def main():
     global stage
     async with httpx.AsyncClient(timeout=10) as client:
-        alice, bob, outsider = [
-            await create_account(client, name) for name in ("Ana", "Bruno", "Eva")
-        ]
+        alice, bob, outsider = identity(), identity(), identity()
+        staff = identity(is_staff=True)
         stage = "server creation"
         response = await api(
             client,
@@ -189,8 +339,8 @@ async def main():
             bob,
             expected=201,
         )
-        await exercise(client, alice, bob, outsider, server, voice, text)
-    print("Voice admission, denial, directed offer/answer/ICE, switch and logout: passed")
+        await exercise(client, alice, bob, staff, outsider, server, voice, text)
+    print("Voice and suspension admission, eviction, reactivation, and retained history: passed")
 
 
 if __name__ == "__main__":
