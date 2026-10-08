@@ -5,6 +5,7 @@ import {
   clearActiveSession,
   setAuthenticatedUser,
   type VoicePresenceWatch,
+  type RolesAdapter,
 } from '@discordia/shared';
 import { ServerDetails } from './ServerViews';
 
@@ -14,6 +15,11 @@ const lifecycle = vi.hoisted(() => ({
 }));
 const servers = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock('../../core/mobileServersAdapter', () => ({ mobileServersAdapter: servers }));
+const rolesAdapter = vi.hoisted(() => ({
+  list: vi.fn<RolesAdapter['list']>(),
+  create: vi.fn<RolesAdapter['create']>(),
+}));
+vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: rolesAdapter }));
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
 vi.mock('../voice/VoiceChannel', () => ({ VoiceChannel: () => null }));
 vi.mock('expo-crypto', () => ({ randomUUID: vi.fn() }));

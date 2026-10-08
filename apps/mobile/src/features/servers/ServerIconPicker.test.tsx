@@ -1,7 +1,11 @@
 import { act, createElement, type PropsWithChildren, type ReactNode } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearActiveSession, setAuthenticatedUser } from '@discordia/shared';
+import {
+  clearActiveSession,
+  setAuthenticatedUser,
+  type RolesAdapter,
+} from '@discordia/shared';
 import { CreateServer, ServerList } from './ServerViews';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -13,6 +17,11 @@ const mocks = vi.hoisted(() => ({
   uuid: vi.fn(() => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'),
 }));
 vi.mock('../../core/mobileServersAdapter', () => ({ mobileServersAdapter: mocks }));
+const rolesAdapter = vi.hoisted(() => ({
+  list: vi.fn<RolesAdapter['list']>(),
+  create: vi.fn<RolesAdapter['create']>(),
+}));
+vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: rolesAdapter }));
 vi.mock('expo-image-picker', () => ({
   requestMediaLibraryPermissionsAsync: mocks.permission,
   launchImageLibraryAsync: mocks.pick,

@@ -20,6 +20,7 @@ import {
   type ServerUnreadSnapshot,
   type UnreadAdapter,
   type RefreshSessionHandler,
+  type RolesAdapter,
 } from '@discordia/shared';
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { VoiceChannel } from '../voice/VoiceChannel';
@@ -28,6 +29,7 @@ import { EditChannelForm } from './EditChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { VoicePresenceList } from './VoicePresenceList';
+import { RolesPanel } from './RolesPanel';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -226,6 +228,7 @@ export function ServerDetails({
   unreadAdapter,
   voicePresenceAdapter,
   refreshSession,
+  rolesAdapter,
 }: AdapterProps & {
   id: string;
   back: () => void;
@@ -234,6 +237,7 @@ export function ServerDetails({
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession?: RefreshSessionHandler;
+  rolesAdapter: RolesAdapter;
 }) {
   const state = useServerDetail(id, adapter);
   const unread = useServerUnreadSnapshots([id], unreadAdapter);
@@ -313,6 +317,7 @@ export function ServerDetails({
                   name={state.data.name}
                 />
               </span>
+              <RolesPanel serverId={state.data.id} adapter={rolesAdapter} />
               <button
                 className="servers-primary"
                 onClick={() => {

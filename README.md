@@ -45,11 +45,13 @@ icon URLs appear in server navigation and detail.
 
 Shared role types, validation, the Gateway adapter, and hooks let Web and
 Mobile load role catalogs, create roles, select the role used for future
-joins, and replace a role's complete explicit permission set through the same
-behavior. Each platform owns its role screen, navigation, and presentation;
-shared logic adds no screen or device acceptance. See the
-[shared role guide](docs/roles-shared.md) for the contract, recovery flow, and
-[real-Gateway acceptance inputs and result](docs/roles-shared.md#real-gateway-acceptance).
+joins, and replace a role's complete explicit permission set. Each platform
+owns its role panels and navigation; default-role selection adds no platform
+screen. See the [shared role guide](docs/roles-shared.md) for the contract,
+recovery flow, and real-Gateway acceptance, and the [role UI guide](docs/roles-ui.md)
+for panel behavior and acceptance evidence. From the App repository root, run
+`bash scripts/assert-role-gateway-contract.sh` for the isolated Gateway check;
+the guides list its inputs.
 
 DIS-265 passed local Verification 13 on 2026-10-01. App validation passed
 with Node 22.22.3/npm 11.19.0: Shared 323 tests (89.57% coverage), Web 99

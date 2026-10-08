@@ -1,3 +1,4 @@
+import { testRolesAdapter } from '../../test/rolesAdapter';
 import {
   act,
   cleanup,
@@ -43,6 +44,7 @@ describe('voice presence in Web channel navigation', () => {
     };
     const view = render(
       <ServerDetails
+        rolesAdapter={testRolesAdapter}
         id="server"
         adapter={adapter}
         back={vi.fn()}
@@ -117,6 +119,7 @@ describe('voice presence in Web channel navigation', () => {
     };
     render(
       <ServerDetails
+        rolesAdapter={testRolesAdapter}
         id="server"
         adapter={adapter}
         back={vi.fn()}

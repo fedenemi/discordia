@@ -17,13 +17,14 @@ import {
   type ScopedUpdate,
   type RoleCatalogState,
 } from './roleHookSupport';
-type CatalogState = RoleCatalogState;
+type CatalogState = RoleCatalogState & Readonly<{ complete: boolean }>;
 
 function emptyCatalog(version: number): CatalogState {
   return {
     version,
     roles: [],
     loaded: false,
+    complete: false,
     loading: true,
     loadingMore: false,
     nextCursor: null,
@@ -46,6 +47,8 @@ function catalogFailure(
     ...previous,
     loading: false,
     loadingMore: false,
+    // A missing cursor after invalid_cursor only disables paging. It proves
+    // completeness only when a successful page response returned no cursor.
     nextCursor: error.code === 'invalid_cursor' ? null : previous.nextCursor,
     error,
   };
@@ -87,7 +90,10 @@ async function finishCatalogPage(
     );
     if (isCurrentRead(context, operation)) {
       context.update(operation.version, (previous) =>
-        mergeRolePage(previous, page, cursor, operation.version),
+        ({
+          ...mergeRolePage(previous, page, cursor, operation.version),
+          complete: page.nextCursor === null,
+        }),
       );
     }
   } catch (failure) {
@@ -221,6 +227,7 @@ export function useRoleCatalog(serverId: string, adapter: RolesAdapter) {
   return {
     roles: state.roles,
     loaded: state.loaded,
+    complete: state.complete,
     loading: state.loading,
     loadingMore: state.loadingMore,
     nextCursor: state.nextCursor,

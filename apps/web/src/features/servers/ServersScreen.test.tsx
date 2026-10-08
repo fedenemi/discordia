@@ -1,3 +1,4 @@
+import { testRolesAdapter } from '../../test/rolesAdapter';
 import {
   cleanup,
   act,
@@ -80,6 +81,7 @@ function show(
 ) {
   const content = (
     <ServersScreen
+      rolesAdapter={testRolesAdapter}
       user={user}
       profile={vi.fn()}
       logout={vi.fn()}
