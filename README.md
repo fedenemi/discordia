@@ -44,12 +44,10 @@ contract, while selected files use multipart through the same adapter. Returned
 icon URLs appear in server navigation and detail.
 
 Shared role types, validation, the Gateway adapter, and hooks let Web and
-Mobile load a server's catalog and create roles through the same behavior;
-each platform continues to own its role screen. See the
-[shared role guide](docs/roles-shared.md) for the contract and prerequisites.
-Run `bash scripts/assert-role-gateway-contract.sh` from the App repository
-root for the isolated check; the guide's [real-Gateway section](docs/roles-shared.md#real-gateway-acceptance)
-lists its inputs.
+Mobile load a server's catalog, create roles, and replace a role's complete
+explicit permission set through the same behavior. Each platform owns its role
+screen and presentation. See the [shared role guide](docs/roles-shared.md) for
+the contract, recovery flow, and [real-Gateway acceptance inputs and result](docs/roles-shared.md#real-gateway-acceptance).
 
 DIS-265 passed local Verification 13 on 2026-10-01. App validation passed
 with Node 22.22.3/npm 11.19.0: Shared 323 tests (89.57% coverage), Web 99
