@@ -34,6 +34,7 @@ function adapter(): RolesAdapter {
       nextCursor: null,
     }),
     create: vi.fn(),
+    replacePermissions: vi.fn<RolesAdapter['replacePermissions']>(),
     selectDefault: vi.fn().mockResolvedValue(selectedDefault),
   };
 }
