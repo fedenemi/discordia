@@ -47,6 +47,7 @@ import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { EditChannelForm } from './EditChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
 import { DefaultRolePanel } from './DefaultRolePanel';
+import { RolesPanel } from './RolesPanel';
 import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
 
@@ -289,6 +290,7 @@ export function ServerDetails({
               accessibilityLabel={`Actividad sin leer en ${state.data.name}`}
             />
           ) : null}
+          <RolesPanel serverId={state.data.id} />
           <InvitationsPanel serverId={state.data.id} />
           <ServerButton
             title="Crear canal"

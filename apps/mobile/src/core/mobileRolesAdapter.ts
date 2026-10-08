@@ -1,9 +1,10 @@
 import { createGatewayRolesAdapter } from '@discordia/shared';
 import { loadMobileConfig } from './config';
 
-/** Keep one native Gateway adapter identity across panel mounts. Shared owns
- * request cancellation and safe errors; reconstructing this object per render
- * would retire the role hook's scoped reads and selection state.
+/**
+ * Construct once so panel collapse and token renewal keep the same Shared hook
+ * scope. Shared owns scoped reads, cancellation, and safe errors; the adapter
+ * reads the current in-memory token for each Gateway request.
  */
 const { apiBaseUrl } = loadMobileConfig();
 export const mobileRolesAdapter = createGatewayRolesAdapter({ apiBaseUrl });

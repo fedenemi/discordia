@@ -25,7 +25,7 @@ type Props = Readonly<{
   logoutBusy: boolean;
   logoutError: string;
   adapter?: ServersAdapter;
-  rolesAdapter?: RolesAdapter;
+  rolesAdapter: RolesAdapter;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;

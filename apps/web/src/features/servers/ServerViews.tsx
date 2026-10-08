@@ -30,6 +30,7 @@ import { InvitationsPanel } from './InvitationsPanel';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { VoicePresenceList } from './VoicePresenceList';
 import { DefaultRolePanel } from './DefaultRolePanel';
+import { RolesPanel } from './RolesPanel';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -231,7 +232,7 @@ export function ServerDetails({
   refreshSession,
 }: AdapterProps & {
   id: string;
-  rolesAdapter?: RolesAdapter;
+  rolesAdapter: RolesAdapter;
   back: () => void;
   openChannel: (channelId: string) => void;
   invitationsAdapter?: InvitationsAdapter;
@@ -318,6 +319,7 @@ export function ServerDetails({
                   name={state.data.name}
                 />
               </span>
+              <RolesPanel serverId={state.data.id} adapter={rolesAdapter} />
               <button
                 className="servers-primary"
                 onClick={() => {
@@ -340,14 +342,12 @@ export function ServerDetails({
                   ＋ Crear categoría
                 </button>
               )}
-              {rolesAdapter && (
-                <button type="button" onClick={() => setShowDefaultRole(true)}>
-                  Rol predeterminado
-                </button>
-              )}
+              <button type="button" onClick={() => setShowDefaultRole(true)}>
+                Rol predeterminado
+              </button>
             </div>
           </header>
-          {rolesAdapter && showDefaultRole && (
+          {showDefaultRole && (
             <div className="default-role-panel-host">
               <button type="button" onClick={() => setShowDefaultRole(false)}>
                 Cerrar rol predeterminado

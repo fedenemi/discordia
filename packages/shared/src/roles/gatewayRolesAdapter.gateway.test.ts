@@ -116,7 +116,7 @@ beforeAll(async () => {
   owner = await login('role-owner@example.test');
   member = await login('role-member@example.test');
   outsider = await login('role-outsider@example.test');
-  secondAssignee = await login('role-stranger@example.test');
+  secondAssignee = await login('role-peer@example.test');
 });
 afterAll(clearActiveSession);
 

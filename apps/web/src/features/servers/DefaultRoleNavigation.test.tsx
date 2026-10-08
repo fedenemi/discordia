@@ -23,6 +23,7 @@ import {
   session,
 } from '../../../../../packages/shared/src/roles/testFixtures';
 import { ServersScreen } from './ServersScreen';
+import { testRolesAdapter } from '../../test/rolesAdapter';
 
 const user = { displayName: 'Demo', email: 'demo@example.test' };
 const serverDetail: ServerDetail = {
@@ -41,7 +42,7 @@ afterEach(() => {
   cleanup();
   clearActiveSession();
 });
-function show(adapter: ServersAdapter, rolesAdapter?: RolesAdapter) {
+function show(adapter: ServersAdapter, rolesAdapter: RolesAdapter) {
   render(
     <ServersScreen
       user={user}
@@ -109,15 +110,18 @@ describe('Web default-role setting navigation (DIS-188)', () => {
     expect(rolesAdapter.selectDefault).not.toHaveBeenCalled();
   });
 
-  it('preserves an explicitly fixture-only composition when the roles adapter is omitted', async () => {
+  it('uses the required roles adapter for the server detail panels', async () => {
     window.history.replaceState(null, '', '/home#server/' + serverDetail.id);
-    show({
-      ...mockServersAdapter,
-      open: vi.fn().mockResolvedValue(serverDetail),
-    });
+    show(
+      {
+        ...mockServersAdapter,
+        open: vi.fn().mockResolvedValue(serverDetail),
+      },
+      testRolesAdapter,
+    );
     await screen.findByRole('heading', { name: 'La Taberna' });
     expect(
-      screen.queryByRole('button', { name: 'Rol predeterminado' }),
-    ).toBeNull();
+      screen.getByRole('button', { name: 'Rol predeterminado' }),
+    ).toBeInTheDocument();
   });
 });

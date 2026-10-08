@@ -28,6 +28,7 @@ export * from './invitations/gatewayInvitationsAdapter';
 export * from './invitations/redeemInvitation';
 export * from './invitations/hooks';
 export {
+  mergeRoleCatalog,
   RoleError,
   validateRoleName,
   validateRolePermissions,

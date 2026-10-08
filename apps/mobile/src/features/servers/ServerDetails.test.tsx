@@ -5,12 +5,13 @@ import {
   ServerError,
   clearActiveSession,
   setActiveSession,
-  type ServerDetail,
   type RolePage,
+  type ServerDetail,
 } from '@discordia/shared';
 import {
   deferred,
   defaultRole,
+  role,
   session,
 } from '../../../../../packages/shared/src/roles/testFixtures';
 import { ChannelRoute, ServerDetails } from './ServerViews';
@@ -29,6 +30,7 @@ const rolesAdapter = vi.hoisted(() => ({
   list: vi.fn(),
   create: vi.fn(),
   selectDefault: vi.fn(),
+  replacePermissions: vi.fn(),
 }));
 vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: rolesAdapter }));
 vi.mock('../../core/mobileServersAdapter', () => ({ mobileServersAdapter: adapter }));
@@ -154,6 +156,7 @@ beforeEach(() => {
   });
   rolesAdapter.create.mockReset();
   rolesAdapter.selectDefault.mockReset();
+  rolesAdapter.replacePermissions.mockReset();
   adapter.open.mockReset().mockResolvedValue(detail);
   adapter.updateChannel.mockReset();
   adapter.createCategory.mockReset();
@@ -167,6 +170,32 @@ afterEach(() => {
 });
 
 describe('Mobile server details, categories, and channel administration', () => {
+  it('opens Roles with the native adapter for a member and preserves back navigation', async () => {
+    setActiveSession(session);
+    adapter.open.mockResolvedValue({ ...detail, canDeleteChannels: false });
+    rolesAdapter.list.mockResolvedValue({
+      roles: [{ ...role, serverId: detail.id }],
+      nextCursor: null,
+    });
+    const back = vi.fn();
+    const view = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () =>
+      view.render(<ServerDetails id={detail.id} back={back} openChannel={vi.fn()} />),
+    );
+    await press(view.container, 'Roles');
+    expect(findText(view.container, role.name)).toBeDefined();
+    expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
+      detail.id,
+      null,
+      expect.any(AbortSignal),
+    );
+    expect(button(view.container, 'Crear rol').props.disabled).not.toBe(true);
+    await press(view.container, 'Cerrar roles');
+    await press(view.container, 'Volver a mis servidores');
+    expect(back).toHaveBeenCalledOnce();
+    expect(rolesAdapter.create).not.toHaveBeenCalled();
+    await act(async () => view.unmount());
+  });
   it('renders the stored server icon and falls back to initials on failure', async () => {
     const uri = 'https://images.example.test/server.png';
     adapter.open.mockResolvedValue({ ...detail, iconUrl: uri });
