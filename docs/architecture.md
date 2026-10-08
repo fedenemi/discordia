@@ -32,8 +32,9 @@ are recorded in the [role administration contract](adr/0007-role-administration-
 Servers remains the data and policy owner; future App Web and Mobile adapters
 consume role APIs through Gateway. Role creation, catalog, default selection,
 permission replacement, member assignment and removal, and role deletion are
-implemented in the live OpenAPI document; member-by-role listing remains future
-work.
+implemented in the live OpenAPI document. Privileged current-member enumeration
+and selected-member role reads are also implemented; listing members filtered by
+one role remains future work.
 
 ## Gateway contract
 
@@ -211,12 +212,14 @@ The underlying role grants are never edited. See the
 ## Role administration
 
 Role creation, catalog, default selection, permission replacement, member
-role assignment and removal, and role deletion use the existing protected
-`/api/v1/servers` Gateway path. Gateway supplies the authenticated identity;
-`community/roles.py` checks Servers-owned membership and role policy, while
-`community/role_repository.py` persists role data. The common role shape and
-authority contract are recorded in [ADR 0007](adr/0007-role-administration-contract.md),
-and public request and response contracts are in the
+role assignment and removal, role deletion, and privileged member reads use the
+existing protected `/api/v1/servers` Gateway path. Gateway supplies the
+authenticated identity. `community/roles.py` owns mutation policy;
+`community/member_reads.py` owns read authorization, snapshots, and presentation;
+`community/role_repository.py` persists role data and bounded read projections.
+The common role shape and authority contract are recorded in
+[ADR 0007](adr/0007-role-administration-contract.md), and public request and
+response contracts are in the
 [README](../README.md#roles-and-permissions). The server-wide access version
 and permission-invalidation intent are defined in
 [ADR 0006](adr/0006-role-access-versioning.md).
@@ -248,6 +251,106 @@ catalog results expose no membership, profile, or assignment-audit data. Create,
 catalog, default-selection, and permission-replacement routes keep successful
 and expected error responses out of shared caches with `Cache-Control: no-store`;
 Gateway retains its existing session and ingress error boundary.
+
+### Current member and role reads
+
+The bodyless `GET /api/v1/servers/{server_id}/members` and
+`GET /api/v1/servers/{server_id}/members/{membership_id}/roles` routes are
+mounted beside the existing community router under the protected Gateway
+prefix. `community/member_reads_router.py` validates the bounded query and
+passes only Gateway's trusted actor ID. `community/member_reads.py` authorizes
+that actor before resolving a cursor or selected membership. Current owners,
+explicit administrators, and members with `manage_roles` may read; the
+mutation grant ceiling is not a read restriction. A missing, suspended, or
+inaccessible server and a nonmember actor return the same server 404. The
+selected membership is looked up inside that server after authorization, so
+foreign, departed, or old-incarnation IDs remain a non-disclosing member 404.
+Successes and expected Servers validation, identity, and domain errors carry
+`Cache-Control: no-store`; Gateway session and ingress failures keep their
+existing contract.
+
+Each request uses one session from the existing operation-scoped session
+factory. The service begins a transaction and sets PostgreSQL
+`REPEATABLE READ READ ONLY` before its first data query. Actor membership and
+authority, target and cursor resolution, identity, server revision,
+assignments, ownership, grants, and mute state then share that snapshot. The
+service rolls the transaction back in `finally` on success, error, or
+cancellation, releasing the connection without changing engine-wide isolation,
+acquiring the mutation fence, or writing audit or outbox state.
+`SET TRANSACTION` configures repeatable-read and read-only behavior before any
+data query. PostgreSQL establishes the snapshot at the first
+non-transaction-control statement, which is the first actor-data query here;
+all later repository reads in the transaction use that same snapshot. Data
+reads remain the maintained SQLAlchemy repository queries. See the
+[PostgreSQL 17 isolation documentation](https://www.postgresql.org/docs/17/transaction-iso.html#XACT-REPEATABLE-READ).
+
+Both endpoints accept a page limit from 1 through 100, defaulting to 50, and a
+bounded opaque cursor. Membership pages request at most `limit + 1` rows in
+ascending `(joined_at, id)` order and reuse
+`ix_memberships_server_joined_at_id`; unassigned members remain in the page.
+Assignment pages request at most `limit + 1` role UUIDs in ascending order
+using the `MembershipRole` primary key ordered by
+`(membership_id, role_id)`. Their cursor anchor must still be assigned to that
+same target membership and server. These page queries keep result
+transfer bounded. The complete permission union is a separate database
+`DISTINCT` projection over all current assignments, returning no more than
+the fixed ten-name allowlist to Python; the union is not truncated to the
+current role-ID page. Active mute expiry uses
+`ix_member_mutes_server_membership_expires_at` and returns no reason or audit
+data. The number of data queries stays fixed as page sizes grow; none is issued
+per returned member or role. No migration or index change is needed.
+
+The read revision is serialized as a canonical positive signed-64-bit decimal
+string. Every continuation reauthorizes its actor, then checks endpoint, server,
+actor membership incarnation, selected target where applicable, and revision.
+A compatible-version mismatch returns 409 before scoped anchor resolution;
+an invalid or missing scoped anchor returns 422. Membership discovery remains
+a current paginated enumeration: no roster lock or frozen snapshot survives
+between requests. The access version detects versioned changes, not every
+possible membership change; a disappeared anchor requires a restart. The
+selected-member response carries the complete current grant presentation on
+every page, while assigned role IDs are complete only after every compatible
+page through `next_cursor: null` has arrived. Natural mute expiry can change
+eligibility at an unchanged revision. Neither a revision match nor completed
+paging grants a time-independent authorization lease.
+
+### Member read and refresh flow
+
+The sequence keeps read snapshots separate from the existing assignment
+mutation transaction. The post-mutation read is a new request and new snapshot:
+
+```mermaid
+sequenceDiagram
+    actor Client as Authorized role manager
+    participant Gateway
+    participant Servers
+    participant PostgreSQL
+    Client->>Gateway: GET /api/v1/servers/{id}/members
+    Gateway->>Servers: Request with trusted actor identity
+    Servers->>PostgreSQL: Read-only snapshot; authorize and page memberships
+    PostgreSQL-->>Servers: Current page and access_version string
+    Servers-->>Gateway: Member page
+    Gateway-->>Client: Member page with next_cursor
+    Client->>Gateway: GET /api/v1/servers/{id}/members/{membership_id}/roles
+    Gateway->>Servers: Request with trusted actor identity
+    Servers->>PostgreSQL: New read-only snapshot; authorize and read assignments
+    PostgreSQL-->>Servers: Role-ID page and complete presentation
+    Servers-->>Gateway: Selected-member page
+    Gateway-->>Client: Selected-member page with next_cursor
+    Client->>Gateway: Existing PUT or DELETE member-role mutation
+    Gateway->>Servers: Request with trusted actor identity
+    Servers->>PostgreSQL: Commit assignment, access_version, and outbox intent
+    PostgreSQL-->>Servers: Mutation commit
+    Servers-->>Gateway: Mutation acknowledgement
+    Gateway-->>Client: Mutation acknowledgement
+    Client->>Gateway: Fresh GET /api/v1/servers/{id}/members/{membership_id}/roles
+    Gateway->>Servers: Request with trusted actor identity
+    Servers->>PostgreSQL: New read-only snapshot
+    PostgreSQL-->>Servers: Committed assignment and current presentation
+    Servers-->>Gateway: Refreshed member page
+    Gateway-->>Client: Refreshed member page
+    Note over Client,PostgreSQL: Refresh failure or cancellation does not undo the commit or authorize an automatic mutation retry.
+```
 
 ### Default-role selection
 
@@ -522,6 +625,12 @@ add the permission-replacement, assignment/removal, and role-deletion
 producers. The complete mutation matrix, wire contract, and delivery limits are
 in
 the [role access versioning decision](adr/0006-role-access-versioning.md).
+DIS-277 adds read-only member and assignment snapshots that expose the same
+server revision as a decimal string; they do not change mutation acknowledgements
+or event payloads. Cursor, expiry, and consistency limits are recorded in the
+[role administration contract](adr/0007-role-administration-contract.md). The
+[member read and refresh sequence](#member-read-and-refresh-flow) shows how a
+fresh read follows the existing mutation commit.
 
 ## Persistence and lifecycle
 
