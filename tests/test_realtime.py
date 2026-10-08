@@ -6,14 +6,18 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app.integrations.channel_access import ChannelAccessVerifier, get_channel_access_verifier
+from app.integrations.channel_access import (
+    ChannelAccessAdmission,
+    ChannelAccessVerifier,
+    get_channel_access_verifier,
+)
 from app.main import app
 from app.modules.messages.deps import get_message_service
 from app.modules.messages.exceptions import ChannelStreamFencedError
 from app.modules.messages.schemas import MessageResult
 from app.modules.realtime.adapter import FanoutPublishError, MemoryFanoutAdapter
 from app.modules.realtime.manager import ConnectionManager
-from app.modules.realtime.router import get_connection_manager
+from app.modules.realtime.router import _handle_send_message, get_connection_manager
 
 DEFAULT_AUTH_HEADERS = {
     "X-Discordia-User-Id": "00000000-0000-0000-0000-000000000001",
@@ -271,6 +275,39 @@ def test_websocket_access_forbidden():
             err2 = ws.receive_json()
             assert err2["type"] == "error"
             assert err2["code"] == "forbidden"
+    finally:
+        app.dependency_overrides.pop(get_channel_access_verifier, None)
+
+
+def test_websocket_subscribe_records_owning_server():
+    """Subscribe admission records the owning server for server-scoped enforcement."""
+    server_id = uuid4()
+    channel_id = uuid4()
+
+    class ScopedAccessVerifier(ChannelAccessVerifier):
+        async def can_view_channel(
+            self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
+        ) -> bool:
+            return True
+
+        async def can_send_message(
+            self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
+        ) -> bool:
+            return True
+
+        async def resolve_view_admission(self, user_id: UUID, channel_id: UUID):
+            return ChannelAccessAdmission(server_id=server_id, access_version=3)
+
+    app.dependency_overrides[get_channel_access_verifier] = lambda: ScopedAccessVerifier()
+    manager = app.state.connection_manager
+    client = TestClient(app)
+
+    try:
+        with client.websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as ws:
+            assert ws.receive_json() == {"type": "connected"}
+            ws.send_json({"type": "subscribe", "channel_id": str(channel_id)})
+            assert ws.receive_json() == {"type": "subscribed", "channel_id": str(channel_id)}
+            assert manager._channel_servers[channel_id] == server_id
     finally:
         app.dependency_overrides.pop(get_channel_access_verifier, None)
 
@@ -535,6 +572,53 @@ def test_websocket_send_message_forbidden_when_write_denied():
             assert err["message"] == "Access denied to channel"
     finally:
         app.dependency_overrides.pop(get_channel_access_verifier, None)
+
+
+@pytest.mark.asyncio
+async def test_send_message_cannot_cross_suspension_fence():
+    """Do not persist after suspension wins a race with the Servers permission call."""
+    manager = ConnectionManager(MemoryFanoutAdapter())
+    websocket = AsyncMock()
+    access_verifier = AsyncMock(spec=ChannelAccessVerifier)
+    message_service = create_mock_message_service()
+    current_user_id = uuid4()
+    server_id = uuid4()
+    channel_id = uuid4()
+
+    async def suspend_while_authorizing(*args, **kwargs):
+        await manager.handle_server_access_changed(
+            server_id,
+            suspended=True,
+            access_version=2,
+        )
+        return ChannelAccessAdmission(server_id=server_id, access_version=1)
+
+    access_verifier.resolve_send_admission.side_effect = suspend_while_authorizing
+    await _handle_send_message(
+        websocket,
+        current_user_id,
+        {
+            "type": "send_message",
+            "server_id": str(server_id),
+            "channel_id": str(channel_id),
+            "client_message_id": str(uuid4()),
+            "content": "must not be persisted",
+        },
+        access_verifier,
+        message_service,
+        manager,
+    )
+
+    message_service.persist_channel_message.assert_not_awaited()
+    websocket.send_json.assert_awaited_once_with(
+        {
+            "type": "error",
+            "code": "server_suspended",
+            "message": "Server suspended",
+            "channel_id": str(channel_id),
+            "server_id": str(server_id),
+        }
+    )
 
 
 def test_websocket_reports_live_delivery_failure_after_persistence() -> None:
