@@ -873,7 +873,14 @@ async def test_disconnected_sender_does_not_block_live_publication(
     )
     websocket = _WebSocketStub(AsyncMock(side_effect=disconnect_error))
     verifier = SimpleNamespace(
-        can_send_message=AsyncMock(return_value=True), can_view_channel=AsyncMock(return_value=True)
+        can_send_message=AsyncMock(return_value=True),
+        can_view_channel=AsyncMock(return_value=True),
+        resolve_send_admission=AsyncMock(
+            return_value=ChannelAccessAdmission(
+                server_id=server_id,
+                access_version=None,
+            )
+        ),
     )
     service = SimpleNamespace(
         persist_channel_message=AsyncMock(return_value=message),
