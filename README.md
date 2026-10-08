@@ -43,13 +43,21 @@ supports an optional icon upload; iconless requests keep the existing JSON
 contract, while selected files use multipart through the same adapter. Returned
 icon URLs appear in server navigation and detail.
 
-Shared role types, validation, the Gateway adapter, and hooks let Web and
-Mobile load role catalogs, create roles, select the role used for future
-joins, replace a role's complete explicit permission set, and request deletion
-of a selected non-default role. Each platform owns its role panels, navigation,
-and presentation; shared logic adds no platform screen or device acceptance.
-See the [shared role guide](docs/roles-shared.md) for the contract, recovery
-flow, and [real-Gateway acceptance inputs and result](docs/roles-shared.md#real-gateway-acceptance),
+Shared role types, validation, the Gateway adapter, and hooks support role
+catalogs, role creation, future-join selection, complete explicit permission
+replacement, and deletion requests for selected non-default roles. Web and
+Android provide role-catalog panels and a separate default-role setting from
+server detail. That setting offers accessible
+choices, explicit save, refresh, and paging; it confirms the current marker only
+after a read, distinguishes a saved acknowledgement from the refreshed marker,
+and reconciles uncertain outcomes with reads instead of resending a mutation.
+Changing the default affects future joins, not existing assignments. The
+default-role setting has no deletion action; deletion is exposed through Shared
+without adding a platform deletion screen. Default-role runtime acceptance
+previously passed in a browser and Pixel Tablet emulator (Android 15/API 35);
+verification of this combined source is pending, and physical-device and spoken
+TalkBack checks remain unverified. See the [shared role guide](docs/roles-shared.md)
+for the contract, recovery flow, and [real-Gateway acceptance inputs and result](docs/roles-shared.md#real-gateway-acceptance),
 and the [role UI guide](docs/roles-ui.md) for panel behavior and acceptance
 evidence. From the App repository root, run
 `bash scripts/assert-role-gateway-contract.sh` for the isolated Gateway check;
