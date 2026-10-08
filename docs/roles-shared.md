@@ -1,14 +1,18 @@
 # Shared server roles
 
 `@discordia/shared` exports one role model, name validator, Gateway adapter,
-and two hooks for loading a server's role catalog and creating a role. Web and
-Mobile can consume the same contract and state; each platform owns its screen,
-navigation, and presentation. This capability does not include assigning,
-editing, deleting, selecting a default, or reordering roles.
+and hooks for loading a server's role catalog, creating a role, and listing
+members assigned to a selected role. Web and Mobile consume the same contract
+and state; each platform owns role selection, screens, navigation, and
+presentation. Member listing is read-only; role creation remains a separate
+operation. This capability does not assign or remove role memberships, edit or
+delete roles, change the default, or reorder roles.
 
 Servers remains the authority for role permissions, defaults, hierarchy
 positions, membership, and authorization. Shared code calls the public Gateway
-path only. It does not infer whether the current person may create a role.
+path only. It does not infer whether the current person may create a role or
+enumerate assignments, and it does not enrich member references with Users
+profiles.
 
 ## Exports and data
 
@@ -20,15 +24,23 @@ The public package barrel exports these symbols:
 - `ServerRole`: `{ id, serverId, name, permissions, hierarchyPosition,
 version, isDefault }`.
 - `RolePage`: `{ roles, nextCursor }`, where `nextCursor` is a UUID or `null`.
+- `RoleMember`: `{ membershipId, userId }`. `membershipId` identifies one
+  membership incarnation; `userId` is the referenced account.
+- `RoleMemberPage`: `{ members, nextCursor }`, where `members` contains only
+  `RoleMember` references and `nextCursor` is a UUID or `null`.
 - `CreateRoleInput`: `{ name: string }`.
 - `RolesAdapter`: `list(serverId: string, cursor: string | null, signal: AbortSignal):
 Promise<RolePage>` and `create(serverId: string, input: CreateRoleInput,
 signal: AbortSignal): Promise<ServerRole>`.
+- `RoleMembersAdapter`: `listMembers(serverId: string, roleId: string,
+cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
 - `RoleError` and `RoleErrorCode`: safe presentation feedback and its stable
   code.
 - `validateRoleName(name: string)`, `createGatewayRolesAdapter`,
   `useRoleCatalog(serverId: string, adapter: RolesAdapter)`, and
   `useCreateRole(serverId: string, adapter: RolesAdapter, onCreated?)`.
+- `useRoleMembers(serverId: string, roleId: string | null,
+adapter: RoleMembersAdapter)` for one selected role's current assignments.
 
 Each returned role has the seven Servers fields below. The adapter maps the
 wire names to Shared's camelCase names, validates every required value, and
@@ -49,6 +61,11 @@ authorization decision. An empty permission array is valid. Role names are not
 unique, so consumers must use role IDs as identity and must preserve case and
 internal spaces.
 
+A `RoleMember` is one explicit role assignment. Use `membershipId` as the
+assignment row identity; do not deduplicate by `userId` or synthesize an
+assignment from the selected default role. Leaving and rejoining creates a new
+membership incarnation, and an old membership's assignments are not restored.
+
 ## Name validation
 
 `validateRoleName(name)` returns
@@ -64,7 +81,8 @@ Equal names, including `Member`, remain valid.
 ## Gateway contract
 
 The adapter accepts an explicit public Gateway origin and an optional `fetch`
-implementation for controlled tests:
+implementation for controlled tests. Its return value implements both
+`RolesAdapter` and `RoleMembersAdapter`:
 
 ```ts
 function createGatewayRolesAdapter(
@@ -72,26 +90,81 @@ function createGatewayRolesAdapter(
     apiBaseUrl: string;
     fetch?: typeof fetch;
   }>,
-): RolesAdapter;
+): RolesAdapter & RoleMembersAdapter;
 ```
 
-It sends requests to `/api/v1/servers/{server_id}/roles` with the active
-in-memory session's Bearer token. It does not accept trusted identity headers,
-read platform environment variables, or know a Servers service address. Each
-request uses Fetch's `cache: 'no-store'` option, a 15-second deadline, and the
-caller's `AbortSignal`. An action makes one request; the adapter does not
-refresh the session or automatically retry.
+It sends the listed role requests through the public Gateway paths below with
+the active in-memory session's Bearer token. It does not accept trusted
+identity headers, read platform environment variables, or know a Servers
+service address. Each request uses Fetch's `cache: 'no-store'` option, a
+15-second deadline, and the caller's `AbortSignal`. An action makes one
+request; the adapter does not refresh the session or automatically retry.
 
-| Operation | Request                                                                                 | Success                                                                                                   |
-| --------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Catalog   | `GET /api/v1/servers/{server_id}/roles?limit=50`, with an optional URL-encoded `cursor` | `200 { "roles": [...], "next_cursor": "<last-role-uuid>" }`; the continuation is `null` on the last page. |
-| Create    | `POST /api/v1/servers/{server_id}/roles` with exactly `{ "name": "..." }`               | `201` with one unwrapped seven-field role object.                                                         |
+The member reader uses the current role-member route for each bounded page:
 
-The adapter validates that each page contains at most 50 unique roles in
-contract order and that a non-null continuation matches the page's last role
-ID. Empty pages are valid. Pages reflect current server state independently,
-not one frozen multi-page snapshot. If a cursor is removed, unknown, or belongs
-to another server, Servers returns `422`; refresh from the first page.
+```http
+GET /api/v1/servers/{server_id}/roles/{role_id}/members?limit=50
+GET /api/v1/servers/{server_id}/roles/{role_id}/members?limit=50&cursor={membership_uuid}
+```
+
+| Operation | Request                                                                                                              | Success                                                                                                                                 |
+| --------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Catalog   | `GET /api/v1/servers/{server_id}/roles?limit=50`, with an optional URL-encoded `cursor`                              | `200 { "roles": [...], "next_cursor": "<last-role-uuid>" }`; the continuation is `null` on the last page.                               |
+| Create    | `POST /api/v1/servers/{server_id}/roles` with exactly `{ "name": "..." }`                                            | `201` with one unwrapped seven-field role object.                                                                                       |
+| Members   | `GET /api/v1/servers/{server_id}/roles/{role_id}/members?limit=50`, with an optional URL-encoded membership `cursor` | `200 { "members": [{ "membership_id": "...", "user_id": "..." }], "next_cursor": "..." }`; the continuation is `null` on the last page. |
+
+For example, the member response contains only the two public references:
+
+```json
+{
+  "members": [
+    {
+      "membership_id": "00000000-0000-4000-8000-000000001175",
+      "user_id": "00000000-0000-4000-8000-000000000175"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+Servers accepts `limit` values from 1 through 100; Shared requests 50. Members
+are ordered by ascending membership UUID. When another row exists,
+`next_cursor` is the last returned membership UUID; an empty role returns an
+empty list and `null`. Only explicit assignments to current memberships are
+listed: choosing a default role does not itself create assignments for existing
+members. The member route requires current membership plus owner,
+administrator, or `manage_roles` authority. The mutation grant ceiling does
+not apply to this read, and the client does not make its own authorization
+decision.
+
+Each member page rechecks current authority and assignments. Pages accumulated
+across requests are observations, not one atomic snapshot or an authorization
+lease. If a membership leaves, loses the assignment, or otherwise stops being
+a valid cursor anchor, Servers returns `422`; restart explicitly from the first
+page. Shared does not fetch every page automatically, read a client cache, call
+Users for profiles, or return profile, email, audit, or effective-permission
+data. Servers marks member successes and expected Servers-owned errors
+`Cache-Control: no-store`; Gateway session and ingress errors retain their own
+headers.
+
+The adapter validates that each catalog page contains at most 50 unique roles
+in contract order and that a non-null continuation matches the page's last role
+ID. It validates member pages to contain at most 50 rows with canonical
+membership and user UUIDs, unique membership IDs in ascending order, each after
+the requested cursor, with any continuation equal to the last returned
+membership ID. Both reads accept empty pages. Pages
+reflect current server state independently, not one frozen multi-page snapshot.
+If a cursor is removed, unknown, or belongs to another scope, Servers returns
+`422`; refresh from the first page.
+
+For member reads, the adapter projects each response row to exactly
+`membershipId` and `userId`. It does not treat `userId` as the assignment
+identity. Requests use the active in-memory session's Bearer token, send no
+trusted identity headers, and use `cache: 'no-store'`. One adapter action makes
+one Gateway request; the 15-second deadline includes response-body parsing.
+Caller cancellation stops local waiting. A request uses the token read when it
+starts, and later requests use a renewed token without changing the same-session
+logical scope.
 
 Servers trims and validates the create name, assigns its baseline grants,
 starts the new role at version 1, places it after the current maximum
@@ -110,7 +183,8 @@ and [ADR 0007](../../discordia-servers/docs/adr/0007-role-administration-contrac
 ## Hook composition
 
 Keep the adapter stable for the mounted consumer. Changing the server, adapter
-instance, or logical login scope starts fresh state and retires older work.
+instance, or logical login scope starts fresh state and retires older work;
+`useRoleMembers` also treats the selected role as part of its scope.
 The platform passes its existing public Gateway origin; Shared reads no
 `VITE_*` or `EXPO_PUBLIC_*` variable.
 
@@ -120,16 +194,22 @@ import {
   createGatewayRolesAdapter,
   useCreateRole,
   useRoleCatalog,
+  useRoleMembers,
 } from '@discordia/shared';
 
-function useServerRoles(serverId: string, gatewayBaseUrl: string) {
+function useServerRoles(
+  serverId: string,
+  selectedRoleId: string | null,
+  gatewayBaseUrl: string,
+) {
   const adapter = useMemo(
     () => createGatewayRolesAdapter({ apiBaseUrl: gatewayBaseUrl }),
     [gatewayBaseUrl],
   );
   const catalog = useRoleCatalog(serverId, adapter);
   const creation = useCreateRole(serverId, adapter, () => catalog.refresh());
-  return { catalog, creation };
+  const members = useRoleMembers(serverId, selectedRoleId, adapter);
+  return { catalog, creation, members };
 }
 ```
 
@@ -157,6 +237,23 @@ appear in `catalog.error`; a rejected `onCreated` callback appears in
 result or triggers another POST. Call `reset()` after success to intentionally
 start another creation.
 
+`useRoleMembers(serverId: string, roleId: string | null, adapter:
+RoleMembersAdapter)` returns `members`, `loaded`, `loading`, `loadingMore`,
+`stale`, `nextCursor`, `hasMore`, `error`, `refresh`, and `loadMore`. With a
+null `roleId`, it makes no request and remains unloaded. Selecting a role loads
+one first page; a successful empty page is loaded data with no members. Each
+`loadMore()` asks for at most one page, and repeated same-turn paging calls are
+locked. `refresh()` supersedes active work and restarts at the first page. A
+successful refresh replaces accumulated rows; a successful continuation appends
+its page.
+
+Recoverable failures keep previously loaded member rows, set `stale`, and expose
+a safe `RoleError` for retry feedback. A denial, unavailable server or role, or
+lost session clears the rows. An invalid cursor stops continuation until the
+consumer explicitly calls `refresh()`. There is no fetch-all loop or automatic
+retry. Accumulated rows can span different server states because each page is
+authorized and read independently.
+
 ## Errors, cancellation, and duplicate submissions
 
 `RoleError.message` is safe es-AR feedback. Consumers should branch on
@@ -164,16 +261,16 @@ start another creation.
 
 | Code                  | Meaning                                                                                                                                                                 |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session_expired`     | No active session, a replaced logical session, or Gateway `401`.                                                                                                        |
-| `forbidden`           | Servers denied creation with `403`.                                                                                                                                     |
-| `unavailable`         | `404` for a missing, inaccessible, suspended, or non-member server.                                                                                                     |
-| `invalid_input`       | Local name rejection or `422` without a continuation cursor.                                                                                                            |
-| `invalid_cursor`      | `422` for a continuation; refresh from page one.                                                                                                                        |
-| `service_unavailable` | `429`, or a `5xx` during catalog loading.                                                                                                                               |
-| `network_error`       | Catalog network or deadline failure.                                                                                                                                    |
-| `unexpected_response` | Malformed or unclassified catalog response.                                                                                                                             |
+| `session_expired`     | No active session, a replaced logical session, or Gateway `401` on a read.                                                                                              |
+| `forbidden`           | Servers denied role creation or member listing with `403`.                                                                                                              |
+| `unavailable`         | `404` for a missing, inaccessible, or suspended server, a nonmember, or an absent role.                                                                                 |
+| `invalid_input`       | Local name rejection or a first-page `422` response.                                                                                                                    |
+| `invalid_cursor`      | `422` for a catalog or member continuation; explicitly refresh from page one.                                                                                           |
+| `service_unavailable` | `429` for a role request or a `5xx` during a role read.                                                                                                                 |
+| `network_error`       | A role-read transport or deadline failure.                                                                                                                              |
+| `unexpected_response` | A malformed or unclassified role-read response.                                                                                                                         |
 | `creation_uncertain`  | A dispatched POST whose result cannot be confirmed, including network/deadline failure, cancellation after dispatch, malformed `201`, `5xx`, or an unclassified status. |
-| `cancelled`           | A canceled read or create canceled before dispatch.                                                                                                                     |
+| `cancelled`           | A canceled read or a create canceled before dispatch.                                                                                                                   |
 
 The adapter recognizes `200` for list and `201` for create. A `409` is not a
 duplicate-name result: names may be equal, and an unclassified create response
@@ -190,12 +287,12 @@ the earlier uncertainty also survives a definitive rejection of that attempt,
 so another submission requires acknowledgement again. A successful create
 remains locked until `reset()`.
 
-Requests capture `(userId, sessionId)` and ignore a response if that logical
-session is replaced. Same-session access-token renewal keeps hook state and
-does not retire the logical session; each new request reads the current token.
-Server, adapter, or session replacement aborts retired work, and late results
-cannot update the new scope. A request deadline covers both fetch and response
-body parsing.
+Role-member reads capture `(userId, sessionId)` and ignore a response if that
+logical session is replaced. Same-session access-token renewal keeps the hook's
+scope and does not retire active work; each new request reads the current token.
+Changing the server, selected role, adapter, or logical session aborts retired
+work, as does unmounting the hook. Late results cannot update a new scope. A
+request deadline covers both fetch and response-body parsing.
 
 ## Real Gateway acceptance
 
@@ -204,33 +301,49 @@ It builds the selected Users, Gateway, and Servers sources, uses unique
 temporary Compose state and databases, publishes Gateway on a dynamic loopback
 port, and removes its stack and temporary files on exit. It requires Python 3,
 OpenSSL, Node/npm with the committed lockfile installed, the Infra test
-environment and Compose files, and a registered DIS-174 Servers checkout with
-the role routes and test-support scripts. The runner verifies required source
-files and reports App and build-context revisions. At the time this guide was
-prepared, the registered DIS-174 Servers worktree was at
-`926c05026fca03478f58836daabecb0522a4f825`; the runner accepts a selected
-compatible checkout rather than pinning that SHA.
+environment and Compose files, and a compatible Servers checkout with the
+routes and test-support scripts required by the selected suite. The runner
+verifies required source files and reports App and build-context revisions.
 
-Set `WORKSPACE_ROOT` to the WSL path for the Discordia workspace, then run:
+The original three-argument invocation continues to run the `catalog` suite.
+Export the workspace path in the WSL shell before running it:
 
 ```sh
-WORKSPACE_ROOT=/mnt/d/repos/discordia
+export WORKSPACE_ROOT=/mnt/d/repos/discordia
 bash scripts/assert-role-gateway-contract.sh \
   "$WORKSPACE_ROOT/discordia-infra/.env.test.example" \
   "$WORKSPACE_ROOT/discordia-infra/compose.test.yaml" \
   "$WORKSPACE_ROOT/discordia-worktrees/DIS-174/discordia-servers"
 ```
 
-The driver supplies the dedicated Node Vitest suite with the test-only
-`DISCORDIA_ROLE_TEST_GATEWAY_URL` (the ephemeral public Gateway origin) and
-`DISCORDIA_ROLE_TEST_STATE_FILE` (a private temporary bootstrap state file).
-The suite fails if either input is missing; ordinary Shared Vitest discovery
-excludes this live suite. These names are test inputs only, not product
-configuration. Do not copy their generated values into an environment file or
-commit the state file.
+For member acceptance, supply a compatible DIS-194 Servers worktree and the
+literal fourth argument `members`:
+
+```sh
+export WORKSPACE_ROOT=/mnt/d/repos/discordia
+bash scripts/assert-role-gateway-contract.sh \
+  "$WORKSPACE_ROOT/discordia-infra/.env.test.example" \
+  "$WORKSPACE_ROOT/discordia-infra/compose.test.yaml" \
+  "$WORKSPACE_ROOT/discordia-worktrees/DIS-194/discordia-servers" \
+  members
+```
+
+The member suite covers empty and assigned roles, one bounded first page plus
+a continuation for 55 members, refreshed assignment and removal results,
+invalidated cursor restart, authorization denial and unavailable scope, and
+expired or revoked sessions. The driver supplies its dedicated Node Vitest
+suite with test-only `DISCORDIA_ROLE_TEST_GATEWAY_URL` (the ephemeral public
+Gateway origin), `DISCORDIA_ROLE_TEST_STATE_FILE` (a private temporary bootstrap
+state file containing only fixture server and default-role IDs), and
+`DISCORDIA_ROLE_TEST_SUITE`. It uses the disposable Users signing key without
+copying it to the fixture file. Required member-suite inputs fail explicitly;
+ordinary Shared Vitest discovery excludes these live suites. These are test
+inputs, not product configuration. Do not copy generated values into an
+environment file or commit the state file.
 
 This isolated run builds selected source locally; it does not establish that
-DIS-174 is deployed to a remote environment or that Web/Android role screens
-are accepted. The role capability adds no production environment variables or
-migrations. Removing the App capability does not delete roles already stored
-by Servers.
+the selected Servers revision is deployed remotely or that Web/Android role
+screens are accepted. Shared member reads depend on Servers exposing the
+member-list route before the client capability is deployed. The role
+capability adds no production environment variables or migrations. Removing
+the App capability does not delete roles or assignments stored by Servers.
