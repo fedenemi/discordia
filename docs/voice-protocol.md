@@ -44,7 +44,7 @@ Invalid commands have a null `request_id`; errors never echo raw input.
 Codes are `invalid_voice_command`, `voice_forbidden`, `voice_unavailable`,
 `voice_stale_participant`, and `voice_peer_unavailable`. Leave reasons are
 `left`, `switched`, `disconnected`, `access_revoked`, `channel_deleted`,
-`unavailable`, and `shutdown`.
+`server_suspended`, `unavailable`, and `shutdown`.
 
 ## Client lifecycle
 
@@ -70,6 +70,10 @@ Codes are `invalid_voice_command`, `voice_forbidden`, `voice_unavailable`,
 - Close peer connections when a participant disappears and stop all local voice
   media on `voice_left` or WebSocket close. A backend socket close cannot tear
   down an already-established peer-to-peer media connection by itself.
+- `voice_left: server_suspended` ends the local room while Servers investigates the
+  server and is followed by WebSocket closure. Do not retry until the server is
+  reactivated; then open a new socket and issue a fresh `voice_join`, which is
+  authorized against Servers' current state.
 
 ## Cross-instance lifecycle
 
