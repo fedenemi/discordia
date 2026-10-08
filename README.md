@@ -145,9 +145,10 @@ server names or membership lists are cached in the client as authority.
 
 The shared v1 role object and administration policy are in
 [ADR 0007](docs/adr/0007-role-administration-contract.md). Servers owns the
-policy. The create, catalog, default-selection, permission-replacement, and
-deletion routes below use the protected Gateway path; client adapters must not
-call the Servers port directly or supply trusted identity headers.
+policy. The create, catalog, member-listing, default-selection,
+permission-replacement, and deletion routes below use the protected Gateway
+path; client adapters must not call the Servers port directly or supply trusted
+identity headers.
 
 #### Create a role
 
@@ -213,6 +214,76 @@ otherwise is `null`. Pages reflect current state independently rather than one
 frozen snapshot. If the anchor is unknown, removed, or belongs to another
 server, the API returns `422 {"detail":"Invalid role list cursor"}`; restart
 from the first page.
+
+#### List members assigned to a role
+
+`GET /api/v1/servers/{server_id}/roles/{role_id}/members` returns `200` with one
+bounded page of explicit current assignments. Its optional `limit` defaults to
+50 and must be between 1 and 100. Its optional `cursor` is a membership UUID
+returned as `next_cursor`. Malformed UUIDs or values, and unknown query fields,
+receive a safe `422` response.
+
+The actor must first be a current member of the requested active server, then
+must be its owner, hold an explicit `administrator` grant, or hold
+`manage_roles`. This read does not apply the mutation grant ceiling: a limited
+manager may list a role whose grants exceed the manager's own grants. The actor
+identity comes from Gateway, not a request field. A role name or platform staff
+status does not grant authority. A nonmember or inaccessible or suspended
+server receives `404 {"detail":"Server not found"}`; a current member without
+role-management authority receives `403 {"detail":"Missing required permission"}`.
+The service checks authority before resolving the role or cursor. An authorized
+request for a missing or foreign role receives `404 {"detail":"Role not found"}`.
+
+Only explicit assignments joined to current memberships in this server are
+returned. Default-role selection alone creates no assignment; a later join
+receives the selected default as an explicit assignment. If a member leaves and
+rejoins, the new membership UUID does not restore assignments from the old
+membership incarnation.
+
+The response contains only membership and user references. Each member object
+has exactly `membership_id` and `user_id`:
+
+```json
+{
+  "members": [
+    {
+      "membership_id": "00000000-0000-4000-8000-000000000001",
+      "user_id": "00000000-0000-4000-8000-000000000002"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+Members are ordered by ascending membership UUID. The server fetches at most
+`limit + 1` assignments to determine whether another page exists and returns
+at most `limit` members. `next_cursor` is the last returned membership UUID
+only when another row exists; otherwise it is `null`. An existing role with
+no current assignments returns `{"members":[],"next_cursor":null}`.
+
+The cursor must still identify an assigned, current membership in this server
+and role. A missing, departed, unassigned, foreign-server, or other-role anchor
+returns `422 {"detail":"Invalid role member list cursor"}` after the actor and
+role checks. Restart from the first page. Each page rechecks authority and reads
+current assignments independently; pages do not form a snapshot or an
+authorization lease, so a change can invalidate a later cursor. Results omit
+assignment audit fields, profiles, email, account and session state, private
+content, and effective permissions.
+
+Successes and expected Servers-owned identity, validation, and domain errors
+use `Cache-Control: no-store`, including malformed path UUIDs. Gateway
+session and ingress errors keep their existing contract. Listing changes no
+assignments, role or default state, access versions, or outbox rows.
+
+Verify this flow through the isolated real-Gateway contract runner. Set
+`infra_dir` to the absolute path of your `discordia-infra` checkout:
+
+```bash
+infra_dir=/absolute/path/to/discordia-infra
+bash scripts/assert-member-role-contract.sh \
+  "$infra_dir/.env.test.example" \
+  "$infra_dir/compose.test.yaml"
+```
 
 #### Select the default role for future members
 
@@ -465,16 +536,8 @@ Servers-owned errors use `Cache-Control: no-store`, including malformed nested
 UUID paths. Gateway session and ingress failures retain their existing
 contracts.
 
-Verify assignment and removal through real Gateway sessions with the isolated
-runtime runner. Set `infra_dir` to the absolute path of your `discordia-infra`
-checkout:
-
-```bash
-infra_dir=/absolute/path/to/discordia-infra
-bash scripts/assert-member-role-contract.sh \
-  "$infra_dir/.env.test.example" \
-  "$infra_dir/compose.test.yaml"
-```
+The same [isolated Gateway runner](#list-members-assigned-to-a-role) verifies
+assignment, removal, and member listing with real sessions.
 
 #### Denials and caching
 
@@ -491,7 +554,10 @@ Gateway session and ingress failures retain their existing
 `invalid_session`, `session_validation_unavailable`, and `invalid_gateway`
 contracts.
 
-Default selection, assignment and removal, permission replacement, and non-default role deletion are implemented as separate operations. Role creation does not select a default or assign the new role; use the corresponding route above. Member-by-role listing remains future endpoint work under DIS-194.
+The implemented default selection, assignment and removal, permission
+replacement, non-default role deletion, and member-by-role listing routes are
+separate operations. Role creation does not select a default or assign the new
+role; use the corresponding route above.
 
 ### Administrative server listing
 
