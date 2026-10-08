@@ -39,13 +39,16 @@ if (
   typeof privateState !== 'object' ||
   !('server_id' in privateState) ||
   !('default_role_id' in privateState) ||
+  !('foreign_role_id' in privateState) ||
   typeof privateState.server_id !== 'string' ||
-  typeof privateState.default_role_id !== 'string'
+  typeof privateState.default_role_id !== 'string' ||
+  typeof privateState.foreign_role_id !== 'string'
 ) {
   throw new Error('Role acceptance bootstrap metadata is incomplete.');
 }
 const server = privateState.server_id;
 const defaultId = privateState.default_role_id;
+const foreignId = privateState.foreign_role_id;
 const path = `/api/v1/servers/${server}/roles`;
 const requests: { method: string; path: string; status: number }[] = [];
 const publicFetch: typeof fetch = async (input, init) => {
@@ -67,6 +70,14 @@ const publicFetch: typeof fetch = async (input, init) => {
     throw new Error('App supplied a reserved trusted identity header.');
   }
   const response = await fetch(input, init);
+  if (init?.method === 'PUT' && url.pathname.endsWith('/permissions')) {
+    expect(init.cache).toBe('no-store');
+    // Gateway session rejection keeps its existing edge response contract.
+    // These statuses identify Servers-owned replacement results instead.
+    if ([200, 403, 404, 409, 422].includes(response.status)) {
+      expect(response.headers.get('cache-control')).toBe('no-store');
+    }
+  }
   requests.push({
     method: init?.method ?? 'GET',
     path: url.pathname,
@@ -91,6 +102,7 @@ const postCount = () =>
 let owner: AuthenticatedSession;
 let member: AuthenticatedSession;
 let outsider: AuthenticatedSession;
+let secondAssignee: AuthenticatedSession;
 let created: ServerRole;
 let duplicate: ServerRole;
 
@@ -104,11 +116,12 @@ beforeAll(async () => {
   owner = await login('role-owner@example.test');
   member = await login('role-member@example.test');
   outsider = await login('role-outsider@example.test');
+  secondAssignee = await login('role-stranger@example.test');
 });
 afterAll(clearActiveSession);
 
 describe(
-  'App role adapter through real Gateway, Users and DIS-174 Servers',
+  'App role adapter through real Gateway, Users and catalog/edit-capable Servers',
   { concurrent: false, shuffle: false },
   () => {
     it('creates one authoritative tail role, refreshes its ID and preserves the bootstrap default', async () => {
@@ -369,6 +382,214 @@ describe(
         catalog.roles.filter((role) => role.isDefault).map((role) => role.id),
       ).toEqual([created.id]);
     });
+    it('replaces the assignees complete grants, checks no-op and rejects stale writes before fresh access recomputation', async () => {
+      const capability = async (actor: AuthenticatedSession) => {
+        const response = await publicFetch(
+          `${gateway.origin}/api/v1/servers/${server}`,
+          {
+            headers: { Authorization: `Bearer ${actor.accessToken}` },
+            cache: 'no-store',
+          },
+        );
+        expect(response.status).toBe(200);
+        const navigation = await response.json();
+        expect(typeof navigation.can_manage_messages).toBe('boolean');
+        return navigation.can_manage_messages as boolean;
+      };
+      const capabilities = () =>
+        Promise.all([member, secondAssignee].map(capability));
+      expect(await capabilities()).toEqual([false, false]);
+      setActiveSession(owner);
+      const initial = (await adapter.list(server, null, signal())).roles.find(
+        (row) => row.id === defaultId,
+      )!;
+      const before = requests.filter(
+        (request) => request.method === 'PUT',
+      ).length;
+      const granted = await adapter.replacePermissions(
+        server,
+        defaultId,
+        {
+          permissions: ['view_channels', 'manage_messages', 'manage_messages'],
+          version: initial.version,
+        },
+        signal(),
+      );
+      expect(
+        requests.filter((request) => request.method === 'PUT').length - before,
+      ).toBe(1);
+      expect(granted).toEqual({
+        ...initial,
+        permissions: ['manage_messages', 'view_channels'],
+        version: initial.version + 1,
+      });
+      const reloaded = (await adapter.list(server, null, signal())).roles.find(
+        (row) => row.id === defaultId,
+      );
+      expect(reloaded).toEqual(granted);
+      const noOp = await adapter.replacePermissions(
+        server,
+        defaultId,
+        { permissions: granted.permissions, version: granted.version },
+        signal(),
+      );
+      expect(noOp).toEqual(granted);
+      for (const permissions of [granted.permissions, []]) {
+        await expect(
+          adapter.replacePermissions(
+            server,
+            defaultId,
+            { permissions, version: initial.version },
+            signal(),
+          ),
+        ).rejects.toMatchObject({ code: 'version_conflict' });
+        expect(requests.at(-1)?.status).toBe(409);
+        expect(
+          (await adapter.list(server, null, signal())).roles.find(
+            (row) => row.id === defaultId,
+          ),
+        ).toEqual(granted);
+      }
+      expect(await capabilities()).toEqual([true, true]);
+      const removed = await adapter.replacePermissions(
+        server,
+        defaultId,
+        { permissions: ['view_channels'], version: granted.version },
+        signal(),
+      );
+      expect(removed.version).toBe(granted.version + 1);
+      expect(removed.permissions).toEqual(['view_channels']);
+      expect(await capabilities()).toEqual([false, false]);
+      // Each GET recomputes a current hint; these observations are not a lease
+      // or proof of broker delivery/socket eviction on another client.
+    });
+
+    it('rejects ordinary member and outsider edits without changing the role', async () => {
+      setActiveSession(owner);
+      const before = (await adapter.list(server, null, signal())).roles.find(
+        (row) => row.id === defaultId,
+      )!;
+      for (const [actor, code, status] of [
+        [member, 'forbidden', 403],
+        [outsider, 'unavailable', 404],
+      ] as const) {
+        setActiveSession(actor);
+        await expect(
+          adapter.replacePermissions(
+            server,
+            defaultId,
+            { permissions: [], version: before.version },
+            signal(),
+          ),
+        ).rejects.toMatchObject({ code });
+        expect(requests.at(-1)?.status).toBe(status);
+      }
+      setActiveSession(owner);
+      expect(
+        (await adapter.list(server, null, signal())).roles.find(
+          (row) => row.id === defaultId,
+        ),
+      ).toEqual(before);
+    });
+
+    it('hides foreign and missing role targets from authorized and outsider callers', async () => {
+      // The isolated runner supplies a genuine role from its second server.
+      for (const actor of [owner, outsider]) {
+        setActiveSession(actor);
+        for (const target of [
+          foreignId,
+          '00000000-0000-4000-8000-000000999999',
+        ]) {
+          const error = await adapter
+            .replacePermissions(
+              server,
+              target,
+              { permissions: [], version: 1 },
+              signal(),
+            )
+            .catch((failure: unknown) => failure);
+          expect(error).toMatchObject({ code: 'unavailable' });
+          expect(String(error)).not.toContain(foreignId);
+          expect(requests.at(-1)?.status).toBe(404);
+        }
+      }
+    });
+
+    it('receives no-store 422 for invalid permission replacement transport without mutation', async () => {
+      setActiveSession(owner);
+      const before = (await adapter.list(server, null, signal())).roles.find(
+        (row) => row.id === defaultId,
+      )!;
+      for (const input of [
+        { permissions: ['unknown'], version: before.version },
+        { permissions: [], version: String(before.version) },
+        {
+          permissions: [],
+          version: before.version,
+          actor_id: owner.identity.userId,
+        },
+      ]) {
+        const response = await publicFetch(
+          `${gateway.origin}${path}/${defaultId}/permissions`,
+          {
+            method: 'PUT',
+            headers: {
+              Authorization: `Bearer ${owner.accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(input),
+            cache: 'no-store',
+          },
+        );
+        expect(response.status).toBe(422);
+      }
+      expect(
+        (await adapter.list(server, null, signal())).roles.find(
+          (row) => row.id === defaultId,
+        ),
+      ).toEqual(before);
+    });
+
+    it('accepts an empty unassigned set and preserves an assigned administrators grants after the own-administrator 409', async () => {
+      setActiveSession(owner);
+      const empty = await adapter.replacePermissions(
+        server,
+        created.id,
+        { permissions: [], version: created.version },
+        signal(),
+      );
+      expect(empty.permissions).toEqual([]);
+      expect(empty.version).toBe(created.version + 1);
+      const current = (await adapter.list(server, null, signal())).roles.find(
+        (row) => row.id === defaultId,
+      )!;
+      const administrative = await adapter.replacePermissions(
+        server,
+        defaultId,
+        {
+          permissions: ['administrator', 'view_channels'],
+          version: current.version,
+        },
+        signal(),
+      );
+      // The bootstrap assigned this role to the owner. Owner status cannot
+      // bypass Servers' protection for removing one's assigned administrator.
+      await expect(
+        adapter.replacePermissions(
+          server,
+          defaultId,
+          { permissions: ['view_channels'], version: administrative.version },
+          signal(),
+        ),
+      ).rejects.toMatchObject({ code: 'own_administrator_removal' });
+      expect(requests.at(-1)?.status).toBe(409);
+      expect(
+        (await adapter.list(server, null, signal())).roles.find(
+          (row) => row.id === defaultId,
+        ),
+      ).toEqual(administrative);
+    });
+
     it('sends nothing for missing local session and receives real 401 after revocation', async () => {
       clearActiveSession();
       const before = requests.length;
@@ -381,6 +602,14 @@ describe(
       await expect(
         adapter.selectDefault(server, { roleId: created.id }, signal()),
       ).rejects.toMatchObject({ code: 'session_expired' });
+      await expect(
+        adapter.replacePermissions(
+          server,
+          defaultId,
+          { permissions: [], version: 1 },
+          signal(),
+        ),
+      ).rejects.toMatchObject({ code: 'session_expired' });
       expect(requests).toHaveLength(before);
       setActiveSession(member);
       await sessionClient.revokeCurrentSession(member.refreshToken);
@@ -388,6 +617,15 @@ describe(
       await expect(adapter.list(server, null, signal())).rejects.toMatchObject({
         code: 'session_expired',
       });
+      expect(requests.at(-1)?.status).toBe(401);
+      await expect(
+        adapter.replacePermissions(
+          server,
+          defaultId,
+          { permissions: [], version: 1 },
+          signal(),
+        ),
+      ).rejects.toMatchObject({ code: 'session_expired' });
       expect(requests.at(-1)?.status).toBe(401);
       await expect(
         adapter.create(server, { name: 'Revoked session' }, signal()),
