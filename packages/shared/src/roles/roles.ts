@@ -73,6 +73,8 @@ export type RoleMemberPage = Readonly<{
 
 export type CreateRoleInput = Readonly<{ name: string }>;
 
+export type DeleteRoleInput = Readonly<{ roleId: string; version: number }>;
+
 /** A complete explicit grant replacement tied to the role revision observed
  * in the catalog. A real replacement advances that revision on Servers; a
  * checked no-op may retain it, so clients must never increment it themselves.
@@ -83,10 +85,10 @@ export type ReplaceRolePermissionsInput = Readonly<{
 }>;
 
 /** The consumer-sized Gateway boundary keeps UI code independent of HTTP.
- * Servers rechecks every selection and permission edit; returned grant
- * metadata never authorizes a client command. Cancellation can stop local
- * waiting but cannot roll back a dispatched write, so the adapter reports
- * uncertain outcomes instead of retrying them.
+ * Servers rechecks every selection, permission edit, and deletion; returned
+ * grant metadata never authorizes a client command. Cancellation can stop
+ * local waiting but cannot roll back a dispatched mutation, so uncertain create,
+ * selection, permission replacement, and deletion outcomes are not retried.
  */
 export type RolesAdapter = Readonly<{
   list(
@@ -110,6 +112,11 @@ export type RolesAdapter = Readonly<{
     input: ReplaceRolePermissionsInput,
     signal: AbortSignal,
   ): Promise<ServerRole>;
+  delete(
+    serverId: string,
+    input: DeleteRoleInput,
+    signal: AbortSignal,
+  ): Promise<void>;
 }>;
 
 export type SelectDefaultRoleInput = Readonly<{ roleId: string }>;
@@ -139,7 +146,9 @@ export type RoleErrorCode =
   | 'unexpected_response'
   | 'creation_uncertain'
   | 'default_selection_uncertain'
+  | 'default_role'
   | 'version_conflict'
+  | 'deletion_uncertain'
   | 'own_administrator_removal'
   | 'conflict'
   | 'update_uncertain'
@@ -162,8 +171,11 @@ const roleErrorMessages: Record<RoleErrorCode, string> = {
     'No pudimos confirmar la creación. El rol puede haberse creado; actualizá la lista y reconocé el riesgo de crear otro antes de volver a enviar.',
   default_selection_uncertain:
     'No pudimos confirmar el cambio del rol predeterminado. Actualizá la lista antes de volver a seleccionar.',
+  default_role: 'No se puede eliminar el rol predeterminado.',
   version_conflict:
-    'El rol cambió desde que lo cargaste. Actualizá la lista y revisá los permisos antes de volver a guardar.',
+    'El rol cambió desde que lo cargaste. Actualizá la lista y revisá los cambios antes de volver a guardar.',
+  deletion_uncertain:
+    'No pudimos confirmar si se eliminó el rol. Actualizá la lista y reconocé el riesgo antes de volver a intentar.',
   own_administrator_removal:
     'No podés quitarte el permiso de administrador del rol que tenés asignado.',
   conflict:

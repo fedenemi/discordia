@@ -5,6 +5,7 @@ import {
   createGatewayRolesAdapter,
   useCreateRole,
   useDefaultRole,
+  useDeleteRole,
   useRoleCatalog,
   useRoleMembers,
   validateRoleName,
@@ -15,6 +16,7 @@ import { role, secondRole } from './testFixtures';
 import type {
   CreateRoleInput,
   SelectDefaultRoleInput,
+  DeleteRoleInput,
   ReplaceRolePermissionsInput,
   RoleErrorCode,
   RolePage,
@@ -85,7 +87,13 @@ describe('shared role name contract', () => {
     },
   );
   it('exports the additive shared capability and safe error categories', () => {
-    expect([createGatewayRolesAdapter, useRoleCatalog, useCreateRole]).toEqual([
+    expect([
+      createGatewayRolesAdapter,
+      useRoleCatalog,
+      useCreateRole,
+      useDeleteRole,
+    ]).toEqual([
+      expect.any(Function),
       expect.any(Function),
       expect.any(Function),
       expect.any(Function),
@@ -102,8 +110,10 @@ describe('shared role name contract', () => {
       'creation_uncertain',
       'default_selection_uncertain',
       'invalid_selection',
-      'cancelled',
+      'default_role',
       'version_conflict',
+      'deletion_uncertain',
+      'cancelled',
       'own_administrator_removal',
       'conflict',
       'update_uncertain',
@@ -139,6 +149,9 @@ describe('additive public role-member capability', () => {
       replacePermissions: async () => {
         throw new RoleError('forbidden');
       },
+      delete: async (): Promise<void> => {
+        throw new RoleError('forbidden');
+      },
     };
     expect(catalog).not.toHaveProperty('listMembers');
     const gateway: RolesAdapter & RoleMembersAdapter =
@@ -155,6 +168,7 @@ export type RoleConsumerContract = {
   page: RolePage;
   input: CreateRoleInput;
   selection: SelectDefaultRoleInput;
+  deletion: DeleteRoleInput;
   replacement: ReplaceRolePermissionsInput;
   adapter: RolesAdapter;
   member: RoleMember;

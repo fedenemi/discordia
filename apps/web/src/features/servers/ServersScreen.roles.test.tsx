@@ -44,6 +44,7 @@ describe('Web role wiring from the existing server-detail route', () => {
       list: vi.fn(async () => ({ roles: [role], nextCursor: null })),
       create: vi.fn(async () => role),
       selectDefault: vi.fn(async () => role),
+      delete: vi.fn(async () => {}),
       replacePermissions: vi.fn(async () => role),
     };
     const serversAdapter: ServersAdapter = {

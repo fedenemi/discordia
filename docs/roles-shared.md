@@ -1,20 +1,20 @@
 # Shared server roles
 
 `@discordia/shared` exports one role model, validators, a Gateway adapter, a
-catalog display merge helper, and hooks to load a server's role catalog, create
-roles, select the role used for future joins, replace a role's complete
-explicit permission set, and list members explicitly assigned to a selected
-role. Web and Mobile consume the same contract and state; each platform owns
-its role panels, selection, navigation, and presentation. Member listing is
-read-only: it does not assign or remove memberships or enrich member references
-with Users profiles. The default-role hook adds no platform screen. This
-capability does not include assigning roles to existing members, deleting or
-renaming roles, or reordering them.
+catalog display merge helper, and hooks for loading a server's role catalog,
+creating roles, selecting the role used for future joins, replacing a role's
+complete explicit permission set, deleting a selected non-default role, and
+listing members explicitly assigned to a selected role. Web and Mobile consume
+the same contract and state; each platform owns its role panels, selection,
+navigation, and presentation. Member listing is read-only: it does not assign
+or remove memberships or enrich member references with Users profiles. Shared
+hooks add no platform screens. These capabilities do not include assigning
+roles to existing members, renaming roles, or reordering them.
 
 Servers remains the authority for role permissions, defaults, hierarchy
 positions, membership, and authorization. Shared code calls the public Gateway
 path only. It does not infer whether the current person may create, edit,
-select a default role, or enumerate assignments.
+delete, select a default role, or enumerate assignments.
 
 ## Exports and data
 
@@ -32,6 +32,8 @@ version, isDefault }`.
   `RoleMember` references and `nextCursor` is a UUID or `null`.
 - `CreateRoleInput`: `{ name: string }`.
 - `SelectDefaultRoleInput`: `{ roleId: string }`.
+- `DeleteRoleInput`: `{ roleId: string, version: number }`, using the selected
+  role's observed version.
 - `ReplaceRolePermissionsInput`: `{ permissions: readonly RolePermission[];
 version: number }`, a complete explicit grant set tied to an observed role
   revision.
@@ -40,6 +42,7 @@ version: number }`, a complete explicit grant set tied to an observed role
   - `create(serverId: string, input: CreateRoleInput, signal: AbortSignal): Promise<ServerRole>`
   - `selectDefault(serverId: string, input: SelectDefaultRoleInput, signal: AbortSignal): Promise<ServerRole>`
   - `replacePermissions(serverId: string, roleId: string, input: ReplaceRolePermissionsInput, signal: AbortSignal): Promise<ServerRole>`.
+  - `delete(serverId: string, input: DeleteRoleInput, signal: AbortSignal): Promise<void>`.
 - `RoleMembersAdapter`: `listMembers(serverId: string, roleId: string,
 cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
 - `RoleError` and `RoleErrorCode`: safe presentation feedback and its stable
@@ -47,8 +50,9 @@ cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
 - `validateRoleName(name: string)`, `validateRolePermissions(input: unknown)`,
   `createGatewayRolesAdapter`, `useRoleCatalog(serverId: string, adapter: RolesAdapter)`,
   `useCreateRole(serverId: string, adapter: RolesAdapter, onCreated?)`,
-  `useDefaultRole(serverId: string, adapter: RolesAdapter)`, and
+  `useDefaultRole(serverId: string, adapter: RolesAdapter)`,
   `useEditRolePermissions(role: ServerRole | undefined, adapter: RolesAdapter, onUpdated?)`,
+  `useDeleteRole(serverId: string, adapter: RolesAdapter, onReconcile?)`, and
   `useRoleMembers(serverId: string, roleId: string | null, adapter: RoleMembersAdapter)`.
 - `mergeRoleCatalog(catalogRoles, createdRole?)`: an immutable, ordered display
   merge for loaded catalog pages and the authoritative response from a
@@ -128,7 +132,13 @@ refresh the session or automatically retry.
 | Create              | `POST /api/v1/servers/{server_id}/roles` with exactly `{ "name": "..." }`                                                                          | `201` with one unwrapped seven-field role object.                                                                                       |
 | Select default      | `PUT /api/v1/servers/{server_id}/default-role` with exactly `{ "role_id": "<role-uuid>" }`                                                         | `200` with one unwrapped seven-field role object for the requested role and `is_default: true`.                                         |
 | Replace permissions | `PUT /api/v1/servers/{server_id}/roles/{role_id}/permissions` with exactly `{ "permissions": ["manage_messages", "view_channels"], "version": 7 }` | `200` with one unwrapped seven-field role object.                                                                                       |
+| Delete              | `DELETE /api/v1/servers/{server_id}/roles/{role_id}` with exactly `{ "version": <observed role version> }`                                         | Empty `204`; the adapter does not read a success body.                                                                                  |
 | Members             | `GET /api/v1/servers/{server_id}/roles/{role_id}/members?limit=50`, with an optional URL-encoded membership `cursor`                               | `200 { "members": [{ "membership_id": "...", "user_id": "..." }], "next_cursor": "..." }`; the continuation is `null` on the last page. |
+
+Deletion sends the `version` captured from the selected `ServerRole`. The
+adapter validates it as a positive safe integer before dispatch. Only an empty
+`204` acknowledges deletion; the adapter neither parses a success JSON body
+nor manufactures a version.
 
 Member pages are ordered by ascending membership UUID and contain only
 explicit assignments to current memberships. A default role does not itself
@@ -242,9 +252,11 @@ function useServerRoles(
 `loadMore`, and `refresh`. Each explicit load-more action requests one page.
 Duplicate same-turn paging is ignored; returned pages merge by ID and keep
 contract order. `refresh()` replaces accumulated pages and restarts at the
-first page. An invalid cursor disables continuation until that refresh. A
-transient read failure retains authorized rows for retry; session, permission,
-or resource loss clears them.
+first page. It remains a bounded read and does not fetch every page; a missing
+role on page one cannot establish that it is absent from the complete catalog.
+An invalid cursor disables continuation until that refresh. A transient read
+failure retains authorized rows for retry; session, permission, or resource
+loss clears them.
 
 `complete` records whether the retained catalog was established by a successful
 page response with no continuation cursor. It starts false before a page
@@ -341,6 +353,78 @@ older work; unmounting aborts pending requests, and late results cannot update
 the new scope. Renewal of an access token within the same logical session
 preserves hook state.
 
+### Role deletion
+
+`useDeleteRole(serverId: string, adapter: RolesAdapter, onReconcile?:
+(target: ServerRole) => void | Promise<void>)` accepts a selected role through
+`submit(role)` and returns `busy`, `deleted`, `error`, `refreshError`,
+`uncertain`, `acknowledged`, `submit`, `reset`, and `setAcknowledged`. It
+captures the role ID and observed version at submission, rejects a role from a
+different server, and locally protects a role already marked default. A
+synchronous action lock suppresses duplicate same-turn or while-busy submissions
+and remains held through the awaited reconciliation callback. A successful
+submission stays locked until `reset()`; only the acknowledged deletion sets
+`deleted`.
+
+The reconciliation callback is consumer-owned. It can refresh the bounded role
+catalog and, when a consumer already represents assignments, invalidate or
+reload that presentation from its owning source. For example, a consumer can
+pass an optional `refreshRepresentedAssignments(target)` function to the
+composition below:
+
+```tsx
+import { useMemo } from 'react';
+import {
+  createGatewayRolesAdapter,
+  useCreateRole,
+  useDeleteRole,
+  useRoleCatalog,
+  type ServerRole,
+} from '@discordia/shared';
+
+type RefreshRepresentedAssignments = (
+  target: ServerRole,
+) => void | Promise<void>;
+
+function useServerRoles(
+  serverId: string,
+  gatewayBaseUrl: string,
+  refreshRepresentedAssignments?: RefreshRepresentedAssignments,
+) {
+  const adapter = useMemo(
+    () => createGatewayRolesAdapter({ apiBaseUrl: gatewayBaseUrl }),
+    [gatewayBaseUrl],
+  );
+  const catalog = useRoleCatalog(serverId, adapter);
+  const creation = useCreateRole(serverId, adapter, () => catalog.refresh());
+  const deletion = useDeleteRole(serverId, adapter, async (target) => {
+    await catalog.refresh();
+    await refreshRepresentedAssignments?.(target);
+  });
+  return { catalog, creation, deletion };
+}
+```
+
+`refreshRepresentedAssignments` is an illustrative consumer-supplied callback,
+and Shared does not export that callback. Shared also exports `useRoleMembers`,
+backed by the separate `RoleMembersAdapter` capability, for bounded, read-only
+listing of explicit `RoleMember` references for one selected role. That reader
+is not automatically wired to deletion reconciliation. The consumer remains
+responsible for refreshing or invalidating any represented assignment
+presentation and for the callback's asynchronous side effects. Neither the
+reader nor the callback infers or changes overlapping grants.
+`catalog.refresh()` records a catalog read failure in `catalog.error` and still
+resolves; awaiting it does not turn that read failure into a rejected callback
+or set `deletion.refreshError`. A rejected consumer callback is reported
+separately in `deletion.refreshError` and cannot reverse the mutation result or
+trigger another DELETE.
+
+With a current callback, deletion reconciliation runs after an acknowledged
+`204`, a server-side default-role or version conflict, an unavailable response,
+or a dispatched outcome classified as uncertain. A `404` means the resource is
+unavailable; it does not prove this client deleted it. Reconciliation updates
+presentation only and never sends another mutation.
+
 ### Permission editing
 
 `useEditRolePermissions(role: ServerRole | undefined, adapter: RolesAdapter,
@@ -432,50 +516,52 @@ and [Mobile integration and acceptance status](../apps/mobile/docs/backend-integ
 `RoleError.message` is safe es-AR feedback. Consumers should branch on
 `RoleError.code`, never show upstream `detail` or raw exception text.
 
-| Code                          | Meaning                                                                                                      |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `session_expired`             | No active session, a replaced logical session, or Gateway `401`.                                             |
-| `forbidden`                   | Servers denied the requested role operation with `403`.                                                      |
-| `unavailable`                 | `404` for an inaccessible server or unavailable role.                                                        |
-| `invalid_input`               | Local name rejection or a `422` rejection for create or permission replacement.                              |
-| `invalid_cursor`              | `422` for a catalog continuation; refresh from page one.                                                     |
-| `invalid_selection`           | Malformed selection ID or Servers returned `422`; local candidate feedback uses `selectionError`.            |
-| `service_unavailable`         | `429`, or a `5xx` during catalog loading.                                                                    |
-| `network_error`               | Catalog network or deadline failure.                                                                         |
-| `unexpected_response`         | Malformed or unclassified catalog response.                                                                  |
-| `creation_uncertain`          | A dispatched POST whose result cannot be confirmed; it may have committed.                                   |
-| `default_selection_uncertain` | A dispatched default-selection PUT whose result cannot be confirmed; it may have committed.                  |
-| `version_conflict`            | The role version changed since the catalog was read; refresh and review before rebasing.                     |
-| `own_administrator_removal`   | Servers rejected removing administrator from a role assigned to the current actor.                           |
-| `conflict`                    | A permission-edit `409` did not match either published conflict selector; upstream text is not exposed.      |
-| `update_uncertain`            | A dispatched permission-replacement PUT whose result cannot be confirmed; it may have committed.             |
-| `cancelled`                   | A canceled read or write canceled before dispatch; dispatched writes use their operation's uncertainty code. |
+| Code                          | Meaning                                                                                                              |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `session_expired`             | No active session, a replaced logical session, or Gateway `401`.                                                     |
+| `forbidden`                   | Servers denied the requested role operation with `403`.                                                              |
+| `unavailable`                 | `404` for a missing or inaccessible server or role; it does not identify which client removed a role.                |
+| `invalid_input`               | Local name/version rejection, or a `422` rejection for create or permission replacement.                             |
+| `invalid_cursor`              | `422` for a catalog continuation; refresh from page one.                                                             |
+| `service_unavailable`         | `429` for role requests, or a `5xx` during catalog loading.                                                          |
+| `invalid_selection`           | Malformed selection ID or Servers returned `422`; local candidate feedback uses `selectionError`.                    |
+| `network_error`               | Catalog network or deadline failure.                                                                                 |
+| `unexpected_response`         | Malformed or unclassified catalog response.                                                                          |
+| `creation_uncertain`          | A dispatched POST whose result cannot be confirmed; it may have committed.                                           |
+| `default_selection_uncertain` | A dispatched default-selection PUT whose result cannot be confirmed; it may have committed.                          |
+| `default_role`                | A locally protected default role or the exact delete `409` detail `Default role cannot be deleted`.                  |
+| `version_conflict`            | The observed role version is stale; refresh and review before another delete or permission replacement.              |
+| `deletion_uncertain`          | A dispatched DELETE whose result cannot be confirmed; it may have committed.                                         |
+| `own_administrator_removal`   | Servers rejected removing administrator from a role assigned to the current actor.                                   |
+| `conflict`                    | A permission-edit `409` did not match either published conflict selector; upstream text is not exposed.              |
+| `update_uncertain`            | A dispatched permission-replacement PUT whose result cannot be confirmed; it may have committed.                     |
+| `cancelled`                   | A canceled read or a mutation canceled before dispatch; dispatched mutations use their operation's uncertainty code. |
 
 The adapter recognizes `200` for catalog, default selection, and permission
-replacement, and `201` for creation. Catalog `5xx` responses map to
-`service_unavailable`. A dispatched write with a network/deadline failure,
-cancellation after dispatch, malformed success, `5xx`, or unclassified status
-uses its operation's uncertainty code. Cancellation before dispatch is
-`cancelled`.
+replacement, `201` for creation, and an empty `204` for deletion. `401`, `403`,
+`404`, `422`, and `429` map to safe operation feedback. Catalog `5xx`
+responses map to `service_unavailable`. A dispatched mutation with a
+network/deadline failure, cancellation after dispatch, malformed success,
+`5xx`, or unclassified status uses its operation's uncertainty code. The
+adapter never retries a mutation; cancellation stops local waiting but cannot
+roll back a command Servers may already have committed.
 
 A create `409` is not a duplicate-name result because equal role names are
-valid. There is no request ID or exactly-once retry contract; every successful
-POST creates a new role ID. Cancellation stops local waiting but cannot roll
-back a role already committed by Servers.
-
-For permission replacement, the adapter recognizes the two published `409`
-details, `Role version conflict` and `Cannot remove your own administrator
-permission`, as `version_conflict` and `own_administrator_removal`. Any other
-or malformed `409` becomes the safe generic `conflict`; raw detail and
-exception text are never presentation feedback.
+valid. For deletion, only the exact `409` details `Default role cannot be
+deleted` and `Role version conflict` receive stable conflict codes; malformed
+or unknown details remain `deletion_uncertain`. For permission replacement,
+the exact details `Role version conflict` and `Cannot remove your own
+administrator permission` map to `version_conflict` and
+`own_administrator_removal`. Any other or malformed permission-edit `409`
+becomes the safe generic `conflict`; raw detail and exception text are never
+presentation feedback.
 
 After `version_conflict`, `conflict`, or `update_uncertain`, the edit hook keeps
 the desired draft and blocks another PUT until a fresh catalog result is
 reviewed and explicitly rebased with `resetFromRole`. A first-page refresh
 alone may not find a role from a later page; use the catalog's explicit
 `loadMore` flow before deciding that the role is missing. No error path
-automatically replays the replacement. A lost response or cancellation cannot
-undo a change that Servers already committed.
+automatically replays the replacement.
 
 After `creation_uncertain`, the hook keeps the draft and blocks another POST
 until the consumer obtains explicit acknowledgement with
@@ -485,13 +571,21 @@ guard. A subsequent intentional attempt may create another equal-named role;
 the earlier uncertainty also survives a definitive rejection of that attempt,
 so another submission requires acknowledgement again. A successful create
 remains locked until `reset()`.
+After `deletion_uncertain`, `useDeleteRole` similarly requires explicit
+`setAcknowledged(true)` before another intentional submission. `reset()` does
+not clear uncertainty, and a later definitive rejection does not erase an
+earlier uncertain deletion. A later authoritative `204` clears the uncertainty;
+a catalog page or a `404` cannot prove which client deleted the role.
 
 Requests capture `(userId, sessionId)` and ignore a response if that logical
 session is replaced. Same-session access-token renewal keeps hook state and
 does not retire the logical session; each new request reads the latest token.
-Server, role, adapter, or session replacement retires old work, and late
-results cannot update the new scope; unmounted consumers also ignore them. A
-request deadline covers both fetch and response body parsing.
+Server, role, adapter, session replacement, or unmount retires old work and
+late results cannot update the new scope. If retirement occurs after a consumer
+callback has started, its asynchronous side effects remain that consumer's
+responsibility. A request deadline covers fetch and response-body parsing.
+Cancellation after DELETE dispatch cannot undo a committed deletion and is
+reported as `deletion_uncertain`; cancellation before dispatch is `cancelled`.
 
 ## Real Gateway acceptance
 
@@ -501,10 +595,13 @@ temporary Compose state and databases, publishes Gateway on a dynamic loopback
 port, and removes its stack and temporary files on exit. It requires Python 3,
 OpenSSL, Node/npm with the committed lockfile installed, the Infra test
 environment and Compose files, and a compatible Servers checkout containing
-the DIS-174 role catalog fixtures, DIS-186 default-selection route, create and
-permission-replacement contracts, and test support. The runner verifies its
-required source files and reports App and build-context revisions; it does not
-pin a Servers SHA.
+the DIS-174 role catalog fixtures, DIS-186 default-selection route, DIS-190
+deletion contract, create and permission-replacement contracts, Gateway
+role-assignment route used by the live fixture, and test-support scripts. In
+this workspace, `discordia-servers` is the default input when it contains
+those files; the runner accepts any compatible source rather than pinning an
+issue-worktree SHA. It verifies required source files and reports App and
+build-context revisions.
 
 Set `WORKSPACE_ROOT` to the WSL path for the Discordia workspace, then run:
 
@@ -519,13 +616,18 @@ bash scripts/assert-role-gateway-contract.sh \
 Append `members` as a fourth argument to run the role-member pagination suite.
 That suite requires the current member-list, assignment, and removal routes;
 the default `catalog` suite covers catalog, creation, default selection, and
-permission replacement.
+permission replacement, and role deletion.
 
-The live suite uses the Shared Gateway adapter and exercises owner selection,
-same-role selection, refreshed catalog markers, ordinary-member denial,
-missing session, and inaccessible-server behavior alongside existing role
-catalog and creation cases. It calls Gateway for client acceptance; it does
-not substitute a direct Servers request.
+The catalog suite uses the Shared Gateway adapter and exercises owner default
+selection, same-role selection, refreshed catalog markers, and ordinary-member
+denial. It also replaces complete permission sets, covers no-op and stale
+version results, checks role-edit authorization and the own-administrator
+guard, and deletes an assigned non-default role with default-role and
+stale-version conflicts. The suite also checks unavailable responses, strict
+version-only input, and missing or revoked sessions alongside existing catalog
+and creation cases. The member suite exercises its paginated read independently.
+Both suites call Gateway for client acceptance; neither substitutes a direct
+Servers request.
 
 The driver supplies the dedicated Node Vitest suite with the test-only
 `DISCORDIA_ROLE_TEST_GATEWAY_URL` (the ephemeral public Gateway origin) and
@@ -536,7 +638,7 @@ configuration. Do not copy their generated values into an environment file or
 commit the state file.
 
 This isolated run builds selected source locally; it does not establish remote
-deployment or Web/Mobile screen or device acceptance.
+deployment or Web/Mobile screen or device acceptance, or deployment of DIS-190.
 
 ### DIS-179 acceptance record
 
@@ -563,10 +665,11 @@ passed.
 
 The test used a disposable local stack and cleaned its Compose project,
 temporary state, containers, and network. It proves the selected local
-Gateway-to-Servers behavior. It does not prove remote deployment, Web or Android
-screen/device acceptance, socket eviction, broker delivery, or proactive
-refresh on another client. A committed role change is reflected by the next
-authoritative Servers access query. The shared capability adds no production
-environment variables or migrations. Removing it from App does not revert a
-default already selected in Servers or delete grants already stored there;
-changing the default requires another authorized selection.
+Gateway-to-Servers behavior. It does not prove remote deployment, deployment
+of DIS-190, Web or Android screen/device acceptance, socket eviction, broker
+delivery, or proactive refresh on another client. A committed role change is
+reflected by the next authoritative Servers access query. The shared
+capability adds no production environment variables or migrations. Removing
+it from App does not restore deleted roles, revert a selected default, or
+delete grants already stored by Servers; changing the default requires another
+authorized selection.

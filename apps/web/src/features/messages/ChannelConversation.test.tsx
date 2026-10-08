@@ -101,9 +101,16 @@ describe('channel conversation', () => {
   });
 
   it('offers a focusable retry after the connection closes', async () => {
+    const retryHistory =
+      deferred<
+        Awaited<ReturnType<ChannelMessagesWithHistoryAdapter['loadHistory']>>
+      >();
     const listeners: ChannelMessagesListener[] = [];
     const adapter: ChannelMessagesWithHistoryAdapter = {
-      loadHistory: async () => ({ messages: [] }),
+      loadHistory: vi
+        .fn<ChannelMessagesWithHistoryAdapter['loadHistory']>()
+        .mockResolvedValueOnce({ messages: [] })
+        .mockReturnValueOnce(retryHistory.promise),
       connect: vi.fn(async (_context, listener) => {
         listeners.push(listener);
         listener.onStatus('connected');
@@ -111,16 +118,43 @@ describe('channel conversation', () => {
       }),
     };
     show(adapter);
-    await screen.findByText('Conectado');
+    await screen.findByText('Conectado', { selector: '[role="status"]' });
+    await screen.findByRole('heading', { name: 'Este canal recién empieza' });
 
     act(() => listeners[0].onStatus('closed'));
-    expect(screen.getByRole('status')).toHaveTextContent('Desconectado');
+    expect(
+      await screen.findByText('Desconectado', { selector: '[role="status"]' }),
+    ).toHaveTextContent('Desconectado');
     const retry = screen.getByRole('button', { name: 'Reintentar conexión' });
     retry.focus();
     expect(retry).toHaveFocus();
     fireEvent.click(retry);
     await waitFor(() => expect(adapter.connect).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole('status')).toHaveTextContent('Conectado');
+    await waitFor(() => expect(adapter.loadHistory).toHaveBeenCalledTimes(2));
+    const connected = await screen.findByText('Conectado', {
+      selector: '[role="status"]',
+    });
+    expect(
+      await screen.findByText('Cargando historial…', {
+        selector: '[role="status"]',
+      }),
+    ).toBeInTheDocument();
+    expect(connected).toHaveTextContent('Conectado');
+    expect(connected).toBeInTheDocument();
+
+    await act(async () => {
+      retryHistory.resolve({ messages: [] });
+      await retryHistory.promise;
+    });
+    expect(
+      screen.queryByText('Cargando historial…', {
+        selector: '[role="status"]',
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Este canal recién empieza' }),
+    ).toBeInTheDocument();
+    expect(adapter.connect).toHaveBeenCalledTimes(2);
   });
 
   it('retains the draft and hides transport details after a failed connection', async () => {

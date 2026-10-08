@@ -35,6 +35,7 @@ export {
 } from './roles/roles';
 export type {
   CreateRoleInput,
+  DeleteRoleInput,
   ReplaceRolePermissionsInput,
   RoleErrorCode,
   RoleMember,

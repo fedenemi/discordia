@@ -4,6 +4,7 @@ import {
   RoleError,
   validateRolePermissions,
   validateRoleName,
+  type DeleteRoleInput,
   type RoleMember,
   type RoleMemberPage,
   type RoleMembersAdapter,
@@ -193,13 +194,14 @@ function parseRoleMemberPage(
   return { members, nextCursor: value.next_cursor };
 }
 
-type RequestMethod = 'GET' | 'POST' | 'PUT';
+type RequestMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 type RequestPurpose =
   | 'catalog'
   | 'members'
   | 'create'
   | 'defaultRoleSelection'
-  | 'permissionReplacement';
+  | 'permissionReplacement'
+  | 'delete';
 
 function responseError(
   status: number,
@@ -232,6 +234,7 @@ function responseError(
     return new RoleError('default_selection_uncertain');
   if (purpose === 'permissionReplacement')
     return new RoleError('update_uncertain');
+  if (purpose === 'delete') return new RoleError('deletion_uncertain');
   return new RoleError('unexpected_response');
 }
 
@@ -248,9 +251,9 @@ function requireSessionIdentity(identity: SessionIdentity): void {
   if (!hasSession(identity)) throw new RoleError('session_expired');
 }
 
-/** Race fetch and JSON reading against both caller cancellation and the deadline.
- * Fetch implementations are allowed to ignore AbortSignal, so aborting alone
- * would leave a hook waiting forever and its operation lock held indefinitely.
+/** Bound the complete request window, including JSON error details, with the
+ * caller's cancellation and a 15-second deadline. Fetch implementations may
+ * ignore AbortSignal, so the explicit race also releases the hook's lock.
  */
 function openRequestWindow(callerSignal: AbortSignal): RequestWindow {
   const controller = new AbortController();
@@ -299,10 +302,14 @@ type Request = Readonly<{
   body?:
     | Readonly<{ name: string }>
     | Readonly<{ role_id: string }>
+    | Readonly<{ version: number }>
     | ReplaceRolePermissionsInput;
   hasCursor?: boolean;
 }>;
 
+/** Keep the public Gateway request authenticated and uncached. Mutation bodies
+ * contain only fields from their versioned role command contract.
+ */
 function requestInit(
   method: RequestMethod,
   signal: AbortSignal,
@@ -325,10 +332,11 @@ function requestInit(
 /** Execute one authenticated Gateway request. A changed login retires the
  * response after headers or body parsing; token renewal keeps the logical
  * (userId, sessionId) identity valid and the next request reads its new token.
- * The shared 15-second window covers fetch and JSON parsing. Creates, default
- * selection, and permission replacements are sent once: a
- * timeout or cancellation can follow a Servers commit. An uncertain permission
- * replacement requires a fresh catalog read and review before another edit.
+ * The shared 15-second window covers fetch and JSON parsing. Mutations are
+ * sent once: cancellation or a lost response can follow a Servers commit,
+ * and none of these operations has a retry key that proves ownership. An
+ * uncertain permission replacement requires a fresh catalog read and review
+ * before another edit.
  */
 async function request(
   fetcher: typeof fetch,
@@ -358,6 +366,10 @@ async function request(
   }
 }
 
+/** Accept only the operation's one authoritative success status. A DELETE
+ * acknowledges from an empty 204 without reading a body; its conflict detail
+ * is read inside the same deadline and only the two approved strings survive.
+ */
 async function sendRequest(
   fetcher: typeof fetch,
   baseUrl: string,
@@ -374,7 +386,12 @@ async function sendRequest(
   );
   requireSessionIdentity(identity);
   window.observeStatus(response.status);
-  const expectedStatus = operation.purpose === 'create' ? 201 : 200;
+  const expectedStatus =
+    operation.purpose === 'create'
+      ? 201
+      : operation.purpose === 'delete'
+        ? 204
+        : 200;
   if (response.status !== expectedStatus) {
     if (
       operation.purpose === 'permissionReplacement' &&
@@ -382,12 +399,16 @@ async function sendRequest(
     ) {
       await readPermissionConflict(response, identity);
     }
+    if (operation.purpose === 'delete' && response.status === 409) {
+      await readDeleteConflict(response, identity);
+    }
     throw responseError(
       response.status,
       operation.purpose,
       operation.hasCursor ?? false,
     );
   }
+  if (operation.method === 'DELETE') return undefined;
   let body: unknown;
   try {
     body = await response.json();
@@ -428,6 +449,31 @@ async function readPermissionConflict(
   throw new RoleError('conflict');
 }
 
+async function readDeleteConflict(
+  response: Response,
+  identity: SessionIdentity,
+): Promise<never> {
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    requireSessionIdentity(identity);
+    throw new RoleError('deletion_uncertain');
+  }
+  requireSessionIdentity(identity);
+  if (isRecord(body) && body.detail === 'Default role cannot be deleted') {
+    throw new RoleError('default_role');
+  }
+  if (isRecord(body) && body.detail === 'Role version conflict') {
+    throw new RoleError('version_conflict');
+  }
+  throw new RoleError('deletion_uncertain');
+}
+
+/** Keep transport failures safe while preserving uncertainty for dispatched
+ * mutations. The dispatch marker distinguishes caller cancellation before the
+ * request starts from cancellation after Servers may have committed it.
+ */
 function throwRequestFailure(
   error: unknown,
   operation: Request,
@@ -443,7 +489,12 @@ function throwRequestFailure(
   )
     throw new RoleError('conflict');
   const status = window.responseStatus();
-  const expectedStatus = operation.purpose === 'create' ? 201 : 200;
+  const expectedStatus =
+    operation.purpose === 'create'
+      ? 201
+      : operation.purpose === 'delete'
+        ? 204
+        : 200;
   if (status !== undefined && status !== expectedStatus && status !== 409) {
     throw responseError(
       status,
@@ -466,6 +517,7 @@ function uncertainCode(purpose: RequestPurpose): RoleError['code'] | undefined {
   if (purpose === 'create') return 'creation_uncertain';
   if (purpose === 'defaultRoleSelection') return 'default_selection_uncertain';
   if (purpose === 'permissionReplacement') return 'update_uncertain';
+  if (purpose === 'delete') return 'deletion_uncertain';
   return undefined;
 }
 
@@ -553,11 +605,32 @@ async function selectDefaultRoleOperation(
   return parseSelectedDefaultRole(value, serverId, input.roleId);
 }
 
-/** Build a role adapter for the public Gateway. The caller supplies the
- * platform's existing Gateway origin; this boundary reads the current in-memory
- * session and never accepts identity headers or a direct Servers address.
- * Member reads project only membership and user references; their pages are
- * separately authorized observations, not a snapshot or access lease.
+async function deleteRole(
+  fetcher: typeof fetch,
+  base: string,
+  serverId: string,
+  input: DeleteRoleInput,
+  signal: AbortSignal,
+): Promise<void> {
+  if (signal.aborted) throw new RoleError('cancelled');
+  if (!Number.isSafeInteger(input.version) || input.version < 1) {
+    throw new RoleError('invalid_input');
+  }
+  await request(fetcher, base, {
+    path: `/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(input.roleId)}`,
+    purpose: 'delete',
+    method: 'DELETE',
+    signal,
+    body: { version: input.version },
+  });
+}
+
+/** Build role and role-member adapters for the public Gateway. The caller
+ * supplies the platform's existing Gateway origin; this boundary reads the
+ * current in-memory session and never accepts identity headers or a direct
+ * Servers address. Member reads project only membership and user references;
+ * their pages are separately authorized observations, not a snapshot or an
+ * access lease.
  */
 export function createGatewayRolesAdapter({
   apiBaseUrl,
@@ -599,6 +672,8 @@ export function createGatewayRolesAdapter({
       selectDefaultRoleOperation(fetcher, base, serverId, input, signal),
     replacePermissions: (serverId, roleId, input, signal) =>
       replaceRolePermissions(fetcher, base, serverId, roleId, input, signal),
+    delete: (serverId, input, signal) =>
+      deleteRole(fetcher, base, serverId, input, signal),
     listMembers: (serverId, roleId, cursor, signal) =>
       listRoleMembers(fetcher, base, serverId, roleId, cursor, signal),
   };

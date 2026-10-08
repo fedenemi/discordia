@@ -39,15 +39,18 @@ if (
   typeof privateState !== 'object' ||
   !('server_id' in privateState) ||
   !('default_role_id' in privateState) ||
+  !('member_membership_id' in privateState) ||
   !('foreign_role_id' in privateState) ||
   typeof privateState.server_id !== 'string' ||
   typeof privateState.default_role_id !== 'string' ||
+  typeof privateState.member_membership_id !== 'string' ||
   typeof privateState.foreign_role_id !== 'string'
 ) {
   throw new Error('Role acceptance bootstrap metadata is incomplete.');
 }
 const server = privateState.server_id;
 const defaultId = privateState.default_role_id;
+const memberMembershipId = privateState.member_membership_id;
 const foreignId = privateState.foreign_role_id;
 const path = `/api/v1/servers/${server}/roles`;
 const requests: { method: string; path: string; status: number }[] = [];
@@ -121,7 +124,7 @@ beforeAll(async () => {
 afterAll(clearActiveSession);
 
 describe(
-  'App role adapter through real Gateway, Users and catalog/edit-capable Servers',
+  'App role adapter through real Gateway, Users and DIS-179 permissions plus DIS-190 deletion',
   { concurrent: false, shuffle: false },
   () => {
     it('creates one authoritative tail role, refreshes its ID and preserves the bootstrap default', async () => {
@@ -382,6 +385,188 @@ describe(
         catalog.roles.filter((role) => role.isDefault).map((role) => role.id),
       ).toEqual([created.id]);
     });
+
+    it('deletes an assigned non-default role once, refreshes the catalog, and preserves the overlapping default role', async () => {
+      setActiveSession(owner);
+      // Selection and denial acceptance above deliberately leave created as
+      // default. Start deletion acceptance only after restoring through Gateway
+      // and reading authoritative metadata; bootstrap objects are not a reset.
+      const restored = await adapter.selectDefault(
+        server,
+        { roleId: defaultId },
+        signal(),
+      );
+      expect(restored).toMatchObject({
+        id: defaultId,
+        isDefault: true,
+        permissions: baseline,
+        version: 1,
+      });
+      const baselineFirst = await adapter.list(server, null, signal());
+      const baselineLast = await adapter.list(
+        server,
+        baselineFirst.nextCursor,
+        signal(),
+      );
+      const deletionBaseline = [...baselineFirst.roles, ...baselineLast.roles];
+      expect(deletionBaseline).toHaveLength(54);
+      expect(
+        deletionBaseline
+          .filter((role) => role.isDefault)
+          .map((role) => role.id),
+      ).toEqual([defaultId]);
+      expect(deletionBaseline.find((role) => role.id === defaultId)).toEqual(
+        restored,
+      );
+      const refreshedCreated = deletionBaseline.find(
+        (role) => role.id === created.id,
+      );
+      if (!refreshedCreated) throw new Error('Deletion target is missing.');
+      expect(refreshedCreated).toEqual(created);
+      created = refreshedCreated;
+      const assigned = await adapter.create(
+        server,
+        { name: 'Assigned deletion fixture' },
+        signal(),
+      );
+      // The existing approved bodyless Gateway contract seeds the assignment.
+      // There is no App assignment reader or inferred effective-permission store.
+      const assignment = await publicFetch(
+        `${gateway.origin}/api/v1/servers/${server}/members/${memberMembershipId}/roles/${assigned.id}`,
+        {
+          method: 'PUT',
+          cache: 'no-store',
+          headers: { Authorization: `Bearer ${owner.accessToken}` },
+        },
+      );
+      expect(assignment.status).toBe(200);
+      expect(await assignment.json()).toMatchObject({
+        role_id: assigned.id,
+        membership_id: memberMembershipId,
+        assigned: true,
+      });
+      const before = requests.length;
+      expect(
+        await adapter.delete(
+          server,
+          { roleId: assigned.id, version: assigned.version },
+          signal(),
+        ),
+      ).toBeUndefined();
+      expect(requests.slice(before)).toEqual([
+        { method: 'DELETE', path: `${path}/${assigned.id}`, status: 204 },
+      ]);
+      setActiveSession(member);
+      const first = await adapter.list(server, null, signal());
+      const last = await adapter.list(server, first.nextCursor, signal());
+      const refreshed = [...first.roles, ...last.roles];
+      expect(refreshed).toHaveLength(54);
+      expect(refreshed.some((role) => role.id === assigned.id)).toBe(false);
+      expect(refreshed.find((role) => role.id === defaultId)).toMatchObject({
+        isDefault: true,
+        permissions: baseline,
+      });
+      setActiveSession(owner);
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const count = requests.length;
+        await expect(
+          adapter.delete(
+            server,
+            { roleId: assigned.id, version: assigned.version },
+            signal(),
+          ),
+        ).rejects.toMatchObject({ code: 'unavailable' });
+        expect(requests.slice(count)).toEqual([
+          { method: 'DELETE', path: `${path}/${assigned.id}`, status: 404 },
+        ]);
+      }
+    });
+
+    it('rejects the current default before stale version, and distinguishes a stale non-default revision', async () => {
+      setActiveSession(owner);
+      for (const version of [1, 2]) {
+        await expect(
+          adapter.delete(server, { roleId: defaultId, version }, signal()),
+        ).rejects.toMatchObject({ code: 'default_role' });
+        expect(requests.at(-1)?.status).toBe(409);
+      }
+      await expect(
+        adapter.delete(
+          server,
+          { roleId: created.id, version: created.version + 1 },
+          signal(),
+        ),
+      ).rejects.toMatchObject({ code: 'version_conflict' });
+      expect(requests.at(-1)?.status).toBe(409);
+      const first = await adapter.list(server, null, signal());
+      expect(first.roles.find((role) => role.id === created.id)).toEqual(
+        created,
+      );
+    });
+
+    it('denies member deletion and hides inaccessible scope without changing the catalog', async () => {
+      setActiveSession(member);
+      await expect(
+        adapter.delete(
+          server,
+          { roleId: created.id, version: created.version },
+          signal(),
+        ),
+      ).rejects.toMatchObject({ code: 'forbidden' });
+      expect(requests.at(-1)?.status).toBe(403);
+      setActiveSession(outsider);
+      await expect(
+        adapter.delete(
+          server,
+          { roleId: created.id, version: created.version },
+          signal(),
+        ),
+      ).rejects.toMatchObject({ code: 'unavailable' });
+      expect(requests.at(-1)?.status).toBe(404);
+      setActiveSession(owner);
+      await expect(
+        adapter.delete(
+          '00000000-0000-4000-8000-000000999999',
+          { roleId: created.id, version: created.version },
+          signal(),
+        ),
+      ).rejects.toMatchObject({ code: 'unavailable' });
+      expect(requests.at(-1)?.status).toBe(404);
+      expect(
+        (await adapter.list(server, null, signal())).roles.find(
+          (role) => role.id === created.id,
+        ),
+      ).toEqual(created);
+    });
+
+    it('validates observed deletion versions locally and enforces strict version-only input through Gateway', async () => {
+      setActiveSession(owner);
+      const before = requests.length;
+      await expect(
+        adapter.delete(server, { roleId: created.id, version: 0 }, signal()),
+      ).rejects.toMatchObject({ code: 'invalid_input' });
+      expect(requests).toHaveLength(before);
+      for (const body of [
+        { version: 0 },
+        { version: created.version, name: created.name },
+      ]) {
+        const response = await publicFetch(
+          `${gateway.origin}${path}/${created.id}`,
+          {
+            method: 'DELETE',
+            cache: 'no-store',
+            headers: {
+              Authorization: `Bearer ${owner.accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(body),
+          },
+        );
+        expect(response.status).toBe(422);
+        expect(response.headers.get('cache-control')).toBe('no-store');
+      }
+    });
+
     it('replaces the assignees complete grants, checks no-op and rejects stale writes before fresh access recomputation', async () => {
       const capability = async (actor: AuthenticatedSession) => {
         const response = await publicFetch(
@@ -463,7 +648,6 @@ describe(
       // Each GET recomputes a current hint; these observations are not a lease
       // or proof of broker delivery/socket eviction on another client.
     });
-
     it('rejects ordinary member and outsider edits without changing the role', async () => {
       setActiveSession(owner);
       const before = (await adapter.list(server, null, signal())).roles.find(
@@ -491,7 +675,6 @@ describe(
         ),
       ).toEqual(before);
     });
-
     it('hides foreign and missing role targets from authorized and outsider callers', async () => {
       // The isolated runner supplies a genuine role from its second server.
       for (const actor of [owner, outsider]) {
@@ -514,7 +697,6 @@ describe(
         }
       }
     });
-
     it('receives no-store 422 for invalid permission replacement transport without mutation', async () => {
       setActiveSession(owner);
       const before = (await adapter.list(server, null, signal())).roles.find(
@@ -549,7 +731,6 @@ describe(
         ),
       ).toEqual(before);
     });
-
     it('accepts an empty unassigned set and preserves an assigned administrators grants after the own-administrator 409', async () => {
       setActiveSession(owner);
       const empty = await adapter.replacePermissions(
@@ -610,6 +791,13 @@ describe(
           signal(),
         ),
       ).rejects.toMatchObject({ code: 'session_expired' });
+      await expect(
+        adapter.delete(
+          server,
+          { roleId: created.id, version: created.version },
+          signal(),
+        ),
+      ).rejects.toMatchObject({ code: 'session_expired' });
       expect(requests).toHaveLength(before);
       setActiveSession(member);
       await sessionClient.revokeCurrentSession(member.refreshToken);
@@ -633,6 +821,13 @@ describe(
       expect(requests.at(-1)?.status).toBe(401);
       await expect(
         adapter.selectDefault(server, { roleId: created.id }, signal()),
+      ).rejects.toMatchObject({ code: 'session_expired' });
+      await expect(
+        adapter.delete(
+          server,
+          { roleId: created.id, version: created.version },
+          signal(),
+        ),
       ).rejects.toMatchObject({ code: 'session_expired' });
       expect(requests.at(-1)?.status).toBe(401);
       setActiveSession(owner);

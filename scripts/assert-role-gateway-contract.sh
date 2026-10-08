@@ -47,13 +47,17 @@ done
 if ! grep -q 'class CreateRoleRequest' "$role_schemas" || \
   ! grep -q 'class RoleResponse' "$role_schemas" || \
   ! grep -q 'class RoleListResponse' "$role_schemas" || \
+  ! grep -q 'class DeleteRoleRequest' "$role_schemas" || \
   ! grep -q 'class ReplaceRolePermissionsRequest' "$role_schemas" || \
   ! grep -q 'async def create_role_endpoint' "$role_router" || \
   ! grep -q 'async def list_roles_endpoint' "$role_router" || \
+  ! grep -q 'async def select_default_role_endpoint' "$role_router" || \
+  ! grep -q 'async def delete_role_endpoint' "$role_router" || \
   ! grep -q 'async def replace_role_permissions_endpoint' "$role_router" || \
+  ! grep -q 'async def assign_role_endpoint' "$role_router" || \
   ! grep -q 'action == "contexts"' "$role_probe" || \
   ! grep -q 'action == "bootstrap"' "$role_probe"; then
-  echo 'The selected Servers checkout lacks the catalog/create/permission replacement contract or fixture entrypoints.' >&2
+  echo 'The selected Servers checkout lacks the catalog, create, selection, deletion, permission replacement, assignment, or fixture contracts.' >&2
   exit 2
 fi
 
@@ -238,7 +242,7 @@ PY
 fi
 
 # Bootstrap metadata is owned by the Servers container (mode 0600). Project
-# only the non-secret IDs into a runner-owned, private host file for Vitest.
+# only non-secret fixture IDs into a runner-owned, private host file for Vitest.
 host_state_file="$temporary_directory/role-session.json"
 : >"$host_state_file"
 chmod 600 "$host_state_file"
@@ -253,7 +257,7 @@ if [[ $suite == members ]]; then
     >"$host_state_file"
 else
   "${compose[@]}" exec -T servers python -c \
-    'import json; from pathlib import Path; state = json.loads(Path("/test-state/role-session.json").read_text()); print(json.dumps({key: state[key] for key in ("server_id", "default_role_id", "foreign_role_id")}))' \
+    'import json; from pathlib import Path; state = json.loads(Path("/test-state/role-session.json").read_text()); public = {key: state[key] for key in ("server_id", "default_role_id", "foreign_role_id")}; public["member_membership_id"] = "00000000-0000-4000-8000-000000001175"; print(json.dumps(public))' \
     >"$host_state_file"
 fi
 

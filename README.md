@@ -46,18 +46,20 @@ icon URLs appear in server navigation and detail.
 Shared role types, validation, the Gateway adapter, catalog display merge
 helper, and hooks support role catalogs, role creation, future-join selection,
 explicit member listing, complete explicit permission replacement, and
-separate default-role selection. Web and Android provide role panels from
-server detail; each platform owns its screens, navigation, and presentation.
-Member listing is read-only and does not assign or remove memberships. The
-default-role setting offers accessible choices, explicit save, refresh, and
-paging; it confirms the current marker after a read and reconciles uncertain
-outcomes with reads instead of resending a mutation. Changing the default
-affects future joins, not existing assignments, and the setting has no
-deletion action. Default-role runtime acceptance previously passed in a browser
-and Pixel Tablet emulator (Android 15/API 35); verification of this combined
-source is pending, and physical-device and spoken TalkBack checks remain
-unverified. See the [shared role guide](docs/roles-shared.md) for contracts,
-recovery flows, and [real-Gateway acceptance inputs and results](docs/roles-shared.md#real-gateway-acceptance),
+deletion requests for selected non-default roles. Web and Android provide role
+panels and a separate default-role setting from server detail; each platform
+owns its screens, navigation, and presentation. Member listing is read-only
+and does not assign or remove memberships. The default-role setting offers
+accessible choices, explicit save, refresh, and paging; it confirms the current
+marker after a read and reconciles uncertain outcomes with reads instead of
+resending a mutation. Changing the default affects future joins, not existing
+assignments. The default-role setting has no deletion action; deletion is
+exposed through Shared without adding a platform deletion screen. Default-role
+runtime acceptance previously passed in a browser and Pixel Tablet emulator
+(Android 15/API 35); verification of this combined source is pending, and
+physical-device and spoken TalkBack checks remain unverified. See the [shared
+role guide](docs/roles-shared.md) for contracts and recovery flows, the
+[real-Gateway acceptance inputs and results](docs/roles-shared.md#real-gateway-acceptance),
 and the [role UI guide](docs/roles-ui.md) for panel behavior and acceptance
 evidence. From the App repository root, run
 `bash scripts/assert-role-gateway-contract.sh` for catalog acceptance, or pass

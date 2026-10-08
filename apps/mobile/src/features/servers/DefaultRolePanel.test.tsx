@@ -55,6 +55,7 @@ function adapter(): RolesAdapter {
     create: vi.fn(),
     replacePermissions: vi.fn<RolesAdapter['replacePermissions']>(),
     selectDefault: vi.fn().mockResolvedValue(selectedDefault),
+    delete: vi.fn<RolesAdapter['delete']>().mockResolvedValue(undefined),
   };
 }
 function texts(root: TestInstance) {
