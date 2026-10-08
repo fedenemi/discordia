@@ -18,6 +18,7 @@ import {
   type InvitationsAdapter,
   type UnreadAdapter,
   type VoicePresenceAdapter,
+  type RolesAdapter,
   type InvitationRedemption,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
@@ -45,6 +46,7 @@ type AppProps = Readonly<{
   profileReader?: ProfileReader;
   profileUpdater?: ProfileUpdater;
   serversAdapter?: ServersAdapter;
+  rolesAdapter: RolesAdapter;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
@@ -133,6 +135,7 @@ export function App({
   profileReader,
   profileUpdater,
   serversAdapter,
+  rolesAdapter,
   messagesAdapter,
   invitationsAdapter,
   unreadAdapter,
@@ -239,6 +242,7 @@ export function App({
         logoutBusy={auth.busy}
         logoutError={auth.error}
         adapter={serversAdapter}
+        rolesAdapter={rolesAdapter}
         messagesAdapter={messagesAdapter}
         invitationsAdapter={invitationsAdapter}
         unreadAdapter={unreadAdapter}
