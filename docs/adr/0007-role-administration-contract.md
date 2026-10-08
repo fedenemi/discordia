@@ -4,7 +4,7 @@ Status: accepted as the shared v1 role contract. DIS-174 implements role
 creation and catalog reads, DIS-178 implements permission replacement,
 DIS-186 implements default selection, DIS-182 implements member role
 assignment and removal, and DIS-190 implements deletion of a permitted
-non-default role. Member-by-role listing remains future endpoint work.
+non-default role. DIS-194 implements bounded member-by-role listing.
 
 ## Context and scope
 
@@ -30,19 +30,22 @@ the complete explicit grant set and returns the common role object with status
 `/api/v1/servers/{server_id}/members/{membership_id}/roles/{role_id}` routes; both
 return `200` with the assignment outcome and committed `access_version`. DIS-190
 adds `DELETE /api/v1/servers/{server_id}/roles/{role_id}`, which requires the
-last observed role version and returns an empty `204` after commit. Member-by-role
-listing is not implemented. A role row does not itself grant authority, and
-existing channel-access policy does not implement this role-administration
-policy. See the current
+last observed role version and returns an empty `204` after commit. DIS-194
+adds `GET /api/v1/servers/{server_id}/roles/{role_id}/members`, returning
+`200` with a bounded read of explicit assignments to current membership
+incarnations. It checks current membership and role-management authority before
+scoped role and cursor lookup. The response contains only membership and user
+UUID references; the mutation grant ceiling does not apply. A role row does not
+itself grant authority, and existing channel-access policy does not implement
+this role-administration policy. See the current
 [community models](../../app/modules/community/models.py),
 [community repository](../../app/modules/community/repository.py),
 [public router](../../app/modules/community/router.py), and
 [public schemas](../../app/modules/community/schemas.py).
 
 This contract records the common role representation and authority rules.
-The DIS-174, DIS-178, DIS-182, DIS-186, and DIS-190 implementations expose
-their endpoint shapes in OpenAPI; only member-by-role listing remains future
-work, and its details stay with DIS-194:
+The DIS-174, DIS-178, DIS-182, DIS-186, DIS-190, and DIS-194 implementations
+expose their endpoint shapes in OpenAPI:
 
 | Operation | Endpoint owner | Status |
 | --- | --- | --- |
@@ -52,7 +55,7 @@ work, and its details stay with DIS-194:
 | Grant or remove a member's role | DIS-182 | Implemented: bodyless `PUT` and `DELETE`; see the assignment transport below. |
 | Select the default role | DIS-186 | Implemented: `PUT /api/v1/servers/{server_id}/default-role` |
 | Delete a role | DIS-190 | Implemented: `DELETE /api/v1/servers/{server_id}/roles/{role_id}` |
-| List members assigned to a role | DIS-194 | Future work |
+| List members assigned to a role | DIS-194 | Implemented: bounded `GET /api/v1/servers/{server_id}/roles/{role_id}/members`; see the member-list transport below. |
 
 DIS-175 consumes this contract through the shared role object. DIS-174 creates
 the role and catalog routes, DIS-178 adds permission replacement,
@@ -302,14 +305,34 @@ its separate event, publication, or consumer contract.
 Every current member may read the common role catalog metadata, including
 permission names and the default marker. Permission names are not credentials.
 Member-by-role enumeration requires owner, administrator, or manage_roles
-authority after current membership and active-server checks. That read may
-return Servers-owned membership_id and user_id references for current
-membership incarnations. Its endpoint issue owns ordering, query fields, and
-cursor shape, and must require bounded pagination rather than returning an
-unbounded member array. Do not enrich results by calling Users or reading
-another service's database. Do not return assignment audit actors or
-timestamps, email, account state, sessions, user profiles, invitations or
-tokens, private content, or effective channel decisions.
+authority after current membership and active-server checks; the mutation grant
+ceiling does not apply to this read. The endpoint
+`GET /api/v1/servers/{server_id}/roles/{role_id}/members` accepts a `limit`
+from 1 through 100 (default 50) and an optional membership UUID `cursor`.
+Unknown query fields and malformed values receive `422`.
+
+The response has exactly `members` and `next_cursor`; each member has exactly
+`membership_id` and `user_id`. It contains only Servers-owned references for current
+same-server assignments, ordered by ascending membership UUID. The query reads
+at most `limit + 1` rows and sets `next_cursor` to the last returned membership
+UUID only when another row exists. An empty role returns an empty
+`members` list and a null cursor. Default-role selection alone creates no
+assignment; join processing writes the selected default as an explicit
+assignment for a new membership. Leaving and rejoining creates a new membership
+incarnation without restoring old assignments.
+
+The service checks actor membership and authority before resolving the role or
+cursor. A supplied cursor must still be assigned to that same role by a current
+membership in that server; a missing, departed, unassigned, foreign-server, or
+other-role anchor returns `422 {"detail":"Invalid role member list cursor"}` after
+the role check. Clients restart at the first page. Each request rechecks
+authority and current assignments, so pages are not a snapshot or an
+authorization lease and a concurrent change may invalidate a later cursor.
+The read changes no assignments, role/default state, access versions, or outbox
+rows. Do not enrich results by calling Users or reading another service's
+database. Do not return assignment audit actors or timestamps, email, account
+state, sessions, user profiles, invitations or tokens, private content, or
+effective channel decisions.
 
 ## Shared denial and conflict outcomes
 
@@ -320,10 +343,11 @@ endpoint families not yet implemented describe their required contract.
 | Condition | HTTP outcome | Ordering and disclosure |
 | --- | --- | --- |
 | Server is missing, inaccessible, or suspended, or actor is not a current member | 404 {"detail":"Server not found"} | Do not resolve role or member targets first. |
-| Current member lacks role-management authority or fails the mutation grant ceiling | 403 {"detail":"Missing required permission"} | Do not disclose target attributes in the denial. |
+| Current member lacks owner, administrator, or manage_roles authority, or a mutation fails its grant ceiling | 403 {"detail":"Missing required permission"} | Enumeration requires role-management authority but has no mutation ceiling; do not disclose target attributes. |
 | Authorized actor targets an absent or cross-server role | 404 {"detail":"Role not found"} | A foreign UUID does not reveal its actual server. |
 | Authorized actor targets an absent, cross-server, or old-incarnation membership | 404 {"detail":"Member not found"} | Rejoining does not make an old membership ID current. |
 | Input is invalid, a permission name is unknown, or a version has the wrong type or range | 422 | Use safe validation responses; do not expose internal exception details. |
+| Role-member-list cursor is not a current assignment in the requested server and role | 422 {"detail":"Invalid role member list cursor"} | Validate after actor authority and scoped role checks; restart from the first page. |
 | Supplied role version is stale | 409 {"detail":"Role version conflict"} | Do not overwrite the newer role. Check the version before treating a replacement as identical. |
 | Deletion targets the current default role | 409 {"detail":"Default role cannot be deleted"} | Owner and administrator cannot bypass this guard; select another role first. |
 | Permission replacement removes administrator from a role assigned to the actor's current membership | 409 {"detail":"Cannot remove your own administrator permission"} | Preserve the DIS-60 acceptance rule even when the actor is owner or has another administrative grant. |
@@ -346,13 +370,37 @@ permission-specific state. DIS-174 applies this to role creation and catalog
 reads; DIS-186 applies it to default selection, including expected validation,
 identity, and domain errors; DIS-178 applies this to permission replacement,
 DIS-182 applies it to assignment success and expected errors, including
-malformed assignment paths; and DIS-190 applies it to deletion successes and
-expected validation, identity, and domain errors. Remaining role endpoints
-must follow the same rule. This does not retrofit cache behavior into
-unrelated routes. Gateway session and ingress errors remain at their existing
-boundary.
+malformed assignment paths; DIS-190 applies it to deletion successes and
+expected validation, identity, and domain errors; and DIS-194 applies it to
+member listing, including malformed path UUIDs. This does not retrofit cache
+behavior into unrelated routes. Gateway session and ingress errors remain at
+their existing boundary.
 
 ## Illustrative request and response fragments
+
+Member-by-role listing accepts an optional page size and membership UUID
+cursor. The cursor is a position, not an authorization token:
+
+`GET /api/v1/servers/{server_id}/roles/{role_id}/members?limit=50`
+
+```json
+{
+  "members": [
+    {
+      "membership_id": "00000000-0000-4000-8000-000000000001",
+      "user_id": "00000000-0000-4000-8000-000000000002"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+An empty role returns `{"members":[],"next_cursor":null}`. When another
+row exists, `next_cursor` is the last returned membership UUID. A cursor that no
+longer identifies an assigned current membership in this server and role
+returns `422 {"detail":"Invalid role member list cursor"}`; restart without a cursor.
+The endpoint returns only the two UUID references and uses
+`Cache-Control: no-store` on success and expected Servers-owned errors.
 
 These JSON values use fictitious canonical UUIDs and are syntactically complete
 where shown. Creation and default selection return the complete common role
@@ -513,11 +561,11 @@ conflicts:
 ## Implementation evidence and remaining endpoint coverage
 
 The links identify test sources for implemented role creation, catalog,
-permission replacement, default selection, assignment, and deletion routes,
-plus existing model, scope, access, and join behavior. They are coverage
-references, not claims that checks have passed. The final column records
-implemented DIS-174, DIS-178, DIS-182, DIS-186, and DIS-190 scope, plus the
-member-by-role endpoint work that remains future.
+permission replacement, default selection, assignment, deletion, and
+member-listing routes, plus existing model, scope, access, and join behavior.
+They are coverage references, not claims that checks have passed. The final
+column records implemented DIS-174, DIS-178, DIS-182, DIS-186, DIS-190, and
+DIS-194 scope.
 
 | Contract case | Current evidence | Implementation status and remaining work |
 | --- | --- | --- |
@@ -531,7 +579,8 @@ member-by-role endpoint work that remains future.
 | Permission-event publication and stable retry | [Community event tests](../../tests/modules/community/test_community_events.py). | DIS-178 verifies event selection, canonical UTC timestamps, the four-field role payload, and stable retry identity/content. No permission-event consumer is implemented here. |
 | Duplicate grant, absent removal, and atomic assignment intent | [Assignment router tests](../../tests/modules/community/test_member_role_router.py), [assignment integration tests](../../tests/integration/test_member_role_assignments.py), [assignment concurrency tests](../../tests/integration/test_member_role_concurrency.py), and the [Gateway assignment runner](../../scripts/assert-member-role-contract.sh). | DIS-182 implements checked no-ops and atomically commits each real pair change, one access-version increment, and one outbox intent. The integrated baseline supplies a conditional shared-worker publication attempt; DIS-182 adds no publisher, dependency, environment setting, or migration. |
 | Atomic role deletion and repeated request behavior | [Role-deletion service tests](../../tests/modules/community/test_role_deletion_service.py), [role-deletion integration tests](../../tests/integration/test_role_deletion.py), [role-deletion concurrency tests](../../tests/integration/test_role_deletion_concurrency.py), and the [Gateway role contract runner](../../scripts/assert-role-catalog-contract.sh). | DIS-190 removes assignments and grants atomically, advances access_version once, and stages one intent; authorized absent-role retries do not create another version increment or event. |
-| Safe catalog metadata and privileged member enumeration | [Role router tests](../../tests/modules/community/test_role_router.py), [catalog integration tests](../../tests/integration/test_role_catalog.py), and the [Gateway role runner](../../scripts/assert-role-catalog-contract.sh) with its [probe](../../scripts/support/role-catalog-probe.py). | DIS-186 and DIS-190 are included in the real Gateway role contract. DIS-194 still owns bounded member enumeration without audit, profile, or secret fields. |
+| Safe role catalog metadata | [Role router tests](../../tests/modules/community/test_role_router.py), [catalog integration tests](../../tests/integration/test_role_catalog.py), and the [Gateway role runner](../../scripts/assert-role-catalog-contract.sh) with its [probe](../../scripts/support/role-catalog-probe.py). | DIS-186 and DIS-190 are included in the real Gateway role contract; catalog reads expose metadata without member assignments. |
+| Bounded role-member listing and current membership incarnations | [Member-list schema tests](../../tests/modules/community/test_role_member_schemas.py), [router tests](../../tests/modules/community/test_role_member_router.py), [service tests](../../tests/modules/community/test_role_member_service.py), [PostgreSQL integration tests](../../tests/integration/test_role_members.py), and the [Gateway member-role runner](../../scripts/assert-member-role-contract.sh) with its [probe](../../scripts/support/member-role-probe.py). | DIS-194 checks authorization before role and cursor lookup, bounds and scopes explicit assignment pages, returns only membership/user references, and rechecks current state on each request. |
 
 DIS-174 covers role creation and catalog behavior. DIS-178 adds focused schema,
 router, service, PostgreSQL, concurrency, event-publication, and isolated Gateway
@@ -545,7 +594,10 @@ server-wide version increment, and one permissions_changed intent per committed
 deletion with the required server_id, access_version, actor_id, and UTC
 changed_at payload keys. These changes add no schema declaration or migration,
 dependency, environment variable, or client UI; the event producer adds no
-permission-change consumer.
+permission-change consumer. DIS-194 adds focused schema, router, service,
+PostgreSQL, and isolated Gateway coverage for the read endpoint. It adds no
+migration, dependency, environment variable, event, access-version change, or
+client UI.
 
 ## Consequences and compatibility
 
@@ -566,8 +618,8 @@ Role versions protect optimistic edits to one role row, including permission
 replacement and deletion; server access versions protect conservative
 server-wide invalidation ordering. Permission replacement uses both boundaries
 as described in [ADR 0006](0006-role-access-versioning.md). The current source
-documents creation, catalog reads, default selection, permission replacement,
-assignment/removal, and permitted non-default deletion. Member-by-role listing
-remains future work. Later changes to this v1 contract require coordination
-with the endpoint owners and direct App consumers before they publish an
-incompatible shape or authorization rule.
+documents creation, catalog reads, member-by-role listing, default selection,
+permission replacement, assignment/removal, and permitted non-default deletion.
+Later changes to this v1 contract require coordination with the endpoint owners
+and direct App consumers before they publish an incompatible shape or
+authorization rule.

@@ -30,10 +30,9 @@ the gateway or another service merely to avoid a contract.
 The shared role representation, administration rules, and member-data boundary
 are recorded in the [role administration contract](adr/0007-role-administration-contract.md).
 Servers remains the data and policy owner; future App Web and Mobile adapters
-consume role APIs through Gateway. Role creation, catalog, default selection,
-permission replacement, member assignment and removal, and role deletion are
-implemented in the live OpenAPI document; member-by-role listing remains future
-work.
+consume role APIs through Gateway. Role creation, catalog, member-by-role
+listing, default selection, permission replacement, member assignment and
+removal, and role deletion are implemented in the live OpenAPI document.
 
 ## Gateway contract
 
@@ -245,9 +244,37 @@ without changing the role's version. Pages are current reads, not a snapshot
 spanning requests.
 The UUID cursor is an ordering position rather than an authorization token, and
 catalog results expose no membership, profile, or assignment-audit data. Create,
-catalog, default-selection, and permission-replacement routes keep successful
-and expected error responses out of shared caches with `Cache-Control: no-store`;
-Gateway retains its existing session and ingress error boundary.
+catalog, default-selection, permission-replacement, and member-listing routes
+keep successful and expected error responses out of shared caches with
+`Cache-Control: no-store`; Gateway retains its existing session and ingress
+error boundary.
+
+### Member-by-role listing
+
+`GET /api/v1/servers/{server_id}/roles/{role_id}/members` returns a bounded
+`200` page from a Servers-owned read. The service checks active-server
+membership and owner, `administrator`, or `manage_roles` authority before
+resolving the scoped role and then the cursor. Enumeration does not apply the
+mutation grant ceiling.
+
+Cursor validation joins the requested role assignment to a current membership
+in the same server. The page query then joins explicit `MembershipRole` rows to
+current `Membership` rows and selects only `membership_id` and `user_id`.
+It orders by membership UUID and fetches at most `limit + 1` rows, so it can
+derive `next_cursor` without a total count or per-member query. The existing
+`ix_membership_roles_server_role_membership(server_id, role_id, membership_id)`
+index supports the scope, ordering, and forward cursor; this endpoint adds no
+schema or index.
+
+Default-role selection is not itself an assignment; join processing writes the
+selected default as an explicit assignment for a new membership. Membership
+departure removes that incarnation's assignments, so a later join with a new
+membership UUID does not restore them. Each page repeats authorization and reads
+current assignments independently. A concurrent change may invalidate
+a cursor with `422 {"detail":"Invalid role member list cursor"}`; clients restart
+from the first page. Pages are not a snapshot or an authorization lease. The
+read does not change assignments, role/default state, access versions, or
+outbox rows.
 
 ### Default-role selection
 

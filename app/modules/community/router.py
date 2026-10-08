@@ -30,6 +30,7 @@ from app.modules.community.roles import (
     assign_role,
     create_role,
     delete_role,
+    list_role_members,
     list_roles,
     remove_role,
     replace_role_permissions,
@@ -60,6 +61,8 @@ from app.modules.community.schemas import (
     ReplaceRolePermissionsRequest,
     RoleListQuery,
     RoleListResponse,
+    RoleMemberListQuery,
+    RoleMemberListResponse,
     RoleResponse,
     SelectDefaultRoleRequest,
     ServerListQuery,
@@ -417,6 +420,41 @@ async def list_roles_endpoint(
 ) -> RoleListResponse:
     """Keep current membership-dependent catalog pages out of shared caches."""
     result = await list_roles(session, user_id, server_id, query.limit, query.cursor)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.get(
+    "/{server_id}/roles/{role_id}/members",
+    response_model=RoleMemberListResponse,
+    summary="List members assigned to a server role",
+    description=(
+        "Return bounded, explicitly assigned current membership and user references. "
+        "The actor must be a current member with owner, administrator, or manage_roles "
+        "authority; role grants do not impose the mutation delegation ceiling. Pages "
+        "are ordered by membership UUID and reflect current state independently. A "
+        "missing or no-longer-assigned cursor returns 422; restart from the first page. "
+        "Default selection alone is not an assignment. Results omit profiles and audit data."
+    ),
+    responses={
+        401: {"description": "Invalid trusted user identity"},
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server not found or role not found"},
+        422: {"description": "Invalid query, UUID, or role member list cursor"},
+    },
+)
+async def list_role_members_endpoint(
+    server_id: UUID,
+    role_id: UUID,
+    query: Annotated[RoleMemberListQuery, Query()],
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> RoleMemberListResponse:
+    """Delegate role-member policy and keep its references out of shared caches."""
+    result = await list_role_members(
+        session, user_id, server_id, role_id, query.limit, query.cursor
+    )
     response.headers["Cache-Control"] = "no-store"
     return result
 

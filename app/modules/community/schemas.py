@@ -511,6 +511,35 @@ class RoleListResponse(BaseModel):
     next_cursor: UUID | None
 
 
+class RoleMemberResponse(BaseModel):
+    """Expose only references to a currently assigned membership and its user."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    membership_id: UUID
+    user_id: UUID
+
+
+class RoleMemberListQuery(BaseModel):
+    """Bound one current assignment page with a membership UUID anchor."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=100, description="Maximum number of members to return")
+    cursor: UUID | None = Field(
+        default=None, description="Membership UUID returned as next_cursor by the preceding page"
+    )
+
+
+class RoleMemberListResponse(BaseModel):
+    """Return a bounded page of explicit assignments without private user data."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    members: list[RoleMemberResponse]
+    next_cursor: UUID | None
+
+
 class MemberRoleResponse(BaseModel):
     """Expose only the committed role-assignment outcome and access fence."""
 

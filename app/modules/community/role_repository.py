@@ -1,8 +1,9 @@
-"""Persist server-scoped role creation, catalog, edits, assignments, and deletion.
+"""Persist scoped role catalog, member pages, edits, assignments, and deletion.
 
 The application service owns membership and grant policy. This adapter uses the
-active server row as a mutation fence, then locks scoped child rows in stable
-order. Role, assignment, server-version, and outbox state stays in the
+current scoped rows for reads and bounds role and explicit member pages.
+Mutations use the active server row as a fence, then lock scoped child rows in
+stable order. Role, assignment, server-version, and outbox state stays in the
 caller-owned transaction. Default selection changes only the future-join
 pointer; permission replacement and deletion keep grants, versions, and
 invalidation intent together.
@@ -171,12 +172,44 @@ async def find_role(
 ) -> Role | None:
     """Resolve a role only inside the requested server's scope.
 
-    Catalog callers check membership before looking up a cursor; mutation
+    Catalog callers check membership before resolving a cursor, and role-member
+    listing checks management authority before resolving its target. Mutation
     callers also check authority before resolving a target. The scoped query
     makes a foreign role indistinguishable from an absent role.
     """
     result = await session.execute(
         select(Role).where(Role.server_id == server_id, Role.id == role_id)
+    )
+    return result.scalar_one_or_none()
+
+
+async def find_role_member_cursor(
+    session: AsyncSession,
+    server_id: UUID,
+    role_id: UUID,
+    cursor: UUID,
+) -> UUID | None:
+    """Accept only an assigned anchor from a current membership in this server.
+
+    The scoped join makes departed, foreign, unassigned, and differently
+    assigned UUIDs indistinguishable. The composite assignment index supports
+    the lookup, and the service calls it only after actor and role checks.
+    """
+    result = await session.execute(
+        select(MembershipRole.membership_id)
+        .join(
+            Membership,
+            and_(
+                Membership.id == MembershipRole.membership_id,
+                Membership.server_id == MembershipRole.server_id,
+            ),
+        )
+        .where(
+            MembershipRole.server_id == server_id,
+            MembershipRole.role_id == role_id,
+            MembershipRole.membership_id == cursor,
+            Membership.server_id == server_id,
+        )
     )
     return result.scalar_one_or_none()
 
@@ -321,6 +354,44 @@ async def read_role_page(
         for role_id, permission in rows:
             grants[role_id].append(permission)
     return roles, grants, has_more
+
+
+async def read_role_member_page(
+    session: AsyncSession,
+    server_id: UUID,
+    role_id: UUID,
+    limit: int,
+    cursor: UUID | None,
+) -> list[tuple[UUID, UUID]]:
+    """Read one bounded page of explicit assignments as membership/user IDs.
+
+    The existing ``(server_id, role_id, membership_id)`` index supports the
+    scope, UUID order, and forward cursor. Joining current memberships excludes
+    stale incarnations, while selecting only the two public references avoids
+    assignment audit and profile data. A ``limit + 1`` sentinel reveals another
+    page without a count; each request remains an independent current read.
+    """
+    statement = (
+        select(MembershipRole.membership_id, Membership.user_id)
+        .join(
+            Membership,
+            and_(
+                Membership.id == MembershipRole.membership_id,
+                Membership.server_id == MembershipRole.server_id,
+            ),
+        )
+        .where(
+            MembershipRole.server_id == server_id,
+            MembershipRole.role_id == role_id,
+            Membership.server_id == server_id,
+        )
+    )
+    if cursor is not None:
+        statement = statement.where(MembershipRole.membership_id > cursor)
+    result = await session.execute(
+        statement.order_by(MembershipRole.membership_id).limit(limit + 1)
+    )
+    return [(membership_id, user_id) for membership_id, user_id in result.all()]
 
 
 async def lock_assignment_memberships(

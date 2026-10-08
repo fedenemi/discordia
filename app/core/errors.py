@@ -1,9 +1,9 @@
 """Translate administrative failures and prevent scoped results being cached.
 
-Staff, role-catalog, default-selection, role-edit and deletion, and
-member-assignment responses must never enter shared caches, including expected
-validation and identity failures. Other routes retain FastAPI's existing
-exception behavior.
+Staff, role-catalog, member-listing, default-selection, role-edit and deletion,
+and member-assignment responses must never enter shared caches, including
+expected validation and identity failures. Other routes retain FastAPI's
+existing exception behavior.
 """
 
 from fastapi import FastAPI, Request
@@ -37,7 +37,11 @@ def _is_administrative_path(request: Request) -> bool:
     return (
         (len(segments) == 6 and segments[5] in {"roles", "default-role"})
         or (len(segments) == 7 and segments[5] == "roles")
-        or (len(segments) == 8 and segments[5] == "roles" and segments[7] == "permissions")
+        or (
+            len(segments) == 8
+            and segments[5] == "roles"
+            and segments[7] in {"permissions", "members"}
+        )
         or (
             len(segments) == 9
             and segments[1:4] == ["api", "v1", "servers"]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Assert assignments through real sessions and uniquely isolated Users/Gateway/Servers.
+# Assert assignments and member enumeration through isolated Users/Gateway/Servers.
 set -Eeuo pipefail
 umask 077
 
@@ -78,6 +78,9 @@ stage=disposable-membership-and-role-fixtures
 INSERT INTO memberships (id, server_id, user_id)
 SELECT '00000000-0000-4000-8000-000000001175', id, '00000000-0000-4000-8000-000000000175'
 FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+INSERT INTO memberships (id, server_id, user_id)
+SELECT '00000000-0000-4000-8000-000000001180', id, '00000000-0000-4000-8000-000000000180'
+FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
 INSERT INTO roles (id, server_id, name, hierarchy_position)
 SELECT fixture.id::uuid, servers.id, fixture.name, fixture.position
 FROM servers CROSS JOIN (VALUES
@@ -93,7 +96,7 @@ INSERT INTO role_permissions (role_id, permission) VALUES
 ('00000000-0000-4000-8000-000000003182', 'manage_messages');
 SQL
 
-stage=assignment-access-retries-and-forgery
+stage=assignment-enumeration-access-retries-and-forgery
 "${compose[@]}" exec -T servers python /test-support/member-role-probe.py verify
 stage=revoked-native-session
 "${compose[@]}" exec -T servers python /test-support/member-role-probe.py revoked
