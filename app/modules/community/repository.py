@@ -333,6 +333,62 @@ def _permission_grant_exists(membership_id, server_id, permission: str):
     )
 
 
+_MEMBER_PERMISSIONS_REQUIRING_VISIBILITY = frozenset(
+    {"send_messages", "connect_voice", "speak", "manage_messages"}
+)
+_MEMBER_PERMISSIONS_RESTRICTED_WHILE_MUTED = frozenset({"send_messages", "speak"})
+
+
+def can_server_permission(
+    grants: set[str],
+    permission: str,
+    is_owner: bool,
+    is_administrator: bool,
+    *,
+    muted: bool = False,
+) -> bool:
+    """Evaluate current server grant prerequisites shared by access reads.
+
+    This deliberately excludes channel kind, resource scope, hierarchy, and
+    operation guards. Visibility and mute rules are also consumed by the SQL
+    access predicates below, keeping this presentation aligned with execution.
+    """
+    if muted and permission in _MEMBER_PERMISSIONS_RESTRICTED_WHILE_MUTED:
+        return False
+    if is_owner or is_administrator:
+        return True
+    return permission in grants and (
+        permission not in _MEMBER_PERMISSIONS_REQUIRING_VISIBILITY or "view_channels" in grants
+    )
+
+
+def can_view_channels(grants: set[str], is_owner: bool, is_administrator: bool) -> bool:
+    """Report the server grant prerequisite for visibility, not channel access."""
+    return can_server_permission(grants, "view_channels", is_owner, is_administrator)
+
+
+def can_send_messages(
+    grants: set[str], is_owner: bool, is_administrator: bool, *, muted: bool
+) -> bool:
+    """Apply visibility and current-mute prerequisites for server message eligibility."""
+    return can_server_permission(grants, "send_messages", is_owner, is_administrator, muted=muted)
+
+
+def can_connect_voice(grants: set[str], is_owner: bool, is_administrator: bool) -> bool:
+    """Apply the maintained visibility prerequisite for voice connection eligibility."""
+    return can_server_permission(grants, "connect_voice", is_owner, is_administrator)
+
+
+def can_speak(grants: set[str], is_owner: bool, is_administrator: bool, *, muted: bool) -> bool:
+    """Apply visibility and current-mute prerequisites for server speak eligibility."""
+    return can_server_permission(grants, "speak", is_owner, is_administrator, muted=muted)
+
+
+def can_manage_messages(grants: set[str], is_owner: bool, is_administrator: bool) -> bool:
+    """Apply the maintained visibility prerequisite for message moderation eligibility."""
+    return can_server_permission(grants, "manage_messages", is_owner, is_administrator)
+
+
 def _channel_access_filter(permission: str):
     """Build the owner-or-role authorization predicate for access queries.
 
@@ -350,7 +406,7 @@ def _channel_access_filter(permission: str):
     owner = Membership.id == Server.owner_membership_id
     administrator = _permission_grant_exists(Membership.id, Server.id, "administrator")
     view_channels = _permission_grant_exists(Membership.id, Server.id, "view_channels")
-    if permission in ("send_messages", "connect_voice", "speak", "manage_messages"):
+    if permission in _MEMBER_PERMISSIONS_REQUIRING_VISIBILITY:
         requested_grant = _permission_grant_exists(Membership.id, Server.id, permission)
         return or_(owner, administrator, and_(view_channels, requested_grant))
     return or_(owner, administrator, view_channels)
@@ -393,7 +449,7 @@ async def find_internal_channel_access(
     ownership, permission, channel kind, and access version together.
     """
     access_conditions = [Server.suspended_at.is_(None), _channel_access_filter(permission)]
-    if permission in ("send_messages", "speak"):
+    if permission in _MEMBER_PERMISSIONS_RESTRICTED_WHILE_MUTED:
         access_conditions.append(~_active_mute_exists())
     if server_id is not None:
         access_conditions.append(Server.id == server_id)
@@ -638,9 +694,11 @@ async def get_effective_permissions(
 ) -> tuple[bool, set[str]]:
     """Return ownership status and the union of granted permissions for a member.
 
-    Joins membership, assigned roles, and role permissions to compute the
-    effective permission set.  Also checks whether the member holds the
-    server's owner membership.
+    The membership lookup binds the actor to its current server incarnation and
+    compares that ID with ``owner_membership_id``. The grant query is distinct
+    in PostgreSQL so repeated permissions across many assigned roles produce at
+    most the fixed allowlist in Python; callers still apply their own current
+    authority policy to this explicit union.
     """
     # 1. Find the member's membership and check ownership.
     membership_stmt = (
@@ -663,6 +721,8 @@ async def get_effective_permissions(
             MembershipRole.membership_id == membership_id,
             MembershipRole.server_id == server_id,
         )
+        .distinct()
+        .order_by(RolePermission.permission)
     )
     perm_rows = await session.execute(perm_stmt)
     permissions = {row[0] for row in perm_rows}

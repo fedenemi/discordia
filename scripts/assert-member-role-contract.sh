@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Assert assignments through real sessions and uniquely isolated Users/Gateway/Servers.
+# Assert assignments and member enumeration through isolated Users/Gateway/Servers.
 set -Eeuo pipefail
 umask 077
 
@@ -78,6 +78,9 @@ stage=disposable-membership-and-role-fixtures
 INSERT INTO memberships (id, server_id, user_id)
 SELECT '00000000-0000-4000-8000-000000001175', id, '00000000-0000-4000-8000-000000000175'
 FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+INSERT INTO memberships (id, server_id, user_id)
+SELECT '00000000-0000-4000-8000-000000001180', id, '00000000-0000-4000-8000-000000000180'
+FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
 INSERT INTO roles (id, server_id, name, hierarchy_position)
 SELECT fixture.id::uuid, servers.id, fixture.name, fixture.position
 FROM servers CROSS JOIN (VALUES
@@ -93,8 +96,28 @@ INSERT INTO role_permissions (role_id, permission) VALUES
 ('00000000-0000-4000-8000-000000003182', 'manage_messages');
 SQL
 
-stage=assignment-access-retries-and-forgery
+stage=assignment-enumeration-access-retries-and-forgery
 "${compose[@]}" exec -T servers python /test-support/member-role-probe.py verify
+stage=privileged-member-read-contract
+"${compose[@]}" exec -T servers python /test-support/member-role-probe.py reads
+stage=committed-mutation-refresh-failure
+"${compose[@]}" stop users >/dev/null
+"${compose[@]}" exec -T servers python /test-support/member-role-probe.py unavailable
+"${compose[@]}" up --detach --wait users
+stage=departed-incarnation-fixture
+"${compose[@]}" exec -T servers-db-test sh -c \
+  'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL' >/dev/null
+BEGIN;
+-- Fixture-only departure/rejoin; all tested reads and role mutations use HTTP.
+DELETE FROM memberships WHERE id = '00000000-0000-4000-8000-000000001175';
+INSERT INTO memberships (id, server_id, user_id)
+SELECT '00000000-0000-4000-8000-000000001277', server_id,
+       '00000000-0000-4000-8000-000000000175'
+FROM memberships WHERE id = '00000000-0000-4000-8000-000000001180';
+COMMIT;
+SQL
+stage=stale-incarnation-read
+"${compose[@]}" exec -T servers python /test-support/member-role-probe.py stale-incarnation
 stage=revoked-native-session
 "${compose[@]}" exec -T servers python /test-support/member-role-probe.py revoked
 echo 'Member role Gateway contract passed.'

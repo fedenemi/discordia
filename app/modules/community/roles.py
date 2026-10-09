@@ -1,11 +1,12 @@
-"""Apply current member policy for role creation, edits, selection, reads, assignment, and deletion.
+"""Apply current Servers policy for role changes and scoped reads.
 
 Routers delegate transport validation here, and persistence stays in
 role_repository. Mutations take the active server fence before rechecking
-current authority and resolving targets; catalog reads check membership before
-looking up role data. Default selection changes future-join policy, while
-assignment, permission replacement, and deletion commit their access-version
-and invalidation intent with the corresponding role state.
+current authority and resolving targets; catalog and privileged member reads
+check current membership and authority before looking up scoped role data.
+Default selection changes future-join policy, while assignment, permission
+replacement, and deletion commit their access-version and invalidation intent
+with the corresponding role state.
 """
 
 from datetime import UTC, datetime
@@ -22,6 +23,8 @@ from app.modules.community.schemas import (
     MemberRoleResponse,
     ReplaceRolePermissionsRequest,
     RoleListResponse,
+    RoleMemberListResponse,
+    RoleMemberResponse,
     RoleResponse,
     SelectDefaultRoleRequest,
 )
@@ -459,6 +462,49 @@ async def list_roles(
     ]
     next_cursor = response_roles[-1].id if has_more and response_roles else None
     return RoleListResponse(roles=response_roles, next_cursor=next_cursor)
+
+
+async def list_role_members(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+    role_id: UUID,
+    limit: int = 50,
+    cursor: UUID | None = None,
+) -> RoleMemberListResponse:
+    """List explicit assignments after current member-management checks.
+
+    Membership, active-server status, and owner/administrator/manage_roles
+    authority are checked before the role or cursor so denied actors cannot
+    discover either target. Enumeration has no mutation grant ceiling because
+    reading does not delegate a role's permissions. The result exposes only
+    current membership and user references; the membership UUID ties an
+    assignment to one incarnation, so leaving and rejoining does not restore it.
+    Each page rechecks authority and current assignments independently. A change
+    can invalidate the cursor, and the listing is neither a snapshot nor a lease.
+    """
+    await _require_role_manager(session, user_id, server_id)
+    role = await role_repository.find_role(session, server_id, role_id)
+    if role is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
+
+    if cursor is not None:
+        anchor = await role_repository.find_role_member_cursor(session, server_id, role_id, cursor)
+        if anchor is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Invalid role member list cursor",
+            )
+
+    rows = await role_repository.read_role_member_page(session, server_id, role_id, limit, cursor)
+    has_more = len(rows) > limit
+    selected = rows[:limit]
+    members = [
+        RoleMemberResponse(membership_id=membership_id, user_id=member_user_id)
+        for membership_id, member_user_id in selected
+    ]
+    next_cursor = members[-1].membership_id if has_more and members else None
+    return RoleMemberListResponse(members=members, next_cursor=next_cursor)
 
 
 async def _lock_member_role_context(

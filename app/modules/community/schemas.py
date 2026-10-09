@@ -19,20 +19,28 @@ from pydantic import (
     model_validator,
 )
 
+from app.modules.community import member_read_schemas as _member_read_schemas
+
+MemberPermissionEligibility = _member_read_schemas.MemberPermissionEligibility
+MemberPermissionPresentation = _member_read_schemas.MemberPermissionPresentation
+MemberReadCursor = _member_read_schemas.MemberReadCursor
+MemberReadQuery = _member_read_schemas.MemberReadQuery
+MemberReadVersion = _member_read_schemas.MemberReadVersion
+MemberRoleSnapshotPage = _member_read_schemas.MemberRoleSnapshotPage
+RoleManagementMember = _member_read_schemas.RoleManagementMember
+RoleManagementMemberPage = _member_read_schemas.RoleManagementMemberPage
+RolePermissionName = _member_read_schemas.RolePermissionName
+_MAX_ACCESS_VERSION = _member_read_schemas._MAX_ACCESS_VERSION
+_MEMBER_READ_CURSOR_FIELDS = _member_read_schemas._MEMBER_READ_CURSOR_FIELDS
+_canonical_member_read_uuid = _member_read_schemas._canonical_member_read_uuid
+_member_cursor_json_object = _member_read_schemas._member_cursor_json_object
+_validate_member_read_cursor = _member_read_schemas._validate_member_read_cursor
+_validate_member_read_version = _member_read_schemas._validate_member_read_version
+decode_member_read_cursor = _member_read_schemas.decode_member_read_cursor
+encode_member_read_cursor = _member_read_schemas.encode_member_read_cursor
+
 AccessPermission = Literal[
     "view_channels", "send_messages", "connect_voice", "speak", "manage_messages"
-]
-RolePermissionName = Literal[
-    "administrator",
-    "ban_members",
-    "connect_voice",
-    "create_invites",
-    "manage_channels",
-    "manage_messages",
-    "manage_roles",
-    "send_messages",
-    "speak",
-    "view_channels",
 ]
 
 _CURSOR_PREFIX = "v1."
@@ -508,6 +516,35 @@ class RoleListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     roles: list[RoleResponse]
+    next_cursor: UUID | None
+
+
+class RoleMemberResponse(BaseModel):
+    """Expose only references to a currently assigned membership and its user."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    membership_id: UUID
+    user_id: UUID
+
+
+class RoleMemberListQuery(BaseModel):
+    """Bound one current assignment page with a membership UUID anchor."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=100, description="Maximum number of members to return")
+    cursor: UUID | None = Field(
+        default=None, description="Membership UUID returned as next_cursor by the preceding page"
+    )
+
+
+class RoleMemberListResponse(BaseModel):
+    """Return a bounded page of explicit assignments without private user data."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    members: list[RoleMemberResponse]
     next_cursor: UUID | None
 
 

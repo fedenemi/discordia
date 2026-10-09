@@ -6,7 +6,9 @@ the role-permission replacement producer; and DIS-190 persists role-deletion
 intents with the state and access-version updates. The existing publisher maps
 and selects this event type and calls the configured transport when the
 RabbitMQ worker starts. Focused publisher tests use a mock and do not establish
-RabbitMQ delivery. No permission-change consumer is implemented.
+RabbitMQ delivery. DIS-277 adds read-only member and assignment snapshots; it
+does not change mutation acknowledgements, event payloads, or add a consumer.
+No permission-change consumer is implemented.
 
 The deletion route and its server-first persistence flow are described in the
 [role administration architecture](../architecture.md#role-administration)
@@ -207,6 +209,66 @@ does not demonstrate that RabbitMQ received the event. The schema allowlist
 alone did not enable delivery. Required consumer bindings
 must exist before relying on mandatory publication.
 
+### Read snapshots and continuation
+
+DIS-277 exposes the same server revision through
+`GET /api/v1/servers/{server_id}/members` and
+`GET /api/v1/servers/{server_id}/members/{membership_id}/roles`. These routes
+do not mutate assignments or create version or outbox state. Each request uses
+one operation-scoped PostgreSQL `REPEATABLE READ READ ONLY` transaction.
+`SET TRANSACTION` configures the isolation and read-only mode before any data
+query. PostgreSQL establishes the repeatable-read snapshot at the first
+non-transaction-control statement, the actor-data query here; actor membership
+and authority, target and cursor resolution, identity, revision, assignments,
+ownership, grant union, and mute row state then share that snapshot. The service
+rolls back and releases that transaction on success, error, or cancellation; it
+does not take the role-mutation fence or change engine-wide isolation. The
+[role administration architecture](../architecture.md#current-member-and-role-reads)
+records the page query and existing-index bounds.
+
+New read responses and their cursors serialize `access_version` as a canonical
+decimal string from `"1"` through `"9223372036854775807"`. Cursor revisions
+reject zero, signs, leading zeroes, whitespace, fractions, and overflow.
+Existing assignment acknowledgements and event payloads retain their current
+numeric JSON representation; role-object `version` also remains numeric and
+continues to represent the role-row revision. A read revision is a snapshot
+compatibility marker, not a mutation precondition or a time-independent
+authorization lease.
+
+The bounded opaque cursor records endpoint kind, server, actor membership
+incarnation, observed revision string, and the page anchor; selected-member
+cursors also bind the selected membership ID. It is a position, not an
+authorization credential or signed token. Every continuation first checks the
+actor's current membership in an active server and current role-read authority.
+It then resolves the selected membership where applicable, checks cursor scope
+and revision, and resolves the anchor only inside that scope. A scoped revision
+mismatch returns
+`409 {"detail":"Member read version conflict"}`; discard accumulated
+assignment IDs and restart from page one. A malformed or foreign cursor or a
+missing scoped anchor returns
+`422 {"detail":"Invalid member read cursor"}`. A missing or departed selected
+membership returns the non-disclosing member 404 after actor authorization.
+
+Member discovery is a current keyset enumeration, not a roster snapshot held
+across requests. No roster lock survives between pages; access-version checks
+detect versioned changes, and a disappeared anchor requires restart. A selected
+member's role IDs are a partial ascending UUID page. Consumers have the
+complete assignment set only after receiving every compatible page through
+`next_cursor: null`; the terminal page does not include earlier IDs. In
+contrast, the permission presentation is the full current grant union on every
+page and does not depend on the role-ID limit.
+
+Mute expiry is time-dependent even inside a repeatable-read row snapshot.
+Servers captures one PostgreSQL wall-clock instant and uses it for the
+exclusive expiry test and `evaluated_at`. When a mute naturally expires,
+`send_messages` and `speak` eligibility can change while
+`Server.access_version` remains equal. A client uses the latest successful
+presentation and must not treat a matching revision as a permission lease.
+The [member read and refresh sequence](../architecture.md#member-read-and-refresh-flow)
+shows the separate fresh read after a committed assignment mutation. A failed
+or cancelled refresh does not undo that commit and does not authorize an
+automatic mutation retry.
+
 ### Future invalidation and membership ordering
 
 A future invalidation consumer retains the highest permission-invalidation
@@ -259,7 +321,11 @@ Communications can continue making fresh access requests. Proactive invalidation
 of an already-open session for role changes requires separately scoped consumer
 work; this contract does not promise immediate session eviction or client
 refresh. An in-flight request can reflect a previously committed snapshot. No
-cross-service atomic permission lease is introduced.
+cross-service atomic permission lease is introduced. App consumers of the new
+read routes keep revision strings or use lossless integers, never JavaScript
+`Number`; an existing numeric mutation acknowledgement must be parsed
+losslessly or rejected if unsafe before comparison with a read revision. This
+issue changes no App parser.
 
 ## Contract examples and focused checks
 
