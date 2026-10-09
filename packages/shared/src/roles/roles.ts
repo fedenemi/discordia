@@ -2,17 +2,20 @@
  * Gateway capability. Servers remains authoritative for grants, defaults,
  * hierarchy placement, and every authorization decision.
  */
-export type RolePermission =
-  | 'administrator'
-  | 'ban_members'
-  | 'connect_voice'
-  | 'create_invites'
-  | 'manage_channels'
-  | 'manage_messages'
-  | 'manage_roles'
-  | 'send_messages'
-  | 'speak'
-  | 'view_channels';
+export const ROLE_PERMISSION_VALUES = [
+  'administrator',
+  'ban_members',
+  'connect_voice',
+  'create_invites',
+  'manage_channels',
+  'manage_messages',
+  'manage_roles',
+  'send_messages',
+  'speak',
+  'view_channels',
+] as const;
+
+export type RolePermission = (typeof ROLE_PERMISSION_VALUES)[number];
 
 export type ServerRole = Readonly<{
   id: string;
@@ -24,16 +27,68 @@ export type ServerRole = Readonly<{
   isDefault: boolean;
 }>;
 
+/**
+ * Merge catalog snapshots with an acknowledged create response for display.
+ * UUID is identity because names may repeat; the last catalog row wins when
+ * pages overlap, and a current catalog row wins over an older create snapshot.
+ * Returning a sorted copy preserves hierarchy/UUID order without mutating input.
+ */
+export function mergeRoleCatalog(
+  catalogRoles: readonly ServerRole[],
+  createdRole?: ServerRole,
+): readonly ServerRole[] {
+  const rolesById = new Map<string, ServerRole>();
+  for (const role of catalogRoles) rolesById.set(role.id, role);
+  if (createdRole && !rolesById.has(createdRole.id)) {
+    rolesById.set(createdRole.id, createdRole);
+  }
+  return [...rolesById.values()].sort(compareRoles);
+}
+
+function compareRoles(left: ServerRole, right: ServerRole): number {
+  if (left.hierarchyPosition !== right.hierarchyPosition) {
+    return left.hierarchyPosition - right.hierarchyPosition;
+  }
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+}
+
 export type RolePage = Readonly<{
   roles: readonly ServerRole[];
   nextCursor: string | null;
 }>;
 
+/** A role assignment is identified by its membership incarnation, not only by
+ * the user it currently references. A person can leave and rejoin, producing
+ * a different membership row for the same user.
+ */
+export type RoleMember = Readonly<{
+  membershipId: string;
+  userId: string;
+}>;
+
+export type RoleMemberPage = Readonly<{
+  members: readonly RoleMember[];
+  nextCursor: string | null;
+}>;
+
 export type CreateRoleInput = Readonly<{ name: string }>;
 
+export type DeleteRoleInput = Readonly<{ roleId: string; version: number }>;
+
+/** A complete explicit grant replacement tied to the role revision observed
+ * in the catalog. A real replacement advances that revision on Servers; a
+ * checked no-op may retain it, so clients must never increment it themselves.
+ */
+export type ReplaceRolePermissionsInput = Readonly<{
+  permissions: readonly RolePermission[];
+  version: number;
+}>;
+
 /** The consumer-sized Gateway boundary keeps UI code independent of HTTP.
- * Cancellation stops local waiting; it cannot roll back a create already
- * accepted by Servers, so uncertain creates require explicit acknowledgement.
+ * Servers rechecks every selection, permission edit, and deletion; returned
+ * grant metadata never authorizes a client command. Cancellation can stop
+ * local waiting but cannot roll back a dispatched mutation, so uncertain create,
+ * selection, permission replacement, and deletion outcomes are not retried.
  */
 export type RolesAdapter = Readonly<{
   list(
@@ -46,6 +101,37 @@ export type RolesAdapter = Readonly<{
     input: CreateRoleInput,
     signal: AbortSignal,
   ): Promise<ServerRole>;
+  selectDefault(
+    serverId: string,
+    input: SelectDefaultRoleInput,
+    signal: AbortSignal,
+  ): Promise<ServerRole>;
+  replacePermissions(
+    serverId: string,
+    roleId: string,
+    input: ReplaceRolePermissionsInput,
+    signal: AbortSignal,
+  ): Promise<ServerRole>;
+  delete(
+    serverId: string,
+    input: DeleteRoleInput,
+    signal: AbortSignal,
+  ): Promise<void>;
+}>;
+
+export type SelectDefaultRoleInput = Readonly<{ roleId: string }>;
+
+/** The bounded, public Gateway read for one role's assigned membership rows.
+ * Each page is authorized independently by Servers; accumulated pages are not
+ * an atomic snapshot or a continuing grant of access.
+ */
+export type RoleMembersAdapter = Readonly<{
+  listMembers(
+    serverId: string,
+    roleId: string,
+    cursor: string | null,
+    signal: AbortSignal,
+  ): Promise<RoleMemberPage>;
 }>;
 
 export type RoleErrorCode =
@@ -55,25 +141,47 @@ export type RoleErrorCode =
   | 'invalid_input'
   | 'invalid_cursor'
   | 'service_unavailable'
+  | 'invalid_selection'
   | 'network_error'
   | 'unexpected_response'
   | 'creation_uncertain'
+  | 'default_selection_uncertain'
+  | 'default_role'
+  | 'version_conflict'
+  | 'deletion_uncertain'
+  | 'own_administrator_removal'
+  | 'conflict'
+  | 'update_uncertain'
   | 'cancelled';
 
 const roleErrorMessages: Record<RoleErrorCode, string> = {
   session_expired: 'La sesión terminó. Volvé a iniciar sesión.',
   forbidden: 'No tenés permiso para completar esta operación con los roles.',
   unavailable: 'Este servidor no está disponible.',
-  invalid_input: 'Revisá el nombre del rol y volvé a intentar.',
+  invalid_input: 'Revisá los datos del rol y volvé a intentar.',
   invalid_cursor: 'La lista cambió. Actualizá los roles desde el principio.',
   service_unavailable:
     'El servicio de roles no está disponible temporalmente. Intentá más tarde.',
+  invalid_selection: 'Seleccioná un rol disponible y volvé a intentar.',
   network_error:
     'No pudimos cargar los roles. Revisá la conexión e intentá de nuevo.',
   unexpected_response:
     'El servidor devolvió una respuesta inesperada. Actualizá los roles.',
   creation_uncertain:
     'No pudimos confirmar la creación. El rol puede haberse creado; actualizá la lista y reconocé el riesgo de crear otro antes de volver a enviar.',
+  default_selection_uncertain:
+    'No pudimos confirmar el cambio del rol predeterminado. Actualizá la lista antes de volver a seleccionar.',
+  default_role: 'No se puede eliminar el rol predeterminado.',
+  version_conflict:
+    'El rol cambió desde que lo cargaste. Actualizá la lista y revisá los cambios antes de volver a guardar.',
+  deletion_uncertain:
+    'No pudimos confirmar si se eliminó el rol. Actualizá la lista y reconocé el riesgo antes de volver a intentar.',
+  own_administrator_removal:
+    'No podés quitarte el permiso de administrador del rol que tenés asignado.',
+  conflict:
+    'El rol entró en conflicto con otro cambio. Actualizá la lista y revisá los permisos antes de volver a guardar.',
+  update_uncertain:
+    'No pudimos confirmar la actualización. Actualizá la lista y revisá los permisos antes de volver a intentar.',
   cancelled: 'La operación fue cancelada.',
 };
 
@@ -126,4 +234,51 @@ export function validateRoleName(name: string): {
     };
   }
   return { input: { name: normalized }, nameError: undefined };
+}
+
+function isPermission(value: unknown): value is RolePermission {
+  return ROLE_PERMISSION_VALUES.includes(value as RolePermission);
+}
+
+/** Validate a complete permission set at the shared runtime boundary. Grants
+ * are explicit values, not the actor's effective access; sorting and
+ * deduplication give arrays mathematical set semantics without mutating the
+ * caller. The observed revision must be a positive safe integer because a
+ * larger JSON integer would already be rounded by JavaScript before dispatch.
+ */
+export function validateRolePermissions(input: unknown): {
+  input: ReplaceRolePermissionsInput | undefined;
+  permissionsError: string | undefined;
+  versionError: string | undefined;
+} {
+  const record =
+    typeof input === 'object' && input !== null && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : undefined;
+  const permissions = record?.permissions;
+  const permissionValues = Array.isArray(permissions)
+    ? Array.from(permissions)
+    : undefined;
+  const normalizedPermissions = permissionValues?.every(isPermission)
+    ? [...new Set(permissionValues as RolePermission[])].sort()
+    : undefined;
+  const validPermissions = normalizedPermissions !== undefined;
+  const version = record?.version;
+  const validVersion =
+    typeof version === 'number' && Number.isSafeInteger(version) && version > 0;
+  return {
+    input:
+      validPermissions && validVersion
+        ? {
+            permissions: normalizedPermissions,
+            version: version as number,
+          }
+        : undefined,
+    permissionsError: validPermissions
+      ? undefined
+      : 'Elegí permisos válidos para el rol.',
+    versionError: validVersion
+      ? undefined
+      : 'La versión del rol no es válida. Actualizá la lista antes de guardar.',
+  };
 }

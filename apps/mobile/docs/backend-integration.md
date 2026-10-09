@@ -32,8 +32,8 @@ native Gateway WebSocket adapter. It sends the in-memory access token in the
 `Authorization: Bearer` handshake header; no token is persisted or placed in the
 URL. The native messaging handshake is approved and implemented. Focused adapter
 and screen tests cover client behavior, but physical Android delivery is still
-pending. Other product HTTP endpoints and public OpenAPI documents remain
-pending. Unread indicators also use the approved authenticated Gateway `/ws`
+pending. The remaining product HTTP endpoints and public OpenAPI documents are
+not yet implemented. Unread indicators also use the approved authenticated Gateway `/ws`
 controls described below; DIS-273 still owns service-to-Android acceptance.
 Mobile reads channel history through the protected Gateway route and requests
 WebSocket replay after its last contiguous sequence. Mobile waits for channel
@@ -79,11 +79,35 @@ mutations. A failed or conflicting move keeps the current grouping and requires
 a refreshed navigation before retry. Persistence after reload and physical
 Android behavior remain live acceptance gates for the DIS-221 dependency.
 
+## Server roles (DIS-176)
+
+The existing server-detail view opens a native role panel for catalog reads and
+role creation. It uses the shared hooks and stable Gateway adapter for `GET` and
+`POST /api/v1/servers/{server_id}/roles`, built from
+`EXPO_PUBLIC_API_BASE_URL`; it does not call Servers directly. The panel shows
+the returned role alongside loaded catalog pages, keeps partial-page state
+explicit, and requires acknowledgement before a second attempt after an
+uncertain create. Servers owns authorization and returned role values. The UI
+does not infer create access from role names, hierarchy, staff status, or
+channel-management hints.
+
+The component test source is
+[RolesPanel.test.tsx](../src/features/servers/RolesPanel.test.tsx), and the
+server-detail integration assertions are in
+[ServerDetails.test.tsx](../src/features/servers/ServerDetails.test.tsx).
+DIS-176 Android runtime acceptance is pending: an Expo export or adapter test is
+not an installed-app check. The walkthrough must cover Gateway-backed creation,
+denial, persistence after restart, server/session replacement, keyboard and
+large-text layout, and accessible controls. Physical-device acceptance remains
+pending. See the [role UI guide](../../../docs/roles-ui.md),
+[shared role guide](../../../docs/roles-shared.md), and
+[Servers ADR 0007](../../../../discordia-servers/docs/adr/0007-role-administration-contract.md).
+
 Mobile server cards and server details now read the existing DIS-156 Notifications
 unread snapshot through Gateway. See [Unread indicators](#unread-indicators) for the
 refresh, failure, and live-verification rules.
 
-Other product HTTP endpoints and public OpenAPI documents remain pending; realtime
+Other unimplemented product HTTP endpoints and public OpenAPI documents remain pending; realtime
 capabilities beyond channel messaging and unread indicators still require their
 owning contracts.
 
@@ -143,27 +167,48 @@ service code.
 
 ## Transport decision
 
-| Need                                               | Intended transport                                            | Current state                                                                     |
-| -------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts                                      |
-| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending                                      |
-| Create and open a server                           | Versioned HTTP through the gateway                            | Accepted locally on Android 16/API 36; physical-phone acceptance remains separate |
-| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android                                       |
-| Create categories and move channels                | Versioned HTTP through the gateway                            | Client integrated; physical Android pending                                       |
-| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending                                   |
-| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending                                   |
-| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                        |
-| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                        |
-| Load channel history and older pages               | Versioned HTTP through the gateway                            | Mobile adapter implemented; Android acceptance pending                            |
-| Read server and text-channel unread state          | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                                     |
-| Change a role or load another list                 | Versioned HTTP through the gateway                            | Contract pending                                                                  |
-| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending                            |
-| Deliver voice-room changes and call signaling      | Authenticated WebSocket through the gateway to Communications | Native voice client implemented; physical acceptance pending                      |
-| Send voice audio                                   | Peer-to-peer native WebRTC                                    | No STUN/TURN; physical and cross-client audio pending                             |
-| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending                                   |
+| Need                                               | Intended transport                                            | Current state                                                                                                   |
+| -------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts                                                                    |
+| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending                                                                    |
+| Create and open a server                           | Versioned HTTP through the gateway                            | Accepted locally on Android 16/API 36; physical-phone acceptance remains separate                               |
+| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android                                                                     |
+| Create categories and move channels                | Versioned HTTP through the gateway                            | Client integrated; physical Android pending                                                                     |
+| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending                                                                 |
+| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending                                                                 |
+| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                                                      |
+| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                                                      |
+| Load channel history and older pages               | Versioned HTTP through the gateway                            | Mobile adapter implemented; Android acceptance pending                                                          |
+| Read server and text-channel unread state          | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                                                                   |
+| Select a role as the default for future joins      | Versioned HTTP through the gateway                            | Default-role panel integrated; prior Android acceptance passed, current combined verification pending (DIS-188) |
+| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending                                                          |
+| Deliver voice-room changes and call signaling      | Authenticated WebSocket through the gateway to Communications | Native voice client implemented; physical acceptance pending                                                    |
+| Send voice audio                                   | Peer-to-peer native WebRTC                                    | No STUN/TURN; physical and cross-client audio pending                                                           |
+| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending                                                                 |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
+
+## Default-role selection
+
+The server-detail setting uses the shared `useDefaultRole` hook and defaults to
+the native Gateway `RolesAdapter` configured with the existing
+`EXPO_PUBLIC_API_BASE_URL`. The panel presents role IDs as native radio choices
+with selected and disabled accessibility state and uses the shared Servers
+controls for save and recovery. Servers remains the
+authorization authority. Current-default, save acknowledgement, post-save
+refresh failure, and uncertain outcomes are shown separately; an uncertain
+save is reconciled with a read rather than resent. See the
+[shared role guide](../../../docs/roles-shared.md#web-and-android-setting-panels)
+for the presentation and recovery contract.
+
+Panel and server-detail navigation coverage is present in the [panel tests](../src/features/servers/DefaultRolePanel.test.tsx)
+and [server-detail tests](../src/features/servers/ServerDetails.test.tsx).
+No Android runtime acceptance is recorded yet. Verification still needs to
+exercise an authorized selection and reopen, ordinary-member denial, read and
+mutation failures, large text and touch interaction, and the integrated
+invitation join that proves a new member receives the selected role. Existing
+members must remain unchanged. Physical-Android acceptance remains unmet.
 
 ## Mock-first workflow
 

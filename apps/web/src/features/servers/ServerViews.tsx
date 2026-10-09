@@ -15,6 +15,7 @@ import {
   type ServerChannel,
   type ServerSummary,
   type ServersAdapter,
+  type RolesAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type ServerUnreadSnapshot,
@@ -28,6 +29,8 @@ import { EditChannelForm } from './EditChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { VoicePresenceList } from './VoicePresenceList';
+import { DefaultRolePanel } from './DefaultRolePanel';
+import { RolesPanel } from './RolesPanel';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -220,6 +223,7 @@ export function CreateServer({
 export function ServerDetails({
   id,
   adapter,
+  rolesAdapter,
   back,
   openChannel,
   invitationsAdapter,
@@ -228,6 +232,7 @@ export function ServerDetails({
   refreshSession,
 }: AdapterProps & {
   id: string;
+  rolesAdapter: RolesAdapter;
   back: () => void;
   openChannel: (channelId: string) => void;
   invitationsAdapter?: InvitationsAdapter;
@@ -239,6 +244,7 @@ export function ServerDetails({
   const unread = useServerUnreadSnapshots([id], unreadAdapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [creatingCategory, setCreatingCategory] = useState(false);
+  const [showDefaultRole, setShowDefaultRole] = useState(false);
   const [confirmation, setConfirmation] = useState('');
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(
     null,
@@ -313,6 +319,7 @@ export function ServerDetails({
                   name={state.data.name}
                 />
               </span>
+              <RolesPanel serverId={state.data.id} adapter={rolesAdapter} />
               <button
                 className="servers-primary"
                 onClick={() => {
@@ -335,8 +342,22 @@ export function ServerDetails({
                   ＋ Crear categoría
                 </button>
               )}
+              <button type="button" onClick={() => setShowDefaultRole(true)}>
+                Rol predeterminado
+              </button>
             </div>
           </header>
+          {showDefaultRole && (
+            <div className="default-role-panel-host">
+              <button type="button" onClick={() => setShowDefaultRole(false)}>
+                Cerrar rol predeterminado
+              </button>
+              <DefaultRolePanel
+                serverId={state.data.id}
+                adapter={rolesAdapter}
+              />
+            </div>
+          )}
           {confirmation && (
             <p className="servers-success" role="status">
               {confirmation}

@@ -46,6 +46,8 @@ import { CreateChannelForm } from './CreateChannelForm';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { EditChannelForm } from './EditChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
+import { DefaultRolePanel } from './DefaultRolePanel';
+import { RolesPanel } from './RolesPanel';
 import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
 
@@ -228,6 +230,7 @@ export function ServerDetails({
   const unread = useServerUnreadSnapshots([id], unreadAdapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [creatingCategory, setCreatingCategory] = useState(false);
+  const [showDefaultRole, setShowDefaultRole] = useState(false);
   const [confirmation, setConfirmation] = useState('');
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(null);
   const [editingChannel, setEditingChannel] = useState<ServerChannel | null>(null);
@@ -268,12 +271,26 @@ export function ServerDetails({
             {state.data.name}
           </Text>
           <Text style={styles.text}>Estos son los canales de tu comunidad.</Text>
+          <ServerButton
+            title="Rol predeterminado"
+            onPress={() => setShowDefaultRole(true)}
+          />
+          {showDefaultRole && (
+            <View style={{ gap: 12 }}>
+              <ServerButton
+                title="Cerrar rol predeterminado"
+                onPress={() => setShowDefaultRole(false)}
+              />
+              <DefaultRolePanel serverId={state.data.id} />
+            </View>
+          )}
           {unread.snapshots[id]?.hasUnread ? (
             <UnreadBadge
               label="Actividad sin leer"
               accessibilityLabel={`Actividad sin leer en ${state.data.name}`}
             />
           ) : null}
+          <RolesPanel serverId={state.data.id} />
           <InvitationsPanel serverId={state.data.id} />
           <ServerButton
             title="Crear canal"

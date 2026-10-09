@@ -1,5 +1,5 @@
 import type { AuthenticatedSession } from '../auth/gatewaySessionClient';
-import type { ServerRole } from './roles';
+import type { RoleMember, ServerRole } from './roles';
 
 // Disposable values shared by role tests; never a production catalog or session.
 export const serverId = '11111111-1111-4111-8111-111111111111';
@@ -46,6 +46,27 @@ export const secondRole: ServerRole = {
   ...role,
   id: secondRoleId,
   hierarchyPosition: 2,
+};
+export const defaultRole: ServerRole = { ...role, isDefault: true };
+export const selectedDefault: ServerRole = { ...secondRole, isDefault: true };
+export const membershipId = '00000000-0000-4000-8000-000000001175';
+export const secondMembershipId = '00000000-0000-4000-8000-000000001176';
+export const member: RoleMember = {
+  membershipId,
+  userId: '00000000-0000-4000-8000-000000000175',
+};
+// A new incarnation may refer to the same user; user identity is not a row key.
+export const secondMember: RoleMember = {
+  membershipId: secondMembershipId,
+  userId: member.userId,
+};
+export const wireMember = {
+  membership_id: membershipId,
+  user_id: member.userId,
+};
+export const secondWireMember = {
+  membership_id: secondMembershipId,
+  user_id: secondMember.userId,
 };
 export function deferred<T>() {
   let resolve!: (value: T) => void;

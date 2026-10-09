@@ -3,8 +3,13 @@
 set -Eeuo pipefail
 umask 077
 
-if [[ $# -ne 3 ]]; then
-  echo "Usage: assert-role-gateway-contract.sh ENV_FILE COMPOSE_FILE SERVERS_REPOSITORY" >&2
+if [[ $# -ne 3 && $# -ne 4 ]]; then
+  echo "Usage: assert-role-gateway-contract.sh ENV_FILE COMPOSE_FILE SERVERS_REPOSITORY [catalog|members]" >&2
+  exit 2
+fi
+suite=${4:-catalog}
+if [[ $suite != catalog && $suite != members ]]; then
+  echo 'Role Gateway suite must be catalog or members.' >&2
   exit 2
 fi
 
@@ -42,11 +47,35 @@ done
 if ! grep -q 'class CreateRoleRequest' "$role_schemas" || \
   ! grep -q 'class RoleResponse' "$role_schemas" || \
   ! grep -q 'class RoleListResponse' "$role_schemas" || \
+  ! grep -q 'class DeleteRoleRequest' "$role_schemas" || \
+  ! grep -q 'class ReplaceRolePermissionsRequest' "$role_schemas" || \
   ! grep -q 'async def create_role_endpoint' "$role_router" || \
   ! grep -q 'async def list_roles_endpoint' "$role_router" || \
+  ! grep -q 'async def select_default_role_endpoint' "$role_router" || \
+  ! grep -q 'async def delete_role_endpoint' "$role_router" || \
+  ! grep -q 'async def replace_role_permissions_endpoint' "$role_router" || \
+  ! grep -q 'async def assign_role_endpoint' "$role_router" || \
   ! grep -q 'action == "contexts"' "$role_probe" || \
   ! grep -q 'action == "bootstrap"' "$role_probe"; then
-  echo 'The selected Servers checkout does not contain the DIS-174 role contract and fixture entrypoints.' >&2
+  echo 'The selected Servers checkout lacks the catalog, create, selection, deletion, permission replacement, assignment, or fixture contracts.' >&2
+  exit 2
+fi
+
+if ! grep -q 'class SelectDefaultRoleRequest' "$role_schemas" || \
+  ! grep -Fq '"/{server_id}/default-role"' "$role_router" || \
+  ! grep -q 'async def select_default_role_endpoint' "$role_router"; then
+  echo 'The selected Servers checkout does not contain the DIS-186 default-role selection route.' >&2
+  exit 2
+fi
+
+if [[ $suite == members ]] && {
+  ! grep -q 'class RoleMemberResponse' "$role_schemas" ||
+  ! grep -q 'class RoleMemberListResponse' "$role_schemas" ||
+  ! grep -q 'async def list_role_members_endpoint' "$role_router" ||
+  ! grep -q 'async def assign_role_endpoint' "$role_router" ||
+  ! grep -q 'async def remove_role_endpoint' "$role_router";
+}; then
+  echo 'The members suite requires the DIS-194 member-list and public assignment/removal routes.' >&2
   exit 2
 fi
 
@@ -112,18 +141,25 @@ INSERT INTO users (id, email, password_hash, status, is_staff, security_version)
 VALUES
 ('00000000-0000-4000-8000-000000000174', 'role-owner@example.test', :'password_hash', 'active', false, 1),
 ('00000000-0000-4000-8000-000000000175', 'role-member@example.test', :'password_hash', 'active', false, 1),
-('00000000-0000-4000-8000-000000000176', 'role-outsider@example.test', :'password_hash', 'active', false, 1);
+('00000000-0000-4000-8000-000000000176', 'role-outsider@example.test', :'password_hash', 'active', false, 1),
+('00000000-0000-4000-8000-000000000177', 'role-peer@example.test', :'password_hash', 'active', false, 1),
+('00000000-0000-4000-8000-000000000178', 'role-stranger@example.test', :'password_hash', 'active', false, 1),
+('00000000-0000-4000-8000-000000000180', 'role-stranger-member@example.test', :'password_hash', 'active', false, 1);
 INSERT INTO profiles (user_id, display_name, bio)
 VALUES
 ('00000000-0000-4000-8000-000000000174', 'Role owner', ''),
 ('00000000-0000-4000-8000-000000000175', 'Role member', ''),
-('00000000-0000-4000-8000-000000000176', 'Role outsider', '');
+('00000000-0000-4000-8000-000000000176', 'Role outsider', ''),
+('00000000-0000-4000-8000-000000000177', 'Second role assignee', ''),
+('00000000-0000-4000-8000-000000000178', 'Role stranger', ''),
+('00000000-0000-4000-8000-000000000180', 'Role stranger member', '');
 SQL
 unset password_hash
 "${compose[@]}" exec -T servers python /test-support/role-catalog-probe.py bootstrap
 
 stage=member-fixture
-# Seed one ordinary member only in this driver's disposable Servers database.
+# Seed the common ordinary default-role assignee in this driver's disposable
+# Servers database. Together with the owner, this is the member suite's fixture.
 "${compose[@]}" exec -T servers-db-test sh -c \
   'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL' >/dev/null
 INSERT INTO memberships (id, server_id, user_id)
@@ -134,8 +170,79 @@ SELECT id, '00000000-0000-4000-8000-000000001175', default_role_id
 FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
 SQL
 
+if [[ $suite == catalog ]]; then
+  # Permission replacement checks two ordinary assignees. Keep this extra
+  # membership catalog-only so member enumeration retains owner plus one.
+  "${compose[@]}" exec -T servers-db-test sh -c \
+    'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL' >/dev/null
+INSERT INTO memberships (id, server_id, user_id)
+SELECT '00000000-0000-4000-8000-000000001177', id, '00000000-0000-4000-8000-000000000177'
+FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+INSERT INTO membership_roles (server_id, membership_id, role_id)
+SELECT id, '00000000-0000-4000-8000-000000001177', default_role_id
+FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+SQL
+fi
+
+if [[ $suite == members ]]; then
+  stage=role-member-pagination-fixtures
+  # Pagination and the unassigned current member belong only to this disposable DB.
+  "${compose[@]}" exec -T servers-db-test sh -c \
+    'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL' >/dev/null
+INSERT INTO roles (id, server_id, name, hierarchy_position)
+SELECT fixture.id::uuid, servers.id, fixture.name, fixture.position
+FROM servers CROSS JOIN (VALUES
+('00000000-0000-4000-8000-000000002195', 'Paged members', 1),
+('00000000-0000-4000-8000-000000003195', 'Management', 2)
+) AS fixture(id, name, position)
+WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+INSERT INTO role_permissions (role_id, permission)
+VALUES ('00000000-0000-4000-8000-000000003195', 'manage_roles');
+INSERT INTO memberships (id, server_id, user_id)
+SELECT ('00000000-0000-4000-8000-' || lpad((2000 + item)::text, 12, '0'))::uuid,
+       servers.id,
+       ('00000000-0000-4000-8000-' || lpad((3000 + item)::text, 12, '0'))::uuid
+FROM servers CROSS JOIN generate_series(1, 55) AS item
+WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+INSERT INTO membership_roles (server_id, membership_id, role_id)
+SELECT server_id, id, '00000000-0000-4000-8000-000000002195'::uuid
+FROM memberships WHERE id BETWEEN '00000000-0000-4000-8000-000000002001'::uuid
+                              AND '00000000-0000-4000-8000-000000002055'::uuid;
+INSERT INTO memberships (id, server_id, user_id)
+SELECT '00000000-0000-4000-8000-000000001180'::uuid, id,
+       '00000000-0000-4000-8000-000000000180'::uuid
+FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+SQL
+fi
+
+if [[ $suite == catalog ]]; then
+  stage=foreign-role-fixture
+  # Fixture bootstrap belongs to this isolated driver. Use the public Gateway
+  # contract for a second server; retain only its role ID in private metadata.
+  "${compose[@]}" exec -T servers python - <<'PY'
+import json
+import urllib.request
+from pathlib import Path
+from uuid import uuid4
+
+filename = Path("/test-state/role-session.json")
+state = json.loads(filename.read_text())
+request = urllib.request.Request(
+    "http://gateway:8000/api/v1/servers",
+    method="POST",
+    data=json.dumps({"name": "Foreign role scope fixture", "request_id": str(uuid4())}).encode(),
+    headers={"Authorization": "Bearer " + state["owner"], "Content-Type": "application/json"},
+)
+with urllib.request.urlopen(request, timeout=15) as response:
+    assert response.status == 201, "Foreign role fixture creation failed"
+    state["foreign_role_id"] = json.load(response)["server"]["default_role_id"]
+filename.write_text(json.dumps(state))
+filename.chmod(0o600)
+PY
+fi
+
 # Bootstrap metadata is owned by the Servers container (mode 0600). Project
-# only the two non-secret IDs into a runner-owned, private host file for Vitest.
+# only non-secret fixture IDs into a runner-owned, private host file for Vitest.
 host_state_file="$temporary_directory/role-session.json"
 : >"$host_state_file"
 chmod 600 "$host_state_file"
@@ -144,9 +251,15 @@ if [[ $(stat -c '%a:%u' "$host_state_file") != "600:$(id -u)" ]] || \
   echo 'Projected role metadata must be runner-owned, readable, and mode 0600.' >&2
   exit 1
 fi
-"${compose[@]}" exec -T servers python -c \
-  'import json; from pathlib import Path; state = json.loads(Path("/test-state/role-session.json").read_text()); print(json.dumps({key: state[key] for key in ("server_id", "default_role_id")}))' \
-  >"$host_state_file"
+if [[ $suite == members ]]; then
+  "${compose[@]}" exec -T servers python -c \
+    'import json; from pathlib import Path; state = json.loads(Path("/test-state/role-session.json").read_text()); print(json.dumps({key: state[key] for key in ("server_id", "default_role_id")}))' \
+    >"$host_state_file"
+else
+  "${compose[@]}" exec -T servers python -c \
+    'import json; from pathlib import Path; state = json.loads(Path("/test-state/role-session.json").read_text()); public = {key: state[key] for key in ("server_id", "default_role_id", "foreign_role_id")}; public["member_membership_id"] = "00000000-0000-4000-8000-000000001175"; print(json.dumps(public))' \
+    >"$host_state_file"
+fi
 
 stage=shared-role-gateway-suite
 published_gateway=$("${compose[@]}" port gateway 8000)
@@ -157,6 +270,7 @@ if [[ $published_gateway != 127.0.0.1:* ]] || [[ ! $gateway_port =~ ^[0-9]+$ ]];
 fi
 export DISCORDIA_ROLE_TEST_GATEWAY_URL="http://127.0.0.1:$gateway_port"
 export DISCORDIA_ROLE_TEST_STATE_FILE="$host_state_file"
+export DISCORDIA_ROLE_TEST_SUITE="$suite"
 npm run test --workspace=@discordia/shared -- --config vitest.gateway.config.ts
 
-echo 'App role Gateway acceptance passed.'
+echo "App role $suite Gateway acceptance passed."

@@ -1,7 +1,19 @@
 import { act, createElement, type PropsWithChildren } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ServerError, type ServerDetail } from '@discordia/shared';
+import {
+  ServerError,
+  clearActiveSession,
+  setActiveSession,
+  type RolePage,
+  type ServerDetail,
+} from '@discordia/shared';
+import {
+  deferred,
+  defaultRole,
+  role,
+  session,
+} from '../../../../../packages/shared/src/roles/testFixtures';
 import { ChannelRoute, ServerDetails } from './ServerViews';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -14,6 +26,13 @@ const adapter = vi.hoisted(() => ({
   deleteChannel: vi.fn(),
 }));
 
+const rolesAdapter = vi.hoisted(() => ({
+  list: vi.fn(),
+  create: vi.fn(),
+  selectDefault: vi.fn(),
+  replacePermissions: vi.fn(),
+}));
+vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: rolesAdapter }));
 vi.mock('../../core/mobileServersAdapter', () => ({ mobileServersAdapter: adapter }));
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
 vi.mock('../voice/VoiceChannel', () => ({
@@ -130,6 +149,14 @@ async function render() {
 }
 
 beforeEach(() => {
+  setActiveSession(session);
+  rolesAdapter.list.mockReset().mockResolvedValue({
+    roles: [{ ...defaultRole, serverId: detail.id }],
+    nextCursor: null,
+  });
+  rolesAdapter.create.mockReset();
+  rolesAdapter.selectDefault.mockReset();
+  rolesAdapter.replacePermissions.mockReset();
   adapter.open.mockReset().mockResolvedValue(detail);
   adapter.updateChannel.mockReset();
   adapter.createCategory.mockReset();
@@ -137,9 +164,38 @@ beforeEach(() => {
   adapter.deleteChannel.mockReset().mockResolvedValue(undefined);
 });
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  clearActiveSession();
+  vi.clearAllMocks();
+});
 
 describe('Mobile server details, categories, and channel administration', () => {
+  it('opens Roles with the native adapter for a member and preserves back navigation', async () => {
+    setActiveSession(session);
+    adapter.open.mockResolvedValue({ ...detail, canDeleteChannels: false });
+    rolesAdapter.list.mockResolvedValue({
+      roles: [{ ...role, serverId: detail.id }],
+      nextCursor: null,
+    });
+    const back = vi.fn();
+    const view = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () =>
+      view.render(<ServerDetails id={detail.id} back={back} openChannel={vi.fn()} />),
+    );
+    await press(view.container, 'Roles');
+    expect(findText(view.container, role.name)).toBeDefined();
+    expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
+      detail.id,
+      null,
+      expect.any(AbortSignal),
+    );
+    expect(button(view.container, 'Crear rol').props.disabled).not.toBe(true);
+    await press(view.container, 'Cerrar roles');
+    await press(view.container, 'Volver a mis servidores');
+    expect(back).toHaveBeenCalledOnce();
+    expect(rolesAdapter.create).not.toHaveBeenCalled();
+    await act(async () => view.unmount());
+  });
   it('renders the stored server icon and falls back to initials on failure', async () => {
     const uri = 'https://images.example.test/server.png';
     adapter.open.mockResolvedValue({ ...detail, iconUrl: uri });
@@ -441,5 +497,44 @@ describe('Mobile server details, categories, and channel administration', () => 
     });
     expect(findText(view.container, 'Canal anuncios actualizado.')).toBeDefined();
     await act(async () => view.unmount());
+  });
+});
+
+describe('Android default-role setting navigation (DIS-188)', () => {
+  it('offers the setting without channel-management authority, uses the configured adapter, and retires reads on close/back', async () => {
+    adapter.open.mockResolvedValue({ ...detail, canDeleteChannels: false });
+    const pending = deferred<RolePage>();
+    rolesAdapter.list.mockReturnValueOnce(pending.promise);
+    const back = vi.fn();
+    const view = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () =>
+      view.render(<ServerDetails id={detail.id} back={back} openChannel={vi.fn()} />),
+    );
+    try {
+      await press(view.container, 'Rol predeterminado');
+      expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
+        detail.id,
+        null,
+        expect.any(AbortSignal),
+      );
+      await press(view.container, 'Cerrar rol predeterminado');
+      expect(rolesAdapter.list.mock.calls[0][2].aborted).toBe(true);
+      expect(
+        view.container.queryAll(node => node.props.accessibilityRole === 'radio'),
+      ).toHaveLength(0);
+      await press(view.container, 'Rol predeterminado');
+      expect(rolesAdapter.list).toHaveBeenCalledTimes(2);
+      await act(async () => pending.resolve({ roles: [], nextCursor: null }));
+      expect(
+        view.container
+          .queryAll(node => node.type === 'Text')
+          .some(node => node.children.join('').includes('Rol predeterminado actual:')),
+      ).toBe(true);
+      await press(view.container, 'Volver a mis servidores');
+      expect(back).toHaveBeenCalledOnce();
+      expect(rolesAdapter.selectDefault).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => view.unmount());
+    }
   });
 });
