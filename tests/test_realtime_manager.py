@@ -14,6 +14,7 @@ from app.modules.realtime.manager import (
     AlreadySubscribedError,
     ConnectionManager,
     LiveSequenceGapError,
+    ServerSuspendedError,
 )
 from app.modules.realtime.schemas import (
     ChannelMessageEvent,
@@ -98,6 +99,198 @@ async def test_connection_manager_subscribe_and_unsubscribe():
     assert channel_id not in manager._listener_tasks
 
 
+async def test_connection_manager_records_owning_server_until_final_release():
+    """The admission's owning server scopes the subscription until cleanup succeeds."""
+    manager = ConnectionManager(MemoryFanoutAdapter())
+    first = AsyncMock()
+    second = AsyncMock()
+    channel_id = uuid4()
+    server_id = uuid4()
+
+    await manager.subscribe(first, channel_id, server_id=server_id)
+    assert manager._channel_servers[channel_id] == server_id
+
+    # A later subscriber without a known owner keeps the recorded scope.
+    await manager.subscribe(second, channel_id)
+    assert manager._channel_servers[channel_id] == server_id
+
+    await manager.unsubscribe(first, channel_id)
+    assert manager._channel_servers[channel_id] == server_id
+
+    await manager.unsubscribe(second, channel_id)
+    assert channel_id not in manager._channel_servers
+
+
+async def test_connection_manager_drops_owning_server_on_channel_deletion():
+    """A deleted channel has no future server-scoped enforcement to serve."""
+    manager = ConnectionManager(MemoryFanoutAdapter())
+    websocket = AsyncMock()
+    channel_id = uuid4()
+    server_id = uuid4()
+    await manager.subscribe(websocket, channel_id, server_id=server_id)
+
+    await manager.handle_channel_deletion(channel_id, server_id, uuid4())
+
+    assert channel_id not in manager._channel_servers
+    await manager.close()
+
+
+async def test_failed_final_release_retains_owning_server_for_retry(monkeypatch):
+    """A broker cleanup failure keeps the scope record so retries can find the channel."""
+    manager = ConnectionManager(MemoryFanoutAdapter())
+    websocket = AsyncMock()
+    channel_id = uuid4()
+    server_id = uuid4()
+    await manager.subscribe(websocket, channel_id, server_id=server_id)
+
+    async def failing_release(channel_id):
+        raise RuntimeError("broker cleanup failed")
+
+    monkeypatch.setattr(manager.adapter, "release_subscription", failing_release)
+    with pytest.raises(RuntimeError, match="broker cleanup failed"):
+        await manager.unsubscribe(websocket, channel_id)
+
+    assert manager._channel_servers[channel_id] == server_id
+    await manager.close()
+
+
+async def test_server_suspension_evicts_only_owning_server_subscriptions():
+    """Suspension removes the server's sessions, keeps other servers, never fences history."""
+    repository = AsyncMock()
+    voice = AsyncMock()
+    manager = ConnectionManager(MemoryFanoutAdapter(), repository=repository)
+    manager.voice = voice
+    suspended_server = uuid4()
+    other_server = uuid4()
+    suspended_channel = uuid4()
+    other_channel = uuid4()
+    websocket = AsyncMock()
+    other_socket = AsyncMock()
+
+    manager.connect(websocket, uuid4(), uuid4())
+    manager.connect(other_socket, uuid4(), uuid4())
+    voice.sockets_for_server = lambda server_id: {websocket}
+    await manager.subscribe(websocket, suspended_channel, server_id=suspended_server)
+    await manager.subscribe(other_socket, other_channel, server_id=other_server)
+
+    await manager.handle_server_access_changed(suspended_server, suspended=True, access_version=3)
+
+    voice.close_server.assert_awaited_once_with(suspended_server)
+    assert not manager.is_subscribed(websocket, suspended_channel)
+    assert manager.is_subscribed(other_socket, other_channel)
+    websocket.send_json.assert_awaited_once_with(
+        {
+            "type": "error",
+            "code": "server_suspended",
+            "message": "Server suspended",
+            "channel_id": str(suspended_channel),
+            "server_id": str(suspended_server),
+        }
+    )
+    other_socket.send_json.assert_not_awaited()
+    # The affected global socket closes and its identity/resources are cleared.
+    websocket.close.assert_awaited_once_with(code=1008)
+    assert manager.identity_for(websocket) is None
+    other_socket.close.assert_not_awaited()
+    # Suspension preserves durable history: no stream fencing is issued.
+    repository.fence_channel_stream.assert_not_awaited()
+    await manager.close()
+
+
+async def test_server_suspension_ignores_stale_and_duplicate_access_versions():
+    """Suspension fences a late admission until a newer reactivation arrives."""
+    manager = ConnectionManager(MemoryFanoutAdapter())
+    server_id = uuid4()
+    await manager.handle_server_access_changed(server_id, suspended=True, access_version=5)
+    await manager.handle_server_access_changed(server_id, suspended=True, access_version=5)
+
+    websocket = AsyncMock()
+    channel_id = uuid4()
+    manager.connect(websocket, uuid4(), uuid4())
+    with pytest.raises(ServerSuspendedError):
+        await manager.subscribe(websocket, channel_id, server_id=server_id)
+
+    await manager.handle_server_access_changed(server_id, suspended=True, access_version=4)
+    await manager.handle_server_access_changed(server_id, suspended=False, access_version=6)
+    await manager.subscribe(websocket, channel_id, server_id=server_id)
+    assert manager.is_subscribed(websocket, channel_id)
+    websocket.send_json.assert_not_awaited()
+    await manager.close()
+
+
+async def test_current_access_grant_clears_only_an_older_suspension_fence():
+    """A current grant heals stale state but cannot overtake a newer suspension."""
+    manager = ConnectionManager(MemoryFanoutAdapter())
+    server_id = uuid4()
+
+    await manager.handle_server_access_changed(server_id, suspended=True, access_version=5)
+    await manager.observe_server_access_grant(server_id, access_version=6)
+    assert not manager.server_is_suspended(server_id)
+
+    await manager.handle_server_access_changed(server_id, suspended=True, access_version=7)
+    await manager.observe_server_access_grant(server_id, access_version=6)
+    assert manager.server_is_suspended(server_id)
+
+    await manager.observe_server_access_grant(server_id, access_version=8)
+    assert not manager.server_is_suspended(server_id)
+
+
+async def test_subscription_preparation_cannot_cross_suspension_fence():
+    """A suspension arriving during broker setup must prevent local admission."""
+    adapter = MemoryFanoutAdapter()
+    preparation_started = asyncio.Event()
+    finish_preparation = asyncio.Event()
+    original_prepare = adapter.prepare_subscription
+
+    async def delayed_prepare(channel_id):
+        preparation_started.set()
+        await finish_preparation.wait()
+        await original_prepare(channel_id)
+
+    adapter.prepare_subscription = AsyncMock(side_effect=delayed_prepare)
+    adapter.release_subscription = AsyncMock()
+    manager = ConnectionManager(adapter)
+    websocket = AsyncMock()
+    channel_id = uuid4()
+    server_id = uuid4()
+
+    subscription = asyncio.create_task(
+        manager.subscribe(websocket, channel_id, server_id=server_id)
+    )
+    await preparation_started.wait()
+    await manager.handle_server_access_changed(server_id, suspended=True, access_version=1)
+    finish_preparation.set()
+
+    with pytest.raises(ServerSuspendedError):
+        await subscription
+
+    adapter.release_subscription.assert_awaited_once_with(channel_id)
+    assert not manager.is_subscribed(websocket, channel_id)
+    assert channel_id not in manager._listener_tasks
+    assert channel_id not in manager._channel_servers
+
+
+async def test_server_suspension_release_failure_restores_scope_for_retry(monkeypatch):
+    """A failed broker release leaves the fence unadvanced so redelivery retries eviction."""
+    manager = ConnectionManager(MemoryFanoutAdapter())
+    websocket = AsyncMock()
+    channel_id = uuid4()
+    server_id = uuid4()
+    manager.connect(websocket, uuid4(), uuid4())
+    await manager.subscribe(websocket, channel_id, server_id=server_id)
+
+    async def failing_release(channel_id):
+        raise RuntimeError("broker cleanup failed")
+
+    monkeypatch.setattr(manager.adapter, "release_subscription", failing_release)
+    with pytest.raises(RuntimeError, match="broker cleanup failed"):
+        await manager.handle_server_access_changed(server_id, suspended=True, access_version=2)
+
+    assert server_id not in manager._server_access_versions
+    assert manager._channel_servers[channel_id] == server_id
+    await manager.close()
+
+
 async def test_connection_manager_prepares_one_listener_for_concurrent_subscribers():
     """Serialize first-subscriber setup to avoid duplicate process queues."""
     adapter = MemoryFanoutAdapter()
@@ -164,12 +357,14 @@ async def test_connection_manager_reports_and_clears_failed_listener():
 
     manager = ConnectionManager(FailingAdapter())
     channel_id = uuid4()
+    server_id = uuid4()
     websocket = AsyncMock()
-    await manager.subscribe(websocket, channel_id)
+    await manager.subscribe(websocket, channel_id, server_id=server_id)
     await asyncio.sleep(0.01)
 
     assert channel_id not in manager._listener_tasks
     assert channel_id not in manager._subscriptions
+    assert channel_id not in manager._channel_servers
     websocket.send_json.assert_awaited_once_with(
         {
             "type": "error",
@@ -531,10 +726,12 @@ async def test_adapter_listener_close_failure_retains_cleanup_marker():
     adapter.release_subscription = AsyncMock(side_effect=[RuntimeError("close failed"), None])
     manager = ConnectionManager(adapter)
     channel_id = uuid4()
-    await manager.subscribe(AsyncMock(), channel_id)
+    server_id = uuid4()
+    await manager.subscribe(AsyncMock(), channel_id, server_id=server_id)
     await asyncio.sleep(0.02)
 
     assert manager._subscriptions[channel_id] == {}
+    assert manager._channel_servers[channel_id] == server_id
     assert channel_id not in manager._listener_tasks
     assert adapter.release_subscription.await_count == 1
 
@@ -544,6 +741,7 @@ async def test_adapter_listener_close_failure_retains_cleanup_marker():
 
     assert adapter.release_subscription.await_count == 2
     assert replacement_websocket in manager._subscriptions[channel_id]
+    assert manager._channel_servers[channel_id] == server_id
 
     adapter.release_subscription = real_release
     await manager.close()

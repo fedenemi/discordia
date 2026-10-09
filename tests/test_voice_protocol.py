@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from app.core.config import ServersSettings
 from app.core.factory import create_app
 from app.integrations.channel_access import (
+    ChannelAccessAdmission,
     DefaultChannelAccessVerifier,
     HttpServersChannelAccessVerifier,
 )
@@ -222,6 +223,10 @@ def test_websocket_voice_admission_leave_and_safe_validation_errors():
     manager = ConnectionManager(MemoryFanoutAdapter())
     verifier = AsyncMock()
     verifier.can_connect_voice.return_value = True
+    verifier.resolve_voice_admission.return_value = ChannelAccessAdmission(
+        server_id=None,
+        access_version=None,
+    )
     manager.voice = VoiceRooms(MemoryFanoutAdapter(), verifier, manager)
     app.state.connection_manager = manager
     app.dependency_overrides[get_message_service] = lambda: AsyncMock()
