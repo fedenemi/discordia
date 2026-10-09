@@ -418,12 +418,15 @@ async def test_missing_discovery_anchor_requires_restart_even_with_equal_revisio
     assignment_community,
 ):
     c = assignment_community
-    first = await read(invitation_client, c, actor=c.administrator, limit=1)
-    anchor = schemas.decode_member_read_cursor(first["next_cursor"]).anchor_id
-    # Arrange a removable anchor deterministically without deleting the owner.
-    if anchor == c.memberships[c.owner]:
-        first = await read(invitation_client, c, actor=c.administrator, limit=2)
+    # Keep both the owner and the reading actor present while removing an anchor.
+    protected = {c.memberships[c.owner], c.memberships[c.administrator]}
+    for limit in range(1, len(c.memberships)):
+        first = await read(invitation_client, c, actor=c.administrator, limit=limit)
         anchor = schemas.decode_member_read_cursor(first["next_cursor"]).anchor_id
+        if anchor not in protected:
+            break
+    else:
+        raise AssertionError("The fixture must provide a removable discovery anchor")
     async with create_session_factory(runtime_engine).begin() as session:
         await session.execute(delete(Membership).where(Membership.id == anchor))
     await denied(
