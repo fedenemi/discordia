@@ -6,12 +6,13 @@ panels now let an authorized member view a role's assignments with Users-owned
 display names.
 
 The Web and Android server-detail views expose a **Roles** action that opens a
-role catalog, permission editor, create form, and selected role-member list.
+role catalog, permission editor, create form, selected role-member list, and
+exact-name confirmation for deleting a non-default role.
 The panels use the shared role hooks and combined `RolesAdapter`/
 `RoleMembersAdapter`; both call the public Gateway, while Servers remains
 authoritative for role data, assignments, and every authorization decision.
-This UI supports catalog and read-only member reads, role creation, and
-permission editing. Default selection, member assignment, deletion, and
+This UI supports catalog and read-only member reads, role creation, deletion,
+and permission editing. Default selection, member assignment, and
 reordering remain separate capabilities.
 
 DIS-184 adds a separate **Roles de miembros** action to server detail on Web
@@ -40,12 +41,19 @@ For the shared data, validation, and HTTP contract, see the
   roles. A current member can read the catalog; Servers decides whether each
   create is allowed. A `403` produces safe permission feedback.
 
-Closing the panel returns to server detail and clears the selected member view,
-canceling its member and name reads. The owner for role creation and permission
-editing stays mounted after its first open, preserving uncertain-operation and
-draft state across close and reopen. A server, adapter, or logical login change
-retires its catalog and draft; renewal of the same login's access token
-preserves them. Late results from a retired scope are ignored.
+Closing the panel returns to server detail. After the first open, the shared
+hook owner remains mounted while the panel is collapsed. Closing clears the
+selected member view and cancels its reads, preserving permission drafts,
+create/delete uncertainty, acknowledged-deletion filtering, and catalog state.
+A server, adapter, or logical-login change retires the scope; same-login token
+renewal preserves it. Late results from a retired scope are ignored.
+
+Permission saves, creation, and deletion share presentation locks. Deletion
+requires any dirty permission draft to be explicitly discarded or reverted first. A pending
+permission save disables creation, deletion, catalog reads, and ordinary close;
+a pending deletion disables permission editing through reconciliation. Terminal
+access loss hides every cached row and mutation control. A confirmed deletion
+retires the permission selection for that UUID as well as its member view.
 
 ## Member assignments (DIS-184)
 
@@ -216,7 +224,69 @@ also inspect touch targets, screen-reader output, large text, back navigation,
 and keyboard layout. These source-level controls do not substitute for the
 Android walkthrough.
 
+Deletion presents the selected name and explains that its assignments and
+associated grants will be removed. The person must enter the exact name with
+matching case and spaces. Web contains keyboard focus in the dialog, cancels the
+intent on idle Escape, restores focus to the initiating row on cancellation, and
+focuses a surviving catalog control after deletion. Android uses a keyboard-safe
+native Modal, a labelled non-autocorrecting field, destructive confirmation,
+accessible status/error feedback, and idle Back cancellation. Busy mutation or
+reconciliation disables edits and close controls on both platforms.
+
+### Shared deletion recovery (DIS-192)
+
+Both platforms compose `useRoleDeletionPresentation(serverId, adapter, catalog,
+creation)` with their existing catalog and creation hooks. It owns the original
+`useDeleteRole`, selected UUID/version intent, exact confirmation text, and
+acknowledged UUID filtering; adapters and Gateway transport types are unchanged.
+The owner remains mounted across panel close/reopen. Server, adapter, or logical
+login replacement retires it; same-login token renewal preserves its state.
+
+After a settled recoverable rejection, consent is cleared once. Editing the
+field resets settled feedback and retains the new text. After uncertainty,
+review the catalog, acknowledge that the earlier DELETE may have completed,
+enter the exact name again, and explicitly press confirmation. Editing and
+cancellation preserve uncertainty; a later denial requires acknowledgement again.
+The mutation lock includes awaited reconciliation and prevents duplicate submits.
+
+`version_conflict` and `default_role` retire the intent and invalidate its older
+creation snapshot. A failed refresh cannot enable retry. A successful first page
+that omits a created tail does not validate that target or prove it deleted.
+Use explicit pagination; only its fresh catalog observation supplies the current
+version and default marker. Other freshly observed non-default rows remain usable.
+A newly observed current default has no deletion action.
+
+DELETE `session_expired` hides cached catalog rows, creation, and confirmation
+controls. Safe feedback and close/navigation remain available. Cancel, edit,
+close/reopen, and token renewal cannot clear this terminal feedback; replacement
+of the owning scope can. A role-specific `404`/`unavailable` neither loses the
+whole catalog nor acknowledges deletion. Only authoritative success filters the
+UUID, immediately and cumulatively, from catalog and creation snapshots; a later
+read failure cannot undo that success. Independently paged reads cannot prove
+absence or establish a frozen catalog snapshot.
+
 ## Local checks
+
+### Deletion presentation (DIS-192)
+
+The [Web deletion tests](../apps/web/src/features/servers/RolesPanel.deletion.test.tsx)
+and [Android deletion tests](../apps/mobile/src/features/servers/RolesPanel.deletion.test.tsx)
+are executable acceptance specifications. These suites use real Shared hooks
+and controlled adapter promises. The existing creation and pagination suites
+remain unchanged.
+
+The tests require an exact, case-sensitive name confirmation preserving internal
+spaces, while the existing deletion request targets a captured UUID/version.
+They cover pending controls through reconciliation, safe rejection, explicit
+conflict review, persistent uncertainty, and cumulative deletion filtering of
+catalog and acknowledged creation snapshots. Cancellation must send no DELETE.
+Web adds contained keyboard focus and focus restoration; Android adds native
+Modal/Back, labelled controls, keyboard handling and accessible feedback props.
+
+See the [test handoff](role-deletion-tests.md) for verification results and
+the per-platform runtime evidence and limits. DIS-192 runtime acceptance uses an installed
+APK on the `Discordia_Release_20261009` emulator; it does not require a physical
+device. That exception applies to this deletion feature only.
 
 ### Permission editor (DIS-180)
 

@@ -145,7 +145,7 @@ function CatalogRows({
   );
 }
 
-function PermissionEditorPanel({ editor }: { editor: Editor }) {
+export function PermissionEditorPanel({ editor }: { editor: Editor }) {
   const role = editor.selected;
   if (!role) return null;
   return (
