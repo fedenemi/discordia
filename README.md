@@ -20,6 +20,9 @@ npm run dev:web
 
 In another terminal, run `npm run dev:mobile` for Expo or `npm run android` to open Android. Install dependencies only at the repository root. Each application imports `@discordia/shared` directly; it does not need a separate shared-package build.
 
+For native APK compilation on Windows, follow the [Android build guide](apps/mobile/docs/android-build.md)
+for JDK selection and the optional short CMake staging directory.
+
 The root install applies two version-pinned security backports for transitive packages without published fixes. The audit gate runs regression checks against the installed code before accepting those advisories; remove each backport and its exact audit exception when a fixed upstream version is adopted.
 
 Web and Mobile login, registration, password-recovery request, and password reset call their approved Users contracts through the configured Gateway. Recovery proof is read from the email-link fragment, removed from platform navigation, kept only in memory, and never creates a session after reset. Mobile requests response-body refresh-token delivery, keeps the refresh token in the native secure store, restores and renews the session through the Gateway, and revokes it before local logout. The email opens Web at `/password-recovery`; that page can explicitly pass the proof to Mobile through `discordia://reset-password`. Physical-device acceptance of the handoff remains pending. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
@@ -47,20 +50,21 @@ Shared role types, validation, the Gateway adapter, catalog display merge
 helper and hooks support role catalogs, role creation, future-join selection,
 read-only member-by-role listing, complete explicit permission replacement,
 deletion requests for selected non-default roles, and member-role management
-for existing membership incarnations. Member-management hooks discover current
-members, read selected members' assigned role IDs and Servers' server-level
-permission presentation, and grant or remove roles through Gateway. Member
-assignment UI remains separate platform work under DIS-184. Web and Android
-provide role panels and a separate default-role setting from server detail;
-each platform owns its screens, navigation, and presentation. Member listing
-is read-only and does not assign or remove memberships. The default-role
-setting offers accessible choices, explicit save, refresh, and paging; it
-confirms the current marker after a read and reconciles uncertain outcomes with
-reads instead of resending a mutation. Changing the default affects future
-joins, not existing assignments, and the setting has no deletion action. The
-role panels offer exact-name confirmation for non-default deletion and keep the
-captured UUID/version request, cumulative acknowledged filtering, and uncertain
-outcomes explicit through Shared's `useRoleDeletionPresentation` hook.
+for existing membership incarnations. The member-management hooks discover
+current members, read selected members' assigned role IDs and Servers'
+server-level permission presentation, and grant or remove roles through
+Gateway. Web and Android provide the existing role panels and a separate
+catalog, member-role, and default-role panels from server detail; each platform
+owns its screens, navigation, and presentation. The reverse lookup from a role
+to assigned members remains read-only; the separate current-member flow assigns
+or removes one role at a time. The default-role setting offers accessible choices, explicit
+save, refresh, and paging; it confirms the current marker after a read and
+reconciles uncertain outcomes with reads instead of resending a mutation.
+Changing the default affects future joins, not existing assignments. The
+default-role setting has no deletion action. The role panels offer exact-name
+confirmation for non-default deletion and keep the captured UUID/version
+request, cumulative acknowledged filtering, and uncertain outcomes explicit
+through Shared's `useRoleDeletionPresentation` hook. Default-role
 runtime acceptance previously passed in a browser and Pixel Tablet emulator
 (Android 15/API 35); that setting's separate runtime revalidation is pending, and
 physical-device and spoken TalkBack checks remain unverified. See the [shared

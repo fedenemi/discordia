@@ -4,6 +4,7 @@ import {
   type ServersAdapter,
   type RoleMembersAdapter,
   type RolesAdapter,
+  type MemberRolesAdapter,
   type ProfileNamesReader,
   type InvitationsAdapter,
   type UnreadAdapter,
@@ -29,6 +30,8 @@ type Props = Readonly<{
   adapter?: ServersAdapter;
   rolesAdapter: RolesAdapter & RoleMembersAdapter;
   roleMemberNamesReader?: ProfileNamesReader;
+  memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
+  profileNamesReader?: ProfileNamesReader;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
@@ -67,6 +70,8 @@ export function ServersScreen({
   adapter = mockServersAdapter,
   rolesAdapter,
   roleMemberNamesReader,
+  memberRolesAdapter,
+  profileNamesReader,
   messagesAdapter,
   invitationsAdapter,
   unreadAdapter,
@@ -114,6 +119,8 @@ export function ServersScreen({
             adapter={adapter}
             rolesAdapter={rolesAdapter}
             roleMemberNamesReader={roleMemberNamesReader}
+            memberRolesAdapter={memberRolesAdapter}
+            profileNamesReader={profileNamesReader}
             back={() => navigate('')}
             openChannel={(channelId) =>
               navigate(`${page}/channel/${channelId}`)

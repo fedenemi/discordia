@@ -1,5 +1,38 @@
 # Mobile backend integration
 
+DIS-184 adds a separate native **Roles de miembros** panel to server detail.
+Partial roster refreshes retain unrelated omitted members, but an explicitly
+observed replacement membership for the same user retires the old selection
+and its protected observations. Select the replacement explicitly for fresh
+reads; role commands continue to use membership IDs.
+Mobile forwards composition props for tests and defaults to the stable Gateway
+role adapter plus the existing Users `createGatewayProfileNamesReader`, both
+constructed from `EXPO_PUBLIC_API_BASE_URL`. The native panel composes Shared
+catalog, member-list, assignment, and name-resolution hooks; it uses membership
+IDs for selection and mutations and renders Servers' permission presentation
+directly. These changes use existing contracts and add no endpoint, schema,
+environment variable, or migration. Focused suites pass. Corrected bundled APK
+checks on the isolated Android 16/API 36 AVD pass grant/removal, overlap, denial,
+partial replacement, current-ID targeting, native restart persistence, Back/Close
+focus, scrolling and 200% text. The large-text heading defect found on device
+is corrected. TalkBack keyboard traversal, checked/disabled states and alert
+speech were verified with device-local input and captured TTS. Hardware touch
+exploration, double-tap selection, two-finger scrolling and touch Back/Close
+focus return also pass. Android↔Web explicit UI refresh passes in both directions
+through Gateway, retaining each client's prior view until refresh and restoring
+the fixture after the role round trip. Physical-device, Spanish pronunciation
+and human-listening checks remain pending. Corrected APKs
+compile with JDK 17 and short native staging, independently of blocked Metro
+startup; see the [Android build guide](android-build.md). Fresh Web, Gateway and
+native evidence remain separate;
+details are recorded in [runtime acceptance](../../../docs/dis184-runtime-acceptance.md)
+and the [DIS-184 handoff](../../../docs/dis184-test-handoff.md).
+
+After an uncertain pair mutation, a failed, stale, or partial assignment read
+keeps commands disabled. A fresh complete read enables a new explicit command
+while the prior uncertainty and mutation error stay visible; refresh does not
+acknowledge or repeat the mutation.
+
 This guide records the agreed frontend boundary for the Android and iOS client.
 It is a working reference, not an API specification: routes, payloads,
 authentication, and realtime events are implemented only after their owning

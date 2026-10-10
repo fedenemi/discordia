@@ -1,21 +1,44 @@
 # Product Coverage - Web
 
+DIS-184 member-role management is implemented for Web with active Shared name,
+panel, and server-navigation coverage. The focused suites, full repository
+validation, dependency audit, and Web container build pass. Fresh corrected-source
+Gateway acceptance passes 25 tests. Browser grant/removal, overlapping grants,
+denial, keyboard containment/focus return, partial incarnation replacement,
+two-Web-client refresh, and reload/restart persistence pass. Restart required
+re-authentication and explicit read recovery. Details are recorded in the
+[runtime acceptance](../../../docs/dis184-runtime-acceptance.md) and
+[implementation handoff](../../../docs/dis184-test-handoff.md).
+
+The corrective incarnation-replacement regressions pass in Shared and Web;
+full validation now passes Shared 1,485, Web 242, and Mobile 259 tests. A partial
+roster observation of a new membership for the same user retires the old target
+without dropping unrelated omitted members. Live replacement was observed on a
+nonterminal continuation page; retirement used scoped local fixture SQL and
+rejoin used Gateway invitations. An end-user leave-screen flow remains pending.
+Android↔Web explicit UI refresh now passes in both directions, with current-ID
+mutations verified in Gateway logs. The final Web entry extraction also passes
+live keyboard wrapping and Escape focus return after the page reload.
+Corrected Android emulator checks include keyboard and hardware-touch TalkBack
+within the limits recorded in runtime acceptance; physical-device and
+human-listening checks remain pending.
+
 Source: [coursework statement](../../../../../Enunciado.md). The statement defines 90 user stories: 32 mandatory and 58 optional. Every mandatory story requires UI and acceptance evidence in both Web and Mobile, plus the owning backend flow. The table tracks complete product delivery. Authentication screens and a simulated flow exist, but backend-integrated completion is still pending.
 
 ## Mandatory-story traceability
 
-| Capability     | Mandatory stories                                                          | Planned Web surface                                           | Status  |
-| -------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------- | ------- |
-| Users          | Registration; email/password login; password recovery                      | Gateway-backed registration, login, and recovery              | Pending |
-| Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending           | Pending |
-| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations                     | Pending |
-| Channels       | Create; edit; delete; organize in categories                               | Server management                                             | Pending |
-| Messaging      | Send channel message; history and reconnection                             | Gateway channel conversation; local runtime verified          | Pending |
-| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                                       | Pending |
-| Roles          | Create; edit permissions; assign; default role                             | Roles panel with permission editor; member assignment pending | Pending |
-| Moderation     | Ban; revoke ban                                                            | Member actions                                                | Pending |
-| Notifications  | View unread; mark read                                                     | Alerts                                                        | Pending |
-| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                           | Pending |
+| Capability     | Mandatory stories                                                          | Planned Web surface                                                        | Status  |
+| -------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------- |
+| Users          | Registration; email/password login; password recovery                      | Gateway-backed registration, login, and recovery                           | Pending |
+| Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending                        | Pending |
+| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations                                  | Pending |
+| Channels       | Create; edit; delete; organize in categories                               | Server management                                                          | Pending |
+| Messaging      | Send channel message; history and reconnection                             | Gateway channel conversation; local runtime verified                       | Pending |
+| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                                                    | Pending |
+| Roles          | Create; edit permissions; assign; default role                             | Catalog, member assignment, and default panels; permission editing pending | Pending |
+| Moderation     | Ban; revoke ban                                                            | Member actions                                                             | Pending |
+| Notifications  | View unread; mark read                                                     | Alerts                                                                     | Pending |
+| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                                        | Pending |
 
 The eight mockup screens visually cover authentication, servers, channels, chat, voice, and profile. They do not alone cover validation, DMs, roles, moderation, notifications, or administration.
 

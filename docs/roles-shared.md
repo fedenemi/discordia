@@ -9,9 +9,11 @@ names. `useRoleMembers` is a read-only reverse lookup; `useNamedRoleMembers`
 adds available display names to those member rows. A separate member-management
 capability enumerates current membership incarnations, reads one member's
 explicit assignments and permission presentation, and grants or removes roles.
-Web and Mobile consume the same contracts and state; each platform owns its role
-panels, selection, navigation, and presentation. Shared hooks add no platform
-screens. These capabilities do not include role renaming or reordering.
+Current member names resolve through Users' existing `ProfileNamesReader`.
+Web and Mobile consume the same contracts and state; each platform owns its
+role panels, selection, navigation, and presentation. Shared hooks add no
+platform screens. These capabilities do not include role renaming or
+reordering.
 
 Servers remains the authority for role permissions, defaults, hierarchy
 positions, membership, and authorization. Shared code calls the public Gateway
@@ -88,7 +90,7 @@ cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
   `useEditRolePermissions(role: ServerRole | undefined, adapter: RolesAdapter, onUpdated?)`,
   `useRolePermissionEditor({ adapter, catalog, roles, creationBusy })`,
   `useDeleteRole(serverId: string, adapter: RolesAdapter, onReconcile?)`,
-
+  `useRoleDeletionPresentation(serverId, adapter, catalog, creation)`,
   `useRoleMembers(serverId: string, roleId: string | null, adapter: RoleMembersAdapter)`,
   `useNamedRoleMembers(serverId, roleId, membersAdapter, namesReader)`,
   `useRoleManagementMembers(serverId: string, adapter: MemberRolesAdapter)`, and
@@ -96,7 +98,13 @@ cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
 
 - `createGatewayProfileNamesReader(apiBaseUrl)`: constructs the stable Users
   profile-name reader used by Web and Mobile composition.
-  `useRoleDeletionPresentation(serverId, adapter, catalog, creation)`,
+- `ProfileNamesReader` and `useMemberRoleNames(serverId, members, reader, adapter)`:
+  resolve current-member names while membership IDs remain the assignment
+  identity.
+- `MemberRoleName`: a `loading`, `missing`, `failed`, or `resolved` state;
+  only `resolved` contains a `displayName`.
+- `MemberRoleNames`: a `names` map keyed by membership ID, an aggregate
+  `loading` flag, and `retry(membershipId)` for explicit retry.
 - `mergeRoleCatalog(catalogRoles, createdRole?)`: an immutable, ordered display
   merge for loaded catalog pages and the authoritative response from a
   successful create.
@@ -585,6 +593,50 @@ sequenceDiagram
 The catalog is paginated. `refresh()` starts again at page one; a role missing
 from that page may still be on a later page. Keep an edit tied to its selected
 role until an explicit read/review establishes the role's current state.
+
+### Retained current-member observations
+
+`useRetainedRoleManagementMembers(roster)` consumes the result of
+`useRoleManagementMembers`. Partial pages retain unrelated previously observed
+members because omission alone cannot prove departure. When an incoming row
+has the same user ID under a different membership ID, it explicitly establishes
+replacement: the old incarnation is removed, and the new one is appended in
+returned page order. Unchanged retained rows keep their order. A complete roster
+replaces the entire retained collection; access or integrity loss clears it.
+
+The platform panel owns this in-memory observation's lifetime and remounts it
+on server, adapter, name-reader, or logical-login replacement. The helper does
+not independently identify those scopes. Removing a replaced incarnation
+invalidates its selected assignment target and retires its name and assignment
+reads. The replacement requires explicit selection and fresh reads; selection
+never transfers by user ID. Retained observations do not authorize commands,
+and Servers still rechecks current membership and permissions.
+
+### Member display-name resolution
+
+`useMemberRoleNames(serverId, members, reader, adapter)` consumes the existing
+Users `ProfileNamesReader` boundary. It requests display names for the user IDs
+in the currently displayed `ServerMemberRef` rows in sequential batches of at
+most 50 distinct IDs. It preserves earlier successful batches if a later batch
+fails, does not refetch equivalent membership rows, and resolves newly appended
+members without repeating successful reads. Each map entry is keyed by
+`membershipId`, so duplicate display names and a member who leaves and rejoins
+remain distinct.
+
+An omitted profile is `missing`; a failed lookup is `failed`. Both states show
+safe feedback and require `retry(membershipId)` before another lookup. The hook
+does not expose provider exceptions, persist names, or fall back to another
+profile endpoint. An unresolved name never enables assignment changes.
+
+Server, adapter, reader, membership, or logical `(userId, sessionId)` changes
+retire requests and clear the observations they no longer own. A removed
+membership loses its name; a rejoin with a new membership ID resolves again.
+Renewing the access token within the same logical session preserves names and
+uses the current token for later requests. Unmount and logout abort work. Since
+a transport may still settle after abort, the hook checks request identity and
+active scope before applying either success or failure. Retry callbacks from a
+retired scope are inert. The platform panel also clears selection when its
+server, reader, adapter, or logical login scope changes.
 
 `useCreateRole(serverId: string, adapter: RolesAdapter, onCreated?:
 (role: ServerRole) => void | Promise<void>)` returns `name`, `nameError`,
