@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { clearActiveSession, setActiveSession } from '../auth/activeSession';
 import {
@@ -54,6 +55,7 @@ const memberMembershipId = privateState.member_membership_id;
 const foreignId = privateState.foreign_role_id;
 const path = `/api/v1/servers/${server}/roles`;
 const requests: { method: string; path: string; status: number }[] = [];
+let previousRequestStart = -Infinity;
 const publicFetch: typeof fetch = async (input, init) => {
   const url = new URL(
     typeof input === 'string'
@@ -72,6 +74,12 @@ const publicFetch: typeof fetch = async (input, init) => {
   if (reservedHeader) {
     throw new Error('App supplied a reserved trusted identity header.');
   }
+  // This suite dispatches sequentially. Pace every actual request, including
+  // login and reads, within the real Gateway quota without retrying mutations.
+  while (performance.now() - previousRequestStart < 650) {
+    await delay(650 - (performance.now() - previousRequestStart));
+  }
+  previousRequestStart = performance.now();
   const response = await fetch(input, init);
   if (init?.method === 'PUT' && url.pathname.endsWith('/permissions')) {
     expect(init.cache).toBe('no-store');
