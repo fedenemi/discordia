@@ -8,6 +8,11 @@ import {
 import { createGatewayRolesAdapter } from './gatewayRolesAdapter';
 import { validateRoleName, type ServerRole } from './roles';
 import { baseline } from './testFixtures';
+import {
+  registerMemberRoleReadAndPairCases,
+  registerMemberRoleDenialCases,
+  registerRevokedMemberRoleCases,
+} from './memberRoles.gatewayCases';
 
 // Only the narrow App runner supplies these. Never silently skip live acceptance.
 const gatewayInput = process.env.DISCORDIA_ROLE_TEST_GATEWAY_URL;
@@ -54,6 +59,24 @@ const memberMembershipId = privateState.member_membership_id;
 const foreignId = privateState.foreign_role_id;
 const path = `/api/v1/servers/${server}/roles`;
 const requests: { method: string; path: string; status: number }[] = [];
+const REQUEST_SPACING_MS = 750;
+let nextDispatchAt = 0;
+let dispatchQueue = Promise.resolve();
+
+// The real edge allows 120 requests/minute/IP. Pace all acceptance calls,
+// including session and catalog fixture traffic, to at most 80/minute with
+// margin for the driver's bootstrap calls. Reserving slots synchronously also
+// spaces simultaneous callers. Each slot dispatches once; no mutation is retried.
+async function paceAcceptanceRequest() {
+  const slot = dispatchQueue.then(async () => {
+    const wait = Math.max(0, nextDispatchAt - Date.now());
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    nextDispatchAt = Date.now() + REQUEST_SPACING_MS;
+  });
+  dispatchQueue = slot;
+  await slot;
+}
+
 const publicFetch: typeof fetch = async (input, init) => {
   const url = new URL(
     typeof input === 'string'
@@ -72,7 +95,14 @@ const publicFetch: typeof fetch = async (input, init) => {
   if (reservedHeader) {
     throw new Error('App supplied a reserved trusted identity header.');
   }
+  if (url.pathname.startsWith(`/api/v1/servers/${server}/`)) {
+    expect(init?.cache).toBe('no-store');
+  }
+  await paceAcceptanceRequest();
   const response = await fetch(input, init);
+  if (url.pathname.includes('/members') && response.status !== 401) {
+    expect(response.headers.get('cache-control')).toBe('no-store');
+  }
   if (init?.method === 'PUT' && url.pathname.endsWith('/permissions')) {
     expect(init.cache).toBe('no-store');
     // Gateway session rejection keeps its existing edge response contract.
@@ -312,6 +342,21 @@ describe(
       expect(cursors.size).toBe(1);
     });
 
+    const memberContext = {
+      adapter,
+      server,
+      defaultId,
+      gateway,
+      publicFetch,
+      requests,
+      owner: () => owner,
+      member: () => member,
+      outsider: () => outsider,
+      created: () => created,
+      duplicate: () => duplicate,
+    };
+    registerMemberRoleReadAndPairCases(memberContext);
+
     it('selects through Gateway, reauthorizes repeated selection, and reconciles catalog markers without changing role revisions', async () => {
       setActiveSession(owner);
       const selectionPath = `/api/v1/servers/${server}/default-role`;
@@ -503,6 +548,8 @@ describe(
         created,
       );
     });
+
+    registerMemberRoleDenialCases(memberContext);
 
     it('denies member deletion and hides inaccessible scope without changing the catalog', async () => {
       setActiveSession(member);
@@ -835,5 +882,6 @@ describe(
       const last = await adapter.list(server, first.nextCursor, signal());
       expect(first.roles.length + last.roles.length).toBe(54);
     });
+    registerRevokedMemberRoleCases(memberContext);
   },
 );
