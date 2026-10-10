@@ -152,13 +152,14 @@ export type RoleErrorCode =
   | 'own_administrator_removal'
   | 'conflict'
   | 'update_uncertain'
+  | 'assignment_uncertain'
   | 'cancelled';
 
 const roleErrorMessages: Record<RoleErrorCode, string> = {
   session_expired: 'La sesión terminó. Volvé a iniciar sesión.',
   forbidden: 'No tenés permiso para completar esta operación con los roles.',
   unavailable: 'Este servidor no está disponible.',
-  invalid_input: 'Revisá los datos del rol y volvé a intentar.',
+  invalid_input: 'Revisá los datos de roles y miembros y volvé a intentar.',
   invalid_cursor: 'La lista cambió. Actualizá los roles desde el principio.',
   service_unavailable:
     'El servicio de roles no está disponible temporalmente. Intentá más tarde.',
@@ -173,7 +174,7 @@ const roleErrorMessages: Record<RoleErrorCode, string> = {
     'No pudimos confirmar el cambio del rol predeterminado. Actualizá la lista antes de volver a seleccionar.',
   default_role: 'No se puede eliminar el rol predeterminado.',
   version_conflict:
-    'El rol cambió desde que lo cargaste. Actualizá la lista y revisá los cambios antes de volver a guardar.',
+    'El estado cambió desde que lo cargaste. Actualizá la información y revisá los cambios antes de volver a intentar.',
   deletion_uncertain:
     'No pudimos confirmar si se eliminó el rol. Actualizá la lista y reconocé el riesgo antes de volver a intentar.',
   own_administrator_removal:
@@ -182,6 +183,8 @@ const roleErrorMessages: Record<RoleErrorCode, string> = {
     'El rol entró en conflicto con otro cambio. Actualizá la lista y revisá los permisos antes de volver a guardar.',
   update_uncertain:
     'No pudimos confirmar la actualización. Actualizá la lista y revisá los permisos antes de volver a intentar.',
+  assignment_uncertain:
+    'No pudimos confirmar el cambio de asignación. Actualizá la información antes de volver a intentarlo.',
   cancelled: 'La operación fue cancelada.',
 };
 
