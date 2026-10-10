@@ -6,12 +6,12 @@ panels now let an authorized member view a role's assignments with Users-owned
 display names.
 
 The Web and Android server-detail views expose a **Roles** action that opens a
-role catalog, create form, and selected role-member list. The panels use the
+role catalog, permission editor, create form, and selected role-member list. The panels use the
 shared role hooks and combined `RolesAdapter`/`RoleMembersAdapter`; both call the
 public Gateway, while Servers remains authoritative for role data, assignments,
-and every authorization decision. This UI supports catalog reads, member reads,
-and role creation. Permission editing, member assignment, default selection,
-deletion, and reordering are separate capabilities.
+and every authorization decision. This UI supports catalog and read-only member
+reads, role creation, and permission editing. Member assignment, default
+selection, deletion, and reordering are separate capabilities.
 
 For the shared data, validation, and HTTP contract, see the
 [shared role guide](roles-shared.md). Servers owns the canonical
@@ -30,11 +30,11 @@ For the shared data, validation, and HTTP contract, see the
   create is allowed. A `403` produces safe permission feedback.
 
 Closing the panel returns to server detail and clears the selected member view,
-canceling its member and name reads. The component that owns role creation stays
-mounted after its first open, preserving an uncertain-create guard across close
-and reopen. A server or logical login change retires its catalog and draft;
-renewal of the same login's access token preserves them. Late results from a
-retired scope are ignored.
+canceling its member and name reads. The owner for role creation and permission
+editing stays mounted after its first open, preserving uncertain-operation and
+draft state across close and reopen. A server, adapter, or logical login change
+retires its catalog and draft; renewal of the same login's access token
+preserves them. Late results from a retired scope are ignored.
 
 ## Catalog presentation
 
@@ -159,6 +159,192 @@ and keyboard layout. These source-level controls do not substitute for the
 Android walkthrough.
 
 ## Local checks
+
+### Permission editor (DIS-180)
+
+Each catalog row has an **Editar permisos** action keyed by role UUID, with its
+hierarchy position shown to distinguish equal names. The editor is available
+for default roles and exposes all ten `ROLE_PERMISSION_VALUES` as explicit
+Spanish-labelled grants. Shared's `useRolePermissionEditor` owns selection,
+discard confirmation, revision tracking, and recovery for Web and Android; it
+composes `useEditRolePermissions` and the existing versioned Gateway `PUT`.
+`dirty` compares the current draft with the Shared hook's current catalog
+baseline, not an older save acknowledgement. Servers checks authorization and
+the own-administrator safeguard on every request. Reuse the
+[shared permission-edit sequence](roles-shared.md#permission-editing).
+
+The test contract requires named row actions with role name and hierarchy
+position, ten Spanish-labelled checkboxes for explicit grants, **Guardar
+permisos**, and **Usar permisos guardados**. Saved metadata is exposed in a
+region labelled **Permisos guardados** (a native accessibility-labelled View
+on Android), including the returned grants and version. A polite status
+announcement confirms the acknowledged save independently of a later catalog
+refresh error. A dirty selection
+requires an explicit **Descartar cambios** action before changing roles.
+Other feedback wording can vary; safe errors come from Shared.
+
+The executable suites live in `RolesPanel.permissions.test.tsx` in each
+platform's server feature, with shared scenarios and controlled adapters in
+`scripts/rolePermissionEditor.contract.ts`. They use the existing `RolesPanel`
+entry points and real Shared hooks; only native host controls and external
+adapters are controlled. The Android test `Modal` mock removes children while
+hidden to model the Android lifecycle; it does not verify the installed React
+Native implementation or native screen-reader output. All 52 Web and all 52
+Android editor cases pass.
+
+The scenarios cover full, empty and unchanged replacement; duplicate-submit
+and creation/edit locks; default roles and duplicate names; field errors,
+denial and the own-admin safeguard; saved metadata despite a failed refresh;
+conflict and uncertain outcome recovery; dirty drafts, fresh reads, revision
+floors, later pages and missing roles; close/reopen; logical-login, server
+and adapter replacement; token renewal; and late reads and writes. A read
+started before a failed write cannot prove recovery. Nor can a cached or
+acknowledged role snapshot. A newly observed revision preserves a dirty draft
+and needs a subsequent read before explicit rebase. One paging action reads
+one page, and omission from an incomplete traversal does not retire selection.
+
+Web checks native inputs, polite save announcements, focus containment, Escape
+and focus restoration. Android checks named native checkboxes,
+checked/disabled accessibility states, polite save announcements, Back
+dismissal, scrollable content and font scaling. Source tests do not verify
+rendered touch-target dimensions, spoken TalkBack, APK persistence or effective
+permissions for other assignees. Runtime evidence is recorded below; the
+signed-in Android walkthrough remains a separate acceptance check. The agreed
+DIS-180 emulator replaces its physical-device gate.
+
+Run the new executable specification from the App repository root:
+
+```sh
+npm run test --workspace=discordia-web -- src/features/servers/RolesPanel.permissions.test.tsx
+npm run test --workspace=discordia-mobile -- src/features/servers/RolesPanel.permissions.test.tsx
+```
+
+On 2026-10-10, after synchronizing the worktree to the WSL ext4 checkout at
+`/home/valen/discordia-dis180-webtest` and selecting Node 22.22.3/npm 11.19.0,
+`taskset -c 0-3 npm run validate` passed with 1,264 Shared tests, 247 Web tests,
+and 267 Mobile tests, including all 52 permission-editor cases per platform.
+The mounted `/mnt/d` Shared test run timed out during Vitest worker startup; the
+synchronized ext4 run with CPU affinity completed. Formatting,
+lint, typecheck, coverage, and Web plus Android/iOS bundle builds passed. The
+vulnerability audit passed, the Web Docker image built, and the complete
+real-Gateway catalog runner passed all 19 cases. Its fetch pacing is test-only
+(650 ms); production limits and mutation counts are unchanged.
+
+### DIS-180 runtime acceptance (2026-10-10)
+
+The isolated Compose project `dis180-acceptance` was built and started through
+`discordia-infra/scripts/local-up.sh`, using the App issue worktree and dedicated
+image tags, ports, volumes and disposable actors. Web used
+`http://127.0.0.1:18308`; its public Gateway origin was
+`http://127.0.0.1:18306`. Existing origin and cookie settings were overridden
+only for this local run to avoid interference with other acceptance stacks.
+The implementation adds no production environment variables, migrations,
+dependencies or backend contracts.
+
+The tested App branch was `feature/DIS-180`, HEAD
+`6a82a087ec98b534ebc04e3aeae6e965d2fcf812`, with the permission-editor changes
+uncommitted. The sorted manifest of the 17 changed non-documentation source and
+test files had SHA-256
+`99068b571b6caeacc60a17d1494c196c63184d4044cbb33ae267e88f5b0bede3`.
+Selected service revisions and built image identifiers were:
+
+| Build   | Source revision                            | Image SHA-256                                                      |
+| ------- | ------------------------------------------ | ------------------------------------------------------------------ |
+| Web     | App worktree above                         | `aac2c5b1bdb88e347dba1bcb9f7afcded037bb1d822f7ee15e8f30ad5125620c` |
+| Gateway | `de95a7d3d8cb0cae048969d52186c5d5faafaec8` | `7ab809e2f0d82528303a61956b21377935bd12ef9187e616d397dbd294bbf794` |
+| Users   | `711d3e4e65909e5cd599f2506716813735d14ace` | `918d8e0c562f58deab5662b176c301b89049229b98583d319cd6d289ee95f50d` |
+| Servers | `b10b35eca691c64917642b5a9f1359afecd097b6` | `d983fc27fe1f2e6be56277feeaa935d32e9c9525dab9d33cf4ca357bce68b512` |
+
+Web passed in the Codex in-app browser, Chromium 155.0.0.0 on Windows, with an
+owner, an assigned administrator, and two ordinary members created through the
+public Gateway. No deployed data or personal accounts were used.
+
+- The default `Member` role displayed position 0 and all ten Spanish-labelled
+  native checkboxes. The owner granted `manage_messages`; pending controls were
+  disabled, and the response displayed the returned grants and version 2.
+- A fresh catalog after a full reload and sign-in retained the grant. Removing
+  it displayed the original grants and version 3.
+- Fresh server-navigation GETs through the Gateway for both ordinary assignees
+  returned `can_manage_messages: false` at version 1, `true` at version 2, and
+  `false` at version 3. These were separate authenticated reads after each
+  acknowledged change, rather than cached screen state.
+- An ordinary member's attempted grant showed the safe permission-denied
+  feedback and retained the checked draft. Fresh reads still returned version
+  3 and `can_manage_messages: false` for both assignees.
+- The assigned administrator's attempt to remove their own `administrator`
+  grant showed the explicit own-administrator rejection and retained the
+  unchecked draft. A fresh owner catalog still returned administrator role
+  version 2 with `administrator`, `send_messages` and `view_channels`. After a
+  full authenticated reload, the administrator checkbox was checked again.
+- Escape dismissed the dialog and restored focus to `Roles`. Shift+Tab from
+  the close button remained inside the dialog. Successful-save feedback had
+  `role="status"`, which provides implicit polite live semantics; spoken output
+  was not verified.
+
+Sanitized screenshots and public response evidence are retained locally under
+the ignored `.expo/dis180-acceptance/` directory (`web-saved-v2.png`,
+`web-member-denied.png`, `web-own-admin-rejected.png`, `capabilities.json` and
+`web-own-admin-rejected.json`). Private session fixtures are excluded from
+documentation and publication.
+
+The Android release APK built successfully with Node 22.22.3 and JDK 21.0.12,
+using `assembleRelease --no-daemon --max-workers=2
+-PreactNativeArchitectures=x86_64 --console=plain`. The local test package is
+`com.discordia.dis180.acceptance`, version 0.1.0 (code 1), and its SHA-256 is
+`E4E045B1D6AE8358D4E40DB446E32A387955511CD2E83644D6916958CC7E2B90`.
+The embedded bundle was verified to use `http://10.0.2.2:18306`. Generated
+native settings, debug signing and cleartext HTTP are local acceptance artifacts,
+not tracked production configuration.
+
+Android passed with the identified installed APK on the dedicated
+`DIS180_KVM_API36` emulator: API 36, build `BE2A.250530.026.D1`,
+`sdk_gphone64_x86_64`, Android Emulator 36.6.11, WSL KVM. The Pixel 6 display
+profile was 1080 × 2400/density 420, with a tested 720 × 1600/density 280
+override and 1,536 MiB guest memory.
+
+The earlier Windows startup attempts failed, including suspended emulator
+threads and a process exit during APK installation; the Windows native crash
+cause was not established. The working local repair used the official Linux
+emulator with its runtime, system image and dedicated AVD on WSL ext4. A run
+from the Windows mount failed with SIGBUS; a subsequent ext4 run was killed by
+the WSL kernel for exhausted memory. Reducing guest memory and display size,
+and temporarily stopping unneeded local services, allowed the complete
+walkthrough without another emulator exit. This is acceptance tooling only;
+no application source or production settings were changed.
+
+- The owner selected default `Member`, position 0, and saw all ten labelled
+  native checkboxes. Granting `manage_messages` showed the authoritative grants
+  and version 4. After force-stop and relaunch, a fresh role catalog retained
+  the checked grant. Removing it showed the original grants and version 5.
+- Fresh authenticated Gateway navigation reads for both ordinary assignees
+  returned `can_manage_messages: false` at version 3, `true` at version 4,
+  and `false` at version 5 after the acknowledged native changes.
+- An ordinary member's attempted grant showed safe permission-denied feedback
+  and retained the checked draft. Fresh reads remained false at version 5.
+- The assigned administrator's attempted removal of their own administration
+  showed the explicit safeguard message and retained the unchecked draft.
+  Fresh owner reads left administrator role version 2 and its grants unchanged.
+  Dirty role switching required **Descartar cambios** before another selection.
+- All ten fully visible checkbox rows measured at least 84 px at density 280
+  (48 dp). At font scale 1.5, labels remained readable, longer text wrapped,
+  and the editor scrolled to the save action. Screenshots were visually checked.
+  The modal resized above the native keyboard; Back dismissed the keyboard
+  first, then the modal. Font scale was restored to 1.0.
+- TalkBack 16.0.0.738667889 traversed the ten controls and produced their
+  labels, checked/unchecked states, checkbox role and explicit-grant hint.
+  Its speech-output display and engine logs verified the own-admin alert and
+  **Permisos guardados correctamente. Versión 5.** after an unchanged native
+  save, with successful speech-engine completion. That save left version 5
+  and both assignees' capabilities unchanged. This uses Android's documented
+  [speech-output testing method](https://developer.android.com/guide/topics/ui/accessibility/testing);
+  host audio was not captured. TalkBack was disabled after testing.
+
+Sanitized native screenshots and response evidence are retained in ignored
+`.expo/dis180-acceptance/`: `android-saved-v4.png`, `android-persisted-v4.png`,
+`android-saved-v5-final.png`, `android-member-denied.png`,
+`android-own-admin-rejected.png`, `android-large-text.png`,
+`android-keyboard.png`, `android-talkback.json` and `capabilities.json`.
+The source-manifest digest and APK hash were rechecked unchanged after testing.
 
 Install from the App repository root with Node 22.22.3 and npm 11.19.0. Focused
 role checks can be run from that root:

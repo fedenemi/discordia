@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -12,10 +11,11 @@ import {
 } from 'react-native';
 import {
   mergeRoleCatalog,
-  useCreateRole,
   useAuthSession,
+  useCreateRole,
   useNamedRoleMembers,
   useRoleCatalog,
+  useRolePermissionEditor,
   type RoleError,
   type ProfileNamesReader,
   type RoleMembersAdapter,
@@ -26,6 +26,7 @@ import {
   mobileRoleMemberNamesReader,
   mobileRolesAdapter,
 } from '../../core/mobileRolesAdapter';
+import { RolePermissionCatalog } from './RolePermissionCatalog';
 import { ServerButton } from './ServerControls';
 import { rolesPanelStyles as styles } from './rolesPanel.styles';
 
@@ -44,6 +45,7 @@ type WorkspaceProps = Readonly<{
 }>;
 type CatalogState = ReturnType<typeof useRoleCatalog>;
 type CreationState = ReturnType<typeof useCreateRole>;
+type PermissionEditor = ReturnType<typeof useRolePermissionEditor>;
 type RoleSelection = Readonly<{ roleId: string; name: string }>;
 type ScopedSelection = Readonly<{
   scope: string;
@@ -55,8 +57,19 @@ export function RolesPanel({
   adapter = mobileRolesAdapter,
   namesReader = mobileRoleMemberNamesReader,
 }: Props) {
+  const { session } = useAuthSession();
   const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState(false);
+  const [adapterIdentity, setAdapterIdentity] = useState({ adapter, version: 0 });
+  if (adapterIdentity.adapter !== adapter) {
+    setAdapterIdentity({ adapter, version: adapterIdentity.version + 1 });
+  }
+  const workspaceKey = [
+    serverId,
+    session?.identity.userId ?? 'signed-out',
+    session?.identity.sessionId ?? 'signed-out',
+    adapterIdentity.version,
+  ].join(':');
   const show = () => {
     setOpened(true);
     setOpen(true);
@@ -66,6 +79,7 @@ export function RolesPanel({
       <ServerButton title="Roles" accessibilityLabel="Roles" onPress={show} />
       {opened && (
         <RolesWorkspace
+          key={workspaceKey}
           serverId={serverId}
           adapter={adapter}
           namesReader={namesReader}
@@ -91,7 +105,7 @@ function RolesWorkspace({
   onClose,
 }: WorkspaceProps) {
   const selection = useRoleSelection(serverId, open);
-  const { catalog, creation, accessError, members, roles } = useRoleWorkspaceData(
+  const { catalog, creation, accessError, members, roles, editor } = useRoleWorkspaceData(
     serverId,
     selection.roleId,
     adapter,
@@ -112,6 +126,7 @@ function RolesWorkspace({
       members={members}
       selectedRoleName={selectedRoleName}
       accessError={accessError}
+      editor={editor}
       onClose={() => {
         selection.clear();
         onClose();
@@ -151,14 +166,26 @@ function useRoleWorkspaceData(
 ) {
   const catalog = useRoleCatalog(serverId, adapter);
   const creation = useCreateRole(serverId, adapter, () => catalog.refresh());
+  const availableRoles = mergeRoleCatalog(catalog.roles, creation.created);
+  const editor = useRolePermissionEditor({
+    adapter,
+    catalog,
+    roles: availableRoles,
+    creationBusy: creation.busy,
+  });
   const catalogLost = isCatalogAccessLoss(catalog.error);
   const createLost =
     creation.error?.code === 'session_expired' || creation.error?.code === 'unavailable';
+  const editingLost =
+    editor.accessError?.code === 'session_expired' ||
+    editor.accessError?.code === 'unavailable';
   const accessError = catalogLost
     ? catalog.error
     : createLost
       ? creation.error
-      : undefined;
+      : editingLost
+        ? editor.accessError
+        : undefined;
   // Terminal access loss retires member work and hides its observations too.
   const members = useNamedRoleMembers(
     serverId,
@@ -166,8 +193,8 @@ function useRoleWorkspaceData(
     adapter,
     namesReader,
   );
-  const roles = accessError ? [] : mergeRoleCatalog(catalog.roles, creation.created);
-  return { catalog, creation, accessError, members, roles };
+  const roles = accessError ? [] : availableRoles;
+  return { catalog, creation, accessError, members, roles, editor };
 }
 
 function isCatalogAccessLoss(error?: RoleError): boolean {
@@ -187,6 +214,7 @@ type RolesWorkspaceModalProps = {
   members: ReturnType<typeof useNamedRoleMembers>;
   selectedRoleName?: string;
   accessError?: RoleError;
+  editor: PermissionEditor;
   onClose: () => void;
 };
 
@@ -197,7 +225,9 @@ function RolesWorkspaceModal(props: RolesWorkspaceModalProps) {
       transparent
       animationType="fade"
       onRequestClose={() => {
-        if (!props.creation.busy) props.onClose();
+        if (!props.creation.busy && (!props.editor.busy || props.accessError)) {
+          props.onClose();
+        }
       }}>
       <KeyboardAvoidingView
         style={styles.backdrop}
@@ -223,25 +253,29 @@ function RolesWorkspaceContent({
   members,
   selectedRoleName,
   accessError,
+  editor,
   onClose,
 }: RolesWorkspaceModalProps) {
+  const closeDisabled = creation.busy || (editor.busy && !accessError);
   return (
     <>
-      <RolesDialogHeader busy={creation.busy} onClose={onClose} />
+      <RolesDialogHeader busy={closeDisabled} onClose={onClose} />
       {accessError ? (
         <RoleFeedback message={accessError.message} />
       ) : (
         <>
-          <RoleCatalog
-            state={catalog}
+          <RolePermissionCatalog
+            catalog={catalog}
             roles={roles}
-            selectedRoleId={selectedRoleId}
-            onSelectRole={onSelectRole}
+            editor={editor}
+            visible
+            selectedMemberRoleId={selectedRoleId}
+            onSelectMembers={onSelectRole}
           />
           {selectedRoleId && selectedRoleName && (
             <RoleMembers state={members} roleName={selectedRoleName} />
           )}
-          <RoleCreation state={creation} />
+          <RoleCreation state={creation} permissionBusy={editor.busy} />
         </>
       )}
     </>
@@ -262,94 +296,6 @@ function RolesDialogHeader({ busy, onClose }: { busy: boolean; onClose: () => vo
       />
     </View>
   );
-}
-
-function RoleCatalog({
-  state,
-  roles,
-  selectedRoleId,
-  onSelectRole,
-}: {
-  state: CatalogState;
-  roles: readonly ServerRole[];
-  selectedRoleId: string | null;
-  onSelectRole: (role: ServerRole) => void;
-}) {
-  const partial = state.loaded && !state.complete;
-  const complete = state.loaded && state.complete;
-  return (
-    <View
-      accessibilityLabel="Catálogo de roles"
-      style={styles.section}
-      accessibilityState={{ busy: state.loading || state.loadingMore }}>
-      <Text accessibilityRole="header" style={styles.subtitle}>
-        Catálogo de roles
-      </Text>
-      {state.loading && (
-        <View style={styles.loading}>
-          <ActivityIndicator color="#AAA8FF" />
-          <RoleFeedback message="Cargando roles…" status />
-        </View>
-      )}
-      {state.loaded && (
-        <RoleFeedback
-          message={partial ? 'Catálogo parcial.' : 'Catálogo completo.'}
-          status
-        />
-      )}
-      {state.error && <RoleFeedback message={state.error.message} />}
-      <RoleRows
-        roles={roles}
-        complete={complete}
-        selectedRoleId={selectedRoleId}
-        onSelectRole={onSelectRole}
-      />
-      <RoleCatalogActions state={state} />
-    </View>
-  );
-}
-
-function RoleRows({
-  roles,
-  complete,
-  selectedRoleId,
-  onSelectRole,
-}: {
-  roles: readonly ServerRole[];
-  complete: boolean;
-  selectedRoleId: string | null;
-  onSelectRole: (role: ServerRole) => void;
-}) {
-  if (roles.length) {
-    return (
-      <View style={styles.roleList}>
-        {roles.map(role => {
-          const selected = selectedRoleId === role.id;
-          return (
-            <View
-              key={role.id}
-              style={[styles.roleRow, selected && styles.selectedRoleRow]}>
-              <View style={styles.roleLabel}>
-                <Text style={styles.roleName}>{role.name}</Text>
-                {selected && (
-                  <Text accessibilityLiveRegion="polite" style={styles.selectedMarker}>
-                    Seleccionado
-                  </Text>
-                )}
-              </View>
-              <ServerButton
-                title="Ver miembros"
-                accessibilityLabel={`Ver miembros de ${role.name}`}
-                selected={selected}
-                onPress={() => onSelectRole(role)}
-              />
-            </View>
-          );
-        })}
-      </View>
-    );
-  }
-  return complete ? <Text style={styles.empty}>Todavía no hay roles.</Text> : null;
 }
 
 function RoleMembers({
@@ -442,26 +388,13 @@ function RoleMemberActions({ state }: { state: ReturnType<typeof useNamedRoleMem
   );
 }
 
-function RoleCatalogActions({ state }: { state: CatalogState }) {
-  return (
-    <View style={styles.actions}>
-      <ServerButton
-        title="Actualizar roles"
-        disabled={state.loading || state.loadingMore}
-        onPress={() => state.refresh()}
-      />
-      {state.hasMore && (
-        <ServerButton
-          title={state.loadingMore ? 'Cargando más roles…' : 'Cargar más roles'}
-          disabled={state.loading || state.loadingMore}
-          onPress={() => state.loadMore()}
-        />
-      )}
-    </View>
-  );
-}
-
-function RoleCreation({ state }: { state: CreationState }) {
+function RoleCreation({
+  state,
+  permissionBusy,
+}: {
+  state: CreationState;
+  permissionBusy: boolean;
+}) {
   return (
     <View style={styles.section}>
       <Text accessibilityRole="header" style={styles.subtitle}>
@@ -471,40 +404,61 @@ function RoleCreation({ state }: { state: CreationState }) {
         El servidor decide qué permisos hacen falta para crear roles y confirma cada
         intento.
       </Text>
-      {state.created && <RoleCreated state={state} />}
-      <RoleCreateForm state={state} />
+      {state.created && <RoleCreated state={state} permissionBusy={permissionBusy} />}
+      <RoleCreateForm state={state} permissionBusy={permissionBusy} />
     </View>
   );
 }
 
-function RoleCreated({ state }: { state: CreationState }) {
+function RoleCreated({
+  state,
+  permissionBusy,
+}: {
+  state: CreationState;
+  permissionBusy: boolean;
+}) {
   return (
     <View style={styles.created}>
       <RoleFeedback message={`Rol ${state.created?.name} creado.`} status />
       {state.refreshError && <RoleFeedback message={state.refreshError.message} />}
-      <ServerButton title="Crear otro rol" onPress={() => state.reset()} />
+      <ServerButton
+        title="Crear otro rol"
+        disabled={permissionBusy}
+        onPress={() => state.reset()}
+      />
     </View>
   );
 }
 
-function RoleCreateForm({ state }: { state: CreationState }) {
-  const disabled = state.busy || (state.uncertain && !state.acknowledged);
+function RoleCreateForm({
+  state,
+  permissionBusy,
+}: {
+  state: CreationState;
+  permissionBusy: boolean;
+}) {
+  const disabled =
+    permissionBusy || state.busy || (state.uncertain && !state.acknowledged);
   return (
     <View style={styles.created}>
       <TextInput
         accessibilityLabel="Nombre del rol"
         autoCapitalize="none"
         autoCorrect={false}
-        editable={!state.created && !state.busy}
+        editable={!state.created && !state.busy && !permissionBusy}
         returnKeyType="done"
         style={styles.input}
         value={state.name}
         accessibilityHint={state.nameError}
         onChangeText={state.setName}
-        onSubmitEditing={() => void state.submit()}
+        onSubmitEditing={() => {
+          if (!disabled) void state.submit();
+        }}
       />
       {state.nameError && <RoleFeedback message={state.nameError} />}
-      {state.uncertain && <RoleAcknowledgement state={state} />}
+      {state.uncertain && (
+        <RoleAcknowledgement state={state} disabled={permissionBusy || state.busy} />
+      )}
       {state.error && <RoleFeedback message={state.error.message} />}
       {!state.created && (
         <ServerButton
@@ -519,12 +473,19 @@ function RoleCreateForm({ state }: { state: CreationState }) {
   );
 }
 
-function RoleAcknowledgement({ state }: { state: CreationState }) {
+function RoleAcknowledgement({
+  state,
+  disabled,
+}: {
+  state: CreationState;
+  disabled: boolean;
+}) {
   return (
     <Pressable
       accessibilityRole="checkbox"
       accessibilityLabel="Reconozco que puedo crear un rol duplicado"
-      accessibilityState={{ checked: state.acknowledged }}
+      accessibilityState={{ checked: state.acknowledged, disabled }}
+      disabled={disabled}
       onPress={() => state.setAcknowledged(!state.acknowledged)}
       style={styles.acknowledgement}>
       <View style={[styles.checkbox, state.acknowledged && styles.checkboxChecked]}>

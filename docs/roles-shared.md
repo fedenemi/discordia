@@ -86,6 +86,7 @@ cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
   `useCreateRole(serverId: string, adapter: RolesAdapter, onCreated?)`,
   `useDefaultRole(serverId: string, adapter: RolesAdapter)`,
   `useEditRolePermissions(role: ServerRole | undefined, adapter: RolesAdapter, onUpdated?)`,
+  `useRolePermissionEditor({ adapter, catalog, roles, creationBusy })`,
   `useDeleteRole(serverId: string, adapter: RolesAdapter, onReconcile?)`,
   `useRoleMembers(serverId: string, roleId: string | null, adapter: RoleMembersAdapter)`,
   `useNamedRoleMembers(serverId, roleId, membersAdapter, namesReader)`,
@@ -720,7 +721,7 @@ presentation only and never sends another mutation.
 
 `useEditRolePermissions(role: ServerRole | undefined, adapter: RolesAdapter,
 onUpdated?: (role: ServerRole) => void | Promise<void>)` initializes a draft
-from the supplied catalog role and returns `permissions`, `permissionsError`,
+from the supplied catalog role and returns `permissions`, `dirty`, `permissionsError`,
 `versionError`, `busy`, `updated`, `error`, `refreshError`, `requiresReload`,
 `setPermissions`, `submit`, and `resetFromRole`. One submit sends the complete
 set with the observed role version, including when the set is unchanged. A
@@ -743,6 +744,25 @@ match the current server and role, must not be older than an acknowledged
 revision, and cannot reset an active mutation. This action intentionally
 replaces the draft. A definitive denial such as `forbidden` or the own-admin
 guard keeps the draft available for a corrected, intentional submission.
+
+`useRolePermissionEditor({ adapter, catalog, roles, creationBusy })` composes
+the edit hook with the role-selection and recovery policy shared by Web and
+Android. It exposes the selected role, current-baseline `dirty` state, discard
+confirmation, row and submit availability, terminal access feedback, and
+explicit refresh, load-more, and rebase actions. Keep its owner mounted outside
+the dialog or native `Modal` subtree after first open. The platform workspace
+keys that owner by server, adapter instance, and logical login identity: closing
+and reopening or renewing the same login's access token preserves editor state,
+while a server, adapter, or login change retires it.
+
+Catalog observations advance the edit baseline only while the draft is clean.
+A newer baseline preserves dirty edits and raises the revision floor that a
+recovery read must prove. After a conflict or uncertain write, only a catalog
+read started after that write can authorize **Usar permisos guardados**; cached
+pages and earlier reads cannot. If a selected role is on a later page, one
+page action does not stand in for the full traversal. The editor never replays
+a replacement automatically, and an acknowledged save remains visible if its
+follow-up catalog refresh fails.
 
 The hooks follow this client sequence:
 
