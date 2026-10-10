@@ -27,7 +27,10 @@ import {
 import { RolesPanel } from './RolesPanel';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: {} }));
+vi.mock('../../core/mobileRolesAdapter', () => ({
+  mobileRolesAdapter: {},
+  mobileRoleMemberNamesReader: vi.fn(async () => new Map()),
+}));
 vi.mock('react-native', () => {
   function host(type: string) {
     return function Host({

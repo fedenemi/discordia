@@ -13,12 +13,14 @@ import {
   useCreateRole,
   useNamedRoleMembers,
   useRoleCatalog,
+  useRolePermissionEditor,
   type RoleError,
   type ProfileNamesReader,
   type RoleMembersAdapter,
   type RolesAdapter,
   type ServerRole,
 } from '@discordia/shared';
+import { RolePermissionCatalog } from './RolePermissionCatalog';
 import './roles.css';
 
 type Props = Readonly<{
@@ -27,7 +29,6 @@ type Props = Readonly<{
   /** Tests may inject a deterministic reader; the app supplies its stable Gateway reader. */
   namesReader?: ProfileNamesReader;
 }>;
-type CatalogState = ReturnType<typeof useRoleCatalog>;
 type CreationState = ReturnType<typeof useCreateRole>;
 type RoleSelection = Readonly<{ roleId: string; name: string }>;
 type ScopedSelection = Readonly<{
@@ -38,6 +39,7 @@ type ScopedSelection = Readonly<{
 const unavailableNamesReader: ProfileNamesReader = async () => new Map();
 
 export function RolesPanel({ serverId, adapter, namesReader }: Props) {
+  const workspaceKey = useWorkspaceKey(serverId, adapter);
   const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -62,6 +64,7 @@ export function RolesPanel({ serverId, adapter, namesReader }: Props) {
       </button>
       {opened && (
         <RolesWorkspace
+          key={workspaceKey}
           serverId={serverId}
           adapter={adapter}
           namesReader={namesReader}
@@ -71,6 +74,20 @@ export function RolesPanel({ serverId, adapter, namesReader }: Props) {
       )}
     </div>
   );
+}
+
+function useWorkspaceKey(serverId: string, adapter: RolesAdapter): string {
+  const { session } = useAuthSession();
+  const identity = useRef({ adapter, version: 0 });
+  if (identity.current.adapter !== adapter) {
+    identity.current = { adapter, version: identity.current.version + 1 };
+  }
+  return [
+    serverId,
+    session?.identity.userId ?? 'signed-out',
+    session?.identity.sessionId ?? 'signed-out',
+    identity.current.version,
+  ].join(':');
 }
 
 /**
@@ -100,20 +117,25 @@ function RolesWorkspace({
     if (open) field.current?.focus();
   }, [open]);
   if (!open) return null;
+  const closeDisabled =
+    workspace.creation.busy ||
+    (workspace.editor.busy && !workspace.accessError);
   return (
     <RoleDialog
       onClose={() => selection.close(onClose)}
-      closeDisabled={workspace.creation.busy}
+      closeDisabled={closeDisabled}
     >
       {workspace.accessError ? (
         <RoleMessage message={workspace.accessError.message} />
       ) : (
         <>
-          <RoleCatalog
-            state={workspace.catalog}
+          <RolePermissionCatalog
+            catalog={workspace.catalog}
             roles={workspace.roles}
-            selectedRoleId={workspace.selectedRoleId}
-            onSelectRole={selection.select}
+            editor={workspace.editor}
+            visible={open}
+            selectedMemberRoleId={workspace.selectedRoleId}
+            onSelectMembers={selection.select}
           />
           {workspace.selectedRoleId && selectedRoleName && (
             <RoleMembers
@@ -121,7 +143,11 @@ function RolesWorkspace({
               roleName={selectedRoleName}
             />
           )}
-          <RoleCreation state={workspace.creation} field={field} />
+          <RoleCreation
+            state={workspace.creation}
+            field={field}
+            permissionBusy={workspace.editor.busy}
+          />
         </>
       )}
     </RoleDialog>
@@ -172,10 +198,19 @@ function useRoleWorkspaceData(
 ) {
   const catalog = useRoleCatalog(serverId, adapter);
   const creation = useCreateRole(serverId, adapter, () => catalog.refresh());
-  const accessError = getWorkspaceAccessError(catalog.error, creation.error);
-  const roles = accessError
-    ? []
-    : mergeRoleCatalog(catalog.roles, creation.created);
+  const availableRoles = mergeRoleCatalog(catalog.roles, creation.created);
+  const editor = useRolePermissionEditor({
+    adapter,
+    catalog,
+    roles: availableRoles,
+    creationBusy: creation.busy,
+  });
+  const accessError = getWorkspaceAccessError(
+    catalog.error,
+    creation.error,
+    editor.accessError,
+  );
+  const roles = accessError ? [] : availableRoles;
   const currentRoleId = accessError ? null : selectedRoleId;
   const members = useNamedRoleMembers(
     serverId,
@@ -189,6 +224,7 @@ function useRoleWorkspaceData(
     accessError,
     roles,
     members,
+    editor,
     selectedRoleId: currentRoleId,
   };
 }
@@ -196,6 +232,7 @@ function useRoleWorkspaceData(
 function getWorkspaceAccessError(
   catalogError: RoleError | undefined,
   creationError: RoleError | undefined,
+  editingError: RoleError | undefined,
 ): RoleError | undefined {
   if (isCatalogAccessLoss(catalogError)) return catalogError;
   if (
@@ -203,6 +240,12 @@ function getWorkspaceAccessError(
     creationError?.code === 'unavailable'
   ) {
     return creationError;
+  }
+  if (
+    editingError?.code === 'session_expired' ||
+    editingError?.code === 'unavailable'
+  ) {
+    return editingError;
   }
   return undefined;
 }
@@ -280,105 +323,6 @@ function handleRoleDialogKeyDown(
     event.preventDefault();
     first?.focus();
   }
-}
-
-function RoleCatalog({
-  state,
-  roles,
-  selectedRoleId,
-  onSelectRole,
-}: {
-  state: CatalogState;
-  roles: readonly ServerRole[];
-  selectedRoleId: string | null;
-  onSelectRole: (role: ServerRole) => void;
-}) {
-  const partial = state.loaded && !state.complete;
-  const complete = state.loaded && state.complete;
-  return (
-    <section
-      className="roles-panel__catalog"
-      role="region"
-      aria-label="Catálogo de roles"
-      aria-busy={state.loading || state.loadingMore}
-    >
-      <h3>Catálogo de roles</h3>
-      {state.loading && <RoleMessage message="Cargando roles…" kind="status" />}
-      {state.loaded && (
-        <RoleMessage
-          message={partial ? 'Catálogo parcial.' : 'Catálogo completo.'}
-          kind="status"
-        />
-      )}
-      {state.error && <RoleMessage message={state.error.message} />}
-      <CatalogRows
-        roles={roles}
-        complete={complete}
-        selectedRoleId={selectedRoleId}
-        onSelectRole={onSelectRole}
-      />
-      <RoleCatalogActions state={state} />
-    </section>
-  );
-}
-
-function CatalogRows({
-  roles,
-  complete,
-  selectedRoleId,
-  onSelectRole,
-}: {
-  roles: readonly ServerRole[];
-  complete: boolean;
-  selectedRoleId: string | null;
-  onSelectRole: (role: ServerRole) => void;
-}) {
-  if (roles.length > 0) {
-    return (
-      <ul className="roles-panel__list">
-        {roles.map((role) => (
-          <li key={role.id} className="roles-panel__role-row">
-            <span className="roles-panel__role-name">{role.name}</span>
-            <button
-              type="button"
-              aria-label={`Ver miembros de ${role.name}`}
-              aria-pressed={selectedRoleId === role.id}
-              onClick={() => onSelectRole(role)}
-            >
-              Ver miembros
-            </button>
-          </li>
-        ))}
-      </ul>
-    );
-  }
-  return complete ? (
-    <p className="roles-panel__empty">Todavía no hay roles.</p>
-  ) : null;
-}
-
-function RoleCatalogActions({ state }: { state: CatalogState }) {
-  return (
-    <div className="roles-panel__catalog-actions">
-      <button
-        className="roles-panel__secondary"
-        type="button"
-        disabled={state.loading || state.loadingMore}
-        onClick={() => state.refresh()}
-      >
-        Actualizar roles
-      </button>
-      {state.hasMore && (
-        <button
-          type="button"
-          disabled={state.loading || state.loadingMore}
-          onClick={() => state.loadMore()}
-        >
-          {state.loadingMore ? 'Cargando más roles…' : 'Cargar más roles'}
-        </button>
-      )}
-    </div>
-  );
 }
 
 function RoleMembers({
@@ -498,9 +442,11 @@ function RoleMemberActions({
 function RoleCreation({
   state,
   field,
+  permissionBusy,
 }: {
   state: CreationState;
   field: RefObject<HTMLInputElement | null>;
+  permissionBusy: boolean;
 }) {
   return (
     <section className="roles-panel__creation">
@@ -518,12 +464,20 @@ function RoleCreation({
           {state.refreshError && (
             <RoleMessage message={state.refreshError.message} />
           )}
-          <button type="button" onClick={() => state.reset()}>
+          <button
+            type="button"
+            disabled={permissionBusy}
+            onClick={() => state.reset()}
+          >
             Crear otro rol
           </button>
         </div>
       )}
-      <RoleCreateForm state={state} field={field} />
+      <RoleCreateForm
+        state={state}
+        field={field}
+        permissionBusy={permissionBusy}
+      />
     </section>
   );
 }
@@ -531,14 +485,17 @@ function RoleCreation({
 function RoleCreateForm({
   state,
   field,
+  permissionBusy,
 }: {
   state: CreationState;
   field: RefObject<HTMLInputElement | null>;
+  permissionBusy: boolean;
 }) {
-  const disabled = state.busy || (state.uncertain && !state.acknowledged);
+  const disabled =
+    permissionBusy || state.busy || (state.uncertain && !state.acknowledged);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    void state.submit();
+    if (!disabled) void state.submit();
   };
   return (
     <form className="roles-panel__form" onSubmit={submit}>
@@ -547,7 +504,7 @@ function RoleCreateForm({
         ref={field}
         id="role-name"
         type="text"
-        readOnly={Boolean(state.created) || state.busy}
+        readOnly={Boolean(state.created) || state.busy || permissionBusy}
         value={state.name}
         aria-invalid={Boolean(state.nameError)}
         aria-describedby={state.nameError ? 'role-name-error' : undefined}
@@ -561,6 +518,7 @@ function RoleCreateForm({
           <input
             type="checkbox"
             checked={state.acknowledged}
+            disabled={permissionBusy || state.busy}
             onChange={(event) =>
               state.setAcknowledged(event.currentTarget.checked)
             }

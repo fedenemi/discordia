@@ -59,6 +59,7 @@ export * from './roles/gatewayRolesAdapter';
 export * from './roles/hooks';
 export * from './roles/defaultRole';
 export * from './roles/useEditRolePermissions';
+export * from './roles/useRolePermissionEditor';
 export * from './roles/useRoleMembers';
 export * from './roles/memberRoleHooks';
 export * from './roles/useNamedRoleMembers';
