@@ -92,6 +92,7 @@ cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
   `useNamedRoleMembers(serverId, roleId, membersAdapter, namesReader)`,
   `useRoleManagementMembers(serverId: string, adapter: MemberRolesAdapter)`, and
   `useMemberRoleAssignments` for one nullable selected membership.
+
 - `createGatewayProfileNamesReader(apiBaseUrl)`: constructs the stable Users
   profile-name reader used by Web and Mobile composition.
   `useRoleDeletionPresentation(serverId, adapter, catalog, creation)`,
