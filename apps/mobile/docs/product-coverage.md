@@ -62,6 +62,26 @@ of the combined DIS-176/DIS-188 source is pending. Physical-device and spoken
 TalkBack checks remain unverified. DIS-188 covers only default-role selection;
 it does not complete the broader Roles story or parent DIS-63.
 
+## Named role-member view (DIS-196)
+
+Android lets a person select a role by UUID and view its current assignments in
+Servers order. Users display names label the rows; missing profiles keep the
+assignment visible with **Nombre no disponible** and the account ID. Member
+refresh, one-page continuation, and name-only retry remain distinct. The chosen
+role has a visible **Seleccionado** marker and native selected accessibility
+state. Terminal access loss cancels pending member/name work and hides the list;
+recovery reads fresh assignments before resolving names.
+
+Automated UI coverage is in
+[RolesPanel.members.test.tsx](../src/features/servers/RolesPanel.members.test.tsx)
+and native reader coverage is in
+[mobileRoleMemberNamesReader.test.ts](../src/core/mobileRoleMemberNamesReader.test.ts).
+The [role UI guide](../../../docs/roles-ui.md#named-member-view) and
+[Shared role guide](../../../docs/roles-shared.md#named-role-member-state) define
+the behavior and Gateway contracts. The DIS-196 record reports component tests,
+Gateway acceptance, browser walkthrough, and installed-emulator evidence as
+separate checks.
+
 Mobile now loads recent and older channel history through Gateway and asks
 Communications to replay after its last contiguous sequence on reconnect.
 The first history read still needs a confirmed channel subscription to prove
