@@ -63,6 +63,8 @@ export * from './roles/useRolePermissionEditor';
 export * from './roles/useRoleMembers';
 export * from './roles/memberRoleHooks';
 export * from './roles/useNamedRoleMembers';
+export * from './roles/useRetainedRoleManagementMembers';
+export * from './roles/useMemberRoleNames';
 export * from './notifications/unread';
 export * from './notifications/unreadLive';
 export * from './notifications/gatewayUnreadAdapter';

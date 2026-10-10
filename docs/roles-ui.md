@@ -6,12 +6,23 @@ panels now let an authorized member view a role's assignments with Users-owned
 display names.
 
 The Web and Android server-detail views expose a **Roles** action that opens a
-role catalog, permission editor, create form, and selected role-member list. The panels use the
-shared role hooks and combined `RolesAdapter`/`RoleMembersAdapter`; both call the
-public Gateway, while Servers remains authoritative for role data, assignments,
-and every authorization decision. This UI supports catalog and read-only member
-reads, role creation, and permission editing. Member assignment, default
-selection, deletion, and reordering are separate capabilities.
+role catalog, permission editor, create form, and selected role-member list.
+The panels use the shared role hooks and combined `RolesAdapter`/
+`RoleMembersAdapter`; both call the public Gateway, while Servers remains
+authoritative for role data, assignments, and every authorization decision.
+This UI supports catalog and read-only member reads, role creation, and
+permission editing. Default selection, member assignment, deletion, and
+reordering remain separate capabilities.
+
+DIS-184 adds a separate **Roles de miembros** action to server detail on Web
+and Android. Administrators select a current member by display name, inspect
+their assigned roles and Servers' permission presentation, then explicitly
+assign or remove one role. Names come from Users' existing `ProfileNamesReader`
+boundary; membership IDs remain the assignment identity. See the
+[DIS-184 implementation and verification handoff](dis184-test-handoff.md).
+Web's `MemberRolesEntry` owns opening the member modal and returning focus on
+dismissal. The panel still owns its scoped roster, names and assignment reads;
+server detail supplies the stable adapters and profile-name reader.
 
 For the shared data, validation, and HTTP contract, see the
 [shared role guide](roles-shared.md). Servers owns the canonical
@@ -35,6 +46,53 @@ editing stays mounted after its first open, preserving uncertain-operation and
 draft state across close and reopen. A server, adapter, or logical login change
 retires its catalog and draft; renewal of the same login's access token
 preserves them. Late results from a retired scope are ignored.
+
+## Member assignments (DIS-184)
+
+The separate member panel composes the role catalog, current-member listing,
+selected-member assignments, and the existing Users name reader. Each read has
+its own refresh and one-page load-more action. A roster page may be incomplete;
+missing rows in it do not establish that a member left. A partial refresh that
+explicitly shows a new membership ID for the same user retires the old
+incarnation, its selection, names, assignment reads,
+and permission presentation. The replacement is not automatically selected;
+choose it explicitly to perform fresh reads. Unrelated omitted members remain
+visible until a complete roster establishes their absence. Names are held in
+memory for the active server, adapter, reader, membership set, and logical
+login. Equivalent pages keep resolved names, newly displayed members are read
+in batches of at most 50 distinct user IDs, and an omitted profile or failed
+lookup is shown as unresolved with an explicit retry. Members without a
+resolved name cannot receive role changes.
+
+Display names are not unique identities. The panel shows the membership ID as
+a secondary identifier and uses that ID for selection, assignment reads, and
+mutations. Role names are qualified by hierarchy position; an assignment whose
+role label is not loaded remains visible by role ID until another catalog page
+resolves it. An incomplete assignment page never claims a zero-role member.
+
+Assign and Remove become available only when the selected member's name is
+resolved and the assignment observation is fresh and complete. Selection and
+closing are disabled while a mutation is pending. The panel renders Servers'
+permission presentation as returned, including explicit grants, eligibility,
+owner and administrator flags, restrictions, mute expiry, and evaluation time.
+It does not calculate effective permissions from role metadata. Acknowledged
+mutations, uncertain outcomes, and follow-up read failures have separate
+feedback; recovery reads state and never repeats a mutation automatically. A
+fresh, complete assignment read enables a new intentional command even while
+the earlier uncertainty and mutation error remain visible. That read does not
+manufacture an acknowledgement or clear the history. Failed, partial, or stale
+reads keep the commands disabled.
+
+Web provides labelled groups, keyboard navigation, focus return, and live
+status/error announcements. Android uses native accessible controls, native
+back behavior, scrolling, touch targets, and scalable text. Closing or changing
+server, reader, adapter, or logical login retires the previous requests and
+selection. Token renewal within the same login keeps names and selection while
+later reads use the current token. This lifecycle prevents a late response or a
+leave-and-rejoin membership from restoring an old assignment target.
+Web focuses the dialog on open and keeps Tab and Shift+Tab within it, including
+when focus starts on the dialog and when no controls are enabled. Focus returns
+to the entry action when the panel closes.
 
 ## Catalog presentation
 

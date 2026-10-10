@@ -7,6 +7,10 @@ import {
   type ServerDetail,
   type UnreadAdapter,
   type VoicePresenceAdapter,
+  type RolesAdapter,
+  type RoleMembersAdapter,
+  type MemberRolesAdapter,
+  type ProfileNamesReader,
 } from '@discordia/shared';
 import { mobileChannelMessagesAdapter } from '../../core/mobileChannelMessagesAdapter';
 import { mobileUnreadAdapter } from '../../core/mobileUnreadAdapter';
@@ -19,12 +23,18 @@ import { styles } from './styles';
 export function ServersScreen({
   user,
   profile,
+  rolesAdapter,
+  memberRolesAdapter,
+  profileNamesReader,
   messagesAdapter = mobileChannelMessagesAdapter,
   unreadAdapter = mobileUnreadAdapter,
   voicePresenceAdapter = mobileVoicePresenceAdapter,
 }: {
   user: AuthenticatedUser;
   profile: () => void;
+  rolesAdapter?: RolesAdapter & RoleMembersAdapter;
+  memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
+  profileNamesReader?: ProfileNamesReader;
   messagesAdapter?: ChannelMessagesAdapter;
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
@@ -71,6 +81,9 @@ export function ServersScreen({
             id={server}
             back={back}
             openChannel={openChannel}
+            rolesAdapter={rolesAdapter}
+            memberRolesAdapter={memberRolesAdapter}
+            profileNamesReader={profileNamesReader}
             unreadAdapter={unreadAdapter}
             voicePresenceAdapter={voicePresenceAdapter}
             refreshSession={mobileGatewaySession.refresh}

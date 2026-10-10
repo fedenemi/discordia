@@ -25,6 +25,9 @@ export const rolesPanelStyles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
   },
+  // Large system text must move the close action onto another line instead of
+  // squeezing the member-panel title into a column only a few letters wide.
+  memberHeading: { flexWrap: 'wrap' },
   title: { color: '#F1F1F8', fontSize: 22, fontWeight: '700', flexShrink: 1 },
   section: { gap: 12, paddingTop: 18, borderTopWidth: 1, borderTopColor: '#414159' },
   subtitle: { color: '#F1F1F8', fontSize: 18, fontWeight: '700' },
@@ -132,4 +135,28 @@ export const rolesPanelStyles = StyleSheet.create({
   checkboxChecked: { backgroundColor: '#6160DB' },
   checkboxMark: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
   created: { gap: 12 },
+  memberSection: {
+    gap: 12,
+    paddingTop: 18,
+    borderTopWidth: 1,
+    borderTopColor: '#414159',
+  },
+  managementMemberList: { gap: 8 },
+  managementMemberRow: { gap: 8 },
+  memberChoice: {
+    minHeight: 48,
+    justifyContent: 'center',
+    gap: 3,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: '#39394D',
+    borderRadius: 10,
+    backgroundColor: '#20202B',
+  },
+  choiceText: { color: '#F1F1F8', fontSize: 16, lineHeight: 24 },
+  memberId: { color: '#C4C4D3', fontSize: 13, lineHeight: 19, flexShrink: 1 },
+  permissionList: { gap: 6 },
+  pressed: { opacity: 0.78 },
+  disabled: { opacity: 0.5 },
 });
