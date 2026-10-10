@@ -23,7 +23,10 @@ import {
   type RolesAdapter,
   type ServerRole,
 } from '@discordia/shared';
-import { mobileRolesAdapter } from '../../core/mobileRolesAdapter';
+import {
+  mobileRoleMemberNamesReader,
+  mobileRolesAdapter,
+} from '../../core/mobileRolesAdapter';
 import { ServerButton } from './ServerControls';
 import { rolesPanelStyles as styles } from './rolesPanel.styles';
 
@@ -465,9 +468,7 @@ function RoleRows({
                   <Text style={styles.defaultMark}>Rol por defecto</Text>
                 )}
                 {selected && (
-                  <Text
-                    accessibilityLiveRegion="polite"
-                    style={styles.selectedMarker}>
+                  <Text accessibilityLiveRegion="polite" style={styles.selectedMarker}>
                     Seleccionado
                   </Text>
                 )}
@@ -511,10 +512,7 @@ function useRoleSelection(serverId: string, open: boolean) {
       setSelectionState({ scope, selection: { roleId: role.id, name: role.name } }),
     [scope],
   );
-  const clear = useCallback(
-    () => setSelectionState({ scope, selection: null }),
-    [scope],
-  );
+  const clear = useCallback(() => setSelectionState({ scope, selection: null }), [scope]);
   return {
     selected,
     roleId: open ? (selected?.roleId ?? null) : null,
