@@ -15,6 +15,17 @@ import {
   type SelectDefaultRoleInput,
   type ServerRole,
 } from './roles';
+import {
+  type MemberRoleChangeResult,
+  type MemberRolePage,
+  type MemberRolesAdapter,
+  type ServerMemberPage,
+} from './memberRoles';
+import {
+  parseMemberRoleChangeResult,
+  parseMemberRolePage,
+  parseServerMemberPage,
+} from './memberRolesGatewayParsing';
 
 const PAGE_SIZE = 50;
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -198,6 +209,9 @@ type RequestMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 type RequestPurpose =
   | 'catalog'
   | 'members'
+  | 'memberList'
+  | 'memberRoles'
+  | 'memberRoleMutation'
   | 'create'
   | 'defaultRoleSelection'
   | 'permissionReplacement'
@@ -211,18 +225,31 @@ function responseError(
   if (status === 401) return new RoleError('session_expired');
   if (status === 403) return new RoleError('forbidden');
   if (status === 404) return new RoleError('unavailable');
+  if (
+    status === 409 &&
+    (purpose === 'memberList' || purpose === 'memberRoles')
+  ) {
+    return new RoleError('version_conflict');
+  }
   if (status === 422) {
     if (purpose === 'defaultRoleSelection')
       return new RoleError('invalid_selection');
     return new RoleError(
-      (purpose === 'catalog' || purpose === 'members') && hasCursor
+      (purpose === 'catalog' ||
+        purpose === 'members' ||
+        purpose === 'memberList' ||
+        purpose === 'memberRoles') &&
+        hasCursor
         ? 'invalid_cursor'
         : 'invalid_input',
     );
   }
   if (status === 429) return new RoleError('service_unavailable');
   if (
-    (purpose === 'catalog' || purpose === 'members') &&
+    (purpose === 'catalog' ||
+      purpose === 'members' ||
+      purpose === 'memberList' ||
+      purpose === 'memberRoles') &&
     status >= 500 &&
     status < 600
   )
@@ -235,6 +262,8 @@ function responseError(
   if (purpose === 'permissionReplacement')
     return new RoleError('update_uncertain');
   if (purpose === 'delete') return new RoleError('deletion_uncertain');
+  if (purpose === 'memberRoleMutation')
+    return new RoleError('assignment_uncertain');
   return new RoleError('unexpected_response');
 }
 
@@ -408,7 +437,7 @@ async function sendRequest(
       operation.hasCursor ?? false,
     );
   }
-  if (operation.method === 'DELETE') return undefined;
+  if (operation.purpose === 'delete') return undefined;
   let body: unknown;
   try {
     body = await response.json();
@@ -518,6 +547,7 @@ function uncertainCode(purpose: RequestPurpose): RoleError['code'] | undefined {
   if (purpose === 'defaultRoleSelection') return 'default_selection_uncertain';
   if (purpose === 'permissionReplacement') return 'update_uncertain';
   if (purpose === 'delete') return 'deletion_uncertain';
+  if (purpose === 'memberRoleMutation') return 'assignment_uncertain';
   return undefined;
 }
 
@@ -625,19 +655,93 @@ async function deleteRole(
   });
 }
 
-/** Build role and role-member adapters for the public Gateway. The caller
- * supplies the platform's existing Gateway origin; this boundary reads the
- * current in-memory session and never accepts identity headers or a direct
- * Servers address. Member reads project only membership and user references;
- * their pages are separately authorized observations, not a snapshot or an
- * access lease.
- */
-export function createGatewayRolesAdapter({
-  apiBaseUrl,
-  fetch: fetcher = globalThis.fetch,
-}: Readonly<{ apiBaseUrl: string; fetch?: typeof fetch }>): RolesAdapter &
-  RoleMembersAdapter {
-  const base = `${apiBaseUrl.replace(/\/+$/, '')}/api/v1/servers`;
+async function listServerMembers(
+  fetcher: typeof fetch,
+  base: string,
+  serverId: string,
+  cursor: string | null,
+  signal: AbortSignal,
+): Promise<ServerMemberPage> {
+  const continuation =
+    cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
+  const value = await request(fetcher, base, {
+    path: `/${encodeURIComponent(serverId)}/members?limit=${PAGE_SIZE}${continuation}`,
+    purpose: 'memberList',
+    method: 'GET',
+    signal,
+    hasCursor: cursor !== null,
+  });
+  return parseServerMemberPage(value, serverId);
+}
+
+async function readMemberRoleAssignments(
+  fetcher: typeof fetch,
+  base: string,
+  serverId: string,
+  membershipId: string,
+  cursor: string | null,
+  signal: AbortSignal,
+): Promise<MemberRolePage> {
+  const continuation =
+    cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
+  const value = await request(fetcher, base, {
+    path: `/${encodeURIComponent(serverId)}/members/${encodeURIComponent(membershipId)}/roles?limit=${PAGE_SIZE}${continuation}`,
+    purpose: 'memberRoles',
+    method: 'GET',
+    signal,
+    hasCursor: cursor !== null,
+  });
+  return parseMemberRolePage(value, serverId, membershipId);
+}
+
+/** A malformed success acknowledgement is uncertain because the bodyless pair write may already have committed. */
+async function changeMemberRole(
+  fetcher: typeof fetch,
+  base: string,
+  serverId: string,
+  membershipId: string,
+  roleId: string,
+  assigned: boolean,
+  signal: AbortSignal,
+): Promise<MemberRoleChangeResult> {
+  if (signal.aborted) throw new RoleError('cancelled');
+  const value = await request(fetcher, base, {
+    path: `/${encodeURIComponent(serverId)}/members/${encodeURIComponent(membershipId)}/roles/${encodeURIComponent(roleId)}`,
+    purpose: 'memberRoleMutation',
+    method: assigned ? 'PUT' : 'DELETE',
+    signal,
+  });
+  try {
+    return parseMemberRoleChangeResult(
+      value,
+      serverId,
+      membershipId,
+      roleId,
+      assigned,
+    );
+  } catch {
+    throw new RoleError('assignment_uncertain');
+  }
+}
+
+type RoleMutationOperations = Pick<
+  RolesAdapter,
+  'create' | 'selectDefault' | 'replacePermissions' | 'delete'
+>;
+type MemberListOperation = RoleMembersAdapter['listMembers'] &
+  MemberRolesAdapter['listMembers'];
+type MemberOperations = Readonly<{
+  listMembers: RoleMembersAdapter['listMembers'] &
+    MemberRolesAdapter['listMembers'];
+  readMemberRoles: MemberRolesAdapter['readMemberRoles'];
+  assignRole: MemberRolesAdapter['assignRole'];
+  removeRole: MemberRolesAdapter['removeRole'];
+}>;
+
+function createRoleCatalogOperations(
+  fetcher: typeof fetch,
+  base: string,
+): Pick<RolesAdapter, 'list'> {
   return {
     async list(serverId, cursor, signal) {
       const continuation =
@@ -651,6 +755,14 @@ export function createGatewayRolesAdapter({
       });
       return parsePage(value, serverId);
     },
+  };
+}
+
+function createRoleMutationOperations(
+  fetcher: typeof fetch,
+  base: string,
+): RoleMutationOperations {
+  return {
     async create(serverId, input, signal) {
       if (signal.aborted) throw new RoleError('cancelled');
       const validation = validateRoleName(input.name);
@@ -674,7 +786,96 @@ export function createGatewayRolesAdapter({
       replaceRolePermissions(fetcher, base, serverId, roleId, input, signal),
     delete: (serverId, input, signal) =>
       deleteRole(fetcher, base, serverId, input, signal),
-    listMembers: (serverId, roleId, cursor, signal) =>
-      listRoleMembers(fetcher, base, serverId, roleId, cursor, signal),
+  };
+}
+
+function createMemberListOperation(
+  fetcher: typeof fetch,
+  base: string,
+): MemberListOperation {
+  const listMembers = (
+    serverId: string,
+    cursorOrRoleId: string | null,
+    signalOrCursor: AbortSignal | string | null,
+    roleMembersSignal?: AbortSignal,
+  ) => {
+    if (roleMembersSignal) {
+      return listRoleMembers(
+        fetcher,
+        base,
+        serverId,
+        cursorOrRoleId as string,
+        signalOrCursor as string | null,
+        roleMembersSignal,
+      );
+    }
+    return listServerMembers(
+      fetcher,
+      base,
+      serverId,
+      cursorOrRoleId,
+      signalOrCursor as AbortSignal,
+    );
+  };
+  return listMembers as MemberListOperation;
+}
+
+function createMemberOperations(
+  fetcher: typeof fetch,
+  base: string,
+): MemberOperations {
+  return {
+    listMembers: createMemberListOperation(
+      fetcher,
+      base,
+    ) as MemberOperations['listMembers'],
+    readMemberRoles: (serverId, membershipId, cursor, signal) =>
+      readMemberRoleAssignments(
+        fetcher,
+        base,
+        serverId,
+        membershipId,
+        cursor,
+        signal,
+      ),
+    assignRole: (serverId, membershipId, roleId, signal) =>
+      changeMemberRole(
+        fetcher,
+        base,
+        serverId,
+        membershipId,
+        roleId,
+        true,
+        signal,
+      ),
+    removeRole: (serverId, membershipId, roleId, signal) =>
+      changeMemberRole(
+        fetcher,
+        base,
+        serverId,
+        membershipId,
+        roleId,
+        false,
+        signal,
+      ),
+  };
+}
+
+/** Build role adapters for the public Gateway. The caller supplies the
+ * existing Gateway origin; requests use the in-memory session and never send
+ * identity headers or a direct Servers address. Member pages are separate
+ * authorized observations, not a snapshot or an access lease.
+ */
+export function createGatewayRolesAdapter({
+  apiBaseUrl,
+  fetch: fetcher = globalThis.fetch,
+}: Readonly<{ apiBaseUrl: string; fetch?: typeof fetch }>): RolesAdapter &
+  RoleMembersAdapter &
+  MemberRolesAdapter {
+  const base = `${apiBaseUrl.replace(/\/+$/, '')}/api/v1/servers`;
+  return {
+    ...createRoleCatalogOperations(fetcher, base),
+    ...createRoleMutationOperations(fetcher, base),
+    ...createMemberOperations(fetcher, base),
   };
 }
