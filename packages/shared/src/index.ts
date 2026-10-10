@@ -57,6 +57,7 @@ export type {
 } from './roles/memberRoles';
 export * from './roles/gatewayRolesAdapter';
 export * from './roles/hooks';
+export * from './roles/useRoleDeletionPresentation';
 export * from './roles/defaultRole';
 export * from './roles/useEditRolePermissions';
 export * from './roles/useRolePermissionEditor';

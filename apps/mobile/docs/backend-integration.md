@@ -146,6 +146,16 @@ reader coverage is in
 See the [named member UI and lifecycle guide](../../../docs/roles-ui.md#named-member-view)
 and [Shared contract and read diagram](../../../docs/roles-shared.md#named-role-member-state).
 
+DIS-192 adds non-default role deletion through Shared's `useRoleDeletionPresentation`
+(which owns `useDeleteRole`) and `RolesAdapter.delete`. The Gateway request still
+carries only the captured role UUID and observed version; exact-name confirmation
+stays in the native Modal. An empty `204` filters the acknowledged UUID
+immediately and remains a successful deletion if the follow-up catalog read
+fails. A denial preserves the role; conflicts require a fresh catalog read and
+review; `404`, absence, or an unavailable result never count as deletion
+success. The focused Android role suite covers these outcomes. Installed-APK
+evidence is recorded in the [DIS-192 verification handoff](../../../docs/role-deletion-tests.md).
+
 Mobile server cards and server details now read the existing DIS-156 Notifications
 unread snapshot through Gateway. See [Unread indicators](#unread-indicators) for the
 refresh, failure, and live-verification rules.
@@ -511,3 +521,18 @@ model and sent with supplied text fields as multipart data. A successful respons
 updates both the visible profile and the presentation identity stored with the
 native refresh session; storage failure never rewrites a successful server result
 as a failed save.
+
+## Role deletion integration (DIS-192)
+
+The [deletion acceptance suite](../src/features/servers/RolesPanel.deletion.test.tsx)
+exercises the implemented native panel with real Shared hooks and the existing
+RolesAdapter boundary. Exact-name consent, UUID/version targeting, pending
+controls, safe feedback, conflict/uncertainty recovery, cumulative deletion
+filtering, and scope retirement are covered. See the
+[test handoff](../../../docs/role-deletion-tests.md) for command results and
+the installed-APK recovery walkthrough and the explicit spoken TalkBack limit.
+The walkthrough observed later-page conflict recovery, fresh consent after a
+controlled denial or uncertainty, and terminal session feedback across Back and
+reopening, with recovery after a new login. The report distinguishes real
+Gateway conflicts from injected failures. The existing catalog/create suite is
+unchanged; the DIS-192 emulator exception does not change other device requirements.

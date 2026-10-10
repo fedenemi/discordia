@@ -44,23 +44,25 @@ contract, while selected files use multipart through the same adapter. Returned
 icon URLs appear in server navigation and detail.
 
 Shared role types, validation, the Gateway adapter, catalog display merge
-helper, and hooks support role catalogs, role creation, future-join selection,
+helper and hooks support role catalogs, role creation, future-join selection,
 read-only member-by-role listing, complete explicit permission replacement,
 deletion requests for selected non-default roles, and member-role management
-for existing membership incarnations. The member-management hooks discover
-current members, read selected members' assigned role IDs and Servers'
-server-level permission presentation, and grant or remove roles through
-Gateway. Web and Android provide the existing role panels and a separate
-default-role setting from server detail; each platform owns its screens,
-navigation, and presentation. Member assignment UI remains platform work under
-DIS-184. The default-role setting offers accessible choices, explicit
-save, refresh, and paging; it confirms the current marker after a read and
-reconciles uncertain outcomes with reads instead of resending a mutation.
-Changing the default affects future joins, not existing assignments. The
-default-role setting has no deletion action; deletion is exposed through Shared
-without adding a platform deletion screen. Default-role
+for existing membership incarnations. Member-management hooks discover current
+members, read selected members' assigned role IDs and Servers' server-level
+permission presentation, and grant or remove roles through Gateway. Member
+assignment UI remains separate platform work under DIS-184. Web and Android
+provide role panels and a separate default-role setting from server detail;
+each platform owns its screens, navigation, and presentation. Member listing
+is read-only and does not assign or remove memberships. The default-role
+setting offers accessible choices, explicit save, refresh, and paging; it
+confirms the current marker after a read and reconciles uncertain outcomes with
+reads instead of resending a mutation. Changing the default affects future
+joins, not existing assignments, and the setting has no deletion action. The
+role panels offer exact-name confirmation for non-default deletion and keep the
+captured UUID/version request, cumulative acknowledged filtering, and uncertain
+outcomes explicit through Shared's `useRoleDeletionPresentation` hook.
 runtime acceptance previously passed in a browser and Pixel Tablet emulator
-(Android 15/API 35); verification of this combined source is pending, and
+(Android 15/API 35); that setting's separate runtime revalidation is pending, and
 physical-device and spoken TalkBack checks remain unverified. See the [shared
 role guide](docs/roles-shared.md) for contracts and recovery flows, the
 [real-Gateway acceptance inputs and results](docs/roles-shared.md#real-gateway-acceptance),
@@ -247,6 +249,15 @@ Keep DOM events, browser history, native controls, permissions, styles and routi
 `createGatewaySessionClient`, `createGatewayLogin`, and `createGatewayRegistration` require an explicit delivery choice: `cookie` for Web, `body` for Mobile. Cookie responses must not expose a refresh token; body responses must include one. Mobile login and registration use the body contract and never persist the short-lived access token. Platform configuration reads `VITE_API_BASE_URL` or `EXPO_PUBLIC_API_BASE_URL`; these are public values, never secrets.
 
 ## Checks and builds
+
+The Web and Android role panels implement deletion with exact-name confirmation,
+UUID/version targeting, pending controls, recovery, snapshot filtering, and
+scope retirement using Shared's `useRoleDeletionPresentation` hook. Full
+validation and the dependency audit passed; recovery was observed in the rebuilt
+Web runtime and installed release APK on an Android 16/API 36 emulator. See the
+[test handoff](docs/role-deletion-tests.md) for source/artifact identities and the
+per-platform evidence table, including the unverified spoken TalkBack behavior.
+The DIS-192 emulator exception does not change other features' device requirements.
 
 ```sh
 npm run validate

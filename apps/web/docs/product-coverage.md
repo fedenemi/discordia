@@ -218,3 +218,15 @@ Activity status remains optional and deferred.
   description and avatar validation, duplicate-submit protection, safe failures
   and immediate rendering. Browser acceptance of editing is intentionally left
   pending for the user's later manual review.
+
+## Role deletion UI (DIS-192)
+
+The Web role panel offers exact-name confirmation for non-default deletion and
+uses the captured UUID/version through Shared's `useRoleDeletionPresentation` hook. Its
+[deletion acceptance suite](../src/features/servers/RolesPanel.deletion.test.tsx)
+passes 44 cases alongside the 27 existing catalog/create cases. The suite covers
+cancellation, focus, pending controls, denial, conflicts, uncertainty, UUID
+filtering and scope retirement. See the
+[DIS-192 verification handoff](../../../docs/role-deletion-tests.md) for build
+and the rebuilt browser recovery evidence, with real Gateway conflicts and
+controlled failures identified separately.

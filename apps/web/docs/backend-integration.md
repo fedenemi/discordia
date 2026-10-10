@@ -119,6 +119,17 @@ is in [RolesPanel.members.test.tsx](../src/features/servers/RolesPanel.members.t
 See the [named member UI and lifecycle guide](../../../docs/roles-ui.md#named-member-view)
 and [Shared contract and read diagram](../../../docs/roles-shared.md#named-role-member-state).
 
+DIS-192 adds deletion from the existing panel through Shared's
+`useRoleDeletionPresentation` (which owns `useDeleteRole`) and
+`RolesAdapter.delete`. The Gateway request still carries only the captured
+role UUID and observed version; the exact-name confirmation remains local to
+the panel. An empty `204` filters the acknowledged UUID immediately and remains
+a successful deletion if the follow-up catalog read fails. A denial preserves
+the role; conflicts require a fresh catalog read and review; `404`, absence, or
+an unavailable result never count as deletion success. The focused Web role
+suite covers these outcomes; installed-browser acceptance is recorded in the
+[DIS-192 verification handoff](../../../docs/role-deletion-tests.md).
+
 ## Registration response recovery
 
 The shared Gateway registration client treats only an exact `504` from
@@ -455,3 +466,17 @@ Browser CORS approval belongs to the gateway. Do not add direct-service origins
 or browser workarounds in the client. Keep keyboard focus available during every
 remote state, make retries accessible, and close/reconnect a socket according to
 the approved browser lifecycle contract rather than component re-renders.
+
+## Role deletion integration (DIS-192)
+
+The [deletion acceptance suite](../src/features/servers/RolesPanel.deletion.test.tsx)
+exercises the implemented panel with real Shared hooks and the existing
+RolesAdapter boundary. Exact-name consent, UUID/version targeting, pending
+controls, safe feedback, conflict/uncertainty recovery, cumulative deletion
+filtering, and scope retirement are covered. See the
+[test handoff](../../../docs/role-deletion-tests.md) for command results and
+the rebuilt browser recovery walkthrough. It observed an actual member denial,
+later-page recovery after both real conflicts, fresh consent after controlled
+uncertainty, and terminal feedback across closing and reopening. The report
+distinguishes these observations from injected failures and other platforms'
+evidence limits. The existing catalog/create suite is unchanged.

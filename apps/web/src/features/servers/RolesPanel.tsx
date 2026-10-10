@@ -1,4 +1,6 @@
+import { RoleMembers } from './RoleMembers';
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -8,38 +10,50 @@ import {
   type RefObject,
 } from 'react';
 import {
-  mergeRoleCatalog,
   useAuthSession,
   useCreateRole,
   useNamedRoleMembers,
-  useRoleCatalog,
+  useRoleDeletionPresentation,
   useRolePermissionEditor,
-  type RoleError,
+  useRoleCatalog,
   type ProfileNamesReader,
   type RoleMembersAdapter,
   type RolesAdapter,
   type ServerRole,
 } from '@discordia/shared';
-import { RolePermissionCatalog } from './RolePermissionCatalog';
+import { useRoleDeletionFocus } from './useRoleDeletionFocus';
+import { RoleMessage } from './RoleMessage';
+import { RoleCatalog } from './RolesCatalog';
+import { RoleConfirmation } from './RoleConfirmation';
 import './roles.css';
 
 type Props = Readonly<{
   serverId: string;
   adapter: RolesAdapter & RoleMembersAdapter;
-  /** Tests may inject a deterministic reader; the app supplies its stable Gateway reader. */
   namesReader?: ProfileNamesReader;
 }>;
+type CatalogState = ReturnType<typeof useRoleCatalog>;
 type CreationState = ReturnType<typeof useCreateRole>;
 type RoleSelection = Readonly<{ roleId: string; name: string }>;
 type ScopedSelection = Readonly<{
   scope: string;
   selection: RoleSelection | null;
 }>;
-
+const adapterIds = new WeakMap<RolesAdapter, number>();
+let nextAdapterId = 0;
 const unavailableNamesReader: ProfileNamesReader = async () => new Map();
 
+function adapterIdentity(adapter: RolesAdapter): number {
+  const existing = adapterIds.get(adapter);
+  if (existing !== undefined) return existing;
+  const next = nextAdapterId + 1;
+  nextAdapterId = next;
+  adapterIds.set(adapter, next);
+  return next;
+}
+
 export function RolesPanel({ serverId, adapter, namesReader }: Props) {
-  const workspaceKey = useWorkspaceKey(serverId, adapter);
+  const { session } = useAuthSession();
   const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -51,6 +65,12 @@ export function RolesPanel({ serverId, adapter, namesReader }: Props) {
     setOpen(false);
     trigger.current?.focus();
   };
+  const workspaceKey = [
+    serverId,
+    adapterIdentity(adapter),
+    session?.identity.userId ?? '',
+    session?.identity.sessionId ?? '',
+  ].join('\u0000');
   return (
     <div className="roles-panel-entry">
       <button
@@ -76,93 +96,25 @@ export function RolesPanel({ serverId, adapter, namesReader }: Props) {
   );
 }
 
-function useWorkspaceKey(serverId: string, adapter: RolesAdapter): string {
-  const { session } = useAuthSession();
-  const identity = useRef({ adapter, version: 0 });
-  if (identity.current.adapter !== adapter) {
-    identity.current = { adapter, version: identity.current.version + 1 };
-  }
-  return [
-    serverId,
-    session?.identity.userId ?? 'signed-out',
-    session?.identity.sessionId ?? 'signed-out',
-    identity.current.version,
-  ].join(':');
-}
-
 /**
- * Keep this owner mounted after the first open so collapsing the panel cannot
- * bypass Shared's uncertain-create acknowledgement. Catalog pages are separate
- * snapshots; the confirmed response is merged for visibility without advancing
- * the cursor, and terminal access loss hides both cached rows and that snapshot.
+ * Keep the hook owner mounted after the first open so uncertain mutations and
+ * confirmed deletions survive close/reopen. A delete is filtered by UUID from
+ * both paged catalog data and the acknowledged create snapshot because either
+ * can be stale and role names are not unique. Server, adapter, or logical-login
+ * replacement starts a new presentation scope and retires older hook work.
  */
-function RolesWorkspace({
-  serverId,
-  adapter,
-  namesReader = unavailableNamesReader,
-  open,
-  onClose,
-}: Props & { open: boolean; onClose: () => void }) {
-  const selection = useRoleSelection(serverId, open);
-  const field = useRef<HTMLInputElement>(null);
-  const workspace = useRoleWorkspaceData(
-    serverId,
-    selection.roleId,
-    adapter,
-    namesReader,
-  );
-  const selected = selection.selected;
-  const selectedRoleName = getSelectedRoleName(selected, workspace.roles);
-  useEffect(() => {
-    if (open) field.current?.focus();
-  }, [open]);
-  if (!open) return null;
-  const closeDisabled =
-    workspace.creation.busy ||
-    (workspace.editor.busy && !workspace.accessError);
-  return (
-    <RoleDialog
-      onClose={() => selection.close(onClose)}
-      closeDisabled={closeDisabled}
-    >
-      {workspace.accessError ? (
-        <RoleMessage message={workspace.accessError.message} />
-      ) : (
-        <>
-          <RolePermissionCatalog
-            catalog={workspace.catalog}
-            roles={workspace.roles}
-            editor={workspace.editor}
-            visible={open}
-            selectedMemberRoleId={workspace.selectedRoleId}
-            onSelectMembers={selection.select}
-          />
-          {workspace.selectedRoleId && selectedRoleName && (
-            <RoleMembers
-              state={workspace.members}
-              roleName={selectedRoleName}
-            />
-          )}
-          <RoleCreation
-            state={workspace.creation}
-            field={field}
-            permissionBusy={workspace.editor.busy}
-          />
-        </>
-      )}
-    </RoleDialog>
-  );
-}
-
-function getSelectedRoleName(
-  selected: RoleSelection | null,
-  roles: readonly ServerRole[],
-): string | undefined {
-  if (!selected) return undefined;
-  return (
-    roles.find((role) => role.id === selected.roleId)?.name ?? selected.name
-  );
-}
+type WorkspaceContext = {
+  editor: ReturnType<typeof useRolePermissionEditor>;
+  catalog: CatalogState;
+  presentation: ReturnType<typeof useRoleDeletionPresentation>;
+  focus: ReturnType<typeof useRoleDeletionFocus>;
+  members: ReturnType<typeof useNamedRoleMembers>;
+  selectedRoleId: string | null;
+  selectedRoleName?: string;
+  onSelectRole: (role: ServerRole) => void;
+  onClearSelection: () => void;
+  onClose: () => void;
+};
 
 function useRoleSelection(serverId: string, open: boolean) {
   const { session } = useAuthSession();
@@ -171,105 +123,284 @@ function useRoleSelection(serverId: string, open: boolean) {
     scope,
     selection: null,
   }));
-  if (selectionState.scope !== scope) {
+  if (selectionState.scope !== scope)
     setSelectionState({ scope, selection: null });
-  }
   const selected = selectionState.selection;
-  return {
-    selected,
-    roleId: open ? (selected?.roleId ?? null) : null,
-    select: (role: ServerRole) =>
+  const select = useCallback(
+    (role: ServerRole) =>
       setSelectionState({
         scope,
         selection: { roleId: role.id, name: role.name },
       }),
-    close: (onClose: () => void) => {
-      setSelectionState({ scope, selection: null });
-      onClose();
-    },
+    [scope],
+  );
+  const clear = useCallback(
+    () => setSelectionState({ scope, selection: null }),
+    [scope],
+  );
+  return {
+    selected,
+    roleId: open ? (selected?.roleId ?? null) : null,
+    select,
+    clear,
   };
 }
 
-function useRoleWorkspaceData(
-  serverId: string,
-  selectedRoleId: string | null,
-  adapter: RolesAdapter & RoleMembersAdapter,
-  namesReader?: ProfileNamesReader,
-) {
+function RolesWorkspace({
+  serverId,
+  adapter,
+  namesReader = unavailableNamesReader,
+  open,
+  onClose,
+}: Props & { open: boolean; onClose: () => void }) {
+  const { catalog, editor, presentation } = useRoleWorkspaceData(
+    serverId,
+    adapter,
+  );
+  const memberView = useRoleMemberView(
+    serverId,
+    adapter,
+    namesReader,
+    open,
+    presentation,
+  );
+  const focus = useRoleDeletionFocus({ open, catalog, presentation });
+  if (!open) return null;
+  return (
+    <RolesWorkspaceView
+      context={{ catalog, editor, presentation, focus, ...memberView, onClose }}
+    />
+  );
+}
+
+/** Combine existing mutation owners without changing their recovery contracts.
+ * A deletion intent fences permission editing; permission writes and dirty drafts
+ * fence deletion. Confirmed deletion retires only that UUID's permission view.
+ */
+function useRoleWorkspaceData(serverId: string, adapter: RolesAdapter) {
   const catalog = useRoleCatalog(serverId, adapter);
   const creation = useCreateRole(serverId, adapter, () => catalog.refresh());
-  const availableRoles = mergeRoleCatalog(catalog.roles, creation.created);
+  const deletion = useRoleDeletionPresentation(
+    serverId,
+    adapter,
+    catalog,
+    creation,
+  );
   const editor = useRolePermissionEditor({
     adapter,
     catalog,
-    roles: availableRoles,
-    creationBusy: creation.busy,
+    roles: deletion.roles,
+    creationBusy:
+      creation.busy || deletion.deletion.busy || Boolean(deletion.intent),
   });
-  const accessError = getWorkspaceAccessError(
-    catalog.error,
-    creation.error,
-    editor.accessError,
-  );
-  const roles = accessError ? [] : availableRoles;
-  const currentRoleId = accessError ? null : selectedRoleId;
+  const deletedId = deletion.deletion.deleted?.id;
+  const selectedPermissionId = editor.selected?.id;
+  const discardPermissions = editor.discard;
+  useEffect(() => {
+    if (deletedId && deletedId === selectedPermissionId) discardPermissions();
+  }, [deletedId, selectedPermissionId, discardPermissions]);
+  const presentation = {
+    ...deletion,
+    accessError: deletion.accessError ?? editor.accessError,
+  };
+  return { catalog, editor, presentation };
+}
+
+/** Member reads follow explicit selection and retire when confirmation hides them.
+ * A deleted UUID cannot leave its cached assignments visible after reconciliation.
+ */
+function useRoleMemberView(
+  serverId: string,
+  adapter: RolesAdapter & RoleMembersAdapter,
+  namesReader: ProfileNamesReader,
+  open: boolean,
+  presentation: ReturnType<typeof useRoleDeletionPresentation>,
+) {
+  const selection = useRoleSelection(serverId, open);
+  const selectedRoleId =
+    presentation.accessError ||
+    presentation.intent ||
+    presentation.deletion.busy
+      ? null
+      : selection.roleId;
   const members = useNamedRoleMembers(
     serverId,
-    currentRoleId,
+    selectedRoleId,
     adapter,
-    namesReader ?? unavailableNamesReader,
+    namesReader,
   );
+  const selectedRoleName = selection.selected
+    ? (presentation.roles.find((role) => role.id === selection.selected?.roleId)
+        ?.name ?? selection.selected.name)
+    : undefined;
+  const deletedId = presentation.deletion.deleted?.id;
+  const selectedId = selection.selected?.roleId;
+  const clear = selection.clear;
+  useEffect(() => {
+    if (deletedId && deletedId === selectedId) clear();
+  }, [deletedId, selectedId, clear]);
   return {
-    catalog,
-    creation,
-    accessError,
-    roles,
     members,
-    editor,
-    selectedRoleId: currentRoleId,
+    selectedRoleId,
+    selectedRoleName,
+    onSelectRole: selection.select,
+    onClearSelection: clear,
   };
 }
 
-function getWorkspaceAccessError(
-  catalogError: RoleError | undefined,
-  creationError: RoleError | undefined,
-  editingError: RoleError | undefined,
-): RoleError | undefined {
-  if (isCatalogAccessLoss(catalogError)) return catalogError;
-  if (
-    creationError?.code === 'session_expired' ||
-    creationError?.code === 'unavailable'
-  ) {
-    return creationError;
-  }
-  if (
-    editingError?.code === 'session_expired' ||
-    editingError?.code === 'unavailable'
-  ) {
-    return editingError;
-  }
-  return undefined;
-}
-
-function isCatalogAccessLoss(error?: RoleError): boolean {
+function RolesWorkspaceView({ context }: { context: WorkspaceContext }) {
+  const { presentation, focus, onClose, onClearSelection } = context;
+  const { intent, deletion, creation } = presentation;
+  const close = () => {
+    presentation.cancel();
+    focus.focusRequest.current = undefined;
+    onClearSelection();
+    onClose();
+  };
+  const cancel = () => {
+    if (!intent || deletion.busy) return;
+    focus.focusRequest.current = { kind: 'role', roleId: intent.id };
+    presentation.cancel();
+  };
   return (
-    error?.code === 'session_expired' ||
-    error?.code === 'forbidden' ||
-    error?.code === 'unavailable'
+    <RoleDialog
+      closeButtonRef={focus.closeButton}
+      onClose={close}
+      onEscape={intent ? cancel : close}
+      closeDisabled={
+        creation.busy ||
+        deletion.busy ||
+        (context.editor.busy && !presentation.accessError)
+      }
+    >
+      <RoleDeletionFeedback presentation={presentation} />
+      <RolesWorkspaceContent context={context} onCancel={cancel} />
+    </RoleDialog>
   );
 }
 
+function RoleDeletionFeedback({
+  presentation,
+}: {
+  presentation: ReturnType<typeof useRoleDeletionPresentation>;
+}) {
+  const { intent, deletion, deletionStatus, accessError } = presentation;
+  if (intent || accessError) return null;
+  return (
+    <>
+      {deletionStatus && <RoleMessage message={deletionStatus} kind="status" />}
+      {deletion.uncertain && (
+        <RoleMessage
+          kind="status"
+          message="La eliminación anterior pudo haberse completado. Actualizá los roles y revisá el resultado antes de volver a intentarlo."
+        />
+      )}
+      {deletion.error && <RoleMessage message={deletion.error.message} />}
+      {deletion.refreshError && (
+        <RoleMessage message={deletion.refreshError.message} />
+      )}
+    </>
+  );
+}
+
+function RolesWorkspaceContent({
+  context,
+  onCancel,
+}: {
+  context: WorkspaceContext;
+  onCancel: () => void;
+}) {
+  const { presentation, focus } = context;
+  const { accessError, intent, deletion, confirmation, freshCatalogRequired } =
+    presentation;
+  if (accessError) return <RoleMessage message={accessError.message} />;
+  if (intent)
+    return (
+      <RoleConfirmation
+        role={intent}
+        state={deletion}
+        value={confirmation}
+        field={focus.confirmationField}
+        disabled={freshCatalogRequired}
+        onChange={presentation.edit}
+        onCancel={onCancel}
+        onConfirm={presentation.confirm}
+      />
+    );
+  return <RolesCatalogContent context={context} />;
+}
+
+function permissionOrReadLocked({ editor, catalog }: WorkspaceContext) {
+  return editor.busy || editor.dirty || catalog.loading || catalog.loadingMore;
+}
+
+function RolesCatalogContent({ context }: { context: WorkspaceContext }) {
+  const {
+    presentation,
+    focus,
+    catalog,
+    members,
+    selectedRoleId,
+    selectedRoleName,
+    onSelectRole,
+  } = context;
+  const { creation, deletion, roles, freshCatalogRequired } = presentation;
+  const permissionOrReadBusy = permissionOrReadLocked(context);
+  return (
+    <>
+      <RoleCatalog
+        state={catalog}
+        editor={context.editor}
+        roles={roles}
+        deleteActionsDisabled={
+          creation.busy ||
+          deletion.busy ||
+          freshCatalogRequired ||
+          permissionOrReadBusy
+        }
+        deletionBusy={deletion.busy}
+        freshCatalogRequired={freshCatalogRequired}
+        actionRefs={focus.deleteActions}
+        refreshRef={focus.refreshButton}
+        onDelete={(role) => {
+          if (!permissionOrReadBusy) presentation.select(role);
+        }}
+        selectedRoleId={selectedRoleId}
+        onSelectRole={onSelectRole}
+      />
+      {selectedRoleId && selectedRoleName && (
+        <RoleMembers
+          state={members}
+          roleName={selectedRoleName}
+          disabled={deletion.busy}
+        />
+      )}
+      <RoleCreation
+        state={creation}
+        field={focus.field}
+        disabled={deletion.busy || context.editor.busy}
+      />
+    </>
+  );
+}
+
+type RoleDialogProps = {
+  onClose: () => void;
+  onEscape: () => void;
+  closeDisabled: boolean;
+  closeButtonRef: RefObject<HTMLButtonElement | null>;
+  children: ReactNode;
+};
+
 function RoleDialog({
   onClose,
+  onEscape,
   closeDisabled,
+  closeButtonRef,
   children,
-}: {
-  onClose: () => void;
-  closeDisabled: boolean;
-  children: ReactNode;
-}) {
-  const closeButton = useRef<HTMLButtonElement>(null);
+}: RoleDialogProps) {
   useEffect(() => {
-    closeButton.current?.focus();
+    closeButtonRef.current?.focus();
   }, []);
   return (
     <div className="roles-panel__backdrop">
@@ -279,13 +410,13 @@ function RoleDialog({
         aria-modal="true"
         aria-labelledby="roles-panel-title"
         onKeyDown={(event) =>
-          handleRoleDialogKeyDown(event, closeDisabled, onClose)
+          handleRoleDialogKeyDown(event, closeDisabled, onEscape)
         }
       >
         <header className="roles-panel__header">
           <h2 id="roles-panel-title">Roles del servidor</h2>
           <button
-            ref={closeButton}
+            ref={closeButtonRef}
             className="roles-panel__secondary"
             type="button"
             disabled={closeDisabled}
@@ -303,11 +434,11 @@ function RoleDialog({
 function handleRoleDialogKeyDown(
   event: KeyboardEvent<HTMLElement>,
   closeDisabled: boolean,
-  onClose: () => void,
+  onEscape: () => void,
 ): void {
   if (event.key === 'Escape' && !closeDisabled) {
     event.preventDefault();
-    onClose();
+    onEscape();
     return;
   }
   if (event.key !== 'Tab') return;
@@ -325,129 +456,13 @@ function handleRoleDialogKeyDown(
   }
 }
 
-function RoleMembers({
-  state,
-  roleName,
-}: {
-  state: ReturnType<typeof useNamedRoleMembers>;
-  roleName: string;
-}) {
-  const busy = state.loading || state.loadingMore || state.namesLoading;
-  return (
-    <section
-      className="roles-panel__members"
-      role="region"
-      aria-label="Miembros del rol"
-      aria-busy={busy}
-    >
-      <h3>Miembros de {roleName}</h3>
-      <RoleMemberFeedback state={state} />
-      <RoleMemberList state={state} />
-      <RoleMemberActions state={state} />
-    </section>
-  );
-}
-
-function RoleMemberFeedback({
-  state,
-}: {
-  state: ReturnType<typeof useNamedRoleMembers>;
-}) {
-  const listingStatus = state.loaded
-    ? state.error?.code === 'invalid_cursor' || state.hasMore
-      ? 'Lista parcial de miembros.'
-      : 'Lista completa de miembros.'
-    : undefined;
-  return (
-    <>
-      {state.loading && (
-        <RoleMessage message="Cargando miembros…" kind="status" />
-      )}
-      {listingStatus && <RoleMessage message={listingStatus} kind="status" />}
-      {state.stale && (
-        <RoleMessage message="Miembros desactualizados." kind="status" />
-      )}
-      {state.error && <RoleMessage message={state.error.message} />}
-      {state.namesLoading && (
-        <RoleMessage message="Cargando nombres…" kind="status" />
-      )}
-      {state.namesError && <RoleMessage message={state.namesError} />}
-      {state.loaded && state.members.length === 0 && !state.error && (
-        <p className="roles-panel__empty">
-          Este rol no tiene miembros asignados
-        </p>
-      )}
-    </>
-  );
-}
-
-function RoleMemberList({
-  state,
-}: {
-  state: ReturnType<typeof useNamedRoleMembers>;
-}) {
-  if (!state.members.length) return null;
-  return (
-    <ul className="roles-panel__member-list">
-      {state.members.map((member) => (
-        <li key={member.membershipId} className="roles-panel__member-row">
-          <span className="roles-panel__member-name">
-            {member.displayName ?? 'Nombre no disponible'}
-          </span>
-          <span>ID de cuenta: {member.userId}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function RoleMemberActions({
-  state,
-}: {
-  state: ReturnType<typeof useNamedRoleMembers>;
-}) {
-  return (
-    <div className="roles-panel__member-actions">
-      <button
-        className="roles-panel__secondary"
-        type="button"
-        disabled={state.loading || state.loadingMore}
-        onClick={() => state.refresh()}
-      >
-        Actualizar miembros
-      </button>
-      {state.hasMore && (
-        <button
-          type="button"
-          disabled={state.loading || state.loadingMore}
-          onClick={() => state.loadMore()}
-        >
-          {state.loadingMore ? 'Cargando más miembros…' : 'Cargar más miembros'}
-        </button>
-      )}
-      {state.loaded && state.members.length > 0 && (
-        <button
-          className="roles-panel__secondary"
-          type="button"
-          disabled={state.namesLoading}
-          onClick={() => void state.retryNames()}
-        >
-          Reintentar nombres
-        </button>
-      )}
-    </div>
-  );
-}
-
-function RoleCreation({
-  state,
-  field,
-  permissionBusy,
-}: {
+type RoleCreationProps = {
   state: CreationState;
   field: RefObject<HTMLInputElement | null>;
-  permissionBusy: boolean;
-}) {
+  disabled: boolean;
+};
+
+function RoleCreation({ state, field, disabled }: RoleCreationProps) {
   return (
     <section className="roles-panel__creation">
       <h3>Crear un rol</h3>
@@ -466,36 +481,34 @@ function RoleCreation({
           )}
           <button
             type="button"
-            disabled={permissionBusy}
+            disabled={disabled}
             onClick={() => state.reset()}
           >
             Crear otro rol
           </button>
         </div>
       )}
-      <RoleCreateForm
-        state={state}
-        field={field}
-        permissionBusy={permissionBusy}
-      />
+      <RoleCreateForm state={state} field={field} disabled={disabled} />
     </section>
   );
 }
 
+type RoleCreateFormProps = {
+  state: CreationState;
+  field: RefObject<HTMLInputElement | null>;
+  disabled: boolean;
+};
+
 function RoleCreateForm({
   state,
   field,
-  permissionBusy,
-}: {
-  state: CreationState;
-  field: RefObject<HTMLInputElement | null>;
-  permissionBusy: boolean;
-}) {
+  disabled: deletionBusy,
+}: RoleCreateFormProps) {
   const disabled =
-    permissionBusy || state.busy || (state.uncertain && !state.acknowledged);
+    deletionBusy || state.busy || (state.uncertain && !state.acknowledged);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!disabled) void state.submit();
+    void state.submit();
   };
   return (
     <form className="roles-panel__form" onSubmit={submit}>
@@ -504,7 +517,7 @@ function RoleCreateForm({
         ref={field}
         id="role-name"
         type="text"
-        readOnly={Boolean(state.created) || state.busy || permissionBusy}
+        readOnly={Boolean(state.created) || state.busy || deletionBusy}
         value={state.name}
         aria-invalid={Boolean(state.nameError)}
         aria-describedby={state.nameError ? 'role-name-error' : undefined}
@@ -518,7 +531,6 @@ function RoleCreateForm({
           <input
             type="checkbox"
             checked={state.acknowledged}
-            disabled={permissionBusy || state.busy}
             onChange={(event) =>
               state.setAcknowledged(event.currentTarget.checked)
             }
@@ -533,29 +545,5 @@ function RoleCreateForm({
         </button>
       )}
     </form>
-  );
-}
-
-function RoleMessage({
-  id,
-  message,
-  kind = 'error',
-}: {
-  id?: string;
-  message?: string;
-  kind?: 'error' | 'status';
-}) {
-  if (!message) return null;
-  return (
-    <p
-      id={id}
-      className={
-        kind === 'status' ? 'roles-panel__status' : 'roles-panel__error'
-      }
-      role={kind === 'status' ? 'status' : 'alert'}
-      aria-live={kind === 'status' ? 'polite' : 'assertive'}
-    >
-      {message}
-    </p>
   );
 }

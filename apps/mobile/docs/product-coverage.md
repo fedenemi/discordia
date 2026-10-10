@@ -274,3 +274,16 @@ verified on 2026-09-25: `docker info --format '{{.ServerVersion}}'` exited 0
 and reported Docker 29.7.2, while `adb devices -l` exited 0 and listed no
 attached devices. Empty, oversized, forbidden, and failed-send runtime cases therefore
 remain pending; automated tests do not satisfy this gate.
+
+## Role deletion UI (DIS-192)
+
+The native role panel offers exact-name confirmation for non-default deletion
+and uses the captured UUID/version through Shared's `useRoleDeletionPresentation` hook. Its
+[deletion acceptance suite](../src/features/servers/RolesPanel.deletion.test.tsx)
+passes 44 cases alongside the 28 existing catalog/create cases. The suite covers
+Back, keyboard-safe controls, pending state, denial, conflicts, uncertainty,
+UUID filtering and scope retirement. See the
+[DIS-192 verification handoff](../../../docs/role-deletion-tests.md) for build
+and the final installed-APK recovery evidence, including API/artifact identity
+and the unverified spoken TalkBack behavior. DIS-192 uses the authorized emulator
+exception; other features' physical-device requirements remain applicable.
