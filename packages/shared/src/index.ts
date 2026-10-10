@@ -47,11 +47,20 @@ export type {
   SelectDefaultRoleInput,
   ServerRole,
 } from './roles/roles';
+export type {
+  MemberPermissionPresentation,
+  MemberRoleChangeResult,
+  MemberRolePage,
+  MemberRolesAdapter,
+  ServerMemberPage,
+  ServerMemberRef,
+} from './roles/memberRoles';
 export * from './roles/gatewayRolesAdapter';
 export * from './roles/hooks';
 export * from './roles/defaultRole';
 export * from './roles/useEditRolePermissions';
 export * from './roles/useRoleMembers';
+export * from './roles/memberRoleHooks';
 export * from './notifications/unread';
 export * from './notifications/unreadLive';
 export * from './notifications/gatewayUnreadAdapter';
