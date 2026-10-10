@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   clearActiveSession,
+  createGatewayProfileNamesReader,
   createGatewayRolesAdapter,
   createGatewayLogin,
   createGatewayLogout,
@@ -53,6 +54,8 @@ const webChannelMessagesAdapter = createWebChannelMessagesAdapter(apiBaseUrl);
 const webVoicePresenceAdapter = createWebVoicePresenceAdapter(apiBaseUrl);
 const gatewayServersAdapter = createWebServersAdapter(apiBaseUrl);
 const gatewayRolesAdapter = createGatewayRolesAdapter({ apiBaseUrl });
+const gatewayRoleMemberNamesReader =
+  createGatewayProfileNamesReader(apiBaseUrl);
 const gatewayProfileReader = createGatewayProfileReader(apiBaseUrl);
 const resolveWebSessionIdentity =
   createWebSessionIdentityResolver(gatewayProfileReader);
@@ -111,6 +114,7 @@ async function start(rootElement: HTMLElement) {
           profileUpdater={gatewayProfileUpdater}
           serversAdapter={gatewayServersAdapter}
           rolesAdapter={gatewayRolesAdapter}
+          roleMemberNamesReader={gatewayRoleMemberNamesReader}
           messagesAdapter={webChannelMessagesAdapter}
           voicePresenceAdapter={webVoicePresenceAdapter}
           invitationsAdapter={gatewayInvitationsAdapter}

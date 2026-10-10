@@ -13,6 +13,7 @@ import {
   mockServersAdapter,
   mockChannelMessagesAdapter,
   type ServersAdapter,
+  type RoleMembersAdapter,
   type RolesAdapter,
   type RolePage,
   type ServerDetail,
@@ -42,7 +43,10 @@ afterEach(() => {
   cleanup();
   clearActiveSession();
 });
-function show(adapter: ServersAdapter, rolesAdapter: RolesAdapter) {
+function show(
+  adapter: ServersAdapter,
+  rolesAdapter: RolesAdapter & RoleMembersAdapter,
+) {
   render(
     <ServersScreen
       user={user}
@@ -70,7 +74,7 @@ describe('Web default-role setting navigation (DIS-188)', () => {
       open: vi.fn().mockResolvedValue(detail),
     };
     const pending = deferred<RolePage>();
-    const rolesAdapter: RolesAdapter = {
+    const rolesAdapter: RolesAdapter & RoleMembersAdapter = {
       list: vi
         .fn()
         .mockReturnValueOnce(pending.promise)
@@ -82,6 +86,9 @@ describe('Web default-role setting navigation (DIS-188)', () => {
       replacePermissions: vi.fn<RolesAdapter['replacePermissions']>(),
       selectDefault: vi.fn(),
       delete: vi.fn<RolesAdapter['delete']>().mockResolvedValue(undefined),
+      listMembers: vi
+        .fn<RoleMembersAdapter['listMembers']>()
+        .mockResolvedValue({ members: [], nextCursor: null }),
     };
     show(adapter, rolesAdapter);
     await screen.findByRole('button', { name: 'Abrir La Taberna' });

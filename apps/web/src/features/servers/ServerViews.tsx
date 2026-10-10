@@ -15,7 +15,9 @@ import {
   type ServerChannel,
   type ServerSummary,
   type ServersAdapter,
+  type RoleMembersAdapter,
   type RolesAdapter,
+  type ProfileNamesReader,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type ServerUnreadSnapshot,
@@ -224,6 +226,7 @@ export function ServerDetails({
   id,
   adapter,
   rolesAdapter,
+  roleMemberNamesReader,
   back,
   openChannel,
   invitationsAdapter,
@@ -232,7 +235,8 @@ export function ServerDetails({
   refreshSession,
 }: AdapterProps & {
   id: string;
-  rolesAdapter: RolesAdapter;
+  rolesAdapter: RolesAdapter & RoleMembersAdapter;
+  roleMemberNamesReader?: ProfileNamesReader;
   back: () => void;
   openChannel: (channelId: string) => void;
   invitationsAdapter?: InvitationsAdapter;
@@ -319,7 +323,11 @@ export function ServerDetails({
                   name={state.data.name}
                 />
               </span>
-              <RolesPanel serverId={state.data.id} adapter={rolesAdapter} />
+              <RolesPanel
+                serverId={state.data.id}
+                adapter={rolesAdapter}
+                namesReader={roleMemberNamesReader}
+              />
               <button
                 className="servers-primary"
                 onClick={() => {

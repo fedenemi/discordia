@@ -1,4 +1,7 @@
-import { createGatewayRolesAdapter } from '@discordia/shared';
+import {
+  createGatewayProfileNamesReader,
+  createGatewayRolesAdapter,
+} from '@discordia/shared';
 import { loadMobileConfig } from './config';
 
 /**
@@ -8,3 +11,6 @@ import { loadMobileConfig } from './config';
  */
 const { apiBaseUrl } = loadMobileConfig();
 export const mobileRolesAdapter = createGatewayRolesAdapter({ apiBaseUrl });
+
+/** Use the same public Gateway origin and current in-memory bearer for names. */
+export const mobileRoleMemberNamesReader = createGatewayProfileNamesReader(apiBaseUrl);
