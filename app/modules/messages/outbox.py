@@ -1,28 +1,76 @@
 """Transactional outbox processor for publishing persisted channel activity."""
 
+from __future__ import annotations
+
 import asyncio
 import logging
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from pymongo import ReturnDocument
 from pymongo.asynchronous.database import AsyncDatabase
 
-from app.integrations.rabbitmq import EventPublisher
 from app.modules.messages.documents import (
     MessageOutboxDocument,
     published_purge_after,
     require_standard_uuid,
 )
+
+if TYPE_CHECKING:
+    from app.integrations.rabbitmq import EventPublisher
 from app.modules.messages.schemas import (
     ChannelHistoryDeletedNotificationPayload,
     EventEnvelope,
     MessageCreatedNotificationPayload,
+    ServerHistoryDeletedNotificationPayload,
 )
 
 logger = logging.getLogger(__name__)
+DELETION_ACK_EVENT_TYPES = frozenset(
+    {
+        "communications.channel_history_deleted.v1",
+        "communications.server_history_deleted.v1",
+    }
+)
+
+
+def _notification_payload(
+    event_type: str, payload: dict[str, Any]
+) -> (
+    MessageCreatedNotificationPayload
+    | ChannelHistoryDeletedNotificationPayload
+    | ServerHistoryDeletedNotificationPayload
+):
+    """Validate the payload variant selected by the persisted event discriminator."""
+    if event_type == "communications.message_created.v1":
+        return MessageCreatedNotificationPayload(
+            server_id=require_standard_uuid(payload["server_id"], field="server_id"),
+            channel_id=require_standard_uuid(payload["channel_id"], field="channel_id"),
+            message_id=require_standard_uuid(payload["message_id"], field="message_id"),
+            author_id=require_standard_uuid(payload["author_id"], field="author_id"),
+            sequence=str(payload["sequence"]),
+            created_at=payload["created_at"],
+        )
+    if event_type == "communications.channel_history_deleted.v1":
+        return ChannelHistoryDeletedNotificationPayload(
+            server_id=require_standard_uuid(payload["server_id"], field="server_id"),
+            channel_id=require_standard_uuid(payload["channel_id"], field="channel_id"),
+            deletion_event_id=require_standard_uuid(
+                payload["deletion_event_id"], field="deletion_event_id"
+            ),
+            purged_at=payload["purged_at"],
+        )
+    if event_type == "communications.server_history_deleted.v1":
+        return ServerHistoryDeletedNotificationPayload(
+            server_id=require_standard_uuid(payload["server_id"], field="server_id"),
+            deletion_event_id=require_standard_uuid(
+                payload["deletion_event_id"], field="deletion_event_id"
+            ),
+            purged_at=payload["purged_at"],
+        )
+    raise ValueError(f"Unsupported outbox event type: {event_type}")
 
 
 def serialize_outbox_event(doc: MessageOutboxDocument) -> bytes:
@@ -33,43 +81,13 @@ def serialize_outbox_event(doc: MessageOutboxDocument) -> bytes:
     event_id = require_standard_uuid(doc["_id"], field="_id")
     event_type = doc["event_type"]
     occurred_at = doc["created_at"]
-    payload = doc["payload"]
-
-    if event_type == "communications.message_created.v1":
-        notif_payload = MessageCreatedNotificationPayload(
-            server_id=require_standard_uuid(payload["server_id"], field="server_id"),
-            channel_id=require_standard_uuid(payload["channel_id"], field="channel_id"),
-            message_id=require_standard_uuid(payload["message_id"], field="message_id"),
-            author_id=require_standard_uuid(payload["author_id"], field="author_id"),
-            sequence=str(payload["sequence"]),
-            created_at=payload["created_at"],
-        )
-        envelope = EventEnvelope(
-            id=event_id,
-            type=event_type,
-            occurred_at=occurred_at,
-            payload=notif_payload,
-        )
-        return envelope.model_dump_json().encode("utf-8")
-
-    if event_type == "communications.channel_history_deleted.v1":
-        del_payload = ChannelHistoryDeletedNotificationPayload(
-            server_id=require_standard_uuid(payload["server_id"], field="server_id"),
-            channel_id=require_standard_uuid(payload["channel_id"], field="channel_id"),
-            deletion_event_id=require_standard_uuid(
-                payload["deletion_event_id"], field="deletion_event_id"
-            ),
-            purged_at=payload["purged_at"],
-        )
-        envelope = EventEnvelope(
-            id=event_id,
-            type=event_type,
-            occurred_at=occurred_at,
-            payload=del_payload,
-        )
-        return envelope.model_dump_json().encode("utf-8")
-
-    raise ValueError(f"Unsupported outbox event type: {event_type}")
+    envelope = EventEnvelope(
+        id=event_id,
+        type=event_type,
+        occurred_at=occurred_at,
+        payload=_notification_payload(event_type, doc["payload"]),
+    )
+    return envelope.model_dump_json().encode("utf-8")
 
 
 class OutboxProcessor:
@@ -159,13 +177,11 @@ class OutboxProcessor:
                 exc,
             )
 
-            is_channel_deleted = (
-                doc.get("event_type") == "communications.channel_history_deleted.v1"
-            )
+            is_deletion_acknowledgement = doc.get("event_type") in DELETION_ACK_EVENT_TYPES
             is_permanent_corruption = isinstance(exc, (ValueError, TypeError, KeyError))
 
             if attempt_count >= self._max_attempts and (
-                not is_channel_deleted or is_permanent_corruption
+                not is_deletion_acknowledgement or is_permanent_corruption
             ):
                 failed_now = datetime.now(UTC)
                 await self._database.message_outbox.update_one(
