@@ -14,6 +14,7 @@ import {
   RoleError,
   setActiveSession,
   type RolePage,
+  type RoleMembersAdapter,
   type RolesAdapter,
   type ServerRole,
 } from '@discordia/shared';
@@ -48,7 +49,10 @@ function service() {
       .fn<RolesAdapter['replacePermissions']>()
       .mockResolvedValue(role),
     delete: vi.fn<RolesAdapter['delete']>().mockResolvedValue(undefined),
-  } satisfies RolesAdapter;
+    listMembers: vi
+      .fn<RoleMembersAdapter['listMembers']>()
+      .mockResolvedValue({ members: [], nextCursor: null }),
+  } satisfies RolesAdapter & RoleMembersAdapter;
 }
 function click(label: string) {
   fireEvent.click(screen.getByRole('button', { name: label }));
