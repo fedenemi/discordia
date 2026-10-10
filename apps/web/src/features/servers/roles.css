@@ -62,12 +62,32 @@
 }
 
 .roles-panel__list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding: 10px 12px;
   border: 1px solid #39394d;
   border-radius: 8px;
   background: #20202b;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.roles-panel__role-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.roles-panel__role-name {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.roles-panel__default-mark {
+  color: #c4c4d3;
+  font-size: 0.9rem;
 }
 
 .roles-panel__empty,
@@ -88,9 +108,28 @@
 }
 
 .roles-panel__form,
-.roles-panel__created {
+.roles-panel__created,
+.roles-panel__confirmation {
   display: grid;
   gap: 12px;
+}
+
+.roles-panel__confirmation {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid #414159;
+}
+
+.roles-panel__confirmation h3,
+.roles-panel__confirmation p {
+  margin: 0;
+}
+
+.roles-panel__confirmation-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .roles-panel__form label {
@@ -148,6 +187,11 @@
   opacity: 0.62;
 }
 
+.roles-panel__dialog button.roles-panel__destructive {
+  border-color: #d35f70;
+  background: #a3293b;
+}
+
 .roles-panel__dialog button:focus-visible,
 .roles-panel-entry > button:focus-visible,
 .roles-panel__form input:focus-visible {
@@ -167,7 +211,9 @@
   }
 
   .roles-panel__header,
-  .roles-panel__catalog-actions {
+  .roles-panel__catalog-actions,
+  .roles-panel__confirmation-actions,
+  .roles-panel__list li {
     align-items: stretch;
     flex-direction: column;
   }
