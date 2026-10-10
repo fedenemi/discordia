@@ -536,7 +536,8 @@
   }
   .server-detail-actions {
     width: 100%;
-    justify-content: space-between;
+    flex-wrap: wrap;
+    justify-content: flex-start;
   }
 }
 .server-form-card input.server-icon-file-input,
