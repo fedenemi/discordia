@@ -150,9 +150,49 @@
 
 .roles-panel__dialog button:focus-visible,
 .roles-panel-entry > button:focus-visible,
-.roles-panel__form input:focus-visible {
+.roles-panel__form input:focus-visible,
+.member-roles__dialog input:focus-visible {
   outline: 3px solid #aaa8ff;
   outline-offset: 3px;
+}
+
+.member-roles__dialog {
+  width: min(820px, 100%);
+}
+
+.member-roles__dialog .roles-panel__catalog {
+  margin-top: 18px;
+  padding-top: 16px;
+}
+
+.member-roles__list {
+  max-height: min(28vh, 240px);
+}
+
+.member-roles__choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.member-roles__choice input {
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: #7775e8;
+  flex: 0 0 auto;
+}
+
+.member-roles__choice small {
+  color: #c4c4d3;
+  font-size: 0.82em;
+  overflow-wrap: anywhere;
+}
+
+.member-roles__retry {
+  margin-top: 8px;
 }
 
 @media (max-width: 480px) {
