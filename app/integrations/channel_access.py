@@ -1,5 +1,6 @@
 import logging
 from contextlib import nullcontext
+from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
@@ -26,6 +27,14 @@ class ChannelAccessUnavailable(RuntimeError):
     """
 
 
+@dataclass(frozen=True)
+class ChannelAccessAdmission:
+    """Bind one granted view decision to its authoritative server scope."""
+
+    server_id: UUID | None
+    access_version: int | None
+
+
 class ChannelAccessVerifier(Protocol):
     """Servers-owned admission decisions for text and voice channels."""
 
@@ -34,6 +43,14 @@ class ChannelAccessVerifier(Protocol):
     ) -> bool:
         """Return True if the user is authorized to read messages in the channel."""
         ...
+
+    async def resolve_view_admission(
+        self, user_id: UUID, channel_id: UUID
+    ) -> ChannelAccessAdmission | None:
+        """Return the server-scoped decision used for realtime admission."""
+        if await self.can_view_channel(user_id, channel_id):
+            return ChannelAccessAdmission(server_id=None, access_version=None)
+        return None
 
     async def can_send_message(
         self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
@@ -81,6 +98,12 @@ class DefaultChannelAccessVerifier:
     ) -> bool:
         """Admit requests by default in standalone mode."""
         return True
+
+    async def resolve_view_admission(
+        self, user_id: UUID, channel_id: UUID
+    ) -> ChannelAccessAdmission | None:
+        """Admit standalone chat without claiming a Servers-owned scope."""
+        return ChannelAccessAdmission(server_id=None, access_version=None)
 
     async def can_send_message(
         self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
@@ -417,6 +440,24 @@ class HttpServersChannelAccessVerifier:
         return await self._check_access(
             user_id, channel_id, server_id=server_id, permission="view_channels"
         )
+
+    async def resolve_view_admission(
+        self, user_id: UUID, channel_id: UUID
+    ) -> ChannelAccessAdmission | None:
+        """Return one fail-closed decision with its server and version metadata."""
+        try:
+            decision = await self.get_channel_decision(user_id, channel_id)
+        except ChannelAccessUnavailable:
+            return None
+        if (
+            decision is None
+            or not decision.allowed
+            or decision.server_id is None
+            or decision.access_version is None
+            or decision.access_version <= 0
+        ):
+            return None
+        return ChannelAccessAdmission(decision.server_id, decision.access_version)
 
     async def can_send_message(
         self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
