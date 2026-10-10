@@ -81,6 +81,29 @@ Android behavior remain live acceptance gates for the DIS-221 dependency.
 
 ## Server roles (DIS-176)
 
+DIS-180 adds native permission editing through Shared's
+`useRolePermissionEditor` owner, which composes `useEditRolePermissions` and
+the existing versioned Gateway permission `PUT`. The owner remains in
+`RolesWorkspace`, outside the native `Modal`; close/reopen retains the draft,
+selection, and recovery state, while server, adapter, or logical login
+replacement retires it. Named native checkboxes expose all ten explicit grants
+and their checked and disabled states. Dirty state follows the current Shared
+baseline rather than an older save acknowledgement. Servers remains authoritative
+for permission checks and the own-administrator safeguard. Conflicts and
+uncertain outcomes preserve the draft until a fresh catalog read is explicitly
+used to rebase it. A polite save announcement stays separate from a failed
+catalog refresh. The 52-case executable suite is
+[RolesPanel.permissions.test.tsx](../src/features/servers/RolesPanel.permissions.test.tsx);
+the [role UI guide](../../../docs/roles-ui.md#permission-editor-dis-180)
+documents recovery and acceptance. The test `Modal` mock removes children when
+hidden, but source tests do not verify the installed React Native lifecycle or
+spoken TalkBack output. Installed-emulator permission acceptance and fresh
+two-assignee capability reads passed on 2026-10-10. The
+[runtime evidence](../../../docs/roles-ui.md#dis-180-runtime-acceptance-2026-10-10)
+records save/version, force-stop persistence, denial, the own-admin safeguard,
+touch targets, large text, keyboard/Back behavior and TalkBack speech-output
+checks; host audio was not captured. No Gateway contract changes are needed.
+
 The existing server-detail view opens a native role panel for catalog reads and
 role creation. It uses the shared hooks and stable Gateway adapter for `GET` and
 `POST /api/v1/servers/{server_id}/roles`, built from
