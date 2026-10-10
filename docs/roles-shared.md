@@ -87,12 +87,14 @@ cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
   `useDefaultRole(serverId: string, adapter: RolesAdapter)`,
   `useEditRolePermissions(role: ServerRole | undefined, adapter: RolesAdapter, onUpdated?)`,
   `useDeleteRole(serverId: string, adapter: RolesAdapter, onReconcile?)`,
+
   `useRoleMembers(serverId: string, roleId: string | null, adapter: RoleMembersAdapter)`,
   `useNamedRoleMembers(serverId, roleId, membersAdapter, namesReader)`,
   `useRoleManagementMembers(serverId: string, adapter: MemberRolesAdapter)`, and
   `useMemberRoleAssignments` for one nullable selected membership.
 - `createGatewayProfileNamesReader(apiBaseUrl)`: constructs the stable Users
   profile-name reader used by Web and Mobile composition.
+  `useRoleDeletionPresentation(serverId, adapter, catalog, creation)`,
 - `mergeRoleCatalog(catalogRoles, createdRole?)`: an immutable, ordered display
   merge for loaded catalog pages and the authoritative response from a
   successful create.
@@ -765,6 +767,38 @@ sequenceDiagram
   Catalog->>Gateway: GET first page
   Gateway-->>Catalog: page or read error in catalog.error
 ```
+
+### Shared deletion recovery (DIS-192)
+
+Both platforms compose `useRoleDeletionPresentation(serverId, adapter, catalog,
+creation)` with their existing catalog and creation hooks. It owns the original
+`useDeleteRole`, selected UUID/version intent, exact confirmation text, and
+acknowledged UUID filtering; adapters and Gateway transport types are unchanged.
+The owner remains mounted across panel close/reopen. Server, adapter, or logical
+login replacement retires it; same-login token renewal preserves its state.
+
+After a settled recoverable rejection, consent is cleared once. Editing the
+field resets settled feedback and retains the new text. After uncertainty,
+review the catalog, acknowledge that the earlier DELETE may have completed,
+enter the exact name again, and explicitly press confirmation. Editing and
+cancellation preserve uncertainty; a later denial requires acknowledgement again.
+The mutation lock includes awaited reconciliation and prevents duplicate submits.
+
+`version_conflict` and `default_role` retire the intent and invalidate its older
+creation snapshot. A failed refresh cannot enable retry. A successful first page
+that omits a created tail does not validate that target or prove it deleted.
+Use explicit pagination; only its fresh catalog observation supplies the current
+version and default marker. Other freshly observed non-default rows remain usable.
+A newly observed current default has no deletion action.
+
+DELETE `session_expired` hides cached catalog rows, creation, and confirmation
+controls. Safe feedback and close/navigation remain available. Cancel, edit,
+close/reopen, and token renewal cannot clear this terminal feedback; replacement
+of the owning scope can. A role-specific `404`/`unavailable` neither loses the
+whole catalog nor acknowledges deletion. Only authoritative success filters the
+UUID, immediately and cumulatively, from catalog and creation snapshots; a later
+read failure cannot undo that success. Independently paged reads cannot prove
+absence or establish a frozen catalog snapshot.
 
 ## Catalog display merge
 
