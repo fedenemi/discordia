@@ -10,6 +10,8 @@ COPY scripts/apply-npm-security-patches.mjs scripts/npm-security-patches.mjs scr
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY apps/web apps/web
 COPY packages/shared packages/shared
+# Web typechecks its tests, including the two-platform DIS-184 test helpers.
+COPY scripts/memberRolesPanel.contract.ts scripts/memberRolesPanel.fixtures.ts scripts/
 ARG VITE_API_BASE_URL
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 RUN npm run build:web
