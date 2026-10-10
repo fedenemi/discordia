@@ -1,0 +1,18 @@
+/**
+ * Keep Windows CMake object paths short without relocating the workspace or
+ * changing generated Android files. Metro must still resolve npm workspace
+ * junctions from the original checkout path, so a drive alias is insufficient.
+ * This opt-in init script changes only native build artifact placement; choose
+ * a dedicated directory per worktree to avoid sharing CMake caches.
+ */
+gradle.beforeProject { project ->
+    project.plugins.withId('com.android.application') {
+        def directory = project.findProperty('discordiaNativeBuildDirectory')
+        if (directory == null || directory.toString().trim().isEmpty()) {
+            throw new GradleException(
+                'Pass -PdiscordiaNativeBuildDirectory=<short dedicated absolute path>')
+        }
+        project.extensions.getByName('android').externalNativeBuild.cmake
+            .buildStagingDirectory = project.file(directory)
+    }
+}
