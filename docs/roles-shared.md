@@ -1,15 +1,15 @@
 # Shared server roles
 
-`@discordia/shared` exports one role model, validators, a Gateway adapter, a
+`@discordia/shared` exports one role model, validators, Gateway readers, a
 catalog display merge helper, and hooks for loading a server's role catalog,
 creating roles, selecting the role used for future joins, replacing a role's
 complete explicit permission set, deleting a selected non-default role, and
-listing members explicitly assigned to a selected role. Web and Mobile consume
-the same contract and state; each platform owns its role panels, selection,
-navigation, and presentation. Member listing is read-only: it does not assign
-or remove memberships or enrich member references with Users profiles. Shared
-hooks add no platform screens. These capabilities do not include assigning
-roles to existing members, renaming roles, or reordering them.
+listing members explicitly assigned to a selected role with Users-owned display
+names. Web and Mobile consume the same contract and state; each platform owns
+its role panels, selection, navigation, and presentation. Member listing is
+read-only: it does not assign or remove memberships. Shared hooks add no
+platform screens. These capabilities do not include assigning roles to
+existing members, renaming roles, or reordering them.
 
 Servers remains the authority for role permissions, defaults, hierarchy
 positions, membership, and authorization. Shared code calls the public Gateway
@@ -28,6 +28,8 @@ version, isDefault }`.
 - `RolePage`: `{ roles, nextCursor }`, where `nextCursor` is a UUID or `null`.
 - `RoleMember`: `{ membershipId, userId }`. `membershipId` identifies one
   membership incarnation; `userId` is the referenced account.
+- `NamedRoleMember`: a `RoleMember` with an optional Users-owned `displayName`.
+  Missing profiles keep the membership row and leave the name absent.
 - `RoleMemberPage`: `{ members, nextCursor }`, where members contains only
   `RoleMember` references and `nextCursor` is a UUID or `null`.
 - `CreateRoleInput`: `{ name: string }`.
@@ -45,6 +47,9 @@ version: number }`, a complete explicit grant set tied to an observed role
   - `delete(serverId: string, input: DeleteRoleInput, signal: AbortSignal): Promise<void>`.
 - `RoleMembersAdapter`: `listMembers(serverId: string, roleId: string,
 cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
+- `ProfileNamesReader`: reads a bounded set of account IDs through the public
+  Gateway and returns the profiles Users found. It supplies no authorization or
+  membership data.
 - `RoleError` and `RoleErrorCode`: safe presentation feedback and its stable
   code.
 - `validateRoleName(name: string)`, `validateRolePermissions(input: unknown)`,
@@ -52,8 +57,11 @@ cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
   `useCreateRole(serverId: string, adapter: RolesAdapter, onCreated?)`,
   `useDefaultRole(serverId: string, adapter: RolesAdapter)`,
   `useEditRolePermissions(role: ServerRole | undefined, adapter: RolesAdapter, onUpdated?)`,
-  `useDeleteRole(serverId: string, adapter: RolesAdapter, onReconcile?)`, and
-  `useRoleMembers(serverId: string, roleId: string | null, adapter: RoleMembersAdapter)`.
+  `useDeleteRole(serverId: string, adapter: RolesAdapter, onReconcile?)`,
+  `useRoleMembers(serverId: string, roleId: string | null, adapter: RoleMembersAdapter)`,
+  and `useNamedRoleMembers(serverId, roleId, membersAdapter, namesReader)`.
+- `createGatewayProfileNamesReader(apiBaseUrl)`: constructs the stable Users
+  profile-name reader used by Web and Mobile composition.
 - `mergeRoleCatalog(catalogRoles, createdRole?)`: an immutable, ordered display
   merge for loaded catalog pages and the authoritative response from a
   successful create.
@@ -147,9 +155,12 @@ owner, administrator, or `manage_roles` authority; Shared does not decide
 whether the current user may list assignments. Each page rechecks authority
 and current assignments. Accumulated pages are observations, not an atomic
 snapshot or access lease. If an assignment or cursor anchor disappears,
-Servers returns `422`; refresh from the first page. The adapter projects each
-row to only `membershipId` and `userId`, without Users profile or effective
-permission data.
+Servers returns `422`; refresh from the first page. The member adapter projects
+each row to only `membershipId` and `userId`, without Users profile or effective
+permission data. `useNamedRoleMembers` resolves distinct returned account IDs
+through the separate Users profile-name reader after a member page succeeds.
+Neither service returns the other's data, and the two reads do not form one
+snapshot or an access lease.
 
 The adapter validates that each page contains at most 50 unique roles in
 contract order and that a non-null continuation matches the page's last role
@@ -215,13 +226,14 @@ The platform passes its existing public Gateway origin; Shared reads no
 ```tsx
 import { useMemo } from 'react';
 import {
+  createGatewayProfileNamesReader,
   createGatewayRolesAdapter,
   mergeRoleCatalog,
   useCreateRole,
   useDefaultRole,
   useEditRolePermissions,
   useRoleCatalog,
-  useRoleMembers,
+  useNamedRoleMembers,
   type ServerRole,
 } from '@discordia/shared';
 
@@ -235,6 +247,10 @@ function useServerRoles(
     () => createGatewayRolesAdapter({ apiBaseUrl: gatewayBaseUrl }),
     [gatewayBaseUrl],
   );
+  const namesReader = useMemo(
+    () => createGatewayProfileNamesReader(gatewayBaseUrl),
+    [gatewayBaseUrl],
+  );
   const roleSetting = useDefaultRole(serverId, adapter);
   const catalog = useRoleCatalog(serverId, adapter);
   const creation = useCreateRole(serverId, adapter, () => catalog.refresh());
@@ -242,7 +258,12 @@ function useServerRoles(
     catalog.refresh(),
   );
   const visibleRoles = mergeRoleCatalog(catalog.roles, creation.created);
-  const members = useRoleMembers(serverId, selectedRoleId, adapter);
+  const members = useNamedRoleMembers(
+    serverId,
+    selectedRoleId,
+    adapter,
+    namesReader,
+  );
   return { roleSetting, catalog, creation, visibleRoles, editing, members };
 }
 ```
@@ -286,6 +307,74 @@ unavailable role or server, or lost session clears them. An invalid cursor
 stops continuation until explicit refresh. There is no fetch-all loop or
 automatic retry. Accumulated rows can span server states because each page is
 authorized and read independently.
+
+### Named role-member state
+
+`useNamedRoleMembers(serverId, roleId, membersAdapter, namesReader)` keeps the
+`useRoleMembers` paging and error fields and adds optional `displayName` values,
+`namesLoading`, safe `namesError`, and `retryNames()`. It calls Users only with
+distinct account IDs present in a successful member page from Servers. The
+profile reader splits requests into batches of at most 50 IDs. Missing profiles
+leave their membership rows available without a display name.
+
+Continuation pages resolve only account IDs that have not been attempted in
+this listing. An omitted profile or failed name request is not retried
+automatically; `retryNames()` revisits only unresolved IDs and does not reload
+assignments. A successful first-page refresh replaces assignments and resolves
+their names again, including unchanged IDs, then ignores any older name result.
+A transient member-refresh failure keeps the named rows as stale. Membership
+errors stay in `error`; a name-reader failure uses the separate safe
+`namesError`. A membership denial, unavailable resource, or expired session
+clears both protected assignment rows and their names.
+
+Names and lookups exist only in memory for one server, role, member adapter,
+reader, and logical `(userId, sessionId)` login. Changing any of those scopes,
+deselecting the role, logging out, or unmounting cancels current name work and
+discards cached names. Renewal of the same login keeps completed and pending
+observations; each later Gateway request reads the current bearer. Servers and
+Users authorize and answer their requests independently, so displayed names
+and assignments are observations from separate reads, not a cross-service
+snapshot or a promise of future access.
+
+Member requests are guarded by a membership generation for the server, role,
+member adapter, and logical login. Name requests also use a name-reader
+generation. Replacing `namesReader` cancels old lookups and clears cached names,
+but keeps a still-valid assignment read in flight. If that page succeeds, Shared
+records it for the replacement generation and resolves its names with the new
+reader; it does not repeat the membership request. A server, role, adapter, or
+login change retires the membership read too. Terminal catalog or member access
+loss passes a null role selection, hides the member region, cancels both reads,
+and discards observations. Recovery starts with a fresh authorized member page
+before requesting names.
+
+Each `retryNames()` callback captures its membership and name generations and
+the observed listing. A callback retained across scope replacement, reader
+replacement, accepted first-page refresh, or unmount resolves without making a
+request or updating replacement state. A failed transient refresh does not
+advance the listing generation, so its existing named rows remain available as
+stale data and may still be retried.
+
+The read path keeps Servers' assignment authority and Users' profile data
+separate:
+
+```mermaid
+sequenceDiagram
+    actor Panel as Web or Android panel
+    participant Shared
+    participant Gateway
+    participant Servers
+    participant Users
+    Panel->>Shared: Select role UUID
+    Shared->>Gateway: GET /api/v1/servers/{server}/roles/{role}/members
+    Gateway->>Servers: Authorize and read current assignments
+    Servers-->>Gateway: Ordered membership IDs and account IDs
+    Gateway-->>Shared: Authorized member page and continuation
+    Shared->>Gateway: POST /api/v1/users/profile-names
+    Gateway->>Users: Resolve distinct returned account IDs
+    Users-->>Gateway: Available display names
+    Gateway-->>Shared: Name results, possibly missing profiles
+    Shared-->>Panel: Servers rows enriched with names or fallback
+```
 
 The catalog is paginated. `refresh()` starts again at page one; a role missing
 from that page may still be on a later page. Keep an edit tied to its selected
