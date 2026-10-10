@@ -1,0 +1,162 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearActiveSession, setActiveSession } from '@discordia/shared';
+import { MemberRolesPanel } from './MemberRolesPanel';
+import {
+  memberRolesPanelContract,
+  type MemberRolesPanelView,
+} from '../../../../../scripts/memberRolesPanel.contract';
+import {
+  panelFixture,
+  roster,
+  serverId,
+  session,
+  type PanelFixture,
+} from '../../../../../scripts/memberRolesPanel.fixtures';
+
+const button = (label: string) => screen.getByRole('button', { name: label });
+const member = (id: string) =>
+  screen.getByRole('radio', { name: new RegExp(id) });
+const role = (position: number) =>
+  screen.getByRole('radio', {
+    name: new RegExp(`posición ${position}(?:\\D|$)`, 'i'),
+  });
+const isDisabled = (node: HTMLElement) =>
+  node.matches(':disabled') || node.getAttribute('aria-disabled') === 'true';
+function text(node: HTMLElement) {
+  return node.textContent ?? '';
+}
+async function click(node: HTMLElement) {
+  await act(async () => {
+    if (!isDisabled(node)) fireEvent.click(node);
+  });
+}
+async function show(
+  fixture: PanelFixture,
+  scopeId = serverId,
+): Promise<MemberRolesPanelView> {
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(<MemberRolesPanel {...fixture} serverId={scopeId} />);
+  });
+  return {
+    text: () => text(view.container),
+    group: (label) => text(screen.getByRole('group', { name: label })),
+    statuses: () => screen.queryAllByRole('status').map(text).join('\n'),
+    errors: () => screen.queryAllByRole('alert').map(text).join('\n'),
+    chooseMember: (id) => click(member(id)),
+    chooseRole: (position) => click(role(position)),
+    press: (label) => click(button(label)),
+    pressTwice: async (label) => {
+      const target = button(label);
+      await act(async () => {
+        fireEvent.click(target);
+        fireEvent.click(target);
+      });
+    },
+    disabled: (label) => isDisabled(button(label)),
+    memberDisabled: (id) => isDisabled(member(id)),
+    roleDisabled: (position) => isDisabled(role(position)),
+    back: async () => {
+      await act(async () => {
+        fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+      });
+    },
+    update: async (next, nextId) => {
+      await act(async () =>
+        view.rerender(<MemberRolesPanel {...next} serverId={nextId} />),
+      );
+    },
+    unmount: async () => {
+      await act(async () => view.unmount());
+    },
+  };
+}
+beforeEach(() => setActiveSession(session));
+afterEach(() => {
+  cleanup();
+  clearActiveSession();
+});
+memberRolesPanelContract('Web', show);
+
+describe('DIS-184 Web keyboard and announcements', () => {
+  it('has a named dialog, labelled choices and status announcements', async () => {
+    await show(panelFixture());
+    expect(
+      screen.getByRole('dialog', { name: 'Roles de miembros' }),
+    ).toHaveAttribute('aria-modal', 'true');
+    expect(screen.getByRole('group', { name: 'Miembros' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('group', { name: 'Catálogo de roles' }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('status').length).toBeGreaterThan(0);
+  });
+
+  it('contains forward/reverse Tab navigation and closes with Escape only when settled', async () => {
+    const fixture = panelFixture();
+    const view = await show(fixture);
+    const dialog = screen.getByRole('dialog', { name: 'Roles de miembros' });
+    const controls = [
+      ...dialog.querySelectorAll<HTMLElement>(
+        'button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex="0"]',
+      ),
+    ];
+    expect(controls.length).toBeGreaterThan(1);
+    const first = controls[0];
+    const last = controls[controls.length - 1];
+    last.focus();
+    fireEvent.keyDown(last, { key: 'Tab' });
+    expect(first).toHaveFocus();
+    first.focus();
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
+    expect(last).toHaveFocus();
+    await view.back();
+    expect(fixture.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])(
+    'contains Tab from the initially focused dialog (Shift: %s)',
+    async (shiftKey) => {
+      await show(panelFixture());
+      const dialog = screen.getByRole('dialog', { name: 'Roles de miembros' });
+      expect(dialog).toHaveFocus();
+      const controls = dialog.querySelectorAll<HTMLElement>(
+        'button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex="0"]',
+      );
+      expect(controls.length).toBeGreaterThan(0);
+      const target = controls.item(shiftKey ? controls.length - 1 : 0);
+      expect(fireEvent.keyDown(dialog, { key: 'Tab', shiftKey })).toBe(false);
+      expect(target).toHaveFocus();
+    },
+  );
+
+  it('keeps an empty partial roster inconclusive until later member pages load', async () => {
+    const fixture = panelFixture();
+    const cursor = 'empty-page-continuation';
+    vi.mocked(fixture.adapter.listMembers)
+      .mockResolvedValueOnce({ ...roster, members: [], nextCursor: cursor })
+      .mockResolvedValueOnce(roster);
+    const view = await show(fixture);
+    expect(view.group('Miembros')).toMatch(/parcial/i);
+    expect(view.group('Miembros')).not.toMatch(/no hay miembros/i);
+    expect(view.group('Miembros')).not.toMatch(/lista completa/i);
+    expect(view.disabled('Cargar más miembros')).toBe(false);
+    expect(fixture.profileNamesReader).not.toHaveBeenCalled();
+    await view.press('Cargar más miembros');
+    expect(fixture.adapter.listMembers).toHaveBeenNthCalledWith(
+      2,
+      serverId,
+      cursor,
+      expect.any(AbortSignal),
+    );
+    expect(view.group('Miembros')).toContain(roster.members[0].membershipId);
+    expect(view.group('Miembros')).toContain('Alex');
+    expect(view.group('Miembros')).toMatch(/miembros completos/i);
+  });
+});
