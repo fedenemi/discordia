@@ -45,16 +45,20 @@ icon URLs appear in server navigation and detail.
 
 Shared role types, validation, the Gateway adapter, catalog display merge
 helper, and hooks support role catalogs, role creation, future-join selection,
-explicit member listing, complete explicit permission replacement, and
-deletion requests for selected non-default roles. Web and Android provide role
-panels and a separate default-role setting from server detail; each platform
-owns its screens, navigation, and presentation. Member listing is read-only
-and does not assign or remove memberships. The default-role setting offers
-accessible choices, explicit save, refresh, and paging; it confirms the current
-marker after a read and reconciles uncertain outcomes with reads instead of
-resending a mutation. Changing the default affects future joins, not existing
-assignments. The default-role setting has no deletion action; deletion is
-exposed through Shared without adding a platform deletion screen. Default-role
+read-only member-by-role listing, complete explicit permission replacement,
+deletion requests for selected non-default roles, and member-role management
+for existing membership incarnations. The member-management hooks discover
+current members, read selected members' assigned role IDs and Servers'
+server-level permission presentation, and grant or remove roles through
+Gateway. Web and Android provide the existing role panels and a separate
+default-role setting from server detail; each platform owns its screens,
+navigation, and presentation. Member assignment UI remains platform work under
+DIS-184. The default-role setting offers accessible choices, explicit
+save, refresh, and paging; it confirms the current marker after a read and
+reconciles uncertain outcomes with reads instead of resending a mutation.
+Changing the default affects future joins, not existing assignments. The
+default-role setting has no deletion action; deletion is exposed through Shared
+without adding a platform deletion screen. Default-role
 runtime acceptance previously passed in a browser and Pixel Tablet emulator
 (Android 15/API 35); verification of this combined source is pending, and
 physical-device and spoken TalkBack checks remain unverified. See the [shared
@@ -62,9 +66,14 @@ role guide](docs/roles-shared.md) for contracts and recovery flows, the
 [real-Gateway acceptance inputs and results](docs/roles-shared.md#real-gateway-acceptance),
 and the [role UI guide](docs/roles-ui.md) for panel behavior and acceptance
 evidence. From the App repository root, run
-`bash scripts/assert-role-gateway-contract.sh` for catalog acceptance, or pass
-`members` as its fourth argument for member pagination acceptance; the guides
-list the required inputs.
+`bash scripts/assert-role-gateway-contract.sh ENV_FILE COMPOSE_FILE SERVERS_REPOSITORY`
+with the selected DIS-277-compatible Servers checkout as the third argument.
+With three arguments, the runner selects its default `catalog` suite (or you
+can pass `catalog` fourth): it combines catalog, creation, default, permission,
+and deletion acceptance with DIS-183 current-member discovery, assignment
+paging, and pair-change cases. The optional `members` suite is the separate
+DIS-194 member-by-role listing acceptance; it does not select DIS-183 member
+management coverage.
 
 DIS-265 passed local Verification 13 on 2026-10-01. App validation passed
 with Node 22.22.3/npm 11.19.0: Shared 323 tests (89.57% coverage), Web 99

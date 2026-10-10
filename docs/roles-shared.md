@@ -4,17 +4,22 @@
 catalog display merge helper, and hooks for loading a server's role catalog,
 creating roles, selecting the role used for future joins, replacing a role's
 complete explicit permission set, deleting a selected non-default role, and
-listing members explicitly assigned to a selected role. Web and Mobile consume
-the same contract and state; each platform owns its role panels, selection,
-navigation, and presentation. Member listing is read-only: it does not assign
-or remove memberships or enrich member references with Users profiles. Shared
-hooks add no platform screens. These capabilities do not include assigning
-roles to existing members, renaming roles, or reordering them.
+listing members explicitly assigned to a selected role. It also provides a
+separate member-management capability to enumerate current membership
+incarnations, read one member's explicit assignments and permission
+presentation, and grant or remove a role. Web and Mobile consume the same
+contract and state; each platform owns its role panels, selection, navigation,
+and presentation. `useRoleMembers` remains a read-only reverse lookup and does
+not assign or remove roles or enrich member references with Users profiles.
+Shared hooks add no platform screens. These capabilities do not include role
+renaming or reordering.
 
 Servers remains the authority for role permissions, defaults, hierarchy
 positions, membership, and authorization. Shared code calls the public Gateway
 path only. It does not infer whether the current person may create, edit,
-delete, select a default role, or enumerate assignments.
+delete, select a default role, list members, or change an assignment. Returned
+permission presentation is display data, not authorization for a later
+operation.
 
 ## Exports and data
 
@@ -30,6 +35,24 @@ version, isDefault }`.
   membership incarnation; `userId` is the referenced account.
 - `RoleMemberPage`: `{ members, nextCursor }`, where members contains only
   `RoleMember` references and `nextCursor` is a UUID or `null`.
+- `ServerMemberRef`: `{ membershipId, userId }` for one current membership
+  incarnation discovered for role management.
+- `ServerMemberPage`: `serverId`, `accessVersion`, `members`, and
+  `nextCursor`. Read `accessVersion` is a canonical positive signed-64-bit
+  decimal string.
+- `MemberPermissionPresentation`: `scope: 'server'`, `explicitGrants`,
+  `isOwner`, `isAdministrator`, `eligibility`, `restrictedPermissions`,
+  `muteExpiresAt`, and `evaluatedAt`. Eligibility contains strict booleans
+  for the nine non-administrator permissions: `ban_members`, `connect_voice`,
+  `create_invites`, `manage_channels`, `manage_messages`, `manage_roles`,
+  `send_messages`, `speak`, and `view_channels`. Restrictions are
+  `send_messages` and `speak`.
+- `MemberRolePage`: `serverId`, `membershipId`, `userId`,
+  `accessVersion`, `assignedRoleIds`, `permissionPresentation`, and
+  `nextCursor`.
+- `MemberRoleChangeResult`: `serverId`, `membershipId`, `roleId`,
+  `assigned`, and `accessVersion`. Its string revision is accepted only
+  from a safe positive integer mutation acknowledgement.
 - `CreateRoleInput`: `{ name: string }`.
 - `SelectDefaultRoleInput`: `{ roleId: string }`.
 - `DeleteRoleInput`: `{ roleId: string, version: number }`, using the selected
@@ -45,6 +68,13 @@ version: number }`, a complete explicit grant set tied to an observed role
   - `delete(serverId: string, input: DeleteRoleInput, signal: AbortSignal): Promise<void>`.
 - `RoleMembersAdapter`: `listMembers(serverId: string, roleId: string,
 cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
+- `MemberRolesAdapter` defines the separate current-member management
+  contract. Its `listMembers` is the current-server-member listing;
+  `RoleMembersAdapter.listMembers` remains the member-by-role read. Methods:
+  - `listMembers(serverId: string, cursor: string | null, signal: AbortSignal): Promise<ServerMemberPage>`
+  - `readMemberRoles(serverId: string, membershipId: string, cursor: string | null, signal: AbortSignal): Promise<MemberRolePage>`
+  - `assignRole(serverId: string, membershipId: string, roleId: string, signal: AbortSignal): Promise<MemberRoleChangeResult>`
+  - `removeRole(serverId: string, membershipId: string, roleId: string, signal: AbortSignal): Promise<MemberRoleChangeResult>`
 - `RoleError` and `RoleErrorCode`: safe presentation feedback and its stable
   code.
 - `validateRoleName(name: string)`, `validateRolePermissions(input: unknown)`,
@@ -53,7 +83,9 @@ cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
   `useDefaultRole(serverId: string, adapter: RolesAdapter)`,
   `useEditRolePermissions(role: ServerRole | undefined, adapter: RolesAdapter, onUpdated?)`,
   `useDeleteRole(serverId: string, adapter: RolesAdapter, onReconcile?)`, and
-  `useRoleMembers(serverId: string, roleId: string | null, adapter: RoleMembersAdapter)`.
+  `useRoleMembers(serverId: string, roleId: string | null, adapter: RoleMembersAdapter)`,
+  `useRoleManagementMembers(serverId: string, adapter: MemberRolesAdapter)`, and
+  `useMemberRoleAssignments` for one nullable selected membership.
 - `mergeRoleCatalog(catalogRoles, createdRole?)`: an immutable, ordered display
   merge for loaded catalog pages and the authoritative response from a
   successful create.
@@ -80,6 +112,9 @@ internal spaces.
 A `RoleMember` is one explicit assignment. Use `membershipId` as the assignment
 row identity; do not deduplicate by `userId` or infer an assignment from the
 default role. Leaving and rejoining creates a new membership incarnation.
+`ServerMemberRef` uses the same two UUID fields for current-member discovery;
+the membership UUID, not the user UUID, scopes a selected-member read or
+mutation. Shared does not add profile fields to either reference.
 
 ## Name validation
 
@@ -116,7 +151,7 @@ function createGatewayRolesAdapter(
     apiBaseUrl: string;
     fetch?: typeof fetch;
   }>,
-): RolesAdapter & RoleMembersAdapter;
+): RolesAdapter & RoleMembersAdapter & MemberRolesAdapter;
 ```
 
 It sends requests through the public Gateway with the active in-memory
@@ -157,6 +192,74 @@ ID. Empty pages are valid. Pages reflect current server state independently,
 not one frozen multi-page snapshot. If a cursor is removed, unknown, or belongs
 to another server, Servers returns `422`; refresh from the first page.
 
+### Member management
+
+The `Members` row above is the existing read-only lookup from one role to its
+assigned members. `MemberRolesAdapter` provides the distinct management flow
+from a server to current membership incarnations and each selected member's
+assigned roles:
+
+| Operation                     | Request                                                                               | Success                                                                                                                                  |
+| ----------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Discover current members      | `GET /api/v1/servers/{server_id}/members?limit=50[&cursor=...]`                       | `200` with `server_id`, `access_version`, `members`, and `next_cursor`.                                                                  |
+| Read one member's assignments | `GET /api/v1/servers/{server_id}/members/{membership_id}/roles?limit=50[&cursor=...]` | `200` with `server_id`, `membership_id`, `user_id`, `access_version`, `assigned_role_ids`, `permission_presentation`, and `next_cursor`. |
+| Assign a role                 | Bodyless `PUT /api/v1/servers/{server_id}/members/{membership_id}/roles/{role_id}`    | `200` with the checked pair result and current `access_version`.                                                                         |
+| Remove a role                 | Bodyless `DELETE` on the same assignment path                                         | `200` with the checked pair result and current `access_version`.                                                                         |
+
+The pair result contains `server_id`, `membership_id`, `role_id`,
+`assigned` (`true` for PUT and `false` for DELETE), and the current numeric
+`access_version`. Servers checks authorization even for a duplicate grant or
+an absent-role removal; those no-ops succeed without advancing the counter.
+
+The client requests 50 rows per page, URL-encodes path IDs and the opaque
+cursor, and sends each operation once through the configured public Gateway.
+The adapter validates required values and projects only the documented public
+fields. Member IDs, user IDs, and role IDs must be canonical UUIDs. Discovery
+pages contain at most 50 distinct membership and user identities. Assignment
+pages contain at most 50 distinct role UUIDs in ascending order. A cursor is
+nonempty and at most 512 characters, or `null`; Shared may compare it to
+detect a stalled continuation but never decodes, creates, or treats it as
+authority.
+
+Servers orders discovery by `(joined_at, membership_id)` and includes
+members with no assigned roles. The public member reference has no join time,
+so Shared preserves returned page order and does not invent timestamps or
+re-sort members by user ID. A selected read is keyed by `membershipId`, not
+only by `userId`: leaving and rejoining creates a new incarnation, and an old
+ID cannot select the replacement membership.
+
+Read `access_version` is the canonical decimal string from
+`"1"` through `"9223372036854775807"`. It remains a string in Shared and is
+compared by decimal length and lexicographic order, never through JavaScript
+`Number`. This is the server-wide access revision, distinct from the numeric
+`ServerRole.version` used for role-row edits. Assignment acknowledgements
+still carry a JSON number; Shared accepts only a positive safe integer and
+normalizes it to a string. An unsafe or malformed `200` is
+`assignment_uncertain`; it is never rounded or compared with a read revision.
+
+`permissionPresentation` is Servers' complete current server-level
+presentation, independent of the current page of role IDs. It includes the
+explicit grant union, owner and administrator markers, the nine boolean
+eligibility values, current `send_messages` and `speak` restrictions, and
+the UTC mute-expiry and evaluation timestamps. Shared validates these fields
+and returns their approved projection without deriving values from the role
+catalog or assignment IDs, synthesizing eligibility, expanding the explicit
+`administrator` grant, or inferring a default-role assignment. Timestamp text
+is retained. The presentation can explain server-level
+prerequisites; it does not authorize a later role change, guarantee channel
+access, or approve a specific action. Servers rechecks authority and scope on
+every read and mutation.
+
+See Servers' [member-read contract](https://github.com/discordia-is2/discordia-servers/blob/dev/docs/adr/0007-role-administration-contract.md#member-read-contract)
+and [member-read and refresh sequence](https://github.com/discordia-is2/discordia-servers/blob/dev/docs/architecture.md#member-read-and-refresh-flow)
+for the canonical wire, authorization, and snapshot behavior. Natural mute
+expiry can change the presentation while `access_version` stays equal; see
+the Servers [temporary member mute decision](https://github.com/discordia-is2/discordia-servers/blob/dev/docs/adr/0005-temporary-member-mutes.md).
+Shared uses the latest successfully received presentation, including when a
+new page has the same access revision. It adds no timer or realtime refresh,
+and neither a matching revision nor completed paging is a time-independent
+authorization lease.
+
 Servers trims and validates the create name, assigns its baseline grants,
 starts the new role at version 1, places it after the current maximum
 hierarchy position, and returns `is_default: false`. The baseline is
@@ -188,8 +291,8 @@ success does not confirm socket eviction, event delivery, or refresh on
 another client.
 
 The detailed domain and authorization contract is maintained by
-[Servers' roles section](../../discordia-servers/README.md#roles-and-permissions)
-and [ADR 0007](../../discordia-servers/docs/adr/0007-role-administration-contract.md).
+[Servers' roles section](https://github.com/discordia-is2/discordia-servers/blob/dev/README.md#roles-and-permissions)
+and [ADR 0007](https://github.com/discordia-is2/discordia-servers/blob/dev/docs/adr/0007-role-administration-contract.md).
 
 Default selection uses the same public role object and sends one `PUT` through
 Gateway. The adapter accepts success only when the returned role ID matches the
@@ -286,6 +389,106 @@ unavailable role or server, or lost session clears them. An invalid cursor
 stops continuation until explicit refresh. There is no fetch-all loop or
 automatic retry. Accumulated rows can span server states because each page is
 authorized and read independently.
+
+### Member-management hooks
+
+Compose the role catalog, current-member discovery, and selected-member state
+with one stable Gateway adapter. A selector stores the selected
+`membershipId` from `members.members`; pass `null` until a membership is
+selected. Do not select by `userId`, because a person can leave and return
+with a new membership incarnation.
+
+```tsx
+import { useMemo } from 'react';
+import {
+  createGatewayRolesAdapter,
+  useMemberRoleAssignments,
+  useRoleCatalog,
+  useRoleManagementMembers,
+} from '@discordia/shared';
+
+function useMemberRoleManagement(
+  serverId: string,
+  gatewayBaseUrl: string,
+  selectedMembershipId: string | null,
+) {
+  const adapter = useMemo(
+    () => createGatewayRolesAdapter({ apiBaseUrl: gatewayBaseUrl }),
+    [gatewayBaseUrl],
+  );
+  const catalog = useRoleCatalog(serverId, adapter);
+  const members = useRoleManagementMembers(serverId, adapter);
+  const assignments = useMemberRoleAssignments(
+    serverId,
+    selectedMembershipId,
+    adapter,
+  );
+  return { catalog, members, assignments };
+}
+```
+
+`useRoleManagementMembers(serverId, adapter)` returns `members`,
+`accessVersion`, `loaded`, `loading`, `loadingMore`, `complete`,
+`stale`, `nextCursor`, `hasMore`, `error`, `loadMore()`, and
+`refresh()`. It loads one page on mount; each explicit `loadMore()` requests
+one continuation and `refresh()` restarts at page one. It merges by
+`membershipId`, rejects duplicate identities, and preserves Servers' returned
+order. A completed enumeration means the current compatible cursor chain ended;
+it is not a frozen roster or a promise that membership cannot change.
+
+`useMemberRoleAssignments(serverId, membershipId, adapter)` exposes
+`membershipId`, `userId`, `assignedRoleIds`, `accessVersion`,
+`permissionPresentation`, `loaded`, `loading`, `loadingMore`,
+`complete`, `stale`, `nextCursor`, `hasMore`, `error`, `loadMore()`,
+`refresh()`, `busy`, `lastMutation`, `mutationError`, `uncertain`,
+`refreshError`, `assignRole(roleId)`, and `removeRole(roleId)`. With a
+null membership ID it makes no selected-member request and remains unloaded.
+The catalog can label role IDs for a consumer; the assignment hook itself
+returns IDs and Servers' presentation without adding profiles, role defaults,
+or locally derived permissions.
+
+Completeness starts false. It becomes true only after the first page and each
+compatible continuation through `nextCursor: null` succeed. An empty first
+page with a null cursor is a complete zero-role assignment set. Servers'
+terminal page contains only its own role IDs, so Shared merges the pages before
+reporting complete. Every continuation must match the selected server,
+membership, user, and exact string `accessVersion`. A `409`, a continuation
+`422`, a contradictory page, or a cursor that fails to progress clears the
+incompatible accumulation, disables continuation, and requires an explicit
+`refresh()` from page one. The hook does not retry or loop through pages.
+Each successful page replaces `permissionPresentation`, even at an equal
+revision, because natural mute expiry can change eligibility without
+incrementing `access_version`.
+
+Transient read failures can retain previously authorized observations marked
+stale and incomplete. Session, permission, resource, revision, cursor, or
+malformed-response loss clears protected member data. Changing server,
+membership selection, adapter, or the logical `(userId, sessionId)` scope
+retires old work; unmount aborts pending requests, and late completions cannot
+restore an old scope. Renewal of an access token inside the same logical
+session preserves state, while later requests use the renewed in-memory token.
+
+Each assignment action is one server-checked pair operation. A synchronous
+hook lock ignores same-turn or while-busy duplicates, including a second role.
+It retires an in-flight read, marks the observation incomplete and stale, and
+blocks external refresh or paging until the operation finishes. The Servers
+service authorizes each request and checks duplicate grants or absent removals as
+no-ops; the client does not precompute those outcomes. Removing one of several
+roles that grants the same permission leaves the other role's grant intact.
+After a validated acknowledgement, the hook keeps it in `lastMutation` and
+starts one fresh first-page read. Further assignment pages remain explicit.
+If that page has a revision below the acknowledgement, it remains stale with a
+version conflict and needs another explicit refresh.
+
+The acknowledgement, current assignment observation, and refresh outcome are
+separate. A failed or canceled post-mutation read leaves `lastMutation`
+intact, marks the snapshot stale, and reports `refreshError`; it cannot undo
+the commit or turn it into permission to repeat the mutation. A dispatched
+uncertain result sets `mutationError` and `uncertain`; one fresh read may
+show the current server state, but it cannot manufacture an acknowledgement.
+No PUT or DELETE is replayed automatically. A later action is an intentional
+new request that Servers reauthorizes. Shared never optimistically edits role
+IDs or computes grants from the catalog after a mutation.
 
 The catalog is paginated. `refresh()` starts again at page one; a role missing
 from that page may still be on a later page. Keep an edit tied to its selected
@@ -516,35 +719,39 @@ and [Mobile integration and acceptance status](../apps/mobile/docs/backend-integ
 `RoleError.message` is safe es-AR feedback. Consumers should branch on
 `RoleError.code`, never show upstream `detail` or raw exception text.
 
-| Code                          | Meaning                                                                                                              |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `session_expired`             | No active session, a replaced logical session, or Gateway `401`.                                                     |
-| `forbidden`                   | Servers denied the requested role operation with `403`.                                                              |
-| `unavailable`                 | `404` for a missing or inaccessible server or role; it does not identify which client removed a role.                |
-| `invalid_input`               | Local name/version rejection, or a `422` rejection for create or permission replacement.                             |
-| `invalid_cursor`              | `422` for a catalog continuation; refresh from page one.                                                             |
-| `service_unavailable`         | `429` for role requests, or a `5xx` during catalog loading.                                                          |
-| `invalid_selection`           | Malformed selection ID or Servers returned `422`; local candidate feedback uses `selectionError`.                    |
-| `network_error`               | Catalog network or deadline failure.                                                                                 |
-| `unexpected_response`         | Malformed or unclassified catalog response.                                                                          |
-| `creation_uncertain`          | A dispatched POST whose result cannot be confirmed; it may have committed.                                           |
-| `default_selection_uncertain` | A dispatched default-selection PUT whose result cannot be confirmed; it may have committed.                          |
-| `default_role`                | A locally protected default role or the exact delete `409` detail `Default role cannot be deleted`.                  |
-| `version_conflict`            | The observed role version is stale; refresh and review before another delete or permission replacement.              |
-| `deletion_uncertain`          | A dispatched DELETE whose result cannot be confirmed; it may have committed.                                         |
-| `own_administrator_removal`   | Servers rejected removing administrator from a role assigned to the current actor.                                   |
-| `conflict`                    | A permission-edit `409` did not match either published conflict selector; upstream text is not exposed.              |
-| `update_uncertain`            | A dispatched permission-replacement PUT whose result cannot be confirmed; it may have committed.                     |
-| `cancelled`                   | A canceled read or a mutation canceled before dispatch; dispatched mutations use their operation's uncertainty code. |
+| Code                          | Meaning                                                                                                                 |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `session_expired`             | No active session, a replaced logical session, or Gateway `401`.                                                        |
+| `forbidden`                   | Servers denied the requested role operation with `403`.                                                                 |
+| `unavailable`                 | `404` for an unavailable server, member, or role; target details are not disclosed.                                     |
+| `invalid_input`               | Local input rejection or `422` without a read continuation cursor.                                                      |
+| `invalid_cursor`              | `422` for a read continuation or a stalled cursor; refresh from page one.                                               |
+| `service_unavailable`         | `429` for role requests, or a `5xx` during catalog or member reads.                                                     |
+| `invalid_selection`           | Malformed selection ID or Servers returned `422`; local candidate feedback uses `selectionError`.                       |
+| `network_error`               | Network or deadline failure while reading catalog or member data.                                                       |
+| `unexpected_response`         | Malformed catalog or member-read response.                                                                              |
+| `creation_uncertain`          | A dispatched POST whose result cannot be confirmed; it may have committed.                                              |
+| `default_selection_uncertain` | A dispatched default-selection PUT whose result cannot be confirmed; it may have committed.                             |
+| `default_role`                | A locally protected default role or the exact delete `409` detail `Default role cannot be deleted`.                     |
+| `version_conflict`            | A stale role version or incompatible member-read revision; refresh the relevant read from page one.                     |
+| `deletion_uncertain`          | A dispatched DELETE whose result cannot be confirmed; it may have committed.                                            |
+| `own_administrator_removal`   | Servers rejected removing administrator from a role assigned to the current actor.                                      |
+| `conflict`                    | A permission-edit `409` did not match either published conflict selector; upstream text is not exposed.                 |
+| `update_uncertain`            | A dispatched permission-replacement PUT whose result cannot be confirmed; it may have committed.                        |
+| `assignment_uncertain`        | A dispatched member-role mutation whose result cannot be safely acknowledged; it may have committed.                    |
+| `cancelled`                   | A canceled read or mutation canceled before dispatch; cancellation after dispatch uses the mutation's uncertainty code. |
 
-The adapter recognizes `200` for catalog, default selection, and permission
-replacement, `201` for creation, and an empty `204` for deletion. `401`, `403`,
-`404`, `422`, and `429` map to safe operation feedback. Catalog `5xx`
-responses map to `service_unavailable`. A dispatched mutation with a
-network/deadline failure, cancellation after dispatch, malformed success,
-`5xx`, or unclassified status uses its operation's uncertainty code. The
-adapter never retries a mutation; cancellation stops local waiting but cannot
-roll back a command Servers may already have committed.
+The adapter recognizes `200` for catalog, member reads, pair mutations,
+default selection, and permission replacement, `201` for creation, and an
+empty `204` for deletion. `401`, `403`, `404`, `422`, and `429` map to
+safe operation feedback. A member-read `409` maps to `version_conflict`;
+`422` maps to `invalid_cursor` only for a continuation. Catalog and member
+read `5xx` responses map to `service_unavailable`. For a pair mutation,
+`5xx`, an unclassified status (including `409`), a lost response, a deadline,
+a malformed success, or cancellation after dispatch maps to
+`assignment_uncertain`. Cancellation before dispatch is `cancelled`. The
+adapter never refreshes the session or retries a mutation; cancellation stops
+local waiting but cannot roll back a command Servers may already have committed.
 
 A create `409` is not a duplicate-name result because equal role names are
 valid. For deletion, only the exact `409` details `Default role cannot be
@@ -594,14 +801,13 @@ It builds the selected Users, Gateway, and Servers sources, uses unique
 temporary Compose state and databases, publishes Gateway on a dynamic loopback
 port, and removes its stack and temporary files on exit. It requires Python 3,
 OpenSSL, Node/npm with the committed lockfile installed, the Infra test
-environment and Compose files, and a compatible Servers checkout containing
-the DIS-174 role catalog fixtures, DIS-186 default-selection route, DIS-190
-deletion contract, create and permission-replacement contracts, Gateway
-role-assignment route used by the live fixture, and test-support scripts. In
-this workspace, `discordia-servers` is the default input when it contains
-those files; the runner accepts any compatible source rather than pinning an
-issue-worktree SHA. It verifies required source files and reports App and
-build-context revisions.
+environment and Compose files, and a selected Servers checkout containing the
+required role contracts and fixture support. The runner checks DIS-277 member
+reads and DIS-182 pair mutations before starting; the `members` suite also
+requires the DIS-194 member-by-role route. Pass the DIS-277-compatible Servers
+integration checkout explicitly as the third argument. The runner does not
+silently choose another checkout when that input is missing or incompatible.
+It verifies required source files and reports App and build-context revisions.
 
 Set `WORKSPACE_ROOT` to the WSL path for the Discordia workspace, then run:
 
@@ -610,24 +816,32 @@ WORKSPACE_ROOT=/mnt/d/repos/discordia
 bash scripts/assert-role-gateway-contract.sh \
   "$WORKSPACE_ROOT/discordia-infra/.env.test.example" \
   "$WORKSPACE_ROOT/discordia-infra/compose.test.yaml" \
-  "$WORKSPACE_ROOT/discordia-servers"
+  "$WORKSPACE_ROOT/discordia-worktrees/DIS-277/discordia-servers-integration"
 ```
 
-Append `members` as a fourth argument to run the role-member pagination suite.
-That suite requires the current member-list, assignment, and removal routes;
-the default `catalog` suite covers catalog, creation, default selection, and
-permission replacement, and role deletion.
+This three-argument command selects the default `catalog` suite. Passing
+`catalog` explicitly as a fourth argument selects the same suite. Both run
+against the explicitly selected DIS-277-compatible Servers checkout.
 
-The catalog suite uses the Shared Gateway adapter and exercises owner default
-selection, same-role selection, refreshed catalog markers, and ordinary-member
-denial. It also replaces complete permission sets, covers no-op and stale
-version results, checks role-edit authorization and the own-administrator
-guard, and deletes an assigned non-default role with default-role and
-stale-version conflicts. The suite also checks unavailable responses, strict
-version-only input, and missing or revoked sessions alongside existing catalog
-and creation cases. The member suite exercises its paginated read independently.
-Both suites call Gateway for client acceptance; neither substitutes a direct
-Servers request.
+The default/catalog suite runs
+`gatewayRolesAdapter.gateway.test.ts`. It combines the Shared Gateway adapter's
+catalog, creation, default-selection, permission-replacement, and deletion
+acceptance with DIS-183 current-member discovery, selected-member assignment
+paging, and checked pair-change cases. The DIS-183 cases cover bounded roster
+pages, a zero-role member, compatible assignment pages and revision conflicts,
+grant/removal acknowledgements, overlapping grants, a retired membership
+incarnation, and authorization/session denial. The runner prepares the DIS-183
+member fixtures in this suite's disposable Servers database.
+
+Passing `members` as the fourth argument selects the separate
+`gatewayRoleMembersAdapter.gateway.test.ts` suite for the existing DIS-194
+member-by-role listing contract. That suite covers explicit assigned-member
+references, bounded listing and cursor refresh, authorization, and safe
+unavailable/session results. The runner additionally requires the selected
+Servers checkout to provide the DIS-194 member-list route and its published
+assignment/removal route contracts. This mode is not the DIS-183
+current-member management acceptance suite. Both modes call Gateway for client
+acceptance; neither substitutes a direct Servers request.
 
 The driver supplies the dedicated Node Vitest suite with the test-only
 `DISCORDIA_ROLE_TEST_GATEWAY_URL` (the ephemeral public Gateway origin) and
@@ -638,7 +852,8 @@ configuration. Do not copy their generated values into an environment file or
 commit the state file.
 
 This isolated run builds selected source locally; it does not establish remote
-deployment or Web/Mobile screen or device acceptance, or deployment of DIS-190.
+deployment, target availability of DIS-277, or Web/Mobile screen or device
+acceptance.
 
 ### DIS-179 acceptance record
 
