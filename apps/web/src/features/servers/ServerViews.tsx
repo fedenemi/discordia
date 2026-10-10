@@ -16,6 +16,8 @@ import {
   type ServerSummary,
   type ServersAdapter,
   type RolesAdapter,
+  type MemberRolesAdapter,
+  type ProfileNamesReader,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type ServerUnreadSnapshot,
@@ -31,6 +33,7 @@ import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { VoicePresenceList } from './VoicePresenceList';
 import { DefaultRolePanel } from './DefaultRolePanel';
 import { RolesPanel } from './RolesPanel';
+import { MemberRolesEntry } from './MemberRolesEntry';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -224,6 +227,8 @@ export function ServerDetails({
   id,
   adapter,
   rolesAdapter,
+  memberRolesAdapter,
+  profileNamesReader,
   back,
   openChannel,
   invitationsAdapter,
@@ -233,6 +238,8 @@ export function ServerDetails({
 }: AdapterProps & {
   id: string;
   rolesAdapter: RolesAdapter;
+  memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
+  profileNamesReader?: ProfileNamesReader;
   back: () => void;
   openChannel: (channelId: string) => void;
   invitationsAdapter?: InvitationsAdapter;
@@ -320,6 +327,11 @@ export function ServerDetails({
                 />
               </span>
               <RolesPanel serverId={state.data.id} adapter={rolesAdapter} />
+              <MemberRolesEntry
+                serverId={state.data.id}
+                adapter={memberRolesAdapter}
+                profileNamesReader={profileNamesReader}
+              />
               <button
                 className="servers-primary"
                 onClick={() => {
