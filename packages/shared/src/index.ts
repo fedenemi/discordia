@@ -61,6 +61,8 @@ export * from './roles/defaultRole';
 export * from './roles/useEditRolePermissions';
 export * from './roles/useRoleMembers';
 export * from './roles/memberRoleHooks';
+export * from './roles/useRetainedRoleManagementMembers';
+export * from './roles/useMemberRoleNames';
 export * from './notifications/unread';
 export * from './notifications/unreadLive';
 export * from './notifications/gatewayUnreadAdapter';
