@@ -58,7 +58,13 @@ vi.mock('react-native', () => {
     Image: host('Image'),
     FlatList: host('FlatList'),
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
-    Modal: host('Modal'),
+    // Match Android's unmount of hidden Modal children.
+    Modal: ({
+      visible,
+      children,
+      ...props
+    }: PropsWithChildren<Record<string, unknown>>) =>
+      visible ? createElement('Modal', { visible, ...props }, children) : null,
     Platform: { OS: 'android' },
     Pressable: host('Pressable'),
     ScrollView: host('ScrollView'),
