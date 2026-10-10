@@ -8,7 +8,8 @@ from bson.int64 import Int64
 
 MessageEventType = Literal["communications.message_created.v1"]
 HistoryDeletedEventType = Literal["communications.channel_history_deleted.v1"]
-OutboxEventType = MessageEventType | HistoryDeletedEventType
+ServerHistoryDeletedEventType = Literal["communications.server_history_deleted.v1"]
+OutboxEventType = MessageEventType | HistoryDeletedEventType | ServerHistoryDeletedEventType
 OutboxStatus = Literal["pending", "published", "failed"]
 PUBLISHED_OUTBOX_RETENTION = timedelta(days=7)
 
@@ -19,6 +20,19 @@ class ChannelStreamDocument(TypedDict):
     _id: UUID
     server_id: UUID
     last_sequence: Int64
+    last_message_at: datetime | None
+    created_at: datetime
+    deleted_at: datetime | None
+    deletion_event_id: UUID | None
+    history_purged_at: datetime | None
+    purge_event_id: UUID | None
+
+
+class ServerStreamDocument(TypedDict):
+    """Serialize sends against a terminal server-deletion fence."""
+
+    _id: UUID
+    write_guard: UUID
     last_message_at: datetime | None
     created_at: datetime
     deleted_at: datetime | None
@@ -67,14 +81,22 @@ class ChannelHistoryDeletedPayload(TypedDict):
     purged_at: datetime
 
 
+class ServerHistoryDeletedPayload(TypedDict):
+    """Describe the server-history deletion acknowledgement payload."""
+
+    server_id: UUID
+    deletion_event_id: UUID
+    purged_at: datetime
+
+
 class MessageOutboxDocument(TypedDict):
     """Represent a durable publication attempt and its terminal state."""
 
     _id: UUID
     server_id: UUID
-    channel_id: UUID
+    channel_id: NotRequired[UUID]
     event_type: OutboxEventType
-    payload: MessageCreatedPayload | ChannelHistoryDeletedPayload
+    payload: MessageCreatedPayload | ChannelHistoryDeletedPayload | ServerHistoryDeletedPayload
     created_at: datetime
     status: OutboxStatus
     available_at: datetime
