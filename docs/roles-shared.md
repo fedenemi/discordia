@@ -52,6 +52,7 @@ cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
   `useCreateRole(serverId: string, adapter: RolesAdapter, onCreated?)`,
   `useDefaultRole(serverId: string, adapter: RolesAdapter)`,
   `useEditRolePermissions(role: ServerRole | undefined, adapter: RolesAdapter, onUpdated?)`,
+  `useRolePermissionEditor({ adapter, catalog, roles, creationBusy })`,
   `useDeleteRole(serverId: string, adapter: RolesAdapter, onReconcile?)`, and
   `useRoleMembers(serverId: string, roleId: string | null, adapter: RoleMembersAdapter)`.
 - `mergeRoleCatalog(catalogRoles, createdRole?)`: an immutable, ordered display
@@ -429,13 +430,15 @@ presentation only and never sends another mutation.
 
 `useEditRolePermissions(role: ServerRole | undefined, adapter: RolesAdapter,
 onUpdated?: (role: ServerRole) => void | Promise<void>)` initializes a draft
-from the supplied catalog role and returns `permissions`, `permissionsError`,
-`versionError`, `busy`, `updated`, `error`, `refreshError`, `requiresReload`,
-`setPermissions`, `submit`, and `resetFromRole`. One submit sends the complete
-set with the observed role version, including when the set is unchanged. A
-synchronous lock ignores repeated submits while the operation is active. On a
-confirmed `200`, `updated` becomes the authoritative role before `onUpdated` is
-called once; a callback failure does not undo the change or send another PUT.
+from the supplied catalog role and returns `permissions`, `dirty`,
+`permissionsError`, `versionError`, `busy`, `updated`, `error`, `refreshError`,
+`requiresReload`, `setPermissions`, `submit`, and `resetFromRole`. `dirty` is
+computed against this hook's current role baseline, including newer role data
+observed after a successful write. One submit sends the complete set with the
+observed role version, including when the set is unchanged. A synchronous lock
+ignores repeated submits while the operation is active. On a confirmed `200`,
+`updated` becomes the authoritative role before `onUpdated` is called once; a
+callback failure does not undo the change or send another PUT.
 
 Use `onUpdated` to request a catalog refresh. The catalog reports a failed read
 through `catalog.error`; `refresh()` resolves when its read fails, so promise
@@ -452,6 +455,31 @@ match the current server and role, must not be older than an acknowledged
 revision, and cannot reset an active mutation. This action intentionally
 replaces the draft. A definitive denial such as `forbidden` or the own-admin
 guard keeps the draft available for a corrected, intentional submission.
+
+`useRolePermissionEditor({ adapter, catalog, roles, creationBusy })` composes
+that edit hook with the role-selection and recovery policy used by both
+platforms. It exposes the selected role, current-baseline `dirty` value,
+discard confirmation, row and submit availability, safe terminal access error,
+and explicit refresh, load-more, and rebase actions. Keep its owner mounted
+outside the dialog or native `Modal` subtree after first open. The platform
+workspace keys that owner by server, adapter instance, and logical login
+identity: close/reopen and access-token renewal preserve the draft, selection,
+acknowledged save, and recovery state; replacing the server, adapter, or logical
+login retires them. Android may unmount every hidden `Modal` child without
+unmounting this owner.
+
+Catalog role observations advance the edit hook's baseline only when the draft
+is clean. A newer baseline preserves a dirty draft and raises the minimum
+revision that recovery must prove. The recovery owner tracks the greatest
+selected, acknowledged, and observed revision. After a conflict or uncertain
+write, only a catalog read started after that write can authorize **Usar
+permisos guardados**; cached pages and pre-write reads cannot. A first-page
+result that omits a selected later-page UUID stays unresolved until explicit
+page actions complete the traversal. Rebase is a separate, deliberate action
+that calls `resetFromRole` with the fresh matching role. The editor never
+replays a replacement automatically. A confirmed save announcement and its
+returned role version remain visible even when the follow-up catalog refresh
+fails.
 
 The hooks follow this client sequence:
 
