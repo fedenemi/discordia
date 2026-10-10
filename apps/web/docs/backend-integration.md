@@ -60,6 +60,37 @@ still requires the DIS-221 Servers contract through Gateway.
 
 ## Server roles (DIS-176)
 
+DIS-184 adds a separate **Roles de miembros** panel to Web server detail.
+Partial roster refreshes retain unrelated omitted members, but an explicitly
+observed replacement membership for the same user retires the old selection
+and its protected observations. Select the replacement explicitly for fresh
+reads; role commands continue to use membership IDs.
+`main.tsx` constructs the existing Gateway role adapter and Users
+`createGatewayProfileNamesReader` once from `VITE_API_BASE_URL`, then forwards
+them through App and server navigation. The panel composes Shared catalog,
+member-list, assignment, and name-resolution hooks. It selects and mutates by
+membership ID, shows the membership ID beside display names, and preserves
+Servers' permission presentation without calculating grants from role metadata.
+These changes use existing Gateway and Users contracts; they add no endpoint,
+schema, environment variable, or migration. Focused component and navigation
+results are recorded in the [DIS-184 handoff](../../../docs/dis184-test-handoff.md).
+Fresh Gateway tests and Web grant/removal, overlap, denial, keyboard focus,
+partial replacement, two-Web-client refresh, and persistence checks pass in
+[runtime acceptance](../../../docs/dis184-runtime-acceptance.md). Restart
+persistence required re-authentication and explicit read recovery. Corrected
+Android emulator checks now pass within the recorded TalkBack/platform limits.
+Android↔Web explicit UI refresh now passes in both directions; Gateway logs
+verify the current membership ID, and overlapping permission remains granted
+after removal of one contributing role. The final Web entry extraction passes
+live keyboard wrapping and Escape focus return. Hardware-touch TalkBack passes
+within the runtime record's limits; physical-device and human-listening
+acceptance remain pending.
+
+After an uncertain pair mutation, a failed, stale, or partial assignment read
+keeps commands disabled. A fresh complete read enables a new explicit command
+while the prior uncertainty and mutation error stay visible; refresh does not
+acknowledge or repeat the mutation.
+
 Server detail opens a Web role panel for catalog reads and role creation. The
 shared Gateway adapter sends `GET` and `POST` to
 `/api/v1/servers/{server_id}/roles` with the existing access token; `main.tsx`
