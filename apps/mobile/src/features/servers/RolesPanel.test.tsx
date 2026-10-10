@@ -6,6 +6,7 @@ import {
   RoleError,
   setActiveSession,
   type RolePage,
+  type RoleMembersAdapter,
   type RolesAdapter,
   type ServerRole,
 } from '@discordia/shared';
@@ -25,8 +26,13 @@ const production = vi.hoisted(() => ({
   create: vi.fn(),
   selectDefault: vi.fn(),
   replacePermissions: vi.fn(),
+  listMembers: vi.fn(),
 }));
-vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: production }));
+const roleMemberNamesReader = vi.hoisted(() => vi.fn(async () => new Map()));
+vi.mock('../../core/mobileRolesAdapter', () => ({
+  mobileRolesAdapter: production,
+  mobileRoleMemberNamesReader: roleMemberNamesReader,
+}));
 vi.mock('react-native', () => {
   function host(type: string) {
     return function Host({
@@ -60,7 +66,10 @@ function service() {
     replacePermissions: vi
       .fn<RolesAdapter['replacePermissions']>()
       .mockResolvedValue(role),
-  } satisfies RolesAdapter;
+    listMembers: vi
+      .fn<RoleMembersAdapter['listMembers']>()
+      .mockResolvedValue({ members: [], nextCursor: null }),
+  } satisfies RolesAdapter & RoleMembersAdapter;
 }
 function texts(root: TestInstance, value: string) {
   return root.queryAll(node => node.type === 'Text' && node.children.join('') === value);

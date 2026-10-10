@@ -9,11 +9,13 @@ if (suite !== 'catalog' && suite !== 'members') {
 export default defineConfig({
   test: {
     environment: 'node',
-    include: [
+    include:
       suite === 'members'
-        ? 'src/roles/gatewayRoleMembersAdapter.gateway.test.ts'
-        : 'src/roles/gatewayRolesAdapter.gateway.test.ts',
-    ],
+        ? [
+            'src/roles/gatewayRoleMembersAdapter.gateway.test.ts',
+            'src/roles/useNamedRoleMembers.gateway.test.ts',
+          ]
+        : ['src/roles/gatewayRolesAdapter.gateway.test.ts'],
     fileParallelism: false,
     testTimeout: 120_000,
     hookTimeout: 30_000,

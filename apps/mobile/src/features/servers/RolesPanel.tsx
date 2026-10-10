@@ -13,26 +13,48 @@ import {
 import {
   mergeRoleCatalog,
   useCreateRole,
+  useAuthSession,
+  useNamedRoleMembers,
   useRoleCatalog,
   type RoleError,
+  type ProfileNamesReader,
+  type RoleMembersAdapter,
   type RolesAdapter,
   type ServerRole,
 } from '@discordia/shared';
-import { mobileRolesAdapter } from '../../core/mobileRolesAdapter';
+import {
+  mobileRoleMemberNamesReader,
+  mobileRolesAdapter,
+} from '../../core/mobileRolesAdapter';
 import { ServerButton } from './ServerControls';
 import { rolesPanelStyles as styles } from './rolesPanel.styles';
 
-type Props = Readonly<{ serverId: string; adapter?: RolesAdapter }>;
+type Props = Readonly<{
+  serverId: string;
+  adapter?: RolesAdapter & RoleMembersAdapter;
+  /** Tests may inject a deterministic reader; production uses the stable Gateway reader. */
+  namesReader?: ProfileNamesReader;
+}>;
 type WorkspaceProps = Readonly<{
   serverId: string;
-  adapter: RolesAdapter;
+  adapter: RolesAdapter & RoleMembersAdapter;
+  namesReader?: ProfileNamesReader;
   open: boolean;
   onClose: () => void;
 }>;
 type CatalogState = ReturnType<typeof useRoleCatalog>;
 type CreationState = ReturnType<typeof useCreateRole>;
+type RoleSelection = Readonly<{ roleId: string; name: string }>;
+type ScopedSelection = Readonly<{
+  scope: string;
+  selection: RoleSelection | null;
+}>;
 
-export function RolesPanel({ serverId, adapter = mobileRolesAdapter }: Props) {
+export function RolesPanel({
+  serverId,
+  adapter = mobileRolesAdapter,
+  namesReader = mobileRoleMemberNamesReader,
+}: Props) {
   const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState(false);
   const show = () => {
@@ -46,6 +68,7 @@ export function RolesPanel({ serverId, adapter = mobileRolesAdapter }: Props) {
         <RolesWorkspace
           serverId={serverId}
           adapter={adapter}
+          namesReader={namesReader}
           open={open}
           onClose={() => setOpen(false)}
         />
@@ -60,7 +83,72 @@ export function RolesPanel({ serverId, adapter = mobileRolesAdapter }: Props) {
  * catalog pages without changing their cursor, and disappears with terminal
  * access loss so a cached create response cannot resurrect hidden data.
  */
-function RolesWorkspace({ serverId, adapter, open, onClose }: WorkspaceProps) {
+function RolesWorkspace({
+  serverId,
+  adapter,
+  namesReader = mobileRoleMemberNamesReader,
+  open,
+  onClose,
+}: WorkspaceProps) {
+  const selection = useRoleSelection(serverId, open);
+  const { catalog, creation, accessError, members, roles } = useRoleWorkspaceData(
+    serverId,
+    selection.roleId,
+    adapter,
+    namesReader,
+  );
+  const selected = selection.selected;
+  const selectedRoleName = selected
+    ? (roles.find(role => role.id === selected.roleId)?.name ?? selected.name)
+    : undefined;
+  if (!open) return null;
+  return (
+    <RolesWorkspaceModal
+      catalog={catalog}
+      creation={creation}
+      roles={roles}
+      selectedRoleId={selection.roleId}
+      onSelectRole={selection.select}
+      members={members}
+      selectedRoleName={selectedRoleName}
+      accessError={accessError}
+      onClose={() => {
+        selection.clear();
+        onClose();
+      }}
+    />
+  );
+}
+
+function useRoleSelection(serverId: string, open: boolean) {
+  const { session } = useAuthSession();
+  const selectionScope = `${serverId}\u0000${session?.identity.userId ?? ''}\u0000${session?.identity.sessionId ?? ''}`;
+  const [selectionState, setSelectionState] = useState<ScopedSelection>(() => ({
+    scope: selectionScope,
+    selection: null,
+  }));
+  if (selectionState.scope !== selectionScope) {
+    setSelectionState({ scope: selectionScope, selection: null });
+  }
+  const selected = selectionState.selection;
+  return {
+    selected,
+    roleId: open ? (selected?.roleId ?? null) : null,
+    select: (role: ServerRole) =>
+      setSelectionState({
+        scope: selectionScope,
+        selection: { roleId: role.id, name: role.name },
+      }),
+    clear: () => setSelectionState({ scope: selectionScope, selection: null }),
+  };
+}
+
+function useRoleWorkspaceData(
+  serverId: string,
+  roleId: string | null,
+  adapter: RolesAdapter & RoleMembersAdapter,
+  namesReader: ProfileNamesReader,
+) {
   const catalog = useRoleCatalog(serverId, adapter);
   const creation = useCreateRole(serverId, adapter, () => catalog.refresh());
   const catalogLost = isCatalogAccessLoss(catalog.error);
@@ -71,17 +159,15 @@ function RolesWorkspace({ serverId, adapter, open, onClose }: WorkspaceProps) {
     : createLost
       ? creation.error
       : undefined;
-  const roles = accessError ? [] : mergeRoleCatalog(catalog.roles, creation.created);
-  if (!open) return null;
-  return (
-    <RolesWorkspaceModal
-      catalog={catalog}
-      creation={creation}
-      roles={roles}
-      accessError={accessError}
-      onClose={onClose}
-    />
+  // Terminal access loss retires member work and hides its observations too.
+  const members = useNamedRoleMembers(
+    serverId,
+    accessError ? null : roleId,
+    adapter,
+    namesReader,
   );
+  const roles = accessError ? [] : mergeRoleCatalog(catalog.roles, creation.created);
+  return { catalog, creation, accessError, members, roles };
 }
 
 function isCatalogAccessLoss(error?: RoleError): boolean {
@@ -92,26 +178,26 @@ function isCatalogAccessLoss(error?: RoleError): boolean {
   );
 }
 
-function RolesWorkspaceModal({
-  catalog,
-  creation,
-  roles,
-  accessError,
-  onClose,
-}: {
+type RolesWorkspaceModalProps = {
   catalog: CatalogState;
   creation: CreationState;
   roles: readonly ServerRole[];
+  selectedRoleId: string | null;
+  onSelectRole: (role: ServerRole) => void;
+  members: ReturnType<typeof useNamedRoleMembers>;
+  selectedRoleName?: string;
   accessError?: RoleError;
   onClose: () => void;
-}) {
+};
+
+function RolesWorkspaceModal(props: RolesWorkspaceModalProps) {
   return (
     <Modal
       visible
       transparent
       animationType="fade"
       onRequestClose={() => {
-        if (!creation.busy) onClose();
+        if (!props.creation.busy) props.onClose();
       }}>
       <KeyboardAvoidingView
         style={styles.backdrop}
@@ -120,19 +206,45 @@ function RolesWorkspaceModal({
           <ScrollView
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.scrollContent}>
-            <RolesDialogHeader busy={creation.busy} onClose={onClose} />
-            {accessError ? (
-              <RoleFeedback message={accessError.message} />
-            ) : (
-              <>
-                <RoleCatalog state={catalog} roles={roles} />
-                <RoleCreation state={creation} />
-              </>
-            )}
+            <RolesWorkspaceContent {...props} />
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
     </Modal>
+  );
+}
+
+function RolesWorkspaceContent({
+  catalog,
+  creation,
+  roles,
+  selectedRoleId,
+  onSelectRole,
+  members,
+  selectedRoleName,
+  accessError,
+  onClose,
+}: RolesWorkspaceModalProps) {
+  return (
+    <>
+      <RolesDialogHeader busy={creation.busy} onClose={onClose} />
+      {accessError ? (
+        <RoleFeedback message={accessError.message} />
+      ) : (
+        <>
+          <RoleCatalog
+            state={catalog}
+            roles={roles}
+            selectedRoleId={selectedRoleId}
+            onSelectRole={onSelectRole}
+          />
+          {selectedRoleId && selectedRoleName && (
+            <RoleMembers state={members} roleName={selectedRoleName} />
+          )}
+          <RoleCreation state={creation} />
+        </>
+      )}
+    </>
   );
 }
 
@@ -155,9 +267,13 @@ function RolesDialogHeader({ busy, onClose }: { busy: boolean; onClose: () => vo
 function RoleCatalog({
   state,
   roles,
+  selectedRoleId,
+  onSelectRole,
 }: {
   state: CatalogState;
   roles: readonly ServerRole[];
+  selectedRoleId: string | null;
+  onSelectRole: (role: ServerRole) => void;
 }) {
   const partial = state.loaded && !state.complete;
   const complete = state.loaded && state.complete;
@@ -182,7 +298,12 @@ function RoleCatalog({
         />
       )}
       {state.error && <RoleFeedback message={state.error.message} />}
-      <RoleRows roles={roles} complete={complete} />
+      <RoleRows
+        roles={roles}
+        complete={complete}
+        selectedRoleId={selectedRoleId}
+        onSelectRole={onSelectRole}
+      />
       <RoleCatalogActions state={state} />
     </View>
   );
@@ -191,22 +312,134 @@ function RoleCatalog({
 function RoleRows({
   roles,
   complete,
+  selectedRoleId,
+  onSelectRole,
 }: {
   roles: readonly ServerRole[];
   complete: boolean;
+  selectedRoleId: string | null;
+  onSelectRole: (role: ServerRole) => void;
 }) {
   if (roles.length) {
     return (
       <View style={styles.roleList}>
-        {roles.map(role => (
-          <Text key={role.id} style={styles.roleRow}>
-            {role.name}
-          </Text>
-        ))}
+        {roles.map(role => {
+          const selected = selectedRoleId === role.id;
+          return (
+            <View
+              key={role.id}
+              style={[styles.roleRow, selected && styles.selectedRoleRow]}>
+              <View style={styles.roleLabel}>
+                <Text style={styles.roleName}>{role.name}</Text>
+                {selected && (
+                  <Text accessibilityLiveRegion="polite" style={styles.selectedMarker}>
+                    Seleccionado
+                  </Text>
+                )}
+              </View>
+              <ServerButton
+                title="Ver miembros"
+                accessibilityLabel={`Ver miembros de ${role.name}`}
+                selected={selected}
+                onPress={() => onSelectRole(role)}
+              />
+            </View>
+          );
+        })}
       </View>
     );
   }
   return complete ? <Text style={styles.empty}>Todavía no hay roles.</Text> : null;
+}
+
+function RoleMembers({
+  state,
+  roleName,
+}: {
+  state: ReturnType<typeof useNamedRoleMembers>;
+  roleName: string;
+}) {
+  const busy = state.loading || state.loadingMore || state.namesLoading;
+  return (
+    <View
+      accessibilityLabel="Miembros del rol"
+      accessibilityState={{ busy }}
+      style={styles.section}>
+      <Text accessibilityRole="header" style={styles.subtitle}>
+        Miembros de {roleName}
+      </Text>
+      <RoleMemberFeedback state={state} />
+      <RoleMemberList state={state} />
+      <RoleMemberActions state={state} />
+    </View>
+  );
+}
+
+function RoleMemberFeedback({
+  state,
+}: {
+  state: ReturnType<typeof useNamedRoleMembers>;
+}) {
+  const listingStatus = state.loaded
+    ? state.error?.code === 'invalid_cursor' || state.hasMore
+      ? 'Lista parcial de miembros.'
+      : 'Lista completa de miembros.'
+    : undefined;
+  return (
+    <>
+      {state.loading && <RoleFeedback message="Cargando miembros…" status />}
+      {listingStatus && <RoleFeedback message={listingStatus} status />}
+      {state.stale && <RoleFeedback message="Miembros desactualizados." status />}
+      {state.error && <RoleFeedback message={state.error.message} />}
+      {state.namesLoading && <RoleFeedback message="Cargando nombres…" status />}
+      {state.namesError && <RoleFeedback message={state.namesError} />}
+      {state.loaded && state.members.length === 0 && !state.error && (
+        <Text style={styles.empty}>Este rol no tiene miembros asignados</Text>
+      )}
+    </>
+  );
+}
+
+function RoleMemberList({ state }: { state: ReturnType<typeof useNamedRoleMembers> }) {
+  if (!state.members.length) return null;
+  return (
+    <View style={styles.memberList}>
+      {state.members.map(member => (
+        <View key={member.membershipId} style={styles.memberRow}>
+          <Text style={styles.memberName}>
+            {member.displayName ?? 'Nombre no disponible'}
+          </Text>
+          <Text style={styles.text}>ID de cuenta: {member.userId}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function RoleMemberActions({ state }: { state: ReturnType<typeof useNamedRoleMembers> }) {
+  return (
+    <View style={styles.actions}>
+      <ServerButton
+        title="Actualizar miembros"
+        disabled={state.loading || state.loadingMore}
+        onPress={() => state.refresh()}
+      />
+      {state.hasMore && (
+        <ServerButton
+          title={state.loadingMore ? 'Cargando más miembros…' : 'Cargar más miembros'}
+          disabled={state.loading || state.loadingMore}
+          onPress={() => state.loadMore()}
+        />
+      )}
+      {state.loaded && state.members.length > 0 && (
+        <ServerButton
+          title="Reintentar nombres"
+          disabled={state.namesLoading}
+          onPress={() => void state.retryNames()}
+        />
+      )}
+    </View>
+  );
 }
 
 function RoleCatalogActions({ state }: { state: CatalogState }) {

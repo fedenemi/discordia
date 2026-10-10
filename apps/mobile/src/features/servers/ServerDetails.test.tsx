@@ -31,8 +31,13 @@ const rolesAdapter = vi.hoisted(() => ({
   create: vi.fn(),
   selectDefault: vi.fn(),
   replacePermissions: vi.fn(),
+  listMembers: vi.fn(),
 }));
-vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: rolesAdapter }));
+const roleMemberNamesReader = vi.hoisted(() => vi.fn(async () => new Map()));
+vi.mock('../../core/mobileRolesAdapter', () => ({
+  mobileRolesAdapter: rolesAdapter,
+  mobileRoleMemberNamesReader: roleMemberNamesReader,
+}));
 vi.mock('../../core/mobileServersAdapter', () => ({ mobileServersAdapter: adapter }));
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
 vi.mock('../voice/VoiceChannel', () => ({

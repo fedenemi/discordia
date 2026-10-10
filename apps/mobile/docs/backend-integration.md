@@ -103,6 +103,26 @@ pending. See the [role UI guide](../../../docs/roles-ui.md),
 [shared role guide](../../../docs/roles-shared.md), and
 [Servers ADR 0007](../../../../discordia-servers/docs/adr/0007-role-administration-contract.md).
 
+### Named role-member read (DIS-196)
+
+Each native role row can explicitly read its current assignments through
+`GET /api/v1/servers/{server_id}/roles/{role_id}/members?limit=50`. The Shared
+member hook keeps Servers ordering and membership IDs, then resolves distinct
+returned account IDs through the separate Users profile-name reader. Missing or
+failed names retain the assignment with **Nombre no disponible** and its
+account ID. Member refresh, one-page continuation, and name-only retry are
+separate actions. Replacing the Users reader cancels old name work while a valid
+member request can finish for the replacement reader. Terminal catalog or
+member access loss hides the member region and retires both reads.
+
+The stable native reader is constructed beside the role adapter from
+`EXPO_PUBLIC_API_BASE_URL`. Automated UI coverage is in
+[RolesPanel.members.test.tsx](../src/features/servers/RolesPanel.members.test.tsx);
+reader coverage is in
+[mobileRoleMemberNamesReader.test.ts](../src/core/mobileRoleMemberNamesReader.test.ts).
+See the [named member UI and lifecycle guide](../../../docs/roles-ui.md#named-member-view)
+and [Shared contract and read diagram](../../../docs/roles-shared.md#named-role-member-state).
+
 Mobile server cards and server details now read the existing DIS-156 Notifications
 unread snapshot through Gateway. See [Unread indicators](#unread-indicators) for the
 refresh, failure, and live-verification rules.

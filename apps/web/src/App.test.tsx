@@ -19,6 +19,7 @@ import {
   InvitationJoinError,
   mockServersAdapter,
   type RolesAdapter,
+  type RoleMembersAdapter,
 } from '@discordia/shared';
 import { vi } from 'vitest';
 
@@ -653,7 +654,7 @@ describe('Web default-role App composition (DIS-188)', () => {
       accessTokenExpiresAt: new Date(Date.now() + 600_000).toISOString(),
     });
     window.history.replaceState(null, '', '/home#server/' + serverId);
-    const rolesAdapter: RolesAdapter = {
+    const rolesAdapter: RolesAdapter & RoleMembersAdapter = {
       list: vi
         .fn()
         .mockResolvedValue({ roles: [defaultRole], nextCursor: null }),
@@ -661,6 +662,9 @@ describe('Web default-role App composition (DIS-188)', () => {
       replacePermissions: vi.fn<RolesAdapter['replacePermissions']>(),
       selectDefault: vi.fn(),
       delete: vi.fn<RolesAdapter['delete']>().mockResolvedValue(undefined),
+      listMembers: vi
+        .fn<RoleMembersAdapter['listMembers']>()
+        .mockResolvedValue({ members: [], nextCursor: null }),
     };
     const serversAdapter = {
       ...mockServersAdapter,

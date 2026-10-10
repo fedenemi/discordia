@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import {
   type AuthenticatedUser,
   type ServersAdapter,
+  type RoleMembersAdapter,
   type RolesAdapter,
+  type ProfileNamesReader,
   type InvitationsAdapter,
   type UnreadAdapter,
   mockServersAdapter,
@@ -25,7 +27,8 @@ type Props = Readonly<{
   logoutBusy: boolean;
   logoutError: string;
   adapter?: ServersAdapter;
-  rolesAdapter: RolesAdapter;
+  rolesAdapter: RolesAdapter & RoleMembersAdapter;
+  roleMemberNamesReader?: ProfileNamesReader;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
@@ -63,6 +66,7 @@ export function ServersScreen({
   logoutError,
   adapter = mockServersAdapter,
   rolesAdapter,
+  roleMemberNamesReader,
   messagesAdapter,
   invitationsAdapter,
   unreadAdapter,
@@ -109,6 +113,7 @@ export function ServersScreen({
             id={page.slice(7)}
             adapter={adapter}
             rolesAdapter={rolesAdapter}
+            roleMemberNamesReader={roleMemberNamesReader}
             back={() => navigate('')}
             openChannel={(channelId) =>
               navigate(`${page}/channel/${channelId}`)

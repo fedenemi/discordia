@@ -81,6 +81,24 @@ See the [role UI guide](../../../docs/roles-ui.md),
 [Servers ADR 0007](../../../../discordia-servers/docs/adr/0007-role-administration-contract.md)
 for presentation, adapter behavior, and the canonical authorization contract.
 
+### Named role-member read (DIS-196)
+
+Each role row can explicitly read its current assignments through
+`GET /api/v1/servers/{server_id}/roles/{role_id}/members?limit=50`. The Shared
+member hook preserves Servers order and membership IDs, then resolves distinct
+returned account IDs through the separate Users profile-name reader. Missing or
+failed names keep the assignment visible with **Nombre no disponible** and its
+account ID. Member refresh, one-page continuation, and name-only retry remain
+separate actions. Replacing the Users reader cancels its old name work without
+repeating a valid member request; terminal catalog or member access loss hides
+the selected member view and retires both reads.
+
+The production reader is built once beside the role adapter from
+`VITE_API_BASE_URL` and passed through the server screens. Automated UI coverage
+is in [RolesPanel.members.test.tsx](../src/features/servers/RolesPanel.members.test.tsx).
+See the [named member UI and lifecycle guide](../../../docs/roles-ui.md#named-member-view)
+and [Shared contract and read diagram](../../../docs/roles-shared.md#named-role-member-state).
+
 ## Registration response recovery
 
 The shared Gateway registration client treats only an exact `504` from

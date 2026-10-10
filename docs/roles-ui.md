@@ -1,11 +1,17 @@
 # Server role UI
 
+The named-member behavior and its executable coverage are recorded in
+[the named-member test contract](dis-196-test-contract.md). The Web and Android
+panels now let an authorized member view a role's assignments with Users-owned
+display names.
+
 The Web and Android server-detail views expose a **Roles** action that opens a
-role catalog and a create form. The panels use the shared role hooks and
-`RolesAdapter`; both call the public Gateway, while Servers remains authoritative
-for the role data and every authorization decision. This UI supports catalog
-reads and role creation only. Permission editing, member assignment, default
-selection, deletion, and reordering are separate capabilities.
+role catalog, create form, and selected role-member list. The panels use the
+shared role hooks and combined `RolesAdapter`/`RoleMembersAdapter`; both call the
+public Gateway, while Servers remains authoritative for role data, assignments,
+and every authorization decision. This UI supports catalog reads, member reads,
+and role creation. Permission editing, member assignment, default selection,
+deletion, and reordering are separate capabilities.
 
 For the shared data, validation, and HTTP contract, see the
 [shared role guide](roles-shared.md). Servers owns the canonical
@@ -14,20 +20,21 @@ For the shared data, validation, and HTTP contract, see the
 ## Entry points and ownership
 
 - Web opens the panel from server detail at `/home#server/<id>`. `main.tsx`
-  constructs the Gateway adapter from `VITE_API_BASE_URL` and passes it through
-  the server screens.
+  constructs the Gateway role/member adapter and stable Users profile-name
+  reader from `VITE_API_BASE_URL`, then passes them through the server screens.
 - Android opens the same panel from the existing `/home` server-detail flow.
-  Its stable adapter reads the public Gateway origin from
-  `EXPO_PUBLIC_API_BASE_URL`.
+  Its stable role/member adapter and profile-name reader use the public Gateway
+  origin from `EXPO_PUBLIC_API_BASE_URL`.
 - Both platforms show the action without guessing whether a member can create
   roles. A current member can read the catalog; Servers decides whether each
   create is allowed. A `403` produces safe permission feedback.
 
-Closing the panel returns to server detail. After the first open, the component
-that owns the shared hooks remains mounted while the panel is collapsed. This
-preserves an uncertain-create guard across close and reopen. A server or logical
-login change retires its catalog and draft; renewal of the same login's access
-token preserves them. Late results from a retired scope are ignored.
+Closing the panel returns to server detail and clears the selected member view,
+canceling its member and name reads. The component that owns role creation stays
+mounted after its first open, preserving an uncertain-create guard across close
+and reopen. A server or logical login change retires its catalog and draft;
+renewal of the same login's access token preserves them. Late results from a
+retired scope are ignored.
 
 ## Catalog presentation
 
@@ -48,6 +55,43 @@ creation snapshot with the same ID. The helper returns a sorted copy and does
 not advance the cursor or claim that missing pages were loaded. Terminal access
 loss hides both cached catalog rows and the acknowledged row; a partial or
 transient read error keeps authorized rows available with its error state.
+
+## Named member view
+
+Each catalog row has a **Ver miembros** action associated with its role UUID,
+including when two roles have the same name. Selecting it opens the **Miembros
+del rol** region headed **Miembros de {role name}**. Each membership row keeps
+the membership and account IDs, shows the Users display name as its primary
+label, and shows **ID de cuenta: {userId}** below it. Missing profiles or failed
+name lookups show **Nombre no disponible** while preserving the assignment.
+
+The shared hook reads assignment pages from Servers first. It requests names
+only for distinct account IDs in successful authorized pages; names remain an
+independent Users read and do not grant access. **Actualizar miembros** refreshes
+the first page and replaces the name observations after that page succeeds.
+**Cargar más miembros** requests one page, and newly observed accounts are
+looked up once automatically. **Reintentar nombres** can retry failed lookups
+and missing profiles without rereading assignments or repeating successful
+lookups. Name errors do not mask member results. A transient assignment refresh
+failure leaves the previous named rows visible as stale; forbidden, unavailable,
+or expired-session reads clear protected rows and name work.
+
+Selection survives role-catalog paging and refresh, even if the selected role
+is not present on the currently loaded catalog page. Closing the panel,
+changing server, or changing logical login clears selection and retires pending
+work. Renewal of the access token for the same logical login preserves the
+current member/name observations. Invalid member cursors retain stale rows and
+require an explicit refresh.
+
+The member read is scoped to the server, role UUID, member adapter, and logical
+login; the Users reader has a separate generation. Replacing the reader cancels
+the previous name lookup while allowing a valid membership request to finish.
+That accepted page is enriched by the replacement reader without another member
+request. A terminal catalog denial, unavailable resource, or expired session
+passes a null selection to Shared, hides the member region, and cancels pending
+membership and name work. When access recovers, names are requested only after
+a fresh member page succeeds. Retained retry actions from an older selection or
+listing are inert after scope replacement, first-page refresh, or unmount.
 
 ## Name validation and create outcomes
 
@@ -98,14 +142,21 @@ used as authorization.
 
 Web presents a labelled modal dialog, returns focus to the Roles button on
 close, supports Escape and a contained Tab sequence, associates field feedback
-with the name input, and announces status and errors. The close button is
-unavailable during a pending create.
+with the name input, and announces status and errors. The member list is a
+labelled region with semantic list rows; its selection controls expose
+`aria-pressed`. The close button is unavailable during a pending create.
+The surrounding server action row wraps when its controls exceed the available
+width, keeping Roles and the other server controls reachable at narrow widths
+without horizontal page scrolling.
 
 Android uses a native modal and named controls, exposes duplicate-risk
 acknowledgement as a checked checkbox, announces status and errors, and adjusts
-the panel when the keyboard opens. Device acceptance must also inspect touch
-targets, screen-reader output, large text, back navigation, and keyboard layout.
-These source-level controls do not substitute for the Android walkthrough.
+the panel when the keyboard opens. Member controls expose selected state, and
+the chosen role row has a visible **Seleccionado** marker and selected styling;
+the list scrolls while retaining default font scaling. Device acceptance must
+also inspect touch targets, screen-reader output, large text, back navigation,
+and keyboard layout. These source-level controls do not substitute for the
+Android walkthrough.
 
 ## Local checks
 
@@ -114,12 +165,15 @@ role checks can be run from that root:
 
 ```sh
 npm run test --workspace=@discordia/shared -- src/roles/roles.test.ts src/roles/hooks.test.ts src/roles/gatewayRolesAdapter.test.ts
+npm run test --workspace=@discordia/shared -- src/roles/useNamedRoleMembers.test.ts
 npm run test --workspace=discordia-web -- src/features/servers/RolesPanel.test.tsx src/features/servers/ServersScreen.roles.test.tsx src/features/servers/ServersScreen.test.tsx
+npm run test --workspace=discordia-web -- src/features/servers/RolesPanel.members.test.tsx
 npm run test --workspace=discordia-mobile -- src/features/servers/RolesPanel.test.tsx src/features/servers/ServerDetails.test.tsx
+npm run test --workspace=discordia-mobile -- src/features/servers/RolesPanel.members.test.tsx src/core/mobileRoleMemberNamesReader.test.ts
 node scripts/audit-npm-vulnerabilities.mjs
 npm run validate
-docker build -f apps/web/Dockerfile --build-arg VITE_API_BASE_URL=http://127.0.0.1:18006 --tag discordia-web:dis176 .
-docker inspect --format '{{.Config.User}}' discordia-web:dis176
+docker build -f apps/web/Dockerfile --build-arg VITE_API_BASE_URL=http://127.0.0.1:18006 --tag discordia-web:dis196 .
+docker inspect --format '{{.Config.User}}' discordia-web:dis196
 ```
 
 The final Docker inspection should print `101`.
@@ -132,20 +186,18 @@ WORKSPACE_ROOT=/mnt/d/repos/discordia
 bash scripts/assert-role-gateway-contract.sh \
   "$WORKSPACE_ROOT/discordia-infra/.env.test.example" \
   "$WORKSPACE_ROOT/discordia-infra/compose.test.yaml" \
-  "$WORKSPACE_ROOT/discordia-servers"
+  "$WORKSPACE_ROOT/discordia-servers" members
 ```
 
-That runner verifies the adapter contract, not the screens. The full
-acceptance checklist, including browser and Android device evidence, remains
-part of DIS-176 verification. Android bundle exports are not an APK or device
-check. Record the tested App source revision and build, selected Gateway,
-Users, and Servers revisions, the public Gateway origin without credentials,
-the browser and version or device model/API level, and the actor fixture class
-(owner, administrator, ordinary member, or limited manager). For Android, also
-record the build identifier and APK hash. Keep screenshots sanitized and never
-record tokens, credential-bearing URLs, or personal data. Physical Android
-acceptance remains pending until it is completed on a physical device or that
-requirement is explicitly changed.
+That runner verifies the adapter contract, not the screens. Browser and
+installed-Android acceptance still require a walkthrough. Record the tested App
+source revision and build, selected Gateway, Users, and Servers revisions, the
+public Gateway origin without credentials, the browser and version or device
+model/API level, and the actor fixture class (owner, administrator, ordinary
+member, or limited manager). For Android, also record the build identifier and
+APK hash. Keep screenshots sanitized and never record tokens,
+credential-bearing URLs, or personal data. Android bundle exports are not an
+APK or device check.
 
 This UI reuses `VITE_API_BASE_URL` and `EXPO_PUBLIC_API_BASE_URL`. It adds no
 production environment variables or database migrations.

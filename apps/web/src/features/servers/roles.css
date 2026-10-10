@@ -44,6 +44,7 @@
 }
 
 .roles-panel__catalog,
+.roles-panel__members,
 .roles-panel__creation {
   display: grid;
   gap: 14px;
@@ -68,6 +69,49 @@
   background: #20202b;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.roles-panel__role-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.roles-panel__role-name {
+  flex: 1 1 140px;
+  overflow-wrap: anywhere;
+}
+
+.roles-panel__member-list {
+  display: grid;
+  gap: 8px;
+  max-height: min(34vh, 320px);
+  overflow-y: auto;
+  margin: 0;
+  padding: 0 4px 0 24px;
+}
+
+.roles-panel__member-row {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid #39394d;
+  border-radius: 8px;
+  background: #20202b;
+  overflow-wrap: anywhere;
+}
+
+.roles-panel__member-name {
+  color: #f1f1f8;
+  font-weight: 650;
+}
+
+.roles-panel__member-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .roles-panel__empty,
@@ -143,6 +187,11 @@
   background: #292936;
 }
 
+.roles-panel__role-row button[aria-pressed='true'] {
+  outline: 2px solid #aaa8ff;
+  outline-offset: 2px;
+}
+
 .roles-panel__dialog button:disabled {
   cursor: not-allowed;
   opacity: 0.62;
@@ -167,7 +216,8 @@
   }
 
   .roles-panel__header,
-  .roles-panel__catalog-actions {
+  .roles-panel__catalog-actions,
+  .roles-panel__member-actions {
     align-items: stretch;
     flex-direction: column;
   }
