@@ -52,6 +52,51 @@ vi.mock('../../core/mobileRolesAdapter', () => ({
 }));
 const acknowledgement = 'Reconozco que la eliminación anterior pudo haberse completado';
 const second = { ...secondRole, name: 'Second role' };
+
+it('fences deletion during a dirty permission draft and PUT reconciliation, then targets the fresh version', async () => {
+  const api = service();
+  const pending = deferred<ServerRole>();
+  const refresh = deferred<RolePage>();
+  const updated = {
+    ...role,
+    version: role.version + 1,
+    permissions: role.permissions.filter(permission => permission !== 'send_messages'),
+  };
+  api.replacePermissions.mockReturnValueOnce(pending.promise);
+  const { view } = await open(api);
+  await click(
+    view,
+    `Editar permisos de ${role.name}, posición ${role.hierarchyPosition}`,
+  );
+  await click(view, 'Enviar mensajes');
+  const deletionAction = () =>
+    control(view.container, `Eliminar rol ${role.name.replace(/\s+/g, ' ')}`);
+  expect(deletionAction().props.disabled).toBe(true);
+  api.list.mockReturnValueOnce(refresh.promise);
+  await click(view, 'Guardar permisos');
+  expect(api.replacePermissions).toHaveBeenCalledTimes(1);
+  expect(api.delete).not.toHaveBeenCalled();
+  await settle(() => pending.resolve(updated));
+  expect(api.list).toHaveBeenCalledTimes(2);
+  expect(deletionAction().props.disabled).toBe(true);
+  expect(api.delete).not.toHaveBeenCalled();
+  await settle(() => refresh.resolve({ roles: [updated, second], nextCursor: null }));
+  expect(deletionAction().props.disabled).toBe(false);
+  await select(view);
+  await typeConfirmation(view, updated.name);
+  await click(view, 'Confirmar eliminación');
+  expect(api.delete).toHaveBeenCalledTimes(1);
+  expect(api.delete.mock.calls[0][1]).toEqual({
+    roleId: updated.id,
+    version: updated.version,
+  });
+  expect(
+    view.container.queryAll(
+      node => node.props.accessibilityLabel === `Permisos de ${updated.name}`,
+    ),
+  ).toHaveLength(0);
+});
+
 function service() {
   return {
     list: vi

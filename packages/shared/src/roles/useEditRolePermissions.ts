@@ -726,6 +726,7 @@ function useRoleEditActions(context: EditContext) {
   );
   return {
     permissions: state.permissions,
+    dirty: isDirty(state),
     permissionsError: state.permissionsError,
     versionError: state.versionError,
     busy: state.busy,

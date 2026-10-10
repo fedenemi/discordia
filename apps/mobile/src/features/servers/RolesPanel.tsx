@@ -1,3 +1,4 @@
+import { RoleMembers } from './RoleMembers';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -16,6 +17,7 @@ import {
   useDeleteRole,
   useNamedRoleMembers,
   useRoleDeletionPresentation,
+  useRolePermissionEditor,
   useRoleCatalog,
   type RoleError,
   type ProfileNamesReader,
@@ -28,6 +30,7 @@ import {
   mobileRolesAdapter,
 } from '../../core/mobileRolesAdapter';
 import { ServerButton } from './ServerControls';
+import { PermissionEditorPanel } from './RolePermissionCatalog';
 import { rolesPanelStyles as styles } from './rolesPanel.styles';
 
 type Props = Readonly<{
@@ -64,6 +67,7 @@ function adapterIdentity(adapter: RolesAdapter): number {
 }
 
 type RolesWorkspaceModalProps = {
+  editor: ReturnType<typeof useRolePermissionEditor>;
   catalog: CatalogState;
   creation: CreationState;
   deletion: DeletionState;
@@ -135,9 +139,84 @@ function RolesWorkspace({
   open,
   onClose,
 }: WorkspaceProps) {
+  const { catalog, editor, presentation } = useRoleWorkspaceData(serverId, adapter);
+  const memberView = useRoleMemberView(
+    serverId,
+    adapter,
+    namesReader,
+    open,
+    presentation,
+  );
+  const close = () => {
+    presentation.cancel();
+    memberView.onClearSelection();
+    onClose();
+  };
+  const props: RolesWorkspaceModalProps = {
+    ...presentation,
+    ...memberView,
+    catalog,
+    editor,
+    deletionBusy:
+      presentation.deletion.busy || (editor.busy && !presentation.accessError),
+    deleteActionsDisabled:
+      presentation.creation.busy ||
+      presentation.deletion.busy ||
+      presentation.freshCatalogRequired ||
+      catalog.loading ||
+      catalog.loadingMore ||
+      editor.busy ||
+      editor.dirty,
+    onClose: close,
+    onBeginDeletion: role => {
+      if (!editor.busy && !editor.dirty && !catalog.loading && !catalog.loadingMore)
+        presentation.select(role);
+    },
+    onConfirmationChange: presentation.edit,
+    onCancelDeletion: presentation.cancel,
+    onConfirmDeletion: presentation.confirm,
+  };
+  if (!open) return null;
+  return <RolesWorkspaceModal {...props} />;
+}
+
+/** Combine existing mutation owners without changing their recovery contracts.
+ * A deletion intent fences permission editing; permission writes and dirty drafts
+ * fence deletion. Confirmed deletion retires only that UUID's permission view.
+ */
+function useRoleWorkspaceData(serverId: string, adapter: RolesAdapter) {
   const catalog = useRoleCatalog(serverId, adapter);
-  const created = useCreateRole(serverId, adapter, () => catalog.refresh());
-  const presentation = useRoleDeletionPresentation(serverId, adapter, catalog, created);
+  const creation = useCreateRole(serverId, adapter, () => catalog.refresh());
+  const deletion = useRoleDeletionPresentation(serverId, adapter, catalog, creation);
+  const editor = useRolePermissionEditor({
+    adapter,
+    catalog,
+    roles: deletion.roles,
+    creationBusy: creation.busy || deletion.deletion.busy || Boolean(deletion.intent),
+  });
+  const deletedId = deletion.deletion.deleted?.id;
+  const selectedPermissionId = editor.selected?.id;
+  const discardPermissions = editor.discard;
+  useEffect(() => {
+    if (deletedId && deletedId === selectedPermissionId) discardPermissions();
+  }, [deletedId, selectedPermissionId, discardPermissions]);
+  const presentation = {
+    ...deletion,
+    accessError: deletion.accessError ?? editor.accessError,
+  };
+  return { catalog, editor, presentation };
+}
+
+/** Member reads follow explicit selection and retire when confirmation hides them.
+ * A deleted UUID cannot leave its cached assignments visible after reconciliation.
+ */
+function useRoleMemberView(
+  serverId: string,
+  adapter: RolesAdapter & RoleMembersAdapter,
+  namesReader: ProfileNamesReader,
+  open: boolean,
+  presentation: ReturnType<typeof useRoleDeletionPresentation>,
+) {
   const selection = useRoleSelection(serverId, open);
   const selectedRoleId =
     presentation.accessError || presentation.intent || presentation.deletion.busy
@@ -148,65 +227,31 @@ function RolesWorkspace({
     ? (presentation.roles.find(role => role.id === selection.selected?.roleId)?.name ??
       selection.selected.name)
     : undefined;
+  const deletedId = presentation.deletion.deleted?.id;
+  const selectedId = selection.selected?.roleId;
+  const clear = selection.clear;
   useEffect(() => {
-    if (presentation.deletion.deleted?.id === selection.selected?.roleId) {
-      selection.clear();
-    }
-  }, [presentation.deletion.deleted?.id, selection.clear, selection.selected?.roleId]);
-  const {
-    deletion,
-    roles,
-    accessError,
-    intent: currentIntent,
-    confirmation: currentConfirmation,
-    deletionStatus,
-    freshCatalogRequired,
-    creation,
-  } = presentation;
-  const closeWorkspace = () => {
-    presentation.cancel();
-    selection.clear();
-    onClose();
+    if (deletedId && deletedId === selectedId) clear();
+  }, [deletedId, selectedId, clear]);
+  return {
+    members,
+    selectedRoleId,
+    selectedRoleName,
+    onSelectRole: selection.select,
+    onClearSelection: clear,
   };
-  const beginDeletion = presentation.select;
-  const cancelDeletion = presentation.cancel;
-  const confirmDeletion = presentation.confirm;
-  if (!open) return null;
-  return (
-    <RolesWorkspaceModal
-      catalog={catalog}
-      creation={creation}
-      deletion={deletion}
-      roles={roles}
-      accessError={accessError}
-      intent={currentIntent}
-      confirmation={currentConfirmation}
-      deletionStatus={deletionStatus}
-      freshCatalogRequired={freshCatalogRequired}
-      deleteActionsDisabled={creation.busy || deletion.busy || freshCatalogRequired}
-      deletionBusy={deletion.busy}
-      selectedRoleId={selectedRoleId}
-      selectedRoleName={selectedRoleName}
-      members={members}
-      onClose={closeWorkspace}
-      onSelectRole={selection.select}
-      onBeginDeletion={beginDeletion}
-      onConfirmationChange={presentation.edit}
-      onCancelDeletion={cancelDeletion}
-      onConfirmDeletion={confirmDeletion}
-    />
-  );
 }
 
 function RolesWorkspaceModal(props: RolesWorkspaceModalProps) {
-  const { creation, deletion, intent, onCancelDeletion, onClose } = props;
+  const { creation, intent, onCancelDeletion, onClose } = props;
+  const busy = creation.busy || props.deletionBusy;
   return (
     <Modal
       visible
       transparent
       animationType="fade"
       onRequestClose={() => {
-        if (creation.busy || deletion.busy) return;
+        if (busy) return;
         if (intent) onCancelDeletion();
         else onClose();
       }}>
@@ -217,7 +262,7 @@ function RolesWorkspaceModal(props: RolesWorkspaceModalProps) {
           <ScrollView
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.scrollContent}>
-            <RolesDialogHeader busy={creation.busy || deletion.busy} onClose={onClose} />
+            <RolesDialogHeader busy={busy} onClose={onClose} />
             <RolesWorkspaceContent {...props} />
           </ScrollView>
         </View>
@@ -292,6 +337,7 @@ function RolesWorkspaceControls(props: RolesWorkspaceModalProps) {
 
 function RolesCatalogContent({
   catalog,
+  editor,
   creation,
   roles,
   deleteActionsDisabled,
@@ -307,6 +353,7 @@ function RolesCatalogContent({
     <>
       <RoleCatalog
         state={catalog}
+        editor={editor}
         roles={roles}
         deleteActionsDisabled={deleteActionsDisabled}
         deletionBusy={deletionBusy}
@@ -346,6 +393,7 @@ function RolesDialogHeader({ busy, onClose }: RolesDialogHeaderProps) {
 }
 
 type RoleCatalogProps = {
+  editor: ReturnType<typeof useRolePermissionEditor>;
   state: CatalogState;
   roles: readonly ServerRole[];
   deleteActionsDisabled: boolean;
@@ -394,6 +442,7 @@ function RoleCatalogFeedback({
 
 function RoleCatalog({
   state,
+  editor,
   roles,
   deleteActionsDisabled,
   deletionBusy,
@@ -417,6 +466,7 @@ function RoleCatalog({
         freshCatalogRequired={freshCatalogRequired}
       />
       <RoleRows
+        editor={editor}
         roles={roles}
         complete={complete}
         deleteActionsDisabled={deleteActionsDisabled}
@@ -425,7 +475,9 @@ function RoleCatalog({
         onSelectRole={onSelectRole}
         onDelete={onDelete}
       />
+      <PermissionEditorPanel editor={editor} />
       <RoleCatalogActions
+        editor={editor}
         state={state}
         deletionBusy={deletionBusy}
         freshCatalogRequired={freshCatalogRequired}
@@ -435,6 +487,7 @@ function RoleCatalog({
 }
 
 type RoleRowsProps = {
+  editor: ReturnType<typeof useRolePermissionEditor>;
   roles: readonly ServerRole[];
   complete: boolean;
   deleteActionsDisabled: boolean;
@@ -444,58 +497,90 @@ type RoleRowsProps = {
   onDelete: (role: ServerRole) => void;
 };
 
-function RoleRows({
-  roles,
-  complete,
-  deleteActionsDisabled,
-  deletionBusy,
-  selectedRoleId,
-  onSelectRole,
-  onDelete,
-}: RoleRowsProps) {
-  if (roles.length) {
-    return (
-      <View style={styles.roleList}>
-        {roles.map(role => {
-          const selected = selectedRoleId === role.id;
-          return (
-            <View
-              key={role.id}
-              style={[styles.roleRow, selected && styles.selectedRoleRow]}>
-              <View style={styles.roleLabel}>
-                <Text style={styles.roleName}>{role.name}</Text>
-                {role.isDefault && (
-                  <Text style={styles.defaultMark}>Rol por defecto</Text>
-                )}
-                {selected && (
-                  <Text accessibilityLiveRegion="polite" style={styles.selectedMarker}>
-                    Seleccionado
-                  </Text>
-                )}
-              </View>
-              <ServerButton
-                title="Ver miembros"
-                accessibilityLabel={`Ver miembros de ${role.name}`}
-                selected={selected}
-                disabled={deletionBusy}
-                onPress={() => onSelectRole(role)}
-              />
-              {!role.isDefault && (
-                <ServerButton
-                  title="Eliminar"
-                  accessibilityLabel={'Eliminar rol ' + role.name.replace(/\s+/g, ' ')}
-                  disabled={deleteActionsDisabled}
-                  destructive
-                  onPress={() => onDelete(role)}
-                />
-              )}
-            </View>
-          );
-        })}
-      </View>
-    );
-  }
-  return complete ? <Text style={styles.empty}>Todavía no hay roles.</Text> : null;
+function RoleRows(props: RoleRowsProps) {
+  if (!props.roles.length)
+    return props.complete ? (
+      <Text style={styles.empty}>Todavía no hay roles.</Text>
+    ) : null;
+  return (
+    <View style={styles.roleList}>
+      {props.roles.map(role => (
+        <RoleRow key={role.id} {...props} role={role} />
+      ))}
+    </View>
+  );
+}
+
+type RoleRowProps = RoleRowsProps & { role: ServerRole };
+
+function RoleRow(props: RoleRowProps) {
+  const selected = props.selectedRoleId === props.role.id;
+  return (
+    <View style={[styles.roleRow, selected && styles.selectedRoleRow]}>
+      <RoleRowLabel role={props.role} selected={selected} />
+      <RoleRowActions {...props} />
+    </View>
+  );
+}
+
+function RoleRowLabel({ role, selected }: { role: ServerRole; selected: boolean }) {
+  return (
+    <View style={styles.roleLabel}>
+      <Text style={styles.roleName}>{role.name}</Text>
+      <Text style={styles.hint} allowFontScaling>
+        Posición {role.hierarchyPosition}
+      </Text>
+      {role.isDefault && <Text style={styles.defaultMark}>Rol por defecto</Text>}
+      {selected && (
+        <Text
+          accessibilityLabel="Seleccionado para ver miembros"
+          accessibilityLiveRegion="polite"
+          style={styles.selectedMarker}>
+          Seleccionado
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function RoleRowActions(props: RoleRowProps) {
+  const {
+    role,
+    editor,
+    deletionBusy,
+    deleteActionsDisabled,
+    onDelete,
+    onSelectRole,
+    selectedRoleId,
+  } = props;
+  const selected = selectedRoleId === role.id;
+  return (
+    <View style={styles.actions}>
+      <ServerButton
+        title="Ver miembros"
+        accessibilityLabel={`Ver miembros de ${role.name}`}
+        selected={selected}
+        disabled={deletionBusy}
+        onPress={() => onSelectRole(role)}
+      />
+      <ServerButton
+        title="Editar permisos"
+        accessibilityLabel={`Editar permisos de ${role.name}, posición ${role.hierarchyPosition}`}
+        selected={editor.selected?.id === role.id}
+        disabled={editor.rowActionsDisabled}
+        onPress={() => editor.select(role)}
+      />
+      {!role.isDefault && (
+        <ServerButton
+          title="Eliminar"
+          accessibilityLabel={'Eliminar rol ' + role.name.replace(/\s+/g, ' ')}
+          disabled={deleteActionsDisabled}
+          destructive
+          onPress={() => onDelete(role)}
+        />
+      )}
+    </View>
+  );
 }
 
 function useRoleSelection(serverId: string, open: boolean) {
@@ -521,88 +606,8 @@ function useRoleSelection(serverId: string, open: boolean) {
   };
 }
 
-function RoleMembers({
-  state,
-  roleName,
-  disabled,
-}: {
-  state: ReturnType<typeof useNamedRoleMembers>;
-  roleName: string;
-  disabled: boolean;
-}) {
-  const busy = state.loading || state.loadingMore || state.namesLoading;
-  return (
-    <View
-      accessibilityLabel="Miembros del rol"
-      accessibilityState={{ busy }}
-      style={styles.section}>
-      <Text accessibilityRole="header" style={styles.subtitle}>
-        Miembros de {roleName}
-      </Text>
-      <RoleMemberFeedback state={state} />
-      {state.members.length > 0 && (
-        <View style={styles.memberList}>
-          {state.members.map(member => (
-            <View key={member.membershipId} style={styles.memberRow}>
-              <Text style={styles.memberName}>
-                {member.displayName ?? 'Nombre no disponible'}
-              </Text>
-              <Text style={styles.text}>ID de cuenta: {member.userId}</Text>
-            </View>
-          ))}
-        </View>
-      )}
-      <View style={styles.actions}>
-        <ServerButton
-          title="Actualizar miembros"
-          disabled={disabled || state.loading || state.loadingMore}
-          onPress={() => state.refresh()}
-        />
-        {state.hasMore && (
-          <ServerButton
-            title={state.loadingMore ? 'Cargando más miembros…' : 'Cargar más miembros'}
-            disabled={disabled || state.loading || state.loadingMore}
-            onPress={() => state.loadMore()}
-          />
-        )}
-        {state.loaded && state.members.length > 0 && (
-          <ServerButton
-            title="Reintentar nombres"
-            disabled={disabled || state.namesLoading}
-            onPress={() => void state.retryNames()}
-          />
-        )}
-      </View>
-    </View>
-  );
-}
-
-function RoleMemberFeedback({
-  state,
-}: {
-  state: ReturnType<typeof useNamedRoleMembers>;
-}) {
-  const listingStatus = state.loaded
-    ? state.error?.code === 'invalid_cursor' || state.hasMore
-      ? 'Lista parcial de miembros.'
-      : 'Lista completa de miembros.'
-    : undefined;
-  return (
-    <>
-      {state.loading && <RoleFeedback message="Cargando miembros…" status />}
-      {listingStatus && <RoleFeedback message={listingStatus} status />}
-      {state.stale && <RoleFeedback message="Miembros desactualizados." status />}
-      {state.error && <RoleFeedback message={state.error.message} />}
-      {state.namesLoading && <RoleFeedback message="Cargando nombres…" status />}
-      {state.namesError && <RoleFeedback message={state.namesError} />}
-      {state.loaded && state.members.length === 0 && !state.error && (
-        <Text style={styles.empty}>Este rol no tiene miembros asignados</Text>
-      )}
-    </>
-  );
-}
-
 type RoleCatalogActionsProps = {
+  editor: ReturnType<typeof useRolePermissionEditor>;
   state: CatalogState;
   deletionBusy: boolean;
   freshCatalogRequired: boolean;
@@ -610,6 +615,7 @@ type RoleCatalogActionsProps = {
 
 function RoleCatalogActions({
   state,
+  editor,
   deletionBusy,
   freshCatalogRequired,
 }: RoleCatalogActionsProps) {
@@ -617,16 +623,22 @@ function RoleCatalogActions({
     <View style={styles.actions}>
       <ServerButton
         title="Actualizar roles"
-        disabled={state.loading || state.loadingMore || deletionBusy}
-        onPress={() => state.refresh()}
+        disabled={
+          state.loading || state.loadingMore || deletionBusy || editor.rowActionsDisabled
+        }
+        onPress={editor.refresh}
       />
       {state.hasMore && (
         <ServerButton
           title={state.loadingMore ? 'Cargando más roles…' : 'Cargar más roles'}
           disabled={
-            state.loading || state.loadingMore || deletionBusy || freshCatalogRequired
+            state.loading ||
+            state.loadingMore ||
+            deletionBusy ||
+            editor.rowActionsDisabled ||
+            freshCatalogRequired
           }
-          onPress={() => state.loadMore()}
+          onPress={editor.loadMore}
         />
       )}
     </View>

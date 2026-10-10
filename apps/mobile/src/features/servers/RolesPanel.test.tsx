@@ -45,7 +45,13 @@ vi.mock('react-native', () => {
   return {
     ActivityIndicator: host('ActivityIndicator'),
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
-    Modal: host('Modal'),
+    // Match Android's unmount of hidden Modal children.
+    Modal: ({
+      visible,
+      children,
+      ...props
+    }: PropsWithChildren<Record<string, unknown>>) =>
+      visible ? createElement('Modal', { visible, ...props }, children) : null,
     Pressable: host('Pressable'),
     ScrollView: host('ScrollView'),
     Text: host('Text'),

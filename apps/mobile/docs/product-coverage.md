@@ -4,18 +4,18 @@ Source: [coursework statement](../../../../../Enunciado.md). The statement defin
 
 ## Mandatory-story traceability
 
-| Capability     | Mandatory stories                                                          | Planned Mobile surface                                               | Status  |
-| -------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------- |
-| Users          | Registration; email/password login; password recovery                      | Gateway-backed authentication forms                                  | Pending |
-| Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending                  | Pending |
-| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations                            | Pending |
-| Channels       | Create; edit; delete; organize in categories                               | Server management                                                    | Pending |
-| Messaging      | Send channel message; history and reconnection                             | Chat and composer                                                    | Pending |
-| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                                              | Pending |
-| Roles          | Create; edit permissions; assign; default role                             | Server-detail Roles panel; permission editing and assignment pending | Pending |
-| Moderation     | Ban; revoke ban                                                            | Member actions                                                       | Pending |
-| Notifications  | View unread; mark read                                                     | Alerts                                                               | Pending |
-| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                                  | Pending |
+| Capability     | Mandatory stories                                                          | Planned Mobile surface                                        | Status  |
+| -------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------- | ------- |
+| Users          | Registration; email/password login; password recovery                      | Gateway-backed authentication forms                           | Pending |
+| Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending           | Pending |
+| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations                     | Pending |
+| Channels       | Create; edit; delete; organize in categories                               | Server management                                             | Pending |
+| Messaging      | Send channel message; history and reconnection                             | Chat and composer                                             | Pending |
+| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                                       | Pending |
+| Roles          | Create; edit permissions; assign; default role                             | Roles panel with permission editor; member assignment pending | Pending |
+| Moderation     | Ban; revoke ban                                                            | Member actions                                                | Pending |
+| Notifications  | View unread; mark read                                                     | Alerts                                                        | Pending |
+| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                           | Pending |
 
 The eight mockup screens visually cover authentication, servers, channels, chat, voice, and profile. They do not alone cover validation, DMs, roles, moderation, notifications, or administration.
 
@@ -32,17 +32,45 @@ through the shared Gateway adapter. The component test source is
 [RolesPanel.test.tsx](../src/features/servers/RolesPanel.test.tsx), with screen
 integration assertions in
 [ServerDetails.test.tsx](../src/features/servers/ServerDetails.test.tsx).
-Their execution result and Android walkthrough are still required in
-Verification. No live Mobile/Gateway acceptance is recorded here.
+The component suites passed in App validation. An installed Android runtime
+walkthrough remains pending in Verification; no live Mobile-to-Gateway screen
+acceptance is recorded here.
 
 Acceptance must cover authorized creation and returned role metadata, refresh
 and restart persistence, ordinary-member denial, more than 50 roles, equal
 names, invalid input, duplicate presses, and an interrupted create with explicit
 duplicate-risk acknowledgement. Mobile should also display a role created from
-Web after an explicit refresh. The role-story row above remains Pending because
-editing permissions, assigning members, choosing defaults, deletion, and
-reordering are outside this UI slice. See the [role UI guide](../../../docs/roles-ui.md)
-and [shared role guide](../../../docs/roles-shared.md).
+Web after an explicit refresh. The role-story row above remains Pending:
+DIS-176 covers the catalog and create flow, while member assignment, choosing
+defaults, deletion, reordering, and combined Android acceptance remain outside
+those slices. DIS-180 adds the permission editor described below. See the
+[role UI guide](../../../docs/roles-ui.md) and [shared role guide](../../../docs/roles-shared.md).
+
+## Permission editing (DIS-180)
+
+The native Roles panel edits a complete explicit permission set through the
+existing versioned Gateway route and Shared's `useRolePermissionEditor`. Its
+owner remains outside the native `Modal`, preserving selection, drafts, and
+recovery when Android unmounts hidden modal content. Server, adapter, and
+logical-login replacement retire the owner. Dirty selection checks use the
+current catalog baseline; conflicts and uncertain writes require a later fresh
+read and explicit rebase. A polite save announcement remains separate from a
+failed catalog refresh.
+
+The Android suite contains 52 permission-editor scenarios and models hidden
+Modal children as unmounted. It covers newer-baseline switching, older
+acknowledgements, scope replacement, accessible success feedback, and refresh
+failure after an acknowledged save through the existing `RolesPanel` and real
+Shared hooks. On 2026-10-10, App validation passed (1,264 Shared, 247 Web, and
+267 Mobile tests; format, lint, typecheck, coverage, Web and Android/iOS bundle
+builds). The vulnerability audit and Web Docker build passed. The complete real-Gateway
+catalog runner passed all 19 cases with test-only 650 ms request pacing. Browser
+walkthrough, installed-emulator permission walkthrough, and fresh capability
+reads for two assignees passed on 2026-10-10; the
+[runtime evidence](../../../docs/roles-ui.md#dis-180-runtime-acceptance-2026-10-10)
+records the tested source, APK, actors and accessibility checks. Host audio was
+not captured. This completes DIS-180 permission acceptance but does not complete
+the broader Roles story or parent DIS-63.
 
 ## Default-role setting (DIS-188)
 

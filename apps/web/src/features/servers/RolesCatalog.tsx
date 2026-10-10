@@ -1,8 +1,11 @@
 import type { RefObject } from 'react';
 import { type useRoleCatalog, type ServerRole } from '@discordia/shared';
 import { RoleMessage } from './RoleMessage';
+import { PermissionEditorPanel } from './RolePermissionCatalog';
+import type { useRolePermissionEditor } from '@discordia/shared';
 type CatalogState = ReturnType<typeof useRoleCatalog>;
 type RoleCatalogProps = {
+  editor: ReturnType<typeof useRolePermissionEditor>;
   state: CatalogState;
   roles: readonly ServerRole[];
   deleteActionsDisabled: boolean;
@@ -47,6 +50,7 @@ function RoleCatalogFeedback({
 }
 
 export function RoleCatalog({
+  editor,
   state,
   roles,
   deleteActionsDisabled,
@@ -73,6 +77,7 @@ export function RoleCatalog({
         freshCatalogRequired={freshCatalogRequired}
       />
       <CatalogRows
+        editor={editor}
         roles={roles}
         complete={complete}
         deleteActionsDisabled={deleteActionsDisabled}
@@ -82,7 +87,9 @@ export function RoleCatalog({
         selectedRoleId={selectedRoleId}
         onSelectRole={onSelectRole}
       />
+      <PermissionEditorPanel editor={editor} />
       <RoleCatalogActions
+        editor={editor}
         state={state}
         deletionBusy={deletionBusy}
         freshCatalogRequired={freshCatalogRequired}
@@ -93,6 +100,7 @@ export function RoleCatalog({
 }
 
 type CatalogRowsProps = {
+  editor: ReturnType<typeof useRolePermissionEditor>;
   roles: readonly ServerRole[];
   complete: boolean;
   deleteActionsDisabled: boolean;
@@ -103,64 +111,94 @@ type CatalogRowsProps = {
   onSelectRole: (role: ServerRole) => void;
 };
 
-function CatalogRows({
-  roles,
-  complete,
-  deleteActionsDisabled,
-  deletionBusy,
-  actionRefs,
-  onDelete,
-  selectedRoleId,
-  onSelectRole,
-}: CatalogRowsProps) {
-  if (roles.length > 0) {
-    return (
-      <ul className="roles-panel__list">
-        {roles.map((role) => (
-          <li className="roles-panel__role-row" key={role.id}>
-            <div className="roles-panel__role-copy">
-              <span className="roles-panel__role-name">{role.name}</span>
-              {role.isDefault && (
-                <span className="roles-panel__default-mark">
-                  Rol por defecto
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              aria-label={`Ver miembros de ${role.name}`}
-              aria-pressed={selectedRoleId === role.id}
-              disabled={deletionBusy}
-              onClick={() => onSelectRole(role)}
-            >
-              Ver miembros
-            </button>
-            {!role.isDefault && (
-              <button
-                ref={(element) => {
-                  if (element) actionRefs.current.set(role.id, element);
-                  else actionRefs.current.delete(role.id);
-                }}
-                className="roles-panel__destructive"
-                type="button"
-                aria-label={'Eliminar rol ' + role.name.replace(/\s+/g, ' ')}
-                disabled={deleteActionsDisabled}
-                onClick={() => onDelete(role)}
-              >
-                Eliminar
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-    );
-  }
-  return complete ? (
-    <p className="roles-panel__empty">Todavía no hay roles.</p>
-  ) : null;
+function CatalogRows(props: CatalogRowsProps) {
+  if (!props.roles.length)
+    return props.complete ? (
+      <p className="roles-panel__empty">Todavía no hay roles.</p>
+    ) : null;
+  return (
+    <ul className="roles-panel__list">
+      {props.roles.map((role) => (
+        <CatalogRow key={role.id} {...props} role={role} />
+      ))}
+    </ul>
+  );
+}
+
+type CatalogRowProps = CatalogRowsProps & { role: ServerRole };
+
+function CatalogRow(props: CatalogRowProps) {
+  const { role } = props;
+  return (
+    <li className="roles-panel__role-row">
+      <div className="roles-panel__role-copy">
+        <span className="roles-panel__role-name">{role.name}</span>
+        <span className="roles-panel__role-position">
+          Posición {role.hierarchyPosition}
+        </span>
+        {role.isDefault && (
+          <span className="roles-panel__default-mark">Rol por defecto</span>
+        )}
+      </div>
+      <RoleRowActions {...props} />
+    </li>
+  );
+}
+
+function RoleRowActions(props: CatalogRowProps) {
+  const { role, selectedRoleId, onSelectRole, deletionBusy, editor } = props;
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={`Ver miembros de ${role.name}`}
+        aria-pressed={selectedRoleId === role.id}
+        disabled={deletionBusy}
+        onClick={() => onSelectRole(role)}
+      >
+        Ver miembros
+      </button>
+      <button
+        className="roles-panel__secondary"
+        type="button"
+        aria-label={`Editar permisos de ${role.name}, posición ${role.hierarchyPosition}`}
+        aria-pressed={editor.selected?.id === role.id}
+        data-role-id={role.id}
+        disabled={editor.rowActionsDisabled}
+        onClick={() => editor.select(role)}
+      >
+        Editar permisos
+      </button>
+      <RoleDeleteAction {...props} />
+    </>
+  );
+}
+
+function RoleDeleteAction(props: CatalogRowProps) {
+  const { role, actionRefs, deleteActionsDisabled, onDelete } = props;
+  return (
+    <>
+      {!role.isDefault && (
+        <button
+          ref={(element) => {
+            if (element) actionRefs.current.set(role.id, element);
+            else actionRefs.current.delete(role.id);
+          }}
+          className="roles-panel__destructive"
+          type="button"
+          aria-label={'Eliminar rol ' + role.name.replace(/\s+/g, ' ')}
+          disabled={deleteActionsDisabled}
+          onClick={() => onDelete(role)}
+        >
+          Eliminar
+        </button>
+      )}
+    </>
+  );
 }
 
 type RoleCatalogActionsProps = {
+  editor: ReturnType<typeof useRolePermissionEditor>;
   state: CatalogState;
   deletionBusy: boolean;
   freshCatalogRequired: boolean;
@@ -168,6 +206,7 @@ type RoleCatalogActionsProps = {
 };
 
 function RoleCatalogActions({
+  editor,
   state,
   deletionBusy,
   freshCatalogRequired,
@@ -179,8 +218,13 @@ function RoleCatalogActions({
         ref={refreshRef}
         className="roles-panel__secondary"
         type="button"
-        disabled={state.loading || state.loadingMore || deletionBusy}
-        onClick={() => state.refresh()}
+        disabled={
+          state.loading ||
+          state.loadingMore ||
+          deletionBusy ||
+          editor.rowActionsDisabled
+        }
+        onClick={editor.refresh}
       >
         Actualizar roles
       </button>
@@ -193,7 +237,7 @@ function RoleCatalogActions({
             deletionBusy ||
             freshCatalogRequired
           }
-          onClick={() => state.loadMore()}
+          onClick={editor.loadMore}
         >
           {state.loadingMore ? 'Cargando más roles…' : 'Cargar más roles'}
         </button>

@@ -6,6 +6,33 @@ and terminal DELETE session feedback. Existing `RolesPanel` props, `ServerRole`,
 `RolesAdapter.delete`, `useDeleteRole`, and the Gateway contract are unchanged.
 No dependencies, environment variables, migrations, or backend contracts were added.
 
+## PR #126 integration with DIS-180
+
+The conflict resolution combines DIS-192 deletion with the permission editor from
+`dev` at `8f92c0bf70716374d6f3c4784b9fc6d316fab541`. Both mutation owners remain
+mounted in the same server/adapter/logical-login scope. Dirty permission drafts,
+pending permission saves, and catalog reconciliation block deletion. Once a fresh
+catalog response arrives, explicit deletion targets its observed version. A
+confirmed deletion clears the matching permission selection and member view.
+Both platforms have a regression covering this complete sequence.
+
+Integration evidence is separate from the earlier DIS-192 runtime evidence below:
+
+| Platform | Automated evidence for the combined source                      | Runtime evidence for the combined source                                                                           |
+| -------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Shared   | 1,509 tests passed, including deletion and permission recovery. | Adapter behavior is exercised through both consumers' tests.                                                       |
+| Web      | 319 tests passed; Docker build passed.                          | HTTP 200 from the built image, running as UID 101. Browser recovery was not repeated on this integration revision. |
+| Android  | 350 native-host tests passed.                                   | Installed-APK recovery was not repeated on this integration revision; spoken TalkBack remains unverified.          |
+
+The Linux checks use Node 22.22.3 and npm 11.19.0. The repository's dependency
+audit gate passed, including verification of its existing security backports.
+`npm run validate` exited 0, covering formatting, lint, types, coverage, the Web
+build, and Android/iOS exports. Evidence is recorded in `pr126-merge-validate.log`,
+`pr126-merge-audit-gate.log`, and `pr126-merge-docker.log`.
+The earlier browser/APK identities and observations apply only to their recorded
+source; they do not certify this combined revision. The DIS-192 emulator exception
+does not change other features' device requirements.
+
 ## Test entry points
 
 - [Web](../apps/web/src/features/servers/RolesPanel.deletion.test.tsx) uses DOM
@@ -13,7 +40,7 @@ No dependencies, environment variables, migrations, or backend contracts were ad
 - [Android](../apps/mobile/src/features/servers/RolesPanel.deletion.test.tsx)
   uses the existing native-host test-renderer convention with real Shared hooks.
   Native host props prove presentation wiring, not OS layout or TalkBack speech.
-- Existing `RolesPanel.test.tsx` suites remain unchanged and retain creation,
+- Existing `RolesPanel.test.tsx` suites retain creation,
   catalog paging, access-loss, and lifecycle coverage.
 
 ## Implemented presentation contract

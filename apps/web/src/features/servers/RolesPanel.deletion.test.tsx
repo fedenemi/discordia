@@ -36,6 +36,54 @@ const roleText = {
 const acknowledgement =
   'Reconozco que la eliminación anterior pudo haberse completado';
 const second = { ...secondRole, name: 'Second role' };
+
+it('fences deletion during a dirty permission draft and PUT reconciliation, then targets the fresh version', async () => {
+  const api = service();
+  const pending = deferred<ServerRole>();
+  const refresh = deferred<RolePage>();
+  const updated = {
+    ...role,
+    version: role.version + 1,
+    permissions: role.permissions.filter(
+      (permission) => permission !== 'send_messages',
+    ),
+  };
+  api.replacePermissions.mockReturnValueOnce(pending.promise);
+  await open(api);
+  fireEvent.click(
+    catalog().getAllByRole('button', { name: /^Editar permisos/ })[0],
+  );
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Enviar mensajes' }));
+  const deletionAction = () =>
+    catalog().getAllByRole('button', { name: /^Eliminar rol/ })[0];
+  expect(deletionAction()).toBeDisabled();
+  api.list.mockReturnValueOnce(refresh.promise);
+  click('Guardar permisos');
+  await waitFor(() => expect(api.replacePermissions).toHaveBeenCalledTimes(1));
+  fireEvent.click(deletionAction());
+  expect(api.delete).not.toHaveBeenCalled();
+  await act(async () => pending.resolve(updated));
+  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+  expect(deletionAction()).toBeDisabled();
+  await act(async () =>
+    refresh.resolve({ roles: [updated, second], nextCursor: null }),
+  );
+  await waitFor(() => expect(deletionAction()).toBeEnabled());
+  select();
+  typeConfirmation(updated.name);
+  click('Confirmar eliminación');
+  await waitFor(() => expect(api.delete).toHaveBeenCalledTimes(1));
+  expect(api.delete.mock.calls[0][1]).toEqual({
+    roleId: updated.id,
+    version: updated.version,
+  });
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('region', { name: `Permisos de ${updated.name}` }),
+    ).toBeNull(),
+  );
+});
+
 function service() {
   return {
     list: vi
