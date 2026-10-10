@@ -1,10 +1,18 @@
-"""Application handler for versioned channel deletion events."""
+"""Application handlers for versioned channel and server deletion events."""
 
 import logging
+from collections.abc import Awaitable, Callable
 from uuid import UUID, uuid4
 
+from app.modules.messages.exceptions import (
+    ChannelDeletionContractError,
+    ServerStreamFencedError,
+)
 from app.modules.messages.repository import MessageRepository
-from app.modules.messages.schemas import ChannelDeletedEventEnvelope
+from app.modules.messages.schemas import (
+    ChannelDeletedEventEnvelope,
+    ServerDeletedEventEnvelope,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,11 +45,17 @@ class ChannelDeletionHandler:
             deletion_event_id,
         )
 
-        await self.execute_purge(
-            channel_id=channel_id,
-            server_id=server_id,
-            deletion_event_id=deletion_event_id,
-        )
+        try:
+            await self.execute_purge(
+                channel_id=channel_id,
+                server_id=server_id,
+                deletion_event_id=deletion_event_id,
+            )
+        except (ChannelDeletionContractError, ServerStreamFencedError):
+            if not await self._repository.server_is_deleted(server_id):
+                raise
+            logger.info("Server deletion superseded channel deletion for %s", channel_id)
+            return
 
         logger.info(
             "Successfully completed channel deletion and recorded acknowledgement for channel %s",
@@ -89,3 +103,50 @@ class ChannelDeletionHandler:
             deletion_event_id=deletion_event_id,
             candidate_purge_event_id=uuid4(),
         )
+
+
+class ServerDeletionHandler:
+    """Fence a server, purge all Communications state, and stage one owner receipt."""
+
+    def __init__(self, repository: MessageRepository) -> None:
+        self._repository = repository
+
+    async def handle_server_deletion(self, envelope: ServerDeletedEventEnvelope) -> None:
+        """Process one validated servers.server_deleted.v1 event envelope."""
+        await self.execute_purge(
+            server_id=envelope.payload.server_id,
+            deletion_event_id=envelope.id,
+        )
+
+    async def execute_purge(self, server_id: UUID, deletion_event_id: UUID) -> None:
+        """Resume the bounded server purge from its durable terminal fence."""
+        await self._repository.fence_server_stream(server_id, deletion_event_id)
+        await self._purge_batches(self._repository.purge_server_messages_batch, server_id)
+        await self._purge_batches(self._repository.purge_server_outbox_batch, server_id)
+        await self._purge_batches(self._repository.purge_server_channel_streams_batch, server_id)
+        await self._repository.finalize_server_purge(
+            server_id=server_id,
+            deletion_event_id=deletion_event_id,
+            candidate_purge_event_id=uuid4(),
+        )
+
+    @staticmethod
+    async def _purge_batches(purge: Callable[..., Awaitable[int]], server_id: UUID) -> None:
+        while await purge(server_id=server_id, batch_size=PURGE_BATCH_SIZE):
+            pass
+
+
+class DeletionEventHandler:
+    """Dispatch validated deletion events to their focused application handlers."""
+
+    def __init__(self, repository: MessageRepository) -> None:
+        self.channel = ChannelDeletionHandler(repository)
+        self.server = ServerDeletionHandler(repository)
+
+    async def handle_channel_deletion(self, envelope: ChannelDeletedEventEnvelope) -> None:
+        """Delegate a channel deletion without exposing persistence to transport."""
+        await self.channel.handle_channel_deletion(envelope)
+
+    async def handle_server_deletion(self, envelope: ServerDeletedEventEnvelope) -> None:
+        """Delegate a server deletion without exposing persistence to transport."""
+        await self.server.handle_server_deletion(envelope)
