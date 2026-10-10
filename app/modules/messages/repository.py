@@ -19,6 +19,7 @@ from app.modules.messages.documents import (
     MessageCreatedPayload,
     MessageDocument,
     MessageOutboxDocument,
+    ServerStreamDocument,
 )
 from app.modules.messages.exceptions import (
     ChannelDeletionContractError,
@@ -28,6 +29,7 @@ from app.modules.messages.exceptions import (
     MessageNotFoundError,
     MessageValidationError,
     SequenceAllocationError,
+    ServerStreamFencedError,
 )
 from app.modules.messages.schemas import (
     ChannelHistoryResponse,
@@ -36,19 +38,14 @@ from app.modules.messages.schemas import (
     MessageResult,
     SendMessageCommand,
 )
+from app.modules.messages.server_deletion_repository import ServerDeletionRepository
 
 MAX_TRANSACTION_ATTEMPTS = 5
 RETRY_BACKOFF_SECONDS = 0.05
 
 
 class MessageRepository:
-    """Own ordered channel streams, current message state, and durable outbox rows.
-
-    A send transaction increments the channel-local sequence and commits the message
-    plus notification event together under majority write concern. Reads use the
-    primary with majority concern so acknowledgement, reconnect recovery, and deletion
-    fences observe one durable ordering authority: MongoDB.
-    """
+    """Own ordered channel streams, current messages, and their durable outbox rows."""
 
     def __init__(
         self,
@@ -57,15 +54,10 @@ class MessageRepository:
     ) -> None:
         self._database = database
         self._client = client or database.client
+        self._server_deletions = ServerDeletionRepository(database, self._client)
 
     async def save_message(self, command: SendMessageCommand) -> MessageResult:
-        """Commit one idempotent message and event with bounded conflict retries.
-
-        ``(author_id, client_message_id)`` selects the same persisted result after a
-        client retry, but a reused identifier with different content or destination is
-        rejected. Only MongoDB-labelled transient transaction failures and sequence
-        conflicts retry; unrelated database failures remain visible to the caller.
-        """
+        """Commit one idempotent message and event with bounded conflict retries."""
         for attempt in range(1, MAX_TRANSACTION_ATTEMPTS + 1):
             try:
                 return await self._execute_send_transaction(command)
@@ -109,12 +101,7 @@ class MessageRepository:
         )
 
     async def get_delete_target(self, channel_id: UUID, message_id: UUID) -> tuple[UUID, UUID]:
-        """Read only ownership and server scope for a current authorization decision.
-
-        The subsequent transaction rechecks the channel and message. This read does
-        not authorize a write or expose text to the caller; Servers remains the source
-        of current channel and moderation permission.
-        """
+        """Read only ownership and server scope for a current authorization decision."""
         collection = self._database.messages.with_options(
             read_preference=ReadPreference.PRIMARY,
             read_concern=ReadConcern("majority"),
@@ -167,6 +154,7 @@ class MessageRepository:
             original_timestamp, server_id = await self._advance_mutation_stream_guard(
                 session, command.channel_id
             )
+            await self._touch_server_stream(session, server_id, datetime.now(UTC))
 
             scope = {
                 "_id": command.message_id,
@@ -234,9 +222,10 @@ class MessageRepository:
                 max_commit_time_ms=3000,
             ),
         ):
-            original_timestamp, _ = await self._advance_mutation_stream_guard(
+            original_timestamp, server_id = await self._advance_mutation_stream_guard(
                 session, command.channel_id
             )
+            await self._touch_server_stream(session, server_id, datetime.now(UTC))
             updated = await self._database.messages.find_one_and_update(
                 {
                     "_id": command.message_id,
@@ -299,6 +288,8 @@ class MessageRepository:
         stream = await self._database.channel_streams.find_one({"_id": channel_id})
         if stream is not None and stream.get("deleted_at") is not None:
             raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
+        if stream is not None and await self.server_is_deleted(stream["server_id"]):
+            raise ServerStreamFencedError(f"Server stream {stream['server_id']} is deleted")
 
         query: dict[str, Any] = {"channel_id": channel_id, "deleted_at": None}
         if before is not None:
@@ -343,6 +334,8 @@ class MessageRepository:
         stream = await self._database.channel_streams.find_one({"_id": channel_id})
         if stream is not None and stream.get("deleted_at") is not None:
             raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
+        if stream is not None and await self.server_is_deleted(stream["server_id"]):
+            raise ServerStreamFencedError(f"Server stream {stream['server_id']} is deleted")
 
         sequence_query: dict[str, Int64] = {"$gt": Int64(after)}
         if through is not None:
@@ -375,7 +368,13 @@ class MessageRepository:
             return 0
         if stream.get("deleted_at") is not None:
             raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
+        if await self.server_is_deleted(stream["server_id"]):
+            raise ServerStreamFencedError(f"Server stream {stream['server_id']} is deleted")
         return int(stream["last_sequence"])
+
+    async def server_is_deleted(self, server_id: UUID) -> bool:
+        """Return whether the terminal server fence has been committed."""
+        return await self._server_deletions.is_deleted(server_id)
 
     async def has_committed_channel_sequence(
         self,
@@ -391,7 +390,6 @@ class MessageRepository:
         substitute for a message because deletions, gaps, or incomplete history must
         never advance Notifications' read progress by themselves. Both reads use one
         snapshot so a concurrent send or fence cannot mix different database states.
-
         A positive result describes only the transaction snapshot. It is not a lease
         against a deletion fence committed afterward, and the message projection reads
         only its identifier so message content never crosses this internal contract.
@@ -405,6 +403,8 @@ class MessageRepository:
                 max_commit_time_ms=3000,
             ),
         ):
+            if await self._server_deletions.is_deleted(server_id, session=session):
+                return False
             stream = await self._database.channel_streams.find_one(
                 {
                     "_id": channel_id,
@@ -416,7 +416,6 @@ class MessageRepository:
             )
             if stream is None:
                 return False
-
             message = await self._database.messages.find_one(
                 {
                     "server_id": server_id,
@@ -441,6 +440,7 @@ class MessageRepository:
                 max_commit_time_ms=3000,
             ),
         ):
+            await self._touch_server_stream(session, command.server_id, now)
             sequence, message_time = await self._allocate_channel_sequence(session, command, now)
 
             message_doc = self._build_message_document(message_id, command, sequence, message_time)
@@ -450,6 +450,15 @@ class MessageRepository:
             await self._database.message_outbox.insert_one(outbox_doc, session=session)
 
         return MessageResult.model_validate(message_doc)
+
+    async def _touch_server_stream(
+        self,
+        session: AsyncClientSession,
+        server_id: UUID,
+        now: datetime,
+    ) -> ServerStreamDocument:
+        """Write the server guard so a concurrent terminal fence forces a retry."""
+        return await self._server_deletions.touch(session, server_id, now)
 
     async def _allocate_channel_sequence(
         self,
@@ -586,67 +595,18 @@ class MessageRepository:
         server_id: UUID,
         deletion_event_id: UUID,
     ) -> ChannelStreamDocument:
-        """Atomically set a deletion fence on a channel stream or insert a full tombstone.
-
-        Idempotent: repeating with the same deletion_event_id returns the existing fence.
-        Conflicting server_id or a differing deletion_event_id raises ChannelDeletionContractError.
-        """
+        """Fence one channel while serializing it with terminal server deletion."""
         for attempt in range(1, MAX_TRANSACTION_ATTEMPTS + 1):
             try:
-                now = datetime.now(UTC)
-                stream = await self._database.channel_streams.find_one({"_id": channel_id})
-                if stream is None:
-                    tombstone: ChannelStreamDocument = {
-                        "_id": channel_id,
-                        "server_id": server_id,
-                        "last_sequence": Int64(0),
-                        "last_message_at": None,
-                        "created_at": now,
-                        "deleted_at": now,
-                        "deletion_event_id": deletion_event_id,
-                        "history_purged_at": None,
-                        "purge_event_id": None,
-                    }
-                    try:
-                        await self._database.channel_streams.insert_one(tombstone)
-                        return tombstone
-                    except DuplicateKeyError:
-                        stream = await self._database.channel_streams.find_one({"_id": channel_id})
-                        if stream is None:
-                            continue
-
-                if stream["server_id"] != server_id:
-                    raise ChannelDeletionContractError(
-                        f"Channel {channel_id} belongs to server "
-                        f"{stream['server_id']}, not {server_id}"
-                    )
-
-                if stream.get("deleted_at") is not None:
-                    if stream.get("deletion_event_id") == deletion_event_id:
-                        return stream
-                    raise ChannelDeletionContractError(
-                        f"Channel {channel_id} is already fenced with deletion "
-                        f"event {stream.get('deletion_event_id')}"
-                    )
-
-                updated = await self._database.channel_streams.find_one_and_update(
-                    {
-                        "_id": channel_id,
-                        "server_id": server_id,
-                        "deleted_at": None,
-                    },
-                    {
-                        "$set": {
-                            "deleted_at": now,
-                            "deletion_event_id": deletion_event_id,
-                        }
-                    },
-                    return_document=ReturnDocument.AFTER,
+                return await self._fence_channel_stream_transaction(
+                    channel_id, server_id, deletion_event_id
                 )
-                if updated is not None:
-                    return updated
-            except OperationFailure as exc:
-                if not exc.has_error_label("TransientTransactionError"):
+            except (DuplicateKeyError, OperationFailure) as exc:
+                if isinstance(exc, DuplicateKeyError):
+                    transient = True
+                else:
+                    transient = exc.has_error_label("TransientTransactionError")
+                if not transient:
                     raise
                 if attempt >= MAX_TRANSACTION_ATTEMPTS:
                     raise
@@ -654,6 +614,113 @@ class MessageRepository:
 
         raise RuntimeError(
             f"Failed to fence channel {channel_id} after {MAX_TRANSACTION_ATTEMPTS} attempts"
+        )
+
+    async def _fence_channel_stream_transaction(
+        self,
+        channel_id: UUID,
+        server_id: UUID,
+        deletion_event_id: UUID,
+    ) -> ChannelStreamDocument:
+        now = datetime.now(UTC)
+        async with (
+            self._client.start_session() as session,
+            await session.start_transaction(
+                read_concern=ReadConcern("snapshot"),
+                write_concern=WriteConcern("majority"),
+                read_preference=ReadPreference.PRIMARY,
+                max_commit_time_ms=3000,
+            ),
+        ):
+            await self._touch_server_stream(session, server_id, now)
+            stream = await self._database.channel_streams.find_one(
+                {"_id": channel_id}, session=session
+            )
+            if stream is None:
+                tombstone = self._new_channel_tombstone(
+                    channel_id, server_id, deletion_event_id, now
+                )
+                await self._database.channel_streams.insert_one(tombstone, session=session)
+                return tombstone
+            self._validate_channel_fence(stream, channel_id, server_id, deletion_event_id)
+            if stream.get("deleted_at") is not None:
+                return stream
+            updated = await self._database.channel_streams.find_one_and_update(
+                {"_id": channel_id, "server_id": server_id, "deleted_at": None},
+                {"$set": {"deleted_at": now, "deletion_event_id": deletion_event_id}},
+                return_document=ReturnDocument.AFTER,
+                session=session,
+            )
+            if updated is None:
+                raise RuntimeError("channel stream fence lost its active predicate")
+            return updated
+
+    @staticmethod
+    def _new_channel_tombstone(
+        channel_id: UUID,
+        server_id: UUID,
+        deletion_event_id: UUID,
+        now: datetime,
+    ) -> ChannelStreamDocument:
+        return {
+            "_id": channel_id,
+            "server_id": server_id,
+            "last_sequence": Int64(0),
+            "last_message_at": None,
+            "created_at": now,
+            "deleted_at": now,
+            "deletion_event_id": deletion_event_id,
+            "history_purged_at": None,
+            "purge_event_id": None,
+        }
+
+    @staticmethod
+    def _validate_channel_fence(
+        stream: ChannelStreamDocument,
+        channel_id: UUID,
+        server_id: UUID,
+        deletion_event_id: UUID,
+    ) -> None:
+        if stream["server_id"] != server_id:
+            raise ChannelDeletionContractError(
+                f"Channel {channel_id} belongs to server {stream['server_id']}, not {server_id}"
+            )
+        if stream.get("deleted_at") is not None and (
+            stream.get("deletion_event_id") != deletion_event_id
+        ):
+            raise ChannelDeletionContractError(f"Channel {channel_id} has another deletion event")
+
+    async def fence_server_stream(
+        self,
+        server_id: UUID,
+        deletion_event_id: UUID,
+    ) -> ServerStreamDocument:
+        """Commit one terminal server fence or return its idempotent replay."""
+        return await self._server_deletions.fence(server_id, deletion_event_id)
+
+    async def purge_server_messages_batch(self, server_id: UUID, batch_size: int = 500) -> int:
+        """Delete one bounded batch of message history owned by a server."""
+        return await self._server_deletions.purge_messages_batch(server_id, batch_size)
+
+    async def purge_server_outbox_batch(self, server_id: UUID, batch_size: int = 500) -> int:
+        """Delete obsolete server events without deleting the terminal acknowledgement."""
+        return await self._server_deletions.purge_outbox_batch(server_id, batch_size)
+
+    async def purge_server_channel_streams_batch(
+        self, server_id: UUID, batch_size: int = 500
+    ) -> int:
+        """Delete one bounded batch of channel projections owned by a server."""
+        return await self._server_deletions.purge_channel_streams_batch(server_id, batch_size)
+
+    async def finalize_server_purge(
+        self,
+        server_id: UUID,
+        deletion_event_id: UUID,
+        candidate_purge_event_id: UUID,
+    ) -> tuple[ServerStreamDocument, MessageOutboxDocument]:
+        """Atomically record purge completion and its durable owner acknowledgement."""
+        return await self._server_deletions.finalize(
+            server_id, deletion_event_id, candidate_purge_event_id
         )
 
     async def purge_channel_messages_batch(
