@@ -15,6 +15,7 @@ import {
   mockServersAdapter,
   setActiveSession,
   setAuthenticatedUser,
+  type RoleMembersAdapter,
   type RolesAdapter,
   type ServersAdapter,
 } from '@discordia/shared';
@@ -40,12 +41,15 @@ afterEach(() => {
 
 describe('Web role wiring from the existing server-detail route', () => {
   it('threads the App adapter to member-accessible Roles and preserves detail/channel navigation', async () => {
-    const rolesAdapter: RolesAdapter = {
+    const rolesAdapter: RolesAdapter & RoleMembersAdapter = {
       list: vi.fn(async () => ({ roles: [role], nextCursor: null })),
       create: vi.fn(async () => role),
       selectDefault: vi.fn(async () => role),
       delete: vi.fn(async () => {}),
       replacePermissions: vi.fn(async () => role),
+      listMembers: vi
+        .fn<RoleMembersAdapter['listMembers']>()
+        .mockResolvedValue({ members: [], nextCursor: null }),
     };
     const serversAdapter: ServersAdapter = {
       ...mockServersAdapter,
