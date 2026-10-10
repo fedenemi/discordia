@@ -6,6 +6,7 @@ import {
   RoleError,
   setActiveSession,
   type RolePage,
+  type RoleMembersAdapter,
   type RolesAdapter,
   type ServerRole,
 } from '@discordia/shared';
@@ -45,7 +46,10 @@ vi.mock('react-native', () => {
     StyleSheet: { create: (styles: unknown) => styles },
   };
 });
-vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: {} }));
+vi.mock('../../core/mobileRolesAdapter', () => ({
+  mobileRolesAdapter: {},
+  mobileRoleMemberNamesReader: vi.fn(async () => new Map()),
+}));
 const acknowledgement = 'Reconozco que la eliminación anterior pudo haberse completado';
 const second = { ...secondRole, name: 'Second role' };
 function service() {
@@ -59,7 +63,10 @@ function service() {
       .fn<RolesAdapter['replacePermissions']>()
       .mockResolvedValue(role),
     delete: vi.fn<RolesAdapter['delete']>().mockResolvedValue(undefined),
-  } satisfies RolesAdapter;
+    listMembers: vi
+      .fn<RoleMembersAdapter['listMembers']>()
+      .mockResolvedValue({ members: [], nextCursor: null }),
+  } satisfies RolesAdapter & RoleMembersAdapter;
 }
 function texts(root: TestInstance, value: string) {
   return root.queryAll(node => node.type === 'Text' && node.children.join('') === value);
