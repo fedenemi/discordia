@@ -169,3 +169,11 @@ class ChannelDeletedErrorEvent(ErrorEvent):
     code: Literal["channel_deleted"] = "channel_deleted"
     message: str = "Channel deleted"
     channel_id: UUID
+
+
+class ServerDeletedErrorEvent(ErrorEvent):
+    """Notify one socket that every local resource for a server was withdrawn."""
+
+    code: Literal["server_deleted"] = "server_deleted"
+    message: str = "Server deleted"
+    server_id: UUID
