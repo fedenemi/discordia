@@ -120,11 +120,15 @@ function useRoleSelection(serverId: string, open: boolean) {
     scope,
     selection: null,
   }));
-  if (selectionState.scope !== scope) setSelectionState({ scope, selection: null });
+  if (selectionState.scope !== scope)
+    setSelectionState({ scope, selection: null });
   const selected = selectionState.selection;
   const select = useCallback(
     (role: ServerRole) =>
-      setSelectionState({ scope, selection: { roleId: role.id, name: role.name } }),
+      setSelectionState({
+        scope,
+        selection: { roleId: role.id, name: role.name },
+      }),
     [scope],
   );
   const clear = useCallback(
@@ -160,16 +164,25 @@ function RolesWorkspace({
     : presentation.intent || presentation.deletion.busy
       ? null
       : selection.roleId;
-  const members = useNamedRoleMembers(serverId, selectedRoleId, adapter, namesReader);
+  const members = useNamedRoleMembers(
+    serverId,
+    selectedRoleId,
+    adapter,
+    namesReader,
+  );
   const selectedRoleName = selection.selected
-    ? (presentation.roles.find(role => role.id === selection.selected?.roleId)?.name ??
-      selection.selected.name)
+    ? (presentation.roles.find((role) => role.id === selection.selected?.roleId)
+        ?.name ?? selection.selected.name)
     : undefined;
   useEffect(() => {
     if (presentation.deletion.deleted?.id === selection.selected?.roleId) {
       selection.clear();
     }
-  }, [presentation.deletion.deleted?.id, selection.clear, selection.selected?.roleId]);
+  }, [
+    presentation.deletion.deleted?.id,
+    selection.clear,
+    selection.selected?.roleId,
+  ]);
   const focus = useRoleDeletionFocus({ open, catalog, presentation });
   if (!open) return null;
   return (
@@ -331,7 +344,7 @@ function RoleMembers({
       <RoleMemberFeedback state={state} />
       {state.members.length > 0 && (
         <ul className="roles-panel__member-list">
-          {state.members.map(member => (
+          {state.members.map((member) => (
             <li className="roles-panel__member-row" key={member.membershipId}>
               <span className="roles-panel__member-name">
                 {member.displayName ?? 'Nombre no disponible'}
@@ -356,7 +369,9 @@ function RoleMembers({
             disabled={disabled || state.loading || state.loadingMore}
             onClick={() => state.loadMore()}
           >
-            {state.loadingMore ? 'Cargando más miembros…' : 'Cargar más miembros'}
+            {state.loadingMore
+              ? 'Cargando más miembros…'
+              : 'Cargar más miembros'}
           </button>
         )}
         {state.loaded && state.members.length > 0 && (
@@ -386,14 +401,22 @@ function RoleMemberFeedback({
     : undefined;
   return (
     <>
-      {state.loading && <RoleMessage message="Cargando miembros…" kind="status" />}
+      {state.loading && (
+        <RoleMessage message="Cargando miembros…" kind="status" />
+      )}
       {listingStatus && <RoleMessage message={listingStatus} kind="status" />}
-      {state.stale && <RoleMessage message="Miembros desactualizados." kind="status" />}
+      {state.stale && (
+        <RoleMessage message="Miembros desactualizados." kind="status" />
+      )}
       {state.error && <RoleMessage message={state.error.message} />}
-      {state.namesLoading && <RoleMessage message="Cargando nombres…" kind="status" />}
+      {state.namesLoading && (
+        <RoleMessage message="Cargando nombres…" kind="status" />
+      )}
       {state.namesError && <RoleMessage message={state.namesError} />}
       {state.loaded && state.members.length === 0 && !state.error && (
-        <p className="roles-panel__empty">Este rol no tiene miembros asignados</p>
+        <p className="roles-panel__empty">
+          Este rol no tiene miembros asignados
+        </p>
       )}
     </>
   );
