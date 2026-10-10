@@ -60,6 +60,26 @@ still requires the DIS-221 Servers contract through Gateway.
 
 ## Server roles (DIS-176)
 
+DIS-180 adds permission editing to this panel through Shared's
+`useRolePermissionEditor` owner, which composes `useEditRolePermissions` and
+the existing versioned Gateway permission `PUT`. The owner remains mounted
+outside the dialog presentation and is retired on server, adapter, or logical
+login replacement. Each row action uses role UUID identity, and the editor
+shows all ten explicit grants. Dirty state follows the Shared hook's current
+baseline, including a newer catalog revision after an older save acknowledgement.
+Servers remains authoritative for permission checks and the own-administrator
+safeguard. Conflicts, uncertain outcomes, and newer catalog observations
+preserve the draft until a fresh catalog read is explicitly used to rebase it.
+A polite save announcement remains distinct from a failed follow-up catalog
+refresh. The 52-case executable suite is
+[RolesPanel.permissions.test.tsx](../src/features/servers/RolesPanel.permissions.test.tsx);
+the [role UI guide](../../../docs/roles-ui.md#permission-editor-dis-180)
+documents recovery and acceptance. Its source tests use controlled adapters
+and real Shared hooks. Browser permission acceptance and fresh two-assignee
+capability reads passed on 2026-10-10; see the
+[runtime evidence](../../../docs/roles-ui.md#dis-180-runtime-acceptance-2026-10-10).
+No Gateway contract changes are needed.
+
 Server detail opens a Web role panel for catalog reads and role creation. The
 shared Gateway adapter sends `GET` and `POST` to
 `/api/v1/servers/{server_id}/roles` with the existing access token; `main.tsx`
