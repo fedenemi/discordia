@@ -63,6 +63,23 @@ verification of the combined DIS-176/DIS-188 source is pending. DIS-188 covers
 only default-role selection; it does not complete the broader Roles story or
 parent DIS-63.
 
+## Named role-member view (DIS-196)
+
+Web lets a person select a role by UUID and view its current assignments in
+Servers order. Users display names label the rows; missing profiles keep the
+assignment visible with **Nombre no disponible** and the account ID. Assignment
+refresh and paging are distinct from name-only retry. Selection remains visible
+across catalog paging, and terminal access loss clears the member view.
+
+Automated coverage is in
+[RolesPanel.members.test.tsx](../src/features/servers/RolesPanel.members.test.tsx)
+and the [Shared named-member suite](../../../packages/shared/src/roles/useNamedRoleMembers.test.ts).
+The [role UI guide](../../../docs/roles-ui.md#named-member-view) and
+[Shared role guide](../../../docs/roles-shared.md#named-role-member-state) record
+the behavior and public Gateway contracts. Web and Android evidence are tracked
+separately from component tests and Gateway acceptance in the DIS-196 verification
+record.
+
 ## Server creation with optional icon (DIS-265)
 
 Web server creation offers an optional JPEG, PNG, or WebP file up to 5 MiB.
