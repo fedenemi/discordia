@@ -187,6 +187,9 @@ async def get_server_navigation(
     Deletion hints describe current role grants, never permission leases. Message
     moderation requires visibility plus moderation, or owner/admin authority;
     Communications still checks channel access and authorship on every deletion.
+    Ban capability needs owner/admin authority or ban_members, without a visibility
+    prerequisite. It is not target-specific: a ban command rechecks current
+    membership, permission, hierarchy, and target state.
     Categories and each channel's category ID are returned together so clients
     can regroup after a reload, while null continues to mean synthetic General.
     """
@@ -202,10 +205,7 @@ async def get_server_navigation(
     is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
     return ServerNavigationResponse(
         server=NavigationServerResponse(id=server.id, name=server.name, icon_url=server.icon_url),
-        categories=[
-            NavigationCategoryResponse(id=category.id, name=category.name)
-            for category in categories
-        ],
+        categories=[NavigationCategoryResponse(id=c.id, name=c.name) for c in categories],
         channels=[
             NavigationChannelResponse(
                 id=channel.id,
@@ -221,6 +221,7 @@ async def get_server_navigation(
         can_manage_messages=is_owner
         or "administrator" in permissions
         or {"view_channels", "manage_messages"} <= permissions,
+        can_ban_members=is_owner or bool(permissions & {"administrator", "ban_members"}),
     )
 
 

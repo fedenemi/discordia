@@ -10,6 +10,7 @@ import json
 import os
 import runpy
 import sys
+import urllib.parse
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -20,6 +21,9 @@ ACTORS = {
     "moderator": "00000000-0000-4000-8000-000000000276",
     "member": "00000000-0000-4000-8000-000000000277",
     "administrator": "00000000-0000-4000-8000-000000000278",
+    "ban_moderator": "00000000-0000-4000-8000-000000000279",
+    "role_manager": "00000000-0000-4000-8000-000000000280",
+    "unassigned": "00000000-0000-4000-8000-000000000281",
 }
 request = ADMIN["request"]
 
@@ -45,33 +49,50 @@ async def database():
     )
 
 
+async def seed_roles(connection, server):
+    """Create explicit fixture grants inside the membership seeding transaction."""
+    roles = {
+        name: uuid4()
+        for name in (
+            "view_channels",
+            "manage_messages",
+            "administrator",
+            "ban_members",
+            "manage_roles",
+        )
+    }
+    for position, (permission, role) in enumerate(roles.items(), start=1):
+        await connection.execute(
+            "INSERT INTO roles (id, server_id, name, hierarchy_position) VALUES ($1,$2,$3,$4)",
+            role,
+            server,
+            permission,
+            position,
+        )
+        await connection.execute(
+            "INSERT INTO role_permissions (role_id, permission) VALUES ($1,$2)", role, permission
+        )
+    return roles
+
+
 async def seed_members(state):
     """Commit separate visibility/moderation grants without any sending grant."""
     connection = await database()
     server = UUID(state["server_id"])
-    roles = {name: uuid4() for name in ("view_channels", "manage_messages", "administrator")}
+    state["memberships"] = {}
     try:
         async with connection.transaction():
-            for position, (permission, role) in enumerate(roles.items(), start=1):
-                await connection.execute(
-                    "INSERT INTO roles (id, server_id, name, hierarchy_position) "
-                    "VALUES ($1,$2,$3,$4)",
-                    role,
-                    server,
-                    permission,
-                    position,
-                )
-                await connection.execute(
-                    "INSERT INTO role_permissions (role_id, permission) VALUES ($1,$2)",
-                    role,
-                    permission,
-                )
+            roles = await seed_roles(connection, server)
             for actor, grants in (
                 ("moderator", ("view_channels", "manage_messages")),
                 ("member", ("view_channels",)),
                 ("administrator", ("administrator",)),
+                ("ban_moderator", ("ban_members",)),
+                ("role_manager", ("manage_roles",)),
+                ("unassigned", ()),
             ):
                 membership = uuid4()
+                state["memberships"][actor] = str(membership)
                 await connection.execute(
                     "INSERT INTO memberships (id, server_id, user_id) VALUES ($1,$2,$3)",
                     membership,
@@ -87,6 +108,7 @@ async def seed_members(state):
                         roles[grant],
                     )
         state["moderation_role"] = str(roles["manage_messages"])
+        state["ban_role"] = str(roles["ban_members"])
     finally:
         await connection.close()
 
@@ -125,14 +147,17 @@ def navigation(state, actor, extra_headers=None):
         "channels",
         "can_delete_channels",
         "can_manage_messages",
+        "can_ban_members",
     }, "Unexpected navigation contract"
     assert isinstance(body["can_manage_messages"], bool), "Moderation hint must be boolean"
+    assert isinstance(body["can_ban_members"], bool), "Ban hint must be boolean"
     return body
 
 
 def verify():
     """Distinguish moderation from management and reject forged client identity."""
     state = json.loads(STATE.read_text())
+    before = asyncio.run(business_state(state))
     path = f"/api/v1/servers/{state['server_id']}"
     for actor in ("owner", "moderator", "administrator"):
         body = navigation(state, actor)
@@ -154,6 +179,95 @@ def verify():
     assert request("GET", f"/api/v1/servers/{uuid4()}", token=state["owner"])[0] == 404, (
         "Missing server was discoverable"
     )
+    verify_roster(state)
+    assert asyncio.run(business_state(state)) == before, "Reads changed business data"
+
+
+async def business_state(state):
+    """Compare every owned fixture row, including versions and outbox intents."""
+    connection = await database()
+    result = {}
+    try:
+        for table in ("servers", "memberships", "roles", "membership_roles", "community_outbox"):
+            column = "id" if table == "servers" else "server_id"
+            rows = await connection.fetch(
+                f"SELECT to_jsonb(t)::text FROM {table} t WHERE {column}=$1 "
+                "ORDER BY to_jsonb(t)::text",
+                UUID(state["server_id"]),
+            )
+            result[table] = [row[0] for row in rows]
+        rows = await connection.fetch(
+            "SELECT to_jsonb(p)::text FROM role_permissions p WHERE role_id IN "
+            "(SELECT id FROM roles WHERE server_id=$1) ORDER BY to_jsonb(p)::text",
+            UUID(state["server_id"]),
+        )
+        result["role_permissions"] = [row[0] for row in rows]
+        return result
+    finally:
+        await connection.close()
+
+
+def roster(state, actor, cursor=None):
+    """Require only bounded identity references through the actual Gateway."""
+    query = {"limit": 2}
+    if cursor is not None:
+        query["cursor"] = cursor
+    path = f"/api/v1/servers/{state['server_id']}/members?" + urllib.parse.urlencode(query)
+    status, page, headers = request("GET", path, token=state[actor])
+    assert status == 200, "Authorized roster read failed"
+    assert headers["Cache-Control"] == "no-store", "Roster must not be cached"
+    assert set(page) == {"server_id", "access_version", "members", "next_cursor"}
+    assert type(page["access_version"]) is str and int(page["access_version"]) > 0
+    assert len(page["members"]) <= 2
+    assert all(set(m) == {"membership_id", "user_id"} for m in page["members"])
+    return page
+
+
+def verify_roster(state):
+    """Keep ban selection independent from privileged role/permission disclosure."""
+    base = f"/api/v1/servers/{state['server_id']}"
+    for actor in ACTORS:
+        hint = navigation(state, actor)["can_ban_members"]
+        assert hint is (actor in {"owner", "administrator", "ban_moderator"})
+        if actor in {"owner", "administrator", "role_manager", "ban_moderator"}:
+            cursor, members, pages = None, [], 0
+            while True:
+                page = roster(state, actor, cursor)
+                members.extend(page["members"])
+                pages += 1
+                assert pages < 10, "Roster continuation did not terminate"
+                cursor = page["next_cursor"]
+                if cursor is None:
+                    break
+            assert {m["user_id"] for m in members} == set(ACTORS.values())
+            assert len(members) == len(ACTORS), "Roster duplicated a current member"
+        else:
+            assert_denial(state, actor, base + "/members?cursor=invalid", 403)
+        target = state["memberships"]["unassigned"]
+        path = base + f"/members/{target}/roles"
+        if actor in {"owner", "administrator", "role_manager"}:
+            status, body, headers = request("GET", path, token=state[actor])
+            assert status == 200 and body["assigned_role_ids"] == []
+            assert headers["Cache-Control"] == "no-store"
+        else:
+            assert_denial(state, actor, path + "?cursor=invalid", 403)
+    state["ban_cursor"] = roster(state, "ban_moderator")["next_cursor"]
+    assert_denial(state, "ban_moderator", base + f"/members/{uuid4()}/roles?cursor=invalid", 403)
+    assert_denial(state, "ban_moderator", base + f"/roles/{uuid4()}/members", 403)
+    assert_denial(state, "ban_moderator", base + "/members?cursor=invalid", 422)
+    STATE.write_text(json.dumps(state))
+
+
+def assert_denial(state, actor, path, expected):
+    """Check safe Servers errors without printing sessions or response payloads."""
+    status, body, headers = request("GET", path, token=state[actor])
+    assert status == expected, "Unexpected moderation read denial"
+    assert set(body) == {"detail"}, "Unexpected denial envelope"
+    if expected == 403:
+        assert body["detail"] == "Missing required permission"
+    elif expected == 404:
+        assert body["detail"] == "Server not found"
+    assert headers["Cache-Control"] == "no-store", "Denied read must not be cached"
 
 
 async def revoke(state):
@@ -173,6 +287,45 @@ def revoked():
     state = json.loads(STATE.read_text())
     asyncio.run(revoke(state))
     assert navigation(state, "moderator")["can_manage_messages"] is False, "Stale moderation hint"
+    verify_ban_revocations(state)
+
+
+async def change_ban_authority(state, change):
+    """Commit controlled fixture changes without touching another stack's data."""
+    connection = await database()
+    role, membership = UUID(state["ban_role"]), UUID(state["memberships"]["ban_moderator"])
+    try:
+        async with connection.transaction():
+            if change == "grant":
+                await connection.execute("DELETE FROM role_permissions WHERE role_id=$1", role)
+            elif change == "assignment":
+                await connection.execute(
+                    "INSERT INTO role_permissions (role_id,permission) VALUES ($1,'ban_members')",
+                    role,
+                )
+                await connection.execute(
+                    "DELETE FROM membership_roles WHERE membership_id=$1", membership
+                )
+            else:
+                await connection.execute("DELETE FROM memberships WHERE id=$1", membership)
+    finally:
+        await connection.close()
+
+
+def verify_ban_revocations(state):
+    """Fresh reads lose authority after grant, assignment, and membership removal."""
+    base = f"/api/v1/servers/{state['server_id']}"
+    for change in ("grant", "assignment", "membership"):
+        asyncio.run(change_ban_authority(state, change))
+        before = asyncio.run(business_state(state))
+        status = 404 if change == "membership" else 403
+        cursor = urllib.parse.quote(state["ban_cursor"])
+        assert_denial(state, "ban_moderator", base + "/members?cursor=" + cursor, status)
+        if change == "membership":
+            assert_denial(state, "ban_moderator", base, 404)
+        else:
+            assert navigation(state, "ban_moderator")["can_ban_members"] is False
+        assert asyncio.run(business_state(state)) == before, "Denied reads changed business data"
 
 
 if __name__ == "__main__":
