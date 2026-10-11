@@ -16,6 +16,7 @@ import {
   type ServerSummary,
   type ServersAdapter,
   type RolesAdapter,
+  type ModerationAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type ServerUnreadSnapshot,
@@ -31,6 +32,7 @@ import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { VoicePresenceList } from './VoicePresenceList';
 import { DefaultRolePanel } from './DefaultRolePanel';
 import { RolesPanel } from './RolesPanel';
+import { ModerationPanel } from './ModerationPanel';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -224,6 +226,7 @@ export function ServerDetails({
   id,
   adapter,
   rolesAdapter,
+  moderationAdapter,
   back,
   openChannel,
   invitationsAdapter,
@@ -233,6 +236,7 @@ export function ServerDetails({
 }: AdapterProps & {
   id: string;
   rolesAdapter: RolesAdapter;
+  moderationAdapter?: ModerationAdapter;
   back: () => void;
   openChannel: (channelId: string) => void;
   invitationsAdapter?: InvitationsAdapter;
@@ -347,6 +351,14 @@ export function ServerDetails({
               </button>
             </div>
           </header>
+          {moderationAdapter && (
+            <ModerationPanel
+              serverId={state.data.id}
+              adapter={moderationAdapter}
+              enabled={state.data.canBanMembers === true && !state.error}
+              refreshNavigation={state.retry}
+            />
+          )}
           {showDefaultRole && (
             <div className="default-role-panel-host">
               <button type="button" onClick={() => setShowDefaultRole(false)}>
