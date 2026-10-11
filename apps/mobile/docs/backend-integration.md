@@ -7,6 +7,10 @@ backend service publishes an approved, versioned contract.
 
 ## Current readiness
 
+The member moderation panel consumes DIS-278 navigation/roster and DIS-212 ban
+contracts through Gateway. The [moderation guide](../../../docs/moderation-ui.md)
+owns the shared client contract, recovery rules, and current acceptance evidence.
+
 Discordia has persistence models, migrations, health checks, local Compose
 wiring, gateway routing infrastructure, and approved Users session and recovery
 contracts. Mobile registration, login, refresh, restoration, logout, recovery
