@@ -55,6 +55,7 @@ import { InvitationsPanel } from './InvitationsPanel';
 import { DefaultRolePanel } from './DefaultRolePanel';
 import { RolesPanel } from './RolesPanel';
 import { MemberRolesPanel } from './MemberRolesPanel';
+import { ModerationPanel } from './ModerationPanel';
 import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
 import { mobileRolesAdapter } from '../../core/mobileRolesAdapter';
@@ -341,6 +342,11 @@ export function ServerDetails({
               onClose={closeMemberRoles}
             />
           )}
+          <ModerationPanel
+            serverId={state.data.id}
+            enabled={state.data.canBanMembers === true && !state.error}
+            refreshNavigation={state.retry}
+          />
           <InvitationsPanel serverId={state.data.id} />
           <ServerButton
             title="Crear canal"

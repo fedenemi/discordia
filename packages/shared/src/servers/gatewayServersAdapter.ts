@@ -269,7 +269,8 @@ function parseDetailWithCategories(
     (value.can_delete_channels !== undefined &&
       typeof value.can_delete_channels !== 'boolean') ||
     ('can_manage_messages' in value &&
-      typeof value.can_manage_messages !== 'boolean')
+      typeof value.can_manage_messages !== 'boolean') ||
+    ('can_ban_members' in value && typeof value.can_ban_members !== 'boolean')
   ) {
     throw unexpectedResponse();
   }
@@ -282,6 +283,7 @@ function parseDetailWithCategories(
     categories,
     channels: value.channels.map(parseChannel),
     canManageMessages: value.can_manage_messages === true,
+    canBanMembers: value.can_ban_members === true,
     ...(typeof value.can_delete_channels === 'boolean'
       ? { canDeleteChannels: value.can_delete_channels }
       : {}),

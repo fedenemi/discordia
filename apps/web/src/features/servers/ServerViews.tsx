@@ -19,6 +19,7 @@ import {
   type RolesAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
+  type ModerationAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type ServerUnreadSnapshot,
@@ -35,6 +36,7 @@ import { VoicePresenceList } from './VoicePresenceList';
 import { DefaultRolePanel } from './DefaultRolePanel';
 import { RolesPanel } from './RolesPanel';
 import { MemberRolesEntry } from './MemberRolesEntry';
+import { ModerationPanel } from './ModerationPanel';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -231,6 +233,7 @@ export function ServerDetails({
   roleMemberNamesReader,
   memberRolesAdapter,
   profileNamesReader,
+  moderationAdapter,
   back,
   openChannel,
   invitationsAdapter,
@@ -243,6 +246,7 @@ export function ServerDetails({
   roleMemberNamesReader?: ProfileNamesReader;
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
+  moderationAdapter?: ModerationAdapter;
   back: () => void;
   openChannel: (channelId: string) => void;
   invitationsAdapter?: InvitationsAdapter;
@@ -366,6 +370,14 @@ export function ServerDetails({
               </button>
             </div>
           </header>
+          {moderationAdapter && (
+            <ModerationPanel
+              serverId={state.data.id}
+              adapter={moderationAdapter}
+              enabled={state.data.canBanMembers === true && !state.error}
+              refreshNavigation={state.retry}
+            />
+          )}
           {showDefaultRole && (
             <div className="default-role-panel-host">
               <button type="button" onClick={() => setShowDefaultRole(false)}>
