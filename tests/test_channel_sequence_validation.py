@@ -289,6 +289,7 @@ async def test_repository_checks_exact_message_in_primary_snapshot_transaction(
 ) -> None:
     client, session = _mock_session_context()
     database = MagicMock()
+    database.server_streams.find_one = AsyncMock(return_value=None)
     database.channel_streams.find_one = AsyncMock(return_value=stream)
     database.messages.find_one = AsyncMock(return_value=message)
     repository = MessageRepository(database=database, client=client)
