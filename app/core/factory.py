@@ -14,6 +14,7 @@ from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
 from app.integrations.object_storage import build_server_icon_storage
 from app.integrations.rabbitmq import RabbitMqCommunityTransport
+from app.modules.community.bans_router import router as bans_router
 from app.modules.community.community_events import (
     ChannelDeletionAcknowledgementHandler,
     CommunityOutboxPublisherWorker,
@@ -135,6 +136,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tags=["servers"],
     )
     application.include_router(internal_community_router, tags=["internal"])
+    application.include_router(bans_router, prefix="/api/v1/servers", tags=["servers"])
     _install_exact_role_revision_openapi_bound(application)
 
     return _preserve_exact_role_version_openapi_limit(application)
