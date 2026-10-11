@@ -1,0 +1,69 @@
+"""Expose durable server bans through the existing Gateway identity boundary.
+
+Transport validates command shape and translates retained audit state. The shared
+moderation service owns permission, hierarchy, retry and transaction decisions;
+HTTP success does not wait for asynchronous membership-removal consumers.
+"""
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Response
+
+from app.modules.community.deps import get_ban_service, get_current_user_id
+from app.modules.community.moderation import ModerationService
+from app.modules.community.schemas import CreateServerBanRequest, ServerBanResponse
+
+router = APIRouter()
+Actor = Annotated[UUID, Depends(get_current_user_id)]
+Moderation = Annotated[ModerationService, Depends(get_ban_service)]
+
+
+@router.post(
+    "/{server_id}/bans",
+    response_model=ServerBanResponse,
+    status_code=201,
+    summary="Ban a current member and prevent invitation reentry",
+    responses={
+        200: {"description": "Exact command replay", "model": ServerBanResponse},
+        403: {"description": "Missing required permission or target hierarchy"},
+        404: {"description": "Server ban unavailable"},
+        409: {"description": "Server ban command conflict"},
+    },
+)
+async def apply_server_ban_endpoint(
+    server_id: UUID,
+    body: CreateServerBanRequest,
+    actor: Actor,
+    moderation: Moderation,
+    response: Response,
+) -> ServerBanResponse:
+    """Acknowledge the committed ban or its retained exact replay, never delivery."""
+    result, created = await moderation.apply_ban(
+        server_id, actor, body.user_id, request_id=body.request_id, reason=body.reason
+    )
+    response.status_code = 201 if created else 200
+    response.headers["Cache-Control"] = "no-store"
+    return ServerBanResponse.model_validate(result)
+
+
+@router.get(
+    "/{server_id}/bans/{user_id}/current",
+    response_model=ServerBanResponse,
+    summary="Read a user's active server ban",
+    responses={
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server ban unavailable"},
+    },
+)
+async def get_current_server_ban_endpoint(
+    server_id: UUID,
+    user_id: UUID,
+    actor: Actor,
+    moderation: Moderation,
+    response: Response,
+) -> ServerBanResponse:
+    """Read audit state with current authority after target membership deletion."""
+    result = await moderation.current_ban(server_id, actor, user_id)
+    response.headers["Cache-Control"] = "no-store"
+    return ServerBanResponse.model_validate(result)
