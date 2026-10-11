@@ -1,6 +1,6 @@
-"""Expose bodyless, Gateway-authenticated member role-management read routes.
+"""Expose bodyless, Gateway-authenticated roster and privileged member reads.
 
-These routes keep the new privileged metadata capability separate from the
+These routes keep roster selection and privileged role metadata separate from the
 existing community router, which already owns the unrelated navigation and
 mutation endpoints. They validate bounded transport input, pass only the
 trusted Gateway identity to the application service, and keep scoped successes
@@ -31,9 +31,10 @@ DbSession = Annotated[AsyncSession, Depends(get_session)]
 @router.get(
     "/{server_id}/members",
     response_model=RoleManagementMemberPage,
-    summary="List current server members for role management",
+    summary="List current server members for role management or moderation",
     description=(
-        "Require the current owner, administrator, or manage_roles grant. Return current "
+        "Require the current owner, administrator, manage_roles, or ban_members grant. "
+        "Roster access grants no member-role or permission-detail access. Return current "
         "membership IDs and user IDs in ascending (joined_at, membership UUID) order, "
         "including members without assignments. Each page is one database snapshot; no "
         "roster lock survives between requests. Continue with next_cursor only at the same "
