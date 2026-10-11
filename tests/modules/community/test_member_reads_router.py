@@ -1,5 +1,6 @@
 """Privileged reads use trusted actors and cache-safe exact route families."""
 
+from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, patch
 from uuid import uuid4
 
@@ -197,3 +198,40 @@ def test_openapi_describes_partial_pages_and_presentation_limits(settings):
     assert "every" in text and "page" in text and "partial" in text
     text = str(components["MemberPermissionPresentation"]).lower()
     assert "server" in text and "channel" in text and "execution" in text and "mute" in text
+
+
+@pytest.mark.parametrize("privileged", [False, True])
+async def test_ban_only_router_uses_distinct_service_authority(client, privileged):
+    actor, server_id, member_id = uuid4(), uuid4(), uuid4()
+    path = f"/api/v1/servers/{server_id}/members"
+    if privileged:
+        path += f"/{member_id}/roles?cursor=invalid"
+    with (
+        patch(
+            "app.modules.community.repository.find_server_for_member",
+            return_value=SimpleNamespace(id=server_id, access_version=1),
+        ),
+        patch(
+            "app.modules.community.repository.get_effective_permissions",
+            return_value=(False, {"ban_members"}),
+        ),
+        patch(
+            "app.modules.community.role_repository.find_member_read_actor_membership_id",
+            return_value=uuid4(),
+        ),
+        patch(
+            "app.modules.community.role_repository.read_member_read_page",
+            return_value=([(member_id, uuid4())], False),
+        ),
+        patch("app.modules.community.role_repository.find_member_read_target") as target,
+    ):
+        response = await client.get(path, headers={"X-Discordia-User-Id": str(actor)})
+    assert response.headers["Cache-Control"] == "no-store"
+    target.assert_not_awaited()
+    if privileged:
+        assert response.status_code == 403
+        assert response.json() == {"detail": "Missing required permission"}
+    else:
+        assert response.status_code == 200
+        assert set(response.json()) == PAGE_FIELDS
+        assert set(response.json()["members"][0]) == {"membership_id", "user_id"}
