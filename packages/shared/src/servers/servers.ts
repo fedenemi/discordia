@@ -29,6 +29,8 @@ export type ServerDetail = ServerSummary &
     canDeleteChannels?: boolean;
     /** Presentation only; Communications checks current authority on every deletion. */
     canManageMessages?: boolean;
+    /** Presentation only; Servers rechecks current authority and target hierarchy. */
+    canBanMembers?: boolean;
   }>;
 
 export type ServerIconUpload =
@@ -60,7 +62,7 @@ const SERVER_ICON_MIME_TYPES = new Set([
   'image/webp',
 ]);
 
-/** Create a client id for one logical server creation, not for each retry. */
+/** Create a client id for one logical command, not for each retry. */
 export function createServerRequestId(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();

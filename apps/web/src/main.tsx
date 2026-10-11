@@ -4,6 +4,7 @@ import {
   clearActiveSession,
   createGatewayProfileNamesReader,
   createGatewayRolesAdapter,
+  createGatewayModerationAdapter,
   createGatewayLogin,
   createGatewayLogout,
   createGatewayProfileReader,
@@ -55,6 +56,7 @@ const webVoicePresenceAdapter = createWebVoicePresenceAdapter(apiBaseUrl);
 const gatewayServersAdapter = createWebServersAdapter(apiBaseUrl);
 const gatewayRolesAdapter = createGatewayRolesAdapter({ apiBaseUrl });
 const gatewayProfileNamesReader = createGatewayProfileNamesReader(apiBaseUrl);
+const gatewayModerationAdapter = createGatewayModerationAdapter({ apiBaseUrl });
 const gatewayProfileReader = createGatewayProfileReader(apiBaseUrl);
 const resolveWebSessionIdentity =
   createWebSessionIdentityResolver(gatewayProfileReader);
@@ -116,6 +118,7 @@ async function start(rootElement: HTMLElement) {
           roleMemberNamesReader={gatewayProfileNamesReader}
           memberRolesAdapter={gatewayRolesAdapter}
           profileNamesReader={gatewayProfileNamesReader}
+          moderationAdapter={gatewayModerationAdapter}
           messagesAdapter={webChannelMessagesAdapter}
           voicePresenceAdapter={webVoicePresenceAdapter}
           invitationsAdapter={gatewayInvitationsAdapter}

@@ -1,0 +1,319 @@
+import { useState } from 'react';
+import {
+  getActiveSession,
+  useServerModeration,
+  type ModerationAdapter,
+} from '@discordia/shared';
+import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { getMobileModerationAdapter } from '../../core/mobileModerationAdapter';
+import { ServerButton } from './ServerControls';
+
+type Props = {
+  serverId: string;
+  enabled: boolean;
+  refreshNavigation: () => void;
+  adapter?: ModerationAdapter;
+};
+type State = ReturnType<typeof useServerModeration>;
+
+export function ModerationPanel(props: Props) {
+  const [opened, setOpened] = useState(false);
+  const [open, setOpen] = useState(false);
+  return (
+    <View>
+      {props.enabled && (
+        <ServerButton
+          title="Moderación"
+          onPress={() => {
+            setOpened(true);
+            setOpen(true);
+          }}
+        />
+      )}
+      {opened && (
+        <ModerationWorkspace {...props} open={open} close={() => setOpen(false)} />
+      )}
+    </View>
+  );
+}
+
+/** Preserve the shared owner when either modal closes; an uncertain dispatched
+ * command remains frozen until reconciliation, exact retry, or login retirement.
+ */
+function ModerationWorkspace({
+  open,
+  close,
+  adapter = getMobileModerationAdapter(),
+  ...props
+}: Props & { open: boolean; close: () => void }) {
+  const state = useServerModeration(
+    props.serverId,
+    adapter,
+    props.enabled,
+    props.refreshNavigation,
+  );
+  const visible = open && props.enabled;
+  return (
+    <>
+      <Modal
+        visible={visible && !state.ban.selected}
+        animationType="slide"
+        onRequestClose={close}>
+        <RosterPanel state={state} close={close} />
+      </Modal>
+      <Modal
+        visible={visible && state.available && Boolean(state.ban.selected)}
+        animationType="slide"
+        onRequestClose={() => {
+          if (!state.ban.busy) {
+            if (state.ban.uncertain) close();
+            else state.ban.cancel();
+          }
+        }}>
+        <BanConfirmation state={state} close={close} />
+      </Modal>
+    </>
+  );
+}
+
+function RosterPanel({ state, close }: { state: State; close: () => void }) {
+  return (
+    <ScrollView contentContainerStyle={styles.panel}>
+      <Text accessibilityRole="header" style={styles.title}>
+        Moderación de miembros
+      </Text>
+      <ServerButton title="Cerrar moderación" onPress={close} disabled={state.ban.busy} />
+      {!state.available ? (
+        <Text accessibilityRole="alert" style={styles.error}>
+          La moderación ya no está disponible. Actualizá el servidor.
+        </Text>
+      ) : (
+        <ModerationMembers state={state} />
+      )}
+      {Boolean(state.ban.notice) && (
+        <Text accessibilityLiveRegion="polite" style={styles.text}>
+          {state.ban.notice}
+        </Text>
+      )}
+    </ScrollView>
+  );
+}
+
+function ModerationMembers({ state }: { state: State }) {
+  return (
+    <View style={styles.group}>
+      <RosterFeedback state={state} />
+      <RosterControls state={state} />
+      <MemberRows state={state} />
+    </View>
+  );
+}
+
+function RosterFeedback({ state }: { state: State }) {
+  const members = state.members;
+  return (
+    <View style={styles.group}>
+      <Text style={styles.text}>
+        Elegí un miembro. Los permisos y la jerarquía determinan a quién podés banear.
+      </Text>
+      {members.loading && (
+        <Text accessibilityLiveRegion="polite" style={styles.text}>
+          Cargando miembros…
+        </Text>
+      )}
+      {members.error && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {members.error.message}
+        </Text>
+      )}
+      {members.stale && <Text style={styles.text}>La lista está desactualizada.</Text>}
+      {members.loaded && members.members.length === 0 && (
+        <Text style={styles.text}>No hay miembros en la página cargada.</Text>
+      )}
+      {members.namesError && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          No pudimos consultar todos los nombres. Los miembros sin nombre no se pueden
+          seleccionar.
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function RosterControls({ state }: { state: State }) {
+  const members = state.members;
+  const locked = state.ban.busy || state.ban.uncertain;
+  return (
+    <>
+      <ServerButton
+        title="Actualizar miembros"
+        disabled={members.loading || locked}
+        onPress={() => void members.refresh()}
+      />
+      {members.namesError && (
+        <ServerButton
+          title="Reintentar nombres"
+          disabled={members.loading || locked}
+          onPress={() => void members.retryNames()}
+        />
+      )}
+      {members.nextCursor && (
+        <ServerButton
+          title="Cargar más miembros"
+          disabled={members.loading || locked}
+          onPress={members.loadMore}
+        />
+      )}
+      {members.loaded && (
+        <Text style={styles.text}>
+          {members.nextCursor
+            ? 'Lista parcial; hay más miembros.'
+            : 'Fin de las páginas disponibles.'}
+        </Text>
+      )}
+    </>
+  );
+}
+
+function MemberRows({ state }: { state: State }) {
+  const members = state.members;
+  const locked = state.ban.busy || state.ban.uncertain;
+  return (
+    <>
+      {members.members.map(member => (
+        <View key={member.membershipId} style={styles.member}>
+          <Text style={styles.name}>{member.displayName ?? 'Nombre no disponible'}</Text>
+          <Text selectable style={styles.identity}>
+            {member.userId}
+          </Text>
+          {member.userId !== getActiveSession()?.identity.userId && (
+            <ServerButton
+              title="Banear"
+              accessibilityLabel={`Banear a ${member.displayName ?? member.userId}`}
+              destructive
+              disabled={!member.displayName || locked || members.loading || members.stale}
+              onPress={() => state.ban.select(member)}
+            />
+          )}
+        </View>
+      ))}
+    </>
+  );
+}
+
+function BanConfirmation({ state, close }: { state: State; close: () => void }) {
+  const ban = state.ban;
+  return (
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.panel}>
+      <Text accessibilityRole="header" style={styles.title}>
+        Confirmar baneo
+      </Text>
+      <Text style={styles.name}>Vas a banear a {ban.selected?.displayName}.</Text>
+      <Text selectable style={styles.identity}>
+        {ban.selected?.userId}
+      </Text>
+      <Text style={styles.text}>
+        Perderá acceso al servidor y no podrá volver con invitaciones mientras el baneo
+        esté activo. La acción afecta al usuario aunque salga y vuelva a unirse.
+      </Text>
+      <BanReason state={state} />
+      <BanActions state={state} close={close} />
+    </ScrollView>
+  );
+}
+
+function BanReason({ state }: { state: State }) {
+  const ban = state.ban;
+  return (
+    <>
+      <Text nativeID="ban-reason-label" style={styles.name}>
+        Motivo (opcional)
+      </Text>
+      <TextInput
+        accessibilityLabel="Motivo (opcional)"
+        accessibilityLabelledBy="ban-reason-label"
+        accessibilityHint="Hasta 500 caracteres"
+        multiline
+        value={ban.reason}
+        onChangeText={ban.setReason}
+        editable={!ban.busy && !ban.uncertain}
+        style={styles.input}
+      />
+      <Text style={styles.text}>Hasta 500 caracteres.</Text>
+      {Boolean(ban.error) && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {ban.error}
+        </Text>
+      )}
+      {ban.busy && (
+        <Text accessibilityLiveRegion="polite" style={styles.text}>
+          Consultando la acción…
+        </Text>
+      )}
+    </>
+  );
+}
+
+function BanActions({ state, close }: { state: State; close: () => void }) {
+  const ban = state.ban;
+  return (
+    <>
+      {!ban.uncertain && (
+        <ServerButton title="Cancelar" disabled={ban.busy} onPress={ban.cancel} />
+      )}
+      {ban.uncertain && (
+        <ServerButton
+          title="Consultar estado"
+          disabled={ban.busy}
+          onPress={() => void ban.reconcile()}
+        />
+      )}
+      <ServerButton
+        title={
+          ban.busy
+            ? 'Esperando…'
+            : ban.uncertain
+              ? 'Reintentar la misma acción'
+              : 'Banear miembro'
+        }
+        destructive
+        disabled={ban.busy}
+        onPress={() => void ban.submit()}
+      />
+      {ban.uncertain && (
+        <ServerButton
+          title="Cerrar y resolver después"
+          disabled={ban.busy}
+          onPress={close}
+        />
+      )}
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  panel: {
+    flexGrow: 1,
+    padding: 24,
+    paddingTop: 48,
+    gap: 16,
+    backgroundColor: '#1B1B29',
+  },
+  group: { gap: 14 },
+  title: { color: '#F5F5FA', fontSize: 24, fontWeight: '700' },
+  name: { color: '#F5F5FA', fontSize: 18, fontWeight: '600' },
+  text: { color: '#BABACC', fontSize: 16, lineHeight: 24 },
+  identity: { color: '#BABACC', fontSize: 13 },
+  error: { color: '#FFB5BE', fontSize: 16 },
+  member: { gap: 8, paddingVertical: 12, borderBottomWidth: 1, borderColor: '#4A4960' },
+  input: {
+    color: '#F5F5FA',
+    backgroundColor: '#151521',
+    minHeight: 100,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#6E6B92',
+    borderRadius: 12,
+    textAlignVertical: 'top',
+  },
+});
