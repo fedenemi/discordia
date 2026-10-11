@@ -29,13 +29,14 @@ same identity boundary, not a separate service.
 
 Communications owns `discordia_communications`. Its migration identity has
 `readWrite` and `dbAdmin` for versioned data changes and index management. The
-runtime identity has a custom role with CRUD on `channel_streams`, `messages`,
-and `message_outbox`, read-only `_schema_migrations`, and database-level
+runtime identity has a custom role with CRUD on `server_streams`,
+`channel_streams`, `messages`, and `message_outbox`, read-only
+`_schema_migrations`, and database-level
 `listCollections` for the API readiness check. It cannot administer
 collections/indexes or write migration history. Authenticated bootstrap can narrow
-the known former `readWrite` assignment or add this one readiness privilege to
-the exact previous custom role after verifying existing identities; unexpected
-roles or privileges fail closed.
+the known former `readWrite` assignment or upgrade an exact previous custom role
+with the readiness or server-fence privilege after verifying existing identities;
+unexpected roles or privileges fail closed.
 
 Only one Communications migration job may run at a time because the current
 runner does not implement a distributed lock.
