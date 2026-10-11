@@ -196,6 +196,36 @@ class TestGetServerNavigation:
         assert navigation.channels[0].category_id is None
 
 
+@pytest.mark.parametrize(
+    ("is_owner", "permissions", "expected"),
+    [
+        (True, set(), True),
+        (False, {"administrator"}, True),
+        (False, {"ban_members"}, True),
+        (False, {"ban_members", "view_channels"}, True),
+        (False, {"manage_roles"}, False),
+        (False, {"view_channels"}, False),
+        (False, set(), False),
+    ],
+)
+async def test_navigation_ban_hint_requires_no_visibility_or_role_management(
+    is_owner, permissions, expected
+):
+    server = SimpleNamespace(id=uuid4(), name="Moderation", icon_url=None)
+    with (
+        patch("app.modules.community.repository.find_server_for_member", return_value=server),
+        patch("app.modules.community.repository.find_categories_by_server", return_value=[]),
+        patch("app.modules.community.repository.find_channels_by_server", return_value=[]),
+        patch(
+            "app.modules.community.repository.get_effective_permissions",
+            return_value=(is_owner, permissions),
+        ) as grants,
+    ):
+        navigation = await get_server_navigation(AsyncMock(), uuid4(), server.id)
+    assert navigation.can_ban_members is expected
+    grants.assert_awaited_once()
+
+
 class TestListMemberServers:
     """A list page is derived from current memberships, not client-held IDs."""
 
