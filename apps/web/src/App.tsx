@@ -15,6 +15,7 @@ import {
   type ProfileUpdater,
   type ServersAdapter,
   type RolesAdapter,
+  type ModerationAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type UnreadAdapter,
@@ -47,6 +48,7 @@ type AppProps = Readonly<{
   profileUpdater?: ProfileUpdater;
   serversAdapter?: ServersAdapter;
   rolesAdapter: RolesAdapter;
+  moderationAdapter?: ModerationAdapter;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
@@ -136,6 +138,7 @@ export function App({
   profileUpdater,
   serversAdapter,
   rolesAdapter,
+  moderationAdapter,
   messagesAdapter,
   invitationsAdapter,
   unreadAdapter,
@@ -243,6 +246,7 @@ export function App({
         logoutError={auth.error}
         adapter={serversAdapter}
         rolesAdapter={rolesAdapter}
+        moderationAdapter={moderationAdapter}
         messagesAdapter={messagesAdapter}
         invitationsAdapter={invitationsAdapter}
         unreadAdapter={unreadAdapter}
