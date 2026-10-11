@@ -200,6 +200,40 @@ class CreateMemberMuteRequest(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class CreateServerBanRequest(BaseModel):
+    """Identify a user-scoped command; Gateway alone supplies its actor."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: UUID
+    request_id: UUID
+    reason: str | None = Field(default=None, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def reason_must_not_contain_null_bytes(cls, value: str | None) -> str | None:
+        """Reject text PostgreSQL cannot store before starting the ban transaction."""
+        if value is not None and "\x00" in value:
+            raise ValueError("Reason must not contain null bytes")
+        return value
+
+
+class ServerBanResponse(BaseModel):
+    """Expose retained user-scoped ban audit after its membership is removed."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    id: UUID
+    server_id: UUID
+    user_id: UUID
+    created_by_user_id: UUID
+    request_id: UUID
+    reason: str | None
+    created_at: datetime
+    revoked_at: datetime | None
+    revoked_by_user_id: UUID | None
+
+
 class MemberMuteResponse(BaseModel):
     """Return retained mute state without exposing role grants as changed state."""
 

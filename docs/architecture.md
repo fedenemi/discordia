@@ -208,6 +208,67 @@ and inserts one `servers.permissions_changed.v1` outbox row in the same transact
 The underlying role grants are never edited. See the
 [temporary member mute decision](adr/0005-temporary-member-mutes.md).
 
+## Durable server bans
+
+The dedicated `community/bans_router.py` exposes creation and current-user-ban
+reads under the existing protected Gateway prefix. `community/moderation.py` and
+`community/moderation_repository.py` share current actor and target hierarchy facts
+with mutes; ban transport has its own safe failures and non-cacheable validation.
+The [public ban contract](../README.md#server-bans) defines bodies and responses.
+
+Ban creation locks an active server before mutable actor, retry and target reads,
+then locks the user's current membership. This is the same server-first fence used
+by invitation redemption, role mutations and suspension. A command targets that
+current incarnation, even after leave/rejoin. Self/owner guards and strict hierarchy
+apply to creation; administrator capability does not bypass hierarchy. A read checks
+active-server actor membership and capability without requiring the deleted target.
+
+Retained `(server_id, created_by_user_id, request_id)` identity is checked after
+current actor authorization but before current target lookup. Exact target and
+normalized-reason replay returns the original row without a second mutation;
+different input or another active command conflicts. A replay of a later-revoked
+row reports that row and cannot reapply moderation. Ban audit is user-scoped and
+survives membership deletion; role assignments and temporary mutes cascade with
+the removed incarnation.
+
+One transaction inserts `ServerBan`, deletes the membership, advances
+`Server.access_version` once, and stages one `servers.membership_changed.v1`
+outbox row. Its unchanged payload contains `server_id`, `user_id`, the removed
+`membership_id`, `present: false`, `access_version`, `actor_id`, and `changed_at`.
+Audit reasons remain solely in the ban table. Session closure on failure rolls
+back all four effects. A redemption ordered before the ban may return existing
+membership, which the subsequent ban removes; a redemption ordered after commit
+fails the existing ban check before creating membership or consuming a use.
+
+```mermaid
+sequenceDiagram
+    actor Moderator
+    participant Gateway
+    participant Servers
+    participant DB as PostgreSQL
+    participant Worker as Existing outbox worker
+    participant Broker as RabbitMQ
+    participant Communications
+    participant Notifications
+    Moderator->>Gateway: POST server bans with user and request ID
+    Gateway->>Servers: Validated current session and trusted actor
+    Servers->>DB: Lock active server, authorize, check retry and target hierarchy
+    Servers->>DB: Commit ban, membership deletion, version and removal intent
+    Servers-->>Gateway: 201 committed or 200 exact replay
+    Gateway-->>Moderator: Retained ban result
+    Note over Servers,DB: Fresh access denies membership; invitation redemption shares this fence.
+    Worker->>DB: Claim committed intent
+    Worker->>Broker: Publish stable membership_changed event, present=false
+    Broker->>Communications: Existing removal consumer closes user's local sockets
+    Broker->>Notifications: Versioned removal deactivates read scope
+    Note over Worker,Notifications: At-least-once delivery; API success does not await consumer completion.
+```
+
+This adds no migration, runtime setting or consumer. The publisher can retry a
+stable event after failure, and broker downtime delays downstream cleanup.
+Rolling back endpoint code retains committed bans, removals and pending events;
+revocation belongs to its separate capability and never implicitly rejoins a user.
+
 ## Role administration
 
 Role creation, catalog, default selection, permission replacement, member

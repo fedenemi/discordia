@@ -1,9 +1,11 @@
-"""Coordinate membership-scoped temporary moderation in Servers.
+"""Coordinate temporary mutes and durable community bans in Servers.
 
 This module owns authorization, hierarchy, retry, expiry, and commit policy. The
 repository adapter owns PostgreSQL statements and row locks, while HTTP transport
 maps only the stable policy failures. A mute changes effective ``send_messages``
 and ``speak`` decisions without editing the member's underlying role grants.
+A user-scoped ban removes the current membership and survives its deletion to
+prevent invitation reentry; its removal event is published after the commit.
 """
 
 from collections.abc import Callable
@@ -23,6 +25,10 @@ class ModerationPermissionDeniedError(Exception):
 
 class ActiveMuteConflictError(Exception):
     """Reject a different command while the target already has an effective mute."""
+
+
+class ServerBanConflictError(Exception):
+    """Reject changed retry input or another command against an active ban."""
 
 
 class InvalidMuteExpiryError(Exception):
@@ -71,19 +77,64 @@ class MemberMuteDetails:
     revoked_by_user_id: UUID | None
 
 
+@dataclass(frozen=True, slots=True)
+class ServerBanDetails:
+    """Retain user-scoped audit and retry identity after membership removal.
+
+    A ban survives the membership it removes. Revocation keeps this row, so an
+    exact retry returns its retained state rather than creating a replacement ban.
+    Only currently authorized moderators may receive these audit fields.
+    """
+
+    id: UUID
+    server_id: UUID
+    user_id: UUID
+    created_by_user_id: UUID
+    request_id: UUID
+    reason: str | None
+    created_at: datetime
+    revoked_at: datetime | None
+    revoked_by_user_id: UUID | None
+
+
 class ModerationRepository(Protocol):
-    """Describe the transactional persistence needed by temporary moderation.
+    """Describe transactional persistence for mutes and durable user bans.
 
     Mutations acquire the server row first, then read target and mute rows through
     this same operation-scoped transaction. The adapter stages the mute, monotonic
     access version, and invalidation event together; ``commit`` is the only success
     boundary. Reads evaluate current expiry in PostgreSQL so no cleanup job or cached
     application clock becomes permission authority.
+    Ban writes cooperate with invitation redemption's active-server fence and stage
+    membership removal with their version and event; ban audit does not depend on
+    that deleted incarnation. ``active_only`` adds suspension checks for ban flows
+    without changing the established mute boundary.
     """
 
-    async def lock_server(self, server_id: UUID) -> bool: ...
+    async def lock_server(self, server_id: UUID, *, active_only: bool = False) -> bool: ...
 
-    async def find_actor(self, server_id: UUID, user_id: UUID) -> ModerationActor | None: ...
+    async def find_actor(
+        self, server_id: UUID, user_id: UUID, *, active_only: bool = False
+    ) -> ModerationActor | None: ...
+
+    async def find_target_user(self, server_id: UUID, user_id: UUID) -> ModerationTarget | None: ...
+
+    async def find_ban_by_request(
+        self, server_id: UUID, actor_user_id: UUID, request_id: UUID
+    ) -> ServerBanDetails | None: ...
+
+    async def find_current_ban(self, server_id: UUID, user_id: UUID) -> ServerBanDetails | None: ...
+
+    async def insert_ban_with_event(
+        self,
+        *,
+        server_id: UUID,
+        target: ModerationTarget,
+        actor_user_id: UUID,
+        request_id: UUID,
+        reason: str | None,
+        created_at: datetime,
+    ) -> ServerBanDetails: ...
 
     async def find_target(
         self, server_id: UUID, membership_id: UUID, *, lock: bool = False
@@ -134,6 +185,9 @@ class ModerationService:
     and moderation mutations; it also makes the application check for one current
     mute safe despite the rule depending on database time. Broker delivery is not
     part of success: the committed outbox row carries the durable invalidation.
+    Bans use the same hierarchy rule but retain user-scoped retry state independently
+    of the removed membership. Exact retries recheck actor capability, then return
+    that retained row without applying the ban again, including after revocation.
     """
 
     def __init__(
@@ -144,6 +198,63 @@ class ModerationService:
     ) -> None:
         self._repository = repository
         self._clock = clock or (lambda: datetime.now(UTC))
+
+    async def apply_ban(
+        self,
+        server_id: UUID,
+        actor_user_id: UUID,
+        target_user_id: UUID,
+        *,
+        request_id: UUID,
+        reason: str | None,
+    ) -> tuple[ServerBanDetails, bool]:
+        """Ban the user's current incarnation under the invitation mutation fence.
+
+        Current authority precedes retry lookup; an exact retry precedes target
+        lookup because success removes that membership. A different active command
+        conflicts. The ban, membership removal, access version and durable event
+        commit together; broker delivery and socket eviction happen later.
+        """
+        if not await self._repository.lock_server(server_id, active_only=True):
+            raise ModerationUnavailableError
+        actor = await self._authorize_actor(server_id, actor_user_id)
+        normalized_reason = self._normalize_reason(reason)
+        replay = await self._repository.find_ban_by_request(server_id, actor_user_id, request_id)
+        if replay is not None:
+            if replay.user_id != target_user_id or replay.reason != normalized_reason:
+                raise ServerBanConflictError
+            await self._repository.commit()
+            return replay, False
+        if await self._repository.find_current_ban(server_id, target_user_id):
+            raise ServerBanConflictError
+        target = await self._repository.find_target_user(server_id, target_user_id)
+        self._require_target(actor, target)
+        assert target is not None
+        result = await self._repository.insert_ban_with_event(
+            server_id=server_id,
+            target=target,
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+            reason=normalized_reason,
+            created_at=self._clock(),
+        )
+        await self._repository.commit()
+        return result, True
+
+    async def current_ban(
+        self, server_id: UUID, actor_user_id: UUID, target_user_id: UUID
+    ) -> ServerBanDetails:
+        """Read an active user ban without requiring the removed membership.
+
+        Current active-server membership and moderation capability authorize audit
+        reads. Target hierarchy is a creation rule: its membership no longer exists.
+        This read changes no state and is not a lease against a later revocation.
+        """
+        await self._authorize_actor(server_id, actor_user_id, active_only=True)
+        current = await self._repository.find_current_ban(server_id, target_user_id)
+        if current is None:
+            raise ModerationUnavailableError
+        return current
 
     async def apply(
         self,
@@ -230,12 +341,29 @@ class ModerationService:
         lock_target: bool = False,
     ) -> tuple[ModerationActor, ModerationTarget]:
         """Require current capability and a strictly lower-ranked non-owner target."""
-        actor = await self._repository.find_actor(server_id, actor_user_id)
+        actor = await self._authorize_actor(server_id, actor_user_id)
+        target = await self._repository.find_target(server_id, membership_id, lock=lock_target)
+        self._require_target(actor, target)
+        assert target is not None
+        return actor, target
+
+    async def _authorize_actor(
+        self, server_id: UUID, actor_user_id: UUID, *, active_only: bool = False
+    ) -> ModerationActor:
+        """Check current membership and capability before discovering target state."""
+        actor = (
+            await self._repository.find_actor(server_id, actor_user_id, active_only=True)
+            if active_only
+            else await self._repository.find_actor(server_id, actor_user_id)
+        )
         if actor is None:
             raise ModerationUnavailableError
         if not actor.can_moderate:
             raise ModerationPermissionDeniedError
-        target = await self._repository.find_target(server_id, membership_id, lock=lock_target)
+        return actor
+
+    def _require_target(self, actor: ModerationActor, target: ModerationTarget | None) -> None:
+        """Share the self, owner and strict hierarchy guards between mutes and bans."""
         if target is None:
             raise ModerationUnavailableError
         if target.membership_id == actor.membership_id or target.is_owner:
@@ -244,7 +372,6 @@ class ModerationService:
             target.highest_role_position
         ):
             raise ModerationPermissionDeniedError
-        return actor, target
 
     @staticmethod
     def _rank(position: int | None) -> float:
