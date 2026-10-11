@@ -36,6 +36,7 @@ const creationResponse = {
 
 const detail = {
   canManageMessages: false,
+  canBanMembers: false,
   id: creationResponse.server.id,
   name: 'La Taberna',
   categories: [],
@@ -802,6 +803,40 @@ describe('navigation message moderation hint', () => {
           ...creationResponse,
           categories: [],
           can_manage_messages: capability,
+        }),
+      );
+      await expect(
+        adapter.open(creationResponse.server.id),
+      ).rejects.toBeInstanceOf(ServerError);
+    },
+  );
+});
+
+describe('navigation member banning hint', () => {
+  it.each([true, false, undefined])(
+    'maps %s independently of role authority',
+    async (capability) => {
+      const { adapter } = setup(
+        jsonResponse({
+          ...creationResponse,
+          categories: [],
+          can_manage_roles: true,
+          ...(capability === undefined ? {} : { can_ban_members: capability }),
+        }),
+      );
+      await expect(
+        adapter.open(creationResponse.server.id),
+      ).resolves.toMatchObject({ canBanMembers: capability === true });
+    },
+  );
+  it.each([null, 'true', 1, {}, []])(
+    'rejects non-boolean %j',
+    async (capability) => {
+      const { adapter } = setup(
+        jsonResponse({
+          ...creationResponse,
+          categories: [],
+          can_ban_members: capability,
         }),
       );
       await expect(
