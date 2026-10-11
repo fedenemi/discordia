@@ -14,19 +14,23 @@ observed by the next current access check rather than by a Communications timer.
 
 | Collection | Purpose and key invariant |
 | --- | --- |
+| `server_streams` | `_id = server_id`; write guard, terminal deletion fence, purge completion and acknowledgement ID |
 | `channel_streams` | `_id = channel_id`; server ID, sequence counter, last-message time, terminal deletion fence and purge acknowledgement ID |
 | `messages` | Message UUID, external server/channel/author IDs, client request ID, sequence, content and time |
 | `message_outbox` | Stable event UUID, metadata payload, retry lease, publication/failure state and retention deadline |
 
 ```mermaid
 flowchart LR
+    servers[server_streams] -->|server_id| streams[channel_streams]
     streams[channel_streams] -->|channel_id| messages[messages]
     messages -->|Atomic send| outbox[message_outbox]
     streams -->|Purge acknowledgement| outbox
+    servers -->|Server purge acknowledgement| outbox
 ```
 
 Exact fields and validators: [documents](../../../discordia-communications/app/modules/messages/documents.py),
-[version 0001_message_storage](../../../discordia-communications/app/db/migrations/versions/v0001_message_storage.py).
+[version 0001_message_storage](../../../discordia-communications/app/db/migrations/versions/v0001_message_storage.py),
+and [version 0003_server_deletion](../../../discordia-communications/app/db/migrations/versions/v0003_server_deletion.py).
 Server/channel IDs belong to Servers, author IDs to Users; MongoDB has no FKs.
 Transactions enforce local server/channel agreement. Streams contain no replicated
 names, permissions or membership arrays.
@@ -44,6 +48,7 @@ Messages contain 1–2,000 Unicode code points, cannot be all whitespace and ret
 | Unique `messages(author_id, client_message_id)` | Send deduplication across retries/channels |
 | Outbox `(available_at, _id)`, pending only | Due publication claims |
 | Outbox `(channel_id, event_type, _id)` | Purge message events while retaining acknowledgements |
+| Outbox `(server_id, event_type, _id)` | Purge every obsolete server event while retaining its terminal acknowledgement |
 | Outbox TTL `purge_after`, zero delay | Seven-day published-event retention |
 | Streams `(deleted_at, _id)`, fenced/unpurged only | Resume interrupted purges |
 
@@ -70,6 +75,7 @@ Messages contain 1–2,000 Unicode code points, cannot be all whitespace and ret
 | --- | --- |
 | [`communications.message_created.v1`](notifications.md#implemented-channel-activity-workflow) | Server/channel/message/author IDs, sequence and time; no body or recipient array |
 | `communications.channel_history_deleted.v1` | Server/channel IDs, source deletion event ID and completion time |
+| `communications.server_history_deleted.v1` | Server ID, source deletion event ID and completion time |
 
 Communications owns the `communications.message_created.v1` event schema and its
 publication. The publisher remains deferred; when implemented, it must publish to
@@ -91,6 +97,17 @@ Messages live until channel deletion; minimal stream tombstones remain for repla
 safety. Published events expire after seven days; pending/failed work has no TTL.
 TTL is cleanup, never authorization or proof of purge. Do not log message bodies,
 tokens, database URIs or signaling payloads.
+
+## Server deletion
+
+On `servers.server_deleted.v1`, every message transaction first writes the
+`server_streams` guard. The deletion fence therefore commits before a concurrent
+message write or forces that transaction to retry against terminal state. A
+restart resumes bounded deletion of messages, channel projections, and obsolete
+outbox rows from the retained server tombstone. Finalization verifies those owned
+collections are empty and atomically records the stable
+`communications.server_history_deleted.v1` acknowledgement. Communications never
+deletes data in another service database and the fence has no restoration path.
 
 ## Runtime and remaining scope
 
