@@ -33,7 +33,7 @@ from app.integrations.rabbitmq import (
     RabbitMQRevocationConsumer,
 )
 from app.integrations.unread import MemoryUnreadConsumer, RabbitMQUnreadConsumer
-from app.modules.messages.deletion import ChannelDeletionHandler
+from app.modules.messages.deletion import DeletionEventHandler
 from app.modules.messages.exceptions import (
     ChannelStreamFencedError,
     MessageValidationError,
@@ -105,7 +105,7 @@ def _configure_message_runtime(application: FastAPI, settings: Settings) -> None
         database=application.state.mongo_database,
         client=application.state.mongo_client,
     )
-    deletion_handler = ChannelDeletionHandler(repository)
+    deletion_handler = DeletionEventHandler(repository)
     if settings.rabbitmq is not None:
         event_consumer = RabbitMQEventConsumer(settings.rabbitmq, handler=deletion_handler)
     else:
@@ -113,7 +113,8 @@ def _configure_message_runtime(application: FastAPI, settings: Settings) -> None
     application.state.event_publisher = publisher
     application.state.outbox_processor = outbox
     application.state.message_repository = repository
-    application.state.channel_deletion_handler = deletion_handler
+    application.state.channel_deletion_handler = deletion_handler.channel
+    application.state.server_deletion_handler = deletion_handler.server
     application.state.event_consumer = event_consumer
 
 
@@ -205,6 +206,9 @@ class _DummyDeletionHandler:
     """Supply an inert channel-deletion boundary to clients that skip lifespan."""
 
     async def handle_channel_deletion(self, envelope: object) -> None:
+        """Accept no external events in the pre-lifespan in-memory adapter."""
+
+    async def handle_server_deletion(self, envelope: object) -> None:
         """Accept no external events in the pre-lifespan in-memory adapter."""
 
 

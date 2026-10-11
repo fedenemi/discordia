@@ -35,3 +35,11 @@ class SequenceAllocationError(MessageError):
 
 class ChannelDeletionContractError(MessageError):
     """Raised when incoming channel deletion metadata violates the business contract."""
+
+
+class ServerStreamFencedError(ChannelStreamFencedError):
+    """Raised when a terminal server deletion rejects owned message access."""
+
+
+class ServerDeletionContractError(MessageError):
+    """Raised when incoming server deletion metadata contradicts its durable fence."""

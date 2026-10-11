@@ -51,7 +51,7 @@ Invalid commands have a null `request_id`; errors never echo raw input.
 Codes are `invalid_voice_command`, `voice_forbidden`, `voice_unavailable`,
 `voice_stale_participant`, `voice_peer_unavailable`, and `voice_watch_limit`. Leave reasons are
 `left`, `switched`, `disconnected`, `access_revoked`, `channel_deleted`,
-`server_suspended`, `unavailable`, and `shutdown`.
+`server_suspended`, `server_deleted`, `unavailable`, and `shutdown`.
 
 ## Permission changes and temporary mutes
 
@@ -92,7 +92,8 @@ The existing heartbeat still rechecks permissions because role changes have no e
 Before every observer delivery, recheck visibility and socket identity after HTTP
 awaits. Loss of visibility, provider failure, deletion or broker failure emits
 `voice_unwatched`; clients must discard the affected roster. Reasons are `unwatched`,
-`access_revoked`, `channel_deleted`, `unavailable`, `disconnected` and `shutdown`.
+`access_revoked`, `channel_deleted`, `server_deleted`, `unavailable`, `disconnected`
+and `shutdown`.
 Permission/provider loss withdraws that watch without ending login. Logout or
 membership revocation uses the existing durable enforcement path and closes the socket.
 

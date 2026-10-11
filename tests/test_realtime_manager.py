@@ -157,6 +157,7 @@ async def test_failed_final_release_retains_owning_server_for_retry(monkeypatch)
 async def test_server_suspension_evicts_only_owning_server_subscriptions():
     """Suspension removes the server's sessions, keeps other servers, never fences history."""
     repository = AsyncMock()
+    repository.server_is_deleted.return_value = False
     voice = AsyncMock()
     manager = ConnectionManager(MemoryFanoutAdapter(), repository=repository)
     manager.voice = voice
@@ -175,7 +176,7 @@ async def test_server_suspension_evicts_only_owning_server_subscriptions():
 
     await manager.handle_server_access_changed(suspended_server, suspended=True, access_version=3)
 
-    voice.close_server.assert_awaited_once_with(suspended_server)
+    voice.close_server.assert_awaited_once_with(suspended_server, "server_suspended")
     assert not manager.is_subscribed(websocket, suspended_channel)
     assert manager.is_subscribed(other_socket, other_channel)
     websocket.send_json.assert_awaited_once_with(
