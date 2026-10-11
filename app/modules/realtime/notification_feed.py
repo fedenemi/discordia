@@ -106,6 +106,23 @@ class NotificationFeed:
             for completed in self._partial_delivery.values():
                 completed.discard(socket)
 
+    async def revoke_server(self, server_id: UUID) -> set[object]:
+        """Remove a deleted server from every local notification subscription."""
+        affected: set[object] = set()
+        async with self._lock:
+            for socket, state in self._sockets.items():
+                delivery = state.delivery
+                if delivery is None or server_id not in delivery.server_ids:
+                    continue
+                affected.add(socket)
+                state.visibility.pop(server_id, None)
+                state.degraded_servers.discard(server_id)
+                await delivery.revoke(server_id)
+                if not delivery.server_ids:
+                    await delivery.close()
+                    state.delivery = None
+        return affected
+
     async def handle_control(self, socket: object, raw: bytes) -> bool:
         """Bound control writes and remove a socket whose reply transport stalls."""
         try:
@@ -355,6 +372,8 @@ class NotificationFeed:
 
         async def authorize(server_id: UUID) -> tuple[UUID, ChannelVisibilityResponse | None]:
             async with self._visibility_semaphore:
+                if await self.manager.server_is_deleted(server_id):
+                    return server_id, None
                 return server_id, await self.access_verifier.get_server_visibility(
                     user_id, server_id
                 )

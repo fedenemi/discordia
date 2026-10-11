@@ -193,6 +193,16 @@ class ChannelHistoryDeletedNotificationPayload(BaseModel):
     purged_at: datetime
 
 
+class ServerHistoryDeletedNotificationPayload(BaseModel):
+    """Describe completion of all Communications-owned data removal for a server."""
+
+    model_config = ConfigDict(frozen=True)
+
+    server_id: UUID
+    deletion_event_id: UUID
+    purged_at: datetime
+
+
 class EventEnvelope[PayloadT](BaseModel):
     """Transport envelope shared by notification-domain events."""
 
@@ -234,6 +244,42 @@ class ChannelDeletedEventEnvelope(BaseModel):
     type: Literal["servers.channel_deleted.v1"] = "servers.channel_deleted.v1"
     occurred_at: datetime
     payload: ChannelDeletedNotificationPayload
+
+    @field_validator("occurred_at")
+    @classmethod
+    def validate_occurred_at(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("occurred_at must be timezone-aware")
+        return value.astimezone(UTC)
+
+
+class ServerDeletedNotificationPayload(BaseModel):
+    """Describe the terminal server deletion request emitted by Servers."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    server_id: UUID
+    access_version: int = Field(gt=0)
+    requested_by_user_id: UUID
+    requested_at: datetime
+
+    @field_validator("requested_at")
+    @classmethod
+    def validate_requested_at(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("requested_at must be timezone-aware")
+        return value.astimezone(UTC)
+
+
+class ServerDeletedEventEnvelope(BaseModel):
+    """Event envelope for servers.server_deleted.v1."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    id: UUID
+    type: Literal["servers.server_deleted.v1"] = "servers.server_deleted.v1"
+    occurred_at: datetime
+    payload: ServerDeletedNotificationPayload
 
     @field_validator("occurred_at")
     @classmethod

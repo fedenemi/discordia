@@ -6,9 +6,9 @@ the same client lifecycle. It does not transport media.
 
 ## Ownership
 
-- MongoDB currently defines channel text history, stream counters/deletion fences,
-  and a metadata outbox, with versioned validators and indexes. Reactions and
-  attachments remain optional and deferred.
+- MongoDB defines channel text history, channel counters, terminal channel/server
+  deletion fences, and a metadata outbox, with versioned validators and indexes.
+  Reactions and attachments remain optional and deferred.
 - The WebSocket protocol carries messaging commands and ephemeral WebRTC signaling.
 - WebRTC carries audio, video, and screen media directly between clients.
 - Servers owns channels, memberships, roles, and permission truth.
@@ -209,7 +209,8 @@ Active connections are registered in `ConnectionManager` by both `user_id` and
 - An asynchronous consumer (`RabbitMQRevocationConsumer`) listens to
   `servers.membership_changed.v1` (with `present: false`),
   `users.session_revoked.v1`, `servers.permissions_changed.v1`, and
-  `servers.access_changed.v1` events on the topic exchange `discordia.events`.
+  `servers.access_changed.v1`, and `servers.server_deleted.v1` events on the topic
+  exchange `discordia.events`.
 - A session revocation closes only sockets carrying that session. Membership loss is
   user-wide and closes every local session for that user.
 - Each Communications instance owns a uniquely named durable revocation queue. This
@@ -257,6 +258,15 @@ Communications applies the decision, never derives it:
   Channels admitted in standalone mode carry neither and therefore take no part in
   server-scoped eviction or version reconciliation.
 
+#### Server deletion
+
+Server deletion is terminal rather than an authorization invalidation. Each process
+records the source event ID before awaiting cleanup, withdraws only that server's
+text, notification, participant, and observer state, and emits `server_deleted` to
+affected sockets. The socket and its resources for other servers remain active. New
+admission checks the local fence and the MongoDB `server_streams` tombstone so a
+restart cannot revive access while a delayed local revocation is being redelivered.
+
 Local active connections are tracked by `ConnectionManager`. Multi-instance event
 distribution is abstracted behind the `FanoutAdapter` protocol. Standalone execution
 without broker settings uses `MemoryFanoutAdapter`; integrated execution uses a
@@ -285,7 +295,8 @@ Media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
 `/livez` checks only the process. `/readyz` checks the RabbitMQ fan-out connection,
 the unread, revocation, and domain-event consumer bindings, and a writable replica-set
 primary, required collection names and the expected
-migration history (`0001_message_storage`, then `0002_message_mutations`) within a
+migration history (`0001_message_storage`, `0002_message_mutations`, then
+`0003_server_deletion`) within a
 deadline; it does not audit validators or indexes. An
 optional configured replica-set name pins its identity; omitting the name permits
 discovery, not standalone operation. The in-memory standalone adapter has no external
@@ -327,6 +338,41 @@ Communications uses a hybrid RabbitMQ topology:
 - Process-local revocation queues also bind the event to evict active WebSockets in memory and emit a `channel_deleted` error event.
 
 `ChannelDeletionHandler` immediately sets a persistent fence (`deleted_at`, `deletion_event_id`) in `channel_streams` (creating a tombstone if no messages were ever sent), rejecting subsequent writes and replays with `ChannelStreamFencedError`. Owned messages and unleased `message_created` outbox events are deleted in bounded batches of 500 documents. Once empty, an atomic transaction transitions the stream tombstone with `history_purged_at` and enqueues a `communications.channel_history_deleted.v1` outbox acknowledgement. The outbox processor retries this acknowledgement indefinitely with bounded backoff, and duplicate requests safely rearm or reconstruct the acknowledgement from the stream tombstone.
+
+## Server deletion, terminal fencing, and owned-data purge
+
+`servers.server_deleted.v1` uses the same hybrid topology. Every process-local queue
+withdraws active resources, while the shared `discordia.communications.events` queue
+assigns persistent cleanup to one worker. Before every message create, edit, delete,
+or channel fence transaction, Communications performs a real write to the owning
+`server_streams` row. The terminal fence updates that same row, so concurrent work
+commits first or receives a MongoDB write conflict and retries against deleted state.
+
+```mermaid
+sequenceDiagram
+    participant Servers
+    participant Broker as RabbitMQ
+    participant Local as Every Communications instance
+    participant Worker as One Communications worker
+    participant Mongo as MongoDB
+    Servers->>Broker: servers.server_deleted.v1 (stable id)
+    Broker->>Local: per-instance durable revocation copy
+    Local->>Mongo: persist/verify terminal server fence
+    Local-->>Local: remove server text, notification, and voice state
+    Broker->>Worker: shared durable work delivery
+    Worker->>Mongo: persist/verify same fence
+    loop batches of at most 500
+        Worker->>Mongo: delete owned server rows
+    end
+    Worker->>Mongo: verify empty + record purge and outbox ACK atomically
+    Worker->>Broker: communications.server_history_deleted.v1
+```
+
+The retained server tombstone contains the incoming deletion event ID, completion
+time, and stable acknowledgement ID. Same-event redelivery resumes or republishes;
+a different ID is a contract contradiction. The purge removes `messages`,
+`channel_streams`, and obsolete `message_outbox` rows only. It never reaches another
+service database, never restores state, and keeps the server fence after completion.
 
 ## Voice rooms
 

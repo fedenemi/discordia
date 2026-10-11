@@ -288,6 +288,9 @@ async def test_restored_edit_guard_holds_fence_until_commit(
     class ObservedDatabase:
         channel_streams = ObservedStreams()
 
+        def __getattr__(self, name: str) -> Any:
+            return getattr(database, name)
+
     repository = MessageRepository(database, client)
     fence_repository = MessageRepository(ObservedDatabase(), client)
     fence_task = None

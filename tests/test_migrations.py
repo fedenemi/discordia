@@ -10,6 +10,10 @@ from app.db.migrations.versions.v0002_message_mutations import (
     MESSAGES_VALIDATOR as V2_VALIDATOR,
 )
 from app.db.migrations.versions.v0002_message_mutations import upgrade as upgrade_messages
+from app.db.migrations.versions.v0003_server_deletion import (
+    MESSAGE_OUTBOX_VALIDATOR as V3_OUTBOX_VALIDATOR,
+)
+from app.db.migrations.versions.v0003_server_deletion import SERVER_STREAMS_VALIDATOR
 
 
 class FakeCursor:
@@ -102,8 +106,22 @@ def test_message_migrations_are_discovered_in_order() -> None:
 
     assert [migration.version for migration in migrations] == [
         "0001_message_storage",
+        "0002_message_mutations",
         EXPECTED_SCHEMA_VERSION,
     ]
+
+
+def test_server_deletion_migration_adds_terminal_fence_and_acknowledgement() -> None:
+    """Keep the third migration's two durable contracts explicit."""
+    server_schema = SERVER_STREAMS_VALIDATOR["$jsonSchema"]
+    outbox_schema = V3_OUTBOX_VALIDATOR["$jsonSchema"]
+
+    assert "deletion_event_id" in server_schema["required"]
+    assert (
+        "communications.server_history_deleted.v1"
+        in (outbox_schema["properties"]["event_type"]["enum"])
+    )
+    assert "channel_id" not in outbox_schema["required"]
 
 
 class FakeMessagesDatabase:

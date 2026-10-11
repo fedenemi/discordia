@@ -1,0 +1,11 @@
+{
+  "id": "0d7f3511-a465-4dd1-8b8a-023d8f0c0f01",
+  "type": "servers.server_deleted.v1",
+  "occurred_at": "2026-10-08T18:00:00Z",
+  "payload": {
+    "server_id": "be18d43d-07ef-4184-97ff-0c97d30a7f02",
+    "access_version": 9,
+    "requested_by_user_id": "8932e156-266e-4b35-8f74-5e86d9158f03",
+    "requested_at": "2026-10-08T17:59:59Z"
+  }
+}

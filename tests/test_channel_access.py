@@ -285,6 +285,7 @@ async def test_rabbitmq_revocation_consumer_declares_durable_instance_queue(
         call(exchange, routing_key="servers.membership_changed.v1"),
         call(exchange, routing_key="users.session_revoked.v1"),
         call(exchange, routing_key="servers.channel_deleted.v1"),
+        call(exchange, routing_key="servers.server_deleted.v1"),
         call(exchange, routing_key="servers.permissions_changed.v1"),
         call(exchange, routing_key="servers.access_changed.v1"),
     ]

@@ -21,8 +21,14 @@ from app.integrations.schemas import (
     PermissionsChangedEventEnvelope,
     ServerAccessChangedEventEnvelope,
 )
-from app.modules.messages.exceptions import ChannelDeletionContractError
-from app.modules.messages.schemas import ChannelDeletedEventEnvelope
+from app.modules.messages.exceptions import (
+    ChannelDeletionContractError,
+    ServerDeletionContractError,
+)
+from app.modules.messages.schemas import (
+    ChannelDeletedEventEnvelope,
+    ServerDeletedEventEnvelope,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +165,10 @@ class RevocationHandler(Protocol):
         """Evict every local channel subscription after channel deletion."""
         ...
 
+    async def handle_server_deletion(self, server_id: UUID, deletion_event_id: UUID) -> None:
+        """Withdraw every process-owned resource scoped to a deleted server."""
+        ...
+
     async def handle_permissions_changed(self, user_id: UUID, server_id: UUID) -> None:
         """Requery current voice permission after a Servers invalidation."""
         ...
@@ -234,6 +244,7 @@ class RabbitMQRevocationConsumer:
         await queue.bind(exchange, routing_key="servers.membership_changed.v1")
         await queue.bind(exchange, routing_key="users.session_revoked.v1")
         await queue.bind(exchange, routing_key="servers.channel_deleted.v1")
+        await queue.bind(exchange, routing_key="servers.server_deleted.v1")
         await queue.bind(exchange, routing_key="servers.permissions_changed.v1")
         await queue.bind(exchange, routing_key="servers.access_changed.v1")
 
@@ -249,6 +260,52 @@ class RabbitMQRevocationConsumer:
             and not self._channel.is_closed
             and self._consumer_tag is not None
         )
+
+    async def _dispatch_server_event(self, routing_key: str, data: dict[str, object]) -> bool:
+        """Validate and apply a typed Servers event outside identity extraction."""
+        if routing_key == "servers.channel_deleted.v1":
+            envelope = ChannelDeletedEventEnvelope.model_validate(data)
+            await self._handler.handle_channel_deletion(
+                envelope.payload.channel_id,
+                envelope.payload.server_id,
+                envelope.id,
+            )
+            return True
+        if routing_key == "servers.server_deleted.v1":
+            envelope = ServerDeletedEventEnvelope.model_validate(data)
+            await self._handler.handle_server_deletion(envelope.payload.server_id, envelope.id)
+            return True
+        if routing_key == "servers.permissions_changed.v1":
+            envelope = PermissionsChangedEventEnvelope.model_validate(data)
+            await self._handler.handle_permissions_changed(
+                envelope.payload.user_id, envelope.payload.server_id
+            )
+            return True
+        return False
+
+    @staticmethod
+    def _revocation_identity(
+        routing_key: str, data: dict[str, object]
+    ) -> tuple[UUID | None, UUID | None]:
+        """Extract only identity revocations; irrelevant membership changes are no-ops."""
+        payload = data.get("payload", {})
+        if not isinstance(payload, dict):
+            raise TypeError("event payload must be an object")
+        if routing_key == "servers.membership_changed.v1":
+            user_id_raw = payload.get("user_id") if payload.get("present") is False else None
+            session_id_raw = None
+        elif routing_key == "users.session_revoked.v1":
+            user_id_raw = payload.get("user_id")
+            session_id_raw = payload.get("session_id")
+        else:
+            return None, None
+        if not isinstance(user_id_raw, str):
+            if user_id_raw is None:
+                return None, None
+            raise TypeError("event user_id must be a string")
+        if routing_key == "users.session_revoked.v1" and not isinstance(session_id_raw, str):
+            raise TypeError("event session_id must be a string")
+        return UUID(user_id_raw), UUID(session_id_raw) if session_id_raw else None
 
     async def _on_message(self, message: aio_pika.abc.AbstractIncomingMessage) -> None:
         """Validate one untrusted event and choose acknowledgement versus retry.
@@ -266,53 +323,19 @@ class RabbitMQRevocationConsumer:
                 if not isinstance(data, dict):
                     raise TypeError("event envelope must be an object")
                 routing_key = message.routing_key
-
-                if routing_key == "servers.channel_deleted.v1":
-                    envelope = ChannelDeletedEventEnvelope.model_validate(data)
-                    await self._handler.handle_channel_deletion(
-                        envelope.payload.channel_id,
-                        envelope.payload.server_id,
-                        envelope.id,
-                    )
-                    return
-
-                if routing_key == "servers.permissions_changed.v1":
-                    envelope = PermissionsChangedEventEnvelope.model_validate(data)
-                    await self._handler.handle_permissions_changed(
-                        envelope.payload.user_id,
-                        envelope.payload.server_id,
-                    )
-                    return
-
                 if routing_key == "servers.access_changed.v1":
                     access_change = ServerAccessChangedEventEnvelope.model_validate(data)
-
-                if access_change is None:
-                    user_id_raw: str | None = None
-                    session_id_raw: str | None = None
-                    if routing_key == "servers.membership_changed.v1":
-                        payload = data.get("payload", {})
-                        if not isinstance(payload, dict):
-                            raise TypeError("event payload must be an object")
-                        if payload.get("present") is False:
-                            user_id_raw = payload.get("user_id")
-                    elif routing_key == "users.session_revoked.v1":
-                        payload = data.get("payload", {})
-                        if not isinstance(payload, dict):
-                            raise TypeError("event payload must be an object")
-                        user_id_raw = payload.get("user_id")
-                        session_id_raw = payload.get("session_id")
-
-                    if user_id_raw is not None:
-                        if not isinstance(user_id_raw, str):
-                            raise TypeError("event user_id must be a string")
-                        user_id = UUID(user_id_raw)
-                    else:
+                    user_id = None
+                    session_id = None
+                else:
+                    if await self._dispatch_server_event(routing_key, data):
                         return
-                    if routing_key == "users.session_revoked.v1":
-                        if not isinstance(session_id_raw, str):
-                            raise TypeError("event session_id must be a string")
-                        session_id = UUID(session_id_raw)
+                    user_id, session_id = self._revocation_identity(routing_key, data)
+                    if user_id is None:
+                        return
+            except (ChannelDeletionContractError, ServerDeletionContractError) as exc:
+                logger.error("Discarding contradictory revocation event: %s", type(exc).__name__)
+                return
             except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as exc:
                 logger.warning("Discarding malformed revocation event: %s", type(exc).__name__)
                 return
@@ -332,6 +355,8 @@ class RabbitMQRevocationConsumer:
             # them leave the process context so RabbitMQ rejects and requeues the
             # delivery instead of permanently losing a valid revocation.
             if routing_key == "users.session_revoked.v1":
+                if session_id is None:
+                    raise RuntimeError("validated session revocation is missing session_id")
                 await self._handler.handle_session_revocation(user_id, session_id)
             else:
                 await self._handler.handle_membership_revocation(user_id)
@@ -375,6 +400,10 @@ class MemoryRevocationConsumer:
         """Simulate channel deletion on local sockets."""
         await self._handler.handle_channel_deletion(channel_id, server_id, deletion_event_id)
 
+    async def simulate_server_deletion(self, server_id: UUID, deletion_event_id: UUID) -> None:
+        """Simulate server deletion on process-owned realtime resources."""
+        await self._handler.handle_server_deletion(server_id, deletion_event_id)
+
     async def simulate_permissions_changed(self, user_id: UUID, server_id: UUID) -> None:
         """Simulate a valid invalidation without treating it as authorization."""
         await self._handler.handle_permissions_changed(user_id, server_id)
@@ -405,6 +434,10 @@ class EventConsumerHandler(Protocol):
 
     async def handle_channel_deletion(self, envelope: ChannelDeletedEventEnvelope) -> None:
         """Process an authorized servers.channel_deleted.v1 request."""
+        ...
+
+    async def handle_server_deletion(self, envelope: ServerDeletedEventEnvelope) -> None:
+        """Process an authorized servers.server_deleted.v1 request."""
         ...
 
 
@@ -463,6 +496,7 @@ class RabbitMQEventConsumer:
             auto_delete=False,
         )
         await queue.bind(exchange, routing_key="servers.channel_deleted.v1")
+        await queue.bind(exchange, routing_key="servers.server_deleted.v1")
 
         await self._channel.declare_queue(
             name=self._failed_queue_name,
@@ -505,6 +539,41 @@ class RabbitMQEventConsumer:
             timeout=5.0,
         )
 
+    async def _handle_deletion_message(
+        self,
+        message: aio_pika.abc.AbstractIncomingMessage,
+        routing_key: str,
+        raw_payload: dict[str, object],
+    ) -> None:
+        """Validate one deletion command and apply its retry or poison policy."""
+        try:
+            if routing_key == "servers.channel_deleted.v1":
+                envelope = ChannelDeletedEventEnvelope.model_validate(raw_payload)
+                operation = self._handler.handle_channel_deletion(envelope)
+            else:
+                envelope = ServerDeletedEventEnvelope.model_validate(raw_payload)
+                operation = self._handler.handle_server_deletion(envelope)
+        except Exception as exc:
+            logger.warning("Invalid deletion envelope: %s", exc)
+            await self._publish_to_failed_queue(message, f"Invalid schema: {exc}")
+            await message.ack()
+            return
+
+        try:
+            await asyncio.wait_for(operation, timeout=30.0)
+            await message.ack()
+        except (ChannelDeletionContractError, ServerDeletionContractError) as exc:
+            logger.error("Contract contradiction during deletion: %s", exc)
+            await self._publish_to_failed_queue(message, f"Contract contradiction: {exc}")
+            await message.ack()
+        except TimeoutError as exc:
+            logger.warning("Deletion timed out after 30s; requeuing: %s", exc)
+            await message.nack(requeue=True)
+        except Exception as exc:
+            logger.warning("Transient failure during deletion; requeuing: %s", exc)
+            await asyncio.sleep(1.0)
+            await message.nack(requeue=True)
+
     async def _on_message(self, message: aio_pika.abc.AbstractIncomingMessage) -> None:
         """Process one incoming domain event with explicit ACK / requeue / reject policy."""
         routing_key = message.routing_key
@@ -532,32 +601,8 @@ class RabbitMQEventConsumer:
                 await message.ack()
                 return
 
-            if routing_key == "servers.channel_deleted.v1":
-                try:
-                    envelope = ChannelDeletedEventEnvelope.model_validate(raw_payload)
-                except Exception as exc:
-                    logger.warning("Invalid channel_deleted envelope: %s", exc)
-                    await self._publish_to_failed_queue(message, f"Invalid schema: {exc}")
-                    await message.ack()
-                    return
-
-                try:
-                    await asyncio.wait_for(
-                        self._handler.handle_channel_deletion(envelope),
-                        timeout=30.0,
-                    )
-                    await message.ack()
-                except ChannelDeletionContractError as exc:
-                    logger.error("Contract contradiction during channel deletion: %s", exc)
-                    await self._publish_to_failed_queue(message, f"Contract contradiction: {exc}")
-                    await message.ack()
-                except TimeoutError as exc:
-                    logger.warning("Channel deletion timed out after 30s; requeuing: %s", exc)
-                    await message.nack(requeue=True)
-                except Exception as exc:
-                    logger.warning("Transient failure during channel deletion; requeuing: %s", exc)
-                    await asyncio.sleep(1.0)
-                    await message.nack(requeue=True)
+            if routing_key in {"servers.channel_deleted.v1", "servers.server_deleted.v1"}:
+                await self._handle_deletion_message(message, routing_key, raw_payload)
             else:
                 logger.warning("Unknown routing key %s; routing to failed queue", routing_key)
                 await self._publish_to_failed_queue(message, f"Unknown event type: {routing_key}")
@@ -592,6 +637,10 @@ class MemoryEventConsumer:
     async def simulate_channel_deleted(self, envelope: ChannelDeletedEventEnvelope) -> None:
         """Simulate delivery of a channel deletion event."""
         await self._handler.handle_channel_deletion(envelope)
+
+    async def simulate_server_deleted(self, envelope: ServerDeletedEventEnvelope) -> None:
+        """Simulate delivery of a server deletion event."""
+        await self._handler.handle_server_deletion(envelope)
 
     async def start(self) -> None:
         self._running = True

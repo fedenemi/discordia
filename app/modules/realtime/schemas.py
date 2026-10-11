@@ -183,3 +183,11 @@ class ServerSuspendedErrorEvent(ErrorEvent):
     message: str = "Server suspended"
     channel_id: UUID
     server_id: UUID
+
+
+class ServerDeletedErrorEvent(ErrorEvent):
+    """Notify one socket that every local resource for a server was withdrawn."""
+
+    code: Literal["server_deleted"] = "server_deleted"
+    message: str = "Server deleted"
+    server_id: UUID
