@@ -5,6 +5,8 @@ permission-replacement, role-edit, role-deletion, member-assignment, and
 privileged member-read responses must never enter shared caches, including
 expected validation and identity failures. Other routes retain FastAPI's
 existing exception behavior.
+Ban commands and current-ban audit reads use that same policy after membership
+deletion, including malformed IDs and trusted identity failures.
 """
 
 from fastapi import FastAPI, Request
@@ -36,7 +38,9 @@ def _is_administrative_path(request: Request) -> bool:
         return False
     segments = path.split("/")
     return (
-        (len(segments) == 6 and segments[5] in {"roles", "default-role"})
+        (len(segments) == 6 and segments[5] == "bans")
+        or (len(segments) == 8 and segments[5] == "bans" and segments[7] == "current")
+        or (len(segments) == 6 and segments[5] in {"roles", "default-role"})
         or (len(segments) == 6 and segments[5] == "members")
         or (len(segments) == 7 and segments[5] == "roles")
         or (
