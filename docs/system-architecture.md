@@ -30,7 +30,7 @@ flowchart TB
     notifications["Notifications<br/>Channel activity, membership and read projections,<br/>recovery email, and opt-in unread invalidation publishing implemented"]
     usersDb[("Users PostgreSQL<br/>6 tables")]
     serversDb[("Servers PostgreSQL<br/>13 tables")]
-    communicationsDb[("Communications MongoDB<br/>3 collections")]
+    communicationsDb[("Communications MongoDB<br/>4 collections")]
     notificationsDb[("Notifications PostgreSQL<br/>7 tables")]
     users --> usersDb
     servers --> serversDb
@@ -50,7 +50,7 @@ flowchart TB
   users -. "Other security events" .-> broker
   servers -->|Committed membership joins| broker
   servers -->|Permission-change invalidation| broker
-  servers -->|Channel deletion request| broker
+  servers -->|Channel / server deletion request| broker
   communications -->|Message activity / history-purge receipt| broker
   notifications -->|Channel-state purge receipt| broker
   broker -->|Message-created channel activity| notifications
@@ -62,8 +62,8 @@ flowchart TB
   gateway -->|Existing /ws route; unread controls| mobile
   broker -->|Membership access projection| notifications
   broker -->|Password-recovery email work| notifications
-  broker -->|Channel deletion request| notifications
-  broker -->|Channel deletion request| communications
+  broker -->|Channel / server deletion request| notifications
+  broker -->|Channel / server deletion request| communications
   broker -->|Session-revocation events| communications
   broker -->|Purge receipts| servers
   broker -->|Durable permission-change invalidation| communications
@@ -179,6 +179,15 @@ plus the
   matching deletion event and retains the tombstone after both arrive. Local
   Compose starts both consumers before Servers publishes; see the
   [deletion event decision](../../discordia-servers/docs/adr/0002-channel-deletion-events.md).
+- The versioned terminal server-deletion contract follows the same ownership
+  boundary. Servers makes the community inaccessible and publishes one stable
+  deletion event. Communications fences its server stream before bounded removal
+  of messages and channel projections; Notifications removes only its own
+  projections. Each service publishes a durable receipt correlated to the source
+  event, and no consumer deletes another service's data or restores the server.
+  Every Communications instance also consumes the event on its process queue to
+  withdraw matching text, voice, and unread resources while preserving unrelated
+  server scopes.
 - Servers also commits invitation joins with a `servers.membership_changed.v1`
   outbox row. Its worker publishes the event after the membership is authoritative;
   Notifications projects it later. See the
