@@ -3,6 +3,7 @@ import {
   type AuthenticatedUser,
   type ServersAdapter,
   type RolesAdapter,
+  type ModerationAdapter,
   type InvitationsAdapter,
   type UnreadAdapter,
   mockServersAdapter,
@@ -26,6 +27,7 @@ type Props = Readonly<{
   logoutError: string;
   adapter?: ServersAdapter;
   rolesAdapter: RolesAdapter;
+  moderationAdapter?: ModerationAdapter;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
@@ -63,6 +65,7 @@ export function ServersScreen({
   logoutError,
   adapter = mockServersAdapter,
   rolesAdapter,
+  moderationAdapter,
   messagesAdapter,
   invitationsAdapter,
   unreadAdapter,
@@ -109,6 +112,7 @@ export function ServersScreen({
             id={page.slice(7)}
             adapter={adapter}
             rolesAdapter={rolesAdapter}
+            moderationAdapter={moderationAdapter}
             back={() => navigate('')}
             openChannel={(channelId) =>
               navigate(`${page}/channel/${channelId}`)
