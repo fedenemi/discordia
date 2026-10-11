@@ -1,7 +1,7 @@
-"""Authorize and assemble privileged current member and role-assignment reads.
+"""Authorize and assemble current member and privileged role-assignment reads.
 
 The public router supplies a trusted Gateway actor and bounded query values;
-this application service owns role-management policy, page completeness, and
+this application service owns roster and role-read policy, page completeness, and
 the snapshot shared by identity, revision, assignments, and permission
 presentation. It reads the existing membership, assignment, grant, ownership,
 and mute rows without taking the mutation fence or writing audit or event state.
@@ -53,24 +53,31 @@ async def _member_read_snapshot(session: AsyncSession) -> AsyncIterator[None]:
         await session.rollback()
 
 
-async def _require_role_reader(
+async def _require_member_reader(
     session: AsyncSession,
     user_id: UUID,
     server_id: UUID,
+    *,
+    allow_ban_members: bool = False,
 ) -> tuple[Server, UUID]:
     """Authorize the actor before any protected target or cursor lookup.
 
     ``find_server_for_member`` hides missing, suspended, and nonmember servers.
-    The maintained effective-grant helper and ``roles._may_manage_roles`` then
-    apply the current owner/administrator/manage_roles rule without the
-    mutation delegation ceiling. Only after that check is the actor's current
-    membership ID read for cursor incarnation binding.
+    The maintained effective-grant helper and ``roles._may_manage_roles`` apply
+    the owner/administrator/manage_roles rule without the mutation delegation
+    ceiling. Only identity-only roster enumeration opts into ban_members access;
+    selected-member assignments and permission presentation remain privileged.
+    This read never decides target hierarchy or authorizes a ban command. Only
+    after authority passes is the actor incarnation read for cursor binding.
     """
     server = await repository.find_server_for_member(session, user_id, server_id)
     if server is None:
         raise HTTPException(status_code=404, detail="Server not found")
     is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
-    if not _may_manage_roles(is_owner, permissions):
+    if not (
+        _may_manage_roles(is_owner, permissions)
+        or (allow_ban_members and "ban_members" in permissions)
+    ):
         raise HTTPException(status_code=403, detail="Missing required permission")
     actor_membership_id = await role_repository.find_member_read_actor_membership_id(
         session, server_id, user_id
@@ -212,16 +219,20 @@ async def list_role_management_members(
     limit: int = 50,
     cursor: str | None = None,
 ) -> RoleManagementMemberPage:
-    """Return one current, bounded membership page to an authorized role manager.
+    """Return one bounded roster page to a role manager or ban-authorized moderator.
 
     Each request owns a repeatable-read snapshot, while no roster lock survives
     between pages. The opaque cursor anchors ``(joined_at, id)`` inside this
     server and binds the actor incarnation and access version; a changed version
     or vanished anchor requires a fresh enumeration. The response intentionally
     contains no profile, email, account state, assignment, or moderation data.
+    Ban-only readers gain target references without privileged role details;
+    each ban command must still reauthorize current permission and hierarchy.
     """
     async with _member_read_snapshot(session):
-        server, actor_membership_id = await _require_role_reader(session, user_id, server_id)
+        server, actor_membership_id = await _require_member_reader(
+            session, user_id, server_id, allow_ban_members=True
+        )
         version = str(server.access_version)
         position = _resolve_cursor(cursor, "members", server.id, actor_membership_id, None, version)
         anchor = None
@@ -267,7 +278,7 @@ async def read_member_roles(
     at ``next_cursor is null`` and treat presentation as time-dependent state.
     """
     async with _member_read_snapshot(session):
-        server, actor_membership_id = await _require_role_reader(session, user_id, server_id)
+        server, actor_membership_id = await _require_member_reader(session, user_id, server_id)
         target = await role_repository.find_member_read_target(session, server.id, membership_id)
         if target is None:
             raise HTTPException(status_code=404, detail="Member not found")
