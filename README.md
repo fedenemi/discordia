@@ -884,6 +884,65 @@ of `servers.permissions_changed.v1` is implemented, but Communications consumpti
 and active connection revalidation belong to DIS-217. Web and Mobile controls
 belong to DIS-218. See the [temporary mute decision](docs/adr/0005-temporary-member-mutes.md).
 
+## Server bans
+
+Current owners, explicit administrators, and members with `ban_members` may use
+`POST /api/v1/servers/{server_id}/bans` through Gateway. The strict body contains
+`user_id` and `request_id` UUIDs plus an optional `reason` of at most 500 characters.
+Reasons are trimmed, blank becomes null, and null bytes are rejected. Gateway
+supplies the actor; the body cannot supply authority or trusted identity fields.
+
+The target is the user's current membership and roles when the command executes.
+Leaving and rejoining after selection does not protect the new membership. Self
+and owner targets are prohibited. Non-owner moderators, including administrators,
+must strictly outrank the target: positive lower role positions are stronger,
+while position zero and unassigned members rank last. Ownership bypasses only
+the ordinary hierarchy comparison, never the self/owner guard.
+
+Creation returns `201` with `id`, `server_id`, `user_id`, `created_by_user_id`,
+`request_id`, normalized `reason`, `created_at`, `revoked_at`, and
+`revoked_by_user_id`. An exact retry by the same current authorized actor returns
+the retained row with `200`, even though the target membership was deleted. A
+changed target/reason for that request identity, or another command for an active
+ban, returns `409 {"detail":"Server ban command conflict"}`. A retained revoked
+row remains the retry result; replay never creates a replacement ban.
+
+`GET /api/v1/servers/{server_id}/bans/{user_id}/current` returns the active ban
+with `200` after fresh active-server membership and moderation-capability checks.
+It does not require target membership or apply creation hierarchy to deleted
+membership data. Missing or suspended servers, nonmember actors, missing targets
+and absent current bans use `404 {"detail":"Server ban unavailable"}`; capability
+or hierarchy denials use `403 {"detail":"Missing required permission"}`.
+Invalid body/path inputs return `422`. Successes and expected Servers errors use
+`Cache-Control: no-store`; Gateway keeps its existing session/ingress contract.
+
+The server-first transaction commits the retained ban, membership deletion,
+cascading assignment/mute removal, one access-version increment, and one existing
+`servers.membership_changed.v1` intent with `present: false`. Invitation redemption
+uses the same lock and existing active-ban guard, so redemption ordered after
+the ban fails without consuming an invitation use. Reasons stay out of events.
+Current Servers decisions deny the removed member immediately after commit;
+Communications socket eviction and Notifications projection happen asynchronously.
+The existing Communications consumer closes all of that user's local sockets.
+Broker confirmation does not prove either consumer has finished.
+
+No new environment variable, dependency or migration is required. Endpoint rollback
+does not restore membership, lift retained bans, or delete pending events. Ban
+revocation and an active-ban catalog are separate capabilities. The canonical
+[ban transaction and delivery flow](docs/architecture.md#durable-server-bans)
+explains the lifecycle. Verify the full system with an initialized ignored Infra
+environment and Docker Desktop running:
+
+```bash
+bash scripts/assert-server-ban-contract.sh /absolute/path/to/discordia-infra
+```
+
+The runner invokes Infra's `local-up.sh` with a temporary normalized Compose
+definition: Servers and its migration service build from this worktree, other
+owners from the provided Infra definition. It isolates ports, image tags, networks
+and data volumes, uses real login/invitation/ban requests and RabbitMQ consumers,
+and removes only its own runtime. Failure diagnostics are retained privately.
+
 ## Tests
 
 ```bash
