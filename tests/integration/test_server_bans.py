@@ -727,3 +727,163 @@ async def test_waiting_revocation_rechecks_current_authority(
     assert response.status_code == status
     async with factory() as session:
         assert (await session.get(ServerBan, UUID(ban_id))).revoked_at is None
+
+
+async def test_active_ban_catalog_pages_ties_and_continues_after_anchor_revocation(
+    invitation_client, invitation_community, runtime_engine, fixture_community_cleanup
+):
+    c = invitation_community
+    path = f"/api/v1/servers/{c.server_id}/bans"
+    empty = await invitation_client.get(path, headers=identity(c.owner))
+    assert empty.status_code == 200 and empty.json() == {
+        "server_id": str(c.server_id),
+        "bans": [],
+        "next_cursor": None,
+    }
+    other = await invitation_client.post(
+        "/api/v1/servers",
+        headers=identity(c.owner),
+        json={"name": "Foreign catalog", "request_id": str(uuid4())},
+    )
+    assert other.status_code == 201
+    other_id = UUID(other.json()["server"]["id"])
+    fixture_community_cleanup.add(other_id)
+    timestamp = datetime.now(UTC)
+    rows = [
+        ServerBan(
+            id=uuid4(),
+            server_id=c.server_id,
+            user_id=uuid4(),
+            created_by_user_id=c.owner,
+            request_id=uuid4(),
+            created_at=timestamp,
+            reason=None,
+        )
+        for _ in range(4)
+    ]
+    rows[0].created_at = timestamp - timedelta(days=1)
+    rows[1].revoked_at, rows[1].revoked_by_user_id = timestamp, c.owner
+    foreign = ServerBan(
+        server_id=other_id,
+        user_id=uuid4(),
+        created_by_user_id=c.owner,
+        request_id=uuid4(),
+        created_at=timestamp,
+        reason=None,
+    )
+    async with create_session_factory(runtime_engine).begin() as session:
+        session.add_all([*rows, foreign])
+    expected = sorted(
+        [row for row in rows if row.revoked_at is None],
+        key=lambda row: (row.created_at, row.id.int),
+        reverse=True,
+    )
+    before = await access_state(runtime_engine, c)
+    first = await invitation_client.get(path, headers=identity(c.owner), params={"limit": 1})
+    assert first.status_code == 200 and first.headers["Cache-Control"] == "no-store"
+    assert [row["id"] for row in first.json()["bans"]] == [str(expected[0].id)]
+    cursor = first.json()["next_cursor"]
+    assert cursor == str(expected[0].id)
+    assert await access_state(runtime_engine, c) == before
+    assert (await revoke(invitation_client, c, cursor)).status_code == 200
+    second = await invitation_client.get(
+        path, headers=identity(c.owner), params={"limit": 1, "cursor": cursor}
+    )
+    assert second.status_code == 200
+    assert [row["id"] for row in second.json()["bans"]] == [str(expected[1].id)]
+    last = await invitation_client.get(
+        path,
+        headers=identity(c.owner),
+        params={"limit": 1, "cursor": second.json()["next_cursor"]},
+    )
+    assert last.status_code == 200 and last.json()["next_cursor"] is None
+    assert [row["id"] for row in last.json()["bans"]] == [str(expected[2].id)]
+    fresh = await invitation_client.get(path, headers=identity(c.owner))
+    assert [row["id"] for row in fresh.json()["bans"]] == [str(row.id) for row in expected[1:]]
+    for invalid in (uuid4(), foreign.id):
+        denied = await invitation_client.get(
+            path, headers=identity(c.owner), params={"cursor": str(invalid)}
+        )
+        assert denied.status_code == 422 and denied.json() == {
+            "detail": "Invalid server ban list cursor"
+        }
+        assert denied.headers["Cache-Control"] == "no-store"
+    assert await access_state(runtime_engine, c) == before
+
+
+@pytest.mark.parametrize(
+    "actor_kind,status",
+    [
+        ("owner", 200),
+        ("administrator", 200),
+        ("moderator", 200),
+        ("role_only", 403),
+        ("unprivileged", 403),
+        ("outsider", 404),
+        ("suspended", 404),
+        ("missing", 404),
+    ],
+)
+async def test_active_ban_catalog_rechecks_server_membership_and_current_grants(
+    invitation_client, invitation_community, runtime_engine, actor_kind, status
+):
+    c = invitation_community
+    created = (await ban(invitation_client, c)).json()
+    actor, server = c.owner, c.server_id
+    factory = create_session_factory(runtime_engine)
+    if actor_kind in {"administrator", "unprivileged"}:
+        actor = getattr(c, actor_kind)
+    elif actor_kind == "outsider":
+        actor = uuid4()
+    elif actor_kind == "missing":
+        server = uuid4()
+    async with factory.begin() as session:
+        if actor_kind in {"moderator", "role_only"}:
+            actor = c.inviter
+            role = Role(server_id=c.server_id, name="Catalog reader", hierarchy_position=2)
+            session.add(role)
+            await session.flush()
+            session.add(
+                RolePermission(
+                    role_id=role.id,
+                    permission="ban_members" if actor_kind == "moderator" else "manage_roles",
+                )
+            )
+            session.add(
+                MembershipRole(
+                    server_id=c.server_id,
+                    membership_id=c.memberships[actor],
+                    role_id=role.id,
+                )
+            )
+        elif actor_kind == "suspended":
+            await session.execute(
+                update(Server)
+                .where(Server.id == server)
+                .values(
+                    suspended_at=datetime.now(UTC),
+                    suspended_by_user_id=c.owner,
+                )
+            )
+    before = await access_state(runtime_engine, c)
+    path = f"/api/v1/servers/{server}/bans"
+    response = await invitation_client.get(path, headers=identity(actor))
+    assert response.status_code == status and response.headers["Cache-Control"] == "no-store"
+    if status == 200:
+        assert response.json()["bans"] == [created] and response.json()["next_cursor"] is None
+    else:
+        assert response.json() == {
+            "detail": ("Missing required permission" if status == 403 else "Server ban unavailable")
+        }
+    if actor_kind == "moderator":
+        async with factory.begin() as session:
+            await session.execute(delete(RolePermission).where(RolePermission.role_id == role.id))
+        denied = await invitation_client.get(
+            path, headers=identity(actor), params={"cursor": created["id"]}
+        )
+        assert denied.status_code == 403 and denied.headers["Cache-Control"] == "no-store"
+    # Catalog reads and denied continuations preserve the committed ban and access state.
+    assert await access_state(runtime_engine, c) == before
+    async with factory() as session:
+        retained = await session.get(ServerBan, UUID(created["id"]))
+        assert retained.revoked_at is None and retained.revoked_by_user_id is None
