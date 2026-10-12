@@ -210,7 +210,7 @@ The underlying role grants are never edited. See the
 
 ## Durable server bans
 
-The dedicated `community/bans_router.py` exposes creation and current-user-ban
+The dedicated `community/bans_router.py` exposes creation, revocation and current-user-ban
 reads under the existing protected Gateway prefix. `community/moderation.py` and
 `community/moderation_repository.py` share current actor and target hierarchy facts
 with mutes; ban transport has its own safe failures and non-cacheable validation.
@@ -240,9 +240,29 @@ back all four effects. A redemption ordered before the ban may return existing
 membership, which the subsequent ban removes; a redemption ordered after commit
 fails the existing ban check before creating membership or consuming a use.
 
+Revocation locks the active server before reading current actor authority and
+locking the same-server ban by its retained ID. Any current owner, administrator,
+or ban-members moderator may revoke a ban; neither its original creator nor the
+deleted target's hierarchy limits this operation. The first transition writes
+the paired revocation timestamp and actor, with time no earlier than creation.
+An authorized repeat preserves the first audit, including after rejoin or a
+replacement ban. A foreign or unknown ID remains non-discoverable. Commit
+precedes the response, and failed writes or commits roll back both audit fields.
+
+Revocation changes no membership, assignments, mutes, invitation uses, access
+version or outbox rows. No existing access is restored by changing ban audit:
+the user must redeem a still-valid invitation. Redemption's server-first fence
+orders its active-ban check with revocation: before revocation it fails without
+a use; after commit it may create a new incarnation, current default assignment,
+use count, version increment and ordinary membership-present event atomically.
+The original ban-creation retry still returns its revoked row rather than
+removing the new membership. The retained ban ID prevents a delayed revocation
+from lifting a different, newer ban.
+
 ```mermaid
 sequenceDiagram
     actor Moderator
+    actor Member as Banned user
     participant Gateway
     participant Servers
     participant DB as PostgreSQL
@@ -262,12 +282,27 @@ sequenceDiagram
     Broker->>Communications: Existing removal consumer closes user's local sockets
     Broker->>Notifications: Versioned removal deactivates read scope
     Note over Worker,Notifications: At-least-once delivery; API success does not await consumer completion.
+    Moderator->>Gateway: DELETE server bans by retained ban ID
+    Gateway->>Servers: Validated current session and trusted actor
+    Servers->>DB: Lock active server, authorize actor, lock scoped ban
+    Servers->>DB: Commit paired revocation audit, or checked unchanged replay
+    Servers-->>Gateway: 200 retained revoked ban
+    Gateway-->>Moderator: First revocation audit
+    Note over Servers,DB: Revocation adds no membership, version or event.
+    Member->>Gateway: Redeem a valid invitation
+    Gateway->>Servers: Validated user and invitation bearer
+    Servers->>DB: Lock server then invitation; recheck validity and active ban
+    Servers->>DB: Commit new membership, default role, use, version and join intent
+    Servers-->>Gateway: 201 new membership incarnation
+    Worker->>DB: Claim committed join intent
+    Worker->>Broker: Publish membership_changed event, present=true
+    Broker->>Notifications: Project new membership at its committed version
 ```
 
 This adds no migration, runtime setting or consumer. The publisher can retry a
 stable event after failure, and broker downtime delays downstream cleanup.
-Rolling back endpoint code retains committed bans, removals and pending events;
-revocation belongs to its separate capability and never implicitly rejoins a user.
+Rolling back endpoint code retains committed bans, revocations, removals, joins and
+pending events; it does not compensate completed moderation or membership changes.
 
 ## Role administration
 
