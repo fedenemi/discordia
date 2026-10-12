@@ -18,6 +18,7 @@ from app.modules.community.invitations import (
 )
 from app.modules.community.moderation import (
     ActiveMuteConflictError,
+    InvalidBanListCursorError,
     InvalidMuteExpiryError,
     ModerationPermissionDeniedError,
     ModerationService,
@@ -185,6 +186,8 @@ async def get_ban_service(
         raise _moderation_error(404, "Server ban unavailable") from exc
     except ServerBanConflictError as exc:
         raise _moderation_error(409, "Server ban command conflict") from exc
+    except InvalidBanListCursorError as exc:
+        raise _moderation_error(422, "Invalid server ban list cursor") from exc
 
 
 def _moderation_error(status_code: int, detail: str) -> HTTPException:

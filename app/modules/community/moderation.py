@@ -33,6 +33,10 @@ class ServerBanConflictError(Exception):
     """Reject changed retry input or another command against an active ban."""
 
 
+class InvalidBanListCursorError(Exception):
+    """Reject an absent or foreign-server anchor without exposing its audit."""
+
+
 class InvalidMuteExpiryError(Exception):
     """Reject a new mute whose absolute expiry is no longer in the future."""
 
@@ -113,6 +117,8 @@ class ModerationRepository(Protocol):
     without changing the established mute boundary.
     ``find_ban`` locks one retained same-server row after current authorization;
     revocation stages audit alone and cannot readmit a user or lift a newer ban.
+    Catalog reads use an unlocked retained cursor and at most ``limit + 1`` active
+    rows. The service trims the lookahead; neither read commits or freezes later pages.
     """
 
     async def lock_server(self, server_id: UUID, *, active_only: bool = False) -> bool: ...
@@ -130,6 +136,12 @@ class ModerationRepository(Protocol):
     async def find_current_ban(self, server_id: UUID, user_id: UUID) -> ServerBanDetails | None: ...
 
     async def find_ban(self, server_id: UUID, ban_id: UUID) -> ServerBanDetails | None: ...
+
+    async def find_ban_cursor(self, server_id: UUID, ban_id: UUID) -> ServerBanDetails | None: ...
+
+    async def list_active_bans(
+        self, server_id: UUID, limit: int, anchor: ServerBanDetails | None
+    ) -> list[ServerBanDetails]: ...
 
     async def revoke_ban(
         self, *, ban: ServerBanDetails, actor_user_id: UUID, changed_at: datetime
@@ -265,6 +277,26 @@ class ModerationService:
         if current is None:
             raise ModerationUnavailableError
         return current
+
+    async def list_bans(
+        self, server_id: UUID, actor_user_id: UUID, *, limit: int, cursor: UUID | None
+    ) -> tuple[list[ServerBanDetails], UUID | None]:
+        """Authorize every page before resolving its retained server-scoped anchor.
+
+        The cursor marks creation order, not active state: revoking its ban keeps
+        that position usable. Each page observes current rows without locking or
+        committing. Neither pagination nor access_version freezes a catalog across
+        requests, and target membership/hierarchy is irrelevant to this audit read.
+        """
+        await self._authorize_actor(server_id, actor_user_id, active_only=True)
+        anchor = None
+        if cursor is not None:
+            anchor = await self._repository.find_ban_cursor(server_id, cursor)
+            if anchor is None:
+                raise InvalidBanListCursorError
+        rows = await self._repository.list_active_bans(server_id, limit, anchor)
+        page = rows[:limit]
+        return page, page[-1].id if len(rows) > limit else None
 
     async def revoke_ban(
         self, server_id: UUID, actor_user_id: UUID, ban_id: UUID

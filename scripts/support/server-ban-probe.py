@@ -167,6 +167,11 @@ def verify_http(state):
     replay = request("POST", path, state["owner"], body)
     current = request("GET", f"{path}/{MEMBER}/current", state["owner"])
     assert replay == current and replay["id"] == state["ban_id"], "Retained ban mismatch"
+    catalog = request("GET", f"{path}?limit=1", state["owner"])
+    assert catalog == {"server_id": state["server_id"], "bans": [current], "next_cursor": None}, (
+        "Active ban missing from catalog"
+    )
+    request("GET", path, state["member"], expected=404)
     request("POST", path, state["owner"], body | {"request_id": str(uuid4())}, expected=409)
     denied = request(
         "POST",
@@ -251,6 +256,10 @@ def verify_revocation():
     assert revoked["id"] == state["ban_id"] and revoked["revoked_at"] is not None
     assert revoked["revoked_by_user_id"] == "00000000-0000-4000-8000-000000002121"
     assert request("DELETE", path, state["owner"]) == revoked, "Revocation audit changed on replay"
+    catalog = request("GET", f"/api/v1/servers/{state['server_id']}/bans", state["owner"])
+    assert catalog == {"server_id": state["server_id"], "bans": [], "next_cursor": None}, (
+        "Revoked ban remained in catalog"
+    )
     request(
         "DELETE",
         f"/api/v1/servers/{state['server_id']}/bans/{uuid4()}",

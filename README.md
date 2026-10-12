@@ -927,6 +927,23 @@ or hierarchy denials use `403 {"detail":"Missing required permission"}`.
 Invalid body/path inputs return `422`. Successes and expected Servers errors use
 `Cache-Control: no-store`; Gateway keeps its existing session/ingress contract.
 
+`GET /api/v1/servers/{server_id}/bans` returns
+`{"server_id": "...", "bans": [...], "next_cursor": null}` with the existing
+nine-field ban representation. It includes only active bans, newest first by
+`created_at` then `id`. Query `limit` defaults to 50 and accepts 1–100; pass the
+returned UUID `next_cursor` unchanged as `cursor` to continue. Extra query
+parameters are rejected. An empty catalog has `bans: []` and `next_cursor: null`.
+
+Every page requires current active-server membership and owner, administrator,
+or `ban_members` authority, checked before cursor lookup. A missing or foreign-server
+cursor returns `422 {"detail":"Invalid server ban list cursor"}`; malformed
+queries return `422`, and permission/unavailability responses follow the current-ban
+read above. A revoked anchor remains usable because its creation position is retained.
+Pages are current observations, not a frozen snapshot: new bans require a first-page
+refresh and revocations may remove rows from later pages. The catalog does not use
+`access_version` as a revision, lock rows, change audit or membership, or emit events.
+Successes and expected errors remain non-cacheable.
+
 `DELETE /api/v1/servers/{server_id}/bans/{ban_id}` is bodyless and returns `200`
 with the same nine-field ban representation after commit. A current member of
 an active server with owner, explicit `administrator`, or `ban_members` authority
@@ -964,7 +981,8 @@ Broker confirmation does not prove either consumer has finished.
 
 No new environment variable, dependency or migration is required. Endpoint rollback
 does not restore membership, change committed revocations, or delete pending events.
-An active-ban catalog is a separate capability. The canonical
+Rolling back the catalog endpoint removes list availability without changing ban
+state. The canonical
 [ban transaction and delivery flow](docs/architecture.md#durable-server-bans)
 explains the lifecycle. Verify the full system with an initialized ignored Infra
 environment and Docker Desktop running:

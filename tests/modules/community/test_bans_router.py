@@ -12,6 +12,7 @@ from httpx import ASGITransport, AsyncClient
 from app.core.factory import create_app
 from app.db.session import get_session
 from app.modules.community.moderation import (
+    InvalidBanListCursorError,
     ModerationPermissionDeniedError,
     ModerationUnavailableError,
     ServerBanConflictError,
@@ -97,6 +98,85 @@ async def test_invalid_command_never_enters_policy(client, changes):
     assert response.status_code == 422
     assert response.headers["Cache-Control"] == "no-store"
     command.assert_not_called()
+
+
+@pytest.mark.parametrize("populated", [False, True])
+async def test_list_returns_bounded_audit_envelope_and_documents_get(client, populated):
+    rows, cursor = ([BAN], BAN.id) if populated else ([], None)
+    with patch(
+        "app.modules.community.moderation.ModerationService.list_bans",
+        new_callable=AsyncMock,
+        return_value=(rows, cursor),
+    ) as listing:
+        response = await client.get(
+            PATH, headers=IDENTITY, params={"limit": 1, "cursor": str(BAN.id)}
+        )
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    assert set(response.json()) == {"server_id", "bans", "next_cursor"}
+    assert response.json()["server_id"] == str(BAN.server_id)
+    assert response.json()["next_cursor"] == (str(cursor) if cursor else None)
+    assert len(response.json()["bans"]) == len(rows)
+    if populated:
+        assert set(response.json()["bans"][0]) == set(BAN.__dataclass_fields__)
+    listing.assert_awaited_once_with(BAN.server_id, BAN.created_by_user_id, limit=1, cursor=BAN.id)
+    operation = (await client.get("/openapi.json")).json()["paths"][
+        "/api/v1/servers/{server_id}/bans"
+    ]["get"]
+    assert {"200", "403", "404", "422"} <= set(operation["responses"])
+
+
+async def test_list_defaults_to_first_fifty_rows(client):
+    with patch(
+        "app.modules.community.moderation.ModerationService.list_bans",
+        new_callable=AsyncMock,
+        return_value=([], None),
+    ) as listing:
+        assert (await client.get(PATH, headers=IDENTITY)).status_code == 200
+    listing.assert_awaited_once_with(BAN.server_id, BAN.created_by_user_id, limit=50, cursor=None)
+
+
+@pytest.mark.parametrize(
+    "error,status,detail",
+    [
+        (ModerationPermissionDeniedError(), 403, "Missing required permission"),
+        (ModerationUnavailableError(), 404, "Server ban unavailable"),
+        (InvalidBanListCursorError(), 422, "Invalid server ban list cursor"),
+    ],
+)
+async def test_list_safe_domain_errors(client, error, status, detail):
+    with patch(
+        "app.modules.community.moderation.ModerationService.list_bans",
+        new_callable=AsyncMock,
+        side_effect=error,
+    ):
+        response = await client.get(PATH, headers=IDENTITY)
+    assert response.status_code == status and response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"detail": detail}
+
+
+@pytest.mark.parametrize(
+    "params", [{"limit": 0}, {"limit": 101}, {"limit": "bad"}, {"cursor": "bad"}, {"q": "x"}]
+)
+async def test_list_invalid_query_is_non_cacheable_and_never_enters_policy(client, params):
+    with patch("app.modules.community.moderation.ModerationService.list_bans") as listing:
+        response = await client.get(PATH, headers=IDENTITY, params=params)
+    assert response.status_code == 422 and response.headers["Cache-Control"] == "no-store"
+    listing.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "path,headers,status",
+    [
+        (PATH, {}, 422),
+        (PATH, {"X-Discordia-User-Id": "bad"}, 401),
+        ("/api/v1/servers/bad/bans", IDENTITY, 422),
+    ],
+)
+async def test_list_invalid_identity_or_path_never_enters_policy(client, path, headers, status):
+    with patch("app.modules.community.moderation.ModerationService.list_bans") as listing:
+        response = await client.get(path, headers=headers)
+    assert response.status_code == status and response.headers["Cache-Control"] == "no-store"
+    listing.assert_not_called()
 
 
 @pytest.mark.parametrize("path", [PATH, "/api/v1/servers/bad/bans"])

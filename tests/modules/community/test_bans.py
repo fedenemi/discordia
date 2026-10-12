@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from app.modules.community.moderation import (
+    InvalidBanListCursorError,
     ModerationActor,
     ModerationPermissionDeniedError,
     ModerationService,
@@ -234,3 +235,63 @@ async def test_revoke_audit_time_respects_existing_database_constraint():
     service = ModerationService(repo, clock=lambda: datetime(2000, 1, 1, tzinfo=UTC))
     await service.revoke_ban(original.server_id, uuid4(), original.id)
     assert repo.revoke_ban.call_args.kwargs["changed_at"] == original.created_at
+
+
+@pytest.mark.parametrize("authority", ["owner", "administrator", "ban_members"])
+@pytest.mark.parametrize("has_more", [False, True])
+async def test_list_authorizes_each_page_and_trims_lookahead_without_writes(authority, has_more):
+    repo = repository()
+    original, _ = await apply(repo)
+    repo.reset_mock()
+    repo.find_actor.return_value = ModerationActor(
+        uuid4(), authority == "owner", authority == "administrator", authority == "ban_members", 99
+    )
+    anchor = replace(original, revoked_at=datetime.now(UTC), revoked_by_user_id=uuid4())
+    repo.find_ban_cursor.return_value = anchor
+    repo.list_active_bans.return_value = [original, replace(original, id=uuid4())][: 1 + has_more]
+    page, cursor = await ModerationService(repo).list_bans(
+        original.server_id, original.created_by_user_id, limit=1, cursor=anchor.id
+    )
+    assert page == [original] and cursor == (original.id if has_more else None)
+    assert [call[0] for call in repo.mock_calls] == [
+        "find_actor",
+        "find_ban_cursor",
+        "list_active_bans",
+    ]
+    repo.find_actor.assert_awaited_once_with(
+        original.server_id, original.created_by_user_id, active_only=True
+    )
+    repo.list_active_bans.assert_awaited_once_with(original.server_id, 1, anchor)
+
+
+async def test_list_empty_catalog_needs_no_cursor_lookup():
+    repo = repository()
+    repo.list_active_bans.return_value = []
+    assert await ModerationService(repo).list_bans(uuid4(), uuid4(), limit=50, cursor=None) == (
+        [],
+        None,
+    )
+    repo.find_ban_cursor.assert_not_awaited()
+    repo.commit.assert_not_awaited()
+    repo.lock_server.assert_not_awaited()
+
+
+@pytest.mark.parametrize("state", ["actor", "permission", "cursor"])
+async def test_list_denials_precede_protected_cursor_and_page_reads(state):
+    repo = repository()
+    repo.find_ban_cursor.return_value = None
+    if state == "actor":
+        repo.find_actor.return_value = None
+    if state == "permission":
+        repo.find_actor.return_value = replace(repo.find_actor.return_value, can_ban_members=False)
+    errors = {
+        "actor": ModerationUnavailableError,
+        "permission": ModerationPermissionDeniedError,
+        "cursor": InvalidBanListCursorError,
+    }
+    with pytest.raises(errors[state]):
+        await ModerationService(repo).list_bans(uuid4(), uuid4(), limit=50, cursor=uuid4())
+    if state != "cursor":
+        repo.find_ban_cursor.assert_not_awaited()
+    repo.list_active_bans.assert_not_awaited()
+    repo.commit.assert_not_awaited()
