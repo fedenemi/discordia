@@ -379,3 +379,351 @@ async def test_real_ban_and_redemption_observe_both_server_lock_orderings(
     assert len(bans) == len(events) == 1 and member is None and version == 2
     async with create_session_factory(runtime_engine)() as session:
         assert (await session.get(Invitation, invitation_id)).use_count == 0
+
+
+async def revoke(client, community, ban_id, *, actor=None, server=None):
+    return await client.delete(
+        f"/api/v1/servers/{server or community.server_id}/bans/{ban_id}",
+        headers=identity(actor or community.owner),
+    )
+
+
+async def access_state(engine, community):
+    """Capture committed access-bearing state separately from retained ban audit."""
+    async with create_session_factory(engine)() as session:
+        counts = [
+            await session.scalar(
+                select(func.count())
+                .select_from(model)
+                .where(model.server_id == community.server_id)
+            )
+            for model in (Membership, MembershipRole, MemberMute, CommunityOutbox)
+        ]
+        uses = await session.scalar(
+            select(func.coalesce(func.sum(Invitation.use_count), 0)).where(
+                Invitation.server_id == community.server_id
+            )
+        )
+        version = (await session.get(Server, community.server_id)).access_version
+        return counts, uses, version
+
+
+@pytest.mark.parametrize("authority", ["owner", "administrator", "moderator"])
+async def test_revoke_retains_audit_without_access_effects_and_allows_new_join(
+    invitation_client, invitation_community, runtime_engine, authority
+):
+    c = invitation_community
+    actor = c.inviter if authority == "moderator" else getattr(c, authority)
+    factory = create_session_factory(runtime_engine)
+    if authority == "moderator":
+        async with factory.begin() as session:
+            role = Role(server_id=c.server_id, name="Revoker", hierarchy_position=99)
+            session.add(role)
+            await session.flush([role])
+            session.add(RolePermission(role_id=role.id, permission="ban_members"))
+            session.add(
+                MembershipRole(
+                    server_id=c.server_id, membership_id=c.memberships[actor], role_id=role.id
+                )
+            )
+    async with factory.begin() as session:
+        previous_role = Role(server_id=c.server_id, name="Previous role", hierarchy_position=3)
+        session.add(previous_role)
+        await session.flush([previous_role])
+        session.add(
+            MembershipRole(
+                server_id=c.server_id, membership_id=c.memberships[c.peer], role_id=previous_role.id
+            )
+        )
+        session.add(
+            MemberMute(
+                server_id=c.server_id,
+                membership_id=c.memberships[c.peer],
+                created_by_user_id=c.owner,
+                request_id=uuid4(),
+                created_at=datetime.now(UTC),
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
+    invitation_id, token = await invitation(invitation_client, c)
+    created = await ban(invitation_client, c)
+    assert created.status_code == 201
+    original = created.json()
+    before = await access_state(runtime_engine, c)
+    first = await revoke(invitation_client, c, original["id"], actor=actor)
+    second = await revoke(invitation_client, c, original["id"], actor=c.administrator)
+    assert first.status_code == second.status_code == 200 and first.json() == second.json()
+    assert first.headers["Cache-Control"] == second.headers["Cache-Control"] == "no-store"
+    revoked = first.json()
+    assert revoked["revoked_by_user_id"] == str(actor)
+    assert datetime.fromisoformat(revoked["revoked_at"]) >= datetime.fromisoformat(
+        original["created_at"]
+    )
+    assert {k: v for k, v in revoked.items() if not k.startswith("revoked_")} == {
+        k: v for k, v in original.items() if not k.startswith("revoked_")
+    }
+    assert await access_state(runtime_engine, c) == before
+    current = await invitation_client.get(
+        f"/api/v1/servers/{c.server_id}/bans/{c.peer}/current", headers=identity(c.owner)
+    )
+    assert current.status_code == 404
+    joined = await redeem(invitation_client, c, token)
+    assert joined.status_code == 201
+    new_membership = UUID(joined.json()["membership_id"])
+    assert new_membership != c.memberships[c.peer]
+    async with factory() as session:
+        assert (await session.get(Invitation, invitation_id)).use_count == 1
+        assignments = (
+            await session.scalars(
+                select(MembershipRole.role_id).where(MembershipRole.membership_id == new_membership)
+            )
+        ).all()
+        assert assignments == [c.default_role_id]
+        assert (
+            await session.scalar(
+                select(func.count())
+                .select_from(MemberMute)
+                .where(MemberMute.server_id == c.server_id)
+            )
+            == 0
+        )
+        events = (
+            await session.scalars(
+                select(CommunityOutbox).where(
+                    CommunityOutbox.server_id == c.server_id,
+                    CommunityOutbox.payload["user_id"].as_string() == str(c.peer),
+                )
+            )
+        ).all()
+        assert len(events) == 2 and {e.payload["present"] for e in events} == {False, True}
+        assert (await session.get(Server, c.server_id)).access_version == before[2] + 1
+
+
+@pytest.mark.parametrize(
+    "case,status",
+    [
+        ("permission", 403),
+        ("outsider", 404),
+        ("missing", 404),
+        ("foreign", 404),
+        ("suspended", 404),
+    ],
+)
+async def test_revoke_denials_conceal_ban_and_leave_audit_untouched(
+    invitation_client, invitation_community, runtime_engine, fixture_community_cleanup, case, status
+):
+    c = invitation_community
+    created = (await ban(invitation_client, c)).json()
+    actor, ban_id, server = c.owner, created["id"], c.server_id
+    if case == "permission":
+        actor = c.unprivileged
+    if case == "outsider":
+        actor = uuid4()
+    if case == "missing":
+        ban_id = uuid4()
+    if case == "foreign":
+        other = await invitation_client.post(
+            "/api/v1/servers",
+            headers=identity(c.owner),
+            json={"name": "Other server", "request_id": str(uuid4())},
+        )
+        assert other.status_code == 201
+        server = UUID(other.json()["server"]["id"])
+        fixture_community_cleanup.add(server)
+    if case == "suspended":
+        async with create_session_factory(runtime_engine).begin() as session:
+            await session.execute(
+                update(Server)
+                .where(Server.id == c.server_id)
+                .values(suspended_at=datetime.now(UTC), suspended_by_user_id=c.owner)
+            )
+    before = await access_state(runtime_engine, c)
+    response = await revoke(invitation_client, c, ban_id, actor=actor, server=server)
+    assert response.status_code == status and response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {
+        "detail": "Missing required permission" if status == 403 else "Server ban unavailable"
+    }
+    assert await access_state(runtime_engine, c) == before
+    async with create_session_factory(runtime_engine)() as session:
+        retained = await session.get(ServerBan, UUID(created["id"]))
+        assert retained.revoked_at is None and retained.revoked_by_user_id is None
+
+
+async def test_old_revoke_and_create_retries_do_not_change_new_membership_or_ban(
+    invitation_client, invitation_community, runtime_engine
+):
+    c = invitation_community
+    _, token = await invitation(invitation_client, c)
+    body = {"user_id": str(c.peer), "request_id": str(uuid4()), "reason": "Original"}
+    original = (await ban(invitation_client, c, body=body)).json()
+    revoked = (await revoke(invitation_client, c, original["id"])).json()
+    assert (await redeem(invitation_client, c, token)).status_code == 201
+    before = await access_state(runtime_engine, c)
+    replay = await ban(invitation_client, c, body=body)
+    assert replay.status_code == 200 and replay.json() == revoked
+    assert await access_state(runtime_engine, c) == before
+    newer = await ban(invitation_client, c)
+    assert newer.status_code == 201 and newer.json()["id"] != original["id"]
+    before = await access_state(runtime_engine, c)
+    repeat = await revoke(invitation_client, c, original["id"], actor=c.administrator)
+    assert repeat.status_code == 200 and repeat.json() == revoked
+    assert await access_state(runtime_engine, c) == before
+    current = await invitation_client.get(
+        f"/api/v1/servers/{c.server_id}/bans/{c.peer}/current", headers=identity(c.owner)
+    )
+    assert current.json() == newer.json()
+    assert (await redeem(invitation_client, c, token)).status_code == 404
+
+
+async def test_concurrent_revokers_preserve_one_audit_transition(
+    invitation_client, invitation_community, runtime_engine
+):
+    c = invitation_community
+    created = (await ban(invitation_client, c)).json()
+    before = await access_state(runtime_engine, c)
+    results = await asyncio.wait_for(
+        asyncio.gather(
+            revoke(invitation_client, c, created["id"]),
+            revoke(invitation_client, c, created["id"], actor=c.administrator),
+        ),
+        timeout=10,
+    )
+    assert all(result.status_code == 200 for result in results)
+    assert results[0].json() == results[1].json()
+    assert results[0].json()["revoked_by_user_id"] in {str(c.owner), str(c.administrator)}
+    assert await access_state(runtime_engine, c) == before
+
+
+@pytest.mark.parametrize("failure", ["write", "commit"])
+async def test_failed_revocation_rolls_back_both_audit_fields(
+    invitation_client, invitation_community, runtime_engine, failure
+):
+    c = invitation_community
+    created = (await ban(invitation_client, c)).json()
+    before = await access_state(runtime_engine, c)
+    original = SqlAlchemyModerationRepository.revoke_ban
+
+    async def write_then_fail(self, **kwargs):
+        await original(self, **kwargs)
+        raise RuntimeError("test revocation rollback")
+
+    method = "revoke_ban" if failure == "write" else "commit"
+    replacement = (
+        write_then_fail
+        if failure == "write"
+        else AsyncMock(side_effect=RuntimeError("test revocation rollback"))
+    )
+    with (
+        patch.object(SqlAlchemyModerationRepository, method, replacement),
+        pytest.raises(RuntimeError, match="test revocation rollback"),
+    ):
+        await revoke(invitation_client, c, created["id"])
+    assert await access_state(runtime_engine, c) == before
+    async with create_session_factory(runtime_engine)() as session:
+        retained = await session.get(ServerBan, UUID(created["id"]))
+        assert retained.revoked_at is None and retained.revoked_by_user_id is None
+
+
+@pytest.mark.parametrize("revoke_first", [True, False])
+async def test_real_revocation_and_redemption_observe_both_lock_orderings(
+    invitation_client, invitation_community, runtime_engine, revoke_first
+):
+    c = invitation_community
+    invitation_id, token = await invitation(invitation_client, c)
+    ban_id = (await ban(invitation_client, c)).json()["id"]
+    held, release = asyncio.Event(), asyncio.Event()
+    pid = asyncio.get_running_loop().create_future()
+    winning = SqlAlchemyModerationRepository if revoke_first else SqlAlchemyInvitationRepository
+    losing = SqlAlchemyInvitationRepository if revoke_first else SqlAlchemyModerationRepository
+    original_win, original_lose = winning.lock_server, losing.lock_server
+
+    async def hold_winner(self, *args, **kwargs):
+        result = await original_win(self, *args, **kwargs)
+        held.set()
+        await release.wait()
+        return result
+
+    async def observe_loser(self, *args, **kwargs):
+        pid.set_result(await self._session.scalar(select(func.pg_backend_pid())))
+        return await original_lose(self, *args, **kwargs)
+
+    tasks = []
+    with (
+        patch.object(winning, "lock_server", hold_winner),
+        patch.object(losing, "lock_server", observe_loser),
+    ):
+        tasks.append(
+            asyncio.create_task(
+                revoke(invitation_client, c, ban_id)
+                if revoke_first
+                else redeem(invitation_client, c, token)
+            )
+        )
+        try:
+            await asyncio.wait_for(held.wait(), timeout=5)
+            tasks.append(
+                asyncio.create_task(
+                    redeem(invitation_client, c, token)
+                    if revoke_first
+                    else revoke(invitation_client, c, ban_id)
+                )
+            )
+            await wait_for_block(create_session_factory(runtime_engine), pid)
+        finally:
+            release.set()
+            results = await asyncio.wait_for(asyncio.gather(*tasks), timeout=10)
+    assert [r.status_code for r in results] == ([200, 201] if revoke_first else [404, 200])
+    async with create_session_factory(runtime_engine)() as session:
+        assert (await session.get(Invitation, invitation_id)).use_count == int(revoke_first)
+        assert (await session.get(ServerBan, UUID(ban_id))).revoked_at is not None
+
+
+@pytest.mark.parametrize(
+    "change,status", [("permission", 403), ("membership", 404), ("suspension", 404)]
+)
+async def test_waiting_revocation_rechecks_current_authority(
+    invitation_client, invitation_community, runtime_engine, change, status
+):
+    c = invitation_community
+    ban_id = (await ban(invitation_client, c)).json()["id"]
+    factory = create_session_factory(runtime_engine)
+    pid = asyncio.get_running_loop().create_future()
+    original = SqlAlchemyModerationRepository.lock_server
+
+    async def observe(self, *args, **kwargs):
+        pid.set_result(await self._session.scalar(select(func.pg_backend_pid())))
+        return await original(self, *args, **kwargs)
+
+    task = None
+    with patch.object(SqlAlchemyModerationRepository, "lock_server", observe):
+        try:
+            async with factory.begin() as session:
+                await session.scalar(
+                    select(Server.id).where(Server.id == c.server_id).with_for_update()
+                )
+                task = asyncio.create_task(
+                    revoke(invitation_client, c, ban_id, actor=c.administrator)
+                )
+                await wait_for_block(factory, pid)
+                if change == "permission":
+                    await session.execute(
+                        delete(MembershipRole).where(
+                            MembershipRole.membership_id == c.memberships[c.administrator]
+                        )
+                    )
+                elif change == "membership":
+                    await session.execute(
+                        delete(Membership).where(Membership.id == c.memberships[c.administrator])
+                    )
+                else:
+                    await session.execute(
+                        update(Server)
+                        .where(Server.id == c.server_id)
+                        .values(suspended_at=datetime.now(UTC), suspended_by_user_id=c.owner)
+                    )
+        finally:
+            if task is not None:
+                response = await asyncio.wait_for(task, timeout=10)
+    assert response.status_code == status
+    async with factory() as session:
+        assert (await session.get(ServerBan, UUID(ban_id))).revoked_at is None
