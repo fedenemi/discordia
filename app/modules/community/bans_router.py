@@ -8,15 +8,49 @@ HTTP success does not wait for asynchronous membership-removal consumers.
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 
 from app.modules.community.deps import get_ban_service, get_current_user_id
 from app.modules.community.moderation import ModerationService
-from app.modules.community.schemas import CreateServerBanRequest, ServerBanResponse
+from app.modules.community.schemas import (
+    CreateServerBanRequest,
+    ServerBanListQuery,
+    ServerBanListResponse,
+    ServerBanResponse,
+)
 
 router = APIRouter()
 Actor = Annotated[UUID, Depends(get_current_user_id)]
 Moderation = Annotated[ModerationService, Depends(get_ban_service)]
+
+
+@router.get(
+    "/{server_id}/bans",
+    response_model=ServerBanListResponse,
+    summary="List active server bans for current moderators",
+    responses={
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server ban unavailable"},
+        422: {"description": "Invalid query or server ban list cursor"},
+    },
+)
+async def list_server_bans_endpoint(
+    server_id: UUID,
+    query: Annotated[ServerBanListQuery, Query()],
+    actor: Actor,
+    moderation: Moderation,
+    response: Response,
+) -> ServerBanListResponse:
+    """Return a fresh page; retained ban IDs feed the existing revocation endpoint."""
+    bans, next_cursor = await moderation.list_bans(
+        server_id, actor, limit=query.limit, cursor=query.cursor
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return ServerBanListResponse(
+        server_id=server_id,
+        bans=[ServerBanResponse.model_validate(ban) for ban in bans],
+        next_cursor=next_cursor,
+    )
 
 
 @router.post(
