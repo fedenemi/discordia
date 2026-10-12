@@ -268,12 +268,23 @@ actors or timestamps, or mute reasons.
 
 ### Read authority, cursors, and revision representation
 
-The order is current actor membership in an active server, current role-read
-authority, then selected target and cursor resolution. The actor must be the
-current owner, have the explicit `administrator` grant, or have
-`manage_roles`. The mutation delegation ceiling does not restrict these
+The order is current actor membership in an active server, endpoint-specific
+read authority, then selected target and cursor resolution. Roster enumeration
+admits the current owner, an explicit `administrator`, or a member with
+`manage_roles` or `ban_members`. Ban-only access returns membership/user references
+for target selection, including unassigned members. It does not grant access to
+selected-member assignments, permission presentation, or member-by-role listing;
+those reads still require owner, administrator, or `manage_roles` authority.
+The mutation delegation ceiling does not restrict these
 metadata reads. Every continuation repeats the actor checks; a cursor is only a
 position, never authorization.
+
+Server navigation also exposes boolean `can_ban_members`, derived from current
+owner, administrator, or `ban_members` authority without a `view_channels`
+prerequisite. This hint is not a lease or a target hierarchy decision. A fresh
+read rechecks membership and grants; the ban command remains authoritative for
+current permission, hierarchy, and target state. Role-only managers have roster
+access but no ban capability.
 
 Cursors are bounded, versioned opaque encodings of endpoint kind and server
 scope, the actor membership incarnation, the observed `access_version`

@@ -646,10 +646,14 @@ scope, hierarchy, delegation ceilings, optimistic versions, and
 operation-specific guards still apply. The response contains no profile, email,
 account state, mute reason, or assignment audit fields.
 
-Only a current owner, explicit administrator, or member with `manage_roles`
-may use these reads. The mutation delegation ceiling does not restrict this
-metadata access. Each continuation rechecks current actor membership and
-authority before resolving the cursor or selected target. A missing,
+Roster enumeration admits a current owner, explicit administrator, or member
+with `manage_roles` or `ban_members`. A ban-only moderator receives only the
+existing membership and user references, including unassigned members. It grants
+no access to selected-member roles or permission presentation, or to member-by-role
+listing: those reads still require owner, administrator, or `manage_roles` authority.
+The mutation delegation ceiling does not restrict these reads. Each continuation
+rechecks current actor membership and authority before resolving the cursor or
+selected target. A missing,
 inaccessible, or suspended server and a nonmember actor return
 `404 {"detail":"Server not found"}`; a current member without read authority
 returns `403 {"detail":"Missing required permission"}`. After those checks,
@@ -702,9 +706,9 @@ contract is in [ADR 0007](docs/adr/0007-role-administration-contract.md).
 #### Denials and caching
 
 A missing, inaccessible, or suspended server and a nonmember all receive the
-same `404 {"detail":"Server not found"}`. A reader without owner,
-administrator, or `manage_roles` authority, or a mutation actor who lacks its
-required authority or fails its grant ceiling, receives
+same `404 {"detail":"Server not found"}`. A reader without the endpoint's
+required authority (roster enumeration also admits `ban_members`), or a mutation
+actor who lacks its required authority or fails its grant ceiling, receives
 `403 {"detail":"Missing required permission"}`. Read authority does not use
 the mutation grant ceiling. An authorized
 selection request for a missing or foreign role receives
@@ -803,8 +807,8 @@ separately by DIS-242; Web and Android do not consume this administrative endpoi
 
 `GET /api/v1/servers/{server_id}` returns categories and each channel's current
 `category_id`, `topic`, and `version`, so a client can regroup navigation after
-a reload. The response also includes `can_delete_channels` and
-`can_manage_messages` booleans for the authenticated member. Message moderation
+a reload. The response also includes `can_delete_channels`, `can_manage_messages`,
+and `can_ban_members` booleans for the authenticated member. Message moderation
 is true for the current owner, an administrator, or a member holding both
 `view_channels` and `manage_messages`; sending permission is not required, and
 the two grants may come from different assigned roles. These are current UI
@@ -813,6 +817,13 @@ authorship/moderation for every message deletion. Author-owned deletion does not
 require the moderation hint. Responses use `Cache-Control: no-store`; role changes
 appear on the next navigation read. Clients consuming this additive field should
 treat its absence from an older backend as no moderation hint.
+
+Ban capability is true for the current owner, an explicit administrator, or a
+member with `ban_members`, without requiring `view_channels`. It is a presentation
+hint, not a lease or a decision about any target: the ban command rechecks current
+permission, hierarchy, and target state. Role-management authority alone does not
+grant this capability. A fresh read reflects committed grant or membership changes.
+Clients treat an absent `can_ban_members` field from an older backend as false.
 
 Verify navigation, caller-specific hints, forged identity rejection, and grant
 revocation with real Users sessions through Gateway:

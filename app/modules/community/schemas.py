@@ -356,6 +356,7 @@ class ServerNavigationResponse(BaseModel):
     channels: list[NavigationChannelResponse]
     can_delete_channels: bool
     can_manage_messages: bool
+    can_ban_members: bool
 
 
 class AdminServerListQuery(BaseModel):

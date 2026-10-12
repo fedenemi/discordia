@@ -85,8 +85,8 @@ consumes this capability; no administrative UI or new service boundary is introd
 
 `GET /api/v1/servers/{server_id}` returns a server-owned navigation contract:
 `categories` plus channels that each carry `category_id`, current `topic`, and
-optimistic `version`, as well as `can_delete_channels` and `can_manage_messages`
-for the current member.
+optimistic `version`, as well as `can_delete_channels`, `can_manage_messages`, and
+`can_ban_members` for the current member.
 Categories are listed in stable creation order so a client can reconstruct
 groups after a reload. General is synthetic rather than a `categories` row:
 `category_id: null` places a channel there. Servers derives the channel-deletion
@@ -105,6 +105,12 @@ for a foreign message. Clients may expose author-owned deletion independently of
 the hint. A later permission change appears on the next navigation read; an earlier
 true hint never authorizes a mutation. Older clients ignore the additive field,
 and newer clients must treat its absence from an older server as no moderation hint.
+
+The ban hint uses that same effective-grant read: current owner, explicit
+administrator, or `ban_members` is sufficient without `view_channels`. It does
+not decide hierarchy or target state and cannot authorize a command. The ban
+service rechecks those facts at execution time; role-management authority alone
+does not provide ban capability. Fresh navigation rechecks membership and grants.
 
 ### Staff suspension
 
@@ -382,9 +388,12 @@ The bodyless `GET /api/v1/servers/{server_id}/members` and
 mounted beside the existing community router under the protected Gateway
 prefix. `community/member_reads_router.py` validates the bounded query and
 passes only Gateway's trusted actor ID. `community/member_reads.py` authorizes
-that actor before resolving a cursor or selected membership. Current owners,
-explicit administrators, and members with `manage_roles` may read; the
-mutation grant ceiling is not a read restriction. A missing, suspended, or
+that actor before resolving a cursor or selected membership. Roster enumeration
+admits current owners, explicit administrators, and members with `manage_roles`
+or `ban_members`. Selected-member role and permission-detail reads remain limited
+to owner, administrator, or `manage_roles` authority, as does member-by-role listing.
+The mutation grant ceiling is not a read restriction. Roster entries remain identity-only;
+ban-only access never discloses privileged role metadata. A missing, suspended, or
 inaccessible server and a nonmember actor return the same server 404. The
 selected membership is looked up inside that server after authorization, so
 foreign, departed, or old-incarnation IDs remain a non-disclosing member 404.

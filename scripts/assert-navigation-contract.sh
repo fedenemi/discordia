@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify navigation moderation hints with real isolated Users, Gateway and Servers.
+# Verify moderation roster access and navigation with real Users, Gateway and Servers.
 set -Eeuo pipefail
 umask 077
 
@@ -44,10 +44,14 @@ python3 "$repository/scripts/support/role-catalog-probe.py" contexts \
   "$temporary_directory/compose.json" "$repository" "$project"
 compose=(docker compose --project-name "$project" -f "$temporary_directory/compose.json")
 
-stage=start
-"${compose[@]}" build users servers gateway
-"${compose[@]}" up --detach --wait users servers identity-echo
-"${compose[@]}" up --detach --wait gateway
+stage=local-up
+# Use Infra's entrypoint with isolated generated inputs, never the shared stack.
+COMPOSE_FILE="$temporary_directory/compose.json" COMPOSE_PROJECT_NAME="$project" \
+  COMPOSE_PARALLEL_LIMIT=1 bash "$infra/scripts/local-up.sh" \
+  >"$temporary_directory/local-up.log" 2>&1 || {
+    echo 'Isolated local-up failed; diagnostics are private to this runner.' >&2
+    exit 1
+  }
 
 stage=identity-fixtures
 password_hash=$("${compose[@]}" exec -T users python -c \
@@ -60,7 +64,10 @@ VALUES
 ('00000000-0000-4000-8000-000000000275', 'navigation-owner@example.test', :'password_hash', 'active', false, 1),
 ('00000000-0000-4000-8000-000000000276', 'navigation-moderator@example.test', :'password_hash', 'active', false, 1),
 ('00000000-0000-4000-8000-000000000277', 'navigation-member@example.test', :'password_hash', 'active', false, 1),
-('00000000-0000-4000-8000-000000000278', 'navigation-administrator@example.test', :'password_hash', 'active', false, 1);
+('00000000-0000-4000-8000-000000000278', 'navigation-administrator@example.test', :'password_hash', 'active', false, 1),
+('00000000-0000-4000-8000-000000000279', 'navigation-ban_moderator@example.test', :'password_hash', 'active', false, 1),
+('00000000-0000-4000-8000-000000000280', 'navigation-role_manager@example.test', :'password_hash', 'active', false, 1),
+('00000000-0000-4000-8000-000000000281', 'navigation-unassigned@example.test', :'password_hash', 'active', false, 1);
 INSERT INTO profiles (user_id, display_name, bio)
 SELECT id, email, '' FROM users;
 SQL
@@ -71,4 +78,4 @@ stage=navigation-and-forgery
 "${compose[@]}" exec -T servers python /test-support/navigation-probe.py verify
 stage=revocation
 "${compose[@]}" exec -T servers python /test-support/navigation-probe.py revoked
-echo 'Navigation Gateway contract passed.'
+echo 'Navigation and moderation roster Gateway contract passed.'
