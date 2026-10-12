@@ -1,5 +1,6 @@
 """Verify ban transport shape, trusted identity and non-cacheable errors."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -126,3 +127,58 @@ async def test_current_read_and_openapi(client):
     assert {"200", "201", "403", "404", "409", "422"} <= set(
         schema["paths"]["/api/v1/servers/{server_id}/bans"]["post"]["responses"]
     )
+
+
+async def test_revoke_transports_ban_id_and_gateway_actor_and_documents_response(client):
+    revoked = replace(BAN, revoked_at=datetime.now(UTC), revoked_by_user_id=uuid4())
+    with patch(
+        "app.modules.community.moderation.ModerationService.revoke_ban",
+        new_callable=AsyncMock,
+        return_value=revoked,
+    ) as command:
+        response = await client.delete(f"{PATH}/{BAN.id}", headers=IDENTITY)
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    assert set(response.json()) == set(BAN.__dataclass_fields__)
+    assert response.json()["revoked_by_user_id"] == str(revoked.revoked_by_user_id)
+    command.assert_awaited_once_with(BAN.server_id, BAN.created_by_user_id, BAN.id)
+    schema = (await client.get("/openapi.json")).json()
+    operation = schema["paths"]["/api/v1/servers/{server_id}/bans/{ban_id}"]["delete"]
+    assert "requestBody" not in operation
+    assert {"200", "403", "404", "422"} <= set(operation["responses"])
+    assert operation["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ServerBanResponse"
+    }
+
+
+@pytest.mark.parametrize(
+    "error,status,detail",
+    [
+        (ModerationPermissionDeniedError(), 403, "Missing required permission"),
+        (ModerationUnavailableError(), 404, "Server ban unavailable"),
+    ],
+)
+async def test_revoke_safe_domain_errors(client, error, status, detail):
+    with patch(
+        "app.modules.community.moderation.ModerationService.revoke_ban",
+        new_callable=AsyncMock,
+        side_effect=error,
+    ):
+        response = await client.delete(f"{PATH}/{BAN.id}", headers=IDENTITY)
+    assert response.status_code == status and response.json() == {"detail": detail}
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    "path,headers,status",
+    [
+        (f"{PATH}/bad", IDENTITY, 422),
+        (f"/api/v1/servers/bad/bans/{BAN.id}", IDENTITY, 422),
+        (f"{PATH}/{BAN.id}", {}, 422),
+        (f"{PATH}/{BAN.id}", {"X-Discordia-User-Id": "bad"}, 401),
+    ],
+)
+async def test_revoke_invalid_paths_and_identity_never_enter_policy(client, path, headers, status):
+    with patch("app.modules.community.moderation.ModerationService.revoke_ban") as command:
+        response = await client.delete(path, headers=headers)
+    assert response.status_code == status and response.headers["Cache-Control"] == "no-store"
+    command.assert_not_called()
