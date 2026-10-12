@@ -172,6 +172,40 @@ class SqlAlchemyModerationRepository:
         )
         return _ban_details(ban) if ban is not None else None
 
+    async def find_ban(self, server_id: UUID, ban_id: UUID) -> ServerBanDetails | None:
+        """Lock one retained same-server ban after the server fence and authority.
+
+        Historical rows remain addressable for safe revocation retries. Looking up
+        by ban ID, rather than current user state, prevents a delayed command from
+        lifting a replacement ban. No target membership lookup is needed.
+        """
+        ban = await self._session.scalar(
+            select(ServerBan)
+            .where(ServerBan.server_id == server_id, ServerBan.id == ban_id)
+            .with_for_update()
+        )
+        return _ban_details(ban) if ban is not None else None
+
+    async def revoke_ban(
+        self, *, ban: ServerBanDetails, actor_user_id: UUID, changed_at: datetime
+    ) -> ServerBanDetails:
+        """Stage only the locked ban's paired audit fields, leaving commit to policy.
+
+        The service has authorized the current actor under the server fence and
+        resolved this active row with its lock. The update retains creation and
+        retry identity; there is no membership or permission change to publish.
+        Closing the scoped session before commit rolls back both audit fields.
+        """
+        updated = await self._session.scalar(
+            update(ServerBan)
+            .where(ServerBan.server_id == ban.server_id, ServerBan.id == ban.id)
+            .values(revoked_at=changed_at, revoked_by_user_id=actor_user_id)
+            .returning(ServerBan)
+            .execution_options(populate_existing=True)
+        )
+        assert updated is not None
+        return _ban_details(updated)
+
     async def insert_ban_with_event(
         self,
         *,
