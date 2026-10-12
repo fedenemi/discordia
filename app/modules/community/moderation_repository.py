@@ -13,7 +13,7 @@ the existing membership contract rather than a second moderation event type.
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community.models import (
@@ -185,6 +185,39 @@ class SqlAlchemyModerationRepository:
             .with_for_update()
         )
         return _ban_details(ban) if ban is not None else None
+
+    async def find_ban_cursor(self, server_id: UUID, ban_id: UUID) -> ServerBanDetails | None:
+        """Read a retained ordering anchor after authorization, without a row lock.
+
+        Scope the lookup to this server even for revoked rows. Their immutable
+        creation position still allows continuation while active results change.
+        This read must not reuse the mutation's locking find_ban operation.
+        """
+        ban = await self._session.scalar(
+            select(ServerBan).where(ServerBan.server_id == server_id, ServerBan.id == ban_id)
+        )
+        return _ban_details(ban) if ban is not None else None
+
+    async def list_active_bans(
+        self, server_id: UUID, limit: int, anchor: ServerBanDetails | None
+    ) -> list[ServerBanDetails]:
+        """Read one bounded active page and a lookahead using the existing index.
+
+        Creation time and UUID provide a deterministic descending order, including
+        equal timestamps. Revocation can change later pages; this query promises
+        no cross-request snapshot and stages no audit, membership or event writes.
+        """
+        statement = select(ServerBan).where(
+            ServerBan.server_id == server_id, ServerBan.revoked_at.is_(None)
+        )
+        if anchor is not None:
+            statement = statement.where(
+                tuple_(ServerBan.created_at, ServerBan.id) < tuple_(anchor.created_at, anchor.id)
+            )
+        rows = await self._session.scalars(
+            statement.order_by(ServerBan.created_at.desc(), ServerBan.id.desc()).limit(limit + 1)
+        )
+        return [_ban_details(ban) for ban in rows]
 
     async def revoke_ban(
         self, *, ban: ServerBanDetails, actor_user_id: UUID, changed_at: datetime
