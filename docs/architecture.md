@@ -216,8 +216,9 @@ The underlying role grants are never edited. See the
 
 ## Durable server bans
 
-The dedicated `community/bans_router.py` exposes creation, revocation and current-user-ban
-reads under the existing protected Gateway prefix. `community/moderation.py` and
+The dedicated `community/bans_router.py` exposes creation, revocation, active
+catalogs and current-user-ban reads under the existing protected Gateway prefix.
+`community/moderation.py` and
 `community/moderation_repository.py` share current actor and target hierarchy facts
 with mutes; ban transport has its own safe failures and non-cacheable validation.
 The [public ban contract](../README.md#server-bans) defines bodies and responses.
@@ -228,6 +229,15 @@ by invitation redemption, role mutations and suspension. A command targets that
 current incarnation, even after leave/rejoin. Self/owner guards and strict hierarchy
 apply to creation; administrator capability does not bypass hierarchy. A read checks
 active-server actor membership and capability without requiring the deleted target.
+
+Active-ban catalogs reuse that current-actor policy before resolving a same-server
+retained UUID cursor. The adapter reads active rows in descending `(created_at, id)`
+order through the existing server/creation/ID index, with one lookahead row.
+Revoked anchors still identify their immutable creation position; only returned
+rows require `revoked_at IS NULL`. These reads acquire no row locks and commit no
+changes. Each page is a current observation, not a cross-request snapshot or an
+authorization lease. Revocation does not advance `access_version`, so that value
+cannot version the catalog. Unknown or foreign anchors return the same safe 422.
 
 Retained `(server_id, created_by_user_id, request_id)` identity is checked after
 current actor authorization but before current target lookup. Exact target and
