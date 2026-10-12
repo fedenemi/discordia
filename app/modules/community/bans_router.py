@@ -67,3 +67,30 @@ async def get_current_server_ban_endpoint(
     result = await moderation.current_ban(server_id, actor, user_id)
     response.headers["Cache-Control"] = "no-store"
     return ServerBanResponse.model_validate(result)
+
+
+@router.delete(
+    "/{server_id}/bans/{ban_id}",
+    response_model=ServerBanResponse,
+    summary="Revoke one retained server ban without automatically rejoining",
+    responses={
+        403: {"description": "Missing required permission"},
+        404: {"description": "Server ban unavailable"},
+    },
+)
+async def revoke_server_ban_endpoint(
+    server_id: UUID,
+    ban_id: UUID,
+    actor: Actor,
+    moderation: Moderation,
+    response: Response,
+) -> ServerBanResponse:
+    """Return committed revocation audit, including an authorized unchanged replay.
+
+    Gateway supplies the actor and Servers rechecks current authority. The ban ID
+    selects one retained record, so retrying never revokes a newer ban for that user.
+    This acknowledgement grants no membership and awaits no downstream event.
+    """
+    result = await moderation.revoke_ban(server_id, actor, ban_id)
+    response.headers["Cache-Control"] = "no-store"
+    return ServerBanResponse.model_validate(result)

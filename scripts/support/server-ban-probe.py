@@ -38,6 +38,7 @@ def prepare(arguments):
             raise ValueError("External runtime networks are unsupported")
         network.pop("name", None)
     images = {}
+    built_images = set()
     for name, service in document["services"].items():
         if service.get("container_name"):
             raise ValueError("Fixed container names are unsupported")
@@ -49,6 +50,10 @@ def prepare(arguments):
             service["image"] = images[image]
             if name in {"servers", "servers-migrations"}:
                 service["build"]["context"] = repository
+            # Service and migration jobs share one image; Bake must export it once.
+            if image in built_images:
+                service.pop("build")
+            built_images.add(image)
     probe = str(Path(__file__).resolve())
     document["services"]["communications"]["volumes"] = [
         {"type": "bind", "source": state, "target": "/test-state"},
@@ -223,7 +228,82 @@ async def verify():
             )
         )
         await receive(sockets[0], "message_ack")
+    STATE.write_text(json.dumps(state))
     print("Gateway ban, exact retry, conflict, invitation denial and two socket evictions passed")
+
+
+def verify_revocation():
+    """Lift exactly one ban through Gateway while retaining its first audit result.
+
+    Joining is a later stage so the runner can prove that revocation itself adds
+    no membership, version or outbox state and leaves Notifications inactive.
+    """
+    state = json.loads(STATE.read_text())
+    path = f"/api/v1/servers/{state['server_id']}/bans/{state['ban_id']}"
+    request(
+        "DELETE",
+        path,
+        state["member"],
+        expected=404,
+        extra_headers={"X-Discordia-User-Id": "00000000-0000-4000-8000-000000002121"},
+    )
+    revoked = request("DELETE", path, state["owner"])
+    assert revoked["id"] == state["ban_id"] and revoked["revoked_at"] is not None
+    assert revoked["revoked_by_user_id"] == "00000000-0000-4000-8000-000000002121"
+    assert request("DELETE", path, state["owner"]) == revoked, "Revocation audit changed on replay"
+    request(
+        "DELETE",
+        f"/api/v1/servers/{state['server_id']}/bans/{uuid4()}",
+        state["owner"],
+        expected=404,
+    )
+    request(
+        "GET",
+        f"/api/v1/servers/{state['server_id']}/bans/{MEMBER}/current",
+        state["owner"],
+        expected=404,
+    )
+    request("GET", f"/api/v1/servers/{state['server_id']}", state["member"], expected=404)
+    state["revoked_ban"] = revoked
+    STATE.write_text(json.dumps(state))
+    print("Gateway revocation, unchanged retry audit and absent membership passed")
+
+
+async def verify_rejoin():
+    """Rejoin using the original valid invitation and prove fresh realtime access.
+
+    Replaying ban creation returns the revoked record even after the new membership
+    exists. Only redemption creates this incarnation and its normal projection event.
+    """
+    from websockets.asyncio.client import connect
+
+    state = json.loads(STATE.read_text())
+    joined = await asyncio.to_thread(
+        request,
+        "POST",
+        "/api/v1/servers/invitations/redeem",
+        state["member"],
+        {"token": state["token"]},
+        expected=201,
+    )
+    assert joined["membership_id"] != state["membership_id"], "Old membership restored"
+    state["rejoined_membership_id"] = joined["membership_id"]
+    replay = await asyncio.to_thread(
+        request,
+        "POST",
+        f"/api/v1/servers/{state['server_id']}/bans",
+        state["owner"],
+        {"user_id": MEMBER, "request_id": state["request_id"], "reason": "Runtime proof"},
+    )
+    assert replay == state["revoked_ban"], "Old ban command changed rejoined access"
+    async with connect(
+        "ws://gateway:8000/ws", additional_headers={"Authorization": f"Bearer {state['member']}"}
+    ) as socket:
+        await receive(socket, "connected")
+        await socket.send(json.dumps({"type": "subscribe", "channel_id": state["channel_id"]}))
+        await receive(socket, "subscribed")
+    STATE.write_text(json.dumps(state))
+    print("Gateway invitation rejoin, retained ban-creation retry and fresh socket access passed")
 
 
 if __name__ == "__main__":
@@ -233,5 +313,9 @@ if __name__ == "__main__":
         bootstrap()
     elif sys.argv[1] == "verify":
         asyncio.run(verify())
+    elif sys.argv[1] == "revoke":
+        verify_revocation()
+    elif sys.argv[1] == "rejoin":
+        asyncio.run(verify_rejoin())
     else:
         raise SystemExit("Unknown probe stage")

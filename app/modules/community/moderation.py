@@ -6,6 +6,8 @@ maps only the stable policy failures. A mute changes effective ``send_messages``
 and ``speak`` decisions without editing the member's underlying role grants.
 A user-scoped ban removes the current membership and survives its deletion to
 prevent invitation reentry; its removal event is published after the commit.
+Revocation retains the ban audit without membership, version or event effects;
+only a later valid invitation redemption creates a new membership incarnation.
 """
 
 from collections.abc import Callable
@@ -100,7 +102,7 @@ class ServerBanDetails:
 class ModerationRepository(Protocol):
     """Describe transactional persistence for mutes and durable user bans.
 
-    Mutations acquire the server row first, then read target and mute rows through
+    Mutations acquire the server row first, then read target, mute or ban rows through
     this same operation-scoped transaction. The adapter stages the mute, monotonic
     access version, and invalidation event together; ``commit`` is the only success
     boundary. Reads evaluate current expiry in PostgreSQL so no cleanup job or cached
@@ -109,6 +111,8 @@ class ModerationRepository(Protocol):
     membership removal with their version and event; ban audit does not depend on
     that deleted incarnation. ``active_only`` adds suspension checks for ban flows
     without changing the established mute boundary.
+    ``find_ban`` locks one retained same-server row after current authorization;
+    revocation stages audit alone and cannot readmit a user or lift a newer ban.
     """
 
     async def lock_server(self, server_id: UUID, *, active_only: bool = False) -> bool: ...
@@ -124,6 +128,12 @@ class ModerationRepository(Protocol):
     ) -> ServerBanDetails | None: ...
 
     async def find_current_ban(self, server_id: UUID, user_id: UUID) -> ServerBanDetails | None: ...
+
+    async def find_ban(self, server_id: UUID, ban_id: UUID) -> ServerBanDetails | None: ...
+
+    async def revoke_ban(
+        self, *, ban: ServerBanDetails, actor_user_id: UUID, changed_at: datetime
+    ) -> ServerBanDetails: ...
 
     async def insert_ban_with_event(
         self,
@@ -255,6 +265,33 @@ class ModerationService:
         if current is None:
             raise ModerationUnavailableError
         return current
+
+    async def revoke_ban(
+        self, server_id: UUID, actor_user_id: UUID, ban_id: UUID
+    ) -> ServerBanDetails:
+        """Lift one retained ban without readmitting its user or touching newer bans.
+
+        The active server lock precedes current actor authorization and the scoped
+        ban lock, sharing invitation redemption's fence. Any current moderator may
+        revoke; target hierarchy cannot depend on the membership the ban removed.
+        Replays still require authority and preserve the first revocation's audit.
+        Only revocation audit changes: membership, access versions and events belong
+        to a later successful invitation join. Success follows database commit.
+        """
+        if not await self._repository.lock_server(server_id, active_only=True):
+            raise ModerationUnavailableError
+        await self._authorize_actor(server_id, actor_user_id, active_only=True)
+        ban = await self._repository.find_ban(server_id, ban_id)
+        if ban is None:
+            raise ModerationUnavailableError
+        if ban.revoked_at is None:
+            ban = await self._repository.revoke_ban(
+                ban=ban,
+                actor_user_id=actor_user_id,
+                changed_at=max(self._clock(), ban.created_at),
+            )
+        await self._repository.commit()
+        return ban
 
     async def apply(
         self,

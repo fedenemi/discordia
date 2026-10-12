@@ -168,3 +168,69 @@ async def test_current_read_requires_fresh_active_actor_but_no_target_membership
     repo.find_current_ban.return_value = None
     with pytest.raises(ModerationUnavailableError):
         await service.current_ban(original.server_id, uuid4(), original.user_id)
+
+
+@pytest.mark.parametrize("authority", ["owner", "administrator", "ban_members"])
+async def test_revoke_uses_current_actor_without_target_membership_or_hierarchy(authority):
+    repo = repository()
+    original, _ = await apply(repo)
+    repo.reset_mock()
+    actor_id = uuid4()
+    repo.find_actor.return_value = ModerationActor(
+        uuid4(), authority == "owner", authority == "administrator", authority == "ban_members", 99
+    )
+    repo.find_ban.return_value = original
+    repo.revoke_ban.side_effect = lambda **values: replace(
+        values["ban"], revoked_at=values["changed_at"], revoked_by_user_id=values["actor_user_id"]
+    )
+    result = await ModerationService(repo).revoke_ban(original.server_id, actor_id, original.id)
+    assert result.revoked_by_user_id == actor_id and result.revoked_at >= original.created_at
+    assert result.created_by_user_id == original.created_by_user_id
+    repo.lock_server.assert_awaited_once_with(original.server_id, active_only=True)
+    repo.find_actor.assert_awaited_once_with(original.server_id, actor_id, active_only=True)
+    repo.find_ban.assert_awaited_once_with(original.server_id, original.id)
+    repo.find_target_user.assert_not_awaited()
+    repo.find_target.assert_not_awaited()
+    repo.find_current_ban.assert_not_awaited()
+    repo.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize("state", ["server", "actor", "permission", "ban"])
+async def test_revoke_authorizes_before_discovering_ban(state):
+    repo = repository()
+    repo.find_ban.return_value = None
+    if state == "server":
+        repo.lock_server.return_value = False
+    if state == "actor":
+        repo.find_actor.return_value = None
+    if state == "permission":
+        repo.find_actor.return_value = replace(repo.find_actor.return_value, can_ban_members=False)
+    error = ModerationPermissionDeniedError if state == "permission" else ModerationUnavailableError
+    with pytest.raises(error):
+        await ModerationService(repo).revoke_ban(uuid4(), uuid4(), uuid4())
+    if state != "ban":
+        repo.find_ban.assert_not_awaited()
+    repo.revoke_ban.assert_not_awaited()
+    repo.commit.assert_not_awaited()
+
+
+async def test_revoke_replay_keeps_first_actor_and_time_without_consulting_current_ban():
+    repo = repository()
+    original, _ = await apply(repo)
+    revoked = replace(original, revoked_at=datetime.now(UTC), revoked_by_user_id=uuid4())
+    repo.reset_mock()
+    repo.find_ban.return_value = revoked
+    result = await ModerationService(repo).revoke_ban(original.server_id, uuid4(), original.id)
+    assert result == revoked
+    repo.revoke_ban.assert_not_awaited()
+    repo.find_current_ban.assert_not_awaited()
+    repo.commit.assert_awaited_once()
+
+
+async def test_revoke_audit_time_respects_existing_database_constraint():
+    repo = repository()
+    original, _ = await apply(repo)
+    repo.find_ban.return_value = original
+    service = ModerationService(repo, clock=lambda: datetime(2000, 1, 1, tzinfo=UTC))
+    await service.revoke_ban(original.server_id, uuid4(), original.id)
+    assert repo.revoke_ban.call_args.kwargs["changed_at"] == original.created_at
