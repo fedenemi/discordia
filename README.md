@@ -916,6 +916,31 @@ or hierarchy denials use `403 {"detail":"Missing required permission"}`.
 Invalid body/path inputs return `422`. Successes and expected Servers errors use
 `Cache-Control: no-store`; Gateway keeps its existing session/ingress contract.
 
+`DELETE /api/v1/servers/{server_id}/bans/{ban_id}` is bodyless and returns `200`
+with the same nine-field ban representation after commit. A current member of
+an active server with owner, explicit `administrator`, or `ban_members` authority
+may revoke any retained ban, including one created by another moderator. Actor
+authority is checked before resolving the scoped ban. The banned user's removed
+membership and role hierarchy are not revocation requirements.
+
+The first revocation writes `revoked_at` and `revoked_by_user_id` together and
+retains all creation audit and request identity. An authorized repeat returns
+the same audit, even when another moderator retries it. An unknown or foreign
+ban uses the same `404` above; missing capability uses `403`, and malformed path
+UUIDs use `422`. Identity, validation and domain errors remain non-cacheable.
+Revocation selects the ban ID rather than the user's current ban, so repeating an
+old request never lifts a later replacement ban.
+
+Revocation locks the active server before the retained ban and changes audit only.
+It does not create membership, restore assignments or mutes, consume invitation
+uses, advance `access_version`, or write an outbox event. After commit, a valid
+invitation may create a new membership with the then-current default role and its
+usual join event. Invalid, expired, revoked or exhausted invitations remain denied.
+A redemption ordered before revocation still sees the active ban and fails without
+consuming a use; one ordered after revocation may join. The original ban-creation
+request continues returning the retained revoked row without removing that new
+membership. A failed revocation transaction rolls back both audit fields.
+
 The server-first transaction commits the retained ban, membership deletion,
 cascading assignment/mute removal, one access-version increment, and one existing
 `servers.membership_changed.v1` intent with `present: false`. Invitation redemption
@@ -927,8 +952,8 @@ The existing Communications consumer closes all of that user's local sockets.
 Broker confirmation does not prove either consumer has finished.
 
 No new environment variable, dependency or migration is required. Endpoint rollback
-does not restore membership, lift retained bans, or delete pending events. Ban
-revocation and an active-ban catalog are separate capabilities. The canonical
+does not restore membership, change committed revocations, or delete pending events.
+An active-ban catalog is a separate capability. The canonical
 [ban transaction and delivery flow](docs/architecture.md#durable-server-bans)
 explains the lifecycle. Verify the full system with an initialized ignored Infra
 environment and Docker Desktop running:
@@ -942,6 +967,8 @@ definition: Servers and its migration service build from this worktree, other
 owners from the provided Infra definition. It isolates ports, image tags, networks
 and data volumes, uses real login/invitation/ban requests and RabbitMQ consumers,
 and removes only its own runtime. Failure diagnostics are retained privately.
+The same runner verifies revocation without access effects, invitation rejoin,
+fresh WebSocket subscription, and Notifications' new membership projection.
 
 ## Tests
 
