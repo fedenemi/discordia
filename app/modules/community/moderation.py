@@ -100,7 +100,7 @@ class ServerBanDetails:
 class ModerationRepository(Protocol):
     """Describe transactional persistence for mutes and durable user bans.
 
-    Mutations acquire the server row first, then read target and mute rows through
+    Mutations acquire the server row first, then read target, mute or ban rows through
     this same operation-scoped transaction. The adapter stages the mute, monotonic
     access version, and invalidation event together; ``commit`` is the only success
     boundary. Reads evaluate current expiry in PostgreSQL so no cleanup job or cached
@@ -109,6 +109,8 @@ class ModerationRepository(Protocol):
     membership removal with their version and event; ban audit does not depend on
     that deleted incarnation. ``active_only`` adds suspension checks for ban flows
     without changing the established mute boundary.
+    ``find_ban`` locks one retained same-server row after current authorization;
+    revocation stages audit alone and cannot readmit a user or lift a newer ban.
     """
 
     async def lock_server(self, server_id: UUID, *, active_only: bool = False) -> bool: ...
@@ -124,6 +126,12 @@ class ModerationRepository(Protocol):
     ) -> ServerBanDetails | None: ...
 
     async def find_current_ban(self, server_id: UUID, user_id: UUID) -> ServerBanDetails | None: ...
+
+    async def find_ban(self, server_id: UUID, ban_id: UUID) -> ServerBanDetails | None: ...
+
+    async def revoke_ban(
+        self, *, ban: ServerBanDetails, actor_user_id: UUID, changed_at: datetime
+    ) -> ServerBanDetails: ...
 
     async def insert_ban_with_event(
         self,
