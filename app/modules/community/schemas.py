@@ -234,6 +234,25 @@ class ServerBanResponse(BaseModel):
     revoked_by_user_id: UUID | None
 
 
+class ServerBanListQuery(BaseModel):
+    """Bound active-ban discovery with a retained UUID ordering position."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=100)
+    cursor: UUID | None = None
+
+
+class ServerBanListResponse(BaseModel):
+    """Return current active audit rows without implying a frozen catalog."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    server_id: UUID
+    bans: list[ServerBanResponse]
+    next_cursor: UUID | None
+
+
 class MemberMuteResponse(BaseModel):
     """Return retained mute state without exposing role grants as changed state."""
 
