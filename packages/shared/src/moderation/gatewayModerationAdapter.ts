@@ -12,6 +12,7 @@ import {
   type ModerationAdapter,
   type ModerationPage,
   type ServerBan,
+  type ServerBanPage,
 } from './moderation';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -118,7 +119,10 @@ type Request = Readonly<{
   signal: AbortSignal;
   command?: BanCommand;
   cursor?: boolean;
+  method?: 'DELETE';
 }>;
+const isWrite = (input: Request) =>
+  Boolean(input.command || input.method === 'DELETE');
 /** Bound fetch and JSON parsing even when the fetch implementation ignores abort.
  * The logical actor is captured before dispatch; token renewal is allowed, but
  * switching logins retires the result. Abort cannot undo a committed ban.
@@ -138,7 +142,9 @@ async function request(
   });
   const abort = () => {
     controller.abort();
-    rejectAbort(new ModerationError(input.command ? 'uncertain' : 'cancelled'));
+    rejectAbort(
+      new ModerationError(isWrite(input) ? 'uncertain' : 'cancelled'),
+    );
   };
   input.signal.addEventListener('abort', abort, { once: true });
   const timeout = setTimeout(abort, 15_000);
@@ -157,7 +163,7 @@ async function request(
   } catch (error) {
     if (error instanceof ModerationError) throw error;
     throw new ModerationError(
-      input.command ? 'uncertain' : 'service_unavailable',
+      isWrite(input) ? 'uncertain' : 'service_unavailable',
     );
   } finally {
     clearTimeout(timeout);
@@ -174,7 +180,7 @@ async function readResponse(
   signal: AbortSignal,
 ) {
   const response = await fetcher(url + input.path, {
-    method: input.command ? 'POST' : 'GET',
+    method: input.method ?? (input.command ? 'POST' : 'GET'),
     cache: 'no-store',
     signal,
     headers: {
@@ -196,12 +202,14 @@ async function readResponse(
     !(input.command
       ? response.status === 200 || response.status === 201
       : response.status === 200)
-  )
-    throw responseError(
-      response.status,
-      Boolean(input.command),
-      Boolean(input.cursor),
-    );
+  ) {
+    if (
+      input.method === 'DELETE' &&
+      ![401, 403, 404, 422].includes(response.status)
+    )
+      throw new ModerationError('uncertain');
+    throw responseError(response.status, isWrite(input), Boolean(input.cursor));
+  }
   return response.json();
 }
 
@@ -214,6 +222,7 @@ export function createGatewayModerationAdapter({
 }: Readonly<{ apiBaseUrl: string; fetch?: typeof fetch }>): ModerationAdapter {
   const base = `${apiBaseUrl.replace(/\/+$/, '')}/api/v1/servers`;
   return {
+    ...banCatalogOperations(fetcher, base),
     names: createGatewayProfileNamesReader(apiBaseUrl, fetcher),
     async list(serverId, cursor, signal) {
       const tail =
@@ -250,6 +259,77 @@ export function createGatewayModerationAdapter({
         serverId,
         userId,
       );
+    },
+  };
+}
+
+/** Catalog pages are current observations, not membership-version snapshots.
+ * Retained ban IDs are the only safe revocation target; Users names are enriched
+ * separately and never determine identity or permission.
+ */
+function parseBanPage(value: unknown, serverId: string): ServerBanPage {
+  if (
+    !record(value) ||
+    value.server_id !== serverId ||
+    !Array.isArray(value.bans) ||
+    value.bans.length > 50 ||
+    !(value.next_cursor === null || isUuid(value.next_cursor))
+  )
+    throw new ModerationError('service_unavailable');
+  const bans = value.bans.map((item: unknown) => {
+    if (!record(item) || !isUuid(item.user_id))
+      throw new ModerationError('service_unavailable');
+    const ban = parseBan(item, serverId, item.user_id);
+    if (ban.revokedAt !== null)
+      throw new ModerationError('service_unavailable');
+    return ban;
+  });
+  if (
+    new Set(bans.map((ban) => ban.id)).size !== bans.length ||
+    new Set(bans.map((ban) => ban.userId)).size !== bans.length ||
+    (value.next_cursor !== null && bans.length === 0)
+  )
+    throw new ModerationError('service_unavailable');
+  return { serverId, bans, nextCursor: value.next_cursor as string | null };
+}
+
+/** DELETE is bodyless and may return an earlier moderator's unchanged audit.
+ * Validate the retained ID and completed revocation, not the current actor as
+ * revoker. Unclassified or malformed write results remain uncertain.
+ */
+function banCatalogOperations(fetcher: typeof fetch, base: string) {
+  return {
+    async listBans(
+      serverId: string,
+      cursor: string | null,
+      signal: AbortSignal,
+    ) {
+      const tail =
+        cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
+      return parseBanPage(
+        await request(fetcher, base, {
+          path: `/${encodeURIComponent(serverId)}/bans?limit=50${tail}`,
+          signal,
+          cursor: cursor !== null,
+        }),
+        serverId,
+      );
+    },
+    async revokeBan(serverId: string, banId: string, signal: AbortSignal) {
+      if (!isUuid(banId)) throw new ModerationError('invalid_input');
+      const value = await request(fetcher, base, {
+        path: `/${encodeURIComponent(serverId)}/bans/${encodeURIComponent(banId)}`,
+        signal,
+        method: 'DELETE',
+      });
+      try {
+        if (!record(value) || !isUuid(value.user_id)) throw new Error();
+        const ban = parseBan(value, serverId, value.user_id);
+        if (ban.id !== banId || ban.revokedAt === null) throw new Error();
+        return ban;
+      } catch {
+        throw new ModerationError('uncertain');
+      }
     },
   };
 }
