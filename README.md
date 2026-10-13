@@ -25,29 +25,35 @@ bash scripts/local-up.sh
 This one command creates an ignored `.env` with distinct random local credentials,
 generates missing Users and MongoDB keys, creates missing persistent volumes, builds
 every image, waits for migrations and healthy services, and starts Web at
-`http://127.0.0.1:18008`. Mailpit is at `http://127.0.0.1:8025`. It preserves an
+`http://localhost:18008`. Mailpit is at `http://127.0.0.1:8025`. It preserves an
 existing `.env`, keys, and volumes. It also builds a standalone Android testing APK
-at `.local/android/discordia-local.apk`, using the selected Gateway URL. The first
+at `.local/android/discordia-local.apk`, using the PC's current IPv4 Gateway URL. The first
 Android build downloads its containerized toolchain; later builds use Docker caches.
-Use the wrapper on later runs to refresh LAN addresses and rebuild the APK.
-Direct `docker compose up -d --build --wait` uses the last prepared network settings
+Use the wrapper on later runs to rebuild the stack and APK with stable listeners and the current phone endpoint.
+Direct `docker compose up -d --build --wait` uses the last prepared public URLs
 and does not build Android. Docker Compose cannot generate random interpolation values or
 host keyfiles before loading its configuration, which is why the first run uses
 the wrapper.
 
-For a physical phone on the same network, set `LOCAL_LAN_ENABLED=true` in the
-ignored `.env` and rerun the command. Fresh setups remain loopback-only. WSL uses
-the Windows physical adapter with the preferred default route. To override that
-choice, set `LOCAL_LAN_INTERFACE` to its exact name, or `LOCAL_LAN_IP_OVERRIDE`
-to an address currently owned by that adapter. Invalid choices and route ties
-stop before build/start. Only Gateway, Web, and CDN gain LAN listeners; all
-diagnostic backend and data ports stay on loopback.
+Web is available at `http://localhost:18008` and calls Gateway at
+`http://localhost:18006` to keep browser refresh cookies on the same site.
+The standalone APK calls the PC's current physical IPv4 at port `18006` directly;
+new image URLs use that same IPv4 at port `18009`. Gateway, Web and images listen
+on `0.0.0.0`, so Docker never binds to a DHCP-specific address. Diagnostic APIs
+and data ports remain on loopback.
+
+Connect the phone to the PC's network and install the generated APK. USB/ADB
+forwarding is not needed. Rebuild and reinstall after the PC IPv4 address changes.
+WSL reads the Windows physical adapter address rather than its virtual address.
+`LOCAL_LAN_ENABLED`, `LOCAL_LAN_INTERFACE` and `LOCAL_LAN_IP_OVERRIDE` are retired;
+existing generated LAN listeners are replaced automatically. Allow the client
+ports through the host firewall if it blocks the phone.
 
 Startup lists current URLs and the APK's absolute host path. Copy it to your
-phone and launch without Metro. Install the new APK after address or source
+phone and launch without Metro. Install the new APK after source or port
 changes. It is signed for local testing, allows local HTTP, and contains no
 production signing credentials. No APK download route is added.
-See [LAN refresh and Android testing](docs/local-infrastructure.md#lan-refresh-and-android-testing)
+See [Localhost and Android testing](docs/local-infrastructure.md#localhost-and-android-testing)
 for migration, rollback, source selection, and physical-phone acceptance.
 
 ### Docker engine conflict
@@ -142,7 +148,8 @@ data and must never be reused as the Users RSA signing key. The local stack reus
 single RabbitMQ development credential for both services; production should provision
 separate least-privileged producer and consumer identities.
 
-Published ports bind to `127.0.0.1` by default. Containers use Compose DNS names
+Diagnostic API and data ports bind to `127.0.0.1`; Gateway, Web and images
+bind to `0.0.0.0` for direct phone access. Containers use Compose DNS names
 such as `users-db:5432`; host processes use the published ports below.
 
 ## Image storage
@@ -153,8 +160,8 @@ Public reads are limited to generated immutable names under `/avatars/` and
 `/server-icons/`; the response supplies the URL used by Web and Mobile. The
 origin stores both object types in `discordia-local_cdn_data` and serves the
 matching image content type. It does not resize images, provide a global edge
-cache, or delete objects. The host port uses loopback by default, so another
-device needs a reachable address or a local port-forward to load those URLs.
+cache, or delete objects. The wrapper uses the PC IPv4 in image URLs so both the browser and physical
+phone can load new uploads through the published image port.
 
 For Cloudinary testing, set each service's complete credential group in the
 ignored `.env`: `USERS_CLOUDINARY_CLOUD_NAME`,
@@ -211,7 +218,7 @@ docker compose up -d --build gateway web
 | Communications API | `http://127.0.0.1:18003` | `communications-db:27017` |
 | Notifications API | `http://127.0.0.1:18005` | `notifications-db:5432` |
 | Gateway | `http://127.0.0.1:18006` | Backend service URLs |
-| Web client | `http://127.0.0.1:18008` | Gateway public URL |
+| Web client | `http://localhost:18008` | Gateway public URL |
 | Local image origin | `http://127.0.0.1:18009` | `cdn:8000` |
 
 RabbitMQ is published on `127.0.0.1:5672`. Mailpit accepts SMTP on
