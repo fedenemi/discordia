@@ -5,6 +5,8 @@ import { clearActiveSession, setActiveSession, ModerationError } from '@discordi
 import {
   adapterFixture,
   page,
+  banResult,
+  userId,
   serverId,
   session,
 } from '../../../../../packages/shared/src/moderation/testFixtures';
@@ -14,6 +16,19 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 vi.mock('../../core/config', () => ({
   loadMobileConfig: () => ({ apiBaseUrl: 'https://gateway.test' }),
 }));
+const nativeEvents = vi.hoisted(() => ({
+  foreground: null as null | ((state: string) => void),
+  focus: null as null | (() => void),
+}));
+vi.mock('expo-router', async () => {
+  const { useEffect } = await import('react');
+  return {
+    useFocusEffect: (callback: () => void) => {
+      nativeEvents.focus = callback;
+      useEffect(callback, [callback]);
+    },
+  };
+});
 vi.mock('react-native', () => {
   const host = (name: string) =>
     function MockHost({
@@ -23,8 +38,22 @@ vi.mock('react-native', () => {
       return createElement(name, props, children);
     };
   return {
-    Modal: ({ visible, children }: PropsWithChildren<{ visible: boolean }>) =>
-      visible ? createElement('Modal', {}, children) : null,
+    Modal: ({
+      visible,
+      children,
+      ...props
+    }: PropsWithChildren<{ visible: boolean; onRequestClose?: () => void }>) =>
+      visible ? createElement('Modal', props, children) : null,
+    AppState: {
+      addEventListener: (_event: string, callback: (state: string) => void) => {
+        nativeEvents.foreground = callback;
+        return {
+          remove: () => {
+            nativeEvents.foreground = null;
+          },
+        };
+      },
+    },
     ScrollView: host('ScrollView'),
     Text: host('Text'),
     TextInput: host('TextInput'),
@@ -152,5 +181,99 @@ describe('Android moderation panel with shared state', () => {
     await press(root, 'Moderación');
     expect(button(root, 'Banear').props.disabled).toBe(true);
     expect(button(root, 'Reintentar nombres')).toBeTruthy();
+  });
+});
+
+describe('Android active bans', () => {
+  async function catalog(adapter = adapterFixture()) {
+    const view = await show(adapter);
+    await press(view.root, 'Moderación');
+    expect(adapter.listBans).not.toHaveBeenCalled();
+    await press(view.root, 'Baneos activos');
+    return view;
+  }
+  it('shows an empty catalog and reads again on foreground/focus without writes', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.listBans).mockResolvedValue({
+      serverId,
+      bans: [],
+      nextCursor: null,
+    });
+    const { root } = await catalog(adapter);
+    expect(
+      texts(root).some(node => node.children.join('').includes('No hay baneos activos')),
+    ).toBe(true);
+    await act(async () => nativeEvents.foreground?.('active'));
+    await act(async () => nativeEvents.focus?.());
+    expect(adapter.listBans).toHaveBeenCalledTimes(3);
+    expect(adapter.revokeBan).not.toHaveBeenCalled();
+  });
+  it('uses hardware Back to cancel before dispatch', async () => {
+    const { root, adapter } = await catalog();
+    await press(root, 'Revocar baneo de Alex');
+    expect(
+      texts(root).some(node =>
+        node.children.join('').includes('No se reincorporará automáticamente'),
+      ),
+    ).toBe(true);
+    await act(async () =>
+      root.queryAll(node => node.type === 'Modal')[0].props.onRequestClose(),
+    );
+    expect(adapter.revokeBan).not.toHaveBeenCalled();
+    expect(button(root, 'Revocar baneo de Alex')).toBeTruthy();
+  });
+  it('permits UUID-only revocation and keeps success after refresh failure', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.names).mockResolvedValue(new Map());
+    const { root } = await catalog(adapter);
+    expect(
+      texts(root).some(node => node.children.join('') === 'Nombre no encontrado'),
+    ).toBe(true);
+    await press(root, `Revocar baneo de ${userId}`);
+    vi.mocked(adapter.listBans).mockRejectedValue(
+      new ModerationError('service_unavailable'),
+    );
+    await press(root, 'Revocar baneo');
+    expect(adapter.revokeBan).toHaveBeenCalledWith(
+      serverId,
+      banResult().id,
+      expect.any(AbortSignal),
+    );
+    expect(
+      texts(root).some(node => node.children.join('').includes('Baneo revocado')),
+    ).toBe(true);
+  });
+  it('keeps the exact retained ID across uncertain Back/reopen and explicit retry', async () => {
+    const { root, adapter } = await catalog();
+    vi.mocked(adapter.revokeBan).mockRejectedValueOnce(new ModerationError('uncertain'));
+    await press(root, 'Revocar baneo de Alex');
+    await press(root, 'Revocar baneo');
+    await act(async () =>
+      root.queryAll(node => node.type === 'Modal')[0].props.onRequestClose(),
+    );
+    await press(root, 'Moderación');
+    expect(button(root, 'Reintentar la misma acción')).toBeTruthy();
+    expect(adapter.revokeBan).toHaveBeenCalledTimes(1);
+    await press(root, 'Reintentar la misma acción');
+    expect(vi.mocked(adapter.revokeBan).mock.calls.map(call => call[1])).toEqual([
+      banResult().id,
+      banResult().id,
+    ]);
+  });
+  it('clears the catalog and confirmation on a permission denial', async () => {
+    const { root, adapter } = await catalog();
+    vi.mocked(adapter.revokeBan).mockRejectedValue(new ModerationError('forbidden'));
+    await press(root, 'Revocar baneo de Alex');
+    await press(root, 'Revocar baneo');
+    expect(
+      texts(root).some(node =>
+        node.children.join('').includes('moderación ya no está disponible'),
+      ),
+    ).toBe(true);
+    expect(
+      root
+        .queryAll(node => node.type === 'Pressable')
+        .some(node => node.props.accessibilityLabel === 'Revocar baneo de Alex'),
+    ).toBe(false);
   });
 });
