@@ -30,12 +30,28 @@ export type ServerBan = Readonly<{
   revokedAt: string | null;
   revokedBy: string | null;
 }>;
+export type NamedServerBan = ServerBan & Readonly<{ displayName?: string }>;
+export type ServerBanPage = Readonly<{
+  serverId: string;
+  bans: readonly ServerBan[];
+  nextCursor: string | null;
+}>;
 /** One public Gateway boundary for the existing roster, command, and recovery
  * reads. Cancellation stops local waiting, not a dispatched server transaction.
  * Reusing the exact command key is safe only under the backend's current-actor
  * replay contract; no automatic write retry belongs in this adapter.
  */
 export type ModerationAdapter = Readonly<{
+  listBans(
+    serverId: string,
+    cursor: string | null,
+    signal: AbortSignal,
+  ): Promise<ServerBanPage>;
+  revokeBan(
+    serverId: string,
+    banId: string,
+    signal: AbortSignal,
+  ): Promise<ServerBan>;
   list(
     serverId: string,
     cursor: string | null,

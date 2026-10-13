@@ -10,6 +10,8 @@ publishes an approved, versioned contract.
 The member moderation panel consumes DIS-278 navigation/roster and DIS-212 ban
 contracts through Gateway. The [moderation guide](../../../docs/moderation-ui.md)
 owns the shared client contract, recovery rules, and current acceptance evidence.
+The active-ban section also consumes DIS-280 catalog and DIS-214 bodyless
+retained-ID revocation contracts through the same protected Gateway origin.
 
 Discordia already has persistence models, migrations, health checks, local
 Compose wiring, gateway routing and approved login, registration, recovery,

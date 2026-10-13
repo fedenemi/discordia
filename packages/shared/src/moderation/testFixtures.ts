@@ -62,6 +62,14 @@ export function wireBan(input: BanCommand = command) {
 }
 export function adapterFixture(): ModerationAdapter {
   return {
+    listBans: vi
+      .fn()
+      .mockResolvedValue({ serverId, bans: [banResult()], nextCursor: null }),
+    revokeBan: vi.fn().mockResolvedValue({
+      ...banResult(),
+      revokedAt: '2026-10-12T00:00:00Z',
+      revokedBy: session.identity.userId,
+    }),
     list: vi.fn().mockResolvedValue(page),
     names: vi.fn().mockResolvedValue(new Map([[userId, 'Alex']])),
     ban: vi

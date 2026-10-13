@@ -7,6 +7,7 @@ import {
 import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { getMobileModerationAdapter } from '../../core/mobileModerationAdapter';
 import { ServerButton } from './ServerControls';
+import { BanCatalog, RevokeBanModal, useBanCatalogFocus } from './BanCatalog';
 
 type Props = {
   serverId: string;
@@ -46,21 +47,35 @@ function ModerationWorkspace({
   adapter = getMobileModerationAdapter(),
   ...props
 }: Props & { open: boolean; close: () => void }) {
+  const [section, setSection] = useState<'members' | 'bans'>('members');
   const state = useServerModeration(
     props.serverId,
     adapter,
     props.enabled,
     props.refreshNavigation,
+    open && section === 'bans',
   );
+  const catalogVisible = open && section === 'bans' && state.available;
+  useBanCatalogFocus(catalogVisible && !state.revoke.selected, state.bans.refresh);
   const visible = open && props.enabled;
   return (
     <>
       <Modal
-        visible={visible && !state.ban.selected}
+        visible={visible && !state.ban.selected && !state.revoke.selected}
         animationType="slide"
         onRequestClose={close}>
-        <RosterPanel state={state} close={close} />
+        <RosterPanel
+          state={state}
+          close={close}
+          section={section}
+          setSection={setSection}
+        />
       </Modal>
+      <RevokeBanModal
+        state={state}
+        visible={visible && state.available}
+        closePanel={close}
+      />
       <Modal
         visible={visible && state.available && Boolean(state.ban.selected)}
         animationType="slide"
@@ -76,7 +91,17 @@ function ModerationWorkspace({
   );
 }
 
-function RosterPanel({ state, close }: { state: State; close: () => void }) {
+function RosterPanel({
+  state,
+  close,
+  section,
+  setSection,
+}: {
+  state: State;
+  close: () => void;
+  section: 'members' | 'bans';
+  setSection: (section: 'members' | 'bans') => void;
+}) {
   return (
     <ScrollView contentContainerStyle={styles.panel}>
       <Text accessibilityRole="header" style={styles.title}>
@@ -88,7 +113,23 @@ function RosterPanel({ state, close }: { state: State; close: () => void }) {
           La moderación ya no está disponible. Actualizá el servidor.
         </Text>
       ) : (
-        <ModerationMembers state={state} />
+        <View style={styles.group}>
+          <ServerButton
+            title="Miembros"
+            disabled={Boolean(state.ban.selected || state.revoke.selected)}
+            onPress={() => setSection('members')}
+          />
+          <ServerButton
+            title="Baneos activos"
+            disabled={Boolean(state.ban.selected || state.revoke.selected)}
+            onPress={() => setSection('bans')}
+          />
+          {section === 'members' ? (
+            <ModerationMembers state={state} />
+          ) : (
+            <BanCatalog state={state} />
+          )}
+        </View>
       )}
       {Boolean(state.ban.notice) && (
         <Text accessibilityLiveRegion="polite" style={styles.text}>
