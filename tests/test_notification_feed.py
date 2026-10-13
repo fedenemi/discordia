@@ -82,6 +82,22 @@ async def test_notification_scopes_survive_selected_chat_channel_changes(harness
     assert harness.manager.is_subscribed(socket, replacement)
 
 
+async def test_server_deletion_revokes_only_matching_notification_scope(harness):
+    """Remove the deleted server without closing the socket or another active scope."""
+    socket = harness.socket()
+    other = uuid4()
+    await harness.subscribe(socket, [SERVER, other])
+
+    affected = await harness.feed.revoke_server(SERVER)
+
+    assert affected == {socket}
+    revoked = await socket.receive("scope_revoked")
+    assert revoked["server_id"] == str(SERVER)
+    await harness.feed.handle_event(changed(server_id=other))
+    assert (await socket.receive("invalidate"))["server_id"] == str(other)
+    assert not socket.closed
+
+
 async def test_mixed_page_admits_only_allowed_scopes_and_echoes_generation(harness):
     socket = harness.socket()
     denied = uuid4()

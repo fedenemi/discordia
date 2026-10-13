@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
 from app.integrations.channel_access import (
+    ChannelAccessAdmission,
     ChannelAccessVerifier,
     get_channel_access_verifier,
 )
@@ -27,6 +28,7 @@ from app.modules.messages.exceptions import (
     MessageNotFoundError,
     MessageValidationError,
     SequenceAllocationError,
+    ServerStreamFencedError,
 )
 from app.modules.messages.schemas import DeleteMessageCommand as InternalDeleteMessageCommand
 from app.modules.messages.schemas import (
@@ -43,6 +45,7 @@ from app.modules.realtime.adapter import FanoutPublishError, FanoutSubscriptionE
 from app.modules.realtime.manager import (
     AlreadySubscribedError,
     ConnectionManager,
+    ServerDeletedError,
     ServerSuspendedError,
 )
 from app.modules.realtime.schemas import (
@@ -57,6 +60,7 @@ from app.modules.realtime.schemas import (
     MessageEditAckEvent,
     MessageUpdatedEvent,
     SendMessageCommand,
+    ServerDeletedErrorEvent,
     ServerSuspendedErrorEvent,
     SubscribeCommand,
     SubscribedEvent,
@@ -72,6 +76,20 @@ from app.modules.realtime.voice_schemas import (
 )
 
 router = APIRouter(tags=["realtime"])
+
+
+async def _resolve_view_admission(
+    verifier: ChannelAccessVerifier,
+    user_id: UUID,
+    channel_id: UUID,
+) -> ChannelAccessAdmission | None:
+    """Preserve unscoped test adapters while integrated admission returns ownership."""
+    resolver = getattr(verifier, "resolve_view_admission", None)
+    if resolver is not None:
+        return await resolver(user_id, channel_id)
+    if await verifier.can_view_channel(user_id, channel_id):
+        return ChannelAccessAdmission(server_id=None, access_version=None)
+    return None
 
 
 def _notification_control_hint(raw: bytes) -> bool:
@@ -155,6 +173,62 @@ def get_connection_manager(websocket: WebSocket) -> ConnectionManager:
     return websocket.app.state.connection_manager
 
 
+async def _send_server_deleted(
+    websocket: WebSocket,
+    manager: ConnectionManager,
+    server_id: UUID | None,
+) -> None:
+    """Hide server identity when legacy admission cannot prove channel ownership."""
+    event = (
+        ErrorEvent(code="forbidden", message="Access denied to channel")
+        if server_id is None
+        else ServerDeletedErrorEvent(server_id=server_id)
+    )
+    await manager.send_json(websocket, event.model_dump(mode="json"))
+
+
+async def _start_recovering_subscription(
+    websocket: WebSocket,
+    command: SubscribeCommand,
+    admission: ChannelAccessAdmission,
+    manager: ConnectionManager,
+) -> bool:
+    """Bind live delivery behind a durable replay fence and translate setup failures."""
+    try:
+        await manager.subscribe(
+            websocket,
+            command.channel_id,
+            recovering=True,
+            server_id=admission.server_id,
+        )
+        return True
+    except AlreadySubscribedError:
+        error = ErrorEvent(
+            code="already_subscribed",
+            message="Already subscribed to channel",
+        )
+        await manager.send_json(websocket, error.model_dump(mode="json"))
+    except ServerDeletedError:
+        await _send_server_deleted(websocket, manager, admission.server_id)
+    except ServerSuspendedError:
+        event = (
+            ErrorEvent(code="forbidden", message="Access denied to channel")
+            if admission.server_id is None
+            else ServerSuspendedErrorEvent(
+                channel_id=command.channel_id,
+                server_id=admission.server_id,
+            )
+        )
+        await manager.send_json(websocket, event.model_dump(mode="json"))
+    except FanoutSubscriptionError:
+        error = ErrorEvent(
+            code="delivery_unavailable",
+            message="Live channel subscription is temporarily unavailable",
+        )
+        await manager.send_json(websocket, error.model_dump(mode="json"))
+    return False
+
+
 async def _handle_subscribe(
     websocket: WebSocket,
     current_user_id: UUID,
@@ -181,7 +255,7 @@ async def _handle_subscribe(
         await manager.send_json(websocket, err.model_dump(mode="json"))
         return True
 
-    admission = await access_verifier.resolve_view_admission(current_user_id, cmd.channel_id)
+    admission = await _resolve_view_admission(access_verifier, current_user_id, cmd.channel_id)
     if admission is None:
         err = ErrorEvent(code="forbidden", message="Access denied to channel")
         await manager.send_json(websocket, err.model_dump(mode="json"))
@@ -193,40 +267,9 @@ async def _handle_subscribe(
             admission.access_version,
         )
 
-    try:
-        # Every subscription begins behind a durable high-water fence. With no
-        # cursor, history before that fence is intentionally not replayed; with a
-        # cursor, MongoDB fills the requested gap before buffered live events resume.
-        # The admission's owning server scopes this subscription for server-wide
-        # enforcement such as suspension eviction.
-        await manager.subscribe(
-            websocket, cmd.channel_id, recovering=True, server_id=admission.server_id
-        )
-    except AlreadySubscribedError:
-        error = ErrorEvent(
-            code="already_subscribed",
-            message="Already subscribed to channel",
-        )
-        await manager.send_json(websocket, error.model_dump(mode="json"))
-        return True
-    except ServerSuspendedError:
-        # Servers normally denies suspended reconnections during the preceding
-        # admission call. This covers only the event-versus-admission race.
-        if admission.server_id is None:
-            error = ErrorEvent(code="forbidden", message="Access denied to channel")
-        else:
-            error = ServerSuspendedErrorEvent(
-                channel_id=cmd.channel_id,
-                server_id=admission.server_id,
-            )
-        await manager.send_json(websocket, error.model_dump(mode="json"))
-        return True
-    except FanoutSubscriptionError:
-        error = ErrorEvent(
-            code="delivery_unavailable",
-            message="Live channel subscription is temporarily unavailable",
-        )
-        await manager.send_json(websocket, error.model_dump(mode="json"))
+    # Every subscription begins behind a durable high-water fence. With no cursor,
+    # history is not replayed; with one, MongoDB fills the gap before live delivery.
+    if not await _start_recovering_subscription(websocket, cmd, admission, manager):
         return True
 
     try:
@@ -275,6 +318,10 @@ async def _handle_subscribe(
         # admission and durable replay are complete, and live delivery is active.
         subscribed = SubscribedEvent(channel_id=cmd.channel_id)
         await manager.send_json(websocket, subscribed.model_dump(mode="json"))
+    except ServerStreamFencedError:
+        await manager.unsubscribe(websocket, cmd.channel_id)
+        await _send_server_deleted(websocket, manager, admission.server_id)
+        return True
     except ChannelStreamFencedError:
         await manager.unsubscribe(websocket, cmd.channel_id)
         err = ErrorEvent(code="not_found", message="Channel not found or deleted")
@@ -314,7 +361,6 @@ async def _handle_send_message(
         err = ErrorEvent(code="invalid_format", message=str(e))
         await manager.send_json(websocket, err.model_dump(mode="json"))
         return
-
     admission = await access_verifier.resolve_send_admission(
         current_user_id,
         cmd.channel_id,
@@ -358,6 +404,9 @@ async def _handle_send_message(
     except (MessageValidationError, SequenceAllocationError) as e:
         err = ErrorEvent(code="validation_error", message=str(e))
         await manager.send_json(websocket, err.model_dump(mode="json"))
+        return
+    except ServerStreamFencedError:
+        await _send_server_deleted(websocket, manager, cmd.server_id)
         return
     except ChannelStreamFencedError:
         err = ErrorEvent(code="not_found", message="Channel not found or deleted")

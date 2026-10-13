@@ -132,21 +132,28 @@ class VoiceRooms:
             if (
                 identity is None
                 or self.connections.server_is_suspended(command.server_id)
+                or await self.connections.server_is_deleted(command.server_id)
                 or not await self.verifier.can_observe_voice(
                     identity[0], command.channel_id, command.server_id
                 )
             ):
                 raise VoiceError("voice_forbidden")
-            if self.connections.identity_for(
-                websocket
-            ) != identity or self.connections.server_is_suspended(command.server_id):
+            if (
+                self.connections.identity_for(websocket) != identity
+                or self.connections.server_is_suspended(command.server_id)
+                or await self.connections.server_is_deleted(command.server_id)
+            ):
                 raise VoiceError("voice_forbidden")
             watched = [key for key, room in self.rooms.items() if websocket in room.observers]
             if command.channel_id not in watched and len(watched) >= MAX_WATCHED_CHANNELS:
                 raise VoiceError("voice_watch_limit")
             await self._prepare_room(command.channel_id, command.server_id)
             room = self.rooms[command.channel_id]
-            if self.connections.identity_for(websocket) != identity:
+            if (
+                self.connections.identity_for(websocket) != identity
+                or self.connections.server_is_suspended(command.server_id)
+                or await self.connections.server_is_deleted(command.server_id)
+            ):
                 if not room.local and not room.observers:
                     await self._release_room(command.channel_id)
                 raise VoiceError("voice_forbidden")
@@ -225,9 +232,11 @@ class VoiceRooms:
         allowed = bool(
             identity
             and not self.connections.server_is_suspended(room.server_id)
+            and not await self.connections.server_is_deleted(room.server_id)
             and await self.verifier.can_observe_voice(identity[0], channel_id, room.server_id)
             and self.connections.identity_for(websocket) == identity
             and not self.connections.server_is_suspended(room.server_id)
+            and not await self.connections.server_is_deleted(room.server_id)
         )
         if not allowed:
             await self._drop_watch(websocket, channel_id, "access_revoked")
@@ -248,6 +257,16 @@ class VoiceRooms:
         except (WebSocketDisconnect, RuntimeError):
             await self._drop_watch(websocket, channel_id, "disconnected")
 
+    async def _join_is_current(
+        self, websocket: WebSocket, identity: tuple[UUID, UUID], server_id: UUID
+    ) -> bool:
+        """Close the broker-prepare race against suspension or terminal deletion."""
+        return (
+            self.connections.identity_for(websocket) == identity
+            and not self.connections.server_is_suspended(server_id)
+            and not await self.connections.server_is_deleted(server_id)
+        )
+
     async def join(self, websocket: WebSocket, command: VoiceJoin) -> None:
         """Authorize destination before releasing the old room; reject stale identity.
 
@@ -258,15 +277,16 @@ class VoiceRooms:
         identity = await self._authorize_join(websocket, command)
 
         async with self._lock:
-            identity = self.connections.identity_for(websocket)
             if (
-                identity is None
+                self.connections.identity_for(websocket) != identity
                 or self.connections.server_is_suspended(command.server_id)
+                or await self.connections.server_is_deleted(command.server_id)
                 or not await self._voice_access_allowed(
                     identity[0], command.channel_id, command.server_id
                 )
                 or self.connections.identity_for(websocket) != identity
                 or self.connections.server_is_suspended(command.server_id)
+                or await self.connections.server_is_deleted(command.server_id)
             ):
                 raise VoiceError("voice_forbidden")
             previous = self.participants.get(websocket)
@@ -275,9 +295,7 @@ class VoiceRooms:
                 await self._send_roster(command.channel_id)
                 return
             await self._prepare_room(command.channel_id, command.server_id)
-            if self.connections.identity_for(
-                websocket
-            ) != identity or self.connections.server_is_suspended(command.server_id):
+            if not await self._join_is_current(websocket, identity, command.server_id):
                 if (
                     not self.rooms[command.channel_id].local
                     and not self.rooms[command.channel_id].observers
@@ -303,9 +321,14 @@ class VoiceRooms:
                 raise VoiceError("voice_unavailable") from None
 
     async def _authorize_join(self, websocket: WebSocket, command: VoiceJoin) -> tuple[UUID, UUID]:
-        """Obtain a current versioned grant without holding the voice-room lock."""
+        """Obtain a current versioned grant outside the voice-room lock.
+
+        The synchronous Servers decision can heal only an older suspension fence.
+        Terminal deletion remains authoritative in memory and in MongoDB before and
+        after the provider awaits.
+        """
         identity = self.connections.identity_for(websocket)
-        if identity is None:
+        if identity is None or await self.connections.server_is_deleted(command.server_id):
             raise VoiceError("voice_forbidden")
         admission = await self.verifier.resolve_voice_admission(
             identity[0],
@@ -320,6 +343,12 @@ class VoiceRooms:
                 admission.access_version,
             )
         if not await self.verifier.can_speak(identity[0], command.channel_id, command.server_id):
+            raise VoiceError("voice_forbidden")
+        if (
+            self.connections.identity_for(websocket) != identity
+            or self.connections.server_is_suspended(command.server_id)
+            or await self.connections.server_is_deleted(command.server_id)
+        ):
             raise VoiceError("voice_forbidden")
         return identity
 
@@ -425,14 +454,15 @@ class VoiceRooms:
                 sockets.update(room.observers)
         return sockets
 
-    async def close_server(self, server_id: UUID, reason: str = "server_suspended") -> None:
-        """Withdraw local participants from every room the suspended server owns.
+    async def close_server(self, server_id: UUID, reason: str = "server_deleted") -> set[WebSocket]:
+        """Withdraw local participants and observers from one inaccessible server.
 
-        Server suspension ends voice participation room by room while rooms of
-        other servers keep their admission. Removal reuses the normal departure
-        path so presence withdrawal, roster delivery and room release behave like
-        an explicit leave; the reason tells clients why media stopped.
+        Suspension and deletion share room cleanup but retain different client
+        reasons and socket lifecycles. The returned sockets let terminal deletion
+        report one server-wide error without making suspension close unrelated
+        resources through this method.
         """
+        affected = self.sockets_for_server(server_id)
         async with self._lock:
             for channel_id, room in list(self.rooms.items()):
                 if room.server_id == server_id:
@@ -440,6 +470,7 @@ class VoiceRooms:
                         await self._drop_watch(websocket, channel_id, reason)
                     for participant in list(room.local.values()):
                         await self._remove(participant, reason)
+        return affected
 
     async def _remove(
         self,
@@ -565,11 +596,13 @@ class VoiceRooms:
         return bool(
             identity
             and not self.connections.server_is_suspended(participant.server_id)
+            and not await self.connections.server_is_deleted(participant.server_id)
             and await self._voice_access_allowed(
                 identity[0], participant.channel_id, participant.server_id
             )
             and self.connections.identity_for(participant.websocket) == identity
             and not self.connections.server_is_suspended(participant.server_id)
+            and not await self.connections.server_is_deleted(participant.server_id)
         )
 
     async def _voice_access_allowed(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:

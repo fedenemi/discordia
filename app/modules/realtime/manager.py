@@ -20,12 +20,17 @@ from uuid import UUID
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from app.modules.messages.exceptions import (
+    ServerDeletionContractError,
+    ServerStreamFencedError,
+)
 from app.modules.realtime.adapter import FanoutAdapter
 from app.modules.realtime.schemas import (
     ChannelDeletedErrorEvent,
     ErrorEvent,
     MessageDeletedEvent,
     MessageUpdatedEvent,
+    ServerDeletedErrorEvent,
     ServerSuspendedErrorEvent,
 )
 
@@ -64,6 +69,10 @@ class LiveSequenceGapError(RuntimeError):
     the listener removes only this channel subscription and tells the client to replay
     from MongoDB using its last confirmed sequence.
     """
+
+
+class ServerDeletedError(RuntimeError):
+    """Reject admission to a server protected by a terminal deletion fence."""
 
 
 @dataclass
@@ -107,6 +116,7 @@ class ConnectionManager:
         self._subscriptions: defaultdict[UUID, dict[WebSocket, _LocalSubscription]] = defaultdict(
             dict
         )
+        self._deleted_servers: dict[UUID, UUID] = {}
         # Map channel_id -> background listening task
         self._listener_tasks: dict[UUID, asyncio.Task[None]] = {}
         # Map channel_id -> owning server reported by the Servers admission decision.
@@ -180,6 +190,14 @@ class ConnectionManager:
         race after Servers has already published a committed suspension.
         """
         return server_id in self._suspended_servers
+
+    async def server_is_deleted(self, server_id: UUID) -> bool:
+        """Check the process fence first and the durable fence after a restart."""
+        if server_id in self._deleted_servers:
+            return True
+        return bool(
+            self._repository is not None and await self._repository.server_is_deleted(server_id)
+        )
 
     def forget_identity(self, websocket: WebSocket) -> None:
         """Remove one socket from both revocation indexes atomically in this task.
@@ -281,14 +299,18 @@ class ConnectionManager:
         if self.voice is not None:
             await self.voice.close_channel(channel_id)
         if self._repository is not None:
-            await self._repository.fence_channel_stream(
-                channel_id=channel_id,
-                server_id=server_id,
-                deletion_event_id=deletion_event_id,
-            )
+            try:
+                await self._repository.fence_channel_stream(
+                    channel_id=channel_id,
+                    server_id=server_id,
+                    deletion_event_id=deletion_event_id,
+                )
+            except ServerStreamFencedError:
+                return
 
         async with self._subscription_lock:
             channel_subs = self._subscriptions.pop(channel_id, None)
+            self._channel_servers.pop(channel_id, None)
             task = self._listener_tasks.pop(channel_id, None)
             if task is not None and task is not asyncio.current_task():
                 task.cancel()
@@ -305,6 +327,54 @@ class ConnectionManager:
             for sub in list(channel_subs.values()):
                 with suppress(WebSocketDisconnect, RuntimeError):
                     await self.send_json(sub.websocket, event)
+
+    async def handle_server_deletion(self, server_id: UUID, deletion_event_id: UUID) -> None:
+        """Fence a server locally and withdraw only its process-owned resources."""
+        previous = self._deleted_servers.setdefault(server_id, deletion_event_id)
+        if previous != deletion_event_id:
+            raise ServerDeletionContractError(
+                f"Server {server_id} received conflicting deletion events"
+            )
+        if self._repository is not None:
+            await self._repository.fence_server_stream(server_id, deletion_event_id)
+
+        sockets: set[WebSocket] = set()
+        if self.notification_feed is not None:
+            sockets.update(await self.notification_feed.revoke_server(server_id))
+        if self.voice is not None:
+            sockets.update(await self.voice.close_server(server_id, "server_deleted"))
+        for channel_id in self._server_channels(server_id):
+            sockets.update(await self._evict_server_channel(channel_id))
+
+        event = ServerDeletedErrorEvent(server_id=server_id).model_dump(mode="json")
+        for websocket in sockets:
+            with suppress(WebSocketDisconnect, RuntimeError):
+                await self.send_json(websocket, event)
+
+    def _server_channels(self, server_id: UUID) -> list[UUID]:
+        """Snapshot locally bound text channels for one server."""
+        return [
+            channel_id
+            for channel_id, owner_server_id in self._channel_servers.items()
+            if owner_server_id == server_id
+        ]
+
+    async def _evict_server_channel(self, channel_id: UUID) -> set[WebSocket]:
+        """Release one deleted server's text subscription and retain retry state."""
+        async with self._subscription_lock:
+            subscriptions = self._subscriptions.pop(channel_id, None)
+            owner_server_id = self._channel_servers.pop(channel_id)
+            task = self._listener_tasks.pop(channel_id, None)
+            if task is not None and task is not asyncio.current_task():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            try:
+                await self.adapter.release_subscription(channel_id)
+            except Exception:
+                self._subscriptions[channel_id] = {}
+                self._channel_servers[channel_id] = owner_server_id
+                raise
+        return {sub.websocket for sub in (subscriptions or {}).values()}
 
     async def handle_permissions_changed(self, user_id: UUID, server_id: UUID) -> None:
         """Revalidate only this process's affected voice participants.
@@ -392,7 +462,7 @@ class ConnectionManager:
         affected_sockets: set[WebSocket] = set()
         if self.voice is not None:
             affected_sockets.update(self.voice.sockets_for_server(server_id))
-            await self.voice.close_server(server_id)
+            await self.voice.close_server(server_id, "server_suspended")
         suspended_channels = [
             channel for channel, owner in self._channel_servers.items() if owner == server_id
         ]
@@ -430,6 +500,19 @@ class ConnectionManager:
         """Probe whether one socket is currently actively subscribed to a channel."""
         return websocket in self._subscriptions.get(channel_id, {})
 
+    async def _require_active_server(self, server_id: UUID | None) -> None:
+        """Reject a durable or process-local terminal fence before broker setup."""
+        if server_id is not None and await self.server_is_deleted(server_id):
+            raise ServerDeletedError(f"Server {server_id} is deleted")
+
+    def _validate_server_subscription(self, server_id: UUID | None, channel_id: UUID) -> None:
+        """Recheck the local fence and stable channel ownership while holding the lock."""
+        if server_id is not None and server_id in self._deleted_servers:
+            raise ServerDeletedError(f"Server {server_id} is deleted")
+        owner = self._channel_servers.get(channel_id)
+        if owner is not None and server_id is not None and owner != server_id:
+            raise ServerDeletedError(f"Channel {channel_id} has conflicting ownership")
+
     async def subscribe(
         self,
         websocket: WebSocket,
@@ -448,7 +531,9 @@ class ConnectionManager:
         server from the admission decision so server-scoped enforcement can find these
         subscriptions later; None leaves the channel unscoped.
         """
+        await self._require_active_server(server_id)
         async with self._subscription_lock:
+            self._validate_server_subscription(server_id, channel_id)
             if server_id is not None and self.server_is_suspended(server_id):
                 raise ServerSuspendedError(f"server {server_id} is suspended")
             if websocket in self._subscriptions.get(channel_id, {}):
@@ -467,11 +552,12 @@ class ConnectionManager:
             prepared_here = channel_id not in self._listener_tasks
             if prepared_here:
                 await self.adapter.prepare_subscription(channel_id)
-            # Broker preparation yields control. A suspension event may have set
-            # the local fence while this first subscription was being prepared,
-            # before the channel had an owning-server record for the eviction
-            # sweep to discover. Recheck before retaining the socket.
-            if server_id is not None and self.server_is_suspended(server_id):
+            # Broker preparation yields control. A suspension or deletion event may
+            # have installed its local fence before the channel had an owning-server
+            # record for the eviction sweep. Recheck before retaining the socket.
+            server_deleted = server_id is not None and server_id in self._deleted_servers
+            server_suspended = server_id is not None and self.server_is_suspended(server_id)
+            if server_deleted or server_suspended:
                 if prepared_here:
                     try:
                         await self.adapter.release_subscription(channel_id)
@@ -480,14 +566,16 @@ class ConnectionManager:
                         # redelivery can still find and release the broker resource.
                         self._subscriptions[channel_id] = {}
                         self._channel_servers[channel_id] = server_id
+                if server_deleted:
+                    raise ServerDeletedError(f"Server {server_id} is deleted")
                 raise ServerSuspendedError(f"server {server_id} is suspended")
-            if server_id is not None:
-                self._channel_servers[channel_id] = server_id
             self._subscriptions[channel_id][websocket] = _LocalSubscription(
                 websocket=websocket,
                 recovering=recovering,
                 delivery_lock=self.write_lock_for(websocket),
             )
+            if server_id is not None:
+                self._channel_servers[channel_id] = server_id
             if channel_id not in self._listener_tasks:
                 self._listener_tasks[channel_id] = asyncio.create_task(
                     self._listen_to_adapter(channel_id)
@@ -540,6 +628,7 @@ class ConnectionManager:
             if subscriptions:
                 return
             del self._subscriptions[channel_id]
+            owner_server_id = self._channel_servers.pop(channel_id, None)
             task = self._listener_tasks.pop(channel_id, None)
             if task is not None and task is not asyncio.current_task():
                 task.cancel()
@@ -550,6 +639,8 @@ class ConnectionManager:
                 # Keep a cleanup marker so a retried disconnect/revocation can
                 # attempt to release the adapter resource again.
                 self._subscriptions[channel_id] = {}
+                if owner_server_id is not None:
+                    self._channel_servers[channel_id] = owner_server_id
                 raise
             self._channel_servers.pop(channel_id, None)
 
@@ -725,6 +816,7 @@ class ConnectionManager:
         self._channel_servers.clear()
         self._server_access_versions.clear()
         self._suspended_servers.clear()
+        self._deleted_servers.clear()
         self._user_sockets.clear()
         self._session_sockets.clear()
         self._socket_identities.clear()

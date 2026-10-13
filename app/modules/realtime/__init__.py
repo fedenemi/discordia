@@ -6,6 +6,7 @@ from app.modules.realtime.schemas import (
     ErrorEvent,
     MessageAckEvent,
     SendMessageCommand,
+    ServerDeletedErrorEvent,
     SubscribeCommand,
 )
 
@@ -15,5 +16,6 @@ __all__ = [
     "ErrorEvent",
     "MessageAckEvent",
     "SendMessageCommand",
+    "ServerDeletedErrorEvent",
     "SubscribeCommand",
 ]

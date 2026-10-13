@@ -278,6 +278,13 @@ def _mock_messages_find(database: MagicMock, docs: list[dict]) -> tuple[MagicMoc
     return collection, cursor
 
 
+def _mock_active_server(database: MagicMock) -> None:
+    collection = MagicMock()
+    collection.with_options.return_value = collection
+    collection.find_one = AsyncMock(return_value=None)
+    database.server_streams = collection
+
+
 @pytest.mark.asyncio
 async def test_get_channel_history_empty_channel() -> None:
     database = AsyncMock()
@@ -332,8 +339,9 @@ async def test_get_channel_history_chronological_ordering_and_has_more() -> None
     server_id = uuid4()
     author_id = uuid4()
     database.channel_streams.find_one = AsyncMock(
-        return_value={"_id": channel_id, "deleted_at": None}
+        return_value={"_id": channel_id, "server_id": server_id, "deleted_at": None}
     )
+    _mock_active_server(database)
 
     now = datetime.now(UTC)
     # Database returns 3 docs (limit 2 + 1) sorted descending: seq 10, seq 9, seq 8
@@ -389,8 +397,9 @@ async def test_get_channel_history_with_before_filter() -> None:
     server_id = uuid4()
     author_id = uuid4()
     database.channel_streams.find_one = AsyncMock(
-        return_value={"_id": channel_id, "deleted_at": None}
+        return_value={"_id": channel_id, "server_id": server_id, "deleted_at": None}
     )
+    _mock_active_server(database)
 
     now = datetime.now(UTC)
     # Only 2 docs returned when requesting limit 5 before sequence 9
@@ -440,8 +449,9 @@ async def test_get_channel_messages_after_success() -> None:
     server_id = uuid4()
     author_id = uuid4()
     database.channel_streams.find_one = AsyncMock(
-        return_value={"_id": channel_id, "deleted_at": None}
+        return_value={"_id": channel_id, "server_id": server_id, "deleted_at": None}
     )
+    _mock_active_server(database)
 
     now = datetime.now(UTC)
     docs = [

@@ -19,6 +19,7 @@ from app.core.config import MongoMigrationSettings, MongoSettings, Settings
 from app.db.client import create_mongo_client
 from app.db.migrations.constants import (
     EXPECTED_SCHEMA_VERSION,
+    EXPECTED_SCHEMA_VERSIONS,
     REQUIRED_COLLECTIONS,
     SCHEMA_MIGRATIONS_COLLECTION,
 )
@@ -31,6 +32,13 @@ from app.db.migrations.versions.v0002_message_mutations import (
     MESSAGES_VALIDATOR as MUTABLE_MESSAGES_VALIDATOR,
 )
 from app.db.migrations.versions.v0002_message_mutations import upgrade as upgrade_messages
+from app.db.migrations.versions.v0003_server_deletion import (
+    INDEXES as SERVER_DELETION_INDEXES,
+)
+from app.db.migrations.versions.v0003_server_deletion import (
+    MESSAGE_OUTBOX_VALIDATOR as SERVER_DELETION_OUTBOX_VALIDATOR,
+)
+from app.db.migrations.versions.v0003_server_deletion import SERVER_STREAMS_VALIDATOR
 from app.modules.messages.documents import published_purge_after
 from app.modules.messages.schemas import MessageResult
 
@@ -205,13 +213,22 @@ async def test_migration_is_repeatable_and_definitions_match(
     )
     options_by_name = {item["name"]: item["options"] for item in listed["cursor"]["firstBatch"]}
     assert set(options_by_name) == REQUIRED_COLLECTIONS
-    current_validators = {**COLLECTION_VALIDATORS, "messages": MUTABLE_MESSAGES_VALIDATOR}
+    current_validators = {
+        **COLLECTION_VALIDATORS,
+        "messages": MUTABLE_MESSAGES_VALIDATOR,
+        "message_outbox": SERVER_DELETION_OUTBOX_VALIDATOR,
+        "server_streams": SERVER_STREAMS_VALIDATOR,
+    }
     for name, validator in current_validators.items():
         assert options_by_name[name]["validator"] == validator
         assert options_by_name[name]["validationLevel"] == "strict"
         assert options_by_name[name]["validationAction"] == "error"
 
-    for collection_name, expected_indexes in INDEXES.items():
+    expected_index_sets = {
+        name: (*INDEXES.get(name, ()), *SERVER_DELETION_INDEXES.get(name, ()))
+        for name in REQUIRED_COLLECTIONS
+    }
+    for collection_name, expected_indexes in expected_index_sets.items():
         current = await database[collection_name].index_information()
         assert set(current) == {"_id_", *(str(index["name"]) for index in expected_indexes)}
         for expected in expected_indexes:
@@ -222,7 +239,7 @@ async def test_migration_is_repeatable_and_definitions_match(
             assert actual.get("expireAfterSeconds") == expected.get("expireAfterSeconds")
 
     versions = await database[SCHEMA_MIGRATIONS_COLLECTION].distinct("version")
-    assert sorted(versions) == ["0001_message_storage", EXPECTED_SCHEMA_VERSION]
+    assert sorted(versions) == sorted(EXPECTED_SCHEMA_VERSIONS)
 
 
 async def test_message_validator_upgrade_preserves_legacy_data(

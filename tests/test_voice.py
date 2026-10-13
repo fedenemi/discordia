@@ -192,6 +192,25 @@ async def test_permission_invalidation_requeries_only_affected_user_and_server(s
     assert sender.public.participant_id != replacement.public.participant_id
 
 
+async def test_server_deletion_withdraws_only_matching_voice_resources(setup):
+    """Keep the socket and unrelated server call while removing the deleted scope."""
+    first, voice, _, _, _, alice, user, _, _, _, server, channel = setup
+    other_socket, other_server, other_channel = Socket(), uuid4(), uuid4()
+    first.connect(other_socket, user, uuid4())
+    await voice.join(alice, join_command(server, channel))
+    await voice.join(other_socket, join_command(other_server, other_channel))
+
+    affected = await voice.close_server(server)
+
+    assert affected == {alice}
+    assert alice not in voice.participants and channel not in voice.rooms
+    assert other_socket in voice.participants and other_channel in voice.rooms
+    assert first.identity_for(alice) is not None and not alice.closed
+    assert [event for event in alice.events if event["type"] == "voice_left"][-1][
+        "reason"
+    ] == "server_deleted"
+
+
 async def test_switch_removes_old_presence_and_fences_old_signals(setup):
     _, a, _, b, _, alice, _, _, bob, _, server, channel = setup
     sender, target = await enter_pair(setup)

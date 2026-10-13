@@ -60,29 +60,30 @@ them. Run one migration process at a time. Version `0001_message_storage` create
 business indexes. Applied versions are immutable; schema changes need a new version.
 Version `0002_message_mutations` widens the `messages` validator for optional edit
 dates, per-message revisions, and content-free deletion tombstones without rewriting
-old messages. Legacy rows read as revision zero. Apply the migration once to each
-target database with the migration identity before deploying this service version;
-`/readyz` requires both recorded versions. The migration command in a developer
+old messages. Legacy rows read as revision zero. Version `0003_server_deletion`
+creates the strict `server_streams`
+write fence, admits the server-level purge acknowledgement in `message_outbox`, and
+adds the server-scoped purge indexes. Apply each migration once with the migration
+identity before deploying this service version; `/readyz` requires all three recorded
+versions and all four collections. The migration command in a developer
 shell affects only the MongoDB database named by that shell's settings. Merging a
 branch does not run it.
 
 This version requires a coordinated service replacement. The previous API version
-expects only `0001_message_storage` in migration history and becomes unready as
-soon as `0002_message_mutations` is recorded. For local Infra Compose, schedule a
-maintenance window, build the reviewed Communications image, stop both old
-`communications` and `communications-replica` instances, run exactly one fresh
-`communications-migrations` job, confirm that it exited successfully, then recreate
-both API instances from the same image and confirm both pass `/readyz` before
-resuming traffic. The ordinary `docker compose up -d --build` startup order runs
-the migration before the new API, but does not itself guarantee a seamless rollout
-while old instances are serving. Keep deletion disabled until all running instances
-understand content-free tombstones.
+does not recognize `0003_server_deletion` and becomes unready once it is recorded.
+For local Infra Compose, schedule a maintenance window, build the reviewed images,
+stop both old `communications` instances, run the updated MongoDB bootstrap once to
+grant the runtime identity CRUD on `server_streams`, run exactly one fresh
+`communications-migrations` job, then recreate both API instances from the same image.
+Confirm both pass `/readyz` before enabling server deletion. The ordinary Compose
+startup order supplies those dependencies for a fresh stack but does not make a mixed
+old/new deployment compatible.
 
 Infra documents only the local Compose ordering; an operator must define the
-equivalent cutover for any other environment before deploying. After `0002` is
-recorded, reverting to the old API image is not a valid rollback because its
-readiness check rejects the new history. Correct the new version forward without
-removing an applied migration or reverting the validator on a populated database.
+equivalent cutover for any other environment before deploying. After `0003` is
+recorded or a server fence exists, reverting to the old API image is not a valid
+rollback. Correct the new version forward without removing migration history,
+dropping `server_streams`, reverting validators, or clearing a deletion fence.
 
 ## Run
 
@@ -244,6 +245,59 @@ needs its own stable `RABBITMQ_REVOCATION_QUEUE_NAME`. Those queues are durable 
 logout or membership-removal event waits through a temporary consumer restart. Never
 reuse one queue name for two running instances, because RabbitMQ would split events
 between them instead of giving both an enforcement copy.
+
+## Server deletion contract and recovery
+
+Communications consumes the canonical `servers.server_deleted.v1` envelope from
+`discordia.events` on both its shared work queue and every process-local revocation
+queue. The strict v1 payload is:
+
+```json
+{
+  "id": "<deletion-event-uuid>",
+  "type": "servers.server_deleted.v1",
+  "occurred_at": "<timezone-aware-date-time>",
+  "payload": {
+    "server_id": "<uuid>",
+    "access_version": 1,
+    "requested_by_user_id": "<staff-user-uuid>",
+    "requested_at": "<timezone-aware-date-time>"
+  }
+}
+```
+
+The per-instance consumer immediately records an in-memory terminal fence, persists
+the same fence in `server_streams`, removes that server's text subscriptions,
+notification scopes, voice participants, and observers, and sends affected sockets
+an `error` with `code: "server_deleted"` and `server_id`. Voice exits use
+`reason: "server_deleted"`. The authenticated socket remains usable for unrelated
+servers. New chat, notification, and voice admission checks both current Servers
+authority and the terminal local/durable fence.
+
+The shared worker deletes Communications-owned `messages`, `channel_streams`, and
+obsolete `message_outbox` rows in batches of 500. It never writes another service's
+database. After verifying those scopes are empty, it atomically records purge
+completion and this outbox event:
+
+```json
+{
+  "id": "<stable-communications-ack-uuid>",
+  "type": "communications.server_history_deleted.v1",
+  "occurred_at": "<purge-completion-date-time>",
+  "payload": {
+    "server_id": "<uuid>",
+    "deletion_event_id": "<incoming-envelope-id>",
+    "purged_at": "<purge-completion-date-time>"
+  }
+}
+```
+
+Broker redelivery and process restart resume from the durable fence. Replaying the
+same incoming event preserves the acknowledgement ID and rearms or reconstructs its
+outbox row after retention; a different event ID for an already fenced server is a
+contract contradiction. Deletion acknowledgements retry transient publication
+indefinitely with bounded backoff. Recovery is forward-only: do not clear a fence or
+restore purged data.
 
 See `docs/architecture.md` and `docs/adr/0001-peer-to-peer-webrtc.md` before
 adding real-time behavior.
