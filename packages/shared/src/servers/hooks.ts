@@ -21,7 +21,6 @@ import {
   type ChannelKind,
   type ServerCategory,
   type ServerChannel,
-  type ServerDetail,
   type ServerIconUpload,
   type ServerPage,
   type ServerSummary,
@@ -210,7 +209,7 @@ type CreateServerAttemptOptions = Readonly<{
   form: CreateServerAttemptForm;
   adapter: ServersAdapter;
   createRequestId: () => string;
-  onCreated: (server: ServerDetail) => void;
+  onCreated: (server: ServerSummary) => void;
   setNameError: StateSetter<string | undefined>;
   setIconError: StateSetter<string | undefined>;
 }>;
@@ -319,7 +318,7 @@ function isCurrentCreateSession(
 function recordServerCreateSuccess(
   options: CreateServerAttemptOptions,
   state: CreateServerAttemptState,
-  server: ServerDetail,
+  server: ServerSummary,
   generation: number,
 ): void {
   if (!isCurrentCreateSession(state, generation)) return;
@@ -370,7 +369,7 @@ async function submitServerCreate(
   state.submitting.current = true;
   state.setBusy(true);
   try {
-    let server: ServerDetail;
+    let server: ServerSummary;
     try {
       server = await options.adapter.create(request);
     } catch (failure) {
@@ -454,7 +453,7 @@ function rejectServerCreateIcon(
 }
 
 export function useCreateServer(
-  onCreated: (server: ServerDetail) => void,
+  onCreated: (server: ServerSummary) => void,
   adapter: ServersAdapter = mockServersAdapter,
   createRequestId: () => string = createServerRequestId,
 ) {
