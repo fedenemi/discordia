@@ -5,6 +5,7 @@ import {
   type ModerationAdapter,
 } from '@discordia/shared';
 import './moderation.css';
+import { BanCatalog, RevokeBanConfirmation } from './BanCatalog';
 
 type Props = {
   serverId: string;
@@ -52,11 +53,17 @@ function ModerationWorkspace({
   close,
   ...props
 }: Props & { open: boolean; close: () => void }) {
+  const [section, setSection] = useState<'members' | 'bans'>('members');
   const state = useServerModeration(
     props.serverId,
     props.adapter,
     props.enabled,
     props.refreshNavigation,
+    open && section === 'bans',
+  );
+  useBanCatalogFocus(
+    open && section === 'bans' && state.available && !state.revoke.selected,
+    state.bans.refresh,
   );
   return (
     <section
@@ -64,18 +71,17 @@ function ModerationWorkspace({
       className="moderation-panel"
       aria-label="Moderación de miembros"
     >
-      <header>
-        <h2>Moderación de miembros</h2>
-        <button type="button" onClick={close} disabled={state.ban.busy}>
-          Cerrar moderación
-        </button>
-      </header>
+      <ModerationHeader state={state} close={close} />
       {!state.available ? (
         <p role="alert">
           La moderación ya no está disponible. Actualizá el servidor.
         </p>
       ) : (
-        <ModerationMembers state={state} />
+        <ModerationSections
+          state={state}
+          section={section}
+          setSection={setSection}
+        />
       )}
       {state.ban.notice && <p role="status">{state.ban.notice}</p>}
       <BanConfirmation
@@ -83,8 +89,67 @@ function ModerationWorkspace({
         open={open && props.enabled && state.available}
         closePanel={close}
       />
+      <RevokeBanConfirmation
+        state={state}
+        open={open && props.enabled && state.available}
+        closePanel={close}
+      />
     </section>
   );
+}
+
+function ModerationSections({
+  state,
+  section,
+  setSection,
+}: {
+  state: State;
+  section: 'members' | 'bans';
+  setSection: (section: 'members' | 'bans') => void;
+}) {
+  return (
+    <>
+      <div className="moderation-actions" aria-label="Secciones de moderación">
+        <button
+          type="button"
+          aria-pressed={section === 'members'}
+          disabled={Boolean(state.ban.selected || state.revoke.selected)}
+          onClick={() => setSection('members')}
+        >
+          Miembros
+        </button>
+        <button
+          type="button"
+          aria-pressed={section === 'bans'}
+          disabled={Boolean(state.ban.selected || state.revoke.selected)}
+          onClick={() => setSection('bans')}
+        >
+          Baneos activos
+        </button>
+      </div>
+      {section === 'members' ? (
+        <ModerationMembers state={state} />
+      ) : (
+        <BanCatalog state={state} />
+      )}
+    </>
+  );
+}
+
+/** A visible catalog recovers on browser focus/visibility without polling or writes. */
+function useBanCatalogFocus(visible: boolean, refresh: () => Promise<void>) {
+  useEffect(() => {
+    if (!visible) return;
+    const read = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
+    window.addEventListener('focus', read);
+    document.addEventListener('visibilitychange', read);
+    return () => {
+      window.removeEventListener('focus', read);
+      document.removeEventListener('visibilitychange', read);
+    };
+  }, [visible, refresh]);
 }
 
 function ModerationMembers({ state }: { state: State }) {
@@ -302,5 +367,26 @@ function BanActions({
         </button>
       )}
     </div>
+  );
+}
+
+function ModerationHeader({
+  state,
+  close,
+}: {
+  state: State;
+  close: () => void;
+}) {
+  return (
+    <header>
+      <h2>Moderación de miembros</h2>
+      <button
+        type="button"
+        onClick={close}
+        disabled={state.ban.busy || state.revoke.busy}
+      >
+        Cerrar moderación
+      </button>
+    </header>
   );
 }
