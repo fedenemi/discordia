@@ -4,7 +4,8 @@ Local Docker Compose environment for Discordia.
 
 ## Requirements
 
-- Docker with the Compose plugin
+- Docker with Compose and Buildx (BuildKit local artifact export)
+- Bash, Python 3, OpenSSL, Git, and `flock` for the startup wrapper
 - `jq` for the Compose contract assertion script
 - Users, Servers, Communications, Notifications, Gateway, and Web repositories
   checked out beside this repository
@@ -25,10 +26,29 @@ This one command creates an ignored `.env` with distinct random local credential
 generates missing Users and MongoDB keys, creates missing persistent volumes, builds
 every image, waits for migrations and healthy services, and starts Web at
 `http://127.0.0.1:18008`. Mailpit is at `http://127.0.0.1:8025`. It preserves an
-existing `.env`, keys, and volumes. On later runs, `docker compose up -d --build --wait`
-also works directly. Docker Compose cannot generate random interpolation values or
+existing `.env`, keys, and volumes. It also builds a standalone Android testing APK
+at `.local/android/discordia-local.apk`, using the selected Gateway URL. The first
+Android build downloads its containerized toolchain; later builds use Docker caches.
+Use the wrapper on later runs to refresh LAN addresses and rebuild the APK.
+Direct `docker compose up -d --build --wait` uses the last prepared network settings
+and does not build Android. Docker Compose cannot generate random interpolation values or
 host keyfiles before loading its configuration, which is why the first run uses
 the wrapper.
+
+For a physical phone on the same network, set `LOCAL_LAN_ENABLED=true` in the
+ignored `.env` and rerun the command. Fresh setups remain loopback-only. WSL uses
+the Windows physical adapter with the preferred default route. To override that
+choice, set `LOCAL_LAN_INTERFACE` to its exact name, or `LOCAL_LAN_IP_OVERRIDE`
+to an address currently owned by that adapter. Invalid choices and route ties
+stop before build/start. Only Gateway, Web, and CDN gain LAN listeners; all
+diagnostic backend and data ports stay on loopback.
+
+Startup lists current URLs and the APK's absolute host path. Copy it to your
+phone and launch without Metro. Install the new APK after address or source
+changes. It is signed for local testing, allows local HTTP, and contains no
+production signing credentials. No APK download route is added.
+See [LAN refresh and Android testing](docs/local-infrastructure.md#lan-refresh-and-android-testing)
+for migration, rollback, source selection, and physical-phone acceptance.
 
 ### Docker engine conflict
 
