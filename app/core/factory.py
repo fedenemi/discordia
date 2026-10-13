@@ -15,13 +15,14 @@ from app.db.session import create_database_engine, create_session_factory
 from app.integrations.object_storage import build_server_icon_storage
 from app.integrations.rabbitmq import RabbitMqCommunityTransport
 from app.modules.community.community_events import (
-    ChannelDeletionAcknowledgementHandler,
     CommunityOutboxPublisherWorker,
+    DeletionAcknowledgementHandler,
 )
 from app.modules.community.internal_router import router as internal_community_router
 from app.modules.community.member_reads_router import router as member_reads_router
 from app.modules.community.router import router as community_router
 from app.modules.community.schemas import DeleteRoleRequest
+from app.modules.community.server_deletion_router import router as server_deletion_router
 
 
 def _install_exact_role_revision_openapi_bound(application: FastAPI) -> None:
@@ -92,7 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         try:
             if resolved_settings.rabbitmq is not None:
-                handler = ChannelDeletionAcknowledgementHandler(session_factory)
+                handler = DeletionAcknowledgementHandler(session_factory)
                 transport = RabbitMqCommunityTransport(resolved_settings.rabbitmq, handler)
                 await transport.start()
                 worker = CommunityOutboxPublisherWorker(
@@ -124,6 +125,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         protected_prefixes=("/api/v1/servers",),
     )
     application.include_router(health_router)
+    application.include_router(
+        server_deletion_router,
+        prefix="/api/v1/servers",
+        tags=["servers"],
+    )
     application.include_router(
         community_router,
         prefix="/api/v1/servers",
