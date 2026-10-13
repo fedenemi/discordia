@@ -83,7 +83,7 @@ export const mockServersAdapter: ServersAdapter = {
       ],
     };
     servers = [...servers, server];
-    return server;
+    return { id: server.id, name: server.name };
   },
   async createCategory(serverId, name) {
     const error = validateCategoryName(name);
