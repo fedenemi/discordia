@@ -93,7 +93,8 @@ export type UpdateChannelInput = Readonly<{
 export type ServersAdapter = Readonly<{
   list(cursor?: string | null): Promise<ServerPage>;
   open(id: string): Promise<ServerDetail>;
-  create(input: CreateServerInput): Promise<ServerDetail>;
+  /** Creation confirms identity; open reads authoritative navigation separately. */
+  create(input: CreateServerInput): Promise<ServerSummary>;
   createCategory(serverId: string, name: string): Promise<ServerCategory>;
   createChannel(
     serverId: string,
