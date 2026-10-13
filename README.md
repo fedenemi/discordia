@@ -276,8 +276,11 @@ credentials and cleans up its own stack without changing existing deployments.
 Local Infra Compose provides a small image origin for avatar testing without a
 Cloudinary account. It sends uploads through `CDN_UPLOAD_URL` with the runtime-only
 `CDN_UPLOAD_CREDENTIAL` and persists browser URLs under `CDN_PUBLIC_URL`. All three
-must be configured together; the public URL must be loopback HTTP, and production
-rejects the local origin. A direct Users process with no storage configuration can
+must be configured together; the public URL must be loopback HTTP or match the
+exact non-secret `CDN_ALLOWED_LAN_IPV4` local testing address supplied by Infra.
+This optional setting defaults to blank; it does not discover adapters inside
+the service. Production rejects both the LAN opt-in and the local origin.
+A direct Users process with no storage configuration can
 still edit profile text but cannot upload an avatar. Complete Cloudinary credentials
 take precedence over the local origin when both are supplied.
 
