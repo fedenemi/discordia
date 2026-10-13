@@ -5,12 +5,20 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 umask 077
 
-for tool in docker python3 openssl; do
+for tool in docker python3 openssl flock git; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "Missing required command: $tool" >&2
     exit 1
   fi
 done
+
+# Serialize network refresh, service recreation and publication of the new APK.
+mkdir -p .local
+exec 9>.local/startup.lock
+if ! flock --nonblock 9; then
+  echo 'Another local-up.sh is running in this checkout; wait for it to finish.' >&2
+  exit 1
+fi
 
 # Docker Desktop integration can replace WSL's Docker socket while the native
 # daemon still owns this stack's published ports and persistent volumes.
@@ -111,6 +119,12 @@ else:
     print("Using existing ignored .env without changing its credentials or switches.")
 PY
 
+python3 scripts/support/local-network.py "$PWD"
+# Use the just-validated configuration even if the caller inherited an old list.
+export COMPOSE_FILE COMPOSE_PATH_SEPARATOR
+COMPOSE_FILE="$(sed -n 's/^COMPOSE_FILE=//p' .env | tail -n 1 | tr -d '\r')"
+COMPOSE_PATH_SEPARATOR="$(sed -n 's/^COMPOSE_PATH_SEPARATOR=//p' .env | tail -n 1 | tr -d '\r')"
+
 users_private_path="$(sed -n 's/^USERS_AUTH_PRIVATE_KEY_PATH=//p' .env | tr -d '\r')"
 users_public_path="$(sed -n 's/^USERS_AUTH_PUBLIC_KEY_PATH=//p' .env | tr -d '\r')"
 mongodb_keyfile_path="$(sed -n 's/^COMMUNICATIONS_MONGODB_KEYFILE_PATH=//p' .env | tr -d '\r')"
@@ -139,6 +153,26 @@ done
 
 docker compose config --quiet
 docker compose --progress quiet up -d --build --wait
+
+# The effective Web context also owns the native client. Resolve it privately;
+# never print the full expanded Compose model, which contains local credentials.
+app_context="$(docker compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["web"]["build"]["context"])')"
+gateway_url="$(python3 -c 'import json; print(json.load(open(".local/network-state.json"))["gateway"])')"
+if [[ ! -f "$app_context/apps/mobile/Dockerfile.local" ]]; then
+  echo 'The selected App checkout lacks the local Android builder. Select the DIS-279 App source context.' >&2
+  exit 1
+fi
+apk_staging="$(mktemp -d "$PWD/.local/android-build.XXXXXX")"
+trap 'rm -rf -- "$apk_staging"' EXIT
+docker buildx build --file "$app_context/apps/mobile/Dockerfile.local" \
+  --build-arg "EXPO_PUBLIC_API_BASE_URL=$gateway_url" \
+  --build-arg "APP_SOURCE_REVISION=$(git -C "$app_context" rev-parse HEAD)" \
+  --build-arg "APP_SOURCE_DIRTY=$(test -z "$(git -C "$app_context" status --porcelain)" && echo false || echo true)" \
+  --output "type=local,dest=$apk_staging" "$app_context"
+test -s "$apk_staging/discordia-local.apk"
+mkdir -p .local/android
+mv -- "$apk_staging/discordia-local.apk" .local/android/discordia-local.apk
+mv -- "$apk_staging/build-info.json" .local/android/build-info.json
 if [[ ${NOTIFICATIONS_UNREAD_LIVE_ENABLED+x} ]]; then
   live_unread_enabled="$NOTIFICATIONS_UNREAD_LIVE_ENABLED"
 else
@@ -151,4 +185,21 @@ printf '\nLive unread publication gate: %s\n' "$live_unread_enabled"
 if [[ "$live_unread_enabled" != true ]]; then
   printf 'Opt in with NOTIFICATIONS_UNREAD_LIVE_ENABLED=true only after the compatible runtime revisions and isolated assertion are ready.\n'
 fi
-printf '\nWeb: http://127.0.0.1:18008\nMailpit: http://127.0.0.1:8025\nLocal avatars: http://127.0.0.1:18009\n'
+python3 - <<'PY'
+import json
+from pathlib import Path
+from subprocess import check_output
+
+state = json.loads(Path(".local/network-state.json").read_text())
+print(f"\nWeb: {state['web']}\nGateway / mobile API: {state['gateway']}\nLocal images: {state['cdn']}")
+settings = dict(line.split("=", 1) for line in Path(".env").read_text().splitlines() if "=" in line and not line.startswith("#"))
+print(f"Mailpit: http://127.0.0.1:{settings.get('MAILPIT_UI_HOST_PORT', '8025')}")
+apk = str(Path(".local/android/discordia-local.apk").resolve())
+if "microsoft" in Path("/proc/sys/kernel/osrelease").read_text().lower():
+    apk = check_output(["wslpath", "-w", apk], text=True).strip()
+print(f"Android testing APK: {apk}")
+print("Copy the APK to your phone and install it; Metro is not required.")
+print("Rerun this command and install the newly built APK after the host address or App source changes.")
+if state["address"] == "127.0.0.1":
+    print("For a physical phone on Wi-Fi, set LOCAL_LAN_ENABLED=true in .env and rerun; loopback addresses refer to the phone itself.")
+PY
