@@ -7,6 +7,7 @@ export function ServerButton({
   disabled = false,
   primary = false,
   destructive = false,
+  selected,
   accessibilityLabel,
 }: {
   title: string;
@@ -14,13 +15,17 @@ export function ServerButton({
   disabled?: boolean;
   primary?: boolean;
   destructive?: boolean;
+  selected?: boolean;
   accessibilityLabel?: string;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled }}
+      accessibilityState={{
+        disabled,
+        ...(selected === undefined ? {} : { selected }),
+      }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [

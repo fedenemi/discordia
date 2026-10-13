@@ -27,6 +27,9 @@ role_schemas="$servers_repository/app/modules/community/schemas.py"
 role_router="$servers_repository/app/modules/community/router.py"
 role_probe="$servers_repository/scripts/support/role-catalog-probe.py"
 admin_probe="$servers_repository/scripts/support/admin-server-list-probe.py"
+member_schemas="$servers_repository/app/modules/community/member_read_schemas.py"
+member_router="$servers_repository/app/modules/community/member_reads_router.py"
+member_probe="$servers_repository/scripts/support/member-role-probe.py"
 
 for required_file in \
   "$env_file" \
@@ -37,6 +40,10 @@ for required_file in \
   "$role_router" \
   "$servers_repository/app/modules/community/role_repository.py" \
   "$role_probe" \
+  "$member_schemas" \
+  "$member_router" \
+  "$member_probe" \
+  "$servers_repository/app/modules/community/member_reads.py" \
   "$admin_probe"; do
   if [[ ! -f "$required_file" ]]; then
     echo "Required role Gateway input is missing: $required_file" >&2
@@ -76,6 +83,16 @@ if [[ $suite == members ]] && {
   ! grep -q 'async def remove_role_endpoint' "$role_router";
 }; then
   echo 'The members suite requires the DIS-194 member-list and public assignment/removal routes.' >&2
+  exit 2
+fi
+
+if ! grep -q 'class RoleManagementMemberPage' "$member_schemas" || \
+  ! grep -q 'class MemberRoleSnapshotPage' "$member_schemas" || \
+  ! grep -q 'async def list_role_management_members_endpoint' "$member_router" || \
+  ! grep -q 'async def read_member_roles_endpoint' "$member_router" || \
+  ! grep -q 'async def assign_role_endpoint' "$role_router" || \
+  ! grep -q 'async def remove_role_endpoint' "$role_router"; then
+  echo 'The selected Servers checkout requires DIS-277 reads and DIS-182 pair mutations.' >&2
   exit 2
 fi
 
@@ -168,7 +185,39 @@ FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
 INSERT INTO membership_roles (server_id, membership_id, role_id)
 SELECT id, '00000000-0000-4000-8000-000000001175', default_role_id
 FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+
 SQL
+
+if [[ $suite == catalog ]]; then
+  # DIS-183 roster facts are catalog-only; preserve the member-list fixture.
+  "${compose[@]}" exec -T servers-db-test sh -c \
+    'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL' >/dev/null
+-- Current zero-role and paged targets need no Users profile aggregation.
+INSERT INTO memberships (id, server_id, user_id)
+SELECT fixture.id::uuid, servers.id, fixture.user_id::uuid
+FROM servers CROSS JOIN (VALUES
+('00000000-0000-4000-8000-000000001180', '00000000-0000-4000-8000-000000000180'),
+('00000000-0000-4000-8000-000000001181', '00000000-0000-4000-8000-000000000181'),
+('00000000-0000-4000-8000-000000001182', '00000000-0000-4000-8000-000000000182')
+) AS fixture(id, user_id)
+WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+-- A real prior incarnation had an explicit assignment. Its replacement cannot
+-- recover that assignment or resolve requests addressed to the retired ID.
+INSERT INTO membership_roles (server_id, membership_id, role_id)
+SELECT id, '00000000-0000-4000-8000-000000001182', default_role_id
+FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+DELETE FROM memberships WHERE id = '00000000-0000-4000-8000-000000001182';
+INSERT INTO memberships (id, server_id, user_id)
+SELECT '00000000-0000-4000-8000-000000001183', id, '00000000-0000-4000-8000-000000000182'
+FROM servers WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+-- Joined-at ties exercise Servers' membership ordering and explicit paging.
+INSERT INTO memberships (id, server_id, user_id)
+SELECT ('00000000-0000-4000-8000-' || lpad((1200 + fixture)::text, 12, '0'))::uuid,
+       id, ('00000000-0000-4000-8000-' || lpad((200 + fixture)::text, 12, '0'))::uuid
+FROM servers CROSS JOIN generate_series(1, 51) AS fixture
+WHERE created_by_user_id = '00000000-0000-4000-8000-000000000174';
+SQL
+fi
 
 if [[ $suite == catalog ]]; then
   # Permission replacement checks two ordinary assignees. Keep this extra

@@ -14,6 +14,7 @@ import {
   RoleError,
   setActiveSession,
   type RolePage,
+  type RoleMembersAdapter,
   type RolesAdapter,
   type ServerRole,
 } from '@discordia/shared';
@@ -45,7 +46,10 @@ function service() {
     replacePermissions: vi
       .fn<RolesAdapter['replacePermissions']>()
       .mockResolvedValue(role),
-  } satisfies RolesAdapter;
+    listMembers: vi
+      .fn<RoleMembersAdapter['listMembers']>()
+      .mockResolvedValue({ members: [], nextCursor: null }),
+  } satisfies RolesAdapter & RoleMembersAdapter;
 }
 function click(name: string) {
   fireEvent.click(screen.getByRole('button', { name }));
@@ -255,7 +259,9 @@ describe('Web role catalog and creation with real Shared hooks', () => {
     click('Crear rol');
     expect(await catalog().findByText(role.name, roleText)).toBeInTheDocument();
     await screen.findByText(new RoleError('network_error').message);
-    click('Actualizar roles');
+    await act(async () => {
+      click('Actualizar roles');
+    });
     click('Cerrar roles');
     click('Roles');
     expect(screen.queryByRole('button', { name: 'Crear rol' })).toBeNull();

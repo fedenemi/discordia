@@ -1,21 +1,50 @@
 # Product Coverage - Mobile
 
+DIS-184 member-role management is implemented for Mobile with active Shared
+name, native panel, and server-navigation coverage. The focused suites and full
+repository validation pass. Corrected release and bundled local-acceptance APKs
+now build with JDK 17 and short CMake staging. Corrected Android 16/API 36
+Pixel 7 emulator checks pass grant/removal, overlapping grants, denial, partial
+replacement, native restart persistence, Back/Close focus, scrolling and 200%
+text. A scoped heading-wrap correction fixes the large-text defect found on
+device. TalkBack keyboard traversal, states and captured synthesized speech
+were verified. TalkBack hardware touch exploration, double-tap member/role
+activation, two-finger scrolling and touch Back/Close focus return also pass.
+Physical-device checks remain pending.
+See the
+[implementation handoff](../../../docs/dis184-test-handoff.md).
+
+The corrective incarnation-replacement regressions pass in Shared and Mobile;
+full validation now passes Shared 1,485, Web 242, and Mobile 259 tests. A partial
+roster observation of a new membership for the same user retires the old target
+without dropping unrelated omitted members. Automatic review still blocks Expo
+development-server startup, but the APKs include the corrected JavaScript and
+do not require Metro. The old installed development client is separate evidence.
+The [Android build guide](android-build.md) explains the JDK and path fixes.
+Fresh build, Gateway, Web and corrected native results are recorded in
+[runtime acceptance](../../../docs/dis184-runtime-acceptance.md);
+Android↔Web explicit UI refresh passes in both directions after supported
+browser SDK recovery; Gateway logs verify current-ID mutation targets.
+English TTS phonetic
+transcripts do not establish Spanish pronunciation or human-listening sign-off.
+Passing this scoped feature's emulator checks does not complete broader stories.
+
 Source: [coursework statement](../../../../../Enunciado.md). The statement defines 90 user stories: 32 mandatory and 58 optional. Every mandatory story requires UI and acceptance evidence in both Mobile and Web, plus the owning backend flow. The table tracks complete product delivery. Mobile registration, login, recovery and the session lifecycle are connected to the Gateway; physical recovery-link acceptance remains pending.
 
 ## Mandatory-story traceability
 
-| Capability     | Mandatory stories                                                          | Planned Mobile surface                                               | Status  |
-| -------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------- |
-| Users          | Registration; email/password login; password recovery                      | Gateway-backed authentication forms                                  | Pending |
-| Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending                  | Pending |
-| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations                            | Pending |
-| Channels       | Create; edit; delete; organize in categories                               | Server management                                                    | Pending |
-| Messaging      | Send channel message; history and reconnection                             | Chat and composer                                                    | Pending |
-| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                                              | Pending |
-| Roles          | Create; edit permissions; assign; default role                             | Server-detail Roles panel; permission editing and assignment pending | Pending |
-| Moderation     | Ban; revoke ban                                                            | Member actions                                                       | Pending |
-| Notifications  | View unread; mark read                                                     | Alerts                                                               | Pending |
-| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                                  | Pending |
+| Capability     | Mandatory stories                                                          | Planned Mobile surface                                                     | Status  |
+| -------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------- |
+| Users          | Registration; email/password login; password recovery                      | Gateway-backed authentication forms                                        | Pending |
+| Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending                        | Pending |
+| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations                                  | Pending |
+| Channels       | Create; edit; delete; organize in categories                               | Server management                                                          | Pending |
+| Messaging      | Send channel message; history and reconnection                             | Chat and composer                                                          | Pending |
+| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                                                    | Pending |
+| Roles          | Create; edit permissions; assign; default role                             | Catalog, member assignment, and default panels; permission editing pending | Pending |
+| Moderation     | Ban; revoke ban                                                            | Member actions                                                             | Pending |
+| Notifications  | View unread; mark read                                                     | Alerts                                                                     | Pending |
+| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                                        | Pending |
 
 The eight mockup screens visually cover authentication, servers, channels, chat, voice, and profile. They do not alone cover validation, DMs, roles, moderation, notifications, or administration.
 
@@ -32,17 +61,45 @@ through the shared Gateway adapter. The component test source is
 [RolesPanel.test.tsx](../src/features/servers/RolesPanel.test.tsx), with screen
 integration assertions in
 [ServerDetails.test.tsx](../src/features/servers/ServerDetails.test.tsx).
-Their execution result and Android walkthrough are still required in
-Verification. No live Mobile/Gateway acceptance is recorded here.
+The component suites passed in App validation. An installed Android runtime
+walkthrough remains pending in Verification; no live Mobile-to-Gateway screen
+acceptance is recorded here.
 
 Acceptance must cover authorized creation and returned role metadata, refresh
 and restart persistence, ordinary-member denial, more than 50 roles, equal
 names, invalid input, duplicate presses, and an interrupted create with explicit
 duplicate-risk acknowledgement. Mobile should also display a role created from
-Web after an explicit refresh. The role-story row above remains Pending because
-editing permissions, assigning members, choosing defaults, deletion, and
-reordering are outside this UI slice. See the [role UI guide](../../../docs/roles-ui.md)
-and [shared role guide](../../../docs/roles-shared.md).
+Web after an explicit refresh. The role-story row above remains Pending:
+DIS-176 covers the catalog and create flow, while member assignment, choosing
+defaults, deletion, reordering, and combined Android acceptance remain outside
+those slices. DIS-180 adds the permission editor described below. See the
+[role UI guide](../../../docs/roles-ui.md) and [shared role guide](../../../docs/roles-shared.md).
+
+## Permission editing (DIS-180)
+
+The native Roles panel edits a complete explicit permission set through the
+existing versioned Gateway route and Shared's `useRolePermissionEditor`. Its
+owner remains outside the native `Modal`, preserving selection, drafts, and
+recovery when Android unmounts hidden modal content. Server, adapter, and
+logical-login replacement retire the owner. Dirty selection checks use the
+current catalog baseline; conflicts and uncertain writes require a later fresh
+read and explicit rebase. A polite save announcement remains separate from a
+failed catalog refresh.
+
+The Android suite contains 52 permission-editor scenarios and models hidden
+Modal children as unmounted. It covers newer-baseline switching, older
+acknowledgements, scope replacement, accessible success feedback, and refresh
+failure after an acknowledged save through the existing `RolesPanel` and real
+Shared hooks. On 2026-10-10, App validation passed (1,264 Shared, 247 Web, and
+267 Mobile tests; format, lint, typecheck, coverage, Web and Android/iOS bundle
+builds). The vulnerability audit and Web Docker build passed. The complete real-Gateway
+catalog runner passed all 19 cases with test-only 650 ms request pacing. Browser
+walkthrough, installed-emulator permission walkthrough, and fresh capability
+reads for two assignees passed on 2026-10-10; the
+[runtime evidence](../../../docs/roles-ui.md#dis-180-runtime-acceptance-2026-10-10)
+records the tested source, APK, actors and accessibility checks. Host audio was
+not captured. This completes DIS-180 permission acceptance but does not complete
+the broader Roles story or parent DIS-63.
 
 ## Default-role setting (DIS-188)
 
@@ -61,6 +118,26 @@ Android runtime acceptance passed on the prior issue revision; fresh verificatio
 of the combined DIS-176/DIS-188 source is pending. Physical-device and spoken
 TalkBack checks remain unverified. DIS-188 covers only default-role selection;
 it does not complete the broader Roles story or parent DIS-63.
+
+## Named role-member view (DIS-196)
+
+Android lets a person select a role by UUID and view its current assignments in
+Servers order. Users display names label the rows; missing profiles keep the
+assignment visible with **Nombre no disponible** and the account ID. Member
+refresh, one-page continuation, and name-only retry remain distinct. The chosen
+role has a visible **Seleccionado** marker and native selected accessibility
+state. Terminal access loss cancels pending member/name work and hides the list;
+recovery reads fresh assignments before resolving names.
+
+Automated UI coverage is in
+[RolesPanel.members.test.tsx](../src/features/servers/RolesPanel.members.test.tsx)
+and native reader coverage is in
+[mobileRoleMemberNamesReader.test.ts](../src/core/mobileRoleMemberNamesReader.test.ts).
+The [role UI guide](../../../docs/roles-ui.md#named-member-view) and
+[Shared role guide](../../../docs/roles-shared.md#named-role-member-state) define
+the behavior and Gateway contracts. The DIS-196 record reports component tests,
+Gateway acceptance, browser walkthrough, and installed-emulator evidence as
+separate checks.
 
 Mobile now loads recent and older channel history through Gateway and asks
 Communications to replay after its last contiguous sequence on reconnect.
@@ -226,3 +303,16 @@ verified on 2026-09-25: `docker info --format '{{.ServerVersion}}'` exited 0
 and reported Docker 29.7.2, while `adb devices -l` exited 0 and listed no
 attached devices. Empty, oversized, forbidden, and failed-send runtime cases therefore
 remain pending; automated tests do not satisfy this gate.
+
+## Role deletion UI (DIS-192)
+
+The native role panel offers exact-name confirmation for non-default deletion
+and uses the captured UUID/version through Shared's `useRoleDeletionPresentation` hook. Its
+[deletion acceptance suite](../src/features/servers/RolesPanel.deletion.test.tsx)
+passes 44 cases alongside the 28 existing catalog/create cases. The suite covers
+Back, keyboard-safe controls, pending state, denial, conflicts, uncertainty,
+UUID filtering and scope retirement. See the
+[DIS-192 verification handoff](../../../docs/role-deletion-tests.md) for build
+and the final installed-APK recovery evidence, including API/artifact identity
+and the unverified spoken TalkBack behavior. DIS-192 uses the authorized emulator
+exception; other features' physical-device requirements remain applicable.

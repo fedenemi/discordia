@@ -6,6 +6,7 @@ import {
   RoleError,
   setActiveSession,
   type RolePage,
+  type RoleMembersAdapter,
   type RolesAdapter,
   type ServerRole,
 } from '@discordia/shared';
@@ -25,8 +26,13 @@ const production = vi.hoisted(() => ({
   create: vi.fn(),
   selectDefault: vi.fn(),
   replacePermissions: vi.fn(),
+  listMembers: vi.fn(),
 }));
-vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: production }));
+const roleMemberNamesReader = vi.hoisted(() => vi.fn(async () => new Map()));
+vi.mock('../../core/mobileRolesAdapter', () => ({
+  mobileRolesAdapter: production,
+  mobileRoleMemberNamesReader: roleMemberNamesReader,
+}));
 vi.mock('react-native', () => {
   function host(type: string) {
     return function Host({
@@ -39,7 +45,13 @@ vi.mock('react-native', () => {
   return {
     ActivityIndicator: host('ActivityIndicator'),
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
-    Modal: host('Modal'),
+    // Match Android's unmount of hidden Modal children.
+    Modal: ({
+      visible,
+      children,
+      ...props
+    }: PropsWithChildren<Record<string, unknown>>) =>
+      visible ? createElement('Modal', { visible, ...props }, children) : null,
     Pressable: host('Pressable'),
     ScrollView: host('ScrollView'),
     Text: host('Text'),
@@ -60,7 +72,10 @@ function service() {
     replacePermissions: vi
       .fn<RolesAdapter['replacePermissions']>()
       .mockResolvedValue(role),
-  } satisfies RolesAdapter;
+    listMembers: vi
+      .fn<RoleMembersAdapter['listMembers']>()
+      .mockResolvedValue({ members: [], nextCursor: null }),
+  } satisfies RolesAdapter & RoleMembersAdapter;
 }
 function texts(root: TestInstance, value: string) {
   return root.queryAll(node => node.type === 'Text' && node.children.join('') === value);

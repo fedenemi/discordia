@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import {
   type AuthenticatedUser,
   type ServersAdapter,
+  type RoleMembersAdapter,
   type RolesAdapter,
+  type MemberRolesAdapter,
+  type ProfileNamesReader,
+  type ModerationAdapter,
   type InvitationsAdapter,
   type UnreadAdapter,
   mockServersAdapter,
@@ -25,7 +29,11 @@ type Props = Readonly<{
   logoutBusy: boolean;
   logoutError: string;
   adapter?: ServersAdapter;
-  rolesAdapter: RolesAdapter;
+  rolesAdapter: RolesAdapter & RoleMembersAdapter;
+  roleMemberNamesReader?: ProfileNamesReader;
+  memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
+  profileNamesReader?: ProfileNamesReader;
+  moderationAdapter?: ModerationAdapter;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
@@ -63,6 +71,10 @@ export function ServersScreen({
   logoutError,
   adapter = mockServersAdapter,
   rolesAdapter,
+  roleMemberNamesReader,
+  memberRolesAdapter,
+  profileNamesReader,
+  moderationAdapter,
   messagesAdapter,
   invitationsAdapter,
   unreadAdapter,
@@ -109,6 +121,10 @@ export function ServersScreen({
             id={page.slice(7)}
             adapter={adapter}
             rolesAdapter={rolesAdapter}
+            roleMemberNamesReader={roleMemberNamesReader}
+            memberRolesAdapter={memberRolesAdapter}
+            profileNamesReader={profileNamesReader}
+            moderationAdapter={moderationAdapter}
             back={() => navigate('')}
             openChannel={(channelId) =>
               navigate(`${page}/channel/${channelId}`)

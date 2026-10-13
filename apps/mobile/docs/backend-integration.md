@@ -1,11 +1,50 @@
 # Mobile backend integration
 
+DIS-184 adds a separate native **Roles de miembros** panel to server detail.
+Partial roster refreshes retain unrelated omitted members, but an explicitly
+observed replacement membership for the same user retires the old selection
+and its protected observations. Select the replacement explicitly for fresh
+reads; role commands continue to use membership IDs.
+Mobile forwards composition props for tests and defaults to the stable Gateway
+role adapter plus the existing Users `createGatewayProfileNamesReader`, both
+constructed from `EXPO_PUBLIC_API_BASE_URL`. The native panel composes Shared
+catalog, member-list, assignment, and name-resolution hooks; it uses membership
+IDs for selection and mutations and renders Servers' permission presentation
+directly. These changes use existing contracts and add no endpoint, schema,
+environment variable, or migration. Focused suites pass. Corrected bundled APK
+checks on the isolated Android 16/API 36 AVD pass grant/removal, overlap, denial,
+partial replacement, current-ID targeting, native restart persistence, Back/Close
+focus, scrolling and 200% text. The large-text heading defect found on device
+is corrected. TalkBack keyboard traversal, checked/disabled states and alert
+speech were verified with device-local input and captured TTS. Hardware touch
+exploration, double-tap selection, two-finger scrolling and touch Back/Close
+focus return also pass. Android↔Web explicit UI refresh passes in both directions
+through Gateway, retaining each client's prior view until refresh and restoring
+the fixture after the role round trip. Physical-device, Spanish pronunciation
+and human-listening checks remain pending. Corrected APKs
+compile with JDK 17 and short native staging, independently of blocked Metro
+startup; see the [Android build guide](android-build.md). Fresh Web, Gateway and
+native evidence remain separate;
+details are recorded in [runtime acceptance](../../../docs/dis184-runtime-acceptance.md)
+and the [DIS-184 handoff](../../../docs/dis184-test-handoff.md).
+
+After an uncertain pair mutation, a failed, stale, or partial assignment read
+keeps commands disabled. A fresh complete read enables a new explicit command
+while the prior uncertainty and mutation error stay visible; refresh does not
+acknowledge or repeat the mutation.
+
 This guide records the agreed frontend boundary for the Android and iOS client.
 It is a working reference, not an API specification: routes, payloads,
 authentication, and realtime events are implemented only after their owning
 backend service publishes an approved, versioned contract.
 
 ## Current readiness
+
+The member moderation panel consumes DIS-278 navigation/roster and DIS-212 ban
+contracts through Gateway. The [moderation guide](../../../docs/moderation-ui.md)
+owns the shared client contract, recovery rules, and current acceptance evidence.
+The active-ban section also consumes DIS-280 catalog and DIS-214 bodyless
+retained-ID revocation contracts through the same protected Gateway origin.
 
 Discordia has persistence models, migrations, health checks, local Compose
 wiring, gateway routing infrastructure, and approved Users session and recovery
@@ -81,6 +120,29 @@ Android behavior remain live acceptance gates for the DIS-221 dependency.
 
 ## Server roles (DIS-176)
 
+DIS-180 adds native permission editing through Shared's
+`useRolePermissionEditor` owner, which composes `useEditRolePermissions` and
+the existing versioned Gateway permission `PUT`. The owner remains in
+`RolesWorkspace`, outside the native `Modal`; close/reopen retains the draft,
+selection, and recovery state, while server, adapter, or logical login
+replacement retires it. Named native checkboxes expose all ten explicit grants
+and their checked and disabled states. Dirty state follows the current Shared
+baseline rather than an older save acknowledgement. Servers remains authoritative
+for permission checks and the own-administrator safeguard. Conflicts and
+uncertain outcomes preserve the draft until a fresh catalog read is explicitly
+used to rebase it. A polite save announcement stays separate from a failed
+catalog refresh. The 52-case executable suite is
+[RolesPanel.permissions.test.tsx](../src/features/servers/RolesPanel.permissions.test.tsx);
+the [role UI guide](../../../docs/roles-ui.md#permission-editor-dis-180)
+documents recovery and acceptance. The test `Modal` mock removes children when
+hidden, but source tests do not verify the installed React Native lifecycle or
+spoken TalkBack output. Installed-emulator permission acceptance and fresh
+two-assignee capability reads passed on 2026-10-10. The
+[runtime evidence](../../../docs/roles-ui.md#dis-180-runtime-acceptance-2026-10-10)
+records save/version, force-stop persistence, denial, the own-admin safeguard,
+touch targets, large text, keyboard/Back behavior and TalkBack speech-output
+checks; host audio was not captured. No Gateway contract changes are needed.
+
 The existing server-detail view opens a native role panel for catalog reads and
 role creation. It uses the shared hooks and stable Gateway adapter for `GET` and
 `POST /api/v1/servers/{server_id}/roles`, built from
@@ -102,6 +164,36 @@ large-text layout, and accessible controls. Physical-device acceptance remains
 pending. See the [role UI guide](../../../docs/roles-ui.md),
 [shared role guide](../../../docs/roles-shared.md), and
 [Servers ADR 0007](../../../../discordia-servers/docs/adr/0007-role-administration-contract.md).
+
+### Named role-member read (DIS-196)
+
+Each native role row can explicitly read its current assignments through
+`GET /api/v1/servers/{server_id}/roles/{role_id}/members?limit=50`. The Shared
+member hook keeps Servers ordering and membership IDs, then resolves distinct
+returned account IDs through the separate Users profile-name reader. Missing or
+failed names retain the assignment with **Nombre no disponible** and its
+account ID. Member refresh, one-page continuation, and name-only retry are
+separate actions. Replacing the Users reader cancels old name work while a valid
+member request can finish for the replacement reader. Terminal catalog or
+member access loss hides the member region and retires both reads.
+
+The stable native reader is constructed beside the role adapter from
+`EXPO_PUBLIC_API_BASE_URL`. Automated UI coverage is in
+[RolesPanel.members.test.tsx](../src/features/servers/RolesPanel.members.test.tsx);
+reader coverage is in
+[mobileRoleMemberNamesReader.test.ts](../src/core/mobileRoleMemberNamesReader.test.ts).
+See the [named member UI and lifecycle guide](../../../docs/roles-ui.md#named-member-view)
+and [Shared contract and read diagram](../../../docs/roles-shared.md#named-role-member-state).
+
+DIS-192 adds non-default role deletion through Shared's `useRoleDeletionPresentation`
+(which owns `useDeleteRole`) and `RolesAdapter.delete`. The Gateway request still
+carries only the captured role UUID and observed version; exact-name confirmation
+stays in the native Modal. An empty `204` filters the acknowledged UUID
+immediately and remains a successful deletion if the follow-up catalog read
+fails. A denial preserves the role; conflicts require a fresh catalog read and
+review; `404`, absence, or an unavailable result never count as deletion
+success. The focused Android role suite covers these outcomes. Installed-APK
+evidence is recorded in the [DIS-192 verification handoff](../../../docs/role-deletion-tests.md).
 
 Mobile server cards and server details now read the existing DIS-156 Notifications
 unread snapshot through Gateway. See [Unread indicators](#unread-indicators) for the
@@ -468,3 +560,18 @@ model and sent with supplied text fields as multipart data. A successful respons
 updates both the visible profile and the presentation identity stored with the
 native refresh session; storage failure never rewrites a successful server result
 as a failed save.
+
+## Role deletion integration (DIS-192)
+
+The [deletion acceptance suite](../src/features/servers/RolesPanel.deletion.test.tsx)
+exercises the implemented native panel with real Shared hooks and the existing
+RolesAdapter boundary. Exact-name consent, UUID/version targeting, pending
+controls, safe feedback, conflict/uncertainty recovery, cumulative deletion
+filtering, and scope retirement are covered. See the
+[test handoff](../../../docs/role-deletion-tests.md) for command results and
+the installed-APK recovery walkthrough and the explicit spoken TalkBack limit.
+The walkthrough observed later-page conflict recovery, fresh consent after a
+controlled denial or uncertainty, and terminal session feedback across Back and
+reopening, with recovery after a new login. The report distinguishes real
+Gateway conflicts from injected failures. The existing catalog/create suite is
+unchanged; the DIS-192 emulator exception does not change other device requirements.

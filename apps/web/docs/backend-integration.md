@@ -7,6 +7,12 @@ publishes an approved, versioned contract.
 
 ## Current readiness
 
+The member moderation panel consumes DIS-278 navigation/roster and DIS-212 ban
+contracts through Gateway. The [moderation guide](../../../docs/moderation-ui.md)
+owns the shared client contract, recovery rules, and current acceptance evidence.
+The active-ban section also consumes DIS-280 catalog and DIS-214 bodyless
+retained-ID revocation contracts through the same protected Gateway origin.
+
 Discordia already has persistence models, migrations, health checks, local
 Compose wiring, gateway routing and approved login, registration, recovery,
 session, and own-profile contracts. Web calls `POST /api/v1/users/sessions` and
@@ -60,6 +66,61 @@ still requires the DIS-221 Servers contract through Gateway.
 
 ## Server roles (DIS-176)
 
+### Permission editing (DIS-180)
+
+DIS-180 adds permission editing to this panel through Shared's
+`useRolePermissionEditor` owner, which composes `useEditRolePermissions` and
+the existing versioned Gateway permission `PUT`. The owner remains mounted
+outside the dialog presentation and is retired on server, adapter, or logical
+login replacement. Each row action uses role UUID identity, and the editor
+shows all ten explicit grants. Dirty state follows the Shared hook's current
+baseline, including a newer catalog revision after an older save acknowledgement.
+Servers remains authoritative for permission checks and the own-administrator
+safeguard. Conflicts, uncertain outcomes, and newer catalog observations
+preserve the draft until a fresh catalog read is explicitly used to rebase it.
+A polite save announcement remains distinct from a failed follow-up catalog
+refresh. The 52-case executable suite is
+[RolesPanel.permissions.test.tsx](../src/features/servers/RolesPanel.permissions.test.tsx);
+the [role UI guide](../../../docs/roles-ui.md#permission-editor-dis-180)
+documents recovery and acceptance. Its source tests use controlled adapters
+and real Shared hooks. Browser permission acceptance and fresh two-assignee
+capability reads passed on 2026-10-10; see the
+[runtime evidence](../../../docs/roles-ui.md#dis-180-runtime-acceptance-2026-10-10).
+No Gateway contract changes are needed.
+
+### Member assignment (DIS-184)
+
+DIS-184 adds a separate **Roles de miembros** panel to Web server detail.
+Partial roster refreshes retain unrelated omitted members, but an explicitly
+observed replacement membership for the same user retires the old selection
+and its protected observations. Select the replacement explicitly for fresh
+reads; role commands continue to use membership IDs.
+`main.tsx` constructs the existing Gateway role adapter and Users
+`createGatewayProfileNamesReader` once from `VITE_API_BASE_URL`, then forwards
+them through App and server navigation. The panel composes Shared catalog,
+member-list, assignment, and name-resolution hooks. It selects and mutates by
+membership ID, shows the membership ID beside display names, and preserves
+Servers' permission presentation without calculating grants from role metadata.
+These changes use existing Gateway and Users contracts; they add no endpoint,
+schema, environment variable, or migration. Focused component and navigation
+results are recorded in the [DIS-184 handoff](../../../docs/dis184-test-handoff.md).
+Fresh Gateway tests and Web grant/removal, overlap, denial, keyboard focus,
+partial replacement, two-Web-client refresh, and persistence checks pass in
+[runtime acceptance](../../../docs/dis184-runtime-acceptance.md). Restart
+persistence required re-authentication and explicit read recovery. Corrected
+Android emulator checks now pass within the recorded TalkBack/platform limits.
+Android↔Web explicit UI refresh now passes in both directions; Gateway logs
+verify the current membership ID, and overlapping permission remains granted
+after removal of one contributing role. The final Web entry extraction passes
+live keyboard wrapping and Escape focus return. Hardware-touch TalkBack passes
+within the runtime record's limits; physical-device and human-listening
+acceptance remain pending.
+
+After an uncertain pair mutation, a failed, stale, or partial assignment read
+keeps commands disabled. A fresh complete read enables a new explicit command
+while the prior uncertainty and mutation error stay visible; refresh does not
+acknowledge or repeat the mutation.
+
 Server detail opens a Web role panel for catalog reads and role creation. The
 shared Gateway adapter sends `GET` and `POST` to
 `/api/v1/servers/{server_id}/roles` with the existing access token; `main.tsx`
@@ -80,6 +141,35 @@ See the [role UI guide](../../../docs/roles-ui.md),
 [shared role guide](../../../docs/roles-shared.md), and
 [Servers ADR 0007](../../../../discordia-servers/docs/adr/0007-role-administration-contract.md)
 for presentation, adapter behavior, and the canonical authorization contract.
+
+### Named role-member read (DIS-196)
+
+Each role row can explicitly read its current assignments through
+`GET /api/v1/servers/{server_id}/roles/{role_id}/members?limit=50`. The Shared
+member hook preserves Servers order and membership IDs, then resolves distinct
+returned account IDs through the separate Users profile-name reader. Missing or
+failed names keep the assignment visible with **Nombre no disponible** and its
+account ID. Member refresh, one-page continuation, and name-only retry remain
+separate actions. Replacing the Users reader cancels its old name work without
+repeating a valid member request; terminal catalog or member access loss hides
+the selected member view and retires both reads.
+
+The production reader is built once beside the role adapter from
+`VITE_API_BASE_URL` and passed through the server screens. Automated UI coverage
+is in [RolesPanel.members.test.tsx](../src/features/servers/RolesPanel.members.test.tsx).
+See the [named member UI and lifecycle guide](../../../docs/roles-ui.md#named-member-view)
+and [Shared contract and read diagram](../../../docs/roles-shared.md#named-role-member-state).
+
+DIS-192 adds deletion from the existing panel through Shared's
+`useRoleDeletionPresentation` (which owns `useDeleteRole`) and
+`RolesAdapter.delete`. The Gateway request still carries only the captured
+role UUID and observed version; the exact-name confirmation remains local to
+the panel. An empty `204` filters the acknowledged UUID immediately and remains
+a successful deletion if the follow-up catalog read fails. A denial preserves
+the role; conflicts require a fresh catalog read and review; `404`, absence, or
+an unavailable result never count as deletion success. The focused Web role
+suite covers these outcomes; installed-browser acceptance is recorded in the
+[DIS-192 verification handoff](../../../docs/role-deletion-tests.md).
 
 ## Registration response recovery
 
@@ -417,3 +507,17 @@ Browser CORS approval belongs to the gateway. Do not add direct-service origins
 or browser workarounds in the client. Keep keyboard focus available during every
 remote state, make retries accessible, and close/reconnect a socket according to
 the approved browser lifecycle contract rather than component re-renders.
+
+## Role deletion integration (DIS-192)
+
+The [deletion acceptance suite](../src/features/servers/RolesPanel.deletion.test.tsx)
+exercises the implemented panel with real Shared hooks and the existing
+RolesAdapter boundary. Exact-name consent, UUID/version targeting, pending
+controls, safe feedback, conflict/uncertainty recovery, cumulative deletion
+filtering, and scope retirement are covered. See the
+[test handoff](../../../docs/role-deletion-tests.md) for command results and
+the rebuilt browser recovery walkthrough. It observed an actual member denial,
+later-page recovery after both real conflicts, fresh consent after controlled
+uncertainty, and terminal feedback across closing and reopening. The report
+distinguishes these observations from injected failures and other platforms'
+evidence limits. The existing catalog/create suite is unchanged.

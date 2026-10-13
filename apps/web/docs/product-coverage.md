@@ -1,21 +1,44 @@
 # Product Coverage - Web
 
+DIS-184 member-role management is implemented for Web with active Shared name,
+panel, and server-navigation coverage. The focused suites, full repository
+validation, dependency audit, and Web container build pass. Fresh corrected-source
+Gateway acceptance passes 25 tests. Browser grant/removal, overlapping grants,
+denial, keyboard containment/focus return, partial incarnation replacement,
+two-Web-client refresh, and reload/restart persistence pass. Restart required
+re-authentication and explicit read recovery. Details are recorded in the
+[runtime acceptance](../../../docs/dis184-runtime-acceptance.md) and
+[implementation handoff](../../../docs/dis184-test-handoff.md).
+
+The corrective incarnation-replacement regressions pass in Shared and Web;
+full validation now passes Shared 1,485, Web 242, and Mobile 259 tests. A partial
+roster observation of a new membership for the same user retires the old target
+without dropping unrelated omitted members. Live replacement was observed on a
+nonterminal continuation page; retirement used scoped local fixture SQL and
+rejoin used Gateway invitations. An end-user leave-screen flow remains pending.
+Android↔Web explicit UI refresh now passes in both directions, with current-ID
+mutations verified in Gateway logs. The final Web entry extraction also passes
+live keyboard wrapping and Escape focus return after the page reload.
+Corrected Android emulator checks include keyboard and hardware-touch TalkBack
+within the limits recorded in runtime acceptance; physical-device and
+human-listening checks remain pending.
+
 Source: [coursework statement](../../../../../Enunciado.md). The statement defines 90 user stories: 32 mandatory and 58 optional. Every mandatory story requires UI and acceptance evidence in both Web and Mobile, plus the owning backend flow. The table tracks complete product delivery. Authentication screens and a simulated flow exist, but backend-integrated completion is still pending.
 
 ## Mandatory-story traceability
 
-| Capability     | Mandatory stories                                                          | Planned Web surface                                                  | Status  |
-| -------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------- |
-| Users          | Registration; email/password login; password recovery                      | Gateway-backed registration, login, and recovery                     | Pending |
-| Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending                  | Pending |
-| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations                            | Pending |
-| Channels       | Create; edit; delete; organize in categories                               | Server management                                                    | Pending |
-| Messaging      | Send channel message; history and reconnection                             | Gateway channel conversation; local runtime verified                 | Pending |
-| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                                              | Pending |
-| Roles          | Create; edit permissions; assign; default role                             | Server-detail Roles panel; permission editing and assignment pending | Pending |
-| Moderation     | Ban; revoke ban                                                            | Member actions                                                       | Pending |
-| Notifications  | View unread; mark read                                                     | Alerts                                                               | Pending |
-| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                                  | Pending |
+| Capability     | Mandatory stories                                                          | Planned Web surface                                                        | Status  |
+| -------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------- |
+| Users          | Registration; email/password login; password recovery                      | Gateway-backed registration, login, and recovery                           | Pending |
+| Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending                        | Pending |
+| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations                                  | Pending |
+| Channels       | Create; edit; delete; organize in categories                               | Server management                                                          | Pending |
+| Messaging      | Send channel message; history and reconnection                             | Gateway channel conversation; local runtime verified                       | Pending |
+| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                                                    | Pending |
+| Roles          | Create; edit permissions; assign; default role                             | Catalog, member assignment, and default panels; permission editing pending | Pending |
+| Moderation     | Ban; revoke ban                                                            | Member actions                                                             | Pending |
+| Notifications  | View unread; mark read                                                     | Alerts                                                                     | Pending |
+| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                                        | Pending |
 
 The eight mockup screens visually cover authentication, servers, channels, chat, voice, and profile. They do not alone cover validation, DMs, roles, moderation, notifications, or administration.
 
@@ -32,18 +55,43 @@ adapter. The Web panel and navigation test sources are
 [RolesPanel.test.tsx](../src/features/servers/RolesPanel.test.tsx),
 [ServersScreen.roles.test.tsx](../src/features/servers/ServersScreen.roles.test.tsx),
 and [ServersScreen.test.tsx](../src/features/servers/ServersScreen.test.tsx).
-Their execution result and browser walkthrough are still required in
-Verification. No live Web/Gateway acceptance is recorded here.
+The component suites passed in App validation. A Web browser walkthrough is
+still required in Verification; no live Web-to-Gateway screen acceptance is
+recorded here.
 
 Acceptance must cover authorized creation and returned role metadata, refresh
 and reload persistence, ordinary-member denial, more than 50 roles, equal names,
 invalid input, and an interrupted create with explicit duplicate-risk
 acknowledgement. Web should also display a role created from Android after an
-explicit refresh. The role-story row above remains Pending because editing
-permissions, assigning members, choosing defaults, deletion, and reordering are
-outside this UI slice. See the [role UI guide](../../../docs/roles-ui.md) for
-the evidence checklist and the [shared role guide](../../../docs/roles-shared.md)
-for the data contract.
+explicit refresh. The role-story row above remains Pending: DIS-176 covers the
+catalog and create flow, while member assignment, choosing defaults, deletion,
+reordering, and combined browser acceptance remain outside those slices.
+DIS-180 adds the permission editor described below. See the
+[role UI guide](../../../docs/roles-ui.md) for evidence and the
+[shared role guide](../../../docs/roles-shared.md) for the data contract.
+
+## Permission editing (DIS-180)
+
+The Web Roles panel edits a complete explicit permission set through the
+existing versioned Gateway route and Shared's `useRolePermissionEditor`. The
+editor retains drafts and recovery state when its dialog is collapsed; the
+workspace retires state when the server, adapter, or logical login changes.
+Dirty selection checks use the current catalog baseline. Conflicts and
+uncertain writes require a later fresh catalog read and an explicit rebase.
+
+The Web suite contains 52 permission-editor scenarios, including newer-baseline
+switching, older acknowledgements, scope replacement, polite success feedback,
+and refresh failure after an acknowledged save. It exercises real Shared hooks
+through the existing `RolesPanel`; adapter responses are controlled. On
+2026-10-10, App validation passed (1,264 Shared, 247 Web, and 267 Mobile tests;
+format, lint, typecheck, coverage, Web and Android/iOS bundle builds). The
+vulnerability audit and Web Docker build passed. The complete real-Gateway
+catalog runner passed all 19 cases with test-only 650 ms request pacing.
+Browser permission walkthrough and fresh capability reads for two assignees
+passed on 2026-10-10; see the
+[runtime evidence](../../../docs/roles-ui.md#dis-180-runtime-acceptance-2026-10-10).
+This completes DIS-180 permission acceptance but does not complete the broader
+Roles story or parent DIS-63.
 
 ## Default-role setting (DIS-188)
 
@@ -62,6 +110,23 @@ Previous browser runtime acceptance passed on the prior issue revision; fresh
 verification of the combined DIS-176/DIS-188 source is pending. DIS-188 covers
 only default-role selection; it does not complete the broader Roles story or
 parent DIS-63.
+
+## Named role-member view (DIS-196)
+
+Web lets a person select a role by UUID and view its current assignments in
+Servers order. Users display names label the rows; missing profiles keep the
+assignment visible with **Nombre no disponible** and the account ID. Assignment
+refresh and paging are distinct from name-only retry. Selection remains visible
+across catalog paging, and terminal access loss clears the member view.
+
+Automated coverage is in
+[RolesPanel.members.test.tsx](../src/features/servers/RolesPanel.members.test.tsx)
+and the [Shared named-member suite](../../../packages/shared/src/roles/useNamedRoleMembers.test.ts).
+The [role UI guide](../../../docs/roles-ui.md#named-member-view) and
+[Shared role guide](../../../docs/roles-shared.md#named-role-member-state) record
+the behavior and public Gateway contracts. Web and Android evidence are tracked
+separately from component tests and Gateway acceptance in the DIS-196 verification
+record.
 
 ## Server creation with optional icon (DIS-265)
 
@@ -176,3 +241,15 @@ Activity status remains optional and deferred.
   description and avatar validation, duplicate-submit protection, safe failures
   and immediate rendering. Browser acceptance of editing is intentionally left
   pending for the user's later manual review.
+
+## Role deletion UI (DIS-192)
+
+The Web role panel offers exact-name confirmation for non-default deletion and
+uses the captured UUID/version through Shared's `useRoleDeletionPresentation` hook. Its
+[deletion acceptance suite](../src/features/servers/RolesPanel.deletion.test.tsx)
+passes 44 cases alongside the 27 existing catalog/create cases. The suite covers
+cancellation, focus, pending controls, denial, conflicts, uncertainty, UUID
+filtering and scope retirement. See the
+[DIS-192 verification handoff](../../../docs/role-deletion-tests.md) for build
+and the rebuilt browser recovery evidence, with real Gateway conflicts and
+controlled failures identified separately.

@@ -31,8 +31,13 @@ const rolesAdapter = vi.hoisted(() => ({
   create: vi.fn(),
   selectDefault: vi.fn(),
   replacePermissions: vi.fn(),
+  listMembers: vi.fn(),
 }));
-vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: rolesAdapter }));
+const roleMemberNamesReader = vi.hoisted(() => vi.fn(async () => new Map()));
+vi.mock('../../core/mobileRolesAdapter', () => ({
+  mobileRolesAdapter: rolesAdapter,
+  mobileRoleMemberNamesReader: roleMemberNamesReader,
+}));
 vi.mock('../../core/mobileServersAdapter', () => ({ mobileServersAdapter: adapter }));
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
 vi.mock('../voice/VoiceChannel', () => ({
@@ -58,7 +63,13 @@ vi.mock('react-native', () => {
     Image: host('Image'),
     FlatList: host('FlatList'),
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
-    Modal: host('Modal'),
+    // Match Android's unmount of hidden Modal children.
+    Modal: ({
+      visible,
+      children,
+      ...props
+    }: PropsWithChildren<Record<string, unknown>>) =>
+      visible ? createElement('Modal', { visible, ...props }, children) : null,
     Platform: { OS: 'android' },
     Pressable: host('Pressable'),
     ScrollView: host('ScrollView'),

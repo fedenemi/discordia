@@ -20,8 +20,13 @@ const rolesAdapter = vi.hoisted(() => ({
   create: vi.fn<RolesAdapter['create']>(),
   selectDefault: vi.fn<RolesAdapter['selectDefault']>(),
   replacePermissions: vi.fn<RolesAdapter['replacePermissions']>(),
+  listMembers: vi.fn(),
 }));
-vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: rolesAdapter }));
+const roleMemberNamesReader = vi.hoisted(() => vi.fn(async () => new Map()));
+vi.mock('../../core/mobileRolesAdapter', () => ({
+  mobileRolesAdapter: rolesAdapter,
+  mobileRoleMemberNamesReader: roleMemberNamesReader,
+}));
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
 vi.mock('../voice/VoiceChannel', () => ({ VoiceChannel: () => null }));
 vi.mock('expo-crypto', () => ({ randomUUID: vi.fn() }));

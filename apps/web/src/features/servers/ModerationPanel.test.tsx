@@ -1,0 +1,269 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  clearActiveSession,
+  setActiveSession,
+  ModerationError,
+} from '@discordia/shared';
+import {
+  adapterFixture,
+  page,
+  serverId,
+  session,
+} from '../../../../../packages/shared/src/moderation/testFixtures';
+import { ModerationPanel } from './ModerationPanel';
+
+const refresh = vi.fn();
+beforeEach(() => {
+  setActiveSession(session);
+  refresh.mockReset();
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open');
+  };
+});
+afterEach(() => {
+  cleanup();
+  clearActiveSession();
+});
+async function open(adapter = adapterFixture()) {
+  const view = render(
+    <ModerationPanel
+      serverId={serverId}
+      adapter={adapter}
+      enabled
+      refreshNavigation={refresh}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Moderación' }));
+  await screen.findByText('Alex');
+  return { ...view, adapter };
+}
+const select = () =>
+  fireEvent.click(screen.getByRole('button', { name: 'Banear a Alex' }));
+describe('Web moderation panel', () => {
+  it('hides the entry without a current capability and does not fetch members', () => {
+    const adapter = adapterFixture();
+    render(
+      <ModerationPanel
+        serverId={serverId}
+        adapter={adapter}
+        enabled={false}
+        refreshNavigation={refresh}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Moderación' })).toBeNull();
+    expect(adapter.list).not.toHaveBeenCalled();
+  });
+  it('requires confirmation and preserves cancel without an API mutation', async () => {
+    const { adapter } = await open();
+    select();
+    expect(
+      screen.getByRole('dialog', { name: 'Confirmar baneo' }),
+    ).toBeTruthy();
+    expect(screen.getByText(/no podrá volver con invitaciones/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(adapter.ban).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('submits the optional reason and removes an acknowledged ban from the roster', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.list)
+      .mockResolvedValueOnce(page)
+      .mockResolvedValue({ ...page, members: [] });
+    await open(adapter);
+    select();
+    fireEvent.change(screen.getByLabelText('Motivo (opcional)'), {
+      target: { value: '  Repeated harassment  ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Banear miembro' }));
+    await screen.findByText(/El miembro está baneado/);
+    expect(vi.mocked(adapter.ban).mock.calls[0][1].reason).toBe(
+      'Repeated harassment',
+    );
+    expect(screen.queryByRole('button', { name: 'Banear a Alex' })).toBeNull();
+    expect(refresh).toHaveBeenCalled();
+  });
+  it('keeps safe permission/hierarchy feedback within confirmation', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.ban).mockRejectedValue(new ModerationError('forbidden'));
+    await open(adapter);
+    select();
+    fireEvent.click(screen.getByRole('button', { name: 'Banear miembro' }));
+    await screen.findByText(/jerarquía del miembro/);
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeTruthy();
+  });
+  it('preserves the frozen intent across close and reopen without sending a new write', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.ban).mockRejectedValue(new ModerationError('uncertain'));
+    await open(adapter);
+    select();
+    fireEvent.click(screen.getByRole('button', { name: 'Banear miembro' }));
+    await screen.findByRole('button', { name: 'Consultar estado' });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Cerrar y resolver después' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Moderación' }));
+    expect(
+      screen.getByRole('button', { name: 'Reintentar la misma acción' }),
+    ).toBeTruthy();
+    expect(screen.getByLabelText('Motivo (opcional)')).toHaveProperty(
+      'disabled',
+      true,
+    );
+    expect(adapter.ban).toHaveBeenCalledTimes(1);
+  });
+  it('disables unnamed rows while still allowing named ones', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.names).mockResolvedValue(new Map());
+    render(
+      <ModerationPanel
+        serverId={serverId}
+        adapter={adapter}
+        enabled
+        refreshNavigation={refresh}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Moderación' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /^Banear a / })).toHaveProperty(
+        'disabled',
+        true,
+      ),
+    );
+    expect(
+      screen.getByRole('button', { name: 'Reintentar nombres' }),
+    ).toBeTruthy();
+  });
+});
+
+describe('Web active bans', () => {
+  async function catalog(adapter = adapterFixture()) {
+    await open(adapter);
+    expect(adapter.listBans).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Baneos activos' }));
+    await screen.findByRole('button', { name: 'Revocar baneo de Alex' });
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Revocar baneo de Alex' }),
+      ).toHaveProperty('disabled', false),
+    );
+    return adapter;
+  }
+  it('requires confirmation and supports Escape cancellation with focus return', async () => {
+    const adapter = await catalog();
+    const action = screen.getByRole('button', {
+      name: 'Revocar baneo de Alex',
+    });
+    action.focus();
+    fireEvent.click(action);
+    const dialog = screen.getByRole('dialog', { name: 'Confirmar revocación' });
+    const readsBeforeFocus = vi.mocked(adapter.listBans).mock.calls.length;
+    fireEvent(window, new Event('focus'));
+    expect(adapter.listBans).toHaveBeenCalledTimes(readsBeforeFocus);
+    expect(
+      screen.getByText(/No se reincorporará automáticamente/),
+    ).toBeTruthy();
+    fireEvent(dialog, new Event('cancel', { bubbles: true, cancelable: true }));
+    expect(adapter.revokeBan).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(action);
+  });
+  it('revokes by retained ban ID and keeps success when refresh fails', async () => {
+    const adapter = await catalog();
+    vi.mocked(adapter.listBans).mockRejectedValue(
+      new ModerationError('service_unavailable'),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Revocar baneo de Alex' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Revocar baneo' }));
+    await screen.findByText(/Baneo revocado/);
+    expect(
+      screen.queryByRole('button', { name: 'Revocar baneo de Alex' }),
+    ).toBeNull();
+    expect(adapter.revokeBan).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/lista está desactualizada/)).toBeTruthy();
+  });
+  it('preserves an uncertain revocation on close/reopen without another write', async () => {
+    const adapter = await catalog();
+    vi.mocked(adapter.revokeBan).mockRejectedValueOnce(
+      new ModerationError('uncertain'),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Revocar baneo de Alex' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Revocar baneo' }));
+    await screen.findByRole('button', { name: 'Reintentar la misma acción' });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Cerrar y resolver después' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Moderación' }));
+    await screen.findByRole('button', { name: 'Reintentar la misma acción' });
+    expect(adapter.revokeBan).toHaveBeenCalledTimes(1);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Reintentar la misma acción' }),
+    );
+    await screen.findByText(/Baneo revocado/);
+    expect(vi.mocked(adapter.revokeBan).mock.calls[1][1]).toBe(
+      vi.mocked(adapter.revokeBan).mock.calls[0][1],
+    );
+  });
+  it('shows UUID and allows revocation without a name', async () => {
+    const adapter = adapterFixture();
+    await open(adapter);
+    vi.mocked(adapter.names).mockResolvedValue(new Map());
+    fireEvent.click(screen.getByRole('button', { name: 'Baneos activos' }));
+    await screen.findByRole('button', { name: /^Revocar baneo de [0-9]/ });
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /^Revocar baneo de [0-9]/ }),
+      ).toHaveProperty('disabled', false),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: /^Revocar baneo de [0-9]/ }),
+    );
+    expect(
+      screen.getByRole('dialog', { name: 'Confirmar revocación' }).textContent,
+    ).toContain('Nombre no encontrado');
+    expect(screen.getByRole('dialog').textContent).toContain(
+      '22222222-2222-4222-8222-222222222222',
+    );
+  });
+  it('clears protected content when revocation loses authority', async () => {
+    const adapter = await catalog();
+    vi.mocked(adapter.revokeBan).mockRejectedValue(
+      new ModerationError('forbidden'),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Revocar baneo de Alex' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Revocar baneo' }));
+    await screen.findByText(/moderación ya no está disponible/);
+    expect(
+      screen.queryByRole('button', { name: /^Revocar baneo de/ }),
+    ).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('shows an empty catalog and refreshes it on focus without dispatching writes', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.listBans).mockResolvedValue({
+      serverId,
+      bans: [],
+      nextCursor: null,
+    });
+    await open(adapter);
+    fireEvent.click(screen.getByRole('button', { name: 'Baneos activos' }));
+    await screen.findByText(/No hay baneos activos/);
+    fireEvent(window, new Event('focus'));
+    await waitFor(() => expect(adapter.listBans).toHaveBeenCalledTimes(2));
+    expect(adapter.revokeBan).not.toHaveBeenCalled();
+  });
+});

@@ -1,8 +1,9 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import {
   ActivityIndicator,
+  AccessibilityInfo,
   FlatList,
   Image,
   Pressable,
@@ -10,6 +11,7 @@ import {
   Text,
   TextInput,
   View,
+  findNodeHandle,
   type StyleProp,
   type TextStyle,
   type ViewStyle,
@@ -24,6 +26,10 @@ import {
   useVoicePresence,
   type VoicePresenceAdapter,
   type RefreshSessionHandler,
+  type RolesAdapter,
+  type RoleMembersAdapter,
+  type MemberRolesAdapter,
+  type ProfileNamesReader,
   serverInitials,
   type ChannelMessagesAdapter,
   type ServerChannel,
@@ -48,8 +54,12 @@ import { EditChannelForm } from './EditChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
 import { DefaultRolePanel } from './DefaultRolePanel';
 import { RolesPanel } from './RolesPanel';
+import { MemberRolesPanel } from './MemberRolesPanel';
+import { ModerationPanel } from './ModerationPanel';
 import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
+import { mobileRolesAdapter } from '../../core/mobileRolesAdapter';
+import { getMobileProfileNamesReader } from '../../core/mobileProfileNamesReader';
 
 export function ServerList({
   create,
@@ -170,7 +180,7 @@ export function CreateServer({
         <ServerButton
           title="Elegir imagen"
           disabled={form.busy || form.uncertain}
-          onPress={() => void chooseIcon()}
+          onPress={() => chooseIcon()}
         />
         {(form.icon || form.iconError) && (
           <ServerButton
@@ -215,6 +225,9 @@ export function ServerDetails({
   id,
   back,
   openChannel,
+  rolesAdapter = mobileRolesAdapter,
+  memberRolesAdapter = mobileRolesAdapter,
+  profileNamesReader,
   unreadAdapter,
   voicePresenceAdapter,
   refreshSession,
@@ -222,6 +235,9 @@ export function ServerDetails({
   id: string;
   back: () => void;
   openChannel: (channelId: string) => void;
+  rolesAdapter?: RolesAdapter & RoleMembersAdapter;
+  memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
+  profileNamesReader?: ProfileNamesReader;
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession?: RefreshSessionHandler;
@@ -231,11 +247,25 @@ export function ServerDetails({
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [creatingCategory, setCreatingCategory] = useState(false);
   const [showDefaultRole, setShowDefaultRole] = useState(false);
+  const [showMemberRoles, setShowMemberRoles] = useState(false);
+  const memberRolesEntry = useRef<View>(null);
+  const restoreMemberRolesFocus = useRef(false);
   const [confirmation, setConfirmation] = useState('');
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(null);
   const [editingChannel, setEditingChannel] = useState<ServerChannel | null>(null);
   const [movingChannel, setMovingChannel] = useState<ServerChannel | null>(null);
   const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
+  useEffect(() => {
+    if (!showMemberRoles && restoreMemberRolesFocus.current) {
+      restoreMemberRolesFocus.current = false;
+      const handle = findNodeHandle(memberRolesEntry.current);
+      if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
+    }
+  }, [showMemberRoles]);
+  function closeMemberRoles() {
+    restoreMemberRolesFocus.current = true;
+    setShowMemberRoles(false);
+  }
   const visible = useVoicePresenceVisibility(Boolean(voicePresenceAdapter));
   const presence = useVoicePresence(
     id,
@@ -281,7 +311,7 @@ export function ServerDetails({
                 title="Cerrar rol predeterminado"
                 onPress={() => setShowDefaultRole(false)}
               />
-              <DefaultRolePanel serverId={state.data.id} />
+              <DefaultRolePanel serverId={state.data.id} adapter={rolesAdapter} />
             </View>
           )}
           {unread.snapshots[id]?.hasUnread ? (
@@ -290,7 +320,33 @@ export function ServerDetails({
               accessibilityLabel={`Actividad sin leer en ${state.data.name}`}
             />
           ) : null}
-          <RolesPanel serverId={state.data.id} />
+          <RolesPanel serverId={state.data.id} adapter={rolesAdapter} />
+          <Pressable
+            ref={memberRolesEntry}
+            accessibilityRole="button"
+            accessibilityLabel="Roles de miembros"
+            accessibilityState={{ expanded: showMemberRoles }}
+            onPress={() => setShowMemberRoles(true)}
+            style={({ pressed }) => [
+              styles.button,
+              styles.primary,
+              pressed && styles.pressed,
+            ]}>
+            <Text style={styles.buttonText}>Roles de miembros</Text>
+          </Pressable>
+          {showMemberRoles && (
+            <MemberRolesPanel
+              serverId={state.data.id}
+              adapter={memberRolesAdapter}
+              profileNamesReader={profileNamesReader ?? getMobileProfileNamesReader()}
+              onClose={closeMemberRoles}
+            />
+          )}
+          <ModerationPanel
+            serverId={state.data.id}
+            enabled={state.data.canBanMembers === true && !state.error}
+            refreshNavigation={state.retry}
+          />
           <InvitationsPanel serverId={state.data.id} />
           <ServerButton
             title="Crear canal"

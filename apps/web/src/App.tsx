@@ -14,7 +14,11 @@ import {
   type ProfileReader,
   type ProfileUpdater,
   type ServersAdapter,
+  type RoleMembersAdapter,
   type RolesAdapter,
+  type MemberRolesAdapter,
+  type ProfileNamesReader,
+  type ModerationAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type UnreadAdapter,
@@ -46,7 +50,12 @@ type AppProps = Readonly<{
   profileReader?: ProfileReader;
   profileUpdater?: ProfileUpdater;
   serversAdapter?: ServersAdapter;
-  rolesAdapter: RolesAdapter;
+  rolesAdapter: RolesAdapter & RoleMembersAdapter;
+  roleMemberNamesReader?: ProfileNamesReader;
+  /** Stable current-member Gateway adapter; the name reader uses the same origin. */
+  memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
+  profileNamesReader?: ProfileNamesReader;
+  moderationAdapter?: ModerationAdapter;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
   unreadAdapter?: UnreadAdapter;
@@ -136,6 +145,10 @@ export function App({
   profileUpdater,
   serversAdapter,
   rolesAdapter,
+  roleMemberNamesReader,
+  memberRolesAdapter,
+  profileNamesReader,
+  moderationAdapter,
   messagesAdapter,
   invitationsAdapter,
   unreadAdapter,
@@ -243,6 +256,10 @@ export function App({
         logoutError={auth.error}
         adapter={serversAdapter}
         rolesAdapter={rolesAdapter}
+        roleMemberNamesReader={roleMemberNamesReader}
+        memberRolesAdapter={memberRolesAdapter}
+        profileNamesReader={profileNamesReader}
+        moderationAdapter={moderationAdapter}
         messagesAdapter={messagesAdapter}
         invitationsAdapter={invitationsAdapter}
         unreadAdapter={unreadAdapter}

@@ -15,7 +15,11 @@ import {
   type ServerChannel,
   type ServerSummary,
   type ServersAdapter,
+  type RoleMembersAdapter,
   type RolesAdapter,
+  type MemberRolesAdapter,
+  type ProfileNamesReader,
+  type ModerationAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type ServerUnreadSnapshot,
@@ -31,6 +35,8 @@ import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { VoicePresenceList } from './VoicePresenceList';
 import { DefaultRolePanel } from './DefaultRolePanel';
 import { RolesPanel } from './RolesPanel';
+import { MemberRolesEntry } from './MemberRolesEntry';
+import { ModerationPanel } from './ModerationPanel';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -224,6 +230,10 @@ export function ServerDetails({
   id,
   adapter,
   rolesAdapter,
+  roleMemberNamesReader,
+  memberRolesAdapter,
+  profileNamesReader,
+  moderationAdapter,
   back,
   openChannel,
   invitationsAdapter,
@@ -232,7 +242,11 @@ export function ServerDetails({
   refreshSession,
 }: AdapterProps & {
   id: string;
-  rolesAdapter: RolesAdapter;
+  rolesAdapter: RolesAdapter & RoleMembersAdapter;
+  roleMemberNamesReader?: ProfileNamesReader;
+  memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
+  profileNamesReader?: ProfileNamesReader;
+  moderationAdapter?: ModerationAdapter;
   back: () => void;
   openChannel: (channelId: string) => void;
   invitationsAdapter?: InvitationsAdapter;
@@ -319,7 +333,16 @@ export function ServerDetails({
                   name={state.data.name}
                 />
               </span>
-              <RolesPanel serverId={state.data.id} adapter={rolesAdapter} />
+              <RolesPanel
+                serverId={state.data.id}
+                adapter={rolesAdapter}
+                namesReader={roleMemberNamesReader}
+              />
+              <MemberRolesEntry
+                serverId={state.data.id}
+                adapter={memberRolesAdapter}
+                profileNamesReader={profileNamesReader}
+              />
               <button
                 className="servers-primary"
                 onClick={() => {
@@ -347,6 +370,14 @@ export function ServerDetails({
               </button>
             </div>
           </header>
+          {moderationAdapter && (
+            <ModerationPanel
+              serverId={state.data.id}
+              adapter={moderationAdapter}
+              enabled={state.data.canBanMembers === true && !state.error}
+              refreshNavigation={state.retry}
+            />
+          )}
           {showDefaultRole && (
             <div className="default-role-panel-host">
               <button type="button" onClick={() => setShowDefaultRole(false)}>

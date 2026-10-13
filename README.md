@@ -2,6 +2,11 @@
 
 One frontend repository with two platform-specific interfaces and shared TypeScript behavior.
 
+Member banning and retained-ban revocation share their Gateway adapter and
+recovery state across Web and Android. The moderation workspace lists active bans,
+enriches names through Users, and retains UUID identity when names are unavailable. See the [moderation guide](docs/moderation-ui.md) for contracts,
+uncertain-request recovery, access-loss limits, and runtime evidence.
+
 | Directory         | Responsibility                                                                                   |
 | ----------------- | ------------------------------------------------------------------------------------------------ |
 | `apps/web`        | React/Vite browser UI, CSS, browser navigation and public environment configuration              |
@@ -19,6 +24,19 @@ npm run dev:web
 ```
 
 In another terminal, run `npm run dev:mobile` for Expo or `npm run android` to open Android. Install dependencies only at the repository root. Each application imports `@discordia/shared` directly; it does not need a separate shared-package build.
+
+For native APK compilation on Windows, follow the [Android build guide](apps/mobile/docs/android-build.md)
+for JDK selection and the optional short CMake staging directory.
+
+For a standalone APK to copy to a physical Android phone, run
+`bash scripts/local-up.sh` from the compatible Infra checkout. Its Docker builder
+uses this App source context, bundles the resolved public Gateway URL, enables
+HTTP only in the disposable local testing native project, and exports a signed
+testing APK. Metro and host Node/Java/SDK installations are not required.
+The wrapper prints its absolute output path; rerun and reinstall after source or
+LAN address changes. This local signing key and HTTP policy are unsuitable for
+public distribution. See [Infra LAN setup](../discordia-infra/docs/local-infrastructure.md#lan-refresh-and-android-testing)
+for configuration and physical-phone smoke checks.
 
 The root install applies two version-pinned security backports for transitive packages without published fixes. The audit gate runs regression checks against the installed code before accepting those advisories; remove each backport and its exact audit exception when a fixed upstream version is adopted.
 
@@ -44,27 +62,39 @@ contract, while selected files use multipart through the same adapter. Returned
 icon URLs appear in server navigation and detail.
 
 Shared role types, validation, the Gateway adapter, catalog display merge
-helper, and hooks support role catalogs, role creation, future-join selection,
-explicit member listing, complete explicit permission replacement, and
-deletion requests for selected non-default roles. Web and Android provide role
-panels and a separate default-role setting from server detail; each platform
-owns its screens, navigation, and presentation. Member listing is read-only
-and does not assign or remove memberships. The default-role setting offers
-accessible choices, explicit save, refresh, and paging; it confirms the current
-marker after a read and reconciles uncertain outcomes with reads instead of
-resending a mutation. Changing the default affects future joins, not existing
-assignments. The default-role setting has no deletion action; deletion is
-exposed through Shared without adding a platform deletion screen. Default-role
+helper and hooks support role catalogs, role creation, future-join selection,
+read-only member-by-role listing, complete explicit permission replacement,
+deletion requests for selected non-default roles, and member-role management
+for existing membership incarnations. The member-management hooks discover
+current members, read selected members' assigned role IDs and Servers'
+server-level permission presentation, and grant or remove roles through
+Gateway. Web and Android provide the existing role panels and a separate
+catalog, member-role, and default-role panels from server detail; each platform
+owns its screens, navigation, and presentation. The reverse lookup from a role
+to assigned members remains read-only; the separate current-member flow assigns
+or removes one role at a time. The default-role setting offers accessible choices, explicit
+save, refresh, and paging; it confirms the current marker after a read and
+reconciles uncertain outcomes with reads instead of resending a mutation.
+Changing the default affects future joins, not existing assignments. The
+default-role setting has no deletion action. The role panels offer exact-name
+confirmation for non-default deletion and keep the captured UUID/version
+request, cumulative acknowledged filtering, and uncertain outcomes explicit
+through Shared's `useRoleDeletionPresentation` hook. Default-role
 runtime acceptance previously passed in a browser and Pixel Tablet emulator
-(Android 15/API 35); verification of this combined source is pending, and
+(Android 15/API 35); that setting's separate runtime revalidation is pending, and
 physical-device and spoken TalkBack checks remain unverified. See the [shared
 role guide](docs/roles-shared.md) for contracts and recovery flows, the
 [real-Gateway acceptance inputs and results](docs/roles-shared.md#real-gateway-acceptance),
 and the [role UI guide](docs/roles-ui.md) for panel behavior and acceptance
 evidence. From the App repository root, run
-`bash scripts/assert-role-gateway-contract.sh` for catalog acceptance, or pass
-`members` as its fourth argument for member pagination acceptance; the guides
-list the required inputs.
+`bash scripts/assert-role-gateway-contract.sh ENV_FILE COMPOSE_FILE SERVERS_REPOSITORY`
+with the selected DIS-277-compatible Servers checkout as the third argument.
+With three arguments, the runner selects its default `catalog` suite (or you
+can pass `catalog` fourth): it combines catalog, creation, default, permission,
+and deletion acceptance with DIS-183 current-member discovery, assignment
+paging, and pair-change cases. The optional `members` suite is the separate
+DIS-194 member-by-role listing acceptance; it does not select DIS-183 member
+management coverage.
 
 DIS-265 passed local Verification 13 on 2026-10-01. App validation passed
 with Node 22.22.3/npm 11.19.0: Shared 323 tests (89.57% coverage), Web 99
@@ -238,6 +268,15 @@ Keep DOM events, browser history, native controls, permissions, styles and routi
 `createGatewaySessionClient`, `createGatewayLogin`, and `createGatewayRegistration` require an explicit delivery choice: `cookie` for Web, `body` for Mobile. Cookie responses must not expose a refresh token; body responses must include one. Mobile login and registration use the body contract and never persist the short-lived access token. Platform configuration reads `VITE_API_BASE_URL` or `EXPO_PUBLIC_API_BASE_URL`; these are public values, never secrets.
 
 ## Checks and builds
+
+The Web and Android role panels implement deletion with exact-name confirmation,
+UUID/version targeting, pending controls, recovery, snapshot filtering, and
+scope retirement using Shared's `useRoleDeletionPresentation` hook. Full
+validation and the dependency audit passed; recovery was observed in the rebuilt
+Web runtime and installed release APK on an Android 16/API 36 emulator. See the
+[test handoff](docs/role-deletion-tests.md) for source/artifact identities and the
+per-platform evidence table, including the unverified spoken TalkBack behavior.
+The DIS-192 emulator exception does not change other features' device requirements.
 
 ```sh
 npm run validate
