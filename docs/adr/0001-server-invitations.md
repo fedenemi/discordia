@@ -39,8 +39,10 @@ logout or the creator's departure does not itself revoke them.
   Random tokens resist guessing; passwords need a slower hash because humans choose them.
 - Return `INVITATIONS_LANDING_URL#token=<bearer>` once, after commit. No JWT is needed:
   expiry, use counts, and revocation require current database state anyway.
-- Use configured HTTPS, never the request Host header. HTTP is allowed only for loopback
-  development. Credentials, query strings, and existing fragments are rejected.
+- Use configured HTTPS, never the request Host header. HTTP is allowed for loopback
+  development or the exact `INVITATIONS_ALLOWED_LAN_IPV4` local testing opt-in.
+  Infra discovers host ownership; Servers validates the exact host and forbids
+  the opt-in in production. Credentials, queries, and existing fragments remain rejected.
 - A fragment is not sent in the initial frontend HTTP request. It is still a secret:
   the future client must remove it from the address bar after capture, avoid analytics/logs,
   retain it only as needed through login, and submit redemption in a request body.

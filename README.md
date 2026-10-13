@@ -1071,7 +1071,11 @@ when configured. The local origin settings are rejected in production. See the
 Set `INVITATIONS_LANDING_URL=https://discordia-app.onrender.com/invite` in the Servers
 runtime environment. It is a non-secret client URL, including the landing route;
 local web development may use `http://localhost:5173/invite`. Existing query strings,
-fragments, credentials, and non-loopback HTTP are invalid. The setting is read at
+fragments and credentials are invalid. Non-loopback HTTP must match the exact
+`INVITATIONS_ALLOWED_LAN_IPV4` local testing opt-in; its blank default retains
+loopback-only HTTP. Local icon delivery uses the independent
+`CDN_ALLOWED_LAN_IPV4` opt-in. Both settings are forbidden in production, and
+Infra refreshes them before LAN startup. The setting is read at
 startup, so restart the service after changing it.
 
 Omitting the variable keeps existing deployments compatible: invitation creation
