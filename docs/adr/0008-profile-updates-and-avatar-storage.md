@@ -44,7 +44,10 @@ capabilities and CI do not depend on a paid external account.
 Local Infra Compose can select a small HTTP image origin when Cloudinary
 credentials are absent. It implements the same create-only avatar-storage
 contract and keeps files in a persistent development volume. Users authenticates
-uploads over the Compose network and persists a separate loopback browser URL.
+uploads over the Compose network and persists a separate loopback browser URL,
+or an exact `CDN_ALLOWED_LAN_IPV4` origin for opted-in local device testing.
+Infra discovers that address and refreshes it before startup; Users validates
+the exact host and URL shape. The opt-in is forbidden in production.
 The local origin deliberately has no image transformation, edge cache, or cleanup
 policy, and production configuration rejects it. Complete Cloudinary credentials
 select the real provider when both are configured for local development.
