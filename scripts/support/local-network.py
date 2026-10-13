@@ -1,10 +1,9 @@
-"""Refresh only the local startup network contract before Docker builds anything.
+"""Prepare localhost Web and direct physical-phone endpoints for the local stack.
 
-Discovery belongs to the host, including Windows adapters when called from WSL.
-Compose remains the YAML/interpolation authority. A generated overlay owns the
-three client listeners and derived public URLs; unrelated overrides and secrets
-remain in the user's environment. Legacy Python mounts are removed from a copied
-overlay, never edited or treated as current service source.
+Client listeners use all host interfaces, so a DHCP change cannot invalidate
+a Docker port binding. Resolve the current physical host IPv4 only for the APK
+and image URLs. Compose remains the authority; preserve unrelated overrides,
+credentials and data while replacing previous managed address-specific bindings.
 """
 
 import argparse
@@ -59,73 +58,28 @@ def usable(address):
     )
 
 
-def discover():
-    """Find real host adapters; WSL addresses are never Windows LAN candidates.
+def host_ipv4():
+    """Resolve the PC address embedded in the APK and newly uploaded image URLs.
 
-    Route metrics choose the default adapter. Physical adapter filtering avoids
-    Hyper-V, WSL and VPN interfaces; ownership is rechecked on every startup.
+    WSL's own address is not the PC's physical address. Ask Windows for an active
+    hardware adapter with a default gateway; ordinary Linux uses its default-route
+    source address. No address or adapter selection is persisted, and this address
+    never becomes a Docker listener. Rebuild the APK after the PC address changes.
     """
     if "microsoft" in Path("/proc/sys/kernel/osrelease").read_text().lower():
-        script = """$ErrorActionPreference='Stop'; $rows=@();
-        Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object {
-          $adapter=$_; $routes=@(Get-NetRoute -InterfaceIndex $adapter.ifIndex -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue);
-          $iface=Get-NetIPInterface -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4;
-          Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-            Where-Object AddressState -eq 'Preferred' | ForEach-Object {
-              $metric=$null; if($routes.Count){ $metric=($routes.RouteMetric | Measure-Object -Minimum).Minimum+$iface.InterfaceMetric }
-              $rows += @{interface=$adapter.Name;address=$_.IPAddress;metric=$metric}
-            }
-        }; ConvertTo-Json -InputObject @($rows) -Compress"""
-        return run_json(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script])
-    addresses = run_json(["ip", "-j", "address", "show", "up"])
-    routes = run_json(["ip", "-j", "route", "show", "default"])
-    candidates = []
-    for interface in addresses:
-        name = interface["ifname"]
-        device = Path("/sys/class/net") / name / "device"
-        if not device.exists() or "LOOPBACK" in interface.get("flags", []):
-            continue
-        metrics = [route.get("metric", 0) for route in routes if route.get("dev") == name]
-        for address in interface.get("addr_info", []):
-            if address.get("family") == "inet" and address.get("scope") == "global":
-                candidates.append(
-                    {
-                        "interface": name,
-                        "address": address["local"],
-                        "metric": min(metrics) if metrics else None,
-                    }
-                )
-    return candidates
-
-
-def select_address(candidates, interface="", override=""):
-    """Prefer the OS route, requiring explicit resolution of remaining ties.
-
-    An override is not trusted merely because it parses: it must belong to an
-    eligible active host adapter. A persisted interface survives DHCP changes.
-    """
-    candidates = [item for item in candidates if usable(item["address"])]
-    if interface:
-        candidates = [item for item in candidates if item["interface"] == interface]
-    if override:
-        candidates = [
-            item for item in candidates if item["address"] == override and usable(override)
-        ]
-    if not candidates:
-        raise ValueError(
-            "No usable LAN address matches. Connect a physical adapter and check LOCAL_LAN_INTERFACE / LOCAL_LAN_IP_OVERRIDE, or set LOCAL_LAN_ENABLED=false."
-        )
-    routed = [item for item in candidates if item.get("metric") is not None]
-    if routed and not override:
-        metric = min(item["metric"] for item in routed)
-        candidates = [item for item in routed if item["metric"] == metric]
-    unique = {item["address"] for item in candidates}
-    if len(unique) != 1:
-        choices = ", ".join(f"{item['interface']}={item['address']}" for item in candidates)
-        raise ValueError(
-            f"Ambiguous LAN selection ({choices}). Set LOCAL_LAN_INTERFACE or LOCAL_LAN_IP_OVERRIDE."
-        )
-    return unique.pop()
+        script = """$ErrorActionPreference='Stop';
+        $config = Get-NetIPConfiguration | Where-Object {
+          $_.IPv4DefaultGateway -and $_.NetAdapter.HardwareInterface
+        } | Sort-Object { $_.NetIPv4Interface.InterfaceMetric } | Select-Object -First 1;
+        if (-not $config) { throw 'No active physical IPv4 adapter with a default gateway.' };
+        ConvertTo-Json -InputObject @($config.IPv4Address.IPAddress)[0] -Compress"""
+        address = run_json(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script])
+    else:
+        routes = run_json(["ip", "-j", "route", "get", "1.1.1.1"])
+        address = routes[0].get("prefsrc", "") if routes else ""
+    if not usable(address):
+        raise ValueError("No usable physical host IPv4 address is available for the APK.")
+    return address
 
 
 def read_settings(content):
@@ -142,14 +96,18 @@ def read_settings(content):
     return settings
 
 
-def patch_settings(content, updates):
+def patch_settings(content, updates, removed=()):
     """Change only owned selections, preserving unrelated values and comments.
 
     Update every occurrence of an owned key so duplicates cannot retain a stale
-    selection. Append new keys without reserializing the private environment;
+    selection. Remove only explicitly retired keys. Append new keys without
+    reserializing the private environment;
     completing its final line may require one newline.
     """
-    lines = content.splitlines(keepends=True)
+    lines = [
+        line for line in content.splitlines(keepends=True)
+        if line.partition("=")[0].strip() not in removed
+    ]
     found = set()
     ending = "\r\n" if "\r\n" in content else "\n"
     for index, line in enumerate(lines):
@@ -226,25 +184,17 @@ def strip_legacy(model, settings):
     return model, addresses
 
 
-def replace_origins(origins, stale, address, web_port):
+def replace_origins(origins, stale, web_port):
     """Replace exact managed Web origins without widening custom authorities.
 
     Never rewrite URL substrings or borrow Gateway's broader development list
-    for cookie authority. Retain localhost only if it was already allowed;
-    add the selected LAN origin and loopback entry explicitly.
+    for cookie authority. Canonical browser URLs use localhost;
+    add both loopback aliases so localhost browser sessions can refresh cookies.
     """
-    managed = {f"http://{host}:{web_port}" for host in stale | {"127.0.0.1", "localhost", address}}
+    managed = {f"http://{host}:{web_port}" for host in stale | {"127.0.0.1", "localhost"}}
     retained = [origin for origin in origins if origin not in managed]
-    loopback = [f"http://127.0.0.1:{web_port}"]
-    if f"http://localhost:{web_port}" in origins:
-        loopback.append(f"http://localhost:{web_port}")
-    return list(
-        dict.fromkeys(
-            retained
-            + loopback
-            + ([f"http://{address}:{web_port}"] if address != "127.0.0.1" else [])
-        )
-    )
+    loopback = [f"http://127.0.0.1:{web_port}", f"http://localhost:{web_port}"]
+    return list(dict.fromkeys(retained + loopback))
 
 
 def network_overlay(settings, address, stale, effective):
@@ -256,24 +206,22 @@ def network_overlay(settings, address, stale, effective):
         raise ValueError("Client host ports must be between 1 and 65535.")
     services = {}
     for service, (_, _, target) in CLIENTS.items():
-        hosts = ["127.0.0.1"] + ([address] if address != "127.0.0.1" else [])
         services[service] = {
             "ports": [
-                {"host_ip": host, "published": str(ports[service]), "target": target}
-                for host in hosts
+                {"host_ip": "0.0.0.0", "published": str(ports[service]), "target": target}
             ]
         }
-    web = f"http://{address}:{ports['web']}"
-    gateway = f"http://{address}:{ports['gateway']}"
+    web = f"http://localhost:{ports['web']}"
+    gateway = f"http://localhost:{ports['gateway']}"
+    mobile_api = f"http://{address}:{ports['gateway']}"
     cdn = f"http://{address}:{ports['cdn']}"
-    lan = address if address != "127.0.0.1" else ""
-    origins, cookies = browser_origins(effective, stale, address, ports["web"])
+    origins, cookies = browser_origins(effective, stale, ports["web"])
     services["gateway"]["environment"] = {"DISCORDIA_CORS_ORIGINS": ",".join(origins)}
     services["web"]["build"] = {"args": {"VITE_API_BASE_URL": gateway}}
     services["users"] = {
         "environment": {
             "CDN_PUBLIC_URL": cdn,
-            "CDN_ALLOWED_LAN_IPV4": lan,
+            "CDN_ALLOWED_LAN_IPV4": address,
             "AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS": json.dumps(
                 cookies,
                 separators=(",", ":"),
@@ -283,18 +231,18 @@ def network_overlay(settings, address, stale, effective):
     services["servers"] = {
         "environment": {
             "CDN_PUBLIC_URL": cdn + "/server-icons",
-            "CDN_ALLOWED_LAN_IPV4": lan,
-            "INVITATIONS_ALLOWED_LAN_IPV4": lan,
+            "CDN_ALLOWED_LAN_IPV4": address,
+            "INVITATIONS_ALLOWED_LAN_IPV4": "",
             "INVITATIONS_LANDING_URL": web + "/invite",
         }
     }
     services["notifications"] = {
         "environment": {"RECOVERY_EMAIL_LINK_BASE_URL": web + "/password-recovery"}
     }
-    return {"services": services}, {"address": address, "gateway": gateway, "web": web, "cdn": cdn}
+    return {"services": services}, {"address": address, "gateway": gateway, "mobile_api": mobile_api, "web": web, "cdn": cdn}
 
 
-def browser_origins(effective, stale, address, port):
+def browser_origins(effective, stale, port):
     """Preserve exact custom browser authorities while replacing the LAN origin.
 
     Gateway's development defaults come from its maintained entrypoint. Cookie
@@ -308,24 +256,23 @@ def browser_origins(effective, stale, address, port):
     )
     if not isinstance(cookies, list) or any(not isinstance(origin, str) for origin in cookies):
         raise ValueError("Users refresh cookie origins must be a JSON array of exact origins.")
-    return replace_origins(origins, stale, address, port), replace_origins(
-        cookies, stale, address, port
+    return replace_origins(origins, stale, port), replace_origins(
+        cookies, stale, port
     )
 
 
-def assert_bindings(model, address, settings):
-    """Reject inherited broad or stale listeners before build/start.
+def assert_bindings(model, settings):
+    """Reject stale client listeners and exposed backend/data ports before startup.
 
     Compose merges ports by host address, so simply appending a new overlay does
-    not remove a stale binding. Validate the final model, not only YAML syntax.
+    not remove a stale binding. Only the three client-facing ports gain a stable
+    all-interface mapping; diagnostic and data ports remain private.
     """
     for name, service in model["services"].items():
         ports = service.get("ports", [])
         if name in CLIENTS:
             setting, default, target = CLIENTS[name]
-            expected = {("127.0.0.1", str(settings.get(setting, default)), target)}
-            if address != "127.0.0.1":
-                expected.add((address, str(settings.get(setting, default)), target))
+            expected = {("0.0.0.0", str(settings.get(setting, default)), target)}
             actual = {
                 (port.get("host_ip"), str(port["published"]), port["target"]) for port in ports
             }
@@ -379,7 +326,6 @@ def configuration_inputs(root):
         key: value
         for key, value in os.environ.items()
         if key in settings
-        or key.startswith("LOCAL_LAN_")
         or key in {"COMPOSE_FILE", "COMPOSE_PATH_SEPARATOR"}
     }
     separator = effective_settings.get("COMPOSE_PATH_SEPARATOR", ":")
@@ -412,7 +358,7 @@ def preserve_overrides(env, files, state_dir, settings):
                 for port in old.get("services", {}).get("gateway", {}).get("ports", [])
                 if usable(port.get("host_ip"))
             }
-    return stale, preserved, bool(legacy)
+    return stale, preserved
 
 
 def is_managed_overlay(file, directory):
@@ -427,7 +373,7 @@ def is_managed_overlay(file, directory):
     return file.name == f"network-{hashlib.sha256(file.read_bytes()).hexdigest()[:16]}.json"
 
 
-def prepare(root, candidates=None):
+def prepare(root):
     """Validate and publish the local network contract under the caller's lock.
 
     Immutable overlay generations are written before the single atomic .env
@@ -438,23 +384,11 @@ def prepare(root, candidates=None):
     effective = compose_json(env, files)
     state_dir = root / ".local"
     state_dir.mkdir(mode=0o700, exist_ok=True)
-    stale, preserved, legacy = preserve_overrides(env, files, state_dir, effective_settings)
-    enabled = effective_settings.get("LOCAL_LAN_ENABLED", "true" if legacy else "false").lower()
-    if enabled not in {"true", "false"}:
-        raise ValueError("LOCAL_LAN_ENABLED must be true or false.")
-    address = (
-        select_address(
-            discover() if candidates is None else candidates,
-            effective_settings.get("LOCAL_LAN_INTERFACE", ""),
-            effective_settings.get("LOCAL_LAN_IP_OVERRIDE", ""),
-        )
-        if enabled == "true"
-        else "127.0.0.1"
-    )
-    overlay, state = network_overlay(effective_settings, address, stale, effective)
+    stale, preserved = preserve_overrides(env, files, state_dir, effective_settings)
+    overlay, state = network_overlay(effective_settings, host_ipv4(), stale, effective)
     preserved.append(publish_overlay(state_dir, overlay, "network"))
     updates = {
-        "LOCAL_LAN_ENABLED": enabled,
+        "CLIENT_BIND_ADDRESS": "0.0.0.0",
         "COMPOSE_FILE": separator.join(map(str, preserved)),
         "COMPOSE_PATH_SEPARATOR": separator,
         "GATEWAY_PUBLIC_URL": state["gateway"],
@@ -462,9 +396,11 @@ def prepare(root, candidates=None):
         "NOTIFICATIONS_RECOVERY_EMAIL_LINK_BASE_URL": state["web"] + "/password-recovery",
     }
     staged = state_dir / ".env.network-validation"
-    atomic_write(staged, patch_settings(content, updates))
-    assert_bindings(compose_json(staged, preserved), address, effective_settings)
-    atomic_write(env, patch_settings(content, updates), backup=True)
+    removed = {"LOCAL_LAN_ENABLED", "LOCAL_LAN_INTERFACE", "LOCAL_LAN_IP_OVERRIDE"}
+    updated = patch_settings(content, updates, removed)
+    atomic_write(staged, updated)
+    assert_bindings(compose_json(staged, preserved), effective_settings)
+    atomic_write(env, updated, backup=True)
     atomic_write(state_dir / "network-state.json", json.dumps(state, indent=2) + "\n")
     staged.unlink()
     return state
