@@ -10,6 +10,7 @@ typed settings instead of reading environment variables themselves.
 import base64
 import binascii
 import re
+from ipaddress import IPv4Address
 from pathlib import Path
 from typing import Annotated
 
@@ -172,17 +173,46 @@ class LocalCdnSettings(BaseModel):
     """Configure the development-only avatar origin without embedding a credential in URLs.
 
     Users sends uploads over the Compose network, while browsers fetch immutable
-    images through the loopback address. Production must use an external provider;
+    images through loopback or one exact opted-in LAN address. Infra verifies
+    host ownership and refreshes that address after DHCP changes; Users does not
+    discover network adapters inside its container. Production must use an external provider;
     the local origin has no TLS, replication, or provider retention policy.
     """
 
     upload_url: AnyHttpUrl | None = None
     public_url: AnyHttpUrl | None = None
     upload_credential: SecretStr = SecretStr("")
+    allowed_lan_ipv4: str = ""
+
+    @field_validator("allowed_lan_ipv4")
+    @classmethod
+    def validate_lan_address(cls, value: str) -> str:
+        """Allow one explicit local testing host, never an unrestricted HTTP origin.
+
+        Infra discovers ownership on the host; Users only validates the address
+        shape and exact URL match. Production rejects this opt-in separately.
+        """
+        if not value:
+            return value
+        address = IPv4Address(value)
+        if (
+            address.is_loopback
+            or address.is_link_local
+            or address.is_multicast
+            or address.is_unspecified
+            or address.is_reserved
+        ):
+            raise ValueError("CDN LAN address must be a usable unicast IPv4 address")
+        return str(address)
 
     @property
     def configured(self) -> bool:
-        """Require all local endpoints and the upload credential together."""
+        """Require complete, credential-free endpoint configuration before uploads.
+
+        Uploads use private Compose DNS while clients read through loopback or
+        the exact opted-in LAN host. The opt-in cannot relax URL path, bearer,
+        query or fragment checks; production rejects the local provider.
+        """
         credential = self.upload_credential.get_secret_value()
         if not any((self.upload_url, self.public_url, credential)):
             return False
@@ -196,7 +226,7 @@ class LocalCdnSettings(BaseModel):
             or self.upload_url.username
             or self.upload_url.password
             or self.public_url.scheme != "http"
-            or self.public_url.host not in {"localhost", "127.0.0.1"}
+            or self.public_url.host not in {"localhost", "127.0.0.1", self.allowed_lan_ipv4}
             or self.public_url.path != "/"
             or self.public_url.query
             or self.public_url.fragment
@@ -376,7 +406,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def require_production_gateway_credential(self) -> "Settings":
-        """Fail closed when a public production backend cannot authenticate Kong."""
+        """Require trusted production ingress and reject local development policy.
+
+        A public backend must authenticate Kong. Local storage and an exact LAN
+        opt-in are forbidden for production/render, even when that opt-in has
+        no configured provider yet, so it cannot silently enable insecure URLs.
+        """
         if (
             self.environment.casefold() in {"production", "render"}
             and not self.gateway.service_credential.get_secret_value()
@@ -384,4 +419,6 @@ class Settings(BaseSettings):
             raise ValueError("Production Users requires GATEWAY_SERVICE_CREDENTIAL")
         if self.environment.casefold() in {"production", "render"} and self.cdn.configured:
             raise ValueError("Production Users cannot use the local CDN")
+        if self.environment.casefold() in {"production", "render"} and self.cdn.allowed_lan_ipv4:
+            raise ValueError("Production Users cannot allow a local LAN origin")
         return self
