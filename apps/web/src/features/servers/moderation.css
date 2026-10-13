@@ -75,3 +75,8 @@
 .moderation-entry [hidden] {
   display: none;
 }
+
+.moderation-panel p,
+.moderation-confirmation p {
+  overflow-wrap: anywhere;
+}
