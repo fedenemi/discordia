@@ -8,6 +8,7 @@ import {
   type ServerChannel,
   type ServerDetail,
   type ServerPage,
+  type ServerSummary,
   type ServersAdapter,
   type UpdateChannelInput,
 } from './servers';
@@ -290,16 +291,33 @@ function parseDetailWithCategories(
   };
 }
 
-/** Keeps the older create response compatible when it omits category navigation. */
-function parseCreatedDetail(value: unknown): ServerDetail {
-  if (!isRecord(value)) throw unexpectedResponse();
-  let categories: ServerDetail['categories'] = [];
-  if (Array.isArray(value.categories)) {
-    categories = value.categories.map(parseCategory);
-  } else if (value.categories !== undefined) {
+/**
+ * Creation acknowledges a committed server, not a navigation snapshot. Its
+ * bootstrap channels omit category and version metadata, and replay can follow
+ * later channel edits. Only the subsequent navigation GET supplies those facts.
+ */
+function parseCreatedServer(value: unknown): ServerSummary {
+  if (!isRecord(value) || !isRecord(value.server)) {
     throw unexpectedResponse();
   }
-  return parseDetailWithCategories(value, categories);
+  const { server } = value;
+  if (
+    typeof server.id !== 'string' ||
+    !server.id ||
+    typeof server.name !== 'string' ||
+    (server.icon_url !== null &&
+      server.icon_url !== undefined &&
+      typeof server.icon_url !== 'string')
+  ) {
+    throw unexpectedResponse();
+  }
+  return {
+    id: server.id,
+    name: server.name,
+    ...(typeof server.icon_url === 'string'
+      ? { iconUrl: server.icon_url }
+      : {}),
+  };
 }
 
 /**
@@ -391,19 +409,27 @@ async function readDetail(
   response: Response,
   expectedStatuses: readonly number[],
   parse: (value: unknown) => ServerDetail,
-  serverCreation = false,
 ) {
   if (!expectedStatuses.includes(response.status)) {
-    throw serverCreation
-      ? await createResponseError(response)
-      : responseError(response.status);
+    throw responseError(response.status);
   }
   try {
     return parse(await response.json());
   } catch (error) {
-    if (serverCreation) throw unexpectedResponse(true);
     if (error instanceof ServerError) throw error;
     throw unexpectedResponse();
+  }
+}
+
+/** A malformed acknowledgement cannot prove rollback, so retain the request ID. */
+async function readCreatedServer(response: Response): Promise<ServerSummary> {
+  if (response.status !== 200 && response.status !== 201) {
+    throw await createResponseError(response);
+  }
+  try {
+    return parseCreatedServer(await response.json());
+  } catch {
+    throw unexpectedResponse(true);
   }
 }
 
@@ -484,10 +510,9 @@ export function createGatewayServersAdapter({
     init: RequestInit,
     expectedStatuses: readonly number[],
     parse: (value: unknown) => ServerDetail,
-    serverCreation = false,
   ): Promise<ServerDetail> {
     const response = await authorizedFetch(url, init);
-    return readDetail(response, expectedStatuses, parse, serverCreation);
+    return readDetail(response, expectedStatuses, parse);
   }
 
   return {
@@ -524,7 +549,8 @@ export function createGatewayServersAdapter({
               request_id: input.requestId,
             }),
           };
-      return request(serversUrl, init, [200, 201], parseCreatedDetail, true);
+      const response = await authorizedFetch(serversUrl, init);
+      return readCreatedServer(response);
     },
     async createCategory(serverId, name) {
       const response = await authorizedFetch(
