@@ -10,6 +10,9 @@
 # Local Users access-token signing keys
 /.secrets/auth/
 
+# Generated local network overlays, startup lock and Android testing artifacts.
+/.local/
+
 # IDEs and operating systems
 .idea/
 .vscode/

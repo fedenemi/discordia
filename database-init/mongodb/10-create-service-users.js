@@ -33,21 +33,31 @@ if (new Set([adminUser, runtimeUser, migrationUser]).size !== 3) {
 }
 
 const serviceDatabase = db.getSiblingDB(databaseName);
-const businessCollections = ["channel_streams", "message_outbox", "messages"];
-const runtimePrivileges = businessCollections.map((collection) => ({
-  resource: { db: databaseName, collection },
-  actions: ["find", "insert", "remove", "update"],
-}));
-runtimePrivileges.push({
+const legacyBusinessCollections = ["channel_streams", "message_outbox", "messages"];
+const businessCollections = [...legacyBusinessCollections, "server_streams"];
+const businessPrivileges = (collections) =>
+  collections.map((collection) => ({
+    resource: { db: databaseName, collection },
+    actions: ["find", "insert", "remove", "update"],
+  }));
+const migrationHistoryPrivilege = {
   resource: { db: databaseName, collection: "_schema_migrations" },
   actions: ["find"],
-});
-const previousRuntimePrivileges = [...runtimePrivileges];
-// Communications readiness lists the required collections before accepting traffic.
-runtimePrivileges.push({
+};
+const readinessPrivilege = {
   resource: { db: databaseName, collection: "" },
   actions: ["listCollections"],
-});
+};
+const oldestRuntimePrivileges = [
+  ...businessPrivileges(legacyBusinessCollections),
+  migrationHistoryPrivilege,
+];
+const previousRuntimePrivileges = [...oldestRuntimePrivileges, readinessPrivilege];
+const runtimePrivileges = [
+  ...businessPrivileges(businessCollections),
+  migrationHistoryPrivilege,
+  readinessPrivilege,
+];
 
 function normalizedRoles(roles) {
   return roles
@@ -106,7 +116,12 @@ function ensureRuntimeRole() {
   }
   if (
     inheritedRolesMatch &&
-    sameJson(normalizedPrivileges(existingRole.privileges), normalizedPrivileges(previousRuntimePrivileges))
+    [oldestRuntimePrivileges, previousRuntimePrivileges].some((knownPrivileges) =>
+      sameJson(
+        normalizedPrivileges(existingRole.privileges),
+        normalizedPrivileges(knownPrivileges),
+      ),
+    )
   ) {
     serviceDatabase.updateRole(runtimeRole, { privileges: runtimePrivileges, roles: [] });
     return;

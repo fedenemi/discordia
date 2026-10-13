@@ -2,7 +2,7 @@
 
 [Persistence index](../persistence-design.md) · [System architecture](../system-architecture.md)
 
-All 25 business tables and three collections below are implemented. Arrows point
+All 25 business tables and four collections below are implemented. Arrows point
 from referencing records to their source: **solid = internal SQL FK**;
 **dotted = logical reference, never a cross-database FK**. Representative external
 references are shown; repeated server IDs and actor references are omitted for clarity.
@@ -64,9 +64,11 @@ flowchart LR
 
   subgraph history["Communications · MongoDB"]
     direction TB
+    serverstream["server_streams<br/>_id = server_id · deletion fence / purge receipt"]
     stream["channel_streams<br/>_id = channel_id · sequence / deletion fence"]
     msg["messages<br/>_id · channel_id / author_id / sequence"]
     mo["message_outbox<br/>_id = event_id · channel_id / metadata"]
+    stream -. server_id .-> serverstream
     msg -. channel_id .-> stream
     mo -. channel_id .-> stream
     mo -. message-created payload only .-> msg
@@ -103,7 +105,7 @@ flowchart LR
   classDef deliveryNode fill:#f3e8ff,stroke:#8054a6,color:#3d2259;
   class u,p,sess,reset,audit,io identityNode;
   class srv,mem,inv,cat,ch,role,perm,grant,ban,mute,transfer,deletion,co communityNode;
-  class stream,msg,mo historyNode;
+  class serverstream,stream,msg,mo historyNode;
   class activity,scope,reads,job,attempt,ack,outbox deliveryNode;
 ```
 
