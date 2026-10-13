@@ -196,6 +196,13 @@ Gateway edge policy and the cross-client rationale are recorded in
 
 ## Server creation and optional icons
 
+An accepted 201 or replay 200 supplies a server summary for navigation. The
+creation response is not a channel-navigation snapshot: the detail screen
+loads categories and current channel metadata with the existing protected GET.
+If that read fails, its retry reads detail again without repeating the POST.
+Malformed creation acknowledgements still retain the original request identity
+because they cannot establish whether the write committed.
+
 The shared adapter sends server creation through Gateway with the active bearer
 token. It preserves the existing JSON request for iconless creation and sends
 `name`, `request_id`, and `icon` as multipart when a file is selected; the
