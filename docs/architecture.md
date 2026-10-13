@@ -145,6 +145,68 @@ deduplicate envelope IDs, and revalidate with Servers for a new access decision.
 Communications consumer is implemented in this repository; its contract is this
 event plus the existing internal access provider.
 
+### Administrative server deletion
+
+`DELETE /api/v1/servers/{server_id}` reuses the same `AdministrativeActor` and
+`StaffRequiredError` as staff discovery and suspension. The body must confirm the
+current server name exactly. The service authorizes staff before persistence, then
+the repository locks the active server root. That row is the shared mutation fence:
+channel, category, role, moderation, invitation, and membership writers either
+commit before deletion and are included in its cleanup, or resume after deletion
+and fail the active-server predicate.
+
+The accepting transaction advances `access_version`, sets terminal audit fields,
+clears the icon and owner/default references, deletes every Servers-owned operational
+child, and retains only the non-restorable server root, one `server_deletions`
+operation, and one `servers.server_deleted.v1` outbox row. Active and staff reads,
+internal access decisions, suspension, invitation flows, and creation replay all
+exclude terminal roots. No code path clears the terminal fields or reconstructs the
+deleted graph.
+
+The operation and event share one stable deletion-event UUID. An exact HTTP retry
+returns that UUID and current `pending` or `completed` status without repeating the
+cleanup or publication. Communications acknowledges with
+`communications.server_history_deleted.v1`; Notifications acknowledges with
+`notifications.server_state_deleted.v1`. The common durable receipt queue validates
+both the server UUID and original event UUID, preserves the first timestamp for each
+owner, and closes the operation only after both receipts commit. Neither receipt
+handler reads or deletes data owned by the acknowledging service.
+
+```mermaid
+sequenceDiagram
+    actor Staff
+    participant Gateway
+    participant Servers
+    participant DB as Servers PostgreSQL
+    participant Broker as RabbitMQ
+    participant Communications
+    participant Notifications
+    Staff->>Gateway: DELETE server with exact name
+    Gateway->>Servers: Trusted user and staff headers
+    Servers->>DB: Lock active root; fence and purge owned graph
+    Servers->>DB: Retain operation and stable outbox event
+    DB-->>Servers: Commit
+    Servers-->>Staff: 202 pending
+    Servers->>Broker: servers.server_deleted.v1 (retryable)
+    par Consumer-owned cleanup
+        Broker->>Communications: Stable deletion event
+        Communications->>Broker: communications.server_history_deleted.v1
+    and
+        Broker->>Notifications: Stable deletion event
+        Notifications->>Broker: notifications.server_state_deleted.v1
+    end
+    Broker->>Servers: At-least-once owner receipts
+    Servers->>DB: Correlate and record idempotently
+    Note over Servers,DB: completed only after both owner receipts
+```
+
+Consumers and their durable queues must be deployed before the Servers producer is
+enabled. A broker failure leaves the outbox row pending for retry; invalid receipts
+use the existing dead-letter path, while transient database failures requeue. Once
+terminal state exists, recovery is forward-only. The complete API, wire examples,
+concurrency argument, and recovery rules are recorded in
+[ADR 0008](adr/0008-server-deletion-events.md).
+
 `POST /api/v1/servers/{server_id}/categories` creates one normalized display
 name for an owner or a member with `manage_channels` or `administrator`.
 Membership is checked before the category name, preserving the ordinary
@@ -783,8 +845,8 @@ startup must not call `create_all()` or apply migrations.
 
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout. Readiness requires migration `0007_member_mutes`, the
-`member_mutes` table, and its current-mute lookup index.
+with a bounded timeout. Readiness requires migration `0008_server_deletion`, the
+`member_mutes` and `server_deletions` tables, and the current-mute lookup index.
 
 ## Community event delivery
 
@@ -798,6 +860,15 @@ queue to `communications.channel_history_deleted.v1` and
 `notifications.channel_state_deleted.v1`; it validates the original event ID
 against Servers' outbox before marking either owner complete. See the
 [deletion event decision](adr/0002-channel-deletion-events.md).
+
+Administrative server deletion uses the same outbox publisher and durable receipt
+consumer with distinct versioned contracts. Its accepting transaction makes the
+server inaccessible and removes Servers-owned data before returning; remote cleanup
+is deliberately asynchronous. The retained operation closes only after matching
+`communications.server_history_deleted.v1` and
+`notifications.server_state_deleted.v1` receipts reference the exact
+`servers.server_deleted.v1` event. See
+[the terminal server deletion decision](adr/0008-server-deletion-events.md).
 
 The shared publisher sends `servers.membership_changed.v1` and
 `servers.permissions_changed.v1`. Application lifespan starts the integrated

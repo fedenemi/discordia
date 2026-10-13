@@ -32,7 +32,9 @@ class SqlAlchemyServerSuspensionRepository:
         serializes this command with invitation flows that also lock the server first.
         """
         server = await self._session.scalar(
-            select(Server).where(Server.id == server_id).with_for_update()
+            select(Server)
+            .where(Server.id == server_id, Server.deleted_at.is_(None))
+            .with_for_update()
         )
         if server is None:
             return None

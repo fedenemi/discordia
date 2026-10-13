@@ -40,7 +40,7 @@ async def test_owner_and_channel_managers_can_create_categories(
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=SimpleNamespace(id=server_id),
         ),
@@ -85,7 +85,7 @@ async def test_member_without_permission_receives_403_before_name_lookup() -> No
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=SimpleNamespace(id=server_id),
         ),
@@ -122,7 +122,7 @@ async def test_non_member_receives_404_before_permission_or_name_lookup() -> Non
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=None,
         ),
@@ -155,7 +155,7 @@ async def test_visible_duplicate_name_returns_409_without_writing() -> None:
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=SimpleNamespace(id=server_id),
         ),
@@ -194,7 +194,7 @@ async def test_unique_constraint_race_returns_409_and_rolls_back() -> None:
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=SimpleNamespace(id=server_id),
         ),

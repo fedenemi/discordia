@@ -1,6 +1,7 @@
 """Translate administrative failures and prevent scoped results being cached.
 
-Member navigation, staff, role-catalog, member-by-role listing, default-selection,
+Member navigation, staff discovery and deletion, role-catalog, member-by-role listing,
+default-selection,
 permission-replacement, role-edit, role-deletion, member-assignment, and
 privileged member-read responses must never enter shared caches, including
 expected validation and identity failures. Other routes retain FastAPI's
@@ -29,6 +30,12 @@ def _is_administrative_path(request: Request) -> bool:
     denials therefore remain non-cacheable without marking unrelated paths.
     """
     path = request.url.path
+    if (
+        request.scope.get("method") == "DELETE"
+        and len(path.split("/")) == 5
+        and path.startswith("/api/v1/servers/")
+    ):
+        return True
     if path == "/api/v1/servers/admin" or (
         path.startswith("/api/v1/servers/") and path.endswith("/suspension")
     ):

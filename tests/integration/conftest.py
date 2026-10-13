@@ -24,6 +24,7 @@ from app.modules.community.models import (
     RolePermission,
     Server,
     ServerBan,
+    ServerDeletion,
 )
 from app.modules.community.repository import create_server_atomically
 
@@ -40,6 +41,7 @@ async def _remove_fixture_community(factory, server_id):
         await session.scalar(select(Server.id).where(Server.id == server_id).with_for_update())
         for model in (
             CommunityOutbox,
+            ServerDeletion,
             ChannelDeletion,
             OwnershipTransfer,
             ServerBan,

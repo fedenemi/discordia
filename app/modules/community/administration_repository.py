@@ -32,7 +32,9 @@ class SqlAlchemyAdministrativeServerRepository:
         neither locks the server nor reserves a snapshot for subsequent page reads.
         """
 
-        statement = select(Server.id, Server.created_at).where(Server.id == cursor)
+        statement = select(Server.id, Server.created_at).where(
+            Server.id == cursor, Server.deleted_at.is_(None)
+        )
         if q:
             statement = statement.where(_name_prefix(q))
         row = (await self._session.execute(statement)).one_or_none()
@@ -49,7 +51,9 @@ class SqlAlchemyAdministrativeServerRepository:
         Descending UUID breaks ties in creation time; separate pages remain live.
         """
 
-        page = select(Server.id, Server.name, Server.created_at, Server.suspended_at)
+        page = select(Server.id, Server.name, Server.created_at, Server.suspended_at).where(
+            Server.deleted_at.is_(None)
+        )
         if q:
             page = page.where(_name_prefix(q))
         if position is not None:

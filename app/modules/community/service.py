@@ -13,6 +13,7 @@ from app.integrations.object_storage.ports import (
     ValidatedServerIcon,
 )
 from app.modules.community import repository
+from app.modules.community.models import Server
 from app.modules.community.schemas import (
     CategoryDetailResponse,
     ChannelAccessDecisionRequest,
@@ -59,6 +60,7 @@ async def create_server(
         session, user_id, request.request_id
     )
     if existing is not None:
+        _reject_deleted_creation_replay(existing)
         channels = await repository.find_channels_by_server(session, existing.id)
         return _build_response(existing, channels), False
 
@@ -80,6 +82,7 @@ async def create_server(
         )
         if existing is None:
             raise
+        _reject_deleted_creation_replay(existing)
         channels = await repository.find_channels_by_server(session, existing.id)
         return _build_response(existing, channels), False
 
@@ -142,10 +145,21 @@ async def find_server_creation_replay(
     existing = await repository.find_server_by_creation_request(session, user_id, request_id)
     response = None
     if existing is not None:
+        _reject_deleted_creation_replay(existing)
         channels = await repository.find_channels_by_server(session, existing.id)
         response = _build_response(existing, channels)
     await session.rollback()
     return response
+
+
+def _reject_deleted_creation_replay(server: Server) -> None:
+    """Keep an old creation identity from recreating or exposing a deleted server."""
+    if server.deleted_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Server was permanently deleted",
+            headers={"Cache-Control": "no-store"},
+        )
 
 
 def _is_creation_request_conflict(error: IntegrityError) -> bool:
@@ -239,7 +253,7 @@ async def create_category(
     stable 409 and translates the database uniqueness race to the same response;
     rollback prevents a failed insertion from leaking partial transaction state.
     """
-    server = await repository.find_server_for_member(session, user_id, server_id)
+    server = await repository.lock_server_for_member(session, user_id, server_id)
     if server is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
 
@@ -313,7 +327,7 @@ async def create_channel(
     member receives 403 without persisting a channel. Authorized requests keep
     the existing category 404 and duplicate-name 409 behavior.
     """
-    server = await repository.find_server_for_member(session, user_id, server_id)
+    server = await repository.lock_server_for_member(session, user_id, server_id)
     if server is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -393,7 +407,7 @@ async def update_channel(
     final name and placement are checked together before the one versioned SQL
     update, then the database uniqueness constraint closes a concurrent race.
     """
-    server = await repository.find_server_for_member(session, user_id, server_id)
+    server = await repository.lock_server_for_member(session, user_id, server_id)
     if server is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
 
@@ -578,7 +592,7 @@ async def delete_channel(
     ``manage_channels`` or ``administrator``. The client must confirm by
     sending the channel's current name.
     """
-    server = await repository.find_server_for_member(session, user_id, server_id)
+    server = await repository.lock_server_for_member(session, user_id, server_id)
     if server is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
 
