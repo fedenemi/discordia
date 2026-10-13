@@ -1,4 +1,4 @@
-"""Prove DHCP refresh through actual Compose resolution without starting services."""
+"""Prove stable host listeners and address refresh through actual Compose resolution."""
 
 import importlib.util
 import json
@@ -18,47 +18,14 @@ SPEC.loader.exec_module(NETWORK)
 A, B = "192.168.1.36", "192.168.1.43"
 
 
-def adapter(address=B, interface="Wi-Fi", metric=10):
-    return {"interface": interface, "address": address, "metric": metric}
-
-
-class SelectionTests(unittest.TestCase):
-    def test_preferred_default_route_and_explicit_interface(self):
-        candidates = [adapter(metric=20), adapter("10.0.0.2", "Ethernet", 5)]
-        self.assertEqual(NETWORK.select_address(candidates), "10.0.0.2")
-        self.assertEqual(NETWORK.select_address(candidates, "Wi-Fi"), B)
-        self.assertEqual(NETWORK.select_address(candidates, override=B), B)
-
-    def test_ties_require_selection(self):
-        with self.assertRaisesRegex(ValueError, "Ambiguous"):
-            NETWORK.select_address([adapter(), adapter("10.0.0.2", "Ethernet")])
-
-    def test_no_route_single_adapter_is_allowed(self):
-        self.assertEqual(NETWORK.select_address([adapter(metric=None)]), B)
-
-    def test_invalid_or_unowned_choices_are_rejected(self):
-        for address in (
-            A,
-            "127.0.0.1",
-            "169.254.1.1",
-            "0.0.0.0",
-            "224.0.0.1",
-            "not-an-ip",
-        ):
-            with (
-                self.subTest(address=address),
-                self.assertRaisesRegex(ValueError, "No usable LAN"),
-            ):
-                NETWORK.select_address([adapter()], override=address)
-        with self.assertRaisesRegex(ValueError, "No usable LAN"):
-            NETWORK.select_address([])
-
+class SettingsTests(unittest.TestCase):
     def test_stale_origin_replacement_preserves_custom_origin(self):
         result = NETWORK.replace_origins(
-            [f"http://{A}:18008", "https://custom.example"], {A}, B, 18008
+            [f"http://{A}:18008", "https://custom.example"], {A}, 18008
         )
         self.assertIn("https://custom.example", result)
-        self.assertIn(f"http://{B}:18008", result)
+        self.assertIn("http://localhost:18008", result)
+        self.assertIn("http://127.0.0.1:18008", result)
         self.assertNotIn(f"http://{A}:18008", result)
 
     def test_dotenv_patch_preserves_other_bytes(self):
@@ -82,8 +49,11 @@ class ComposeRefreshTests(unittest.TestCase):
         tool_path = os.environ["PATH"]
         self.environment.start()
         os.environ["PATH"] = tool_path
+        self.address_patch = patch.object(NETWORK, "host_ipv4", return_value=B)
+        self.address = self.address_patch.start()
 
     def tearDown(self):
+        self.address_patch.stop()
         self.environment.stop()
         self.directory.cleanup()
 
@@ -142,21 +112,21 @@ class ComposeRefreshTests(unittest.TestCase):
         )
         return overlay
 
-    def test_dhcp_refresh_removes_a_preserves_state_and_is_idempotent(self):
+    def test_legacy_lan_rollback_preserves_state_and_is_idempotent(self):
         legacy = self.legacy()
         legacy_bytes = legacy.read_bytes()
         original = NETWORK.read_settings(self.env.read_text())
-        NETWORK.prepare(self.root, [adapter()])
+        NETWORK.prepare(self.root)
         effective = self.effective()
-        NETWORK.assert_bindings(effective, B, NETWORK.read_settings(self.env.read_text()))
+        NETWORK.assert_bindings(effective, NETWORK.read_settings(self.env.read_text()))
         for name in ("gateway", "web", "cdn"):
             self.assertEqual(
                 {port["host_ip"] for port in effective["services"][name]["ports"]},
-                {B, "127.0.0.1"},
+                {"0.0.0.0"},
             )
         self.assertEqual(
             effective["services"]["web"]["build"]["args"]["VITE_API_BASE_URL"],
-            f"http://{B}:18006",
+            "http://localhost:18006",
         )
         self.assertIn(
             "https://custom.example",
@@ -168,11 +138,11 @@ class ComposeRefreshTests(unittest.TestCase):
         )
         self.assertEqual(
             effective["services"]["servers"]["environment"]["INVITATIONS_LANDING_URL"],
-            f"http://{B}:18008/invite",
+            f"http://localhost:18008/invite",
         )
         self.assertEqual(
             effective["services"]["notifications"]["environment"]["RECOVERY_EMAIL_LINK_BASE_URL"],
-            f"http://{B}:18008/password-recovery",
+            f"http://localhost:18008/password-recovery",
         )
         self.assertIn(
             "/usr/share/nginx/html/old.apk",
@@ -192,21 +162,23 @@ class ComposeRefreshTests(unittest.TestCase):
         ):
             self.assertEqual(updated[key], original[key])
         before = self.env.read_bytes()
-        NETWORK.prepare(self.root, [adapter()])
+        NETWORK.prepare(self.root)
         self.assertEqual(before, self.env.read_bytes())
-        NETWORK.prepare(self.root, [adapter("192.168.1.44")])
-        NETWORK.assert_bindings(self.effective(), "192.168.1.44", updated)
+        self.address.return_value = "192.168.1.44"
+        state = NETWORK.prepare(self.root)
+        self.assertEqual(state["mobile_api"], "http://192.168.1.44:18006")
+        self.assertEqual(state["cdn"], "http://192.168.1.44:18009")
+        NETWORK.assert_bindings(self.effective(), updated)
 
-    def test_loopback_default_and_mode_rollback(self):
-        NETWORK.prepare(self.root, [])
-        NETWORK.assert_bindings(self.effective(), "127.0.0.1", {})
-        self.configure(LOCAL_LAN_ENABLED="true")
-        NETWORK.prepare(self.root, [adapter()])
-        self.configure(LOCAL_LAN_ENABLED="false")
-        NETWORK.prepare(self.root, [])
+    def test_host_listeners_ignore_obsolete_lan_settings(self):
+        NETWORK.prepare(self.root)
+        NETWORK.assert_bindings(self.effective(), {})
+        self.configure(LOCAL_LAN_ENABLED="invalid", LOCAL_LAN_INTERFACE="missing", LOCAL_LAN_IP_OVERRIDE=A)
+        NETWORK.prepare(self.root)
+        NETWORK.prepare(self.root)
         effective = self.effective()
-        NETWORK.assert_bindings(effective, "127.0.0.1", {})
-        self.assertEqual(effective["services"]["users"]["environment"]["CDN_ALLOWED_LAN_IPV4"], "")
+        NETWORK.assert_bindings(effective, {})
+        self.assertEqual(effective["services"]["users"]["environment"]["CDN_ALLOWED_LAN_IPV4"], B)
 
     def test_custom_ports_and_preserved_switches(self):
         self.configure(
@@ -215,7 +187,7 @@ class ComposeRefreshTests(unittest.TestCase):
             WEB_HOST_PORT="19008",
             CDN_HOST_PORT="19009",
         )
-        NETWORK.prepare(self.root, [adapter()])
+        NETWORK.prepare(self.root)
         model = self.effective()
         self.assertEqual(
             model["services"]["users"]["environment"]["CDN_PUBLIC_URL"],
@@ -223,8 +195,37 @@ class ComposeRefreshTests(unittest.TestCase):
         )
         self.assertEqual(
             model["services"]["servers"]["environment"]["INVITATIONS_LANDING_URL"],
-            f"http://{B}:19008/invite",
+            f"http://localhost:19008/invite",
         )
+
+    def test_generated_lan_overlay_is_replaced_with_stable_listeners(self):
+        directory = self.root / ".local"
+        directory.mkdir()
+        services = {
+            name: {"ports": [
+                {"host_ip": host, "published": str(default), "target": target}
+                for host in ("127.0.0.1", A)
+            ]}
+            for name, (_, default, target) in NETWORK.CLIENTS.items()
+        }
+        services["users"] = {"environment": {
+            "CDN_PUBLIC_URL": f"http://{A}:18009", "CDN_ALLOWED_LAN_IPV4": A,
+        }}
+        overlay = NETWORK.publish_overlay(directory, {"services": services}, "network")
+        self.configure(COMPOSE_FILE=f"{self.root / 'compose.yaml'}:{overlay}",
+                       LOCAL_LAN_ENABLED="true", LOCAL_LAN_IP_OVERRIDE=A)
+        with patch.dict(os.environ, {"LOCAL_LAN_ENABLED": "true"}):
+            state = NETWORK.prepare(self.root)
+        self.assertEqual(state["gateway"], "http://localhost:18006")
+        self.assertEqual(state["mobile_api"], f"http://{B}:18006")
+        self.assertNotIn("LOCAL_LAN_ENABLED", NETWORK.read_settings(self.env.read_text()))
+        model = self.effective()
+        NETWORK.assert_bindings(model, {})
+        self.assertEqual(model["services"]["users"]["environment"]["CDN_ALLOWED_LAN_IPV4"], B)
+        cookies = json.loads(model["services"]["users"]["environment"]["AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS"])
+        self.assertIn("http://localhost:18008", cookies)
+        self.assertIn("http://127.0.0.1:18008", cookies)
+        self.assertTrue(overlay.exists())
 
     def test_user_overlay_with_network_prefix_is_preserved(self):
         directory = self.root / ".local"
@@ -235,7 +236,7 @@ class ComposeRefreshTests(unittest.TestCase):
         )
         overlay.write_text(content)
         self.configure(COMPOSE_FILE=f"{self.root / 'compose.yaml'}:{overlay}")
-        NETWORK.prepare(self.root, [])
+        NETWORK.prepare(self.root)
         self.assertEqual(
             self.effective()["services"]["users"]["environment"]["AUTH_CLOCK_SKEW_SECONDS"], "17"
         )
@@ -253,18 +254,26 @@ class ComposeRefreshTests(unittest.TestCase):
                 "COMPOSE_PATH_SEPARATOR": ";",
             },
         ):
-            NETWORK.prepare(self.root, [])
-        NETWORK.prepare(self.root, [])
+            NETWORK.prepare(self.root)
+        NETWORK.prepare(self.root)
         self.assertEqual(
             self.effective()["services"]["users"]["environment"]["AUTH_CLOCK_SKEW_SECONDS"], "17"
         )
 
-    def test_failure_does_not_modify_environment_or_legacy(self):
+    def test_missing_host_address_does_not_modify_environment(self):
+        original = self.env.read_bytes()
+        self.address.side_effect = ValueError("No usable physical host IPv4")
+        with self.assertRaisesRegex(ValueError, "No usable physical"):
+            NETWORK.prepare(self.root)
+        self.assertEqual(self.env.read_bytes(), original)
+
+    def test_invalid_port_does_not_modify_environment_or_legacy(self):
         legacy = self.legacy()
+        self.configure(GATEWAY_HOST_PORT="0")
         original = self.env.read_bytes()
         overlay = legacy.read_bytes()
-        with self.assertRaisesRegex(ValueError, "No usable LAN"):
-            NETWORK.prepare(self.root, [])
+        with self.assertRaisesRegex(ValueError, "Unrecognized legacy"):
+            NETWORK.prepare(self.root)
         self.assertEqual(self.env.read_bytes(), original)
         self.assertEqual(legacy.read_bytes(), overlay)
 
@@ -272,7 +281,7 @@ class ComposeRefreshTests(unittest.TestCase):
         self.configure(DATA_BIND_ADDRESS="0.0.0.0")
         before = self.env.read_bytes()
         with self.assertRaisesRegex(ValueError, "loopback-only"):
-            NETWORK.prepare(self.root, [])
+            NETWORK.prepare(self.root)
         self.assertEqual(self.env.read_bytes(), before)
         self.configure(DATA_BIND_ADDRESS="127.0.0.1")
         legacy = self.legacy()
@@ -280,7 +289,7 @@ class ComposeRefreshTests(unittest.TestCase):
         model["services"]["users"]["volumes"][0]["source"] = "/tmp/custom-config.py"
         legacy.write_text(json.dumps(model))
         with self.assertRaisesRegex(ValueError, "Unknown service"):
-            NETWORK.prepare(self.root, [adapter()])
+            NETWORK.prepare(self.root)
 
 
 if __name__ == "__main__":
