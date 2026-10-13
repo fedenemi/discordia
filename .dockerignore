@@ -6,3 +6,10 @@
 **/.env
 **/.env.*
 !**/.env.example
+**/android
+**/ios
+**/.secrets
+**/.local
+**/*.keystore
+**/*.jks
+**/*.pem
