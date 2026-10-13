@@ -61,6 +61,80 @@ unavailable server/target, conflict, validation, and transport failures use safe
 client messages rather than upstream details. Stale-state command failures
 refresh access and roster observations.
 
+## Active bans and revocation
+
+The existing **Moderación** workspace opens on **Miembros** and offers a separate
+**Baneos activos** section on Web and Android. The catalog uses
+`GET /api/v1/servers/{server_id}/bans?limit=50&cursor=...`, returning
+`{server_id, bans, next_cursor}` with the existing nine-field ban objects.
+Pass the retained UUID cursor unchanged. Pages contain active bans in Servers'
+newest-first order and are current observations, not a frozen snapshot.
+`access_version` is not a catalog revision. Duplicate continuation identities,
+invalid cursors and cursor cycles discard accumulated pages; transient failures
+retain rows as stale and disable revocation until a successful refresh.
+
+The first page is read when the section opens or reopens, when its visible
+browser/native route regains focus, when Android returns to the foreground, and
+on **Actualizar baneos**. Focus refresh is suspended while the revocation
+confirmation covers the catalog. No polling or new realtime event is introduced.
+**Cargar más baneos** explicitly requests continuation. Names reuse Users' existing
+bounded lookup; each row shows the user's UUID, reason and creation date. Missing
+or unavailable names show **Nombre no encontrado** without disabling revocation.
+**Reintentar nombres** repeats enrichment only, not the catalog read. This fallback
+is specific to retained bans; creating a new ban still requires the named member
+selection documented above.
+
+Confirmation shows the name or fallback, UUID, reason and date, and explains
+that revocation permits a valid invitation but does not restore membership,
+roles or mutes. Submit the bodyless
+`DELETE /api/v1/servers/{server_id}/bans/{ban_id}` using the selected retained
+ban ID, never the user's current ban. The validated `200` must identify that row,
+preserve its creation audit, and contain both revocation audit fields. An
+idempotent acknowledgement may identify a different moderator as revoker.
+Servers authorizes each request using current active-server membership and
+owner, explicit administrator or `ban_members` authority; removed target
+membership and creation hierarchy are not revocation requirements.
+
+Both moderation commands share one dispatch gate. A pending or unresolved intent
+prevents choosing the other command. Timeout, transport failure, malformed success
+and unclassified write responses preserve the selected ban as uncertain. There
+is no automatic replay; **Reintentar la misma acción** sends the same DELETE.
+Catalog absence or `404` cannot establish successful revocation. Closing/reopening
+preserves the memory-only intent; changing logical login, server, capability or
+adapter retires it and ignores late results. An abort cannot undo server work.
+A confirmed revocation removes that ID immediately and refreshes the catalog;
+a failed follow-up read does not erase the success notice or revive the row.
+Definite permission/unavailability failures retire protected moderation content
+and request fresh server navigation without ending the Users login.
+
+Web uses a native dialog with Escape cancellation and focus restoration. Android
+uses a native modal whose Back action cancels before dispatch or closes the view
+of an uncertain intent. Pending work cannot be cancelled as though the write
+were undone. Both platforms retain loading, empty, partial, stale and safe error
+feedback. These client changes introduce no environment variables, migrations,
+backend contracts or dependencies.
+
+### Ban Gateway assertion
+
+From the App repository root, using Node 22.22.3 and npm 11.19.0:
+
+```sh
+bash scripts/assert-ban-gateway-contract.sh \
+  ../discordia-infra/.env ../discordia-infra/compose.test.yaml \
+  /path/to/servers-checkout-with-DIS-214-and-DIS-280
+```
+
+The runner reuses the maintained HTTP fixture isolation from the role assertion,
+uses fresh auth keys and temporary PostgreSQL data, and builds the selected
+Servers checkout with current Users and Gateway. It consumes the production
+Shared session and moderation adapters. It tests named catalog reads, ban-only
+moderator authority, ordinary-member denial, cross-moderator revocation/replay,
+absence of automatic membership, invitation rejoin and retained-ID isolation
+from a replacement ban. Credentials and invitation tokens are not logged.
+Task containers and image tags are removed after the run; failures retain private
+diagnostic files. This transport assertion does not establish browser/device UI
+acceptance or asynchronous eviction behavior.
+
 ## Access loss and asynchronous eviction
 
 A ban removes server membership, not the Users login. The client keeps its active
@@ -73,6 +147,41 @@ and command denials continue through the existing conversation and voice cleanup
 paths. Invitation redemption checks the active ban at Servers.
 
 ## Verification record
+
+### DIS-215 — 2026-10-12
+
+Validated uncommitted task source on `feature/DIS-215`, based on App `2a96553`
+(the DIS-213 moderation prerequisite). The isolated HTTP assertion used Servers
+`ba4b00b6e13ef3b907e9bd7f39f28e96623622eb` (DIS-280 including DIS-214),
+Users `d1018cf93c0bf4e821590b08554e73b5562c6f1b`, and Gateway
+`5053e21d4c9a297a7fbac26f81e9d49d14b469a6`.
+
+- `npm run validate` passed with Node 22.22.3: formatting, lint, type checks,
+  1,343 Shared tests, 207 Web tests, 226 Mobile tests, Web production build, and
+  Android/iOS Expo exports. Existing build warnings concern the Web chunk size
+  and conflicting color environment settings.
+- `bash scripts/assert-ban-gateway-contract.sh ../discordia-infra/.env
+../discordia-infra/compose.test.yaml /tmp/dis215-servers-validation` exited 0.
+  The real production adapter verified empty/list/name responses, missing-profile
+  fallback, ban-only authority, ordinary denial, cross-moderator replay, no
+  automatic membership, invitation rejoin and replacement-ban isolation.
+- `npm run test --workspace=discordia-web --
+src/features/servers/ModerationPanel.test.tsx` passed all 12 tests, including
+  suspension of focus reads during confirmation and Escape focus restoration.
+- A background in-app browser exercised a fresh disposable fixture through the
+  real Gateway and a loopback Vite proxy. The catalog displayed the name, UUID,
+  reason and date. Cancellation restored focus to the retained row action;
+  confirmation removed the row and displayed the successful revocation and
+  empty-catalog feedback. Confirmation and result screenshots were reviewed.
+  Unrelated realtime participant connections are outside the HTTP-only fixture.
+- `git diff --check` and `bash -n scripts/assert-ban-gateway-contract.sh` passed.
+
+The temporary browser, development server, isolated containers, images and
+Servers validation worktree were removed after verification. No backend source,
+environment variables, migrations or dependencies changed. No Linear state update
+was performed.
+
+### DIS-213 — 2026-10-11
 
 Implementation base: App `main` at `6a82a08`, in the DIS-213 App worktree on
 `feature/DIS-213`. Integration uses the Servers DIS-278 integration worktree at
