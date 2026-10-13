@@ -20,6 +20,16 @@ npm run dev:web
 
 In another terminal, run `npm run dev:mobile` for Expo or `npm run android` to open Android. Install dependencies only at the repository root. Each application imports `@discordia/shared` directly; it does not need a separate shared-package build.
 
+For a standalone APK to copy to a physical Android phone, run
+`bash scripts/local-up.sh` from the compatible Infra checkout. Its Docker builder
+uses this App source context, bundles the resolved public Gateway URL, enables
+HTTP only in the disposable local testing native project, and exports a signed
+testing APK. Metro and host Node/Java/SDK installations are not required.
+The wrapper prints its absolute output path; rerun and reinstall after source or
+LAN address changes. This local signing key and HTTP policy are unsuitable for
+public distribution. See [Infra LAN setup](../discordia-infra/docs/local-infrastructure.md#lan-refresh-and-android-testing)
+for configuration and physical-phone smoke checks.
+
 The root install applies two version-pinned security backports for transitive packages without published fixes. The audit gate runs regression checks against the installed code before accepting those advisories; remove each backport and its exact audit exception when a fixed upstream version is adopted.
 
 Web and Mobile login, registration, password-recovery request, and password reset call their approved Users contracts through the configured Gateway. Recovery proof is read from the email-link fragment, removed from platform navigation, kept only in memory, and never creates a session after reset. Mobile requests response-body refresh-token delivery, keeps the refresh token in the native secure store, restores and renews the session through the Gateway, and revokes it before local logout. The email opens Web at `/password-recovery`; that page can explicitly pass the proof to Mobile through `discordia://reset-password`. Physical-device acceptance of the handoff remains pending. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
