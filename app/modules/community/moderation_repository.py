@@ -78,7 +78,9 @@ class SqlAlchemyModerationRepository:
         """Acquire the common community mutation fence before authority reads."""
         return (
             await self._session.scalar(
-                select(Server.id).where(Server.id == server_id).with_for_update()
+                select(Server.id)
+                .where(Server.id == server_id, Server.deleted_at.is_(None))
+                .with_for_update()
             )
             is not None
         )
