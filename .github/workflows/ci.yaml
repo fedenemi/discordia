@@ -52,7 +52,7 @@ jobs:
       - name: Assert development Compose contract
         run: bash scripts/assert-compose-contract.sh .env.example compose.yaml
 
-      - name: Verify local LAN refresh and migration
+      - name: Verify localhost preparation and legacy migration
         run: python3 -m unittest discover -s tests -p 'test_local_network.py'
 
       - name: Check out gateway repository

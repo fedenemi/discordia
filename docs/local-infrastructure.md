@@ -15,7 +15,7 @@ the production deployment definition.
 | Gateway | Backend services, Users public verification key; rate-limit counters stay in Kong memory |
 | Web | Gateway public URL embedded in the build |
 | Backoffice | Gateway public URL embedded in the build |
-| Local image origin | Persistent create-only avatar and server-icon storage; public image delivery on loopback |
+| Local image origin | Persistent create-only avatar and server-icon storage; public image delivery on the host client port |
 
 The mobile client runs through Expo outside Compose. WebRTC media travels
 between clients, so there is no Voice or LiveKit container.
@@ -52,9 +52,9 @@ to immutable `/avatars/` and `/server-icons/` paths. The named volume survives
 `docker compose down`. Complete service-specific Cloudinary credentials select
 the external provider instead.
 
-Containers use internal DNS names. Host processes use loopback ports. API and
-data bind addresses remain separate so exposing an API for mobile testing does
-not expose a database.
+Containers use internal DNS names. Host processes use published ports. Gateway,
+Web and image listeners use CLIENT_BIND_ADDRESS; diagnostic API and data ports
+remain on their separate loopback bind addresses.
 
 The shared internal header name follows the same mapping. Compose requires the
 single-line runtime-only credential before starting Servers, Communications, or
@@ -134,77 +134,58 @@ forwarding is unavailable, use a reachable host address for the Gateway and
 configure that same URL in the app. Never publish database ports to make the
 device connect.
 
-## LAN refresh and Android testing
+## Localhost and Android testing
 
-Use `bash scripts/local-up.sh` for every LAN startup. `LOCAL_LAN_ENABLED`
-defaults to `false`; enabling it adds exact LAN listeners for Gateway, Web,
-and CDN alongside loopback. Windows adapter discovery runs through PowerShell
-under WSL. Linux discovery requires `ip` and a physical network device.
-Preferred default-route metrics select the adapter; unresolved ties require
-`LOCAL_LAN_INTERFACE` or an owned `LOCAL_LAN_IP_OVERRIDE`. The script does not
-change firewall rules or prove another device can reach the host.
+Run `bash scripts/local-up.sh` to start the stack and build the standalone APK.
+Open Web at `http://localhost:18008`; Web calls `http://localhost:18006` so
+refresh cookies remain on the same site. The APK connects directly to the PC's
+current physical IPv4 at port `18006`. New avatar/icon URLs use that IPv4 at
+port `18009`; both the PC browser and phone can load them. Custom host ports work.
+Invitation and recovery email links use the desktop Web URL on localhost.
 
-One address supplies the Web Gateway build argument, CDN public URLs, cookie
-and Gateway origins, invitation links, and recovery links. Custom browser
-origins survive. Users and Servers receive `CDN_ALLOWED_LAN_IPV4`; Servers also
-receives `INVITATIONS_ALLOWED_LAN_IPV4`. These opt-ins allow only that exact host
-and are forbidden in production. Uploads continue over private Compose DNS.
+Gateway, Web and images bind to `0.0.0.0`, while diagnostic API and data ports
+remain on `127.0.0.1`. Docker no longer binds to a DHCP-specific IP, and no
+persistent LAN mode or adapter/IP override is required. `CLIENT_BIND_ADDRESS`
+selects client listeners in Compose; the wrapper sets it to `0.0.0.0`.
+It removes retired `LOCAL_LAN_ENABLED`, `LOCAL_LAN_INTERFACE` and
+`LOCAL_LAN_IP_OVERRIDE` entries from `.env` and ignores them in the shell.
 
-Startup recognizes the historical `.env.lan-compose.yaml` overlay as enabled
-when no explicit mode exists. It verifies its three same-address listeners,
-removes only those listeners, CDN public overrides, and recognized historical
-configuration-file mounts from a generated copy, and preserves APK and unrelated
-mounts. Unknown shapes or config mounts stop migration. Compose parses the copy
-without interpolation; historical Python files and the original overlay remain
-untouched. Immutable generated overlays live under `.local`; `.env` is replaced
-atomically after effective binding validation, with its first original saved as
-`.env.before-lan`. A per-checkout lock covers preparation, startup and APK publication.
+The address is resolved during startup for the APK build and public image URLs.
+Under WSL, Windows supplies the physical IPv4 adapter with a default gateway
+and the lowest interface metric; Linux uses its default-route source address.
+This does not change firewall rules or prove phone reachability. The phone must
+reach the PC over the network, and the host firewall must allow Gateway/image
+ports. USB and ADB forwarding are not required.
 
-Caller-provided Compose overrides retain their order. Startup persists
-`COMPOSE_FILE` and its standard `COMPOSE_PATH_SEPARATOR` together, including
-shell-only selections on fresh setup. A filename prefix alone does not identify
-an owned overlay: unrelated files and edited generations remain inputs, and
-conflicting listeners produce an error instead of silently discarding settings.
+Previously generated address-specific overlays are replaced. The historical
+`.env.lan-compose.yaml` is copied without its old listeners, CDN overrides or
+recognized service config mounts; originals remain intact. Unknown mounts and
+conflicting user listeners still stop preparation. Credentials, keys, feature
+switches, custom origins, persistent volumes and unrelated overrides are preserved.
+Immutable overlays stay under `.local`; `.env` is replaced atomically after
+validation, and `.env.before-lan` remains the original rollback point.
+The startup lock covers preparation, service recreation and APK publication.
 
-The wrapper builds the App context selected by the effective Web service, using
-its `apps/mobile/Dockerfile.local`. Worktrees must select the corresponding
-Users, Servers and App build contexts through an ignored Compose override;
-unaffected services can use their maintained checkouts. The normal sibling layout
-needs no context override. Do not mount copied service source as configuration.
+The builder uses the App context selected by the effective Web service and its
+`apps/mobile/Dockerfile.local`. Worktrees must select maintained sibling service
+and App contexts through an ignored override. Native generation, testing-only
+HTTP permission and debug signing happen in the disposable builder; Metro is
+not required. The APK is published to `.local/android/discordia-local.apk`, with
+its endpoint and source revision in `build-info.json`. A failed build does not
+replace the existing APK. Rebuild and reinstall after IPv4, source or port changes.
 
-The Android builder uses Node 22.22.3, npm 11.19.0, Java 17, SDK/build tools 36,
-the locked native NDK and Docker caches. Native generation and testing-only HTTP
-manifest changes happen inside the disposable builder. JavaScript is bundled,
-and the generated local debug key signs the standalone APK. Signature, ARM native
-libraries, bundled Gateway URL and packaged HTTP policy are checked before export.
-Private dotenv and generated native/signing files are excluded from the build context.
+Smoke test on a physical phone with the newly installed APK:
 
-The APK is atomically published to `.local/android/discordia-local.apk`;
-`build-info.json` beside it records its public endpoint, source revision and dirty
-state. A failed build returns failure without advertising or replacing the old
-APK. Transfer is manual; rerun and reinstall after DHCP or App source changes.
-Direct Compose startup does neither discovery nor APK generation. Loopback mode
-builds an APK, but a physical phone needs LAN mode or explicit USB forwarding.
+1. Launch without Metro, log in, reopen, and verify session restoration.
+2. Exchange a WebSocket message with Web in an authorized channel.
+3. Upload a new avatar and server icon and load both on phone and Web.
+4. Open generated invitation/recovery links on the PC and verify localhost URLs.
+5. After the PC IPv4 changes, rerun the wrapper and reinstall the rebuilt APK.
 
-To disable LAN, set `LOCAL_LAN_ENABLED=false` and rerun. For configuration rollback,
-stop the stack without removing volumes, retain the current ignored files, then
-restore `.env.before-lan` and its original overlays. The historical address may
-no longer work. Existing stored image URLs are not rewritten; create new uploads
-to verify the new origin. Do not delete volumes or change database roles to work
-around an unrelated schema/version mismatch.
-
-Physical-phone smoke test on the same LAN, with the newly copied APK:
-
-1. Install and launch with Metro stopped; confirm Gateway reachability.
-2. Register or log in, close/reopen, and verify restoration and authenticated HTTP.
-3. Enter an authorized text channel and exchange a WebSocket message with Web.
-4. Upload a new avatar and create a server with a new icon; load both on phone and Web.
-5. Generate an invitation and recovery email; check the current Web link address.
-6. Repeat after a host address change and APK rebuild/reinstallation.
-
-Record device/Android version, APK identity, endpoint and outcomes without
-credentials, message content or recovery proofs. Physical AC3 and APK installation
-evidence remain pending until this test is performed.
+Previously stored LAN image URLs are not rewritten; upload new images to verify
+the current origin. Rollback requires stopping without removing volumes and
+restoring the saved environment and original overlays. Do not delete data or
+change database roles to resolve a schema/version mismatch.
 
 ## Startup and health
 
