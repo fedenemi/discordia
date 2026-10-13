@@ -85,8 +85,8 @@ consumes this capability; no administrative UI or new service boundary is introd
 
 `GET /api/v1/servers/{server_id}` returns a server-owned navigation contract:
 `categories` plus channels that each carry `category_id`, current `topic`, and
-optimistic `version`, as well as `can_delete_channels` and `can_manage_messages`
-for the current member.
+optimistic `version`, as well as `can_delete_channels`, `can_manage_messages`, and
+`can_ban_members` for the current member.
 Categories are listed in stable creation order so a client can reconstruct
 groups after a reload. General is synthetic rather than a `categories` row:
 `category_id: null` places a channel there. Servers derives the channel-deletion
@@ -105,6 +105,12 @@ for a foreign message. Clients may expose author-owned deletion independently of
 the hint. A later permission change appears on the next navigation read; an earlier
 true hint never authorizes a mutation. Older clients ignore the additive field,
 and newer clients must treat its absence from an older server as no moderation hint.
+
+The ban hint uses that same effective-grant read: current owner, explicit
+administrator, or `ban_members` is sufficient without `view_channels`. It does
+not decide hierarchy or target state and cannot authorize a command. The ban
+service rechecks those facts at execution time; role-management authority alone
+does not provide ban capability. Fresh navigation rechecks membership and grants.
 
 ### Staff suspension
 
@@ -208,6 +214,112 @@ and inserts one `servers.permissions_changed.v1` outbox row in the same transact
 The underlying role grants are never edited. See the
 [temporary member mute decision](adr/0005-temporary-member-mutes.md).
 
+## Durable server bans
+
+The dedicated `community/bans_router.py` exposes creation, revocation, active
+catalogs and current-user-ban reads under the existing protected Gateway prefix.
+`community/moderation.py` and
+`community/moderation_repository.py` share current actor and target hierarchy facts
+with mutes; ban transport has its own safe failures and non-cacheable validation.
+The [public ban contract](../README.md#server-bans) defines bodies and responses.
+
+Ban creation locks an active server before mutable actor, retry and target reads,
+then locks the user's current membership. This is the same server-first fence used
+by invitation redemption, role mutations and suspension. A command targets that
+current incarnation, even after leave/rejoin. Self/owner guards and strict hierarchy
+apply to creation; administrator capability does not bypass hierarchy. A read checks
+active-server actor membership and capability without requiring the deleted target.
+
+Active-ban catalogs reuse that current-actor policy before resolving a same-server
+retained UUID cursor. The adapter reads active rows in descending `(created_at, id)`
+order through the existing server/creation/ID index, with one lookahead row.
+Revoked anchors still identify their immutable creation position; only returned
+rows require `revoked_at IS NULL`. These reads acquire no row locks and commit no
+changes. Each page is a current observation, not a cross-request snapshot or an
+authorization lease. Revocation does not advance `access_version`, so that value
+cannot version the catalog. Unknown or foreign anchors return the same safe 422.
+
+Retained `(server_id, created_by_user_id, request_id)` identity is checked after
+current actor authorization but before current target lookup. Exact target and
+normalized-reason replay returns the original row without a second mutation;
+different input or another active command conflicts. A replay of a later-revoked
+row reports that row and cannot reapply moderation. Ban audit is user-scoped and
+survives membership deletion; role assignments and temporary mutes cascade with
+the removed incarnation.
+
+One transaction inserts `ServerBan`, deletes the membership, advances
+`Server.access_version` once, and stages one `servers.membership_changed.v1`
+outbox row. Its unchanged payload contains `server_id`, `user_id`, the removed
+`membership_id`, `present: false`, `access_version`, `actor_id`, and `changed_at`.
+Audit reasons remain solely in the ban table. Session closure on failure rolls
+back all four effects. A redemption ordered before the ban may return existing
+membership, which the subsequent ban removes; a redemption ordered after commit
+fails the existing ban check before creating membership or consuming a use.
+
+Revocation locks the active server before reading current actor authority and
+locking the same-server ban by its retained ID. Any current owner, administrator,
+or ban-members moderator may revoke a ban; neither its original creator nor the
+deleted target's hierarchy limits this operation. The first transition writes
+the paired revocation timestamp and actor, with time no earlier than creation.
+An authorized repeat preserves the first audit, including after rejoin or a
+replacement ban. A foreign or unknown ID remains non-discoverable. Commit
+precedes the response, and failed writes or commits roll back both audit fields.
+
+Revocation changes no membership, assignments, mutes, invitation uses, access
+version or outbox rows. No existing access is restored by changing ban audit:
+the user must redeem a still-valid invitation. Redemption's server-first fence
+orders its active-ban check with revocation: before revocation it fails without
+a use; after commit it may create a new incarnation, current default assignment,
+use count, version increment and ordinary membership-present event atomically.
+The original ban-creation retry still returns its revoked row rather than
+removing the new membership. The retained ban ID prevents a delayed revocation
+from lifting a different, newer ban.
+
+```mermaid
+sequenceDiagram
+    actor Moderator
+    actor Member as Banned user
+    participant Gateway
+    participant Servers
+    participant DB as PostgreSQL
+    participant Worker as Existing outbox worker
+    participant Broker as RabbitMQ
+    participant Communications
+    participant Notifications
+    Moderator->>Gateway: POST server bans with user and request ID
+    Gateway->>Servers: Validated current session and trusted actor
+    Servers->>DB: Lock active server, authorize, check retry and target hierarchy
+    Servers->>DB: Commit ban, membership deletion, version and removal intent
+    Servers-->>Gateway: 201 committed or 200 exact replay
+    Gateway-->>Moderator: Retained ban result
+    Note over Servers,DB: Fresh access denies membership; invitation redemption shares this fence.
+    Worker->>DB: Claim committed intent
+    Worker->>Broker: Publish stable membership_changed event, present=false
+    Broker->>Communications: Existing removal consumer closes user's local sockets
+    Broker->>Notifications: Versioned removal deactivates read scope
+    Note over Worker,Notifications: At-least-once delivery; API success does not await consumer completion.
+    Moderator->>Gateway: DELETE server bans by retained ban ID
+    Gateway->>Servers: Validated current session and trusted actor
+    Servers->>DB: Lock active server, authorize actor, lock scoped ban
+    Servers->>DB: Commit paired revocation audit, or checked unchanged replay
+    Servers-->>Gateway: 200 retained revoked ban
+    Gateway-->>Moderator: First revocation audit
+    Note over Servers,DB: Revocation adds no membership, version or event.
+    Member->>Gateway: Redeem a valid invitation
+    Gateway->>Servers: Validated user and invitation bearer
+    Servers->>DB: Lock server then invitation; recheck validity and active ban
+    Servers->>DB: Commit new membership, default role, use, version and join intent
+    Servers-->>Gateway: 201 new membership incarnation
+    Worker->>DB: Claim committed join intent
+    Worker->>Broker: Publish membership_changed event, present=true
+    Broker->>Notifications: Project new membership at its committed version
+```
+
+This adds no migration, runtime setting or consumer. The publisher can retry a
+stable event after failure, and broker downtime delays downstream cleanup.
+Rolling back endpoint code retains committed bans, revocations, removals, joins and
+pending events; it does not compensate completed moderation or membership changes.
+
 ## Role administration
 
 Role creation, catalog, default selection, permission replacement, member
@@ -286,9 +398,12 @@ The bodyless `GET /api/v1/servers/{server_id}/members` and
 mounted beside the existing community router under the protected Gateway
 prefix. `community/member_reads_router.py` validates the bounded query and
 passes only Gateway's trusted actor ID. `community/member_reads.py` authorizes
-that actor before resolving a cursor or selected membership. Current owners,
-explicit administrators, and members with `manage_roles` may read; the
-mutation grant ceiling is not a read restriction. A missing, suspended, or
+that actor before resolving a cursor or selected membership. Roster enumeration
+admits current owners, explicit administrators, and members with `manage_roles`
+or `ban_members`. Selected-member role and permission-detail reads remain limited
+to owner, administrator, or `manage_roles` authority, as does member-by-role listing.
+The mutation grant ceiling is not a read restriction. Roster entries remain identity-only;
+ban-only access never discloses privileged role metadata. A missing, suspended, or
 inaccessible server and a nonmember actor return the same server 404. The
 selected membership is looked up inside that server after authorization, so
 foreign, departed, or old-incarnation IDs remain a non-disclosing member 404.

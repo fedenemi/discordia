@@ -1,6 +1,7 @@
 """Load typed application, database, migration, health, and service configuration."""
 
 import re
+from ipaddress import IPv4Address
 from typing import Annotated
 
 from pydantic import (
@@ -11,6 +12,7 @@ from pydantic import (
     HttpUrl,
     SecretStr,
     StringConstraints,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -23,6 +25,26 @@ PostgresRoleName = Annotated[
 ]
 
 _HTTP_TOKEN_PATTERN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+
+
+def validate_lan_ipv4(value: str) -> str:
+    """Permit an exact opt-in development host without opening arbitrary HTTP URLs.
+
+    Infra checks host ownership before startup. Servers verifies unicast IPv4
+    syntax and exact URL equality; production rejects the opt-in separately.
+    """
+    if not value:
+        return value
+    address = IPv4Address(value)
+    if (
+        address.is_loopback
+        or address.is_link_local
+        or address.is_multicast
+        or address.is_unspecified
+        or address.is_reserved
+    ):
+        raise ValueError("LAN address must be a usable unicast IPv4 address")
+    return str(address)
 
 
 class DatabaseSettings(BaseModel):
@@ -107,21 +129,37 @@ class InvitationSettings(BaseModel):
 
     Omission disables only new link creation, preserving existing deployments and
     metadata/revocation access. HTTPS protects shared links; HTTP is accepted only
-    for loopback development. A query or fragment would make bearer placement
-    ambiguous, and URL credentials must never become part of a shared invitation.
+    for loopback development or one exact opted-in LAN host, never an arbitrary
+    insecure public destination. Production rejects the LAN opt-in. A query or
+    fragment would make bearer placement ambiguous, and URL credentials must
+    never become part of a shared invitation.
     """
 
+    allowed_lan_ipv4: str = ""
     landing_url: HttpUrl | None = None
+
+    _validate_lan_address = field_validator("allowed_lan_ipv4")(validate_lan_ipv4)
 
     @field_validator("landing_url")
     @classmethod
-    def validate_landing_url(cls, value: HttpUrl | None) -> HttpUrl | None:
+    def validate_landing_url(cls, value: HttpUrl | None, info: ValidationInfo) -> HttpUrl | None:
+        """Keep invitation bearers on a configured, unambiguous client origin.
+
+        HTTP remains restricted to loopback or the exact local testing opt-in.
+        The enclosing runtime settings reject that opt-in in production, even
+        when no link is configured. Queries/fragments would conflict with the
+        fragment bearer produced by the invitation service.
+        """
         if value is not None and (
             value.username is not None
             or value.password is not None
             or value.query is not None
             or value.fragment is not None
-            or (value.scheme != "https" and value.host not in {"localhost", "127.0.0.1", "[::1]"})
+            or (
+                value.scheme != "https"
+                and value.host
+                not in {"localhost", "127.0.0.1", "[::1]", info.data.get("allowed_lan_ipv4", "")}
+            )
         ):
             raise ValueError(
                 "Invitation landing URL requires HTTPS and no credentials/query/fragment"
@@ -233,9 +271,12 @@ class Settings(BaseSettings):
     invitations: InvitationSettings = Field(default_factory=InvitationSettings)
     rabbitmq: RabbitMqSettings | None = None
     cloudinary: CloudinarySettings | None = None
+    cdn_allowed_lan_ipv4: str = ""
     cdn_upload_url: AnyHttpUrl | None = None
     cdn_public_url: AnyHttpUrl | None = None
     cdn_upload_credential: SecretStr | None = None
+
+    _validate_lan_address = field_validator("cdn_allowed_lan_ipv4")(validate_lan_ipv4)
 
     @field_validator("cloudinary", mode="before")
     @classmethod
@@ -255,12 +296,24 @@ class Settings(BaseSettings):
 
     @field_validator("cdn_upload_url", "cdn_public_url")
     @classmethod
-    def local_cdn_url_must_be_safe(cls, value: AnyHttpUrl | None) -> AnyHttpUrl | None:
+    def local_cdn_url_must_be_safe(
+        cls, value: AnyHttpUrl | None, info: ValidationInfo
+    ) -> AnyHttpUrl | None:
+        """Separate private upload DNS from explicitly opted-in LAN delivery.
+
+        Only the public URL can match the selected LAN host. Preserve existing
+        internal Compose host support and credential-free URLs; configuration
+        never enables the local storage provider in production.
+        """
         if value is None:
             return None
         local_host = value.host in {"localhost", "127.0.0.1", "[::1]"} or (
             "." not in value.host and re.fullmatch(r"[A-Za-z0-9-]+", value.host) is not None
         )
+        if info.field_name == "cdn_public_url" and value.host == info.data.get(
+            "cdn_allowed_lan_ipv4", ""
+        ):
+            local_host = True
         if (
             value.username is not None
             or value.password is not None
@@ -287,7 +340,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_runtime_credentials(self) -> "Settings":
-        """Validate production ingress and keep each icon provider configuration complete."""
+        """Keep production ingress trusted and local icon configuration complete.
+
+        Local upload URL, public URL and credential form one provider group;
+        partial configuration is a setup error. Production/render reject that
+        provider and both exact LAN opt-ins, including unused opt-ins, because
+        local HTTP delivery is deliberately confined to development.
+        """
         if (
             self.environment.casefold() in {"production", "render"}
             and not self.gateway.service_credential.get_secret_value()
@@ -306,4 +365,8 @@ class Settings(BaseSettings):
             value is not None for value in local_cdn_values
         ):
             raise ValueError("Local CDN server icon storage is unavailable in production")
+        if self.environment.casefold() in {"production", "render"} and (
+            self.cdn_allowed_lan_ipv4 or self.invitations.allowed_lan_ipv4
+        ):
+            raise ValueError("Production Servers cannot allow a local LAN origin")
         return self

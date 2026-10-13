@@ -646,10 +646,14 @@ scope, hierarchy, delegation ceilings, optimistic versions, and
 operation-specific guards still apply. The response contains no profile, email,
 account state, mute reason, or assignment audit fields.
 
-Only a current owner, explicit administrator, or member with `manage_roles`
-may use these reads. The mutation delegation ceiling does not restrict this
-metadata access. Each continuation rechecks current actor membership and
-authority before resolving the cursor or selected target. A missing,
+Roster enumeration admits a current owner, explicit administrator, or member
+with `manage_roles` or `ban_members`. A ban-only moderator receives only the
+existing membership and user references, including unassigned members. It grants
+no access to selected-member roles or permission presentation, or to member-by-role
+listing: those reads still require owner, administrator, or `manage_roles` authority.
+The mutation delegation ceiling does not restrict these reads. Each continuation
+rechecks current actor membership and authority before resolving the cursor or
+selected target. A missing,
 inaccessible, or suspended server and a nonmember actor return
 `404 {"detail":"Server not found"}`; a current member without read authority
 returns `403 {"detail":"Missing required permission"}`. After those checks,
@@ -702,9 +706,9 @@ contract is in [ADR 0007](docs/adr/0007-role-administration-contract.md).
 #### Denials and caching
 
 A missing, inaccessible, or suspended server and a nonmember all receive the
-same `404 {"detail":"Server not found"}`. A reader without owner,
-administrator, or `manage_roles` authority, or a mutation actor who lacks its
-required authority or fails its grant ceiling, receives
+same `404 {"detail":"Server not found"}`. A reader without the endpoint's
+required authority (roster enumeration also admits `ban_members`), or a mutation
+actor who lacks its required authority or fails its grant ceiling, receives
 `403 {"detail":"Missing required permission"}`. Read authority does not use
 the mutation grant ceiling. An authorized
 selection request for a missing or foreign role receives
@@ -803,8 +807,8 @@ separately by DIS-242; Web and Android do not consume this administrative endpoi
 
 `GET /api/v1/servers/{server_id}` returns categories and each channel's current
 `category_id`, `topic`, and `version`, so a client can regroup navigation after
-a reload. The response also includes `can_delete_channels` and
-`can_manage_messages` booleans for the authenticated member. Message moderation
+a reload. The response also includes `can_delete_channels`, `can_manage_messages`,
+and `can_ban_members` booleans for the authenticated member. Message moderation
 is true for the current owner, an administrator, or a member holding both
 `view_channels` and `manage_messages`; sending permission is not required, and
 the two grants may come from different assigned roles. These are current UI
@@ -813,6 +817,13 @@ authorship/moderation for every message deletion. Author-owned deletion does not
 require the moderation hint. Responses use `Cache-Control: no-store`; role changes
 appear on the next navigation read. Clients consuming this additive field should
 treat its absence from an older backend as no moderation hint.
+
+Ban capability is true for the current owner, an explicit administrator, or a
+member with `ban_members`, without requiring `view_channels`. It is a presentation
+hint, not a lease or a decision about any target: the ban command rechecks current
+permission, hierarchy, and target state. Role-management authority alone does not
+grant this capability. A fresh read reflects committed grant or membership changes.
+Clients treat an absent `can_ban_members` field from an older backend as false.
 
 Verify navigation, caller-specific hints, forged identity rejection, and grant
 revocation with real Users sessions through Gateway:
@@ -883,6 +894,110 @@ member see permitted channels and listen in permitted voice rooms. Publication
 of `servers.permissions_changed.v1` is implemented, but Communications consumption
 and active connection revalidation belong to DIS-217. Web and Mobile controls
 belong to DIS-218. See the [temporary mute decision](docs/adr/0005-temporary-member-mutes.md).
+
+## Server bans
+
+Current owners, explicit administrators, and members with `ban_members` may use
+`POST /api/v1/servers/{server_id}/bans` through Gateway. The strict body contains
+`user_id` and `request_id` UUIDs plus an optional `reason` of at most 500 characters.
+Reasons are trimmed, blank becomes null, and null bytes are rejected. Gateway
+supplies the actor; the body cannot supply authority or trusted identity fields.
+
+The target is the user's current membership and roles when the command executes.
+Leaving and rejoining after selection does not protect the new membership. Self
+and owner targets are prohibited. Non-owner moderators, including administrators,
+must strictly outrank the target: positive lower role positions are stronger,
+while position zero and unassigned members rank last. Ownership bypasses only
+the ordinary hierarchy comparison, never the self/owner guard.
+
+Creation returns `201` with `id`, `server_id`, `user_id`, `created_by_user_id`,
+`request_id`, normalized `reason`, `created_at`, `revoked_at`, and
+`revoked_by_user_id`. An exact retry by the same current authorized actor returns
+the retained row with `200`, even though the target membership was deleted. A
+changed target/reason for that request identity, or another command for an active
+ban, returns `409 {"detail":"Server ban command conflict"}`. A retained revoked
+row remains the retry result; replay never creates a replacement ban.
+
+`GET /api/v1/servers/{server_id}/bans/{user_id}/current` returns the active ban
+with `200` after fresh active-server membership and moderation-capability checks.
+It does not require target membership or apply creation hierarchy to deleted
+membership data. Missing or suspended servers, nonmember actors, missing targets
+and absent current bans use `404 {"detail":"Server ban unavailable"}`; capability
+or hierarchy denials use `403 {"detail":"Missing required permission"}`.
+Invalid body/path inputs return `422`. Successes and expected Servers errors use
+`Cache-Control: no-store`; Gateway keeps its existing session/ingress contract.
+
+`GET /api/v1/servers/{server_id}/bans` returns
+`{"server_id": "...", "bans": [...], "next_cursor": null}` with the existing
+nine-field ban representation. It includes only active bans, newest first by
+`created_at` then `id`. Query `limit` defaults to 50 and accepts 1–100; pass the
+returned UUID `next_cursor` unchanged as `cursor` to continue. Extra query
+parameters are rejected. An empty catalog has `bans: []` and `next_cursor: null`.
+
+Every page requires current active-server membership and owner, administrator,
+or `ban_members` authority, checked before cursor lookup. A missing or foreign-server
+cursor returns `422 {"detail":"Invalid server ban list cursor"}`; malformed
+queries return `422`, and permission/unavailability responses follow the current-ban
+read above. A revoked anchor remains usable because its creation position is retained.
+Pages are current observations, not a frozen snapshot: new bans require a first-page
+refresh and revocations may remove rows from later pages. The catalog does not use
+`access_version` as a revision, lock rows, change audit or membership, or emit events.
+Successes and expected errors remain non-cacheable.
+
+`DELETE /api/v1/servers/{server_id}/bans/{ban_id}` is bodyless and returns `200`
+with the same nine-field ban representation after commit. A current member of
+an active server with owner, explicit `administrator`, or `ban_members` authority
+may revoke any retained ban, including one created by another moderator. Actor
+authority is checked before resolving the scoped ban. The banned user's removed
+membership and role hierarchy are not revocation requirements.
+
+The first revocation writes `revoked_at` and `revoked_by_user_id` together and
+retains all creation audit and request identity. An authorized repeat returns
+the same audit, even when another moderator retries it. An unknown or foreign
+ban uses the same `404` above; missing capability uses `403`, and malformed path
+UUIDs use `422`. Identity, validation and domain errors remain non-cacheable.
+Revocation selects the ban ID rather than the user's current ban, so repeating an
+old request never lifts a later replacement ban.
+
+Revocation locks the active server before the retained ban and changes audit only.
+It does not create membership, restore assignments or mutes, consume invitation
+uses, advance `access_version`, or write an outbox event. After commit, a valid
+invitation may create a new membership with the then-current default role and its
+usual join event. Invalid, expired, revoked or exhausted invitations remain denied.
+A redemption ordered before revocation still sees the active ban and fails without
+consuming a use; one ordered after revocation may join. The original ban-creation
+request continues returning the retained revoked row without removing that new
+membership. A failed revocation transaction rolls back both audit fields.
+
+The server-first transaction commits the retained ban, membership deletion,
+cascading assignment/mute removal, one access-version increment, and one existing
+`servers.membership_changed.v1` intent with `present: false`. Invitation redemption
+uses the same lock and existing active-ban guard, so redemption ordered after
+the ban fails without consuming an invitation use. Reasons stay out of events.
+Current Servers decisions deny the removed member immediately after commit;
+Communications socket eviction and Notifications projection happen asynchronously.
+The existing Communications consumer closes all of that user's local sockets.
+Broker confirmation does not prove either consumer has finished.
+
+No new environment variable, dependency or migration is required. Endpoint rollback
+does not restore membership, change committed revocations, or delete pending events.
+Rolling back the catalog endpoint removes list availability without changing ban
+state. The canonical
+[ban transaction and delivery flow](docs/architecture.md#durable-server-bans)
+explains the lifecycle. Verify the full system with an initialized ignored Infra
+environment and Docker Desktop running:
+
+```bash
+bash scripts/assert-server-ban-contract.sh /absolute/path/to/discordia-infra
+```
+
+The runner invokes Infra's `local-up.sh` with a temporary normalized Compose
+definition: Servers and its migration service build from this worktree, other
+owners from the provided Infra definition. It isolates ports, image tags, networks
+and data volumes, uses real login/invitation/ban requests and RabbitMQ consumers,
+and removes only its own runtime. Failure diagnostics are retained privately.
+The same runner verifies revocation without access effects, invitation rejoin,
+fresh WebSocket subscription, and Notifications' new membership projection.
 
 ## Tests
 
@@ -956,7 +1071,11 @@ when configured. The local origin settings are rejected in production. See the
 Set `INVITATIONS_LANDING_URL=https://discordia-app.onrender.com/invite` in the Servers
 runtime environment. It is a non-secret client URL, including the landing route;
 local web development may use `http://localhost:5173/invite`. Existing query strings,
-fragments, credentials, and non-loopback HTTP are invalid. The setting is read at
+fragments and credentials are invalid. Non-loopback HTTP must match the exact
+`INVITATIONS_ALLOWED_LAN_IPV4` local testing opt-in; its blank default retains
+loopback-only HTTP. Local icon delivery uses the independent
+`CDN_ALLOWED_LAN_IPV4` opt-in. Both settings are forbidden in production, and
+Infra refreshes them before LAN startup. The setting is read at
 startup, so restart the service after changing it.
 
 Omitting the variable keeps existing deployments compatible: invitation creation

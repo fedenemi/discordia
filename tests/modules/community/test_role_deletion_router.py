@@ -186,10 +186,11 @@ async def test_identity_failures_on_valid_resource_path_are_noncacheable(client,
 
 
 async def test_error_cache_classification_does_not_expand_to_unrelated_paths(client):
-    response = await client.get(
+    # Navigation GET errors are scoped; an unsupported mutation is not.
+    response = await client.post(
         "/api/v1/servers/not-a-uuid", headers={"X-Discordia-User-Id": str(uuid4())}
     )
-    assert response.status_code == 422 and "Cache-Control" not in response.headers
+    assert response.status_code == 405 and "Cache-Control" not in response.headers
     response = await client.get(
         f"/api/v1/servers/{uuid4()}/roles/{uuid4()}/unrelated",
         headers={"X-Discordia-User-Id": str(uuid4())},
