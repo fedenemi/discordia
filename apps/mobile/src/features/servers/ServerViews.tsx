@@ -133,7 +133,7 @@ export function CreateServer({
   created,
 }: {
   cancel: () => void;
-  created: (server: ServerDetail) => void;
+  created: (server: ServerSummary) => void;
 }) {
   const form = useCreateServer(created, mobileServersAdapter, randomUUID);
   const [pickerError, setPickerError] = useState('');
