@@ -1,8 +1,11 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ModerationAdapter } from './moderation';
 import { useModerationScope } from './moderationScope';
 import { useModerationMembers } from './useModerationMembers';
 import { useBanMember } from './useBanMember';
+import { useActiveBans } from './useActiveBans';
+import { useRevokeBan } from './useRevokeBan';
+import type { ModerationScope, ScopeRef } from './moderationScope';
 
 /** Compose the current roster and one ban intent. Refresh is an observation after
  * the write, never its success criterion. Denied roster reads retire protected
@@ -14,6 +17,7 @@ export function useServerModeration(
   adapter: ModerationAdapter,
   enabled: boolean,
   refreshNavigation: () => void,
+  bansVisible = false,
 ) {
   const [denied, setDenied] = useState<object | null>(null);
   const scope = useModerationScope(serverId, adapter, enabled);
@@ -37,5 +41,90 @@ export function useServerModeration(
   const available = enabled && denied !== scope.scope;
   const banScope = useModerationScope(serverId, adapter, available);
   const ban = useBanMember(banScope.scope, banScope.ref, observed, changed);
-  return { members, ban, available };
+  const catalog = useBanCatalog(
+    banScope.scope,
+    banScope.ref,
+    bansVisible,
+    accessLost,
+  );
+  const actions = useSerializedModeration(banScope.scope, ban, catalog.revoke);
+  return { members, available, bans: catalog.bans, ...actions };
+}
+
+/** Both commands share one dispatch gate within a logical moderation scope.
+ * UI disabling alone cannot serialize same-turn calls. Retired scopes keep their
+ * own gate so a transport ignoring abort cannot block the next user's commands.
+ * An unresolved intent prevents selecting or submitting the other operation.
+ */
+function useSerializedModeration(
+  scope: ModerationScope,
+  ban: ReturnType<typeof useBanMember>,
+  revoke: ReturnType<typeof useRevokeBan>,
+) {
+  const gate = useMemo(
+    () => ({ busy: false, intent: null as 'ban' | 'revoke' | null }),
+    [scope],
+  );
+  useEffect(() => {
+    if (!ban.selected && !revoke.selected) gate.intent = null;
+  }, [gate, ban.selected, revoke.selected]);
+  const run = async (kind: 'ban' | 'revoke', action: () => Promise<void>) => {
+    if (gate.busy || (gate.intent !== null && gate.intent !== kind)) return;
+    gate.busy = true;
+    try {
+      await action();
+    } finally {
+      gate.busy = false;
+    }
+  };
+  return {
+    ban: {
+      ...ban,
+      select: (member: Parameters<typeof ban.select>[0]) => {
+        if (gate.busy || gate.intent === 'revoke') return;
+        if (ban.select(member)) gate.intent = 'ban';
+      },
+      cancel: () => cancelModerationIntent(gate, 'ban', ban),
+      submit: () => run('ban', ban.submit),
+      reconcile: () => run('ban', ban.reconcile),
+    },
+    revoke: {
+      ...revoke,
+      select: (selected: Parameters<typeof revoke.select>[0]) => {
+        if (gate.busy || gate.intent === 'ban') return;
+        if (revoke.select(selected)) gate.intent = 'revoke';
+      },
+      cancel: () => cancelModerationIntent(gate, 'revoke', revoke),
+      submit: () => run('revoke', revoke.submit),
+    },
+  };
+}
+
+function useBanCatalog(
+  scope: ModerationScope,
+  ref: ScopeRef,
+  visible: boolean,
+  accessLost: () => void,
+) {
+  const bans = useActiveBans(scope, ref, visible, accessLost);
+  const observed = useCallback(
+    (id: string) => {
+      bans.remove(id);
+      void bans.refresh();
+    },
+    [bans.remove, bans.refresh],
+  );
+  const revoke = useRevokeBan(scope, ref, observed, accessLost);
+  return { bans, revoke };
+}
+
+/** Cancellation releases the other operation only before a pending/uncertain write. */
+function cancelModerationIntent(
+  gate: { busy: boolean; intent: 'ban' | 'revoke' | null },
+  kind: 'ban' | 'revoke',
+  state: { cancel: () => void; busy: boolean; uncertain: boolean },
+) {
+  state.cancel();
+  if (!gate.busy && !state.busy && !state.uncertain && gate.intent === kind)
+    gate.intent = null;
 }

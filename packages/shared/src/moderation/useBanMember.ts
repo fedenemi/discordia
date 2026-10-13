@@ -109,6 +109,7 @@ function useBanSelection(
         return;
       attempt.current = null;
       update(() => ({ ...empty(scope), selected: member }));
+      return true;
     },
     [scope, update],
   );

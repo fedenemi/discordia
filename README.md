@@ -2,8 +2,9 @@
 
 One frontend repository with two platform-specific interfaces and shared TypeScript behavior.
 
-Member banning shares its Gateway adapter and recovery state across Web and
-Android. See the [moderation guide](docs/moderation-ui.md) for contracts,
+Member banning and retained-ban revocation share their Gateway adapter and
+recovery state across Web and Android. The moderation workspace lists active bans,
+enriches names through Users, and retains UUID identity when names are unavailable. See the [moderation guide](docs/moderation-ui.md) for contracts,
 uncertain-request recovery, access-loss limits, and runtime evidence.
 
 | Directory         | Responsibility                                                                                   |
