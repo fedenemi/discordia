@@ -12,7 +12,7 @@ for tool in docker python3 openssl flock git; do
   fi
 done
 
-# Serialize network refresh, service recreation and publication of the new APK.
+# Serialize endpoint preparation, service recreation and APK publication.
 mkdir -p .local
 exec 9>.local/startup.lock
 if ! flock --nonblock 9; then
@@ -152,14 +152,16 @@ for volume in \
 done
 
 docker compose config --quiet
-docker compose --progress quiet up -d --build --wait
+# Build each selected context directly. Desktop Bake otherwise requires extra
+# filesystem entitlements for sibling repositories and worktree contexts.
+COMPOSE_BAKE=false docker compose --progress quiet up -d --build --wait
 
 # The effective Web context also owns the native client. Resolve it privately;
 # never print the full expanded Compose model, which contains local credentials.
 app_context="$(docker compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["web"]["build"]["context"])')"
-gateway_url="$(python3 -c 'import json; print(json.load(open(".local/network-state.json"))["gateway"])')"
+gateway_url="$(python3 -c 'import json; print(json.load(open(".local/network-state.json"))["mobile_api"])')"
 if [[ ! -f "$app_context/apps/mobile/Dockerfile.local" ]]; then
-  echo 'The selected App checkout lacks the local Android builder. Select the DIS-279 App source context.' >&2
+  echo 'The selected App checkout lacks the local Android builder. Select an App source context containing the local Android builder.' >&2
   exit 1
 fi
 apk_staging="$(mktemp -d "$PWD/.local/android-build.XXXXXX")"
@@ -191,7 +193,7 @@ from pathlib import Path
 from subprocess import check_output
 
 state = json.loads(Path(".local/network-state.json").read_text())
-print(f"\nWeb: {state['web']}\nGateway / mobile API: {state['gateway']}\nLocal images: {state['cdn']}")
+print(f"\nWeb: {state['web']}\nGateway: {state['gateway']}\nAndroid API: {state['mobile_api']}\nLocal images: {state['cdn']}")
 settings = dict(line.split("=", 1) for line in Path(".env").read_text().splitlines() if "=" in line and not line.startswith("#"))
 print(f"Mailpit: http://127.0.0.1:{settings.get('MAILPIT_UI_HOST_PORT', '8025')}")
 apk = str(Path(".local/android/discordia-local.apk").resolve())
@@ -199,7 +201,7 @@ if "microsoft" in Path("/proc/sys/kernel/osrelease").read_text().lower():
     apk = check_output(["wslpath", "-w", apk], text=True).strip()
 print(f"Android testing APK: {apk}")
 print("Copy the APK to your phone and install it; Metro is not required.")
-print("Rerun this command and install the newly built APK after the host address or App source changes.")
-if state["address"] == "127.0.0.1":
-    print("For a physical phone on Wi-Fi, set LOCAL_LAN_ENABLED=true in .env and rerun; loopback addresses refer to the phone itself.")
+print("Rerun this command and reinstall after App source changes.")
+print("The APK connects directly to the PC IPv4 address shown above; USB forwarding is not required.")
+print("Rebuild and reinstall the APK after the PC IPv4 address or configured ports change.")
 PY

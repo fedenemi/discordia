@@ -131,6 +131,13 @@ plus the
 
 ## Boundaries
 
+The [authorized navigation contract](contracts/server-navigation-v1.md) joins
+Servers-owned HTTP visibility with membership-authorized Communications watches.
+Web and Android refresh navigation after content-free role invalidations on the
+existing Gateway `/ws`; zero-role members retain discovery and watch admission.
+It reuses the existing durable per-instance revocation queues without involving
+Notifications or adding a broker or Gateway route.
+
 - Clients communicate with backend services only through the gateway.
 - Each service owns its data. Another service must not query its database or
   import its internal code.

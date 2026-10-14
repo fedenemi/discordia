@@ -38,7 +38,7 @@ x-users-environment: &users-environment
   AUTH_PASSWORD_VERIFY_CONCURRENCY: ${USERS_AUTH_PASSWORD_VERIFY_CONCURRENCY:-2}
   AUTH_REFRESH_COOKIE_NAME: ${USERS_AUTH_REFRESH_COOKIE_NAME:-discordia_refresh}
   AUTH_REFRESH_COOKIE_SECURE: ${USERS_AUTH_REFRESH_COOKIE_SECURE:-false}
-  AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS: '${USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS:-["http://127.0.0.1:18008"]}'
+  AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS: '${USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS:-["http://127.0.0.1:18008","http://localhost:18008"]}'
   RECOVERY_ENABLED: ${USERS_RECOVERY_ENABLED:-false}
   RECOVERY_ENVELOPE_KEY_ID: ${RECOVERY_ENVELOPE_KEY_ID:-}
   RECOVERY_ENVELOPE_KEY: ${RECOVERY_ENVELOPE_KEY:-}
@@ -510,7 +510,7 @@ services:
     environment:
       CDN_UPLOAD_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
     ports:
-      - "${API_BIND_ADDRESS:-127.0.0.1}:${CDN_HOST_PORT:-18009}:8000"
+      - "${CLIENT_BIND_ADDRESS:-0.0.0.0}:${CDN_HOST_PORT:-18009}:8000"
     volumes:
       - cdn_data:/data
     healthcheck:
@@ -647,7 +647,7 @@ services:
       context: ../discordia-gateway
       dockerfile: Dockerfile
     ports:
-      - "${API_BIND_ADDRESS:-127.0.0.1}:${GATEWAY_HOST_PORT:-18006}:8000"
+      - "${CLIENT_BIND_ADDRESS:-0.0.0.0}:${GATEWAY_HOST_PORT:-18006}:8000"
     healthcheck:
       test: ["CMD", "kong", "health"]
       interval: 10s
@@ -675,9 +675,9 @@ services:
       context: ../discordia-app
       dockerfile: apps/web/Dockerfile
       args:
-        VITE_API_BASE_URL: ${GATEWAY_PUBLIC_URL:-http://127.0.0.1:18006}
+        VITE_API_BASE_URL: ${GATEWAY_PUBLIC_URL:-http://localhost:18006}
     ports:
-      - "${API_BIND_ADDRESS:-127.0.0.1}:${WEB_HOST_PORT:-18008}:8080"
+      - "${CLIENT_BIND_ADDRESS:-0.0.0.0}:${WEB_HOST_PORT:-18008}:8080"
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/"]
       interval: 10s
