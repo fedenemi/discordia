@@ -62,10 +62,7 @@ function ModerationWorkspace({
     <>
       <Modal
         visible={
-          visible &&
-          !state.ban.selected &&
-          !state.revoke.selected &&
-          !state.mute.selected
+          visible && !state.ban.selected && !state.revoke.selected && !state.mute.selected
         }
         animationType="slide"
         onRequestClose={close}>
@@ -81,11 +78,7 @@ function ModerationWorkspace({
         visible={visible && state.available}
         closePanel={close}
       />
-      <MuteModal
-        state={state}
-        visible={visible && state.available}
-        close={close}
-      />
+      <MuteModal state={state} visible={visible && state.available} close={close} />
       <Modal
         visible={visible && state.available && Boolean(state.ban.selected)}
         animationType="slide"
@@ -247,9 +240,7 @@ function MemberRows({ state }: { state: State }) {
     <>
       {members.members.map(member => (
         <View key={member.membershipId} style={styles.member}>
-          <Text style={styles.name}>
-            {member.displayName ?? 'Nombre no disponible'}
-          </Text>
+          <Text style={styles.name}>{member.displayName ?? 'Nombre no disponible'}</Text>
           <Text selectable style={styles.identity}>
             {member.userId}
           </Text>
@@ -265,10 +256,7 @@ function MemberRows({ state }: { state: State }) {
                 title={member.currentMute ? 'Levantar mute' : 'Aplicar mute'}
                 accessibilityLabel={`${member.currentMute ? 'Levantar mute de' : 'Aplicar mute a'} ${member.displayName ?? member.userId}`}
                 disabled={
-                  !member.displayName ||
-                  locked ||
-                  members.loading ||
-                  members.stale
+                  !member.displayName || locked || members.loading || members.stale
                 }
                 onPress={() => state.mute.select(member)}
               />
@@ -277,10 +265,7 @@ function MemberRows({ state }: { state: State }) {
                 accessibilityLabel={`Banear a ${member.displayName ?? member.userId}`}
                 destructive
                 disabled={
-                  !member.displayName ||
-                  locked ||
-                  members.loading ||
-                  members.stale
+                  !member.displayName || locked || members.loading || members.stale
                 }
                 onPress={() => state.ban.select(member)}
               />
@@ -345,9 +330,7 @@ function MuteModal({
           <Text style={styles.text}>
             Vigente hasta{' '}
             {mute.selected?.currentMute
-              ? new Date(mute.selected.currentMute.expiresAt).toLocaleString(
-                  'es-AR',
-                )
+              ? new Date(mute.selected.currentMute.expiresAt).toLocaleString('es-AR')
               : 'una fecha no disponible'}
             .
           </Text>
@@ -363,11 +346,7 @@ function MuteModal({
           </Text>
         )}
         {!mute.uncertain && (
-          <ServerButton
-            title="Cancelar"
-            disabled={mute.busy}
-            onPress={mute.cancel}
-          />
+          <ServerButton title="Cancelar" disabled={mute.busy} onPress={mute.cancel} />
         )}
         {applying && mute.uncertain && (
           <ServerButton

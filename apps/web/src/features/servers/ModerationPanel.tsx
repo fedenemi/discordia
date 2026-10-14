@@ -177,8 +177,9 @@ function RosterFeedback({ state }: { state: State }) {
   return (
     <>
       <p>
-        Elegí un miembro para aplicar o levantar un mute temporal, o confirmar su
-        baneo. Los permisos y la jerarquía determinan las acciones disponibles.
+        Elegí un miembro para aplicar o levantar un mute temporal, o confirmar
+        su baneo. Los permisos y la jerarquía determinan las acciones
+        disponibles.
       </p>
       {members.loading && <p role="status">Cargando miembros…</p>}
       {members.error && <p role="alert">{members.error.message}</p>}
