@@ -4,6 +4,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     maxWorkers: 1,
+    pool: 'vmForks',
+    vmMemoryLimit: '1GB',
     exclude: [
       ...configDefaults.exclude,
       'src/roles/gatewayRolesAdapter.gateway.test.ts',
