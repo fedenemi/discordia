@@ -684,7 +684,7 @@ function MobileChannelEntry({
           </Text>
         </Pressable>
         {canManageChannels && (
-          <>
+          <View style={styles.channelActions}>
             <ServerButton
               title="Editar"
               accessibilityLabel={`Editar canal de ${kindLabel} ${channel.name}`}
@@ -701,7 +701,7 @@ function MobileChannelEntry({
               destructive
               onPress={remove}
             />
-          </>
+          </View>
         )}
       </View>
       {kind === 'voice' && voicePresenceAdapter && (
