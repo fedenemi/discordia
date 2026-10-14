@@ -41,6 +41,7 @@ def _navigation_response(server_id: UUID) -> ServerNavigationResponse:
             id=server_id,
             name="Study Group",
             icon_url="https://cdn.example.com/study-group.png",
+            owner_membership_id=uuid4(),
         ),
         categories=[
             NavigationCategoryResponse(id=category_id, name="Study Rooms"),
@@ -95,6 +96,9 @@ class TestGetServerNavigation:
         assert response.headers["cache-control"] == "no-store"
         assert response.json()["can_manage_messages"] is False
         assert response.json()["can_ban_members"] is False
+        assert response.json()["server"]["owner_membership_id"] == str(
+            mock_get_navigation.return_value.server.owner_membership_id
+        )
         assert response.json() == mock_get_navigation.return_value.model_dump(mode="json")
         assert response.json()["categories"][0]["name"] == "Study Rooms"
         assert response.json()["channels"][0]["category_id"] == str(
@@ -158,7 +162,9 @@ class TestListMemberServers:
         self, mock_list: AsyncMock, client: AsyncClient
     ) -> None:
         user_id = uuid4()
-        server = NavigationServerResponse(id=uuid4(), name="Study Group", icon_url=None)
+        server = NavigationServerResponse(
+            id=uuid4(), name="Study Group", icon_url=None, owner_membership_id=uuid4()
+        )
         mock_list.return_value = ServerListResponse(servers=[server], next_cursor=None)
 
         response = await client.get(
@@ -168,6 +174,9 @@ class TestListMemberServers:
         assert response.status_code == 200
         assert response.headers["Cache-Control"] == "no-store"
         assert response.json() == mock_list.return_value.model_dump(mode="json")
+        assert response.json()["servers"][0]["owner_membership_id"] == str(
+            server.owner_membership_id
+        )
         mock_list.assert_awaited_once_with(ANY, user_id, 2, None)
 
     @patch("app.modules.community.router.list_member_servers", new_callable=AsyncMock)
