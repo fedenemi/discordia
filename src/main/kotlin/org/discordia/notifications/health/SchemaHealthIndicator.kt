@@ -21,7 +21,7 @@ class SchemaHealthIndicator(
     private val properties: DatabaseProperties,
 ) : HealthIndicator {
 
-    /** Returns `UP` only when V1/V2, all seven tables, and both outbox indexes are present. */
+    /** Returns `UP` only when V1-V3 and every required runtime table and index are present. */
     override fun health(): Health =
         runCatching {
                 dataSource.connection.use { connection ->
@@ -35,7 +35,7 @@ class SchemaHealthIndicator(
 }
 
 /**
- * Checks Flyway V1/V2 history, every runtime table, and both required unread outbox indexes in one
+ * Checks Flyway V1-V3 history, every runtime table, and required cleanup/outbox indexes in one
  * bounded query so readiness stays down for partially migrated schemas.
  *
  * @param queryTimeoutSeconds positive JDBC query timeout in whole seconds.
@@ -49,7 +49,9 @@ private fun Connection.readinessQuery(queryTimeoutSeconds: Int): Boolean {
             return result.getBoolean(1) &&
                 result.getBoolean(2) &&
                 result.getBoolean(3) &&
-                result.getBoolean(4)
+                result.getBoolean(4) &&
+                result.getBoolean(5) &&
+                result.getBoolean(6)
         }
     }
 }
@@ -67,8 +69,13 @@ private val SCHEMA_READINESS_SQL =
             FROM flyway_schema_history
             WHERE version = '2' AND success
         ),
+        EXISTS (
+            SELECT 1
+            FROM flyway_schema_history
+            WHERE version = '3' AND success
+        ),
         (
-            SELECT count(*) = 7
+            SELECT count(*) = 8
             FROM information_schema.tables
             WHERE table_schema = 'public'
               AND table_name IN (
@@ -78,7 +85,8 @@ private val SCHEMA_READINESS_SQL =
                   'recovery_email_jobs',
                   'email_delivery_attempts',
                   'channel_deletion_acks',
-                  'unread_publication_outbox'
+                  'unread_publication_outbox',
+                  'server_deletions'
               )
         ),
         (
@@ -89,6 +97,16 @@ private val SCHEMA_READINESS_SQL =
               AND indexname IN (
                   'ix_unread_publication_pending',
                   'ix_unread_publication_retention'
+              )
+        ),
+        (
+            SELECT count(*) = 2
+            FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = 'server_deletions'
+              AND indexname IN (
+                  'ix_server_deletions_cleanup',
+                  'ix_server_deletions_publication'
               )
         )
     """
