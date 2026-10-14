@@ -806,6 +806,15 @@ afterward. Session credentials stay out of output. The Backoffice screen is deli
 separately by DIS-242; Web and Android do not consume this administrative endpoint.
 
 `GET /api/v1/servers/{server_id}` returns categories and each channel's current
+metadata only when the member's explicit grant union includes `view_channels`,
+or the current member is the owner or an administrator. Without visibility it
+returns 200 with server identity, unchanged independent management hints, and
+empty `categories` and `channels`. No selected default role is inferred.
+The credential-protected membership-only watch decision and client WebSocket
+refresh lifecycle are defined in the
+[shared navigation contract](../discordia-infra/docs/contracts/server-navigation-v1.md).
+
+For authorized navigation, channels retain their
 `category_id`, `topic`, and `version`, so a client can regroup navigation after
 a reload. The response also includes `can_delete_channels`, `can_manage_messages`,
 and `can_ban_members` booleans for the authenticated member. Message moderation
