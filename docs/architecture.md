@@ -320,6 +320,61 @@ stable event after failure, and broker downtime delays downstream cleanup.
 Rolling back endpoint code retains committed bans, revocations, removals, joins and
 pending events; it does not compensate completed moderation or membership changes.
 
+## Ownership transfers
+
+`community/ownership_transfers_router.py` exposes the protected proposal,
+pending-read, and decision routes below the existing Gateway `/api/v1/servers`
+prefix. Gateway supplies the current user identity. The router owns strict HTTP
+shapes and no-cache responses; `community/ownership_transfers.py` owns proposal
+authorization, participant privacy, lifecycle, replay, and terminal-decision
+policy; `community/ownership_transfer_repository.py` owns the SQLAlchemy
+transaction. The [public contract](../README.md#ownership-transfers) and
+[ownership-transfer decision](adr/0008-ownership-transfer-lifecycle.md) are the
+canonical behavior records.
+
+A proposal retains stable source and target user IDs for audit but binds its
+receiver to `target_membership_id`. The service locks the active server first,
+then resolves current membership incarnations and the retained transfer row. This
+shared fence serializes proposals and resolutions with bans, joins, and role
+writers. It returns an exact live replay for the same owner and target, conflicts
+with another valid pending target, and cancels stale pending state before a new
+proposal or a non-actionable response. The database's single-pending guard remains
+the final concurrency backstop.
+
+Pending reads do not become a member-discovery API: only the current owner or the
+exact current target can see a valid proposal, and a pending read after target
+departure remains a non-disclosing 404. Resolution first identifies the retained
+target user. If that user's pending target membership is no longer current, the
+service cancels the audit and returns the lifecycle 409 before requiring a current
+membership. An accept or reject otherwise requires the exact current target
+membership. A missing, foreign, inaccessible, or actor-not-target transfer is
+hidden behind the same 404. An exact repeat of an accepted or rejected decision
+is a checked replay; an opposite decision conflicts and makes no second state
+change.
+
+Acceptance is one PostgreSQL transaction. It switches `Server.owner_membership_id`,
+retains the outgoing membership, removes only its explicit higher-role assignments,
+and ensures its hierarchy-zero base-role assignment. It leaves the incoming owner's
+existing assignments intact, records the accepted audit state, increments the
+server-wide access version once, and stages one existing
+`servers.permissions_changed.v1` intent. Rejection and cancellation only record
+their terminal audit state. They do not modify ownership, roles, the access
+version, or the outbox. Navigation summaries expose the owner membership ID as a
+current presentation field, not an authorization lease.
+
+`moderation_repository.py` cancels a pending transfer targeting the membership
+being banned before deleting that membership, inside the same server-fenced
+transaction. If the retained target later resolves that proposal, the lifecycle
+result is 409 rather than a concealed 404; other actors still cannot discover it.
+The cancellation helper is also the maintained ownership boundary for a future
+membership-departure workflow; DIS-210 does not add a separate departure endpoint.
+The retained transfer audit is not deleted when a target membership disappears.
+
+The outbox publication boundary is unchanged. A committed acceptance proves only
+the local ownership, role, version, audit, and intent transition. The existing
+publisher may deliver the stable event later or retry it after failure; no route
+promises consumer refresh, socket eviction, or a downstream completed action.
+
 ## Role administration
 
 Role creation, catalog, default selection, permission replacement, member
