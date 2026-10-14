@@ -1,3 +1,5 @@
+import type { NavigationLiveAdapter } from './navigationLive';
+
 /** Screen-facing server data. Gateway transport remains a separate integration. */
 export type ServerSummary = Readonly<{
   id: string;
@@ -91,6 +93,7 @@ export type UpdateChannelInput = Readonly<{
 }>;
 
 export type ServersAdapter = Readonly<{
+  navigationLive?: NavigationLiveAdapter;
   list(cursor?: string | null): Promise<ServerPage>;
   open(id: string): Promise<ServerDetail>;
   /** Creation confirms identity; open reads authoritative navigation separately. */
@@ -122,6 +125,7 @@ export class ServerError extends Error {
   constructor(
     message: string,
     public readonly outcomeUncertain = false,
+    public readonly accessDenied = false,
   ) {
     super(message);
     this.name = 'ServerError';

@@ -10,6 +10,10 @@ import {
 import { getActiveSession, subscribeToSession } from '../auth/activeSession';
 import { mockServersAdapter } from './mockServersAdapter';
 import {
+  useServerNavigation,
+  type NavigationLiveOptions,
+} from './useServerNavigation';
+import {
   createServerRequestId,
   ServerError,
   serverErrorMessage,
@@ -28,42 +32,6 @@ import {
   type CreateServerInput,
   type UpdateChannelInput,
 } from './servers';
-
-/** Ignores stale reads after navigation and retains loaded content during retry. */
-function useServerResource<T>(read: () => Promise<T>) {
-  const [data, setData] = useState<T>();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError('');
-    void read().then(
-      (value) => {
-        if (active) {
-          setData(value);
-          setLoading(false);
-        }
-      },
-      (failure: unknown) => {
-        if (active) {
-          setError(serverErrorMessage(failure));
-          setLoading(false);
-        }
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [read, attempt]);
-  return {
-    data,
-    loading,
-    error,
-    retry: useCallback(() => setAttempt((value) => value + 1), []),
-  };
-}
 
 type ServerListState = Readonly<{
   data: readonly ServerSummary[];
@@ -192,8 +160,9 @@ export function useServerList(adapter: ServersAdapter = mockServersAdapter) {
 export function useServerDetail(
   id: string,
   adapter: ServersAdapter = mockServersAdapter,
+  options?: NavigationLiveOptions,
 ) {
-  return useServerResource(useCallback(() => adapter.open(id), [adapter, id]));
+  return useServerNavigation(id, adapter, options);
 }
 
 type StateSetter<T> = Dispatch<SetStateAction<T>>;

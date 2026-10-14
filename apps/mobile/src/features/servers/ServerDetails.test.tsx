@@ -18,6 +18,21 @@ import { ChannelRoute, ServerDetails } from './ServerViews';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
+const navigationState = vi.hoisted(() => ({
+  last: undefined as undefined | { retry: () => void },
+}));
+vi.mock('@discordia/shared', async importOriginal => {
+  const actual = await importOriginal<typeof import('@discordia/shared')>();
+  return {
+    ...actual,
+    useServerDetail(...args: Parameters<typeof actual.useServerDetail>) {
+      const state = actual.useServerDetail(...args);
+      navigationState.last = state;
+      return state;
+    },
+  };
+});
+
 const adapter = vi.hoisted(() => ({
   open: vi.fn(),
   updateChannel: vi.fn(),
@@ -181,6 +196,19 @@ afterEach(() => {
 });
 
 describe('Mobile server details, categories, and channel administration', () => {
+  it('renders safe empty navigation without category names or channel entry controls', async () => {
+    adapter.open.mockResolvedValue({ ...detail, channels: [], categories: [] });
+    const view = await render();
+    expect(findText(view.container, 'No hay canales disponibles.')).toBeDefined();
+    expect(
+      view.container.queryAll(
+        node =>
+          node.type === 'Pressable' &&
+          String(node.props.accessibilityLabel ?? '').startsWith('Abrir canal'),
+      ),
+    ).toHaveLength(0);
+    await act(async () => view.unmount());
+  });
   it('opens Roles with the native adapter for a member and preserves back navigation', async () => {
     setActiveSession(session);
     adapter.open.mockResolvedValue({ ...detail, canDeleteChannels: false });
@@ -249,6 +277,29 @@ describe('Mobile server details, categories, and channel administration', () => 
       channelId: 'voice-1',
       channelName: 'Sala',
     });
+    await act(async () => view.unmount());
+  });
+  it('keeps the voice view and shows feedback after a transient navigation failure', async () => {
+    adapter.open.mockResolvedValue({
+      ...detail,
+      channels: [{ id: 'voice-1', name: 'Sala', kind: 'voice' }],
+    });
+    const view = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () =>
+      view.render(
+        <ChannelRoute
+          serverId="server-1"
+          channelId="voice-1"
+          messagesAdapter={{ connect: vi.fn() }}
+          back={vi.fn()}
+        />,
+      ),
+    );
+    adapter.open.mockRejectedValueOnce(new ServerError('Temporary navigation failure'));
+    await act(async () => navigationState.last!.retry());
+    expect(findText(view.container, 'Temporary navigation failure')).toBeDefined();
+    const voice = view.container.queryAll(node => node.type === 'VoiceRoom')[0];
+    expect(voice.props).toMatchObject({ channelId: 'voice-1', entryDisabled: true });
     await act(async () => view.unmount());
   });
   it('hides deletion without the current Servers capability', async () => {
