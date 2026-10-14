@@ -57,6 +57,8 @@ from app.modules.community.schemas import (
     InvitationPageResponse,
     MemberMuteResponse,
     MemberRoleResponse,
+    ModeratableMemberPageQuery,
+    ModeratableMemberPageResponse,
     RedeemInvitationRequest,
     ReplaceRolePermissionsRequest,
     RoleListQuery,
@@ -805,6 +807,46 @@ async def delete_channel_endpoint(
 
 
 Moderation = Annotated[ModerationService, Depends(get_moderation_service)]
+
+
+@router.get(
+    "/{server_id}/moderation/members",
+    response_model=ModeratableMemberPageResponse,
+    summary="List current members the requester may temporarily moderate",
+    responses={
+        403: {"description": "Missing required permission or hierarchy"},
+        404: {"description": "Member moderation unavailable"},
+    },
+)
+async def list_moderatable_members_endpoint(
+    server_id: UUID,
+    query: Annotated[ModeratableMemberPageQuery, Query()],
+    user_id: CurrentUserId,
+    moderation: Moderation,
+    response: Response,
+) -> ModeratableMemberPageResponse:
+    """Return only live eligible targets and minimal effective-mute state."""
+    access_version, members, next_cursor = await moderation.list_members(
+        server_id, user_id, query.limit, query.cursor
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return ModeratableMemberPageResponse(
+        server_id=server_id,
+        access_version=str(access_version),
+        members=[
+            {
+                "membership_id": member.membership_id,
+                "user_id": member.user_id,
+                "current_mute": (
+                    {"id": member.current_mute.id, "expires_at": member.current_mute.expires_at}
+                    if member.current_mute is not None
+                    else None
+                ),
+            }
+            for member in members
+        ],
+        next_cursor=next_cursor,
+    )
 
 
 @router.post(

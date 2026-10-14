@@ -335,6 +335,168 @@ async def test_current_authority_hierarchy_and_self_protection(
         assert response.json() == {"detail": "Missing required permission"}
 
 
+async def test_member_projection_uses_current_hierarchy_and_hides_audit_fields(
+    runtime_engine: AsyncEngine,
+    integration_database,
+) -> None:
+    fixture = await _seed_moderation_fixture(runtime_engine)
+    async with _moderation_client(runtime_engine, integration_database) as client:
+        active = await client.post(
+            _path(fixture, fixture.target_membership_id),
+            headers=_identity(fixture.owner_user_id),
+            json=_request(),
+        )
+        revoked = await client.post(
+            _path(fixture, fixture.base_membership_id),
+            headers=_identity(fixture.owner_user_id),
+            json=_request(),
+        )
+        await client.delete(
+            f"{_path(fixture, fixture.base_membership_id)}/{revoked.json()['id']}",
+            headers=_identity(fixture.owner_user_id),
+        )
+        expired = await client.post(
+            _path(fixture, fixture.unprivileged_membership_id),
+            headers=_identity(fixture.owner_user_id),
+            json=_request(),
+        )
+
+    factory = create_session_factory(runtime_engine)
+    async with factory.begin() as session:
+        expired_row = await session.get(MemberMute, UUID(expired.json()["id"]))
+        expired_row.created_at = datetime.now(UTC) - timedelta(hours=2)
+        expired_row.expires_at = datetime.now(UTC) - timedelta(hours=1)
+
+    async with _moderation_client(runtime_engine, integration_database) as client:
+        response = await client.get(
+            f"/api/v1/servers/{fixture.server_id}/moderation/members?limit=100",
+            headers=_identity(fixture.moderator_user_id),
+        )
+        denied = await client.get(
+            f"/api/v1/servers/{fixture.server_id}/moderation/members?limit=100",
+            headers=_identity(fixture.unprivileged_user_id),
+        )
+        hidden = await client.get(
+            f"/api/v1/servers/{fixture.server_id}/moderation/members?limit=100",
+            headers=_identity(uuid4()),
+        )
+
+    assert active.status_code == 201
+    assert revoked.status_code == 201
+    assert expired.status_code == 201
+    assert response.status_code == 200
+    assert denied.status_code == 403
+    assert denied.json() == {"detail": "Missing required permission"}
+    assert hidden.status_code == 404
+    assert hidden.json() == {"detail": "Member mute unavailable"}
+    payload = response.json()
+    assert payload["server_id"] == str(fixture.server_id)
+    assert int(payload["access_version"]) > 0
+    by_membership = {member["membership_id"]: member for member in payload["members"]}
+    assert str(fixture.owner_membership_id) not in by_membership
+    assert str(fixture.moderator_membership_id) not in by_membership
+    assert str(fixture.equal_membership_id) not in by_membership
+    assert str(fixture.higher_membership_id) not in by_membership
+    assert (
+        by_membership[str(fixture.target_membership_id)]["current_mute"]["id"]
+        == (active.json()["id"])
+    )
+    assert by_membership[str(fixture.base_membership_id)]["current_mute"] is None
+    assert by_membership[str(fixture.unprivileged_membership_id)]["current_mute"] is None
+    assert "reason" not in str(payload)
+    assert "created_by_user_id" not in str(payload)
+
+
+async def test_member_projection_pages_past_more_than_three_limits_of_ineligible_rows(
+    runtime_engine: AsyncEngine,
+    integration_database,
+) -> None:
+    fixture = await _seed_moderation_fixture(runtime_engine)
+    cursor = UUID(int=(1 << 128) - 100)
+    ineligible_ids = [UUID(int=cursor.int + offset) for offset in range(1, 6)]
+    eligible_ids = [UUID(int=cursor.int + 90), UUID(int=cursor.int + 91)]
+    eligible_users = [uuid4(), uuid4()]
+    factory = create_session_factory(runtime_engine)
+    async with factory.begin() as session:
+        higher_role_id = await session.scalar(
+            select(Role.id).where(
+                Role.server_id == fixture.server_id,
+                Role.name == "Higher",
+            )
+        )
+        default_role_id = await session.scalar(
+            select(Server.default_role_id).where(Server.id == fixture.server_id)
+        )
+        for membership_id in ineligible_ids:
+            member = Membership(
+                id=membership_id,
+                server_id=fixture.server_id,
+                user_id=uuid4(),
+            )
+            session.add(member)
+            session.add(
+                MembershipRole(
+                    server_id=fixture.server_id,
+                    membership_id=membership_id,
+                    role_id=higher_role_id,
+                    assigned_by_user_id=fixture.owner_user_id,
+                )
+            )
+        for membership_id, user_id in zip(eligible_ids, eligible_users, strict=True):
+            member = Membership(
+                id=membership_id,
+                server_id=fixture.server_id,
+                user_id=user_id,
+            )
+            session.add(member)
+            session.add(
+                MembershipRole(
+                    server_id=fixture.server_id,
+                    membership_id=membership_id,
+                    role_id=default_role_id,
+                    assigned_by_user_id=fixture.owner_user_id,
+                )
+            )
+
+    path = f"/api/v1/servers/{fixture.server_id}/moderation/members?limit=1"
+    async with _moderation_client(runtime_engine, integration_database) as client:
+        first = await client.get(
+            f"{path}&cursor={cursor}",
+            headers=_identity(fixture.moderator_user_id),
+        )
+        second = await client.get(
+            f"{path}&cursor={first.json()['next_cursor']}",
+            headers=_identity(fixture.moderator_user_id),
+        )
+
+    assert first.status_code == 200
+    assert first.json() == {
+        "server_id": str(fixture.server_id),
+        "access_version": "1",
+        "members": [
+            {
+                "membership_id": str(eligible_ids[0]),
+                "user_id": str(eligible_users[0]),
+                "current_mute": None,
+            }
+        ],
+        "next_cursor": str(eligible_ids[0]),
+    }
+    assert second.status_code == 200
+    assert second.json() == {
+        "server_id": str(fixture.server_id),
+        "access_version": "1",
+        "members": [
+            {
+                "membership_id": str(eligible_ids[1]),
+                "user_id": str(eligible_users[1]),
+                "current_mute": None,
+            }
+        ],
+        "next_cursor": None,
+    }
+
+
 async def test_non_member_and_foreign_membership_remain_non_discoverable(
     runtime_engine: AsyncEngine,
     integration_database,

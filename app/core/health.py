@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0007_member_mutes"
+EXPECTED_DATABASE_REVISION = "0008_server_deletion"
 
 SCHEMA_READINESS_QUERY = """
     SELECT
@@ -28,6 +28,7 @@ SCHEMA_READINESS_QUERY = """
         AND to_regclass('public.member_mutes') IS NOT NULL
         AND to_regclass('public.ownership_transfers') IS NOT NULL
         AND to_regclass('public.channel_deletions') IS NOT NULL
+        AND to_regclass('public.server_deletions') IS NOT NULL
         AND to_regclass('public.community_outbox') IS NOT NULL AS schema_ready,
         EXISTS (
             SELECT 1

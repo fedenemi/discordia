@@ -1,12 +1,13 @@
 """Translate administrative failures and prevent scoped results being cached.
 
-Member navigation, staff, role-catalog, member-by-role listing, default-selection,
+Member navigation, staff discovery and deletion, role-catalog, member-by-role listing,
+default-selection,
 permission-replacement, role-edit, role-deletion, member-assignment, and
 privileged member-read responses must never enter shared caches, including
 expected validation and identity failures. Other routes retain FastAPI's
 existing exception behavior.
-Ban creation, revocation and current-ban audit reads use that same policy after membership
-deletion, including malformed IDs and trusted identity failures.
+Ban and ownership-transfer routes use that same policy, including malformed IDs,
+strict bodies, and trusted identity failures.
 """
 
 from fastapi import FastAPI, Request
@@ -29,6 +30,12 @@ def _is_administrative_path(request: Request) -> bool:
     denials therefore remain non-cacheable without marking unrelated paths.
     """
     path = request.url.path
+    if (
+        request.scope.get("method") == "DELETE"
+        and len(path.split("/")) == 5
+        and path.startswith("/api/v1/servers/")
+    ):
+        return True
     if path == "/api/v1/servers/admin" or (
         path.startswith("/api/v1/servers/") and path.endswith("/suspension")
     ):
@@ -42,6 +49,7 @@ def _is_administrative_path(request: Request) -> bool:
         or (len(segments) == 6 and segments[5] == "bans")
         or (len(segments) == 7 and segments[5] == "bans")
         or (len(segments) == 8 and segments[5] == "bans" and segments[7] == "current")
+        or (len(segments) in {6, 7} and segments[5] == "ownership-transfers")
         or (len(segments) == 6 and segments[5] in {"roles", "default-role"})
         or (len(segments) == 6 and segments[5] == "members")
         or (len(segments) == 7 and segments[5] == "roles")

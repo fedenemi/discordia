@@ -13,6 +13,7 @@ from app.integrations.object_storage.ports import (
     ValidatedServerIcon,
 )
 from app.modules.community import repository
+from app.modules.community.models import Server
 from app.modules.community.schemas import (
     CategoryDetailResponse,
     ChannelAccessDecisionRequest,
@@ -30,6 +31,8 @@ from app.modules.community.schemas import (
     NavigationChannelResponse,
     NavigationServerResponse,
     ServerListResponse,
+    ServerNavigationAccessRequest,
+    ServerNavigationAccessResponse,
     ServerNavigationResponse,
     ServerResponse,
     UpdateChannelRequest,
@@ -59,6 +62,7 @@ async def create_server(
         session, user_id, request.request_id
     )
     if existing is not None:
+        _reject_deleted_creation_replay(existing)
         channels = await repository.find_channels_by_server(session, existing.id)
         return _build_response(existing, channels), False
 
@@ -80,6 +84,7 @@ async def create_server(
         )
         if existing is None:
             raise
+        _reject_deleted_creation_replay(existing)
         channels = await repository.find_channels_by_server(session, existing.id)
         return _build_response(existing, channels), False
 
@@ -142,10 +147,21 @@ async def find_server_creation_replay(
     existing = await repository.find_server_by_creation_request(session, user_id, request_id)
     response = None
     if existing is not None:
+        _reject_deleted_creation_replay(existing)
         channels = await repository.find_channels_by_server(session, existing.id)
         response = _build_response(existing, channels)
     await session.rollback()
     return response
+
+
+def _reject_deleted_creation_replay(server: Server) -> None:
+    """Keep an old creation identity from recreating or exposing a deleted server."""
+    if server.deleted_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Server was permanently deleted",
+            headers={"Cache-Control": "no-store"},
+        )
 
 
 def _is_creation_request_conflict(error: IntegrityError) -> bool:
@@ -175,23 +191,44 @@ def _is_creation_request_conflict(error: IntegrityError) -> bool:
     return False
 
 
+async def get_server_navigation_access_decision(
+    session: AsyncSession, request: ServerNavigationAccessRequest
+) -> ServerNavigationAccessResponse | None:
+    """Allow a current member to watch for navigation restoration or withdrawal.
+
+    Membership is sufficient even with zero roles. This capability carries no
+    channel metadata and never replaces visibility checks in navigation or channel
+    admission. Missing, suspended, and inaccessible servers remain indistinguishable.
+    """
+    facts = await repository.find_navigation_membership(session, request.user_id, request.server_id)
+    if facts is None:
+        return None
+    server_id, membership_id, revision = facts
+    return ServerNavigationAccessResponse(
+        server_id=server_id, membership_id=membership_id, access_version=str(revision)
+    )
+
+
 async def get_server_navigation(
     session: AsyncSession,
     user_id: UUID,
     server_id: UUID,
 ) -> ServerNavigationResponse:
-    """Return a server's navigation data when the requester is a member.
+    """Expose channel metadata only through the member's current visibility grants.
 
-    A missing server and a server unavailable to the requester intentionally
-    share one not-found response so this read does not become a discovery API.
-    Deletion hints describe current role grants, never permission leases. Message
-    moderation requires visibility plus moderation, or owner/admin authority;
-    Communications still checks channel access and authorship on every deletion.
-    Ban capability needs owner/admin authority or ban_members, without a visibility
-    prerequisite. It is not target-specific: a ban command rechecks current
-    membership, permission, hierarchy, and target state.
-    Categories and each channel's category ID are returned together so clients
-    can regroup after a reload, while null continues to mean synthetic General.
+    Membership discovery survives loss of view_channels: the server identity and
+    independent management hints remain, but both navigation collections are empty.
+    Explicit grants are combined across current assignments; the selected default
+    is never an implicit grant. Owners and administrators bypass visibility only,
+    never membership or suspension. A read already in progress is not a lease.
+    Hints remain presentation only; mutations and Communications admission recheck
+    current authority. A missing server and one unavailable to the requester
+    intentionally share one not-found response, while the ownership membership ID
+    is presentation data for transfer-aware clients rather than authorization for
+    a later mutation. Categories accompany visible channels for complete grouping;
+    each channel's category ID lets clients regroup after a reload, and null still
+    means synthetic General. Message and ban actions recheck their own current
+    visibility, permission, membership, hierarchy, and target requirements.
     """
     server = await repository.find_server_for_member(session, user_id, server_id)
     if server is None:
@@ -200,11 +237,17 @@ async def get_server_navigation(
             detail="Server not found",
         )
 
-    categories = await repository.find_categories_by_server(session, server_id)
-    channels = await repository.find_channels_by_server(session, server_id)
     is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
+    can_view = is_owner or bool(permissions & {"administrator", "view_channels"})
+    categories = await repository.find_categories_by_server(session, server_id) if can_view else []
+    channels = await repository.find_channels_by_server(session, server_id) if can_view else []
     return ServerNavigationResponse(
-        server=NavigationServerResponse(id=server.id, name=server.name, icon_url=server.icon_url),
+        server=NavigationServerResponse(
+            id=server.id,
+            name=server.name,
+            icon_url=server.icon_url,
+            owner_membership_id=server.owner_membership_id,
+        ),
         categories=[NavigationCategoryResponse(id=c.id, name=c.name) for c in categories],
         channels=[
             NavigationChannelResponse(
@@ -239,7 +282,7 @@ async def create_category(
     stable 409 and translates the database uniqueness race to the same response;
     rollback prevents a failed insertion from leaking partial transaction state.
     """
-    server = await repository.find_server_for_member(session, user_id, server_id)
+    server = await repository.lock_server_for_member(session, user_id, server_id)
     if server is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
 
@@ -279,7 +322,8 @@ async def list_member_servers(
 
     The cursor names a membership position, not authority. It must still belong
     to the authenticated user; a stale or foreign position is invalid rather than
-    a way to discover another community. No application-side list is cached.
+    a way to discover another community. Each summary includes the current owner
+    membership ID as presentation data. No application-side list is cached.
     """
     position = None
     if cursor is not None:
@@ -291,7 +335,12 @@ async def list_member_servers(
     page = rows[:limit]
     return ServerListResponse(
         servers=[
-            NavigationServerResponse(id=server.id, name=server.name, icon_url=server.icon_url)
+            NavigationServerResponse(
+                id=server.id,
+                name=server.name,
+                icon_url=server.icon_url,
+                owner_membership_id=server.owner_membership_id,
+            )
             for server, _ in page
         ],
         next_cursor=page[-1][1].id if len(rows) > limit else None,
@@ -313,7 +362,7 @@ async def create_channel(
     member receives 403 without persisting a channel. Authorized requests keep
     the existing category 404 and duplicate-name 409 behavior.
     """
-    server = await repository.find_server_for_member(session, user_id, server_id)
+    server = await repository.lock_server_for_member(session, user_id, server_id)
     if server is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -393,7 +442,7 @@ async def update_channel(
     final name and placement are checked together before the one versioned SQL
     update, then the database uniqueness constraint closes a concurrent race.
     """
-    server = await repository.find_server_for_member(session, user_id, server_id)
+    server = await repository.lock_server_for_member(session, user_id, server_id)
     if server is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
 
@@ -578,7 +627,7 @@ async def delete_channel(
     ``manage_channels`` or ``administrator``. The client must confirm by
     sending the channel's current name.
     """
-    server = await repository.find_server_for_member(session, user_id, server_id)
+    server = await repository.lock_server_for_member(session, user_id, server_id)
     if server is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
 

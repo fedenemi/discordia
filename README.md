@@ -81,6 +81,13 @@ membership-scoped mute table and current-decision index. `/readyz` requires this
 revision. It adds no configuration variable or dependency; its downgrade removes
 only mute history after the newer schema revisions remain in place.
 
+Migration `0008_server_deletion` adds the terminal server audit fields, retained
+`server_deletions` operations, and `servers.server_deleted.v1` outbox vocabulary.
+`/readyz` requires this revision. Deploy the Communications and Notifications
+consumers before enabling the Servers producer, then apply this migration before
+starting the new Servers image. Its downgrade is permitted only before any terminal
+server or deletion event exists; after a deletion, recovery is forward-only.
+
 Generate a revision after adding or changing models:
 
 ```bash
@@ -103,8 +110,9 @@ Notifications to serve unread snapshots for both old and new communities.
 Channel deletion commits an immediate access fence and a durable outbox row.
 Local Compose supplies `RABBITMQ_*` settings so the background publisher can
 send `servers.channel_deleted.v1`, `servers.membership_changed.v1`,
-`servers.access_changed.v1`, and `servers.permissions_changed.v1`, and Servers
-can consume the two owner receipts. Without broker settings the outbox remains
+`servers.access_changed.v1`, `servers.permissions_changed.v1`, and
+`servers.server_deleted.v1`, and Servers can consume the channel and server receipts
+from both data owners. Without broker settings the outbox remains
 pending. The common worker maps and selects permission-change rows when it starts
 with RabbitMQ settings; an intent can remain pending while the broker is absent
 or unavailable, retry/progress is outstanding, or routing and confirmation have
@@ -140,6 +148,105 @@ the direct Servers port or provide trusted identity headers themselves.
 newest membership first, in pages of up to 100. Pass the returned `next_cursor`
 as `cursor` for the next page; a missing or foreign cursor is rejected. No
 server names or membership lists are cached in the client as authority.
+
+### Ownership transfers
+
+The current owner can propose transferring a server to one other **current
+membership incarnation**. Clients submit the target's `membership_id`, rather
+than only a stable user ID, so a user who leaves and later rejoins cannot accept
+an earlier proposal. Gateway supplies the authenticated actor; request bodies
+never supply an owner, source user, audit timestamp, or trusted identity.
+
+`POST /api/v1/servers/{server_id}/ownership-transfers` accepts exactly:
+
+```json
+{"target_membership_id":"00000000-0000-4000-8000-000000000211"}
+```
+
+Only the current owner may propose. The target must be another current
+membership in the same active server. A successful new proposal returns `201`;
+an exact retry of the same still-pending proposal returns its retained audit with
+`200`. A valid pending proposal for a different target returns
+`409 {"detail":"Ownership transfer already pending"}`. Targeting the current
+owner returns `422 {"detail":"Ownership transfer target must differ from owner"}`.
+An absent, departed, or foreign target returns `404 {"detail":"Member not found"}`.
+There is no manual-cancel endpoint and no public history listing.
+
+Participants receive this unwrapped audit representation:
+
+```json
+{
+  "id":"00000000-0000-4000-8000-000000000213",
+  "server_id":"00000000-0000-4000-8000-000000000214",
+  "from_user_id":"00000000-0000-4000-8000-000000000210",
+  "to_user_id":"00000000-0000-4000-8000-000000000211",
+  "target_membership_id":"00000000-0000-4000-8000-000000000212",
+  "status":"pending",
+  "created_at":"2026-10-14T12:00:00Z",
+  "resolved_at":null
+}
+```
+
+The possible states are `pending`, `accepted`, `rejected`, and `cancelled`.
+`GET /api/v1/servers/{server_id}/ownership-transfers/pending` returns the current
+pending audit only to the current owner or the exact target membership. Other
+members, a missing proposal, and inaccessible servers receive the same
+non-disclosing `404 {"detail":"Ownership transfer not found"}`. A pending-read
+attempt after the target membership has departed also returns that `404`; it does
+not expose the retained transfer audit.
+
+Only the retained target user may ask to resolve a proposal, and an accept or
+reject requires that user's exact current target membership:
+
+```http
+PUT /api/v1/servers/{server_id}/ownership-transfers/{transfer_id}
+Content-Type: application/json
+
+{"decision":"accepted"}
+```
+
+The body permits only `"accepted"` or `"rejected"`. Repeating the same terminal
+decision returns the retained audit without another mutation. A different later
+decision returns `409 {"detail":"Ownership transfer already resolved"}`. A
+retained target whose target membership has disappeared causes the pending audit
+to be cancelled before returning
+`409 {"detail":"Ownership transfer no longer actionable"}`. The same retained
+target receives that `409` for an already-cancelled proposal. An actor other than
+the retained target, or an absent or other-server transfer, remains a
+non-disclosing `404`.
+
+Acceptance changes `owner_membership_id` once. The outgoing owner remains a
+member, retains (or is restored to) the hierarchy-zero base-role assignment, and
+loses only explicit higher-role assignments; the new owner keeps their existing
+assignments. The same PostgreSQL transaction records the terminal audit,
+increments `Server.access_version` once, and stages one existing
+`servers.permissions_changed.v1` outbox row. Rejection, cancellation, and a
+terminal replay do not change the owner, access version, role assignments, or
+outbox. Navigation and server-list responses now include the current
+`owner_membership_id` as presentation data; clients must still rely on a fresh
+Servers authorization check for a later mutation.
+
+Any pending proposal whose target membership is removed by a server ban is
+cancelled in that same membership-removal transaction. The service also cancels
+a stale proposal before returning the retained target's non-actionable `409`.
+A transfer response confirms only the committed Servers transaction: the existing
+outbox publisher may deliver the invalidation later, retry it, or remain pending
+while RabbitMQ is unavailable. Every success and expected Servers validation,
+authorization, and domain failure uses `Cache-Control: no-store`.
+
+To exercise the flow with real Users sessions, Gateway routing, Servers state,
+and an isolated Compose stack, run:
+
+```bash
+bash scripts/assert-ownership-transfer-contract.sh \
+  /absolute/path/to/discordia-infra/.env.test \
+  /absolute/path/to/discordia-infra/compose.test.yaml
+```
+
+The runner uses disposable fixtures and removes only its own temporary Compose
+project. It demonstrates proposal, participant visibility, rejection,
+acceptance, idempotent state, session rejection, and committed-state evidence;
+it does not turn broker publication into a synchronous HTTP guarantee.
 
 ### Roles and permissions
 
@@ -805,7 +912,66 @@ ephemeral databases and dynamically allocated ports, and stops its own container
 afterward. Session credentials stay out of output. The Backoffice screen is delivered
 separately by DIS-242; Web and Android do not consume this administrative endpoint.
 
+### Administrative server deletion
+
+Global staff permanently deletes a server with
+`DELETE /api/v1/servers/{server_id}` through Gateway and this exact JSON body:
+
+```json
+{"confirm_server_name":"Current server name"}
+```
+
+Confirmation is trimmed and compared case-sensitively with the current name. The
+endpoint reuses DIS-241's `X-Discordia-Is-Staff` validation and `StaffRequiredError`;
+owners and community administrators without global staff authority receive `403`.
+Missing, duplicate, or noncanonical trusted headers receive `401`, an unknown server
+receives `404`, and a mismatched confirmation receives `409`. Responses and expected
+errors use `Cache-Control: no-store`.
+
+Acceptance returns `202` only after one PostgreSQL transaction makes the server
+terminal and removes its channels, categories, roles, permissions, memberships,
+assignments, mutes, bans, ownership transfers, and invitations. It also clears the
+server icon reference, but does not delete immutable provider bytes. Staff listing,
+member navigation, internal access decisions, invitation flows, and all supported
+community mutations exclude the retained audit root. Suspension reactivation and an
+old creation-request replay cannot restore it.
+
+The response exposes the stable operation rather than claiming remote cleanup is
+already complete:
+
+```json
+{
+  "server_id": "uuid",
+  "deletion_event_id": "uuid",
+  "access_version": 9,
+  "status": "pending",
+  "requested_at": "2026-10-11T16:00:00Z",
+  "completed_at": null
+}
+```
+
+Repeating the confirmed command returns the same `deletion_event_id`. After both
+owner receipts commit, the same retry reports `status: "completed"` and a non-null
+`completed_at`; it never emits a second source event. Servers publishes the canonical
+`servers.server_deleted.v1` request. Communications replies with
+`communications.server_history_deleted.v1` carrying `deletion_event_id`; Notifications
+replies with `notifications.server_state_deleted.v1` carrying `source_event_id`.
+Both receipts include the same `server_id`, are idempotent, and cannot close an
+operation for another source event. See the
+[terminal deletion decision](docs/adr/0008-server-deletion-events.md) for the full
+wire examples, concurrency fence, deployment order, dead-letter behavior, and
+forward-only recovery after the first deletion.
+
 `GET /api/v1/servers/{server_id}` returns categories and each channel's current
+metadata only when the member's explicit grant union includes `view_channels`,
+or the current member is the owner or an administrator. Without visibility it
+returns 200 with server identity, unchanged independent management hints, and
+empty `categories` and `channels`. No selected default role is inferred.
+The credential-protected membership-only watch decision and client WebSocket
+refresh lifecycle are defined in the
+[shared navigation contract](../discordia-infra/docs/contracts/server-navigation-v1.md).
+
+For authorized navigation, channels retain their
 `category_id`, `topic`, and `version`, so a client can regroup navigation after
 a reload. The response also includes `can_delete_channels`, `can_manage_messages`,
 and `can_ban_members` booleans for the authenticated member. Message moderation

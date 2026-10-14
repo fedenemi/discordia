@@ -26,6 +26,20 @@ from app.modules.community.moderation import (
     ServerBanConflictError,
 )
 from app.modules.community.moderation_repository import SqlAlchemyModerationRepository
+from app.modules.community.ownership_transfer_repository import (
+    SqlAlchemyOwnershipTransferRepository,
+)
+from app.modules.community.ownership_transfers import (
+    OwnershipTransferAlreadyResolvedError,
+    OwnershipTransferNotActionableError,
+    OwnershipTransferNotFoundError,
+    OwnershipTransferPendingConflictError,
+    OwnershipTransferPermissionDeniedError,
+    OwnershipTransferSelfTargetError,
+    OwnershipTransferService,
+    OwnershipTransferTargetError,
+    OwnershipTransferUnavailableError,
+)
 from app.modules.community.repository import SqlAlchemyInvitationRepository
 
 
@@ -190,8 +204,49 @@ async def get_ban_service(
         raise _moderation_error(422, "Invalid server ban list cursor") from exc
 
 
+async def get_ownership_transfer_service(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AsyncIterator[OwnershipTransferService]:
+    """Compose ownership policy and expose its stable non-cacheable failures.
+
+    The scoped session rolls back unexpected or rejected work. Domain authorization,
+    participant privacy, idempotency, and lifecycle decisions remain independent of
+    FastAPI; this boundary only assigns the approved public status and detail.
+    """
+    service = OwnershipTransferService(SqlAlchemyOwnershipTransferRepository(session))
+    try:
+        yield service
+    except OwnershipTransferPermissionDeniedError as exc:
+        raise _ownership_transfer_error(403, "Current owner required") from exc
+    except OwnershipTransferUnavailableError as exc:
+        raise _ownership_transfer_error(404, "Server not found") from exc
+    except OwnershipTransferTargetError as exc:
+        raise _ownership_transfer_error(404, "Member not found") from exc
+    except OwnershipTransferNotFoundError as exc:
+        raise _ownership_transfer_error(404, "Ownership transfer not found") from exc
+    except OwnershipTransferPendingConflictError as exc:
+        raise _ownership_transfer_error(409, "Ownership transfer already pending") from exc
+    except OwnershipTransferNotActionableError as exc:
+        raise _ownership_transfer_error(409, "Ownership transfer no longer actionable") from exc
+    except OwnershipTransferAlreadyResolvedError as exc:
+        raise _ownership_transfer_error(409, "Ownership transfer already resolved") from exc
+    except OwnershipTransferSelfTargetError as exc:
+        raise _ownership_transfer_error(
+            422, "Ownership transfer target must differ from owner"
+        ) from exc
+
+
 def _moderation_error(status_code: int, detail: str) -> HTTPException:
     """Build the non-cacheable response shared by moderation routes."""
+    return HTTPException(
+        status_code=status_code,
+        detail=detail,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _ownership_transfer_error(status_code: int, detail: str) -> HTTPException:
+    """Build the private response shared by ownership-transfer routes."""
     return HTTPException(
         status_code=status_code,
         detail=detail,

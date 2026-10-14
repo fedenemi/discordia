@@ -45,7 +45,7 @@ class TestDeleteChannel:
         channel = _mock_channel(server_id=server.id)
         tombstone = _mock_tombstone(channel_id=channel.id, server_id=server.id)
 
-        mock_repo.find_server_for_member = AsyncMock(return_value=server)
+        mock_repo.lock_server_for_member = AsyncMock(return_value=server)
         mock_repo.get_effective_permissions = AsyncMock(return_value=(True, set()))
         mock_repo.find_channel_by_id = AsyncMock(return_value=channel)
         mock_repo.find_channel_deletion = AsyncMock(return_value=None)
@@ -64,7 +64,7 @@ class TestDeleteChannel:
         channel = _mock_channel(server_id=server.id)
         tombstone = _mock_tombstone(channel_id=channel.id, server_id=server.id)
 
-        mock_repo.find_server_for_member = AsyncMock(return_value=server)
+        mock_repo.lock_server_for_member = AsyncMock(return_value=server)
         mock_repo.get_effective_permissions = AsyncMock(
             return_value=(False, {"manage_channels", "view_channels"})
         )
@@ -84,7 +84,7 @@ class TestDeleteChannel:
         channel = _mock_channel(server_id=server.id)
         tombstone = _mock_tombstone(channel_id=channel.id, server_id=server.id)
 
-        mock_repo.find_server_for_member = AsyncMock(return_value=server)
+        mock_repo.lock_server_for_member = AsyncMock(return_value=server)
         mock_repo.get_effective_permissions = AsyncMock(return_value=(False, {"administrator"}))
         mock_repo.find_channel_by_id = AsyncMock(return_value=channel)
         mock_repo.find_channel_deletion = AsyncMock(return_value=None)
@@ -98,7 +98,7 @@ class TestDeleteChannel:
     @patch("app.modules.community.service.repository")
     async def test_rejects_non_member_with_404(self, mock_repo) -> None:
         session = AsyncMock()
-        mock_repo.find_server_for_member = AsyncMock(return_value=None)
+        mock_repo.lock_server_for_member = AsyncMock(return_value=None)
 
         request = DeleteChannelRequest(confirm_channel_name="general")
         with pytest.raises(HTTPException) as exc_info:
@@ -112,7 +112,7 @@ class TestDeleteChannel:
         session = AsyncMock()
         server = _mock_server()
 
-        mock_repo.find_server_for_member = AsyncMock(return_value=server)
+        mock_repo.lock_server_for_member = AsyncMock(return_value=server)
         mock_repo.get_effective_permissions = AsyncMock(
             return_value=(False, {"view_channels", "send_messages"})
         )
@@ -128,7 +128,7 @@ class TestDeleteChannel:
         session = AsyncMock()
         server = _mock_server()
 
-        mock_repo.find_server_for_member = AsyncMock(return_value=server)
+        mock_repo.lock_server_for_member = AsyncMock(return_value=server)
         mock_repo.get_effective_permissions = AsyncMock(return_value=(True, set()))
         mock_repo.find_channel_by_id = AsyncMock(return_value=None)
 
@@ -145,7 +145,7 @@ class TestDeleteChannel:
         server = _mock_server()
         channel = _mock_channel(server_id=server.id)
 
-        mock_repo.find_server_for_member = AsyncMock(return_value=server)
+        mock_repo.lock_server_for_member = AsyncMock(return_value=server)
         mock_repo.get_effective_permissions = AsyncMock(return_value=(True, set()))
         mock_repo.find_channel_by_id = AsyncMock(return_value=channel)
         mock_repo.find_channel_deletion = AsyncMock(return_value=_mock_tombstone())
@@ -162,7 +162,7 @@ class TestDeleteChannel:
         server = _mock_server()
         channel = _mock_channel(server_id=server.id, name="general")
 
-        mock_repo.find_server_for_member = AsyncMock(return_value=server)
+        mock_repo.lock_server_for_member = AsyncMock(return_value=server)
         mock_repo.get_effective_permissions = AsyncMock(return_value=(True, set()))
         mock_repo.find_channel_by_id = AsyncMock(return_value=channel)
         mock_repo.find_channel_deletion = AsyncMock(return_value=None)
@@ -182,7 +182,7 @@ class TestDeleteChannel:
         server = _mock_server()
         channel = _mock_channel(server_id=server.id)
 
-        mock_repo.find_server_for_member = AsyncMock(return_value=server)
+        mock_repo.lock_server_for_member = AsyncMock(return_value=server)
         mock_repo.get_effective_permissions = AsyncMock(return_value=(True, set()))
         mock_repo.find_channel_by_id = AsyncMock(return_value=channel)
         mock_repo.find_channel_deletion = AsyncMock(return_value=None)

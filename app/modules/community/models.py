@@ -57,6 +57,13 @@ class Server(Base):
             "AND (suspended_at IS NOT NULL OR suspension_reason IS NULL)",
             name="suspension_pair",
         ),
+        CheckConstraint(
+            "(deleted_at IS NULL AND deleted_by_user_id IS NULL "
+            "AND owner_membership_id IS NOT NULL AND default_role_id IS NOT NULL) OR "
+            "(deleted_at IS NOT NULL AND deleted_by_user_id IS NOT NULL "
+            "AND owner_membership_id IS NULL AND default_role_id IS NULL)",
+            name="deletion_state",
+        ),
         ForeignKeyConstraint(
             ["id", "owner_membership_id"],
             ["memberships.server_id", "memberships.id"],
@@ -87,6 +94,12 @@ class Server(Base):
             "id",
             postgresql_where=text("suspended_at IS NOT NULL"),
         ),
+        Index(
+            "ix_servers_deleted",
+            "deleted_at",
+            "id",
+            postgresql_where=text("deleted_at IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -94,14 +107,16 @@ class Server(Base):
     icon_url: Mapped[str | None] = mapped_column(Text)
     created_by_user_id: Mapped[UUID] = mapped_column()
     creation_request_id: Mapped[UUID] = mapped_column()
-    owner_membership_id: Mapped[UUID] = mapped_column()
-    default_role_id: Mapped[UUID] = mapped_column()
+    owner_membership_id: Mapped[UUID | None] = mapped_column()
+    default_role_id: Mapped[UUID | None] = mapped_column()
     access_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     suspended_by_user_id: Mapped[UUID | None] = mapped_column()
     suspension_reason: Mapped[str | None] = mapped_column(String(500))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by_user_id: Mapped[UUID | None] = mapped_column()
 
 
 class Membership(Base):
@@ -542,6 +557,59 @@ class ChannelDeletion(Base):
     notifications_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ServerDeletion(Base):
+    """Retain the terminal server operation and its two independent receipts.
+
+    The active community graph is removed in the transaction that creates this row.
+    Its stable source event identifies every retry across the three owning services.
+    Servers closes the operation only after Communications and Notifications have each
+    acknowledged that their own data is gone; no field can reactivate the retained root.
+    """
+
+    __tablename__ = "server_deletions"
+    __table_args__ = (
+        UniqueConstraint("deletion_event_id", name="uq_server_deletions_event_id"),
+        CheckConstraint("access_version > 0", name="access_version"),
+        CheckConstraint(
+            "communications_acknowledged_at IS NULL "
+            "OR communications_acknowledged_at >= requested_at",
+            name="communications_acknowledgement_time",
+        ),
+        CheckConstraint(
+            "notifications_acknowledged_at IS NULL "
+            "OR notifications_acknowledged_at >= requested_at",
+            name="notifications_acknowledgement_time",
+        ),
+        CheckConstraint(
+            "(completed_at IS NOT NULL) = "
+            "(communications_acknowledged_at IS NOT NULL "
+            "AND notifications_acknowledged_at IS NOT NULL) "
+            "AND (completed_at IS NULL OR "
+            "(completed_at >= communications_acknowledged_at "
+            "AND completed_at >= notifications_acknowledged_at))",
+            name="completion_state",
+        ),
+        Index(
+            "ix_server_deletions_unfinished",
+            "requested_at",
+            "server_id",
+            postgresql_where=text("completed_at IS NULL"),
+        ),
+    )
+
+    server_id: Mapped[UUID] = mapped_column(
+        ForeignKey("servers.id", ondelete="RESTRICT"), primary_key=True
+    )
+    deletion_event_id: Mapped[UUID] = mapped_column()
+    server_name: Mapped[str] = mapped_column(String(100))
+    requested_by_user_id: Mapped[UUID] = mapped_column()
+    access_version: Mapped[int] = mapped_column(BigInteger)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    communications_acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    notifications_acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class CommunityOutbox(Base):
     """Persist approved community event intent beside the authoritative state change.
 
@@ -562,7 +630,7 @@ class CommunityOutbox(Base):
         CheckConstraint(
             "event_type IN ('servers.membership_changed.v1', "
             "'servers.permissions_changed.v1', 'servers.channel_deleted.v1', "
-            "'servers.access_changed.v1')",
+            "'servers.access_changed.v1', 'servers.server_deleted.v1')",
             name="event_type",
         ),
         Index(

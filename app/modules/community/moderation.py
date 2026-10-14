@@ -50,6 +50,7 @@ class ModerationActor:
     is_administrator: bool
     can_ban_members: bool
     highest_role_position: int | None
+    access_version: int = 1
 
     @property
     def can_moderate(self) -> bool:
@@ -81,6 +82,23 @@ class MemberMuteDetails:
     expires_at: datetime
     revoked_at: datetime | None
     revoked_by_user_id: UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class ModeratableMute:
+    """Expose only the effective mute fields required by member controls."""
+
+    id: UUID
+    expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ModeratableMember:
+    """A target the current moderator may act on, without audit-only fields."""
+
+    membership_id: UUID
+    user_id: UUID
+    current_mute: ModeratableMute | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +215,10 @@ class ModerationRepository(Protocol):
     ) -> None: ...
 
     async def commit(self) -> None: ...
+
+    async def list_moderatable_members(
+        self, server_id: UUID, actor: ModerationActor, limit: int, cursor: UUID | None
+    ) -> tuple[list[ModeratableMember], UUID | None]: ...
 
 
 class ModerationService:
@@ -395,6 +417,16 @@ class ModerationService:
                 changed_at=max(self._clock(), mute.created_at),
             )
         await self._repository.commit()
+
+    async def list_members(
+        self, server_id: UUID, actor_user_id: UUID, limit: int, cursor: UUID | None
+    ) -> tuple[int, list[ModeratableMember], UUID | None]:
+        """Return one bounded page after current capability and hierarchy checks."""
+        actor = await self._authorize_actor(server_id, actor_user_id)
+        members, next_cursor = await self._repository.list_moderatable_members(
+            server_id, actor, limit, cursor
+        )
+        return actor.access_version, members, next_cursor
 
     async def _lock_server(self, server_id: UUID) -> None:
         """Acquire the shared community mutation fence before mutable authority reads."""

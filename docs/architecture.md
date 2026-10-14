@@ -84,6 +84,15 @@ for parameters, examples and the isolated Gateway integration runner. Backoffice
 consumes this capability; no administrative UI or new service boundary is introduced.
 
 `GET /api/v1/servers/{server_id}` returns a server-owned navigation contract:
+Current active membership preserves server identity even with zero roles. Channel
+and category collections are loaded only for an owner, explicit administrator,
+or member whose current assigned-role union grants `view_channels`; otherwise
+both arrays are empty. Independent management hints retain their own policies.
+The membership-only internal navigation decision allows zero-role clients to
+watch for visibility restoration without authorizing any channel. See the
+[shared navigation contract](../../discordia-infra/docs/contracts/server-navigation-v1.md).
+
+The existing response contains
 `categories` plus channels that each carry `category_id`, current `topic`, and
 optimistic `version`, as well as `can_delete_channels`, `can_manage_messages`, and
 `can_ban_members` for the current member.
@@ -144,6 +153,68 @@ session invalidation: it must retain the highest version it has observed for a s
 deduplicate envelope IDs, and revalidate with Servers for a new access decision. No
 Communications consumer is implemented in this repository; its contract is this
 event plus the existing internal access provider.
+
+### Administrative server deletion
+
+`DELETE /api/v1/servers/{server_id}` reuses the same `AdministrativeActor` and
+`StaffRequiredError` as staff discovery and suspension. The body must confirm the
+current server name exactly. The service authorizes staff before persistence, then
+the repository locks the active server root. That row is the shared mutation fence:
+channel, category, role, moderation, invitation, and membership writers either
+commit before deletion and are included in its cleanup, or resume after deletion
+and fail the active-server predicate.
+
+The accepting transaction advances `access_version`, sets terminal audit fields,
+clears the icon and owner/default references, deletes every Servers-owned operational
+child, and retains only the non-restorable server root, one `server_deletions`
+operation, and one `servers.server_deleted.v1` outbox row. Active and staff reads,
+internal access decisions, suspension, invitation flows, and creation replay all
+exclude terminal roots. No code path clears the terminal fields or reconstructs the
+deleted graph.
+
+The operation and event share one stable deletion-event UUID. An exact HTTP retry
+returns that UUID and current `pending` or `completed` status without repeating the
+cleanup or publication. Communications acknowledges with
+`communications.server_history_deleted.v1`; Notifications acknowledges with
+`notifications.server_state_deleted.v1`. The common durable receipt queue validates
+both the server UUID and original event UUID, preserves the first timestamp for each
+owner, and closes the operation only after both receipts commit. Neither receipt
+handler reads or deletes data owned by the acknowledging service.
+
+```mermaid
+sequenceDiagram
+    actor Staff
+    participant Gateway
+    participant Servers
+    participant DB as Servers PostgreSQL
+    participant Broker as RabbitMQ
+    participant Communications
+    participant Notifications
+    Staff->>Gateway: DELETE server with exact name
+    Gateway->>Servers: Trusted user and staff headers
+    Servers->>DB: Lock active root; fence and purge owned graph
+    Servers->>DB: Retain operation and stable outbox event
+    DB-->>Servers: Commit
+    Servers-->>Staff: 202 pending
+    Servers->>Broker: servers.server_deleted.v1 (retryable)
+    par Consumer-owned cleanup
+        Broker->>Communications: Stable deletion event
+        Communications->>Broker: communications.server_history_deleted.v1
+    and
+        Broker->>Notifications: Stable deletion event
+        Notifications->>Broker: notifications.server_state_deleted.v1
+    end
+    Broker->>Servers: At-least-once owner receipts
+    Servers->>DB: Correlate and record idempotently
+    Note over Servers,DB: completed only after both owner receipts
+```
+
+Consumers and their durable queues must be deployed before the Servers producer is
+enabled. A broker failure leaves the outbox row pending for retry; invalid receipts
+use the existing dead-letter path, while transient database failures requeue. Once
+terminal state exists, recovery is forward-only. The complete API, wire examples,
+concurrency argument, and recovery rules are recorded in
+[ADR 0008](adr/0008-server-deletion-events.md).
 
 `POST /api/v1/servers/{server_id}/categories` creates one normalized display
 name for an owner or a member with `manage_channels` or `administrator`.
@@ -213,6 +284,16 @@ deletion. Applying or manually revoking a mute increments `Server.access_version
 and inserts one `servers.permissions_changed.v1` outbox row in the same transaction.
 The underlying role grants are never edited. See the
 [temporary member mute decision](adr/0005-temporary-member-mutes.md).
+
+`GET /api/v1/servers/{server_id}/moderation/members` exposes a bounded,
+non-cacheable control projection. It repeats the same current owner,
+administrator or `ban_members` authorization and strict target hierarchy used
+by mute commands. Each member contains only `membership_id`, `user_id`, and an
+optional effective mute with `id` and `expires_at`; actor, reason and revocation
+audit remain private. The page also identifies its `server_id` and current
+`access_version`, while its UUID keyset cursor is only a position and never an
+authorization lease. Every continuation rechecks current authority and target
+eligibility, and clients must still let each mutation reauthorize independently.
 
 ## Durable server bans
 
@@ -319,6 +400,61 @@ This adds no migration, runtime setting or consumer. The publisher can retry a
 stable event after failure, and broker downtime delays downstream cleanup.
 Rolling back endpoint code retains committed bans, revocations, removals, joins and
 pending events; it does not compensate completed moderation or membership changes.
+
+## Ownership transfers
+
+`community/ownership_transfers_router.py` exposes the protected proposal,
+pending-read, and decision routes below the existing Gateway `/api/v1/servers`
+prefix. Gateway supplies the current user identity. The router owns strict HTTP
+shapes and no-cache responses; `community/ownership_transfers.py` owns proposal
+authorization, participant privacy, lifecycle, replay, and terminal-decision
+policy; `community/ownership_transfer_repository.py` owns the SQLAlchemy
+transaction. The [public contract](../README.md#ownership-transfers) and
+[ownership-transfer decision](adr/0008-ownership-transfer-lifecycle.md) are the
+canonical behavior records.
+
+A proposal retains stable source and target user IDs for audit but binds its
+receiver to `target_membership_id`. The service locks the active server first,
+then resolves current membership incarnations and the retained transfer row. This
+shared fence serializes proposals and resolutions with bans, joins, and role
+writers. It returns an exact live replay for the same owner and target, conflicts
+with another valid pending target, and cancels stale pending state before a new
+proposal or a non-actionable response. The database's single-pending guard remains
+the final concurrency backstop.
+
+Pending reads do not become a member-discovery API: only the current owner or the
+exact current target can see a valid proposal, and a pending read after target
+departure remains a non-disclosing 404. Resolution first identifies the retained
+target user. If that user's pending target membership is no longer current, the
+service cancels the audit and returns the lifecycle 409 before requiring a current
+membership. An accept or reject otherwise requires the exact current target
+membership. A missing, foreign, inaccessible, or actor-not-target transfer is
+hidden behind the same 404. An exact repeat of an accepted or rejected decision
+is a checked replay; an opposite decision conflicts and makes no second state
+change.
+
+Acceptance is one PostgreSQL transaction. It switches `Server.owner_membership_id`,
+retains the outgoing membership, removes only its explicit higher-role assignments,
+and ensures its hierarchy-zero base-role assignment. It leaves the incoming owner's
+existing assignments intact, records the accepted audit state, increments the
+server-wide access version once, and stages one existing
+`servers.permissions_changed.v1` intent. Rejection and cancellation only record
+their terminal audit state. They do not modify ownership, roles, the access
+version, or the outbox. Navigation summaries expose the owner membership ID as a
+current presentation field, not an authorization lease.
+
+`moderation_repository.py` cancels a pending transfer targeting the membership
+being banned before deleting that membership, inside the same server-fenced
+transaction. If the retained target later resolves that proposal, the lifecycle
+result is 409 rather than a concealed 404; other actors still cannot discover it.
+The cancellation helper is also the maintained ownership boundary for a future
+membership-departure workflow; DIS-210 does not add a separate departure endpoint.
+The retained transfer audit is not deleted when a target membership disappears.
+
+The outbox publication boundary is unchanged. A committed acceptance proves only
+the local ownership, role, version, audit, and intent transition. The existing
+publisher may deliver the stable event later or retry it after failure; no route
+promises consumer refresh, socket eviction, or a downstream completed action.
 
 ## Role administration
 
@@ -783,8 +919,8 @@ startup must not call `create_all()` or apply migrations.
 
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout. Readiness requires migration `0007_member_mutes`, the
-`member_mutes` table, and its current-mute lookup index.
+with a bounded timeout. Readiness requires migration `0008_server_deletion`, the
+`member_mutes` and `server_deletions` tables, and the current-mute lookup index.
 
 ## Community event delivery
 
@@ -798,6 +934,15 @@ queue to `communications.channel_history_deleted.v1` and
 `notifications.channel_state_deleted.v1`; it validates the original event ID
 against Servers' outbox before marking either owner complete. See the
 [deletion event decision](adr/0002-channel-deletion-events.md).
+
+Administrative server deletion uses the same outbox publisher and durable receipt
+consumer with distinct versioned contracts. Its accepting transaction makes the
+server inaccessible and removes Servers-owned data before returning; remote cleanup
+is deliberately asynchronous. The retained operation closes only after matching
+`communications.server_history_deleted.v1` and
+`notifications.server_state_deleted.v1` receipts reference the exact
+`servers.server_deleted.v1` event. See
+[the terminal server deletion decision](adr/0008-server-deletion-events.md).
 
 The shared publisher sends `servers.membership_changed.v1` and
 `servers.permissions_changed.v1`. Application lifespan starts the integrated

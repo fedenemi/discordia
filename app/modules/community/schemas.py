@@ -43,6 +43,24 @@ AccessPermission = Literal[
     "view_channels", "send_messages", "connect_voice", "speak", "manage_messages"
 ]
 
+
+class ServerNavigationAccessRequest(BaseModel):
+    """Select a membership-only navigation watch, never a channel admission."""
+
+    model_config = ConfigDict(extra="forbid")
+    user_id: UUID
+    server_id: UUID
+
+
+class ServerNavigationAccessResponse(BaseModel):
+    """Current membership facts allowing an invalidation watch even with zero roles."""
+
+    allowed: Literal[True] = True
+    server_id: UUID
+    membership_id: UUID
+    access_version: MemberReadVersion
+
+
 _CURSOR_PREFIX = "v1."
 _MAX_CURSOR_LENGTH = 512
 
@@ -347,6 +365,7 @@ class NavigationServerResponse(BaseModel):
     id: UUID
     name: str
     icon_url: str | None
+    owner_membership_id: UUID
 
 
 class NavigationChannelResponse(BaseModel):
@@ -376,6 +395,45 @@ class ServerNavigationResponse(BaseModel):
     can_delete_channels: bool
     can_manage_messages: bool
     can_ban_members: bool
+
+
+class ModeratableMuteResponse(BaseModel):
+    """Expose only the active mute facts needed by moderation controls."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    expires_at: AwareDatetime
+
+
+class ModeratableMemberResponse(BaseModel):
+    """One currently eligible target without moderation audit details."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    membership_id: UUID
+    user_id: UUID
+    current_mute: ModeratableMuteResponse | None
+
+
+class ModeratableMemberPageResponse(BaseModel):
+    """One bounded member page tied to the server access revision."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    server_id: UUID
+    access_version: MemberReadVersion
+    members: list[ModeratableMemberResponse] = Field(max_length=100)
+    next_cursor: UUID | None
+
+
+class ModeratableMemberPageQuery(BaseModel):
+    """Bound moderation-target reads to a small keyset page."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=100)
+    cursor: UUID | None = None
 
 
 class AdminServerListQuery(BaseModel):
