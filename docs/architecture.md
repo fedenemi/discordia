@@ -84,6 +84,15 @@ for parameters, examples and the isolated Gateway integration runner. Backoffice
 consumes this capability; no administrative UI or new service boundary is introduced.
 
 `GET /api/v1/servers/{server_id}` returns a server-owned navigation contract:
+Current active membership preserves server identity even with zero roles. Channel
+and category collections are loaded only for an owner, explicit administrator,
+or member whose current assigned-role union grants `view_channels`; otherwise
+both arrays are empty. Independent management hints retain their own policies.
+The membership-only internal navigation decision allows zero-role clients to
+watch for visibility restoration without authorizing any channel. See the
+[shared navigation contract](../../discordia-infra/docs/contracts/server-navigation-v1.md).
+
+The existing response contains
 `categories` plus channels that each carry `category_id`, current `topic`, and
 optimistic `version`, as well as `can_delete_channels`, `can_manage_messages`, and
 `can_ban_members` for the current member.
