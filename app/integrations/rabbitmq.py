@@ -19,6 +19,7 @@ from aio_pika.abc import AbstractExchange, AbstractRobustChannel, AbstractRobust
 from app.core.config import RabbitMQSettings
 from app.integrations.schemas import (
     PermissionsChangedEventEnvelope,
+    PermissionsChangedPayload,
     ServerAccessChangedEventEnvelope,
 )
 from app.modules.messages.exceptions import (
@@ -31,6 +32,16 @@ from app.modules.messages.schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _unique_event_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Reject contradictory duplicate fields before parsing security-sensitive events."""
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate event field")
+        result[key] = value
+    return result
 
 
 class EventPublisher(Protocol):
@@ -173,6 +184,10 @@ class RevocationHandler(Protocol):
         """Requery current voice permission after a Servers invalidation."""
         ...
 
+    async def handle_navigation_changed(self, server_id: UUID, access_version: int) -> None:
+        """Invalidate local navigation watches without providing permission authority."""
+        ...
+
     async def handle_server_access_changed(
         self, server_id: UUID, *, suspended: bool, access_version: int
     ) -> None:
@@ -275,13 +290,21 @@ class RabbitMQRevocationConsumer:
             envelope = ServerDeletedEventEnvelope.model_validate(data)
             await self._handler.handle_server_deletion(envelope.payload.server_id, envelope.id)
             return True
-        if routing_key == "servers.permissions_changed.v1":
-            envelope = PermissionsChangedEventEnvelope.model_validate(data)
-            await self._handler.handle_permissions_changed(
-                envelope.payload.user_id, envelope.payload.server_id
-            )
-            return True
         return False
+
+    async def _apply_permissions_changed(self, event: PermissionsChangedEventEnvelope) -> None:
+        """Preserve member-mute voice enforcement and refresh server-wide role consumers.
+
+        Handler failures occur outside poison validation and therefore requeue the
+        durable event. Neither payload variant conveys an effective access result.
+        """
+        if isinstance(event.payload, PermissionsChangedPayload):
+            await self._handler.handle_permissions_changed(
+                event.payload.user_id, event.payload.server_id
+            )
+        await self._handler.handle_navigation_changed(
+            event.payload.server_id, event.payload.access_version
+        )
 
     @staticmethod
     def _revocation_identity(
@@ -318,12 +341,17 @@ class RabbitMQRevocationConsumer:
         """
         async with message.process(requeue=True):
             access_change: ServerAccessChangedEventEnvelope | None = None
+            permission_change: PermissionsChangedEventEnvelope | None = None
             try:
-                data = json.loads(message.body)
+                data = json.loads(message.body, object_pairs_hook=_unique_event_object)
                 if not isinstance(data, dict):
                     raise TypeError("event envelope must be an object")
                 routing_key = message.routing_key
-                if routing_key == "servers.access_changed.v1":
+                if routing_key == "servers.permissions_changed.v1":
+                    permission_change = PermissionsChangedEventEnvelope.model_validate(data)
+                    user_id = None
+                    session_id = None
+                elif routing_key == "servers.access_changed.v1":
                     access_change = ServerAccessChangedEventEnvelope.model_validate(data)
                     user_id = None
                     session_id = None
@@ -340,26 +368,47 @@ class RabbitMQRevocationConsumer:
                 logger.warning("Discarding malformed revocation event: %s", type(exc).__name__)
                 return
 
-            if access_change is not None:
-                # Keep handler execution outside the poison-message validation
-                # block. Cleanup errors, including ValueError from an adapter,
-                # must reject and requeue a valid suspension event.
-                await self._handler.handle_server_access_changed(
-                    access_change.payload.server_id,
-                    suspended=access_change.payload.suspended,
-                    access_version=access_change.payload.access_version,
-                )
-                return
+            await self._apply_revocation(
+                routing_key, permission_change, access_change, user_id, session_id
+            )
 
-            # Handler failures are transient from the consumer's point of view. Let
-            # them leave the process context so RabbitMQ rejects and requeues the
-            # delivery instead of permanently losing a valid revocation.
-            if routing_key == "users.session_revoked.v1":
-                if session_id is None:
-                    raise RuntimeError("validated session revocation is missing session_id")
-                await self._handler.handle_session_revocation(user_id, session_id)
-            else:
-                await self._handler.handle_membership_revocation(user_id)
+    async def _apply_revocation(
+        self,
+        routing_key: str,
+        permission_change: PermissionsChangedEventEnvelope | None,
+        access_change: ServerAccessChangedEventEnvelope | None,
+        user_id: UUID | None,
+        session_id: UUID | None,
+    ) -> None:
+        """Apply validated events outside poison-data handling so failures requeue.
+
+        Navigation refresh and existing suspension/session enforcement may fail
+        transiently. Their exceptions must not be mistaken for malformed broker
+        input, because acknowledging that input would lose a committed change.
+        """
+        if permission_change is not None:
+            await self._apply_permissions_changed(permission_change)
+            return
+        if access_change is not None:
+            # Keep handler execution outside the poison-message validation
+            # block. Cleanup errors, including ValueError from an adapter,
+            # must reject and requeue a valid suspension event.
+            await self._handler.handle_server_access_changed(
+                access_change.payload.server_id,
+                suspended=access_change.payload.suspended,
+                access_version=access_change.payload.access_version,
+            )
+            return
+
+        # Handler failures are transient from the consumer's point of view. Let
+        # them leave the process context so RabbitMQ rejects and requeues the
+        # delivery instead of permanently losing a valid revocation.
+        if routing_key == "users.session_revoked.v1":
+            if session_id is None:
+                raise RuntimeError("validated session revocation is missing session_id")
+            await self._handler.handle_session_revocation(user_id, session_id)
+        else:
+            await self._handler.handle_membership_revocation(user_id)
 
     async def stop(self) -> None:
         """Close the consumer channel and its process-owned broker connection.
