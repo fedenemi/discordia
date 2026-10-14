@@ -12,6 +12,7 @@ from app.integrations.schemas import (
     ChannelAccessDecisionRequest,
     ChannelAccessDecisionResponse,
     ChannelVisibilityResponse,
+    ServerNavigationAccessDecision,
 )
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,12 @@ class ChannelAccessAdmission:
 
 class ChannelAccessVerifier(Protocol):
     """Servers-owned admission decisions for text and voice channels."""
+
+    async def get_navigation_membership(
+        self, user_id: UUID, server_id: UUID
+    ) -> ServerNavigationAccessDecision | None:
+        """Authorize invalidation watches by membership, never by channel visibility."""
+        ...
 
     async def can_view_channel(
         self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
@@ -119,6 +126,12 @@ class DefaultChannelAccessVerifier:
 
     Admits requests in standalone development mode.
     """
+
+    async def get_navigation_membership(
+        self, user_id: UUID, server_id: UUID
+    ) -> ServerNavigationAccessDecision | None:
+        """Deny watches without Servers; standalone cannot establish membership."""
+        return None
 
     async def can_view_channel(
         self, user_id: UUID, channel_id: UUID, server_id: UUID | None = None
@@ -265,7 +278,9 @@ class HttpServersChannelAccessVerifier:
             headers[self._settings.service_auth_header] = self._settings.service_credential
         return headers
 
-    async def _post_access(self, payload: dict[str, object]) -> httpx.Response:
+    async def _post_access(
+        self, payload: dict[str, object], *, endpoint: str | None = None
+    ) -> httpx.Response:
         """Call the existing Servers decision endpoint with bounded shared settings.
 
         The unread path reuses the configured endpoint, service credential, timeout,
@@ -275,14 +290,14 @@ class HttpServersChannelAccessVerifier:
         try:
             if self._client is not None:
                 return await self._client.post(
-                    self._endpoint,
+                    endpoint or self._endpoint,
                     json=payload,
                     headers=self._headers(),
                     timeout=self._settings.timeout_seconds,
                 )
             async with httpx.AsyncClient() as client:
                 return await client.post(
-                    self._endpoint,
+                    endpoint or self._endpoint,
                     json=payload,
                     headers=self._headers(),
                     timeout=self._settings.timeout_seconds,
@@ -304,6 +319,32 @@ class HttpServersChannelAccessVerifier:
         if not isinstance(body, dict) or type(body.get("allowed")) is not bool:
             raise ChannelAccessUnavailable("Servers access decision is invalid")
         return body if body["allowed"] else None
+
+    async def get_navigation_membership(
+        self, user_id: UUID, server_id: UUID
+    ) -> ServerNavigationAccessDecision | None:
+        """Ask Servers for current active membership, retaining zero-role watchers.
+
+        The existing lifespan client, credential, and timeout protect this internal
+        request. Only a confirmed denial removes a watch; transport and malformed
+        replies raise a safe unavailable error and must not imply membership loss.
+        """
+        endpoint = (
+            self._settings.base_url.rstrip("/") + "/internal/v1/server-navigation-access-decisions"
+        )
+        response = await self._post_access(
+            {"user_id": str(user_id), "server_id": str(server_id)}, endpoint=endpoint
+        )
+        body = self._allowed_body(response)
+        if body is None:
+            return None
+        try:
+            decision = ServerNavigationAccessDecision.model_validate(body)
+            if decision.server_id != server_id:
+                raise ValueError("Navigation scope mismatch")
+            return decision
+        except (ValidationError, ValueError) as exc:
+            raise ChannelAccessUnavailable("Servers navigation decision is invalid") from exc
 
     @staticmethod
     def _required_uuid(body: dict[str, object], field: str) -> UUID:
