@@ -150,14 +150,20 @@ same server-then-invitation lock order.
 
 ### Bound remote work and discard stale results
 
-Each HTTP attempt has a 15-second deadline, includes no reserved identity header,
-and requests no browser caching. The adapter checks `controller.signal.aborted` before
-calling `fetch` and again after parsing the response body. It uses this property
+Each management or redemption HTTP attempt has a 15-second deadline, includes no
+reserved identity header, and requests no browser caching. Both adapters check
+`controller.signal.aborted` before
+calling `fetch` and again after parsing the response body. They use this property
 instead of `AbortSignal.throwIfAborted()`, which may be unavailable in React Native.
 There is no automatic command replay. Closing the screen aborts its requests and
 prevents late results from updating another screen. Aborting a request only stops local
 waiting; it cannot roll back a committed mutation, so a canceled creation can remain
-uncertain.
+uncertain. Redemption likewise cannot infer that membership failed from local
+cancellation or a lost acknowledgement. It validates the same logical login after
+the response arrives and after parsing its body, so logout or login replacement
+cannot expose a late joined-server result. Token renewal within that login remains
+valid. The response-body cancellation check also protects clients whose fetch or
+parser finishes after an abort.
 
 Lists load 20 rows at a time, with an explicit Load more action and the server-provided
 cursor. Refresh replaces the snapshot. Transient failures preserve previously loaded
@@ -258,8 +264,9 @@ failure, including a temporary outage; restoring presentation identity also requ
 the tab's existing session-storage record. Server listing now reloads current
 memberships from Servers; this was added after the invitation feature. DIS-127
 now owns redemption and DIS-128 adds Web landing and post-join navigation.
-DIS-129 adds Mobile entry; physical Android and live Gateway checks remain
-pending. See the [Web entry decision](adr/0004-web-invitation-entry.md) and
+DIS-129 adds Mobile entry; physical Android acceptance remains pending. Local
+Gateway redemption passed in Web and the Android emulator, as recorded below.
+See the [Web entry decision](adr/0004-web-invitation-entry.md) and
 [Mobile entry decision](adr/0005-mobile-invitation-entry.md).
 
 ### Local verification record — 2026-09-22
@@ -290,6 +297,18 @@ pending. See the [Web entry decision](adr/0004-web-invitation-entry.md) and
 
 These checks establish management behavior locally. They do not establish invitation
 redemption, production deployment, or an on-device Mobile invitation interface.
+
+### Redemption compatibility regression coverage
+
+The redemption adapter uses the same React Native-compatible aborted-state checks
+as invitation management. Its focused suite exercises both `201` new membership
+and `200` existing membership when `throwIfAborted` is absent or throws. It also
+covers cancellation before dispatch and during response parsing, the 15-second
+deadline without replay, resource cleanup, logout/login replacement during parsing,
+and access-token renewal within the same login. Native confirmation tests cover
+explicit confirmation for both membership outcomes, duplicate presses, and late
+results after unmount, logout, or login replacement. These automated cases do not
+prove native network dispatch; installed-APK acceptance is recorded separately.
 
 ### Mobile verification record — 2026-09-23
 
@@ -326,3 +345,64 @@ redemption, production deployment, or an on-device Mobile invitation interface.
   passed on the API 36 emulator.
 - No physical Android device was connected. On-device cancellation/session-change
   behavior and physical-device acceptance remain unverified.
+
+### Redemption Android verification — 2026-10-13
+
+- With Node 22.22.3/npm 11.19.0, `npm run validate` exited 0 on the final source:
+  Shared 1,626, Web 378, and Mobile 409 tests passed, together with formatting,
+  lint, typechecks, coverage, Web build, and Android/iOS exports.
+  `node scripts/audit-npm-vulnerabilities.mjs` and WSL `git diff --check` exited 0.
+  The worktree Web Docker image was
+  `sha256:c9f3d1db4ef625baa6b8711dfa61cd2a70b9bdb5cfc0b6a872614b7adeb7e364`;
+  its configured runtime user was `101`.
+- From `apps/mobile/android`, the Windows native build command
+  `.\gradlew.bat --init-script ..\..\..\scripts\android-native-build.init.gradle -PdiscordiaNativeBuildDirectory=D:/Temp/dis288-native/app app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2`
+  exited 0. Native dependency/Gradle deprecation and cross-drive hard-link copy
+  warnings remained visible; compilation, packaging, and signature checks passed.
+- The DIS-288 source is based on App `4dd8e02a3506d9111f695ce44e3b2122aaf3dd21`
+  with local changes. The built redemption source SHA-256 is
+  `F9047175CD596C2A6A9C21C32F0625739DB96C2C23251A117055C33AB2B81BD7`.
+  The standalone x86_64 release APK SHA-256 is
+  `D387DEBB23A7880F3948BF116D10FE7B047EF6793B08B1E8647061FEA5B17C39`.
+  Signature verification, bundled JavaScript, the bundled public Gateway URL,
+  and the generated testing-only HTTP policy passed.
+- The APK ran on the dedicated `DIS288_API36` Linux/KVM emulator: Android 16,
+  API 36, 1080×2400, density 280. It required no Metro server. Opening the native
+  handoff displayed confirmation without dispatching redemption. Explicit
+  confirmation then sent the real authenticated Gateway POST, received `201`,
+  and opened the returned server. Independent Gateway roster and assignment
+  reads confirmed one membership with only the selected default role, whose
+  explicit permission was `view_channels`.
+- After the owner changed the default, another explicit confirmation received
+  `200`, kept the same membership ID, and retained its original role assignment.
+  A revoked invitation and a still-valid invitation after a community ban each
+  returned `404` and displayed the same safe unavailable message. The banned
+  user was not re-added. Web confirmation also received `201`, opened the server,
+  and created one membership for its separate disposable account.
+- Sanitized device-proxy evidence records request receipt and Gateway status,
+  without invitation fragments, bodies, credentials, or authorization headers.
+  Native redemption responses were `201`, `200`, `404`, and `404`; native
+  requests identified the actual okhttp client. Evidence files are
+  `native-http.jsonl`, `web-http.jsonl`, `runtime-results.json`,
+  `native-build-info.json`, and the native/Web PNGs under the local
+  `D:/Temp/dis288-artifacts` directory, outside Git.
+- Docker credential, mount, DNS, and published-port failures prevented the
+  Infra wrapper from exporting a new APK. The documented Windows build fallback
+  passed with Node 22.22.3, npm 11.19.0, JDK 17, the installed SDK/build tools,
+  and a dedicated short CMake staging directory. Generated native changes were
+  confined to the ignored testing project. The device used ADB reverse through
+  an owned temporary HTTP bridge to the existing Gateway inside the local Docker
+  network. Authentication and Servers policy were unchanged. An earlier bridge
+  failure produced uncertainty; after checking Mis servidores and the roster,
+  a new explicit attempt succeeded. This is emulator evidence, not evidence
+  that the host's published Docker ports or a physical phone work.
+- Automated cancellation and login-fencing cases passed; those races were not
+  injected on the device. No App environment variable, dependency, public
+  contract, or migration was added. Physical-device, production, and remote CI
+  acceptance remain separate.
+- The owned emulator was stopped and deleted, isolated ADB servers and the
+  HTTP bridge were stopped, and the test browser tab was closed. The valid test
+  invitation and retained fixture sessions were revoked; private fixture state
+  and the temporary environment backup were removed. The issue-owned App-context
+  override and failed Compose replacement containers were removed. Existing
+  local data volumes were retained, and all original local services ended healthy.
