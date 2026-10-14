@@ -67,7 +67,7 @@ class MigrationIntegrationTests {
                 )
                 .use { result ->
                     assertTrue(result.next())
-                    assertEquals(7, result.getInt(1))
+                    assertEquals(8, result.getInt(1))
                 }
 
             val constraints = mutableSetOf<String>()
@@ -490,7 +490,8 @@ class MigrationIntegrationTests {
             "'channel_activity', 'membership_read_scopes', 'channel_reads', " +
                 "'recovery_email_jobs', 'email_delivery_attempts', 'channel_deletion_acks'"
 
-        private const val TABLE_NAMES = V1_TABLE_NAMES + ", 'unread_publication_outbox'"
+        private const val TABLE_NAMES =
+            V1_TABLE_NAMES + ", 'unread_publication_outbox', 'server_deletions'"
 
         private const val INDEX_NAMES =
             "'ix_channel_activity_cleanup', 'ix_membership_read_scopes_active_user', " +
@@ -498,7 +499,8 @@ class MigrationIntegrationTests {
                 "'ix_recovery_email_jobs_due', 'ix_recovery_email_jobs_abandoned_leases', " +
                 "'ix_recovery_email_jobs_expiry', 'ix_recovery_email_jobs_retention', " +
                 "'ix_channel_deletion_acks_publication', " +
-                "'ix_unread_publication_pending', 'ix_unread_publication_retention'"
+                "'ix_unread_publication_pending', 'ix_unread_publication_retention', " +
+                "'ix_server_deletions_cleanup', 'ix_server_deletions_publication'"
 
         private val EXPECTED_CONSTRAINTS =
             setOf(
@@ -549,6 +551,8 @@ class MigrationIntegrationTests {
                 "ix_channel_deletion_acks_publication",
                 "ix_unread_publication_pending",
                 "ix_unread_publication_retention",
+                "ix_server_deletions_cleanup",
+                "ix_server_deletions_publication",
             )
 
         @Container

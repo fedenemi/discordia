@@ -57,6 +57,9 @@ open class PostgresMarkAllReadStore(
     /** Captures and advances one batch in a transaction that serializes membership departure. */
     @Transactional
     override fun advance(batch: MarkAllReadBatch) {
+        if (jdbc.lockServerAndCheckDeleted(batch.serverId)) {
+            throw ProjectionSynchronizationException()
+        }
         val scopeParameters =
             MapSqlParameterSource()
                 .addValue("userId", batch.userId)
@@ -140,6 +143,10 @@ open class PostgresMarkAllReadStore(
             FROM membership_read_scopes
             WHERE user_id = :userId
               AND is_active
+              AND NOT EXISTS (
+                  SELECT 1 FROM server_deletions
+                  WHERE server_deletions.server_id = membership_read_scopes.server_id
+              )
             ORDER BY server_id
             LIMIT :limit
             """
@@ -152,6 +159,10 @@ open class PostgresMarkAllReadStore(
             WHERE user_id = :userId
               AND is_active
               AND server_id > :afterServerId
+              AND NOT EXISTS (
+                  SELECT 1 FROM server_deletions
+                  WHERE server_deletions.server_id = membership_read_scopes.server_id
+              )
             ORDER BY server_id
             LIMIT :limit
             """

@@ -1,11 +1,11 @@
 # discordia-notifications
 
-Notifications contains the V1/V2 PostgreSQL persistence model, strict versioned
+Notifications contains the V1/V2/V3 PostgreSQL persistence model, strict versioned
 event contracts, the bounded Spring Boot platform foundation, channel-activity
 and membership event projections, monotonic per-channel read progress, protected
 password-recovery email delivery, and a transactional outbox for live unread
-invalidations. Channel deletion requests fence activity and reads before bounded
-cleanup and a durable completion acknowledgement.
+invalidations. Channel and server deletion requests fence new activity and reads
+before bounded cleanup and durable completion acknowledgements.
 
 ## Requirements
 
@@ -74,8 +74,10 @@ without that header is rejected; health probes remain public.
 The six V1 tables and their named constraints, indexes, and runtime grants are
 owned by [V1__notification_schema.sql](src/main/resources/db/migration/V1__notification_schema.sql).
 The additive [V2__unread_publication_outbox.sql](src/main/resources/db/migration/V2__unread_publication_outbox.sql)
-migration adds the durable unread publication outbox. Apply all pending migrations
-before starting the new API; V2 does not change V1.
+migration adds the durable unread publication outbox. The additive
+[V3__server_deletion_fence.sql](src/main/resources/db/migration/V3__server_deletion_fence.sql)
+migration adds the terminal server fence and its stable acknowledgement outbox.
+Apply all pending migrations before starting the new API; V2 and V3 do not change V1.
 JPA maps them under
 [`org.discordia.notifications.model`](src/main/kotlin/org/discordia/notifications/model/).
 The API keeps `ddl-auto: validate`, `open-in-view: false`, and Flyway disabled.
@@ -136,6 +138,41 @@ crash after broker confirmation but before the status update can republish the
 same event ID, so acknowledgement consumers deduplicate by that stable ID. The
 tombstone and acknowledgement remain stored for replay safety; this lifecycle
 uses the existing V1 schema and adds no migration or runtime setting.
+
+The server-deletion consumer listens for the canonical
+`servers.server_deleted.v1` event from Servers on
+`discordia.notifications.server-deletion.v1`. It validates the shared DIS-225
+fixture, including the positive terminal `access_version`, staff requester, and
+UTC request time, then commits a `server_deletions` tombstone before acknowledging
+the broker delivery. An exact replay is a no-op. Reuse of either the server ID or
+source event ID with different immutable data is rejected to
+`discordia.notifications.server-deletion.v1.dlq`.
+
+Every activity, membership, channel-deletion, channel-read, and mark-all writer
+takes the same transaction-scoped server advisory lock before its narrower locks
+and checks the terminal tombstone. This makes an event that commits before the
+fence eligible for later cleanup, while an event that observes the committed
+fence cannot recreate state. The unread publisher excludes fenced servers from
+new publication scans. The server tombstone is intentionally permanent; there is
+no restore operation.
+
+A scheduled worker purges `channel_reads`, channel-deletion acknowledgements,
+`channel_activity`, membership scopes, and unread-publication rows in FK-safe
+batches of at most 100 rows per transaction. It never accesses another service's
+database. Cleanup for one server does not block another server, and the worker
+resumes from PostgreSQL after a process restart. Only after every owned projection
+is absent does the same transaction make the stable acknowledgement eligible for
+publication as `notifications.server_state_deleted.v1`. Its payload contains
+`server_id`, the exact deletion `source_event_id`, and `completed_at`. Publisher
+nacks, returns, timeouts, and crash uncertainty keep the same acknowledgement ID
+pending, so Servers can deduplicate at-least-once delivery.
+
+The canonical request and acknowledgement examples are
+[server-deleted.json](src/test/resources/contracts/dis-227/server-deleted.json)
+and
+[server-state-deleted.json](src/test/resources/contracts/dis-227/server-state-deleted.json).
+The concurrency, recovery, ownership, and deployment decisions are recorded in
+[ADR 0002](docs/adr/0002-server-deletion-purge.md).
 
 The implemented membership consumer listens for
 `servers.membership_changed.v1` on the durable `discordia.events` exchange
@@ -369,17 +406,18 @@ DIS-150 and DIS-99.
 ## Health
 
 `/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`
-only when the process is live, Flyway versions 1 and 2 succeeded, all seven
-application tables and both unread-outbox indexes are present, PostgreSQL
+only when the process is live, Flyway versions 1 through 3 succeeded, all eight
+application tables and both unread-outbox and server-deletion index pairs are present, PostgreSQL
 responds, a fresh bounded RabbitMQ handshake succeeds, the
-channel-activity, channel-deletion, and membership listeners have active
+channel-activity, channel-deletion, server-deletion, and membership listeners have active
 consumers, an enabled recovery listener is consuming, and—when recovery email is
 enabled—the SMTP greeting/quit exchange succeeds. Dependency,
 schema, listener, and deadline failures return `503 {"status":"unavailable"}`.
 Probe resources close on every outcome.
 
 The V2 schema and index checks remain required when `UNREAD_LIVE_ENABLED` is
-false because every writer records into the outbox.
+false because every writer records into the outbox. V3 is always required because
+the terminal server fence protects every projection writer.
 
 Actuator exposes health functionality only. Shutdown is graceful and bounded;
 virtual threads remain enabled and readiness executor tasks are awaited during
@@ -408,6 +446,11 @@ role, and readiness coverage before the full repository checks:
     ./gradlew build --no-daemon
     docker build --tag discordia-notifications:local .
     git diff --check
+
+For server deletion, include the canonical contract, restart, workflow,
+migration-role, and readiness suites:
+
+    ./gradlew test --tests '*ServerDeletion*' --tests '*MigrationIntegrationTests' --tests '*PostgresRoleIntegrationTests' --tests '*Readiness*IntegrationTests' --no-daemon
 
 The integration suites require real PostgreSQL 17 and RabbitMQ 4; a suite skipped
 because Docker is unavailable is not completed verification. The build also

@@ -33,6 +33,9 @@ open class PostgresServerUnreadStore(private val jdbc: NamedParameterJdbcTemplat
                 .addValue("serverId", serverId)
                 .addValue("membershipId", membershipId)
 
+        if (jdbc.lockServerAndCheckDeleted(serverId)) {
+            throw ProjectionSynchronizationException()
+        }
         val activeMembership =
             jdbc
                 .query(ACTIVE_SCOPE_SQL, parameters) { result, _ ->

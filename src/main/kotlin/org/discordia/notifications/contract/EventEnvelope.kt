@@ -32,8 +32,10 @@ data class EventEnvelope<T>(
                 is MessageCreatedPayload -> EventTypes.MESSAGE_CREATED
                 is MembershipChangedPayload -> EventTypes.MEMBERSHIP_CHANGED
                 is ChannelDeletedPayload -> EventTypes.CHANNEL_DELETED
+                is ServerDeletedPayload -> EventTypes.SERVER_DELETED
                 is PasswordRecoveryRequestedPayload -> EventTypes.PASSWORD_RECOVERY_REQUESTED
                 is ChannelStateDeletedPayload -> EventTypes.CHANNEL_STATE_DELETED
+                is ServerStateDeletedPayload -> EventTypes.SERVER_STATE_DELETED
                 else -> null
             }
         require(expectedType == null || type == expectedType) {
@@ -53,11 +55,17 @@ object EventTypes {
     /** A server channel was marked for deletion. */
     const val CHANNEL_DELETED = "servers.channel_deleted.v1"
 
+    /** A server was terminally marked for administrative deletion. */
+    const val SERVER_DELETED = "servers.server_deleted.v1"
+
     /** A user requested a password-recovery email. */
     const val PASSWORD_RECOVERY_REQUESTED = "users.password_recovery_requested.v1"
 
     /** Notification-owned state for a deleted channel was removed. */
     const val CHANNEL_STATE_DELETED = "notifications.channel_state_deleted.v1"
+
+    /** Notification-owned state for a deleted server was removed. */
+    const val SERVER_STATE_DELETED = "notifications.server_state_deleted.v1"
 }
 
 /** Event envelope for [MessageCreatedPayload]. */
@@ -69,8 +77,14 @@ typealias MembershipChangedEvent = EventEnvelope<MembershipChangedPayload>
 /** Event envelope for [ChannelDeletedPayload]. */
 typealias ChannelDeletedEvent = EventEnvelope<ChannelDeletedPayload>
 
+/** Event envelope for [ServerDeletedPayload]. */
+typealias ServerDeletedEvent = EventEnvelope<ServerDeletedPayload>
+
 /** Event envelope for [PasswordRecoveryRequestedPayload]. */
 typealias PasswordRecoveryRequestedEvent = EventEnvelope<PasswordRecoveryRequestedPayload>
 
 /** Event envelope for [ChannelStateDeletedPayload]. */
 typealias ChannelStateDeletedEvent = EventEnvelope<ChannelStateDeletedPayload>
+
+/** Event envelope for [ServerStateDeletedPayload]. */
+typealias ServerStateDeletedEvent = EventEnvelope<ServerStateDeletedPayload>

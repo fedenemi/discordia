@@ -77,6 +77,26 @@ data class ChannelDeletedPayload(
 }
 
 /**
+ * Requests terminal deletion of every Notifications projection owned by one server.
+ *
+ * @property serverId server whose notification state must be deleted.
+ * @property accessVersion positive terminal access-state version assigned by Servers.
+ * @property requestedByUserId staff user that confirmed the administrative deletion.
+ * @property requestedAt instant at which Servers committed the terminal fence.
+ */
+@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
+data class ServerDeletedPayload(
+    val serverId: UUID,
+    val accessVersion: Long,
+    val requestedByUserId: UUID,
+    val requestedAt: Instant,
+) {
+    init {
+        require(accessVersion > 0) { "access_version must be positive" }
+    }
+}
+
+/**
  * Requests delivery of a password-recovery email without exposing the protected message content.
  *
  * @property userId user that requested recovery.
@@ -108,6 +128,20 @@ data class ChannelStateDeletedPayload(
     val completedAt: Instant,
 )
 
+/**
+ * Confirms that every Notifications projection for a deleted server has been removed.
+ *
+ * @property serverId server whose notification state was removed.
+ * @property sourceEventId identifier of the [ServerDeletedEvent] being acknowledged.
+ * @property completedAt instant at which cleanup completed.
+ */
+@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
+data class ServerStateDeletedPayload(
+    val serverId: UUID,
+    val sourceEventId: UUID,
+    val completedAt: Instant,
+)
+
 /** Backward-compatible name for [MessageCreatedPayload]. */
 typealias MessageCreated = MessageCreatedPayload
 
@@ -117,8 +151,14 @@ typealias MembershipChanged = MembershipChangedPayload
 /** Backward-compatible name for [ChannelDeletedPayload]. */
 typealias ChannelDeleted = ChannelDeletedPayload
 
+/** Backward-compatible name for [ServerDeletedPayload]. */
+typealias ServerDeleted = ServerDeletedPayload
+
 /** Backward-compatible name for [PasswordRecoveryRequestedPayload]. */
 typealias PasswordRecoveryRequested = PasswordRecoveryRequestedPayload
 
 /** Backward-compatible name for [ChannelStateDeletedPayload]. */
 typealias ChannelStateDeleted = ChannelStateDeletedPayload
+
+/** Backward-compatible name for [ServerStateDeletedPayload]. */
+typealias ServerStateDeleted = ServerStateDeletedPayload
