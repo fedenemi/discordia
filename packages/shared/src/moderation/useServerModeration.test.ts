@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearActiveSession, setActiveSession } from '../auth/activeSession';
 import {
@@ -21,6 +21,7 @@ import {
 
 beforeEach(() => setActiveSession(session));
 afterEach(() => {
+  cleanup();
   clearActiveSession();
   vi.restoreAllMocks();
 });
