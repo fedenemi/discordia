@@ -32,6 +32,9 @@ from app.modules.community.moderation import (
     ModerationTarget,
     ServerBanDetails,
 )
+from app.modules.community.ownership_transfer_repository import (
+    cancel_pending_for_membership,
+)
 
 _RESTRICTED_PERMISSIONS = ["send_messages", "speak"]
 
@@ -252,9 +255,12 @@ class SqlAlchemyModerationRepository:
         """Stage durable exclusion and membership removal as one transaction.
 
         The caller holds server then target locks and has excluded owner/self bans.
-        Deleting this incarnation cascades its assignments and mutes, while the
-        user-scoped ban survives. The outbox stores the removed ID without a foreign
-        key; neither the event nor the API claims downstream eviction is complete.
+        A pending ownership proposal for this exact incarnation is cancelled before
+        deletion, so a waiting acceptance observes one coherent winner under the
+        same server fence. Deleting the incarnation cascades assignments and mutes,
+        while the user-scoped ban survives. The outbox stores the removed ID without
+        a foreign key; neither the event nor the API claims downstream eviction is
+        complete.
         """
         ban = ServerBan(
             server_id=server_id,
@@ -266,6 +272,12 @@ class SqlAlchemyModerationRepository:
         )
         self._session.add(ban)
         await self._session.flush([ban])
+        await cancel_pending_for_membership(
+            self._session,
+            server_id=server_id,
+            membership_id=target.membership_id,
+            resolved_at=created_at,
+        )
         await self._session.execute(
             delete(Membership).where(
                 Membership.server_id == server_id, Membership.id == target.membership_id
