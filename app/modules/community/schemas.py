@@ -365,6 +365,7 @@ class NavigationServerResponse(BaseModel):
     id: UUID
     name: str
     icon_url: str | None
+    owner_membership_id: UUID
 
 
 class NavigationChannelResponse(BaseModel):
