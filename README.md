@@ -149,6 +149,105 @@ newest membership first, in pages of up to 100. Pass the returned `next_cursor`
 as `cursor` for the next page; a missing or foreign cursor is rejected. No
 server names or membership lists are cached in the client as authority.
 
+### Ownership transfers
+
+The current owner can propose transferring a server to one other **current
+membership incarnation**. Clients submit the target's `membership_id`, rather
+than only a stable user ID, so a user who leaves and later rejoins cannot accept
+an earlier proposal. Gateway supplies the authenticated actor; request bodies
+never supply an owner, source user, audit timestamp, or trusted identity.
+
+`POST /api/v1/servers/{server_id}/ownership-transfers` accepts exactly:
+
+```json
+{"target_membership_id":"00000000-0000-4000-8000-000000000211"}
+```
+
+Only the current owner may propose. The target must be another current
+membership in the same active server. A successful new proposal returns `201`;
+an exact retry of the same still-pending proposal returns its retained audit with
+`200`. A valid pending proposal for a different target returns
+`409 {"detail":"Ownership transfer already pending"}`. Targeting the current
+owner returns `422 {"detail":"Ownership transfer target must differ from owner"}`.
+An absent, departed, or foreign target returns `404 {"detail":"Member not found"}`.
+There is no manual-cancel endpoint and no public history listing.
+
+Participants receive this unwrapped audit representation:
+
+```json
+{
+  "id":"00000000-0000-4000-8000-000000000213",
+  "server_id":"00000000-0000-4000-8000-000000000214",
+  "from_user_id":"00000000-0000-4000-8000-000000000210",
+  "to_user_id":"00000000-0000-4000-8000-000000000211",
+  "target_membership_id":"00000000-0000-4000-8000-000000000212",
+  "status":"pending",
+  "created_at":"2026-10-14T12:00:00Z",
+  "resolved_at":null
+}
+```
+
+The possible states are `pending`, `accepted`, `rejected`, and `cancelled`.
+`GET /api/v1/servers/{server_id}/ownership-transfers/pending` returns the current
+pending audit only to the current owner or the exact target membership. Other
+members, a missing proposal, and inaccessible servers receive the same
+non-disclosing `404 {"detail":"Ownership transfer not found"}`. A pending-read
+attempt after the target membership has departed also returns that `404`; it does
+not expose the retained transfer audit.
+
+Only the retained target user may ask to resolve a proposal, and an accept or
+reject requires that user's exact current target membership:
+
+```http
+PUT /api/v1/servers/{server_id}/ownership-transfers/{transfer_id}
+Content-Type: application/json
+
+{"decision":"accepted"}
+```
+
+The body permits only `"accepted"` or `"rejected"`. Repeating the same terminal
+decision returns the retained audit without another mutation. A different later
+decision returns `409 {"detail":"Ownership transfer already resolved"}`. A
+retained target whose target membership has disappeared causes the pending audit
+to be cancelled before returning
+`409 {"detail":"Ownership transfer no longer actionable"}`. The same retained
+target receives that `409` for an already-cancelled proposal. An actor other than
+the retained target, or an absent or other-server transfer, remains a
+non-disclosing `404`.
+
+Acceptance changes `owner_membership_id` once. The outgoing owner remains a
+member, retains (or is restored to) the hierarchy-zero base-role assignment, and
+loses only explicit higher-role assignments; the new owner keeps their existing
+assignments. The same PostgreSQL transaction records the terminal audit,
+increments `Server.access_version` once, and stages one existing
+`servers.permissions_changed.v1` outbox row. Rejection, cancellation, and a
+terminal replay do not change the owner, access version, role assignments, or
+outbox. Navigation and server-list responses now include the current
+`owner_membership_id` as presentation data; clients must still rely on a fresh
+Servers authorization check for a later mutation.
+
+Any pending proposal whose target membership is removed by a server ban is
+cancelled in that same membership-removal transaction. The service also cancels
+a stale proposal before returning the retained target's non-actionable `409`.
+A transfer response confirms only the committed Servers transaction: the existing
+outbox publisher may deliver the invalidation later, retry it, or remain pending
+while RabbitMQ is unavailable. Every success and expected Servers validation,
+authorization, and domain failure uses `Cache-Control: no-store`.
+
+To exercise the flow with real Users sessions, Gateway routing, Servers state,
+and an isolated Compose stack, run:
+
+```bash
+bash scripts/assert-ownership-transfer-contract.sh \
+  /absolute/path/to/discordia-infra/.env.test \
+  /absolute/path/to/discordia-infra/compose.test.yaml
+```
+
+The runner uses disposable fixtures and removes only its own temporary Compose
+project. It demonstrates proposal, participant visibility, rejection,
+acceptance, idempotent state, session rejection, and committed-state evidence;
+it does not turn broker publication into a synchronous HTTP guarantee.
+
 ### Roles and permissions
 
 The shared v1 role object and administration policy are in

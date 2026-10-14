@@ -17,6 +17,7 @@ from app.modules.community.models import (
     MemberMute,
     Membership,
     MembershipRole,
+    OwnershipTransfer,
     Role,
     RolePermission,
     Server,
@@ -167,6 +168,60 @@ async def test_ban_removes_access_retains_audit_and_has_one_event(
     )
     assert access.status_code == navigation.status_code == 404
     assert access.json() == {"allowed": False}
+
+
+async def test_ban_cancels_only_the_pending_transfer_for_the_removed_membership(
+    invitation_client,
+    invitation_community,
+    runtime_engine,
+    fixture_community_cleanup,
+):
+    c = invitation_community
+    other = await invitation_client.post(
+        "/api/v1/servers",
+        headers=identity(c.owner),
+        json={"name": "Independent transfer", "request_id": str(uuid4())},
+    )
+    assert other.status_code == 201
+    other_server_id = UUID(other.json()["server"]["id"])
+    fixture_community_cleanup.add(other_server_id)
+    local_transfer_id, foreign_transfer_id = uuid4(), uuid4()
+    foreign_user_id, foreign_membership_id = uuid4(), uuid4()
+    async with create_session_factory(runtime_engine).begin() as session:
+        session.add(
+            Membership(
+                id=foreign_membership_id,
+                server_id=other_server_id,
+                user_id=foreign_user_id,
+            )
+        )
+        session.add_all(
+            [
+                OwnershipTransfer(
+                    id=local_transfer_id,
+                    server_id=c.server_id,
+                    from_user_id=c.owner,
+                    to_user_id=c.peer,
+                    target_membership_id=c.memberships[c.peer],
+                ),
+                OwnershipTransfer(
+                    id=foreign_transfer_id,
+                    server_id=other_server_id,
+                    from_user_id=c.owner,
+                    to_user_id=foreign_user_id,
+                    target_membership_id=foreign_membership_id,
+                ),
+            ]
+        )
+
+    response = await ban(invitation_client, c, user=c.peer)
+
+    assert response.status_code == 201
+    async with create_session_factory(runtime_engine)() as session:
+        local = await session.get(OwnershipTransfer, local_transfer_id)
+        foreign = await session.get(OwnershipTransfer, foreign_transfer_id)
+        assert local.status == "cancelled" and local.resolved_at is not None
+        assert foreign.status == "pending" and foreign.resolved_at is None
 
 
 @pytest.mark.parametrize(

@@ -222,7 +222,13 @@ async def get_server_navigation(
     is never an implicit grant. Owners and administrators bypass visibility only,
     never membership or suspension. A read already in progress is not a lease.
     Hints remain presentation only; mutations and Communications admission recheck
-    current authority. Categories accompany visible channels for complete grouping.
+    current authority. A missing server and one unavailable to the requester
+    intentionally share one not-found response, while the ownership membership ID
+    is presentation data for transfer-aware clients rather than authorization for
+    a later mutation. Categories accompany visible channels for complete grouping;
+    each channel's category ID lets clients regroup after a reload, and null still
+    means synthetic General. Message and ban actions recheck their own current
+    visibility, permission, membership, hierarchy, and target requirements.
     """
     server = await repository.find_server_for_member(session, user_id, server_id)
     if server is None:
@@ -236,7 +242,12 @@ async def get_server_navigation(
     categories = await repository.find_categories_by_server(session, server_id) if can_view else []
     channels = await repository.find_channels_by_server(session, server_id) if can_view else []
     return ServerNavigationResponse(
-        server=NavigationServerResponse(id=server.id, name=server.name, icon_url=server.icon_url),
+        server=NavigationServerResponse(
+            id=server.id,
+            name=server.name,
+            icon_url=server.icon_url,
+            owner_membership_id=server.owner_membership_id,
+        ),
         categories=[NavigationCategoryResponse(id=c.id, name=c.name) for c in categories],
         channels=[
             NavigationChannelResponse(
@@ -311,7 +322,8 @@ async def list_member_servers(
 
     The cursor names a membership position, not authority. It must still belong
     to the authenticated user; a stale or foreign position is invalid rather than
-    a way to discover another community. No application-side list is cached.
+    a way to discover another community. Each summary includes the current owner
+    membership ID as presentation data. No application-side list is cached.
     """
     position = None
     if cursor is not None:
@@ -323,7 +335,12 @@ async def list_member_servers(
     page = rows[:limit]
     return ServerListResponse(
         servers=[
-            NavigationServerResponse(id=server.id, name=server.name, icon_url=server.icon_url)
+            NavigationServerResponse(
+                id=server.id,
+                name=server.name,
+                icon_url=server.icon_url,
+                owner_membership_id=server.owner_membership_id,
+            )
             for server, _ in page
         ],
         next_cursor=page[-1][1].id if len(rows) > limit else None,

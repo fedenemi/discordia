@@ -8,7 +8,9 @@ and selects this event type and calls the configured transport when the
 RabbitMQ worker starts. Focused publisher tests use a mock and do not establish
 RabbitMQ delivery. DIS-277 adds read-only member and assignment snapshots; it
 does not change mutation acknowledgements, event payloads, or add a consumer.
-No permission-change consumer is implemented.
+DIS-210 adds ownership-transfer acceptance as another server-scoped producer
+with the same four-field invalidation payload. No permission-change consumer is
+implemented.
 
 The deletion route and its server-first persistence flow are described in the
 [role administration architecture](../architecture.md#role-administration)
@@ -54,10 +56,11 @@ permission-change consumer from this work.
 
 ## Decision
 
-For DIS-178 (permission replacement), DIS-182 (role grant or removal), and
-DIS-190 (permitted role deletion), advance the shared `Server.access_version`
-once for each committed, real access-bearing role-state mutation and persist
-exactly one `servers.permissions_changed.v1` outbox row in the same transaction.
+For DIS-178 (permission replacement), DIS-182 (role grant or removal),
+DIS-190 (permitted role deletion), and DIS-210 (accepted ownership transfer),
+advance the shared `Server.access_version` once for each committed, real
+access-bearing mutation and persist exactly one `servers.permissions_changed.v1`
+outbox row in the same transaction.
 The counter is a conservative server-wide invalidation fence. It orders
 authorization state; it does not claim that every member's effective permission
 set changed.
@@ -77,6 +80,8 @@ on this integration. Permission-change consumers remain unimplemented.
 | Remove an absent assignment | The pair is absent after the locked checks. | Unchanged. | None. |
 | Delete a permitted non-default role (DIS-190) | The role exists and passes that issue's authorization and default-role checks; remove its assignments, permission rows, and role together. | Advance once for the entire deletion, regardless of the number of assignments or permission rows removed. | Exactly one row. |
 | Repeat a deletion | No role remains; DIS-190 owns the absent-resource outcome. | Unchanged. | None. |
+| Accept an ownership transfer (DIS-210) | The exact current target membership accepts a valid pending proposal. Change the owner pointer and reduce the outgoing owner to the base-role assignment in one transaction. | Advance once. | Exactly one row. |
+| Reject, cancel, or replay an ownership transfer | The proposal reaches a non-ownership terminal state, or the client repeats its already-applied terminal decision. | Unchanged. | None. |
 | Rejected or rolled-back command | Authorization, validation, server scope, protected default-role, concurrency, or transaction checks fail before commit. | Unchanged. | None. |
 
 Permission replacement or deletion is a real change even for an unassigned
@@ -140,11 +145,16 @@ routing key. It may ignore additive unknown fields within v1, consistently
 with the existing event contracts. The timestamp and ID checks apply to the
 parsed values, not just to JSON syntax.
 
-Role-deletion events contain exactly the four payload fields above. The
+Role-deletion and accepted ownership-transfer events contain exactly the four
+payload fields above. The ownership-transfer actor is the authenticated target
+who accepted the proposal; the payload does not identify either ownership
+participant or describe role cleanup. Receivers must requery Servers for the
+current owner and access state. The
 member-mute producer adds separate member-scoped fields under
 [ADR0005](0005-temporary-member-mutes.md); its `effective_until` field is
 optional, normalized to UTC when present, and an explicit null remains null.
-That mute-specific field is not part of a role-deletion payload.
+That mute-specific field is not part of a role-deletion or ownership-transfer
+payload.
 
 The envelope maps to the existing `CommunityOutbox` row: `id` is the stable row
 ID, `type` is `event_type`, `occurred_at` is `created_at`, and the payload's
