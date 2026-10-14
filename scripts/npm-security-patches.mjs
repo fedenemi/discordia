@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { nativePickerPatches } from './native-picker-patches.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -54,6 +55,7 @@ const patches = [
       },
     ],
   },
+  ...nativePickerPatches,
 ];
 
 function packageDirectory(name) {
@@ -85,7 +87,7 @@ export function applyNpmSecurityPatches() {
       const first = source.indexOf(replacement.before);
       if (first < 0 || source.indexOf(replacement.before, first + 1) >= 0) {
         throw new Error(
-          `Could not apply the ${patch.name}@${patch.version} security backport ` +
+          `Could not apply the ${patch.name}@${patch.version} local backport ` +
             `to ${patch.file}; its expected source has changed.`,
         );
       }
@@ -96,9 +98,7 @@ export function applyNpmSecurityPatches() {
 
     if (changed) {
       writeFileSync(path, source);
-      console.log(
-        `Applied the ${patch.name}@${patch.version} security backport.`,
-      );
+      console.log(`Applied the ${patch.name}@${patch.version} local backport.`);
     }
   }
 }
@@ -113,7 +113,7 @@ export function verifyNpmSecurityPatches() {
     for (const replacement of patch.replacements) {
       assert.ok(
         source.includes(replacement.after),
-        `${patch.name}@${patch.version} security backport is not installed.`,
+        `${patch.name}@${patch.version} local backport is not installed.`,
       );
     }
   }
