@@ -50,6 +50,7 @@ open class PostgresChannelDeletionStore(
                     java.sql.Types.TIMESTAMP_WITH_TIMEZONE,
                 )
 
+        if (jdbc.lockServerAndCheckDeleted(serverId)) return
         if (applyFence(parameters)) {
             unreadPublications?.record(
                 UnreadPublicationScope(
@@ -130,6 +131,16 @@ open class PostgresChannelDeletionStore(
      */
     @Transactional
     override fun cleanDeletedChannel(channelId: UUID) {
+        val serverId =
+            jdbc
+                .query(CHANNEL_SERVER_SQL, MapSqlParameterSource("channelId", channelId)) {
+                    result,
+                    _ ->
+                    result.getObject("server_id", UUID::class.java)
+                }
+                .singleOrNull() ?: return
+        if (jdbc.lockServerAndCheckDeleted(serverId)) return
+
         val deletion =
             jdbc
                 .query(LOCK_DELETION_SQL, MapSqlParameterSource("channelId", channelId)) { result, _
@@ -257,6 +268,10 @@ open class PostgresChannelDeletionStore(
             FROM channel_activity AS activity
             WHERE activity.is_deleted
               AND NOT EXISTS (
+                  SELECT 1 FROM server_deletions
+                  WHERE server_deletions.server_id = activity.server_id
+              )
+              AND NOT EXISTS (
                   SELECT 1
                   FROM channel_deletion_acks AS acknowledgement
                   WHERE acknowledgement.channel_id = activity.channel_id
@@ -274,6 +289,10 @@ open class PostgresChannelDeletionStore(
             WHERE activity.is_deleted
               AND (activity.deleted_at, activity.channel_id) >
                   (:afterDeletedAt, :afterChannelId)
+              AND NOT EXISTS (
+                  SELECT 1 FROM server_deletions
+                  WHERE server_deletions.server_id = activity.server_id
+              )
               AND NOT EXISTS (
                   SELECT 1
                   FROM channel_deletion_acks AS acknowledgement
@@ -300,6 +319,9 @@ open class PostgresChannelDeletionStore(
             FOR UPDATE OF activity SKIP LOCKED
             """
                 .trimIndent()
+
+        private val CHANNEL_SERVER_SQL =
+            "SELECT server_id FROM channel_activity WHERE channel_id = :channelId"
 
         private val DELETE_READS_SQL =
             """
