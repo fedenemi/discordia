@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearActiveSession, setActiveSession } from '../auth/activeSession';
 import {
@@ -12,6 +12,7 @@ import {
   banResult,
   deferred,
   member,
+  membershipId,
   page,
   serverId,
   session,
@@ -20,6 +21,7 @@ import {
 
 beforeEach(() => setActiveSession(session));
 afterEach(() => {
+  cleanup();
   clearActiveSession();
   vi.restoreAllMocks();
 });
@@ -28,6 +30,52 @@ const ready = async (result: {
 }) => waitFor(() => expect(result.current.members.loaded).toBe(true));
 
 describe('shared member banning', () => {
+  it('keeps the same mute command after an uncertain result and updates the roster', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.applyMute).mockRejectedValueOnce(
+      new ModerationError('uncertain'),
+    );
+    const refresh = vi.fn();
+    const { result } = renderHook(() =>
+      useServerModeration(serverId, adapter, true, refresh),
+    );
+    await ready(result);
+    act(() => result.current.mute.select(member));
+    act(() => result.current.mute.setDuration('30'));
+    await act(() => result.current.mute.submit());
+    const first = vi.mocked(adapter.applyMute).mock.calls[0][1];
+    expect(result.current.mute.uncertain).toBe(true);
+    await act(() => result.current.mute.submit());
+    expect(vi.mocked(adapter.applyMute).mock.calls[1][1]).toEqual(first);
+    expect(result.current.mute.notice).toContain('Mute aplicado');
+  });
+  it('lifts only the retained current mute', async () => {
+    const adapter = adapterFixture();
+    const currentMute = {
+      id: '88888888-8888-4888-8888-888888888888',
+      expiresAt: '2099-01-01T00:00:00Z',
+    };
+    vi.mocked(adapter.list)
+      .mockResolvedValueOnce({
+        ...page,
+        members: [{ ...member, currentMute }],
+      })
+      .mockResolvedValue(page);
+    const refresh = vi.fn();
+    const { result } = renderHook(() =>
+      useServerModeration(serverId, adapter, true, refresh),
+    );
+    await ready(result);
+    act(() => result.current.mute.select(result.current.members.members[0]));
+    await act(() => result.current.mute.submit());
+    expect(adapter.revokeMute).toHaveBeenCalledWith(
+      serverId,
+      membershipId,
+      currentMute.id,
+      expect.any(AbortSignal),
+    );
+    expect(result.current.members.members[0].currentMute).toBeNull();
+  });
   it('loads one named page and excludes a nameless member from selection', async () => {
     const adapter = adapterFixture();
     vi.mocked(adapter.names).mockResolvedValue(new Map());

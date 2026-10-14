@@ -50,6 +50,24 @@ async function open(adapter = adapterFixture()) {
 const select = () =>
   fireEvent.click(screen.getByRole('button', { name: 'Banear a Alex' }));
 describe('Web moderation panel', () => {
+  it('applies a temporary mute from the shared moderation workspace', async () => {
+    const { adapter } = await open();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Aplicar mute a Alex' }),
+    );
+    expect(
+      screen.getByRole('dialog', { name: 'Aplicar mute temporal' }),
+    ).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Duración del mute en minutos'), {
+      target: { value: '30' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar mute' }));
+    await screen.findByText('Mute aplicado correctamente.');
+    expect(vi.mocked(adapter.applyMute).mock.calls[0][1]).toMatchObject({
+      membershipId: page.members[0].membershipId,
+      reason: null,
+    });
+  });
   it('hides the entry without a current capability and does not fetch members', () => {
     const adapter = adapterFixture();
     render(

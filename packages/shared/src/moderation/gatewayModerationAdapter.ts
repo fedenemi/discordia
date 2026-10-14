@@ -11,6 +11,8 @@ import {
   type BanCommand,
   type ModerationAdapter,
   type ModerationPage,
+  type MemberMute,
+  type MuteCommand,
   type ServerBan,
   type ServerBanPage,
 } from './moderation';
@@ -49,10 +51,26 @@ function parsePage(value: unknown, serverId: string): ModerationPage {
     if (
       !record(member) ||
       !isUuid(member.membership_id) ||
-      !isUuid(member.user_id)
+      !isUuid(member.user_id) ||
+      !(
+        member.current_mute === null ||
+        (record(member.current_mute) &&
+          isUuid(member.current_mute.id) &&
+          isDate(member.current_mute.expires_at))
+      )
     )
       throw new ModerationError('service_unavailable');
-    return { membershipId: member.membership_id, userId: member.user_id };
+    return {
+      membershipId: member.membership_id,
+      userId: member.user_id,
+      currentMute:
+        member.current_mute === null
+          ? null
+          : {
+              id: member.current_mute.id as string,
+              expiresAt: member.current_mute.expires_at as string,
+            },
+    };
   });
   if (
     new Set(members.map((member) => member.membershipId)).size !==
@@ -66,6 +84,40 @@ function parsePage(value: unknown, serverId: string): ModerationPage {
     accessVersion: value.access_version,
     members,
     nextCursor: value.next_cursor,
+  };
+}
+
+function parseMute(
+  value: unknown,
+  serverId: string,
+  membershipId: string,
+): MemberMute {
+  if (
+    !record(value) ||
+    !isUuid(value.id) ||
+    value.server_id !== serverId ||
+    value.membership_id !== membershipId ||
+    !isUuid(value.created_by_user_id) ||
+    !isUuid(value.request_id) ||
+    !(value.reason === null || typeof value.reason === 'string') ||
+    !isDate(value.created_at) ||
+    !isDate(value.expires_at) ||
+    !nullableDate(value.revoked_at) ||
+    !nullableUuid(value.revoked_by_user_id) ||
+    (value.revoked_at === null) !== (value.revoked_by_user_id === null)
+  )
+    throw new ModerationError('service_unavailable');
+  return {
+    id: value.id,
+    serverId,
+    membershipId,
+    actorId: value.created_by_user_id,
+    requestId: value.request_id,
+    reason: value.reason as string | null,
+    createdAt: value.created_at,
+    expiresAt: value.expires_at,
+    revokedAt: value.revoked_at as string | null,
+    revokedBy: value.revoked_by_user_id as string | null,
   };
 }
 
@@ -117,12 +169,13 @@ function responseError(
 type Request = Readonly<{
   path: string;
   signal: AbortSignal;
-  command?: BanCommand;
+  body?: Readonly<Record<string, unknown>>;
   cursor?: boolean;
   method?: 'DELETE';
+  noContent?: boolean;
 }>;
 const isWrite = (input: Request) =>
-  Boolean(input.command || input.method === 'DELETE');
+  Boolean(input.body || input.method === 'DELETE');
 /** Bound fetch and JSON parsing even when the fetch implementation ignores abort.
  * The logical actor is captured before dispatch; token renewal is allowed, but
  * switching logins retires the result. Abort cannot undo a committed ban.
@@ -180,28 +233,22 @@ async function readResponse(
   signal: AbortSignal,
 ) {
   const response = await fetcher(url + input.path, {
-    method: input.method ?? (input.command ? 'POST' : 'GET'),
+    method: input.method ?? (input.body ? 'POST' : 'GET'),
     cache: 'no-store',
     signal,
     headers: {
       Accept: 'application/json',
       Authorization: `Bearer ${token}`,
-      ...(input.command ? { 'Content-Type': 'application/json' } : {}),
+      ...(input.body ? { 'Content-Type': 'application/json' } : {}),
     },
-    ...(input.command
-      ? {
-          body: JSON.stringify({
-            user_id: input.command.userId,
-            request_id: input.command.requestId,
-            reason: input.command.reason,
-          }),
-        }
-      : {}),
+    ...(input.body ? { body: JSON.stringify(input.body) } : {}),
   });
   if (
-    !(input.command
-      ? response.status === 200 || response.status === 201
-      : response.status === 200)
+    !(input.noContent
+      ? response.status === 204
+      : input.body
+        ? response.status === 200 || response.status === 201
+        : response.status === 200)
   ) {
     if (
       input.method === 'DELETE' &&
@@ -210,6 +257,7 @@ async function readResponse(
       throw new ModerationError('uncertain');
     throw responseError(response.status, isWrite(input), Boolean(input.cursor));
   }
+  if (input.noContent) return undefined;
   return response.json();
 }
 
@@ -229,7 +277,7 @@ export function createGatewayModerationAdapter({
         cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
       return parsePage(
         await request(fetcher, base, {
-          path: `/${encodeURIComponent(serverId)}/members?limit=50${tail}`,
+          path: `/${encodeURIComponent(serverId)}/moderation/members?limit=50${tail}`,
           signal,
           cursor: cursor !== null,
         }),
@@ -246,7 +294,11 @@ export function createGatewayModerationAdapter({
       const value = await request(fetcher, base, {
         path: `/${encodeURIComponent(serverId)}/bans`,
         signal,
-        command,
+        body: {
+          user_id: command.userId,
+          request_id: command.requestId,
+          reason: command.reason,
+        },
       });
       return parseAcknowledgement(value, serverId, command);
     },
@@ -259,6 +311,46 @@ export function createGatewayModerationAdapter({
         serverId,
         userId,
       );
+    },
+    async applyMute(serverId, command, signal) {
+      if (
+        !isUuid(command.membershipId) ||
+        !isUuid(command.requestId) ||
+        !isDate(command.expiresAt) ||
+        !(command.reason === null || typeof command.reason === 'string')
+      )
+        throw new ModerationError('invalid_input');
+      const value = await request(fetcher, base, {
+        path: `/${encodeURIComponent(serverId)}/members/${encodeURIComponent(command.membershipId)}/mutes`,
+        signal,
+        body: {
+          request_id: command.requestId,
+          expires_at: command.expiresAt,
+          reason: command.reason,
+        },
+      });
+      return parseMuteAcknowledgement(value, serverId, command);
+    },
+    async currentMute(serverId, membershipId, signal) {
+      if (!isUuid(membershipId)) throw new ModerationError('invalid_input');
+      return parseMute(
+        await request(fetcher, base, {
+          path: `/${encodeURIComponent(serverId)}/members/${encodeURIComponent(membershipId)}/mutes/current`,
+          signal,
+        }),
+        serverId,
+        membershipId,
+      );
+    },
+    async revokeMute(serverId, membershipId, muteId, signal) {
+      if (!isUuid(membershipId) || !isUuid(muteId))
+        throw new ModerationError('invalid_input');
+      await request(fetcher, base, {
+        path: `/${encodeURIComponent(serverId)}/members/${encodeURIComponent(membershipId)}/mutes/${encodeURIComponent(muteId)}`,
+        signal,
+        method: 'DELETE',
+        noContent: true,
+      });
     },
   };
 }
@@ -351,6 +443,31 @@ function parseAcknowledgement(
     )
       throw new ModerationError('uncertain');
     return ban;
+  } catch {
+    throw new ModerationError('uncertain');
+  }
+}
+
+/** A mute acknowledgement resolves an intent only when it is the exact command
+ * issued by the current moderator. Malformed successes remain uncertain so an
+ * explicit retry can preserve the request identity.
+ */
+function parseMuteAcknowledgement(
+  value: unknown,
+  serverId: string,
+  command: MuteCommand,
+) {
+  try {
+    const mute = parseMute(value, serverId, command.membershipId);
+    if (
+      mute.requestId !== command.requestId ||
+      mute.actorId !== getActiveSession()?.identity.userId ||
+      Date.parse(mute.expiresAt) !== Date.parse(command.expiresAt) ||
+      mute.reason !== command.reason ||
+      mute.revokedAt !== null
+    )
+      throw new Error();
+    return mute;
   } catch {
     throw new ModerationError('uncertain');
   }

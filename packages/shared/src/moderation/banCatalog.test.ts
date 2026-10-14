@@ -268,6 +268,7 @@ describe('shared ban catalog and revocation lifecycle', () => {
         membershipId: userId,
         userId,
         displayName: 'Alex',
+        currentMute: null,
       });
     });
     expect(result.current.ban.selected).toBeNull();
@@ -283,6 +284,7 @@ describe('shared ban catalog and revocation lifecycle', () => {
         membershipId: userId,
         userId,
         displayName: 'Alex',
+        currentMute: null,
       }),
     );
     await act(() => result.current.ban.submit());

@@ -4,6 +4,8 @@ import type {
   BanCommand,
   ModerationAdapter,
   ModerationPage,
+  MemberMute,
+  MuteCommand,
   ServerBan,
 } from './moderation';
 
@@ -21,7 +23,12 @@ export const session: AuthenticatedSession = {
     isStaff: false,
   },
 };
-export const member = { membershipId, userId, displayName: 'Alex' };
+export const member = {
+  membershipId,
+  userId,
+  displayName: 'Alex',
+  currentMute: null,
+};
 export const page: ModerationPage = {
   serverId,
   accessVersion: '9007199254740993',
@@ -42,6 +49,20 @@ export function banResult(input: BanCommand = command): ServerBan {
     requestId: input.requestId,
     reason: input.reason,
     createdAt: '2026-10-11T00:00:00Z',
+    revokedAt: null,
+    revokedBy: null,
+  };
+}
+export function muteResult(input: MuteCommand): MemberMute {
+  return {
+    id: '88888888-8888-4888-8888-888888888888',
+    serverId,
+    membershipId: input.membershipId,
+    actorId: session.identity.userId,
+    requestId: input.requestId,
+    reason: input.reason,
+    createdAt: '2026-10-11T00:00:00Z',
+    expiresAt: input.expiresAt,
     revokedAt: null,
     revokedBy: null,
   };
@@ -78,6 +99,20 @@ export function adapterFixture(): ModerationAdapter {
         banResult(input),
       ),
     current: vi.fn().mockResolvedValue(banResult()),
+    applyMute: vi
+      .fn()
+      .mockImplementation(async (_server, input: MuteCommand) =>
+        muteResult(input),
+      ),
+    currentMute: vi.fn().mockImplementation(async (_server, target) =>
+      muteResult({
+        membershipId: target,
+        requestId: '99999999-9999-4999-8999-999999999999',
+        expiresAt: '2026-10-11T01:00:00Z',
+        reason: null,
+      }),
+    ),
+    revokeMute: vi.fn().mockResolvedValue(undefined),
   };
 }
 export function deferred<T>() {

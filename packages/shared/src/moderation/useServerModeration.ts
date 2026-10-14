@@ -5,6 +5,7 @@ import { useModerationMembers } from './useModerationMembers';
 import { useBanMember } from './useBanMember';
 import { useActiveBans } from './useActiveBans';
 import { useRevokeBan } from './useRevokeBan';
+import { useMemberMute } from './useMemberMute';
 import type { ModerationScope, ScopeRef } from './moderationScope';
 
 /** Compose the current roster and one ban intent. Refresh is an observation after
@@ -47,11 +48,23 @@ export function useServerModeration(
     bansVisible,
     accessLost,
   );
-  const actions = useSerializedModeration(banScope.scope, ban, catalog.revoke);
+  const mute = useMemberMute(
+    banScope.scope,
+    banScope.ref,
+    members.replaceMute,
+    accessLost,
+    changed,
+  );
+  const actions = useSerializedModeration(
+    banScope.scope,
+    ban,
+    catalog.revoke,
+    mute,
+  );
   return { members, available, bans: catalog.bans, ...actions };
 }
 
-/** Both commands share one dispatch gate within a logical moderation scope.
+/** All moderation commands share one dispatch gate within a logical scope.
  * UI disabling alone cannot serialize same-turn calls. Retired scopes keep their
  * own gate so a transport ignoring abort cannot block the next user's commands.
  * An unresolved intent prevents selecting or submitting the other operation.
@@ -60,15 +73,17 @@ function useSerializedModeration(
   scope: ModerationScope,
   ban: ReturnType<typeof useBanMember>,
   revoke: ReturnType<typeof useRevokeBan>,
+  mute: ReturnType<typeof useMemberMute>,
 ) {
+  type Intent = 'ban' | 'revoke' | 'mute';
   const gate = useMemo(
-    () => ({ busy: false, intent: null as 'ban' | 'revoke' | null }),
+    () => ({ busy: false, intent: null as Intent | null }),
     [scope],
   );
   useEffect(() => {
-    if (!ban.selected && !revoke.selected) gate.intent = null;
-  }, [gate, ban.selected, revoke.selected]);
-  const run = async (kind: 'ban' | 'revoke', action: () => Promise<void>) => {
+    if (!ban.selected && !revoke.selected && !mute.selected) gate.intent = null;
+  }, [gate, ban.selected, revoke.selected, mute.selected]);
+  const run = async (kind: Intent, action: () => Promise<void>) => {
     if (gate.busy || (gate.intent !== null && gate.intent !== kind)) return;
     gate.busy = true;
     try {
@@ -81,7 +96,8 @@ function useSerializedModeration(
     ban: {
       ...ban,
       select: (member: Parameters<typeof ban.select>[0]) => {
-        if (gate.busy || gate.intent === 'revoke') return;
+        if (gate.busy || (gate.intent !== null && gate.intent !== 'ban'))
+          return;
         if (ban.select(member)) gate.intent = 'ban';
       },
       cancel: () => cancelModerationIntent(gate, 'ban', ban),
@@ -91,11 +107,23 @@ function useSerializedModeration(
     revoke: {
       ...revoke,
       select: (selected: Parameters<typeof revoke.select>[0]) => {
-        if (gate.busy || gate.intent === 'ban') return;
+        if (gate.busy || (gate.intent !== null && gate.intent !== 'revoke'))
+          return;
         if (revoke.select(selected)) gate.intent = 'revoke';
       },
       cancel: () => cancelModerationIntent(gate, 'revoke', revoke),
       submit: () => run('revoke', revoke.submit),
+    },
+    mute: {
+      ...mute,
+      select: (member: Parameters<typeof mute.select>[0]) => {
+        if (gate.busy || (gate.intent !== null && gate.intent !== 'mute'))
+          return;
+        if (mute.select(member)) gate.intent = 'mute';
+      },
+      cancel: () => cancelModerationIntent(gate, 'mute', mute),
+      submit: () => run('mute', mute.submit),
+      reconcile: () => run('mute', mute.reconcile),
     },
   };
 }
@@ -120,8 +148,8 @@ function useBanCatalog(
 
 /** Cancellation releases the other operation only before a pending/uncertain write. */
 function cancelModerationIntent(
-  gate: { busy: boolean; intent: 'ban' | 'revoke' | null },
-  kind: 'ban' | 'revoke',
+  gate: { busy: boolean; intent: 'ban' | 'revoke' | 'mute' | null },
+  kind: 'ban' | 'revoke' | 'mute',
   state: { cancel: () => void; busy: boolean; uncertain: boolean },
 ) {
   state.cancel();

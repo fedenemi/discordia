@@ -1,12 +1,13 @@
-/** Servers owns membership and bans; Users supplies names for presentation only.
- * Neither a roster observation nor a navigation hint authorizes a ban. Commands
- * identify the user, so a leave/rejoin may replace the selected membership before
- * execution. Keep that distinction visible in confirmation and recovery.
+/** Servers owns membership, mutes, and bans; Users supplies presentation names.
+ * Neither a roster observation nor a navigation hint authorizes a command.
+ * Mutes identify one membership while bans identify the user; keep that
+ * distinction visible in confirmation and recovery.
  */
 export type ModerationMember = Readonly<{
   membershipId: string;
   userId: string;
   displayName?: string;
+  currentMute: CurrentMemberMute | null;
 }>;
 export type ModerationPage = Readonly<{
   serverId: string;
@@ -18,6 +19,28 @@ export type BanCommand = Readonly<{
   userId: string;
   requestId: string;
   reason: string | null;
+}>;
+export type CurrentMemberMute = Readonly<{
+  id: string;
+  expiresAt: string;
+}>;
+export type MuteCommand = Readonly<{
+  membershipId: string;
+  requestId: string;
+  expiresAt: string;
+  reason: string | null;
+}>;
+export type MemberMute = Readonly<{
+  id: string;
+  serverId: string;
+  membershipId: string;
+  actorId: string;
+  requestId: string;
+  reason: string | null;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  revokedBy: string | null;
 }>;
 export type ServerBan = Readonly<{
   id: string;
@@ -67,6 +90,22 @@ export type ModerationAdapter = Readonly<{
     userId: string,
     signal: AbortSignal,
   ): Promise<ServerBan>;
+  applyMute(
+    serverId: string,
+    command: MuteCommand,
+    signal: AbortSignal,
+  ): Promise<MemberMute>;
+  currentMute(
+    serverId: string,
+    membershipId: string,
+    signal: AbortSignal,
+  ): Promise<MemberMute>;
+  revokeMute(
+    serverId: string,
+    membershipId: string,
+    muteId: string,
+    signal: AbortSignal,
+  ): Promise<void>;
   names(
     userIds: readonly string[],
     signal: AbortSignal,

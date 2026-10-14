@@ -110,6 +110,23 @@ afterEach(async () => {
 });
 
 describe('Android moderation panel with shared state', () => {
+  it('applies a temporary mute from the shared moderation workspace', async () => {
+    const { root, adapter } = await show();
+    await press(root, 'Moderación');
+    await press(root, 'Aplicar mute a Alex');
+    const duration = root.queryAll(node => node.type === 'TextInput')[0];
+    await act(async () => duration.props.onChangeText('30'));
+    await press(root, 'Aplicar mute');
+    expect(vi.mocked(adapter.applyMute).mock.calls[0][1]).toMatchObject({
+      membershipId: page.members[0].membershipId,
+      reason: null,
+    });
+    expect(
+      texts(root).some(node =>
+        node.children.join('').includes('Mute aplicado correctamente'),
+      ),
+    ).toBe(true);
+  });
   it('hides the moderation entry without capability', async () => {
     const { root, adapter } = await show(adapterFixture(), false);
     expect(root.queryAll(node => node.type === 'Pressable')).toHaveLength(0);

@@ -83,7 +83,8 @@ export function ChannelConversation({
         <div className="servers-error messages-error" role="alert">
           <p>{conversation.error}</p>
           {(conversation.status === 'error' ||
-            conversation.status === 'closed') && (
+            conversation.status === 'closed' ||
+            conversation.forbidden) && (
             <button type="button" onClick={conversation.retry}>
               Reintentar conexión
             </button>
