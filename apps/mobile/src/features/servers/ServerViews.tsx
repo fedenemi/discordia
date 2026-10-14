@@ -42,10 +42,7 @@ import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScroll
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
 import { VoicePresenceList } from './VoicePresenceList';
 import { useVoicePresenceVisibility } from './useVoicePresenceVisibility';
-import {
-  pickMobileServerIcon,
-  ServerIconPickerError,
-} from '../../core/mobileServerIconPicker';
+import { useMobileServerIconPicker } from '../../core/mobileServerIconPicker';
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { VoiceChannel } from '../voice/VoiceChannel';
 import { CreateChannelForm } from './CreateChannelForm';
@@ -136,25 +133,7 @@ export function CreateServer({
   created: (server: ServerSummary) => void;
 }) {
   const form = useCreateServer(created, mobileServersAdapter, randomUUID);
-  const [pickerError, setPickerError] = useState('');
-
-  async function chooseIcon() {
-    setPickerError('');
-    try {
-      const selected = await pickMobileServerIcon();
-      if (selected) form.setIcon(selected);
-    } catch (failure) {
-      if (failure instanceof ServerIconPickerError && failure.code === 'invalid_image') {
-        form.rejectIconSelection(failure.message);
-        return;
-      }
-      setPickerError(
-        failure instanceof ServerIconPickerError
-          ? failure.message
-          : 'No pudimos preparar la imagen seleccionada.',
-      );
-    }
-  }
+  const picker = useMobileServerIconPicker(form);
 
   return (
     <KeyboardAwareScrollView contentContainerStyle={styles.content}>
@@ -179,22 +158,22 @@ export function CreateServer({
         <Text style={styles.hint}>Opcional. JPEG, PNG o WebP; hasta 5 MiB.</Text>
         <ServerButton
           title="Elegir imagen"
-          disabled={form.busy || form.uncertain}
-          onPress={() => chooseIcon()}
+          disabled={form.busy || form.uncertain || picker.choosing}
+          onPress={() => void picker.choose()}
         />
         {(form.icon || form.iconError) && (
           <ServerButton
             title={form.icon ? 'Quitar imagen' : 'Descartar selección'}
-            disabled={form.busy || form.uncertain}
+            disabled={form.busy || form.uncertain || picker.choosing}
             onPress={() => {
               form.setIcon(undefined);
-              setPickerError('');
+              picker.clearError();
             }}
           />
         )}
-        {Boolean(pickerError || form.iconError) && (
+        {Boolean(picker.error || form.iconError) && (
           <Text accessibilityRole="alert" style={styles.error}>
-            {pickerError || form.iconError}
+            {picker.error || form.iconError}
           </Text>
         )}
         <ServerNameField form={form} />
@@ -212,7 +191,7 @@ export function CreateServer({
                 : 'Crear servidor'
           }
           primary
-          disabled={form.busy}
+          disabled={form.busy || picker.choosing}
           onPress={() => void form.submit()}
         />
         <ServerButton title="Cancelar" disabled={form.busy} onPress={cancel} />
