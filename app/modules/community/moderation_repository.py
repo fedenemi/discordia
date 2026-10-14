@@ -80,8 +80,12 @@ class SqlAlchemyModerationRepository:
         self._session = session
 
     async def lock_server(self, server_id: UUID, *, active_only: bool = False) -> bool:
-        """Acquire the common fence; ban callers also conceal suspended communities."""
-        statement = select(Server.id).where(Server.id == server_id).with_for_update()
+        """Acquire the terminal fence; ban callers also conceal suspended communities."""
+        statement = (
+            select(Server.id)
+            .where(Server.id == server_id, Server.deleted_at.is_(None))
+            .with_for_update()
+        )
         if active_only:
             statement = statement.where(Server.suspended_at.is_(None))
         return await self._session.scalar(statement) is not None

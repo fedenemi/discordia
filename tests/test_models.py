@@ -1,7 +1,7 @@
 from sqlalchemy import ForeignKeyConstraint, UniqueConstraint
 
 from app.db.base import Base
-from app.modules.community.models import Channel, MemberMute, Server
+from app.modules.community.models import Channel, MemberMute, Server, ServerDeletion
 
 EXPECTED_TABLES = {
     "servers",
@@ -16,6 +16,7 @@ EXPECTED_TABLES = {
     "server_bans",
     "ownership_transfers",
     "channel_deletions",
+    "server_deletions",
     "community_outbox",
 }
 
@@ -96,12 +97,26 @@ def test_member_mute_access_index_matches_current_decision_query() -> None:
     assert str(index.dialect_options["postgresql"]["where"]) == "revoked_at IS NULL"
 
 
+def test_server_deletion_has_one_terminal_event_and_unfinished_index() -> None:
+    constraints = {
+        constraint.name: constraint for constraint in ServerDeletion.__table__.constraints
+    }
+    assert isinstance(constraints["uq_server_deletions_event_id"], UniqueConstraint)
+    index = next(
+        index
+        for index in ServerDeletion.__table__.indexes
+        if index.name == "ix_server_deletions_unfinished"
+    )
+    assert [column.name for column in index.columns] == ["requested_at", "server_id"]
+    assert str(index.dialect_options["postgresql"]["where"]) == "completed_at IS NULL"
+
+
 def test_all_server_id_columns_have_direct_ownership_foreign_keys() -> None:
     tables_with_server_id = [
         table for table in Base.metadata.tables.values() if "server_id" in table.c
     ]
 
-    assert len(tables_with_server_id) == 11
+    assert len(tables_with_server_id) == 12
     for table in tables_with_server_id:
         assert any(
             foreign_key.parent.name == "server_id" and foreign_key.target_fullname == "servers.id"

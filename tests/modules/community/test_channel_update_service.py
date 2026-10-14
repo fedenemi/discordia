@@ -58,7 +58,7 @@ async def test_updates_name_or_topic_and_returns_the_new_version(
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=SimpleNamespace(id=server_id),
         ),
@@ -122,7 +122,7 @@ async def test_moves_a_channel_to_a_valid_category() -> None:
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=SimpleNamespace(id=server_id),
         ),
@@ -176,7 +176,7 @@ async def test_moves_a_channel_to_general_with_explicit_null() -> None:
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=SimpleNamespace(id=server_id),
         ),
@@ -228,7 +228,7 @@ async def test_rejects_a_missing_or_cross_server_destination_category() -> None:
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=SimpleNamespace(id=server_id),
         ),
@@ -283,7 +283,7 @@ async def test_rejects_duplicate_name_in_the_destination_category() -> None:
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=SimpleNamespace(id=server_id),
         ),
@@ -334,7 +334,7 @@ async def test_rejects_duplicate_name_within_the_same_category() -> None:
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=SimpleNamespace(id=server_id),
         ),
@@ -376,7 +376,7 @@ async def test_rejects_member_without_manage_channels() -> None:
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=SimpleNamespace(id=server_id),
         ),
@@ -412,7 +412,7 @@ async def test_hides_missing_server_and_missing_or_cross_server_channel(
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=SimpleNamespace(id=server_id) if server_exists else None,
         ),
@@ -446,7 +446,7 @@ async def test_rejects_stale_version_without_overwriting() -> None:
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=SimpleNamespace(id=server_id),
         ),
@@ -492,7 +492,7 @@ async def test_translates_concurrent_duplicate_name_constraint() -> None:
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=SimpleNamespace(id=server_id),
         ),
@@ -538,7 +538,7 @@ async def test_concurrent_move_constraint_conflict_rolls_back_without_commit() -
 
     with (
         patch(
-            "app.modules.community.repository.find_server_for_member",
+            "app.modules.community.repository.lock_server_for_member",
             new_callable=AsyncMock,
             return_value=SimpleNamespace(id=server_id),
         ),

@@ -53,6 +53,8 @@ async def test_navigation_watch_uses_membership_without_role_queries(client, ses
         else {"allowed": False}
     )
     assert session_mock.execute.await_count == 1
+    statement = session_mock.execute.await_args.args[0]
+    assert "servers.deleted_at IS NULL" in str(statement)
 
 
 @pytest_asyncio.fixture

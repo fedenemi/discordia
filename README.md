@@ -81,6 +81,13 @@ membership-scoped mute table and current-decision index. `/readyz` requires this
 revision. It adds no configuration variable or dependency; its downgrade removes
 only mute history after the newer schema revisions remain in place.
 
+Migration `0008_server_deletion` adds the terminal server audit fields, retained
+`server_deletions` operations, and `servers.server_deleted.v1` outbox vocabulary.
+`/readyz` requires this revision. Deploy the Communications and Notifications
+consumers before enabling the Servers producer, then apply this migration before
+starting the new Servers image. Its downgrade is permitted only before any terminal
+server or deletion event exists; after a deletion, recovery is forward-only.
+
 Generate a revision after adding or changing models:
 
 ```bash
@@ -103,8 +110,9 @@ Notifications to serve unread snapshots for both old and new communities.
 Channel deletion commits an immediate access fence and a durable outbox row.
 Local Compose supplies `RABBITMQ_*` settings so the background publisher can
 send `servers.channel_deleted.v1`, `servers.membership_changed.v1`,
-`servers.access_changed.v1`, and `servers.permissions_changed.v1`, and Servers
-can consume the two owner receipts. Without broker settings the outbox remains
+`servers.access_changed.v1`, `servers.permissions_changed.v1`, and
+`servers.server_deleted.v1`, and Servers can consume the channel and server receipts
+from both data owners. Without broker settings the outbox remains
 pending. The common worker maps and selects permission-change rows when it starts
 with RabbitMQ settings; an intent can remain pending while the broker is absent
 or unavailable, retry/progress is outstanding, or routing and confirmation have
@@ -804,6 +812,56 @@ The runner builds real Users, Gateway and Servers in its own Compose project, us
 ephemeral databases and dynamically allocated ports, and stops its own containers
 afterward. Session credentials stay out of output. The Backoffice screen is delivered
 separately by DIS-242; Web and Android do not consume this administrative endpoint.
+
+### Administrative server deletion
+
+Global staff permanently deletes a server with
+`DELETE /api/v1/servers/{server_id}` through Gateway and this exact JSON body:
+
+```json
+{"confirm_server_name":"Current server name"}
+```
+
+Confirmation is trimmed and compared case-sensitively with the current name. The
+endpoint reuses DIS-241's `X-Discordia-Is-Staff` validation and `StaffRequiredError`;
+owners and community administrators without global staff authority receive `403`.
+Missing, duplicate, or noncanonical trusted headers receive `401`, an unknown server
+receives `404`, and a mismatched confirmation receives `409`. Responses and expected
+errors use `Cache-Control: no-store`.
+
+Acceptance returns `202` only after one PostgreSQL transaction makes the server
+terminal and removes its channels, categories, roles, permissions, memberships,
+assignments, mutes, bans, ownership transfers, and invitations. It also clears the
+server icon reference, but does not delete immutable provider bytes. Staff listing,
+member navigation, internal access decisions, invitation flows, and all supported
+community mutations exclude the retained audit root. Suspension reactivation and an
+old creation-request replay cannot restore it.
+
+The response exposes the stable operation rather than claiming remote cleanup is
+already complete:
+
+```json
+{
+  "server_id": "uuid",
+  "deletion_event_id": "uuid",
+  "access_version": 9,
+  "status": "pending",
+  "requested_at": "2026-10-11T16:00:00Z",
+  "completed_at": null
+}
+```
+
+Repeating the confirmed command returns the same `deletion_event_id`. After both
+owner receipts commit, the same retry reports `status: "completed"` and a non-null
+`completed_at`; it never emits a second source event. Servers publishes the canonical
+`servers.server_deleted.v1` request. Communications replies with
+`communications.server_history_deleted.v1` carrying `deletion_event_id`; Notifications
+replies with `notifications.server_state_deleted.v1` carrying `source_event_id`.
+Both receipts include the same `server_id`, are idempotent, and cannot close an
+operation for another source event. See the
+[terminal deletion decision](docs/adr/0008-server-deletion-events.md) for the full
+wire examples, concurrency fence, deployment order, dead-letter behavior, and
+forward-only recovery after the first deletion.
 
 `GET /api/v1/servers/{server_id}` returns categories and each channel's current
 metadata only when the member's explicit grant union includes `view_channels`,

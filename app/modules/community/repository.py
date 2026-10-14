@@ -138,11 +138,38 @@ async def find_server_for_member(
         .where(
             Server.id == server_id,
             Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
             Membership.user_id == user_id,
         )
     )
     result = await session.execute(statement)
     return result.scalar_one_or_none()
+
+
+async def lock_server_for_member(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+) -> Server | None:
+    """Lock an active member-visible root before changing its child graph.
+
+    Server deletion uses the same root lock. A mutation that wins first is included
+    in the deletion cleanup; one that waits observes ``deleted_at`` and cannot add
+    channels or categories after the terminal transaction commits.
+    """
+    statement = (
+        select(Server)
+        .join(Membership, Membership.server_id == Server.id)
+        .where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
+            Membership.user_id == user_id,
+        )
+        .with_for_update(of=Server)
+        .execution_options(populate_existing=True)
+    )
+    return (await session.execute(statement)).scalar_one_or_none()
 
 
 async def find_navigation_membership(
@@ -161,6 +188,7 @@ async def find_navigation_membership(
         .where(
             Server.id == server_id,
             Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
             Membership.user_id == user_id,
         )
     )
@@ -195,7 +223,11 @@ async def list_servers_for_member(
     statement = (
         select(Server, Membership)
         .join(Membership, Membership.server_id == Server.id)
-        .where(Server.suspended_at.is_(None), Membership.user_id == user_id)
+        .where(
+            Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
+            Membership.user_id == user_id,
+        )
         .order_by(Membership.joined_at.desc(), Membership.id.desc())
         .limit(limit + 1)
     )
@@ -471,7 +503,11 @@ async def find_internal_channel_access(
     single non-discoverable 404 response while the database reads membership,
     ownership, permission, channel kind, and access version together.
     """
-    access_conditions = [Server.suspended_at.is_(None), _channel_access_filter(permission)]
+    access_conditions = [
+        Server.suspended_at.is_(None),
+        Server.deleted_at.is_(None),
+        _channel_access_filter(permission),
+    ]
     if permission in _MEMBER_PERMISSIONS_RESTRICTED_WHILE_MUTED:
         access_conditions.append(~_active_mute_exists())
     if server_id is not None:
@@ -550,6 +586,7 @@ async def find_visible_text_channels(
         .where(
             Server.id == server_id,
             Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
             _channel_access_filter("view_channels"),
         )
         .order_by(Channel.created_at.asc().nulls_last(), Channel.id.asc().nulls_last())
@@ -887,7 +924,11 @@ class SqlAlchemyInvitationRepository:
         return (
             await self._session.scalar(
                 select(Server.id)
-                .where(Server.id == server_id, Server.suspended_at.is_(None))
+                .where(
+                    Server.id == server_id,
+                    Server.suspended_at.is_(None),
+                    Server.deleted_at.is_(None),
+                )
                 .with_for_update()
             )
             is not None
@@ -1009,6 +1050,7 @@ class SqlAlchemyInvitationRepository:
             .where(
                 Server.id == server_id,
                 Server.suspended_at.is_(None),
+                Server.deleted_at.is_(None),
                 Membership.user_id == user_id,
             )
         )
