@@ -21,6 +21,9 @@ from app.modules.community.community_events import (
 )
 from app.modules.community.internal_router import router as internal_community_router
 from app.modules.community.member_reads_router import router as member_reads_router
+from app.modules.community.ownership_transfers_router import (
+    router as ownership_transfers_router,
+)
 from app.modules.community.router import router as community_router
 from app.modules.community.schemas import DeleteRoleRequest
 
@@ -137,6 +140,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(internal_community_router, tags=["internal"])
     application.include_router(bans_router, prefix="/api/v1/servers", tags=["servers"])
+    application.include_router(
+        ownership_transfers_router,
+        prefix="/api/v1/servers",
+        tags=["servers"],
+    )
     _install_exact_role_revision_openapi_bound(application)
 
     return _preserve_exact_role_version_openapi_limit(application)
