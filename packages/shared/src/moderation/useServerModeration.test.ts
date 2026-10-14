@@ -61,8 +61,9 @@ describe('shared member banning', () => {
         members: [{ ...member, currentMute }],
       })
       .mockResolvedValue(page);
+    const refresh = vi.fn();
     const { result } = renderHook(() =>
-      useServerModeration(serverId, adapter, true, vi.fn()),
+      useServerModeration(serverId, adapter, true, refresh),
     );
     await ready(result);
     act(() => result.current.mute.select(result.current.members.members[0]));

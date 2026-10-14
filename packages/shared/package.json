@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings .",
     "test": "vitest run",
-    "test:coverage": "node scripts/run-coverage.mjs"
+    "test:coverage": "vitest run --coverage"
   },
   "peerDependencies": {
     "react": "^19.2.3"
