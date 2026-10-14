@@ -18,7 +18,12 @@ async def test_navigation_hides_metadata_before_loading_it(permissions):
         patch(
             "app.modules.community.repository.find_server_for_member",
             new=AsyncMock(
-                return_value=SimpleNamespace(id=server_id, name="Community", icon_url=None)
+                return_value=SimpleNamespace(
+                    id=server_id,
+                    name="Community",
+                    icon_url=None,
+                    owner_membership_id=uuid4(),
+                )
             ),
         ),
         patch(
@@ -50,7 +55,12 @@ async def test_navigation_allows_current_visibility_or_bypass(owner, permissions
         patch(
             "app.modules.community.repository.find_server_for_member",
             new=AsyncMock(
-                return_value=SimpleNamespace(id=server_id, name="Community", icon_url=None)
+                return_value=SimpleNamespace(
+                    id=server_id,
+                    name="Community",
+                    icon_url=None,
+                    owner_membership_id=uuid4(),
+                )
             ),
         ),
         patch(
