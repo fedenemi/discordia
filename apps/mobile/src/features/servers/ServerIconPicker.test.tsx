@@ -123,6 +123,125 @@ async function show() {
 const previews = () => view.container.queryAll(node => node.type === 'Image');
 
 describe('Android optional server icon (DIS-265)', () => {
+  it('keeps one pending chooser and blocks creation until selection settles', async () => {
+    let grant!: (permission: { granted: boolean }) => void;
+    mocks.permission.mockReturnValueOnce(
+      new Promise(resolve => {
+        grant = resolve;
+      }),
+    );
+    await show();
+    await press('Elegir imagen');
+    await press('Elegir imagen');
+    expect(mocks.permission).toHaveBeenCalledOnce();
+    const create = view.container
+      .queryAll(node => node.type === 'Pressable')
+      .find(node => text(node, 'Crear servidor'));
+    expect(create?.props.disabled).toBe(true);
+    expect(mocks.create).not.toHaveBeenCalled();
+    await act(async () => grant({ granted: true }));
+    expect(previews()[0].props.source).toEqual({ uri: asset.uri });
+    expect(
+      view.container
+        .queryAll(node => node.type === 'Pressable')
+        .find(node => text(node, 'Crear servidor'))?.props.disabled,
+    ).toBe(false);
+  });
+
+  it('discards a late selection after recreation without replacing the new form icon', async () => {
+    let resolveOld!: (result: unknown) => void;
+    mocks.pick.mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveOld = resolve;
+      }),
+    );
+    await show();
+    await press('Elegir imagen');
+    await act(async () => view.unmount());
+    await show();
+    await press('Elegir imagen');
+    await act(async () =>
+      resolveOld({
+        canceled: false,
+        assets: [
+          {
+            ...asset,
+            uri: 'file:///retired.webp',
+            mimeType: 'image/webp',
+          },
+        ],
+      }),
+    );
+    expect(previews()[0].props.source).toEqual({ uri: asset.uri });
+    await press('Crear servidor');
+    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.create.mock.calls[0][0].icon.uri).toBe(asset.uri);
+  });
+
+  it('ignores a retired invalid selection and keeps iconless creation usable', async () => {
+    let resolveOld!: (result: unknown) => void;
+    mocks.pick.mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveOld = resolve;
+      }),
+    );
+    await show();
+    await press('Elegir imagen');
+    await act(async () => view.unmount());
+    await show();
+    await act(async () =>
+      resolveOld({
+        canceled: false,
+        assets: [
+          {
+            ...asset,
+            mimeType: 'image/gif',
+          },
+        ],
+      }),
+    );
+    expect(previews()).toHaveLength(0);
+    expect(
+      view.container.queryAll(
+        node => node.type === 'Text' && node.props.accessibilityRole === 'alert',
+      ),
+    ).toHaveLength(0);
+    await press('Crear servidor');
+    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.create.mock.calls[0][0].icon).toBeUndefined();
+  });
+
+  it('keeps native launch errors safe and allows an explicit fresh attempt', async () => {
+    mocks.pick.mockRejectedValueOnce(new Error('private native launcher details'));
+    await show();
+    await press('Elegir imagen');
+    expect(
+      text(view.container, 'No pudimos preparar la imagen seleccionada.'),
+    ).toBeDefined();
+    expect(text(view.container, 'private native launcher details')).toBeUndefined();
+    expect(mocks.pick).toHaveBeenCalledOnce();
+    await press('Elegir imagen');
+    expect(previews()[0].props.source).toEqual({ uri: asset.uri });
+  });
+
+  it.each(['image/jpeg', 'image/webp'])(
+    'preserves original %s selection metadata',
+    async mimeType => {
+      mocks.pick.mockResolvedValueOnce({
+        canceled: false,
+        assets: [{ ...asset, mimeType }],
+      });
+      await show();
+      await press('Elegir imagen');
+      await press('Crear servidor');
+      expect(mocks.create.mock.calls[0][0].icon).toMatchObject({
+        uri: asset.uri,
+        mimeType,
+        size: asset.fileSize,
+      });
+    },
+  );
+
   it('asks permission only on explicit selection and submits the original native URI', async () => {
     await show();
     expect(mocks.permission).not.toHaveBeenCalled();
