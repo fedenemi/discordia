@@ -101,12 +101,8 @@ async def test_projects_only_an_effective_mute_for_active_revoked_and_expired_ro
             user_id=users[0],
             current_mute=ModeratableMute(id=uuid4(), expires_at=NOW + timedelta(minutes=1)),
         ),
-        ModeratableMember(
-            membership_id=memberships[1], user_id=users[1], current_mute=None
-        ),
-        ModeratableMember(
-            membership_id=memberships[2], user_id=users[2], current_mute=None
-        ),
+        ModeratableMember(membership_id=memberships[1], user_id=users[1], current_mute=None),
+        ModeratableMember(membership_id=memberships[2], user_id=users[2], current_mute=None),
     ]
     with patch(
         "app.modules.community.moderation.ModerationService.list_members",
