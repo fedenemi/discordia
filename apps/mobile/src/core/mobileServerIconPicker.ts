@@ -1,4 +1,5 @@
 import * as ImagePicker from 'expo-image-picker';
+import { useEffect, useRef, useState } from 'react';
 import { validateServerIcon, type ServerIconUpload } from '@discordia/shared';
 
 export class ServerIconPickerError extends Error {
@@ -111,4 +112,54 @@ export async function pickMobileServerIcon({
   if (!asset?.uri) throw new ServerIconPickerError('unavailable');
   const metadata = await readAssetMetadata(asset, fetchImplementation);
   return createMobileIcon(asset, metadata);
+}
+
+/**
+ * Own native selection for one mounted creation form. Activity replacement or
+ * navigation retires the old callback; a late result must not select an image or
+ * report an error in another form. The immediate ref also blocks same-tick
+ * presses before React renders the pending state. Backgrounding for the chooser
+ * keeps this owner alive, and Shared still owns validation and creation rules.
+ */
+export function useMobileServerIconPicker(selection: {
+  setIcon: (icon: ServerIconUpload) => void;
+  rejectIconSelection: (message: string) => void;
+}) {
+  const pending = useRef<{ retired: boolean } | undefined>(undefined);
+  const [choosing, setChoosing] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(
+    () => () => {
+      if (pending.current) pending.current.retired = true;
+      pending.current = undefined;
+    },
+    [],
+  );
+
+  async function choose() {
+    if (pending.current) return;
+    const attempt = { retired: false };
+    pending.current = attempt;
+    setChoosing(true);
+    setError('');
+    try {
+      const selected = await pickMobileServerIcon();
+      if (!attempt.retired && selected) selection.setIcon(selected);
+    } catch (failure) {
+      if (attempt.retired) return;
+      if (failure instanceof ServerIconPickerError && failure.code === 'invalid_image') {
+        selection.rejectIconSelection(failure.message);
+      } else {
+        setError(
+          failure instanceof ServerIconPickerError
+            ? failure.message
+            : 'No pudimos preparar la imagen seleccionada.',
+        );
+      }
+    } finally {
+      if (pending.current === attempt) pending.current = undefined;
+      if (!attempt.retired) setChoosing(false);
+    }
+  }
+  return { choose, choosing, error, clearError: () => setError('') };
 }
