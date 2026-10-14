@@ -139,11 +139,13 @@ export const styles = StyleSheet.create({
     backgroundColor: '#36314F',
   },
   channelGroup: { gap: 14, padding: 20, backgroundColor: '#1B1B29', borderRadius: 16 },
-  channelRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  // Keep names full-width; management actions wrap below instead of squeezing them.
+  channelRow: { gap: 12 },
+  channelActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   voicePresence: { paddingLeft: 24, paddingTop: 6, gap: 4 },
   channelName: { flex: 1 },
   channelButton: {
-    flex: 1,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
