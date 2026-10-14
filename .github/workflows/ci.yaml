@@ -114,6 +114,7 @@ jobs:
           uv run pytest -W default
           tests/integration/test_unread_fanout.py
           tests/integration/test_realtime_fanout.py
+          tests/integration/test_navigation_fanout.py
 
       - name: Build runtime image
         run: docker build --tag discordia-communications:ci .
