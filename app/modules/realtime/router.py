@@ -572,6 +572,19 @@ async def _dispatch_command(
 ) -> bool:
     """Select a validated command family while preserving text and voice lifecycles."""
     command_type = data.get("type")
+    if isinstance(command_type, str) and command_type.startswith("server.navigation."):
+        if manager.navigation is not None:
+            await manager.navigation.command(websocket, data)
+        else:
+            await manager.send_json(
+                websocket,
+                {
+                    "type": "error",
+                    "code": "delivery_unavailable",
+                    "message": "Navigation unavailable",
+                },
+            )
+        return True
     if command_type == "subscribe":
         return await _handle_subscribe(
             websocket, user_id, data, access_verifier, message_service, manager

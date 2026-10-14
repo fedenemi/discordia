@@ -24,6 +24,19 @@ longer-lived state changes should be propagated through idempotent events.
 
 ## Realtime boundary
 
+Navigation watches use the same authenticated Gateway `/ws` route and existing
+per-instance revocation queues, independently of unread visibility. The
+`NavigationWatches` coordinator authorizes current active membership through
+Servers, including zero-role members, and forwards only server/revision hints.
+Role permission replacement, assignment/removal, and deletion cause fresh HTTP
+navigation reads on Web and Android. Both the server-wide role and member-mute
+permission-event payloads are accepted; existing mute voice enforcement remains.
+Admission ordering, membership-incarnation checks, bounded writes, cleanup and
+reconnect behavior follow the
+[canonical navigation contract](../../discordia-infra/docs/contracts/server-navigation-v1.md).
+This adds no channel admission shortcut, unread policy, broker topology, setting,
+or migration.
+
 The `/ws` endpoint handles realtime bidirectional channel messaging over WebSocket.
 It defines standard command and event envelopes:
 - Client commands: `subscribe` (channel subscription and optional `after` cursor), `send_message` (content and client UUID), `edit_message` (author's replacement text), and `delete_message` (redaction by `channel_id` and `message_id`). The authenticated user comes from Gateway handshake headers, never a command body.

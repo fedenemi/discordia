@@ -104,6 +104,16 @@ and distributes live events through RabbitMQ when `RABBITMQ_*` is configured. Di
 URLs bypass Gateway authentication and are diagnostic only; application clients must
 use the gateway.
 
+### Live server navigation
+
+Server navigation also has a separate membership-authorized watch on `/ws`.
+Its `server.navigation.*.v1` controls carry only server IDs and exact revision
+strings; clients re-read Servers through Gateway rather than computing grants.
+Zero-role members remain subscribed so a restored role can refresh navigation.
+It reuses the existing service credential, `SERVERS_*`, `RABBITMQ_*`, and unique
+per-instance revocation queues, independently of the unread publication gate.
+See the [navigation contract](../discordia-infra/docs/contracts/server-navigation-v1.md).
+
 ### Live unread updates
 
 The live unread feed uses the same Gateway-authenticated `/ws` connection as chat.

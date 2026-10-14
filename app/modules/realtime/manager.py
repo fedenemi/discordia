@@ -36,6 +36,7 @@ from app.modules.realtime.schemas import (
 
 if TYPE_CHECKING:
     from app.modules.messages.repository import MessageRepository
+    from app.modules.realtime.navigation import NavigationWatches
     from app.modules.realtime.notification_feed import NotificationFeed
     from app.modules.realtime.voice import VoiceRooms
 
@@ -111,6 +112,7 @@ class ConnectionManager:
     ) -> None:
         self.adapter = adapter
         self.voice: VoiceRooms | None = None
+        self.navigation: NavigationWatches | None = None
         self._repository = repository
         # Map channel_id -> set of active WebSockets
         self._subscriptions: defaultdict[UUID, dict[WebSocket, _LocalSubscription]] = defaultdict(
@@ -227,6 +229,8 @@ class ConnectionManager:
         an incomplete resource release for a clean disconnect.
         """
         self.forget_identity(websocket)
+        if self.navigation is not None:
+            self.navigation.disconnect(websocket)
         if self.voice is not None:
             await self.voice.disconnect(websocket)
         if self.notification_feed is not None:
@@ -253,6 +257,8 @@ class ConnectionManager:
             self._revoked_sockets.add(ws)
             cleanup_succeeded = False
             try:
+                if self.navigation is not None:
+                    self.navigation.disconnect(ws)
                 if self.voice is not None:
                     await self.voice.disconnect(ws, voice_reason)
                 if self.notification_feed is not None:
@@ -339,6 +345,10 @@ class ConnectionManager:
             await self._repository.fence_server_stream(server_id, deletion_event_id)
 
         sockets: set[WebSocket] = set()
+        if self.navigation is not None:
+            sockets.update(self.navigation.sockets_for_server(server_id))
+            for websocket in sockets:
+                self.navigation.disconnect(websocket)
         if self.notification_feed is not None:
             sockets.update(await self.notification_feed.revoke_server(server_id))
         if self.voice is not None:
@@ -387,6 +397,16 @@ class ConnectionManager:
         """
         if self.voice is not None:
             await self.voice.revalidate_user(user_id, server_id)
+
+    async def handle_navigation_changed(self, server_id: UUID, access_version: int) -> None:
+        """Forward role/mute invalidations without changing channel admission policy.
+
+        Servers supplies the current metadata on the client's subsequent read.
+        The revision is only a duplicate/order hint; each watcher rechecks active
+        membership before receiving any notice, including while it has zero roles.
+        """
+        if self.navigation is not None:
+            await self.navigation.invalidate(server_id, access_version)
 
     async def handle_server_access_changed(
         self, server_id: UUID, *, suspended: bool, access_version: int
@@ -460,6 +480,8 @@ class ConnectionManager:
         silently losing it.
         """
         affected_sockets: set[WebSocket] = set()
+        if self.navigation is not None:
+            affected_sockets.update(self.navigation.sockets_for_server(server_id))
         if self.voice is not None:
             affected_sockets.update(self.voice.sockets_for_server(server_id))
             await self.voice.close_server(server_id, "server_suspended")
