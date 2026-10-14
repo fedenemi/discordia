@@ -190,6 +190,8 @@ async def get_server_navigation(
     Ban capability needs owner/admin authority or ban_members, without a visibility
     prerequisite. It is not target-specific: a ban command rechecks current
     membership, permission, hierarchy, and target state.
+    The ownership membership ID is current presentation data for transfer-aware
+    clients, not proof that a later mutation remains authorized.
     Categories and each channel's category ID are returned together so clients
     can regroup after a reload, while null continues to mean synthetic General.
     """
@@ -204,7 +206,12 @@ async def get_server_navigation(
     channels = await repository.find_channels_by_server(session, server_id)
     is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
     return ServerNavigationResponse(
-        server=NavigationServerResponse(id=server.id, name=server.name, icon_url=server.icon_url),
+        server=NavigationServerResponse(
+            id=server.id,
+            name=server.name,
+            icon_url=server.icon_url,
+            owner_membership_id=server.owner_membership_id,
+        ),
         categories=[NavigationCategoryResponse(id=c.id, name=c.name) for c in categories],
         channels=[
             NavigationChannelResponse(
@@ -279,7 +286,8 @@ async def list_member_servers(
 
     The cursor names a membership position, not authority. It must still belong
     to the authenticated user; a stale or foreign position is invalid rather than
-    a way to discover another community. No application-side list is cached.
+    a way to discover another community. Each summary includes the current owner
+    membership ID as presentation data. No application-side list is cached.
     """
     position = None
     if cursor is not None:
@@ -291,7 +299,12 @@ async def list_member_servers(
     page = rows[:limit]
     return ServerListResponse(
         servers=[
-            NavigationServerResponse(id=server.id, name=server.name, icon_url=server.icon_url)
+            NavigationServerResponse(
+                id=server.id,
+                name=server.name,
+                icon_url=server.icon_url,
+                owner_membership_id=server.owner_membership_id,
+            )
             for server, _ in page
         ],
         next_cursor=page[-1][1].id if len(rows) > limit else None,
