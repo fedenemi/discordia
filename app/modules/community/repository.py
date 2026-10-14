@@ -145,6 +145,29 @@ async def find_server_for_member(
     return result.scalar_one_or_none()
 
 
+async def find_navigation_membership(
+    session: AsyncSession, user_id: UUID, server_id: UUID
+) -> tuple[UUID, UUID, int] | None:
+    """Read active membership and its server revision in one database statement.
+
+    Navigation watches must survive an empty role union so restoration can be
+    announced. This query deliberately grants no channel access and exposes no
+    community metadata. The membership incarnation and revision share a snapshot;
+    later delivery must recheck them rather than treating them as a lease.
+    """
+    statement = (
+        select(Server.id, Membership.id, Server.access_version)
+        .join(Membership, Membership.server_id == Server.id)
+        .where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            Membership.user_id == user_id,
+        )
+    )
+    row = (await session.execute(statement)).one_or_none()
+    return tuple(row) if row is not None else None
+
+
 async def find_list_cursor(
     session: AsyncSession,
     user_id: UUID,
