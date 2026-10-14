@@ -30,6 +30,8 @@ from app.modules.community.schemas import (
     NavigationChannelResponse,
     NavigationServerResponse,
     ServerListResponse,
+    ServerNavigationAccessRequest,
+    ServerNavigationAccessResponse,
     ServerNavigationResponse,
     ServerResponse,
     UpdateChannelRequest,
@@ -175,23 +177,38 @@ def _is_creation_request_conflict(error: IntegrityError) -> bool:
     return False
 
 
+async def get_server_navigation_access_decision(
+    session: AsyncSession, request: ServerNavigationAccessRequest
+) -> ServerNavigationAccessResponse | None:
+    """Allow a current member to watch for navigation restoration or withdrawal.
+
+    Membership is sufficient even with zero roles. This capability carries no
+    channel metadata and never replaces visibility checks in navigation or channel
+    admission. Missing, suspended, and inaccessible servers remain indistinguishable.
+    """
+    facts = await repository.find_navigation_membership(session, request.user_id, request.server_id)
+    if facts is None:
+        return None
+    server_id, membership_id, revision = facts
+    return ServerNavigationAccessResponse(
+        server_id=server_id, membership_id=membership_id, access_version=str(revision)
+    )
+
+
 async def get_server_navigation(
     session: AsyncSession,
     user_id: UUID,
     server_id: UUID,
 ) -> ServerNavigationResponse:
-    """Return a server's navigation data when the requester is a member.
+    """Expose channel metadata only through the member's current visibility grants.
 
-    A missing server and a server unavailable to the requester intentionally
-    share one not-found response so this read does not become a discovery API.
-    Deletion hints describe current role grants, never permission leases. Message
-    moderation requires visibility plus moderation, or owner/admin authority;
-    Communications still checks channel access and authorship on every deletion.
-    Ban capability needs owner/admin authority or ban_members, without a visibility
-    prerequisite. It is not target-specific: a ban command rechecks current
-    membership, permission, hierarchy, and target state.
-    Categories and each channel's category ID are returned together so clients
-    can regroup after a reload, while null continues to mean synthetic General.
+    Membership discovery survives loss of view_channels: the server identity and
+    independent management hints remain, but both navigation collections are empty.
+    Explicit grants are combined across current assignments; the selected default
+    is never an implicit grant. Owners and administrators bypass visibility only,
+    never membership or suspension. A read already in progress is not a lease.
+    Hints remain presentation only; mutations and Communications admission recheck
+    current authority. Categories accompany visible channels for complete grouping.
     """
     server = await repository.find_server_for_member(session, user_id, server_id)
     if server is None:
@@ -200,9 +217,10 @@ async def get_server_navigation(
             detail="Server not found",
         )
 
-    categories = await repository.find_categories_by_server(session, server_id)
-    channels = await repository.find_channels_by_server(session, server_id)
     is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
+    can_view = is_owner or bool(permissions & {"administrator", "view_channels"})
+    categories = await repository.find_categories_by_server(session, server_id) if can_view else []
+    channels = await repository.find_channels_by_server(session, server_id) if can_view else []
     return ServerNavigationResponse(
         server=NavigationServerResponse(id=server.id, name=server.name, icon_url=server.icon_url),
         categories=[NavigationCategoryResponse(id=c.id, name=c.name) for c in categories],
