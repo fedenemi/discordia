@@ -103,6 +103,16 @@ Component and bundle checks do not establish physical Android integration eviden
 
 ## Category organization
 
+Navigation is the current member's authorized collection. Without visibility,
+server detail remains available with empty categories/channels and
+“No hay canales disponibles.” Its dedicated membership-authorized Gateway `/ws`
+watch survives zero roles, so role restoration refreshes the screen automatically.
+Shared serializes ready/invalidation reads without polling; Android supplies the
+native bearer constructor and route-focus/foreground lifecycle. Transient read
+failure retains stale feedback with entry disabled; confirmed denial clears
+protected observations. Removed channels retire detail and management views.
+See the [canonical navigation contract](../../../../discordia-infra/docs/contracts/server-navigation-v1.md).
+
 Mobile reads the complete category collection and every channel's `category_id`
 and `version` from protected server navigation. The shared adapter rejects a
 missing collection or a reference to an unknown category instead of hiding the
