@@ -4,7 +4,15 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    field_validator,
+)
 
 
 def _parse_canonical_uuid(value: object) -> UUID:
@@ -20,6 +28,23 @@ def _parse_canonical_uuid(value: object) -> UUID:
     return parsed
 
 
+class RolePermissionsChangedPayload(BaseModel):
+    """Select a server-wide refresh without deriving any user's permission result.
+
+    Role producers deliberately omit recipients. Each local watcher rechecks its
+    membership and reads navigation from Servers; the revision only coalesces
+    duplicate or delayed invalidations. It is never an authorization lease.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+    server_id: UUID
+    access_version: StrictInt = Field(gt=0, le=9223372036854775807)
+    actor_id: UUID
+    changed_at: AwareDatetime
+    _canonical_server_id = field_validator("server_id", mode="before")(_parse_canonical_uuid)
+    _canonical_actor_id = field_validator("actor_id", mode="before")(_parse_canonical_uuid)
+
+
 class PermissionsChangedPayload(BaseModel):
     """Describe a Servers invalidation without granting Communications access.
 
@@ -33,7 +58,7 @@ class PermissionsChangedPayload(BaseModel):
     server_id: UUID
     user_id: UUID
     membership_id: UUID
-    access_version: int = Field(gt=0)
+    access_version: StrictInt = Field(gt=0, le=9223372036854775807)
     permissions: list[Literal["send_messages", "speak"]]
     restricted: StrictBool
     effective_until: AwareDatetime | None = None
@@ -57,7 +82,7 @@ class PermissionsChangedPayload(BaseModel):
 
 
 class PermissionsChangedEventEnvelope(BaseModel):
-    """Validate a broker invalidation before it can trigger local voice cleanup.
+    """Validate role and mute hints before navigation or mute voice revalidation.
 
     The broker may duplicate or reorder messages.  Validation consumes poison data,
     and a valid event still prompts a current Servers query rather than authorizing
@@ -69,7 +94,27 @@ class PermissionsChangedEventEnvelope(BaseModel):
     id: UUID
     type: Literal["servers.permissions_changed.v1"]
     occurred_at: AwareDatetime
-    payload: PermissionsChangedPayload
+    payload: PermissionsChangedPayload | RolePermissionsChangedPayload
+
+    @field_validator("payload", mode="before")
+    @classmethod
+    def _select_permission_payload(cls, value: object) -> object:
+        """Never let a malformed mute fall through to the smaller role contract."""
+        if isinstance(value, dict):
+            mute_fields = {
+                "user_id",
+                "membership_id",
+                "permissions",
+                "restricted",
+                "effective_until",
+            }
+            schema = (
+                PermissionsChangedPayload
+                if mute_fields & value.keys()
+                else RolePermissionsChangedPayload
+            )
+            return schema.model_validate(value)
+        return value
 
     _canonical_id = field_validator("id", mode="before")(_parse_canonical_uuid)
 
@@ -81,6 +126,28 @@ class ChannelAccessDecisionRequest(BaseModel):
     channel_id: UUID
     server_id: UUID | None = None
     permission: str | None = None
+
+
+class ServerNavigationAccessDecision(BaseModel):
+    """Membership-only admission keeps a watch alive while visibility is absent."""
+
+    model_config = ConfigDict(extra="forbid")
+    allowed: Literal[True]
+    server_id: UUID
+    membership_id: UUID
+    access_version: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
+    _canonical_server_id = field_validator("server_id", mode="before")(_parse_canonical_uuid)
+    _canonical_membership_id = field_validator("membership_id", mode="before")(
+        _parse_canonical_uuid
+    )
+
+    @field_validator("access_version")
+    @classmethod
+    def _bounded_revision(cls, value: str) -> str:
+        """Preserve exact revisions across Python and JavaScript receivers."""
+        if int(value) > 9223372036854775807:
+            raise ValueError("Invalid navigation revision")
+        return value
 
 
 class ChannelAccessDecisionResponse(BaseModel):
