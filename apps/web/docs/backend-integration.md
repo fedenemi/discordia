@@ -48,6 +48,16 @@ their data asynchronously. See [the UI decision](../../../docs/adr/0001-channel-
 
 ## Category organization
 
+Navigation is the current member's authorized collection. A zero-role member
+without `view_channels` still opens server detail, with no category/channel
+metadata or entry controls and “No hay canales disponibles.” Shared owns a
+dedicated navigation watch through Gateway `/ws`, independent of unread scopes.
+Ready and role invalidations trigger serialized HTTP reads, including a follow-up
+for changes during a read; there is no polling. Hidden tabs retire the watch and
+return establishes a new baseline. Transient failures mark entries stale and
+disable entry; confirmed denial clears protected metadata. See the
+[canonical navigation contract](../../../../discordia-infra/docs/contracts/server-navigation-v1.md).
+
 Web reads the complete category collection and each channel's `category_id` and
 `version` from protected server navigation. The shared adapter rejects navigation
 without `categories` or with a channel that references an unknown category, so

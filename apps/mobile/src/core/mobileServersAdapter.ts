@@ -1,11 +1,13 @@
 import {
   createGatewayServersAdapter,
+  createGatewayNavigationLiveAdapter,
   getActiveSession,
   ServerError,
   type CreateServerInput,
 } from '@discordia/shared';
 import { loadMobileConfig } from './config';
 import { File } from 'expo-file-system';
+import { openNativeSocket } from './mobileChannelMessagesAdapter';
 
 const { apiBaseUrl } = loadMobileConfig();
 
@@ -26,6 +28,7 @@ function createMobileServerMultipartFormData(input: CreateServerInput): FormData
 
 export const mobileServersAdapter = createGatewayServersAdapter({
   apiBaseUrl,
+  navigationLive: createGatewayNavigationLiveAdapter(apiBaseUrl, openNativeSocket),
   createMultipartFormData: createMobileServerMultipartFormData,
   getAuthorization() {
     const session = getActiveSession();

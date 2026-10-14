@@ -115,6 +115,7 @@ type VoiceChannelProps = {
   channelId: string;
   channelName: string;
   back: () => void;
+  entryDisabled?: boolean;
 };
 
 function MicrophoneControls({
@@ -173,7 +174,7 @@ export function VoiceChannel(props: VoiceChannelProps) {
       {!joined && (
         <ServerButton
           primary
-          disabled={busy}
+          disabled={busy || props.entryDisabled}
           title={busy ? 'Conectando…' : 'Unirme a voz'}
           onPress={join}
         />

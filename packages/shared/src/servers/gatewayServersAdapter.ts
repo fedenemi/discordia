@@ -12,6 +12,7 @@ import {
   type ServersAdapter,
   type UpdateChannelInput,
 } from './servers';
+import type { NavigationLiveAdapter } from './navigationLive';
 
 const SERVERS_PATH = '/api/v1/servers';
 const DELETE_TIMEOUT_MS = 15_000;
@@ -23,6 +24,7 @@ type GatewayAuthorization = Readonly<{
 
 type GatewayServersAdapterOptions = Readonly<{
   apiBaseUrl: string;
+  navigationLive?: NavigationLiveAdapter;
   createMultipartFormData?: (input: CreateServerInput) => FormData;
   fetch?: typeof fetch;
   getAuthorization: () => GatewayAuthorization | undefined;
@@ -41,13 +43,21 @@ function unexpectedResponse(outcomeUncertain = false): ServerError {
 
 function responseError(status: number): ServerError {
   if (status === 401) {
-    return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+    return new ServerError(
+      'La sesión terminó. Volvé a iniciar sesión.',
+      false,
+      true,
+    );
   }
   if (status === 403) {
-    return new ServerError('No tenés permiso para acceder a este servidor.');
+    return new ServerError(
+      'No tenés permiso para acceder a este servidor.',
+      false,
+      true,
+    );
   }
   if (status === 404) {
-    return new ServerError('Este servidor no está disponible.');
+    return new ServerError('Este servidor no está disponible.', false, true);
   }
   if (status === 422) {
     return new ServerError(
@@ -475,6 +485,7 @@ async function readCategory(response: Response) {
 
 export function createGatewayServersAdapter({
   apiBaseUrl,
+  navigationLive,
   createMultipartFormData = defaultCreateMultipartFormData,
   fetch: fetchImplementation = globalThis.fetch,
   getAuthorization,
@@ -484,7 +495,11 @@ export function createGatewayServersAdapter({
   function authorization(): GatewayAuthorization {
     const current = getAuthorization();
     if (!current) {
-      throw new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+      throw new ServerError(
+        'La sesión terminó. Volvé a iniciar sesión.',
+        false,
+        true,
+      );
     }
     return current;
   }
@@ -516,6 +531,7 @@ export function createGatewayServersAdapter({
   }
 
   return {
+    navigationLive,
     async list(cursor = null) {
       const url = cursor
         ? `${serversUrl}?limit=50&cursor=${encodeURIComponent(cursor)}`
