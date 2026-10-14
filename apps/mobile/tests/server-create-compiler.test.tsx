@@ -6,6 +6,7 @@ import React, { act, createElement } from 'react';
 import { createRoot, type Root } from 'test-renderer';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as shared from '@discordia/shared';
+import { useServerNavigation } from '../../../packages/shared/src/servers/useServerNavigation';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -57,6 +58,7 @@ function loadCompiledHook(): typeof shared.useCreateServer {
     '../auth/activeSession': shared,
     './mockServersAdapter': shared,
     './servers': shared,
+    './useServerNavigation': { useServerNavigation },
   };
   const module: { exports: CompiledHooks } = { exports: {} };
   const load = (name: string) =>
