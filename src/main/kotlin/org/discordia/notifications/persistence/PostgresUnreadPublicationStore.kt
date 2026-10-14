@@ -355,6 +355,11 @@ open class PostgresUnreadPublicationStore(private val jdbc: NamedParameterJdbcTe
             WHERE $UNRESOLVED
               AND serialization_failure_count < 5
               AND next_attempt_at <= clock_timestamp()
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM server_deletions
+                  WHERE server_deletions.server_id = unread_publication_outbox.server_id
+              )
             ORDER BY next_attempt_at, pending_since, occurred_at, change, server_id,
                      channel_id NULLS FIRST, recipient_user_id NULLS FIRST, membership_id NULLS FIRST
             LIMIT :limit

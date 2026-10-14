@@ -59,6 +59,9 @@ open class PostgresChannelReadStore(
                     Types.TIMESTAMP_WITH_TIMEZONE,
                 )
 
+        if (jdbc.lockServerAndCheckDeleted(serverId)) {
+            throw ChannelNotFoundException()
+        }
         val scopes =
             jdbc.query(ACTIVE_SCOPE_SQL, parameters) { result, _ ->
                 ScopeState(
