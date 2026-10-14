@@ -48,7 +48,7 @@ class TestGetServerNavigation:
                 version=3,
             )
         ]
-        mock_permissions.return_value = (False, {"manage_channels"})
+        mock_permissions.return_value = (False, {"manage_channels", "view_channels"})
 
         navigation = await get_server_navigation(session, user_id, server_id)
 

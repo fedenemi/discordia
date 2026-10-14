@@ -43,6 +43,24 @@ AccessPermission = Literal[
     "view_channels", "send_messages", "connect_voice", "speak", "manage_messages"
 ]
 
+
+class ServerNavigationAccessRequest(BaseModel):
+    """Select a membership-only navigation watch, never a channel admission."""
+
+    model_config = ConfigDict(extra="forbid")
+    user_id: UUID
+    server_id: UUID
+
+
+class ServerNavigationAccessResponse(BaseModel):
+    """Current membership facts allowing an invalidation watch even with zero roles."""
+
+    allowed: Literal[True] = True
+    server_id: UUID
+    membership_id: UUID
+    access_version: MemberReadVersion
+
+
 _CURSOR_PREFIX = "v1."
 _MAX_CURSOR_LENGTH = 512
 
