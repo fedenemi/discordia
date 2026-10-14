@@ -178,7 +178,7 @@ class PostgresRoleIntegrationTests {
                     )
                     .use { result ->
                         assertTrue(result.next())
-                        assertEquals(7, result.getInt(1))
+                        assertEquals(8, result.getInt(1))
                     }
                 statement
                     .executeQuery(
@@ -193,7 +193,7 @@ class PostgresRoleIntegrationTests {
                     )
                     .use { result ->
                         assertTrue(result.next())
-                        assertEquals(7, result.getInt(1))
+                        assertEquals(8, result.getInt(1))
                     }
                 statement
                     .executeQuery(
@@ -318,11 +318,12 @@ class PostgresRoleIntegrationTests {
                 "email_delivery_attempts",
                 "channel_deletion_acks",
                 "unread_publication_outbox",
+                "server_deletions",
             )
 
         private const val TABLE_NAMES =
             "'channel_activity', 'membership_read_scopes', 'channel_reads', " +
                 "'recovery_email_jobs', 'email_delivery_attempts', 'channel_deletion_acks', " +
-                "'unread_publication_outbox'"
+                "'unread_publication_outbox', 'server_deletions'"
     }
 }
