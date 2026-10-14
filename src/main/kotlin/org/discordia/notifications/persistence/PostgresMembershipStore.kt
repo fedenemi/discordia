@@ -56,6 +56,9 @@ class PostgresMembershipStore(
         val postgresChangedAt = changedAt.toPostgresTimestampPrecision()
         val parameters =
             parameters(serverId, userId, membershipId, present, accessVersion, postgresChangedAt)
+        if (jdbc.lockServerAndCheckDeleted(serverId)) {
+            return MembershipUpdateOutcome.UNCHANGED
+        }
         lockProjection(parameters)
 
         val existing = findByMembershipId(parameters)
