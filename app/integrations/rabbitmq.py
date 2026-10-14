@@ -1,9 +1,9 @@
 """Connect Servers' community event outbox and deletion receipts to RabbitMQ.
 
 The exchange carries membership, permission-invalidation, and deletion events, while
-Servers owns a separate durable queue for the two deletion acknowledgements. It is a
-work queue: multiple Servers instances compete for receipts because only one needs to
-update their shared PostgreSQL row.
+Servers owns one backward-compatible durable queue for channel and server deletion
+acknowledgements. It is a work queue: multiple Servers instances compete for receipts
+because only one needs to update their shared PostgreSQL row.
 """
 
 import asyncio
@@ -18,8 +18,10 @@ from pydantic import ValidationError
 from app.core.config import RabbitMqSettings
 from app.modules.community.community_events import (
     HISTORY_ACK,
+    SERVER_HISTORY_ACK,
+    SERVER_STATE_ACK,
     STATE_ACK,
-    ChannelDeletionAcknowledgementHandler,
+    DeletionAcknowledgementHandler,
 )
 
 logger = logging.getLogger(__name__)
@@ -38,9 +40,7 @@ class RabbitMqCommunityTransport:
     failures requeue so neither remote owner is falsely marked complete.
     """
 
-    def __init__(
-        self, settings: RabbitMqSettings, handler: ChannelDeletionAcknowledgementHandler
-    ) -> None:
+    def __init__(self, settings: RabbitMqSettings, handler: DeletionAcknowledgementHandler) -> None:
         self._settings = settings
         self._handler = handler
         self._connection: AbstractRobustConnection | None = None
@@ -76,7 +76,7 @@ class RabbitMqCommunityTransport:
                 "x-dead-letter-routing-key": ACK_QUEUE,
             },
         )
-        for routing_key in (HISTORY_ACK, STATE_ACK):
+        for routing_key in (HISTORY_ACK, STATE_ACK, SERVER_HISTORY_ACK, SERVER_STATE_ACK):
             await queue.bind(self._exchange, routing_key=routing_key)
         await queue.consume(self._on_message)
 
@@ -108,10 +108,10 @@ class RabbitMqCommunityTransport:
         try:
             await self._handler.handle(message.routing_key, message.body)
         except (ValueError, ValidationError):
-            logger.warning("Invalid channel deletion acknowledgement dead-lettered")
+            logger.warning("Invalid deletion acknowledgement dead-lettered")
             await message.reject(requeue=False)
         except Exception:
-            logger.exception("Channel deletion acknowledgement remains pending")
+            logger.exception("Deletion acknowledgement remains pending")
             await asyncio.sleep(1)
             await message.nack(requeue=True)
         else:

@@ -390,6 +390,8 @@ async def test_member_projection_uses_current_hierarchy_and_hides_audit_fields(
     assert hidden.status_code == 404
     assert hidden.json() == {"detail": "Member mute unavailable"}
     payload = response.json()
+    assert payload["server_id"] == str(fixture.server_id)
+    assert int(payload["access_version"]) > 0
     by_membership = {member["membership_id"]: member for member in payload["members"]}
     assert str(fixture.owner_membership_id) not in by_membership
     assert str(fixture.moderator_membership_id) not in by_membership
@@ -469,6 +471,8 @@ async def test_member_projection_pages_past_more_than_three_limits_of_ineligible
 
     assert first.status_code == 200
     assert first.json() == {
+        "server_id": str(fixture.server_id),
+        "access_version": "1",
         "members": [
             {
                 "membership_id": str(eligible_ids[0]),
@@ -480,6 +484,8 @@ async def test_member_projection_pages_past_more_than_three_limits_of_ineligible
     }
     assert second.status_code == 200
     assert second.json() == {
+        "server_id": str(fixture.server_id),
+        "access_version": "1",
         "members": [
             {
                 "membership_id": str(eligible_ids[1]),

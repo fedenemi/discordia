@@ -30,8 +30,10 @@ the gateway or another service merely to avoid a contract.
 The shared role representation, administration rules, and member-data boundary
 are recorded in the [role administration contract](adr/0007-role-administration-contract.md).
 Servers remains the data and policy owner; future App Web and Mobile adapters
-consume role APIs through Gateway. The role-management routes and schemas are
-not implemented in this revision and are not live OpenAPI promises.
+consume role APIs through Gateway. Role creation, catalog, member-by-role
+listing, current-member enumeration, selected-member reads, default selection,
+permission replacement, member assignment and removal, and role deletion are
+implemented in the live OpenAPI document.
 
 ## Gateway contract
 
@@ -48,14 +50,6 @@ local diagnostics. They are not an alternative client integration path.
 summaries. It uses the existing `(user_id, joined_at, id)` index for keyset pages;
 the cursor is a position, not permission. Each page rechecks membership, so a
 removed member cannot keep discovering a server from an earlier list response.
-
-`GET /api/v1/servers/{server_id}` returns each channel's current `topic` and
-optimistic `version`, plus `can_delete_channels` and `can_moderate_members` for
-the current member. Servers derives these presentation capabilities from the
-current ownership and permission rules; their corresponding mutations check the
-rule again because membership and roles may change after navigation is loaded.
-The response is `Cache-Control: no-store` because both channel visibility and
-these UI hints are specific to the current member.
 
 ### Platform staff discovery
 
@@ -90,15 +84,42 @@ for parameters, examples and the isolated Gateway integration runner. Backoffice
 consumes this capability; no administrative UI or new service boundary is introduced.
 
 `GET /api/v1/servers/{server_id}` returns a server-owned navigation contract:
+Current active membership preserves server identity even with zero roles. Channel
+and category collections are loaded only for an owner, explicit administrator,
+or member whose current assigned-role union grants `view_channels`; otherwise
+both arrays are empty. Independent management hints retain their own policies.
+The membership-only internal navigation decision allows zero-role clients to
+watch for visibility restoration without authorizing any channel. See the
+[shared navigation contract](../../discordia-infra/docs/contracts/server-navigation-v1.md).
+
+The existing response contains
 `categories` plus channels that each carry `category_id`, current `topic`, and
-optimistic `version`, as well as `can_delete_channels` for the current member.
+optimistic `version`, as well as `can_delete_channels`, `can_manage_messages`, and
+`can_ban_members` for the current member.
 Categories are listed in stable creation order so a client can reconstruct
 groups after a reload. General is synthetic rather than a `categories` row:
-`category_id: null` places a channel there. Servers derives the presentation
-capability from ownership, `manage_channels`, or `administrator`; channel
+`category_id: null` places a channel there. Servers derives the channel-deletion
+hint from ownership, `manage_channels`, or `administrator`; channel
 mutations check the rule again because membership and roles may change after
 navigation is loaded. The response is `Cache-Control: no-store` because both
-channel visibility and this UI hint are specific to the current member.
+channel visibility and these UI hints are specific to the current member.
+
+The message-moderation hint reuses the same effective grant read. It is true
+for the owner or a member with `administrator`, or for an ordinary member with
+both `view_channels` and `manage_messages`, including grants supplied by different
+assigned roles. Sending permission is unnecessary. This server-wide hint is only
+for presentation: Communications checks current channel visibility and persisted
+authorship on each deletion, then uses the existing internal moderation decision
+for a foreign message. Clients may expose author-owned deletion independently of
+the hint. A later permission change appears on the next navigation read; an earlier
+true hint never authorizes a mutation. Older clients ignore the additive field,
+and newer clients must treat its absence from an older server as no moderation hint.
+
+The ban hint uses that same effective-grant read: current owner, explicit
+administrator, or `ban_members` is sufficient without `view_channels`. It does
+not decide hierarchy or target state and cannot authorize a command. The ban
+service rechecks those facts at execution time; role-management authority alone
+does not provide ban capability. Fresh navigation rechecks membership and grants.
 
 ### Staff suspension
 
@@ -132,6 +153,68 @@ session invalidation: it must retain the highest version it has observed for a s
 deduplicate envelope IDs, and revalidate with Servers for a new access decision. No
 Communications consumer is implemented in this repository; its contract is this
 event plus the existing internal access provider.
+
+### Administrative server deletion
+
+`DELETE /api/v1/servers/{server_id}` reuses the same `AdministrativeActor` and
+`StaffRequiredError` as staff discovery and suspension. The body must confirm the
+current server name exactly. The service authorizes staff before persistence, then
+the repository locks the active server root. That row is the shared mutation fence:
+channel, category, role, moderation, invitation, and membership writers either
+commit before deletion and are included in its cleanup, or resume after deletion
+and fail the active-server predicate.
+
+The accepting transaction advances `access_version`, sets terminal audit fields,
+clears the icon and owner/default references, deletes every Servers-owned operational
+child, and retains only the non-restorable server root, one `server_deletions`
+operation, and one `servers.server_deleted.v1` outbox row. Active and staff reads,
+internal access decisions, suspension, invitation flows, and creation replay all
+exclude terminal roots. No code path clears the terminal fields or reconstructs the
+deleted graph.
+
+The operation and event share one stable deletion-event UUID. An exact HTTP retry
+returns that UUID and current `pending` or `completed` status without repeating the
+cleanup or publication. Communications acknowledges with
+`communications.server_history_deleted.v1`; Notifications acknowledges with
+`notifications.server_state_deleted.v1`. The common durable receipt queue validates
+both the server UUID and original event UUID, preserves the first timestamp for each
+owner, and closes the operation only after both receipts commit. Neither receipt
+handler reads or deletes data owned by the acknowledging service.
+
+```mermaid
+sequenceDiagram
+    actor Staff
+    participant Gateway
+    participant Servers
+    participant DB as Servers PostgreSQL
+    participant Broker as RabbitMQ
+    participant Communications
+    participant Notifications
+    Staff->>Gateway: DELETE server with exact name
+    Gateway->>Servers: Trusted user and staff headers
+    Servers->>DB: Lock active root; fence and purge owned graph
+    Servers->>DB: Retain operation and stable outbox event
+    DB-->>Servers: Commit
+    Servers-->>Staff: 202 pending
+    Servers->>Broker: servers.server_deleted.v1 (retryable)
+    par Consumer-owned cleanup
+        Broker->>Communications: Stable deletion event
+        Communications->>Broker: communications.server_history_deleted.v1
+    and
+        Broker->>Notifications: Stable deletion event
+        Notifications->>Broker: notifications.server_state_deleted.v1
+    end
+    Broker->>Servers: At-least-once owner receipts
+    Servers->>DB: Correlate and record idempotently
+    Note over Servers,DB: completed only after both owner receipts
+```
+
+Consumers and their durable queues must be deployed before the Servers producer is
+enabled. A broker failure leaves the outbox row pending for retry; invalid receipts
+use the existing dead-letter path, while transient database failures requeue. Once
+terminal state exists, recovery is forward-only. The complete API, wire examples,
+concurrency argument, and recovery rules are recorded in
+[ADR 0008](adr/0008-server-deletion-events.md).
 
 `POST /api/v1/servers/{server_id}/categories` creates one normalized display
 name for an owner or a member with `manage_channels` or `administrator`.
@@ -202,28 +285,491 @@ and inserts one `servers.permissions_changed.v1` outbox row in the same transact
 The underlying role grants are never edited. See the
 [temporary member mute decision](adr/0005-temporary-member-mutes.md).
 
-### Moderatable-member projection
+`GET /api/v1/servers/{server_id}/moderation/members` exposes a bounded,
+non-cacheable control projection. It repeats the same current owner,
+administrator or `ban_members` authorization and strict target hierarchy used
+by mute commands. Each member contains only `membership_id`, `user_id`, and an
+optional effective mute with `id` and `expires_at`; actor, reason and revocation
+audit remain private. The page also identifies its `server_id` and current
+`access_version`, while its UUID keyset cursor is only a position and never an
+authorization lease. Every continuation rechecks current authority and target
+eligibility, and clients must still let each mutation reauthorize independently.
 
-`GET /api/v1/servers/{server_id}/moderation/members` is a bounded, public
-projection for a moderator UI. It returns only members that the current requester
-could target at the time of the read, with their `membership_id`, `user_id`, and an
-optional active mute summary (`id` and `expires_at`). `limit` is constrained to
-1–100 and `next_cursor` resumes the current keyset traversal; it is not a
-membership snapshot or a grant that can be reused for a later mutation.
+## Durable server bans
 
-The read repeats the current membership, moderation-authority, and hierarchy
-checks used by mute commands. It returns `403` when the requester lacks current
-moderation authority and the existing non-discoverable `404` when moderation is
-unavailable. Its response is `Cache-Control: no-store`: both the target set and a
-mute's effective state can change after navigation has loaded.
+The dedicated `community/bans_router.py` exposes creation, revocation, active
+catalogs and current-user-ban reads under the existing protected Gateway prefix.
+`community/moderation.py` and
+`community/moderation_repository.py` share current actor and target hierarchy facts
+with mutes; ban transport has its own safe failures and non-cacheable validation.
+The [public ban contract](../README.md#server-bans) defines bodies and responses.
 
-The projection deliberately excludes the mute actor, reason, and revocation audit
-fields. Names remain owned by Users, so a client resolves the returned `user_id`
-values through the approved Users contract rather than treating Servers as a
-profile directory. Server navigation also exposes `can_moderate_members` as a
-current UI affordance. That flag can hide controls, but neither it nor this page
-authorizes a create or revoke operation; the existing mutation routes always
-repeat their own authorization and hierarchy checks.
+Ban creation locks an active server before mutable actor, retry and target reads,
+then locks the user's current membership. This is the same server-first fence used
+by invitation redemption, role mutations and suspension. A command targets that
+current incarnation, even after leave/rejoin. Self/owner guards and strict hierarchy
+apply to creation; administrator capability does not bypass hierarchy. A read checks
+active-server actor membership and capability without requiring the deleted target.
+
+Active-ban catalogs reuse that current-actor policy before resolving a same-server
+retained UUID cursor. The adapter reads active rows in descending `(created_at, id)`
+order through the existing server/creation/ID index, with one lookahead row.
+Revoked anchors still identify their immutable creation position; only returned
+rows require `revoked_at IS NULL`. These reads acquire no row locks and commit no
+changes. Each page is a current observation, not a cross-request snapshot or an
+authorization lease. Revocation does not advance `access_version`, so that value
+cannot version the catalog. Unknown or foreign anchors return the same safe 422.
+
+Retained `(server_id, created_by_user_id, request_id)` identity is checked after
+current actor authorization but before current target lookup. Exact target and
+normalized-reason replay returns the original row without a second mutation;
+different input or another active command conflicts. A replay of a later-revoked
+row reports that row and cannot reapply moderation. Ban audit is user-scoped and
+survives membership deletion; role assignments and temporary mutes cascade with
+the removed incarnation.
+
+One transaction inserts `ServerBan`, deletes the membership, advances
+`Server.access_version` once, and stages one `servers.membership_changed.v1`
+outbox row. Its unchanged payload contains `server_id`, `user_id`, the removed
+`membership_id`, `present: false`, `access_version`, `actor_id`, and `changed_at`.
+Audit reasons remain solely in the ban table. Session closure on failure rolls
+back all four effects. A redemption ordered before the ban may return existing
+membership, which the subsequent ban removes; a redemption ordered after commit
+fails the existing ban check before creating membership or consuming a use.
+
+Revocation locks the active server before reading current actor authority and
+locking the same-server ban by its retained ID. Any current owner, administrator,
+or ban-members moderator may revoke a ban; neither its original creator nor the
+deleted target's hierarchy limits this operation. The first transition writes
+the paired revocation timestamp and actor, with time no earlier than creation.
+An authorized repeat preserves the first audit, including after rejoin or a
+replacement ban. A foreign or unknown ID remains non-discoverable. Commit
+precedes the response, and failed writes or commits roll back both audit fields.
+
+Revocation changes no membership, assignments, mutes, invitation uses, access
+version or outbox rows. No existing access is restored by changing ban audit:
+the user must redeem a still-valid invitation. Redemption's server-first fence
+orders its active-ban check with revocation: before revocation it fails without
+a use; after commit it may create a new incarnation, current default assignment,
+use count, version increment and ordinary membership-present event atomically.
+The original ban-creation retry still returns its revoked row rather than
+removing the new membership. The retained ban ID prevents a delayed revocation
+from lifting a different, newer ban.
+
+```mermaid
+sequenceDiagram
+    actor Moderator
+    actor Member as Banned user
+    participant Gateway
+    participant Servers
+    participant DB as PostgreSQL
+    participant Worker as Existing outbox worker
+    participant Broker as RabbitMQ
+    participant Communications
+    participant Notifications
+    Moderator->>Gateway: POST server bans with user and request ID
+    Gateway->>Servers: Validated current session and trusted actor
+    Servers->>DB: Lock active server, authorize, check retry and target hierarchy
+    Servers->>DB: Commit ban, membership deletion, version and removal intent
+    Servers-->>Gateway: 201 committed or 200 exact replay
+    Gateway-->>Moderator: Retained ban result
+    Note over Servers,DB: Fresh access denies membership; invitation redemption shares this fence.
+    Worker->>DB: Claim committed intent
+    Worker->>Broker: Publish stable membership_changed event, present=false
+    Broker->>Communications: Existing removal consumer closes user's local sockets
+    Broker->>Notifications: Versioned removal deactivates read scope
+    Note over Worker,Notifications: At-least-once delivery; API success does not await consumer completion.
+    Moderator->>Gateway: DELETE server bans by retained ban ID
+    Gateway->>Servers: Validated current session and trusted actor
+    Servers->>DB: Lock active server, authorize actor, lock scoped ban
+    Servers->>DB: Commit paired revocation audit, or checked unchanged replay
+    Servers-->>Gateway: 200 retained revoked ban
+    Gateway-->>Moderator: First revocation audit
+    Note over Servers,DB: Revocation adds no membership, version or event.
+    Member->>Gateway: Redeem a valid invitation
+    Gateway->>Servers: Validated user and invitation bearer
+    Servers->>DB: Lock server then invitation; recheck validity and active ban
+    Servers->>DB: Commit new membership, default role, use, version and join intent
+    Servers-->>Gateway: 201 new membership incarnation
+    Worker->>DB: Claim committed join intent
+    Worker->>Broker: Publish membership_changed event, present=true
+    Broker->>Notifications: Project new membership at its committed version
+```
+
+This adds no migration, runtime setting or consumer. The publisher can retry a
+stable event after failure, and broker downtime delays downstream cleanup.
+Rolling back endpoint code retains committed bans, revocations, removals, joins and
+pending events; it does not compensate completed moderation or membership changes.
+
+## Role administration
+
+Role creation, catalog, default selection, permission replacement, member
+role assignment and removal, role deletion, and privileged member reads use the
+existing protected `/api/v1/servers` Gateway path. Gateway supplies the
+authenticated identity. `community/roles.py` owns mutation policy;
+`community/member_reads.py` owns read authorization, snapshots, and presentation;
+`community/role_repository.py` persists role data and bounded read projections.
+The common role shape and authority contract are recorded in
+[ADR 0007](adr/0007-role-administration-contract.md), and public request and
+response contracts are in the
+[README](../README.md#roles-and-permissions). The server-wide access version
+and permission-invalidation intent are defined in
+[ADR 0006](adr/0006-role-access-versioning.md).
+
+Creation locks the active server row before reading the actor's membership or
+current grants. After any lock wait it rechecks current authority: the owner or
+an `administrator` grant bypasses the grant ceiling, while a `manage_roles`
+member must already hold all five initial grants. Under this server-first
+fence, persistence appends at `max(hierarchy_position) + 1`, flushes the role
+before its five grant rows, and leaves the service to commit both together
+before returning success. A failed transaction leaves neither half behind.
+
+A created role starts at version 1, is non-default, and is not assigned to any
+membership. Creation leaves the bootstrap `Member` role, current default,
+assignments, `Server.access_version`, and outbox unchanged; no migration or
+event is needed for this operation.
+
+Catalog reads require current membership in an active server but no management
+grant. The service checks membership before resolving a cursor. Persistence
+selects at most `limit + 1` roles in `(hierarchy_position, id)` order, then loads
+the explicit grants for only the returned page in one bounded query. This keeps
+the requested page size based on role rows and avoids a query per role. Each
+role's `is_default` value is derived from the `default_role_id` read from the
+active server for that request; later reads may reflect a changed default
+without changing the role's version. Pages are current reads, not a snapshot
+spanning requests.
+The UUID cursor is an ordering position rather than an authorization token, and
+catalog results expose no membership, profile, or assignment-audit data. Create,
+catalog, default-selection, permission-replacement, and member-listing routes
+keep successful and expected error responses out of shared caches with
+`Cache-Control: no-store`; Gateway retains its existing session and ingress
+error boundary.
+
+### Member-by-role listing
+
+`GET /api/v1/servers/{server_id}/roles/{role_id}/members` returns a bounded
+`200` page from a Servers-owned read. The service checks active-server
+membership and owner, `administrator`, or `manage_roles` authority before
+resolving the scoped role and then the cursor. Enumeration does not apply the
+mutation grant ceiling.
+
+Cursor validation joins the requested role assignment to a current membership
+in the same server. The page query then joins explicit `MembershipRole` rows to
+current `Membership` rows and selects only `membership_id` and `user_id`.
+It orders by membership UUID and fetches at most `limit + 1` rows, so it can
+derive `next_cursor` without a total count or per-member query. The existing
+`ix_membership_roles_server_role_membership(server_id, role_id, membership_id)`
+index supports the scope, ordering, and forward cursor; this endpoint adds no
+schema or index.
+
+Default-role selection is not itself an assignment; join processing writes the
+selected default as an explicit assignment for a new membership. Membership
+departure removes that incarnation's assignments, so a later join with a new
+membership UUID does not restore them. Each page repeats authorization and reads
+current assignments independently. A concurrent change may invalidate
+a cursor with `422 {"detail":"Invalid role member list cursor"}`; clients restart
+from the first page. Pages are not a snapshot or an authorization lease. The
+read does not change assignments, role/default state, access versions, or
+outbox rows.
+
+### Current member and role reads
+
+The bodyless `GET /api/v1/servers/{server_id}/members` and
+`GET /api/v1/servers/{server_id}/members/{membership_id}/roles` routes are
+mounted beside the existing community router under the protected Gateway
+prefix. `community/member_reads_router.py` validates the bounded query and
+passes only Gateway's trusted actor ID. `community/member_reads.py` authorizes
+that actor before resolving a cursor or selected membership. Roster enumeration
+admits current owners, explicit administrators, and members with `manage_roles`
+or `ban_members`. Selected-member role and permission-detail reads remain limited
+to owner, administrator, or `manage_roles` authority, as does member-by-role listing.
+The mutation grant ceiling is not a read restriction. Roster entries remain identity-only;
+ban-only access never discloses privileged role metadata. A missing, suspended, or
+inaccessible server and a nonmember actor return the same server 404. The
+selected membership is looked up inside that server after authorization, so
+foreign, departed, or old-incarnation IDs remain a non-disclosing member 404.
+Successes and expected Servers validation, identity, and domain errors carry
+`Cache-Control: no-store`; Gateway session and ingress failures keep their
+existing contract.
+
+Each request uses one session from the existing operation-scoped session
+factory. The service begins a transaction and sets PostgreSQL
+`REPEATABLE READ READ ONLY` before its first data query. Actor membership and
+authority, target and cursor resolution, identity, server revision,
+assignments, ownership, grants, and mute state then share that snapshot. The
+service rolls the transaction back in `finally` on success, error, or
+cancellation, releasing the connection without changing engine-wide isolation,
+acquiring the mutation fence, or writing audit or outbox state.
+`SET TRANSACTION` configures repeatable-read and read-only behavior before any
+data query. PostgreSQL establishes the snapshot at the first
+non-transaction-control statement, which is the first actor-data query here;
+all later repository reads in the transaction use that same snapshot. Data
+reads remain the maintained SQLAlchemy repository queries. See the
+[PostgreSQL 17 isolation documentation](https://www.postgresql.org/docs/17/transaction-iso.html#XACT-REPEATABLE-READ).
+
+Both endpoints accept a page limit from 1 through 100, defaulting to 50, and a
+bounded opaque cursor. Membership pages request at most `limit + 1` rows in
+ascending `(joined_at, id)` order and reuse
+`ix_memberships_server_joined_at_id`; unassigned members remain in the page.
+Assignment pages request at most `limit + 1` role UUIDs in ascending order
+using the `MembershipRole` primary key ordered by
+`(membership_id, role_id)`. Their cursor anchor must still be assigned to that
+same target membership and server. These page queries keep result
+transfer bounded. The complete permission union is a separate database
+`DISTINCT` projection over all current assignments, returning no more than
+the fixed ten-name allowlist to Python; the union is not truncated to the
+current role-ID page. Active mute expiry uses
+`ix_member_mutes_server_membership_expires_at` and returns no reason or audit
+data. The number of data queries stays fixed as page sizes grow; none is issued
+per returned member or role. No migration or index change is needed.
+
+The read revision is serialized as a canonical positive signed-64-bit decimal
+string. Every continuation reauthorizes its actor, then checks endpoint, server,
+actor membership incarnation, selected target where applicable, and revision.
+A compatible-version mismatch returns 409 before scoped anchor resolution;
+an invalid or missing scoped anchor returns 422. Membership discovery remains
+a current paginated enumeration: no roster lock or frozen snapshot survives
+between requests. The access version detects versioned changes, not every
+possible membership change; a disappeared anchor requires a restart. The
+selected-member response carries the complete current grant presentation on
+every page, while assigned role IDs are complete only after every compatible
+page through `next_cursor: null` has arrived. Natural mute expiry can change
+eligibility at an unchanged revision. Neither a revision match nor completed
+paging grants a time-independent authorization lease.
+
+### Member read and refresh flow
+
+The sequence keeps read snapshots separate from the existing assignment
+mutation transaction. The post-mutation read is a new request and new snapshot:
+
+```mermaid
+sequenceDiagram
+    actor Client as Authorized role manager
+    participant Gateway
+    participant Servers
+    participant PostgreSQL
+    Client->>Gateway: GET /api/v1/servers/{id}/members
+    Gateway->>Servers: Request with trusted actor identity
+    Servers->>PostgreSQL: Read-only snapshot; authorize and page memberships
+    PostgreSQL-->>Servers: Current page and access_version string
+    Servers-->>Gateway: Member page
+    Gateway-->>Client: Member page with next_cursor
+    Client->>Gateway: GET /api/v1/servers/{id}/members/{membership_id}/roles
+    Gateway->>Servers: Request with trusted actor identity
+    Servers->>PostgreSQL: New read-only snapshot; authorize and read assignments
+    PostgreSQL-->>Servers: Role-ID page and complete presentation
+    Servers-->>Gateway: Selected-member page
+    Gateway-->>Client: Selected-member page with next_cursor
+    Client->>Gateway: Existing PUT or DELETE member-role mutation
+    Gateway->>Servers: Request with trusted actor identity
+    Servers->>PostgreSQL: Commit assignment, access_version, and outbox intent
+    PostgreSQL-->>Servers: Mutation commit
+    Servers-->>Gateway: Mutation acknowledgement
+    Gateway-->>Client: Mutation acknowledgement
+    Client->>Gateway: Fresh GET /api/v1/servers/{id}/members/{membership_id}/roles
+    Gateway->>Servers: Request with trusted actor identity
+    Servers->>PostgreSQL: New read-only snapshot
+    PostgreSQL-->>Servers: Committed assignment and current presentation
+    Servers-->>Gateway: Refreshed member page
+    Gateway-->>Client: Refreshed member page
+    Note over Client,PostgreSQL: Refresh failure or cancellation does not undo the commit or authorize an automatic mutation retry.
+```
+
+### Default-role selection
+
+`PUT /api/v1/servers/{server_id}/default-role` accepts a body containing only
+the required `role_id` UUID and returns the existing unwrapped `RoleResponse`
+with status `200`. The role service takes the same active-server row lock before
+checking current membership and the actor's explicit grant union. It checks
+selection authority before resolving the same-server target: the current owner
+and a member with `administrator` may select any role, while a `manage_roles`
+member may select only a role whose explicit grants are a subset of that
+member's current union. After a lock wait, the service uses fresh server,
+membership, grant, and target state. Repeating the current choice succeeds only
+after these checks run again.
+
+The selection repository helper flushes only `Server.default_role_id`; the
+operation-scoped session commits before the router returns success and rolls
+back unexpected persistence failures. Existing membership assignments,
+role versions, `access_version`, and the outbox remain unchanged. The
+invitation-redemption adapter holds the same server lock before it reads the
+default and writes a new membership's explicit `MembershipRole`, so a join
+ordered before a selection gets the old role and a join ordered after gets the
+new role. The redemption commit keeps that assignment, its access-version
+increment, and the usual `servers.membership_changed.v1` outbox intent
+together, as documented in [ADR 0003](adr/0003-invitation-redemption.md). The
+event projects membership presence; selection creates no event and does not
+change permissions for existing members.
+
+The existing deferred composite `fk_servers_default_role` constraint protects
+the current same-server default as a final database guard. To remove it, an
+administrator first selects a replacement; selection changes only future-join
+policy and leaves existing assignments intact.
+
+`DELETE /api/v1/servers/{server_id}/roles/{role_id}` accepts the last observed
+role `version` in a strict JSON body and returns an empty `204` only after
+commit. After acquiring the active server's mutation fence, the service reads
+current membership and authority before resolving the same-server role. Owners
+and administrators bypass the limited-manager grant ceiling; a `manage_roles`
+member may delete only a role whose explicit grants are all in the actor's
+current grant union. The service rejects the selected default before checking
+the role version, so the default-role `409` wins when both conflicts apply.
+An absent or foreign target remains a non-disclosing role `404` after the
+membership and authority checks.
+
+Deletion and default selection share the server-first fence. If a selection
+commits first and makes the target the default, deletion returns the protected
+default `409`. If deletion commits first for a non-default target, a waiting
+selection receives the absent-role `404`. Invitation redemption uses the same
+fence when assigning the current default to a new membership. Any assignment
+mutation must cooperate with this fence; the scoped role lock and restrictive
+foreign keys remain persistence guards.
+
+The repository locks and refreshes the scoped target role after the server
+fence, then uses set-based deletes for its assignments and explicit grants
+before deleting the role row. These explicit deletes satisfy the RESTRICT
+foreign keys; the deferred same-server default constraint remains a backstop.
+Other roles and assignments are untouched, overlapping grants remain
+effective, and hierarchy positions are not compacted. No affected-members
+query or per-assignment application loop is needed. A large deletion can hold
+the server lock longer while PostgreSQL removes its child rows.
+
+Every committed deletion advances `Server.access_version` once and stores one
+`servers.permissions_changed.v1` outbox intent in the same transaction,
+regardless of how many assignments or grants were removed. The outbox payload
+uses the committed server version, authenticated actor ID, and one UTC
+`changed_at` instant. A flush or commit failure rolls back the row cleanup,
+version, and intent together. Fresh access-provider requests read the committed
+role state; an in-flight decision can still reflect its earlier snapshot.
+The common worker maps `changed_at` and selects permission-change rows when it
+starts with RabbitMQ settings. A committed intent can remain pending while the
+broker is absent or unavailable, retry/progress is outstanding, or routing and
+confirmation have not completed. Publication progress does not promise
+downstream consumption, active socket eviction, or unread refresh. Role deletion
+adds no migration, dependency, environment setting, or Gateway route.
+
+### Member role assignment
+
+The bodyless `PUT` and `DELETE`
+`/api/v1/servers/{server_id}/members/{membership_id}/roles/{role_id}` routes
+grant or remove one role from a current membership incarnation. The actor comes
+from Gateway's trusted identity. A current owner or member with `administrator`
+may manage the assignment; a member relying on `manage_roles` must also hold
+every explicit grant on the target role in their own current grant union. Role
+names, hierarchy position, creator identity, and global staff status do not
+provide authority.
+
+`community/roles.py` locks the active server before checking authority or
+resolving targets. It checks the actor first, locks the actor and target
+membership rows in stable UUID order, then locks the scoped role and assignment.
+After each potentially blocking lock it rechecks current authority; it checks
+the target role's grant ceiling again before writing or accepting a no-op.
+Foreign and departed membership IDs are not resolved globally, and membership
+is checked before the role so unauthorized callers cannot discover target data.
+
+An existing assignment on PUT or an absent assignment on DELETE is a checked
+`200` no-op. It does not rewrite assignment audit data, advance the version, or
+stage an outbox row. A real transition writes or deletes only the requested
+membership-role pair, increments `Server.access_version` once, and stages one
+`servers.permissions_changed.v1` outbox row in the same PostgreSQL transaction.
+The bounded response contains `server_id`, `membership_id`, `role_id`,
+`assigned`, and the committed `access_version`; it is returned only after commit.
+Neither `Role.version`, role grants, hierarchy, nor the selected default changes.
+The default role is not an implicit assignment to current members, and another
+assigned role continues to supply any overlapping grants.
+
+Every later authoritative access query reads current assignments and combines
+their explicit grants, so it observes a committed change without a separate
+permission cache. The access-version field describes the committed state; it is
+not a lease for an in-flight request. An assignment event has the minimal
+payload `server_id`, `access_version`, `actor_id`, and canonical UTC
+`changed_at`.
+
+The integrated baseline maps this event through the shared publisher. The
+application lifespan starts that worker only when the existing RabbitMQ
+settings are present, so publication is a conditional later attempt after the
+transaction commits. DIS-182 adds no publisher implementation, dependency,
+environment setting, or migration. The HTTP response reports the PostgreSQL
+commit only; it does not promise broker confirmation, consumer refresh, or
+socket eviction. The routes use `Cache-Control: no-store` for success and
+expected errors, including malformed UUID paths.
+
+```mermaid
+sequenceDiagram
+    actor Client
+    participant Gateway
+    participant Servers
+    participant DB as PostgreSQL
+    participant Access as Next access decision
+    participant Worker as Shared outbox worker
+    participant Broker as RabbitMQ
+    Client->>Gateway: PUT or DELETE role assignment
+    Gateway->>Servers: Request with trusted actor identity
+    Servers->>DB: Lock server, authorize, scope and recheck targets
+    Servers->>DB: Change pair, increment access_version, stage outbox intent
+    DB-->>Servers: Commit assignment, counter and intent
+    par API response
+        Servers-->>Gateway: 200 follows database commit
+    and next fresh access decision
+        Access->>Servers: Read current authoritative access
+        Servers->>DB: Read membership and current role-grant union
+        DB-->>Servers: Current committed state
+        Servers-->>Access: Current access decision
+    and optional later publication
+        opt RabbitMQ configured and worker started
+            Worker->>DB: Claim committed permissions_changed row
+            DB-->>Worker: Pending outbox intent
+            Worker->>Broker: Attempt routed publication
+        end
+    end
+    Note over Gateway,Broker: HTTP success reports the database commit; publication and consumer effects are separate.
+```
+
+### Permission replacement
+
+Permission replacement uses
+`PUT /api/v1/servers/{server_id}/roles/{role_id}/permissions` with the complete
+explicit grant set and the current role version. The service locks the active
+server first, then rechecks current membership and authority after any wait.
+Only after the actor passes the base authority check does it resolve the target
+role inside that server. A manage_roles-only actor must hold both the role's
+current grants and the desired grants in their current assigned-role union.
+The service checks the supplied role version before accepting an identical set;
+it also prevents removing administrator from a role assigned to the actor's
+current membership, even for the owner or an actor with another administrator
+role.
+
+For an identical set, the operation commits its checked transaction without
+changing grant rows, `Role.version`, the role edit timestamp,
+`Server.access_version`, or the outbox. For a real replacement, the repository
+replaces only the target role's grants, increments `Role.version` and the
+server-wide `Server.access_version` once, and inserts one
+`servers.permissions_changed.v1` outbox row in the same transaction. The
+common role response is prepared from the locked role/default state and returned
+only after commit. Role version is the optimistic revision for one role;
+`Server.access_version` is the conservative server-wide invalidation version.
+Unassigned roles and edits whose grants overlap another role still advance the
+server version once, avoiding member enumeration and effective-grant diffs.
+
+The existing internal channel-access provider reads the committed role grants
+on each authoritative query, so current assignees observe a replacement on
+their next access decision. A commit is not a lease for a query already in
+progress and does not evict an open socket or promise client refresh.
+
+```mermaid
+flowchart LR
+  gateway["Gateway · trusted actor"] -->|"PUT role permissions"| service["community/roles.py"]
+  service -->|"server-first lock and checks"| database["PostgreSQL transaction<br/>role grants · Role.version<br/>Server.access_version · CommunityOutbox"]
+  database -->|"commit"| service
+  service -->|"200 common role object"| gateway
+  access["Internal channel-access provider"] -->|"fresh current-grant query"| database
+  database -->|"committed outbox row"| publisher["Existing CommunityOutboxPublisherWorker"]
+  publisher -->|"asynchronous, at-least-once delivery"| broker["RabbitMQ"]
+```
+
+This path adds no permission-event consumer. Publication can be delayed or
+repeated after a broker or process failure; the HTTP success reflects the
+Servers database commit, not delivery or downstream completion.
 
 ## Internal channel-access provider
 
@@ -293,13 +839,21 @@ and suspension still apply. A leave and later rejoin has a new membership ID and
 does not regain the old role assignments; suspension filters access without
 deleting that membership or its role state.
 
-The agreed contract for real role permission edits, grants, removals, and permitted
-role deletion is to advance the shared `Server.access_version` once and commit one
-`servers.permissions_changed.v1` intent in the same transaction. No-op and
-uncommitted mutations do neither. DIS-216 implements that publisher path for mute
-changes; the broader role-edit producer behavior and Notifications consumption remain
-pending. The complete matrix, wire contract, and delivery limits are in
+Real role-permission replacements, member-role assignments and removals, and
+permitted non-default deletions advance the shared `Server.access_version` once
+and commit one `servers.permissions_changed.v1` intent in the same transaction.
+Checked no-ops and uncommitted mutations do neither. DIS-216 implements mute
+event production and the shared publisher path; DIS-178, DIS-182, and DIS-190
+add the permission-replacement, assignment/removal, and role-deletion
+producers. The complete mutation matrix, wire contract, and delivery limits are
+in
 the [role access versioning decision](adr/0006-role-access-versioning.md).
+DIS-277 adds read-only member and assignment snapshots that expose the same
+server revision as a decimal string; they do not change mutation acknowledgements
+or event payloads. Cursor, expiry, and consistency limits are recorded in the
+[role administration contract](adr/0007-role-administration-contract.md). The
+[member read and refresh sequence](#member-read-and-refresh-flow) shows how a
+fresh read follows the existing mutation commit.
 
 ## Persistence and lifecycle
 
@@ -310,27 +864,49 @@ startup must not call `create_all()` or apply migrations.
 
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout. Readiness requires migration `0007_member_mutes`, the
-`member_mutes` table, and its current-mute lookup index.
+with a bounded timeout. Readiness requires migration `0008_server_deletion`, the
+`member_mutes` and `server_deletions` tables, and the current-mute lookup index.
 
 ## Community event delivery
 
 The delete request removes the channel row and commits a tombstone plus one
 `servers.channel_deleted.v1` outbox event. When RabbitMQ is configured, the
-background worker retries publication until the broker confirms routing. The
-receipt consumer binds one durable queue to
-`communications.channel_history_deleted.v1` and
+background worker attempts publication and schedules failed attempts for retry.
+The transport requires broker routing confirmation for a successful call, but
+a configured attempt can still fail, and the delete response does not report
+that later outcome or consumer progress. The receipt consumer binds one durable
+queue to `communications.channel_history_deleted.v1` and
 `notifications.channel_state_deleted.v1`; it validates the original event ID
 against Servers' outbox before marking either owner complete. See the
 [deletion event decision](adr/0002-channel-deletion-events.md).
 
-The same publisher sends `servers.membership_changed.v1` and
-`servers.permissions_changed.v1`. Permission-change payloads identify the target
-membership/user, affected `send_messages` and `speak` permissions, restriction
-state, optional effective deadline, actor, change time, and access version.
-Broker confirmation does not prove a consumer updated a connection; consumers
-must tolerate duplicate stable event IDs and requery Servers. Communications
-consumption and active connection enforcement remain pending in DIS-217.
+Administrative server deletion uses the same outbox publisher and durable receipt
+consumer with distinct versioned contracts. Its accepting transaction makes the
+server inaccessible and removes Servers-owned data before returning; remote cleanup
+is deliberately asynchronous. The retained operation closes only after matching
+`communications.server_history_deleted.v1` and
+`notifications.server_state_deleted.v1` receipts reference the exact
+`servers.server_deleted.v1` event. See
+[the terminal server deletion decision](adr/0008-server-deletion-events.md).
+
+The shared publisher sends `servers.membership_changed.v1` and
+`servers.permissions_changed.v1`. Application lifespan starts the integrated
+worker only when the existing RabbitMQ settings are present. It claims due
+mapped rows, canonicalizes payload timestamps, and publishes with persistent,
+mandatory routing and publisher confirms; failed attempts remain eligible for a
+later retry. This is a conditional publication attempt, not a guarantee that a
+consumer applies the event.
+
+The mute payload retains the target membership and user, affected
+`send_messages` and `speak` permissions, restriction state, optional effective
+deadline, actor, change time, and access version defined in ADR 0005. Role
+permission replacement, assignment/removal, and deletion use the smaller
+invalidation payload `server_id`, `access_version`, `actor_id`, and `changed_at`; it
+contains no mute-specific recipient, restriction, or expiry fields. The shared
+event type does not make those fields part of a role payload. Notifications
+does not consume permission-change events, and Communications connection
+invalidation remains pending in DIS-217. Broker confirmation does not prove
+consumer refresh or socket eviction.
 
 ## Invitation management
 

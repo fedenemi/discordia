@@ -1,7 +1,7 @@
 """Checks for the durable deletion publication and receipt boundaries."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -10,9 +10,11 @@ import pytest
 
 from app.modules.community.community_events import (
     HISTORY_ACK,
+    SERVER_HISTORY_ACK,
+    SERVER_STATE_ACK,
     STATE_ACK,
-    ChannelDeletionAcknowledgementHandler,
     CommunityOutboxPublisherWorker,
+    DeletionAcknowledgementHandler,
 )
 from app.modules.community.repository import record_purge_acknowledgement
 
@@ -32,6 +34,57 @@ class FakeSession:
 
     async def scalar(self, _statement):
         return self.row
+
+
+async def test_minimal_role_invalidation_is_selected_and_retries_identical_wire_content():
+    """The role producer needs no mute recipient or effective deadline to publish."""
+    event_id, server_id, actor_id = (uuid4() for _ in range(3))
+    changed_at = datetime(2026, 10, 6, 18, 30, tzinfo=timezone(timedelta(hours=-3)))
+    payload = {
+        "server_id": str(server_id),
+        "access_version": 12,
+        "actor_id": str(actor_id),
+        "changed_at": changed_at.isoformat(),
+    }
+    row = SimpleNamespace(
+        id=event_id,
+        server_id=server_id,
+        access_version=12,
+        event_type="servers.permissions_changed.v1",
+        created_at=changed_at,
+        payload=dict(payload),
+        attempt_count=0,
+        available_at=changed_at,
+        published_at=None,
+        last_error_code=None,
+    )
+
+    class SelectingSession(FakeSession):
+        async def scalar(self, statement):
+            parameters = statement.compile().params.values()
+            assert any(
+                isinstance(value, (list, tuple)) and row.event_type in value for value in parameters
+            ), "The existing worker must select permissions_changed rows"
+            return self.row
+
+    publisher = AsyncMock()
+    publisher.publish.side_effect = [RuntimeError("test-only broker unavailable"), None]
+    worker = CommunityOutboxPublisherWorker(lambda: SelectingSession(row), publisher, 1)
+    assert await worker.run_once() is True
+    assert row.published_at is None and row.last_error_code == "rabbitmq_unavailable"
+    assert row.payload == payload and row.id == event_id and row.attempt_count == 1
+    assert await worker.run_once() is True
+    assert row.published_at is not None and row.attempt_count == 2
+    first, second = publisher.publish.call_args_list
+    assert first.args == second.args
+    assert first.args[:3] == (event_id, changed_at, "servers.permissions_changed.v1")
+    assert json.loads(first.args[3]) == {
+        "id": str(event_id),
+        "type": "servers.permissions_changed.v1",
+        "occurred_at": "2026-10-06T21:30:00Z",
+        "payload": payload | {"changed_at": "2026-10-06T21:30:00Z"},
+    }
+    assert row.payload == payload
 
 
 async def test_outbox_keeps_same_event_for_retry_after_broker_failure() -> None:
@@ -134,6 +187,47 @@ async def test_access_change_event_is_published_for_session_invalidation() -> No
     }
 
 
+async def test_server_deletion_event_uses_the_canonical_consumer_contract() -> None:
+    event_id, server_id, actor_id = (uuid4() for _ in range(3))
+    requested_at = datetime.now(UTC)
+    row = SimpleNamespace(
+        id=event_id,
+        event_type="servers.server_deleted.v1",
+        created_at=requested_at,
+        payload={
+            "server_id": str(server_id),
+            "access_version": 9,
+            "requested_by_user_id": str(actor_id),
+            "requested_at": requested_at.isoformat(),
+        },
+        attempt_count=0,
+        available_at=requested_at,
+        published_at=None,
+        last_error_code=None,
+    )
+    publisher = AsyncMock()
+
+    assert await CommunityOutboxPublisherWorker(lambda: FakeSession(row), publisher, 1).run_once()
+
+    body = json.loads(publisher.publish.call_args.args[3])
+    assert publisher.publish.call_args.args[:3] == (
+        event_id,
+        requested_at,
+        "servers.server_deleted.v1",
+    )
+    assert body == {
+        "id": str(event_id),
+        "type": "servers.server_deleted.v1",
+        "occurred_at": requested_at.isoformat().replace("+00:00", "Z"),
+        "payload": {
+            "server_id": str(server_id),
+            "access_version": 9,
+            "requested_by_user_id": str(actor_id),
+            "requested_at": requested_at.isoformat().replace("+00:00", "Z"),
+        },
+    }
+
+
 async def test_permissions_event_keeps_invalidation_payload_and_stable_identity() -> None:
     event_id, server_id, user_id, membership_id, actor_id = (uuid4() for _ in range(5))
     changed_at = datetime.now(UTC)
@@ -207,7 +301,7 @@ async def test_receipts_pass_source_identity_to_repository(event_type, source_fi
         }
     ).encode()
     session = FakeSession()
-    handler = ChannelDeletionAcknowledgementHandler(lambda: session)
+    handler = DeletionAcknowledgementHandler(lambda: session)
     with patch(
         "app.modules.community.community_events.record_purge_acknowledgement",
         new_callable=AsyncMock,
@@ -217,11 +311,44 @@ async def test_receipts_pass_source_identity_to_repository(event_type, source_fi
 
 
 async def test_wrong_receipt_type_cannot_update_tombstone() -> None:
-    handler = ChannelDeletionAcknowledgementHandler(lambda: FakeSession())
+    handler = DeletionAcknowledgementHandler(lambda: FakeSession())
     with pytest.raises(ValueError):
         await handler.handle("unexpected.event.v1", b"{}")
     with pytest.raises(ValueError):
         await handler.handle(HISTORY_ACK, b'{"type":"notifications.channel_state_deleted.v1"}')
+
+
+@pytest.mark.parametrize(
+    ("event_type", "source_field", "owner", "time_field"),
+    [
+        (SERVER_HISTORY_ACK, "deletion_event_id", "communications", "purged_at"),
+        (SERVER_STATE_ACK, "source_event_id", "notifications", "completed_at"),
+    ],
+)
+async def test_server_receipts_pass_the_source_event_to_terminal_state(
+    event_type, source_field, owner, time_field
+) -> None:
+    server_id, source_id = uuid4(), uuid4()
+    body = json.dumps(
+        {
+            "id": str(uuid4()),
+            "type": event_type,
+            "occurred_at": datetime.now(UTC).isoformat(),
+            "payload": {
+                "server_id": str(server_id),
+                source_field: str(source_id),
+                time_field: datetime.now(UTC).isoformat(),
+            },
+        }
+    ).encode()
+    session = FakeSession()
+    handler = DeletionAcknowledgementHandler(lambda: session)
+    with patch(
+        "app.modules.community.community_events.record_server_purge_acknowledgement",
+        new_callable=AsyncMock,
+    ) as record:
+        await handler.handle(event_type, body)
+    record.assert_awaited_once_with(session, server_id, source_id, owner)
 
 
 async def test_receipt_requires_original_event_and_preserves_first_completion() -> None:

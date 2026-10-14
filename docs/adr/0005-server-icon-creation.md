@@ -36,7 +36,10 @@ the winner's committed result; other integrity errors still surface as errors.
 
 Servers owns a small `ServerIconStorage` contract and its provider adapters.
 Complete Cloudinary credentials select Cloudinary; otherwise a fully configured
-local CDN can be used outside production. The provider uses unique create-only
+local CDN can be used outside production. Non-loopback HTTP public delivery must
+match the exact optional `CDN_ALLOWED_LAN_IPV4` host selected by Infra; the opt-in
+defaults to blank and is rejected in production. Private upload DNS is unchanged.
+The provider uses unique create-only
 objects, bounded per-process concurrency, a two-second network timeout, and no
 implicit retry. Provider URLs are validated before persistence. Upload failures
 produce a safe error and do not start server creation. Iconless JSON or

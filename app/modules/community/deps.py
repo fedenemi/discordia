@@ -18,10 +18,12 @@ from app.modules.community.invitations import (
 )
 from app.modules.community.moderation import (
     ActiveMuteConflictError,
+    InvalidBanListCursorError,
     InvalidMuteExpiryError,
     ModerationPermissionDeniedError,
     ModerationService,
     ModerationUnavailableError,
+    ServerBanConflictError,
 )
 from app.modules.community.moderation_repository import SqlAlchemyModerationRepository
 from app.modules.community.repository import SqlAlchemyInvitationRepository
@@ -164,6 +166,28 @@ async def get_moderation_service(
         raise _moderation_error(409, "Member already has an active mute") from exc
     except InvalidMuteExpiryError as exc:
         raise _moderation_error(422, "Mute expiry must be in the future") from exc
+
+
+async def get_ban_service(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AsyncIterator[ModerationService]:
+    """Compose shared moderation policy with the ban-specific public failures.
+
+    The scoped session rolls back a rejected or failed command. Missing servers,
+    actors, targets and bans deliberately share one non-discoverable error; unexpected
+    persistence failures retain their cause rather than masquerading as a conflict.
+    """
+    service = ModerationService(SqlAlchemyModerationRepository(session))
+    try:
+        yield service
+    except ModerationPermissionDeniedError as exc:
+        raise _moderation_error(403, "Missing required permission") from exc
+    except ModerationUnavailableError as exc:
+        raise _moderation_error(404, "Server ban unavailable") from exc
+    except ServerBanConflictError as exc:
+        raise _moderation_error(409, "Server ban command conflict") from exc
+    except InvalidBanListCursorError as exc:
+        raise _moderation_error(422, "Invalid server ban list cursor") from exc
 
 
 def _moderation_error(status_code: int, detail: str) -> HTTPException:

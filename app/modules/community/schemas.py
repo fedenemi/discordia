@@ -1,4 +1,4 @@
-"""Strict request and response schemas for public and internal community contracts."""
+"""Strict schemas for community creation, roles, moderation, and access decisions."""
 
 import base64
 import binascii
@@ -13,14 +13,53 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StrictInt,
     field_validator,
     model_validator,
 )
 
+from app.modules.community import member_read_schemas as _member_read_schemas
+
+MemberPermissionEligibility = _member_read_schemas.MemberPermissionEligibility
+MemberPermissionPresentation = _member_read_schemas.MemberPermissionPresentation
+MemberReadCursor = _member_read_schemas.MemberReadCursor
+MemberReadQuery = _member_read_schemas.MemberReadQuery
+MemberReadVersion = _member_read_schemas.MemberReadVersion
+MemberRoleSnapshotPage = _member_read_schemas.MemberRoleSnapshotPage
+RoleManagementMember = _member_read_schemas.RoleManagementMember
+RoleManagementMemberPage = _member_read_schemas.RoleManagementMemberPage
+RolePermissionName = _member_read_schemas.RolePermissionName
+_MAX_ACCESS_VERSION = _member_read_schemas._MAX_ACCESS_VERSION
+_MEMBER_READ_CURSOR_FIELDS = _member_read_schemas._MEMBER_READ_CURSOR_FIELDS
+_canonical_member_read_uuid = _member_read_schemas._canonical_member_read_uuid
+_member_cursor_json_object = _member_read_schemas._member_cursor_json_object
+_validate_member_read_cursor = _member_read_schemas._validate_member_read_cursor
+_validate_member_read_version = _member_read_schemas._validate_member_read_version
+decode_member_read_cursor = _member_read_schemas.decode_member_read_cursor
+encode_member_read_cursor = _member_read_schemas.encode_member_read_cursor
+
 AccessPermission = Literal[
     "view_channels", "send_messages", "connect_voice", "speak", "manage_messages"
 ]
+
+
+class ServerNavigationAccessRequest(BaseModel):
+    """Select a membership-only navigation watch, never a channel admission."""
+
+    model_config = ConfigDict(extra="forbid")
+    user_id: UUID
+    server_id: UUID
+
+
+class ServerNavigationAccessResponse(BaseModel):
+    """Current membership facts allowing an invalidation watch even with zero roles."""
+
+    allowed: Literal[True] = True
+    server_id: UUID
+    membership_id: UUID
+    access_version: MemberReadVersion
+
 
 _CURSOR_PREFIX = "v1."
 _MAX_CURSOR_LENGTH = 512
@@ -179,6 +218,59 @@ class CreateMemberMuteRequest(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class CreateServerBanRequest(BaseModel):
+    """Identify a user-scoped command; Gateway alone supplies its actor."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: UUID
+    request_id: UUID
+    reason: str | None = Field(default=None, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def reason_must_not_contain_null_bytes(cls, value: str | None) -> str | None:
+        """Reject text PostgreSQL cannot store before starting the ban transaction."""
+        if value is not None and "\x00" in value:
+            raise ValueError("Reason must not contain null bytes")
+        return value
+
+
+class ServerBanResponse(BaseModel):
+    """Expose retained user-scoped ban audit after its membership is removed."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    id: UUID
+    server_id: UUID
+    user_id: UUID
+    created_by_user_id: UUID
+    request_id: UUID
+    reason: str | None
+    created_at: datetime
+    revoked_at: datetime | None
+    revoked_by_user_id: UUID | None
+
+
+class ServerBanListQuery(BaseModel):
+    """Bound active-ban discovery with a retained UUID ordering position."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=100)
+    cursor: UUID | None = None
+
+
+class ServerBanListResponse(BaseModel):
+    """Return current active audit rows without implying a frozen catalog."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    server_id: UUID
+    bans: list[ServerBanResponse]
+    next_cursor: UUID | None
+
+
 class MemberMuteResponse(BaseModel):
     """Return retained mute state without exposing role grants as changed state."""
 
@@ -294,26 +386,27 @@ class NavigationCategoryResponse(BaseModel):
 
 
 class ServerNavigationResponse(BaseModel):
-    """Accessible server, channels, and non-authoritative current UI affordances."""
+    """Member navigation and current UI hints, never mutation authorization."""
 
     server: NavigationServerResponse
     categories: list[NavigationCategoryResponse]
     channels: list[NavigationChannelResponse]
     can_delete_channels: bool
-    can_moderate_members: bool
+    can_manage_messages: bool
+    can_ban_members: bool
 
 
 class ModeratableMuteResponse(BaseModel):
-    """Expose only the active mute facts needed to render a moderation action."""
+    """Expose only the active mute facts needed by moderation controls."""
 
     model_config = ConfigDict(extra="forbid")
 
     id: UUID
-    expires_at: datetime
+    expires_at: AwareDatetime
 
 
 class ModeratableMemberResponse(BaseModel):
-    """One bounded moderation target without audit actor or reason details."""
+    """One currently eligible target without moderation audit details."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -323,16 +416,18 @@ class ModeratableMemberResponse(BaseModel):
 
 
 class ModeratableMemberPageResponse(BaseModel):
-    """A cursor-bounded page whose authorization is rechecked by Servers."""
+    """One bounded member page tied to the server access revision."""
 
     model_config = ConfigDict(extra="forbid")
 
-    members: list[ModeratableMemberResponse]
+    server_id: UUID
+    access_version: MemberReadVersion
+    members: list[ModeratableMemberResponse] = Field(max_length=100)
     next_cursor: UUID | None
 
 
 class ModeratableMemberPageQuery(BaseModel):
-    """Keep moderation target reads bounded to a small keyset page."""
+    """Bound moderation-target reads to a small keyset page."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -421,6 +516,165 @@ class ServerListResponse(BaseModel):
 
     servers: list[NavigationServerResponse]
     next_cursor: UUID | None
+
+
+class CreateRoleRequest(BaseModel):
+    """Accept only a printable role name, preserving its visible spelling.
+
+    Validate the complete string before trimming so a control character at an
+    edge cannot disappear and turn invalid input into a valid role name.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def name_must_be_printable(cls, value: object) -> object:
+        """Reject controls on the original value before outer spaces are removed."""
+        if not isinstance(value, str):
+            raise ValueError("Role name must be a string")
+        if not all(character.isprintable() for character in value):
+            raise ValueError("Role name must only contain printable characters")
+        return value.strip()
+
+
+class ReplaceRolePermissionsRequest(BaseModel):
+    """Describe a complete permission-set replacement with an exact role revision.
+
+    An empty list removes every explicit grant. Permission names are a mathematical
+    set, so this schema sorts and deduplicates them before the service compares or
+    persists them. ``version`` is strict to prevent JSON coercion from bypassing the
+    optimistic concurrency precondition used by the locked role mutation.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    permissions: list[RolePermissionName] = Field(
+        description="The complete explicit grant set; an empty list removes every grant"
+    )
+    version: StrictInt = Field(
+        ge=1,
+        le=2**63 - 1,
+        json_schema_extra={"maximum": 2**63 - 1},
+        description="The current positive signed-64-bit role version",
+    )
+
+    @field_validator("permissions")
+    @classmethod
+    def permissions_are_sorted_and_unique(cls, value: list[str]) -> list[str]:
+        """Canonicalize grants so input order and duplicates never change meaning."""
+        return sorted(set(value))
+
+
+class RoleResponse(BaseModel):
+    """Expose only the shared seven-field role object and explicit grants."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    server_id: UUID
+    name: str
+    permissions: list[RolePermissionName]
+    hierarchy_position: StrictInt = Field(ge=0)
+    version: StrictInt = Field(gt=0)
+    is_default: StrictBool
+
+    @field_validator("permissions")
+    @classmethod
+    def permissions_are_sorted_and_unique(cls, value: list[str]) -> list[str]:
+        """Keep role objects stable even when callers pass unordered grant rows."""
+        return sorted(set(value))
+
+
+class SelectDefaultRoleRequest(BaseModel):
+    """Accept one existing role UUID as the server's future-join default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role_id: UUID
+
+
+class DeleteRoleRequest(BaseModel):
+    """Require only the caller's last observed role revision for deletion."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: StrictInt = Field(
+        gt=0,
+        le=9223372036854775807,
+        description="Positive signed 64-bit role revision returned by the role catalog",
+        json_schema_extra={"maximum": 9223372036854775807},
+    )
+
+
+class RoleListQuery(BaseModel):
+    """Bound a current role-catalog page and its UUID continuation position."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=100, description="Maximum number of roles to return")
+    cursor: UUID | None = Field(
+        default=None,
+        description="UUID returned for the last role in the preceding page",
+    )
+
+
+class RoleListResponse(BaseModel):
+    """Return one bounded role page and its optional next role UUID."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    roles: list[RoleResponse]
+    next_cursor: UUID | None
+
+
+class RoleMemberResponse(BaseModel):
+    """Expose only references to a currently assigned membership and its user."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    membership_id: UUID
+    user_id: UUID
+
+
+class RoleMemberListQuery(BaseModel):
+    """Bound one current assignment page with a membership UUID anchor."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=100, description="Maximum number of members to return")
+    cursor: UUID | None = Field(
+        default=None, description="Membership UUID returned as next_cursor by the preceding page"
+    )
+
+
+class RoleMemberListResponse(BaseModel):
+    """Return a bounded page of explicit assignments without private user data."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    members: list[RoleMemberResponse]
+    next_cursor: UUID | None
+
+
+class MemberRoleResponse(BaseModel):
+    """Expose only the committed role-assignment outcome and access fence."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    server_id: UUID
+    membership_id: UUID = Field(
+        description="The target's current membership incarnation in this server"
+    )
+    role_id: UUID
+    assigned: StrictBool
+    access_version: StrictInt = Field(
+        ge=1,
+        le=2**63 - 1,
+        description="Committed server access version; preserve the full signed 64-bit value",
+    )
 
 
 class CreateChannelRequest(BaseModel):

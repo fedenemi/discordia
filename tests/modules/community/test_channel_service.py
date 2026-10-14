@@ -27,7 +27,7 @@ class TestCreateChannelService:
 
     @patch("app.modules.community.repository.create_channel")
     @patch("app.modules.community.repository.find_channel_by_name", return_value=None)
-    @patch("app.modules.community.repository.find_server_for_member")
+    @patch("app.modules.community.repository.lock_server_for_member")
     async def test_creates_channel_without_category(
         self,
         mock_find_server: AsyncMock,
@@ -86,7 +86,7 @@ class TestCreateChannelService:
     @patch("app.modules.community.repository.create_channel")
     @patch("app.modules.community.repository.find_channel_by_name", return_value=None)
     @patch("app.modules.community.repository.find_category_by_id")
-    @patch("app.modules.community.repository.find_server_for_member")
+    @patch("app.modules.community.repository.lock_server_for_member")
     async def test_creates_channel_with_valid_category(
         self,
         mock_find_server: AsyncMock,
@@ -131,7 +131,7 @@ class TestCreateChannelService:
         mock_find_channel.assert_awaited_once_with(session, server_id, category_id, "voice-chat")
         session.commit.assert_awaited_once()
 
-    @patch("app.modules.community.repository.find_server_for_member", return_value=None)
+    @patch("app.modules.community.repository.lock_server_for_member", return_value=None)
     async def test_hides_server_from_non_member(
         self,
         mock_find_server: AsyncMock,
@@ -154,7 +154,7 @@ class TestCreateChannelService:
     @pytest.mark.parametrize("permission", ["manage_channels", "administrator"])
     @patch("app.modules.community.repository.create_channel")
     @patch("app.modules.community.repository.find_channel_by_name", return_value=None)
-    @patch("app.modules.community.repository.find_server_for_member")
+    @patch("app.modules.community.repository.lock_server_for_member")
     async def test_member_with_channel_management_grant_can_create(
         self,
         mock_find_server: AsyncMock,
@@ -191,7 +191,7 @@ class TestCreateChannelService:
     @patch("app.modules.community.repository.create_channel")
     @patch("app.modules.community.repository.find_channel_by_name", return_value=None)
     @patch("app.modules.community.repository.find_category_by_id")
-    @patch("app.modules.community.repository.find_server_for_member")
+    @patch("app.modules.community.repository.lock_server_for_member")
     async def test_member_without_grant_is_denied_before_channel_lookups(
         self,
         mock_find_server: AsyncMock,
@@ -232,7 +232,7 @@ class TestCreateChannelService:
         session.commit.assert_not_awaited()
 
     @patch("app.modules.community.repository.find_category_by_id", return_value=None)
-    @patch("app.modules.community.repository.find_server_for_member")
+    @patch("app.modules.community.repository.lock_server_for_member")
     async def test_rejects_nonexistent_category(
         self,
         mock_find_server: AsyncMock,
@@ -259,7 +259,7 @@ class TestCreateChannelService:
         session.commit.assert_not_awaited()
 
     @patch("app.modules.community.repository.find_channel_by_name")
-    @patch("app.modules.community.repository.find_server_for_member")
+    @patch("app.modules.community.repository.lock_server_for_member")
     async def test_rejects_duplicate_channel_name_in_scope(
         self,
         mock_find_server: AsyncMock,
@@ -282,7 +282,7 @@ class TestCreateChannelService:
 
     @patch("app.modules.community.repository.create_channel")
     @patch("app.modules.community.repository.find_channel_by_name", return_value=None)
-    @patch("app.modules.community.repository.find_server_for_member")
+    @patch("app.modules.community.repository.lock_server_for_member")
     async def test_handles_concurrent_integrity_error(
         self,
         mock_find_server: AsyncMock,

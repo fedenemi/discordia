@@ -138,11 +138,62 @@ async def find_server_for_member(
         .where(
             Server.id == server_id,
             Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
             Membership.user_id == user_id,
         )
     )
     result = await session.execute(statement)
     return result.scalar_one_or_none()
+
+
+async def lock_server_for_member(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+) -> Server | None:
+    """Lock an active member-visible root before changing its child graph.
+
+    Server deletion uses the same root lock. A mutation that wins first is included
+    in the deletion cleanup; one that waits observes ``deleted_at`` and cannot add
+    channels or categories after the terminal transaction commits.
+    """
+    statement = (
+        select(Server)
+        .join(Membership, Membership.server_id == Server.id)
+        .where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
+            Membership.user_id == user_id,
+        )
+        .with_for_update(of=Server)
+        .execution_options(populate_existing=True)
+    )
+    return (await session.execute(statement)).scalar_one_or_none()
+
+
+async def find_navigation_membership(
+    session: AsyncSession, user_id: UUID, server_id: UUID
+) -> tuple[UUID, UUID, int] | None:
+    """Read active membership and its server revision in one database statement.
+
+    Navigation watches must survive an empty role union so restoration can be
+    announced. This query deliberately grants no channel access and exposes no
+    community metadata. The membership incarnation and revision share a snapshot;
+    later delivery must recheck them rather than treating them as a lease.
+    """
+    statement = (
+        select(Server.id, Membership.id, Server.access_version)
+        .join(Membership, Membership.server_id == Server.id)
+        .where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
+            Membership.user_id == user_id,
+        )
+    )
+    row = (await session.execute(statement)).one_or_none()
+    return tuple(row) if row is not None else None
 
 
 async def find_list_cursor(
@@ -172,7 +223,11 @@ async def list_servers_for_member(
     statement = (
         select(Server, Membership)
         .join(Membership, Membership.server_id == Server.id)
-        .where(Server.suspended_at.is_(None), Membership.user_id == user_id)
+        .where(
+            Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
+            Membership.user_id == user_id,
+        )
         .order_by(Membership.joined_at.desc(), Membership.id.desc())
         .limit(limit + 1)
     )
@@ -333,6 +388,62 @@ def _permission_grant_exists(membership_id, server_id, permission: str):
     )
 
 
+_MEMBER_PERMISSIONS_REQUIRING_VISIBILITY = frozenset(
+    {"send_messages", "connect_voice", "speak", "manage_messages"}
+)
+_MEMBER_PERMISSIONS_RESTRICTED_WHILE_MUTED = frozenset({"send_messages", "speak"})
+
+
+def can_server_permission(
+    grants: set[str],
+    permission: str,
+    is_owner: bool,
+    is_administrator: bool,
+    *,
+    muted: bool = False,
+) -> bool:
+    """Evaluate current server grant prerequisites shared by access reads.
+
+    This deliberately excludes channel kind, resource scope, hierarchy, and
+    operation guards. Visibility and mute rules are also consumed by the SQL
+    access predicates below, keeping this presentation aligned with execution.
+    """
+    if muted and permission in _MEMBER_PERMISSIONS_RESTRICTED_WHILE_MUTED:
+        return False
+    if is_owner or is_administrator:
+        return True
+    return permission in grants and (
+        permission not in _MEMBER_PERMISSIONS_REQUIRING_VISIBILITY or "view_channels" in grants
+    )
+
+
+def can_view_channels(grants: set[str], is_owner: bool, is_administrator: bool) -> bool:
+    """Report the server grant prerequisite for visibility, not channel access."""
+    return can_server_permission(grants, "view_channels", is_owner, is_administrator)
+
+
+def can_send_messages(
+    grants: set[str], is_owner: bool, is_administrator: bool, *, muted: bool
+) -> bool:
+    """Apply visibility and current-mute prerequisites for server message eligibility."""
+    return can_server_permission(grants, "send_messages", is_owner, is_administrator, muted=muted)
+
+
+def can_connect_voice(grants: set[str], is_owner: bool, is_administrator: bool) -> bool:
+    """Apply the maintained visibility prerequisite for voice connection eligibility."""
+    return can_server_permission(grants, "connect_voice", is_owner, is_administrator)
+
+
+def can_speak(grants: set[str], is_owner: bool, is_administrator: bool, *, muted: bool) -> bool:
+    """Apply visibility and current-mute prerequisites for server speak eligibility."""
+    return can_server_permission(grants, "speak", is_owner, is_administrator, muted=muted)
+
+
+def can_manage_messages(grants: set[str], is_owner: bool, is_administrator: bool) -> bool:
+    """Apply the maintained visibility prerequisite for message moderation eligibility."""
+    return can_server_permission(grants, "manage_messages", is_owner, is_administrator)
+
+
 def _channel_access_filter(permission: str):
     """Build the owner-or-role authorization predicate for access queries.
 
@@ -350,7 +461,7 @@ def _channel_access_filter(permission: str):
     owner = Membership.id == Server.owner_membership_id
     administrator = _permission_grant_exists(Membership.id, Server.id, "administrator")
     view_channels = _permission_grant_exists(Membership.id, Server.id, "view_channels")
-    if permission in ("send_messages", "connect_voice", "speak", "manage_messages"):
+    if permission in _MEMBER_PERMISSIONS_REQUIRING_VISIBILITY:
         requested_grant = _permission_grant_exists(Membership.id, Server.id, permission)
         return or_(owner, administrator, and_(view_channels, requested_grant))
     return or_(owner, administrator, view_channels)
@@ -392,8 +503,12 @@ async def find_internal_channel_access(
     single non-discoverable 404 response while the database reads membership,
     ownership, permission, channel kind, and access version together.
     """
-    access_conditions = [Server.suspended_at.is_(None), _channel_access_filter(permission)]
-    if permission in ("send_messages", "speak"):
+    access_conditions = [
+        Server.suspended_at.is_(None),
+        Server.deleted_at.is_(None),
+        _channel_access_filter(permission),
+    ]
+    if permission in _MEMBER_PERMISSIONS_RESTRICTED_WHILE_MUTED:
         access_conditions.append(~_active_mute_exists())
     if server_id is not None:
         access_conditions.append(Server.id == server_id)
@@ -471,6 +586,7 @@ async def find_visible_text_channels(
         .where(
             Server.id == server_id,
             Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
             _channel_access_filter("view_channels"),
         )
         .order_by(Channel.created_at.asc().nulls_last(), Channel.id.asc().nulls_last())
@@ -638,9 +754,11 @@ async def get_effective_permissions(
 ) -> tuple[bool, set[str]]:
     """Return ownership status and the union of granted permissions for a member.
 
-    Joins membership, assigned roles, and role permissions to compute the
-    effective permission set.  Also checks whether the member holds the
-    server's owner membership.
+    The membership lookup binds the actor to its current server incarnation and
+    compares that ID with ``owner_membership_id``. The grant query is distinct
+    in PostgreSQL so repeated permissions across many assigned roles produce at
+    most the fixed allowlist in Python; callers still apply their own current
+    authority policy to this explicit union.
     """
     # 1. Find the member's membership and check ownership.
     membership_stmt = (
@@ -663,6 +781,8 @@ async def get_effective_permissions(
             MembershipRole.membership_id == membership_id,
             MembershipRole.server_id == server_id,
         )
+        .distinct()
+        .order_by(RolePermission.permission)
     )
     perm_rows = await session.execute(perm_stmt)
     permissions = {row[0] for row in perm_rows}
@@ -804,7 +924,11 @@ class SqlAlchemyInvitationRepository:
         return (
             await self._session.scalar(
                 select(Server.id)
-                .where(Server.id == server_id, Server.suspended_at.is_(None))
+                .where(
+                    Server.id == server_id,
+                    Server.suspended_at.is_(None),
+                    Server.deleted_at.is_(None),
+                )
                 .with_for_update()
             )
             is not None
@@ -926,6 +1050,7 @@ class SqlAlchemyInvitationRepository:
             .where(
                 Server.id == server_id,
                 Server.suspended_at.is_(None),
+                Server.deleted_at.is_(None),
                 Membership.user_id == user_id,
             )
         )

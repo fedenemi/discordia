@@ -3,7 +3,9 @@
 from unittest.mock import ANY, AsyncMock, patch
 from uuid import UUID, uuid4
 
+import pytest
 import pytest_asyncio
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 
 from app.core.factory import create_app
@@ -63,7 +65,8 @@ def _navigation_response(server_id: UUID) -> ServerNavigationResponse:
             ),
         ],
         can_delete_channels=True,
-        can_moderate_members=True,
+        can_manage_messages=False,
+        can_ban_members=False,
     )
 
 
@@ -90,6 +93,8 @@ class TestGetServerNavigation:
 
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
+        assert response.json()["can_manage_messages"] is False
+        assert response.json()["can_ban_members"] is False
         assert response.json() == mock_get_navigation.return_value.model_dump(mode="json")
         assert response.json()["categories"][0]["name"] == "Study Rooms"
         assert response.json()["channels"][0]["category_id"] == str(
@@ -113,6 +118,7 @@ class TestGetServerNavigation:
         )
 
         assert response.status_code == 422
+        assert response.headers["Cache-Control"] == "no-store"
         mock_get_navigation.assert_not_awaited()
 
     @patch(
@@ -127,7 +133,21 @@ class TestGetServerNavigation:
         response = await client.get(f"/api/v1/servers/{uuid4()}")
 
         assert response.status_code == 422
+        assert response.headers["Cache-Control"] == "no-store"
         mock_get_navigation.assert_not_awaited()
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+async def test_navigation_expected_errors_are_noncacheable(client, status):
+    with patch(
+        "app.modules.community.router.get_server_navigation",
+        side_effect=HTTPException(status_code=status, detail="Server not found"),
+    ):
+        response = await client.get(
+            f"/api/v1/servers/{uuid4()}", headers={"X-Discordia-User-Id": str(uuid4())}
+        )
+    assert response.status_code == status
+    assert response.headers["Cache-Control"] == "no-store"
 
 
 class TestListMemberServers:

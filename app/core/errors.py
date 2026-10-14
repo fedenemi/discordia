@@ -1,7 +1,13 @@
-"""Translate administrative domain failures without duplicating policy in routes.
+"""Translate administrative failures and prevent scoped results being cached.
 
-Administrative responses must never enter shared caches, including validation and
-identity failures. Other routes retain FastAPI's existing exception behavior.
+Member navigation, staff discovery and deletion, role-catalog, member-by-role listing,
+default-selection,
+permission-replacement, role-edit, role-deletion, member-assignment, and
+privileged member-read responses must never enter shared caches, including
+expected validation and identity failures. Other routes retain FastAPI's
+existing exception behavior.
+Ban creation, revocation and current-ban audit reads use that same policy after membership
+deletion, including malformed IDs and trusted identity failures.
 """
 
 from fastapi import FastAPI, Request
@@ -17,10 +23,47 @@ from app.modules.community.administration import (
 
 
 def _is_administrative_path(request: Request) -> bool:
-    """Identify staff-only server routes whose identity failures must not be cached."""
+    """Identify scoped navigation, administrative, role, and member-read errors.
+
+    These route families use fixed path shapes rather than parsing UUIDs.
+    Malformed IDs, body validation failures, identity failures, and domain
+    denials therefore remain non-cacheable without marking unrelated paths.
+    """
     path = request.url.path
-    return path == "/api/v1/servers/admin" or (
+    if (
+        request.scope.get("method") == "DELETE"
+        and len(path.split("/")) == 5
+        and path.startswith("/api/v1/servers/")
+    ):
+        return True
+    if path == "/api/v1/servers/admin" or (
         path.startswith("/api/v1/servers/") and path.endswith("/suspension")
+    ):
+        return True
+    prefix = "/api/v1/servers/"
+    if not path.startswith(prefix):
+        return False
+    segments = path.split("/")
+    return (
+        (len(segments) == 5 and bool(segments[4]) and request.scope.get("method") == "GET")
+        or (len(segments) == 6 and segments[5] == "bans")
+        or (len(segments) == 7 and segments[5] == "bans")
+        or (len(segments) == 8 and segments[5] == "bans" and segments[7] == "current")
+        or (len(segments) == 6 and segments[5] in {"roles", "default-role"})
+        or (len(segments) == 6 and segments[5] == "members")
+        or (len(segments) == 7 and segments[5] == "roles")
+        or (
+            len(segments) == 8
+            and segments[5] == "roles"
+            and segments[7] in {"permissions", "members"}
+        )
+        or (len(segments) == 8 and segments[5] == "members" and segments[7] == "roles")
+        or (
+            len(segments) == 9
+            and segments[1:4] == ["api", "v1", "servers"]
+            and segments[5] == "members"
+            and segments[7] == "roles"
+        )
     )
 
 
@@ -43,7 +86,7 @@ async def _invalid_cursor(request: Request, error: InvalidServerListCursorError)
 
 
 async def _http_error(request: Request, error: HTTPException):
-    """Preserve HTTP errors and make administrative identity denials non-cacheable."""
+    """Preserve error bodies and keep administrative or role denials non-cacheable."""
     response = await http_exception_handler(request, error)
     if _is_administrative_path(request):
         response.headers["Cache-Control"] = "no-store"
@@ -51,7 +94,7 @@ async def _http_error(request: Request, error: HTTPException):
 
 
 async def _validation_error(request: Request, error: RequestValidationError):
-    """Keep invalid administrative query responses out of shared caches too."""
+    """Keep invalid administrative and role request responses out of shared caches."""
     response = await request_validation_exception_handler(request, error)
     if _is_administrative_path(request):
         response.headers["Cache-Control"] = "no-store"

@@ -81,6 +81,13 @@ membership-scoped mute table and current-decision index. `/readyz` requires this
 revision. It adds no configuration variable or dependency; its downgrade removes
 only mute history after the newer schema revisions remain in place.
 
+Migration `0008_server_deletion` adds the terminal server audit fields, retained
+`server_deletions` operations, and `servers.server_deleted.v1` outbox vocabulary.
+`/readyz` requires this revision. Deploy the Communications and Notifications
+consumers before enabling the Servers producer, then apply this migration before
+starting the new Servers image. Its downgrade is permitted only before any terminal
+server or deletion event exists; after a deletion, recovery is forward-only.
+
 Generate a revision after adding or changing models:
 
 ```bash
@@ -102,23 +109,31 @@ Notifications to serve unread snapshots for both old and new communities.
 
 Channel deletion commits an immediate access fence and a durable outbox row.
 Local Compose supplies `RABBITMQ_*` settings so the background publisher can
-send `servers.channel_deleted.v1`, `servers.membership_changed.v1`, and
-`servers.access_changed.v1`, and Servers can consume the two owner receipts.
-Without broker settings the outbox remains pending; the HTTP response never
-means a downstream projection or session invalidation is already complete. See the
+send `servers.channel_deleted.v1`, `servers.membership_changed.v1`,
+`servers.access_changed.v1`, `servers.permissions_changed.v1`, and
+`servers.server_deleted.v1`, and Servers can consume the channel and server receipts
+from both data owners. Without broker settings the outbox remains
+pending. The common worker maps and selects permission-change rows when it starts
+with RabbitMQ settings; an intent can remain pending while the broker is absent
+or unavailable, retry/progress is outstanding, or routing and confirmation have
+not completed. The HTTP response never means a downstream projection or session
+invalidation is already complete. See the
 [deletion event decision](docs/adr/0002-channel-deletion-events.md).
 
 The [role access versioning contract](docs/adr/0006-role-access-versioning.md)
-also applies to future role-permission changes. DIS-216 activates publication for
-member mutes; other role-edit producers and Notifications consumption remain
-pending.
+also applies to role-permission changes. DIS-216 activates publication for
+member mutes; DIS-178 adds the replacement producer, and DIS-190 adds deletion
+intents selected by the same publisher. Assignment producers and permission-
+change consumers remain pending.
 
 Applying or manually revoking a member mute commits the mute state, increments
 the server `access_version`, and adds a `servers.permissions_changed.v1` outbox
 row in the same transaction. Broker publication is retried with a stable event
 ID. Consumers must requery Servers; the event is an invalidation notice rather
 than permission authority. The existing `RABBITMQ_*` settings publish this event,
-so DIS-216 adds no configuration variables.
+so the mute, permission-replacement, and role-deletion producers add no
+configuration variables. Member-mute payloads may carry `effective_until`;
+role-replacement and deletion events use a separate server-scoped payload.
 
 | Endpoint | Local process | Docker Compose |
 | --- | --- | --- |
@@ -136,13 +151,588 @@ server names or membership lists are cached in the client as authority.
 
 ### Roles and permissions
 
-The shared v1 role data and administration contract is in
-[ADR 0007](docs/adr/0007-role-administration-contract.md). Servers owns this
-policy; future App Web and Mobile adapters consume it through Gateway. Role
-creation, permission editing, assignment, default selection, deletion, and
-member-by-role listing remain future endpoint work tracked by DIS-174, DIS-178,
-DIS-182, DIS-186, DIS-190, and DIS-194. Those role routes and schemas are not
-implemented or present in the live OpenAPI document.
+The shared v1 role object and administration policy are in
+[ADR 0007](docs/adr/0007-role-administration-contract.md). Servers owns the
+policy. Role creation, the role catalog, member-by-role listing, current-member
+enumeration and selected-member role reads, default selection, permission
+replacement, member assignment and removal, and role deletion use the protected
+Gateway path; client adapters must not call the Servers port directly or supply
+trusted identity headers.
+
+#### Create a role
+
+`POST /api/v1/servers/{server_id}/roles` accepts exactly one field:
+
+```json
+{"name":"  Support Crew  "}
+```
+
+The name is trimmed at its printable outer spaces; capitalization and internal
+spaces are preserved. It must contain 1–100 characters after trimming. Blank
+names, controls or other non-printable characters (including at either edge),
+non-string values, and extra fields are rejected with `422`. Equal names are
+allowed, including `Member`; role IDs distinguish them.
+
+The caller must be a current member of an active server. The current owner or a
+member with the explicit `administrator` grant may create a role. A limited
+manager must have `manage_roles` and already hold all five initial grants in
+their current explicit grant union. A role name, display position, creator ID,
+or platform staff status does not grant this authority.
+
+Success returns `201` and the complete, unwrapped seven-field role object. The
+new role is appended after the current maximum hierarchy position, starts at
+version 1, and receives the bootstrap baseline in lexicographic order:
+
+```json
+{
+  "id": "2a7c0df1-5bc3-48d3-94c1-0b771c001002",
+  "server_id": "7a4e1543-7718-469d-8a54-28d19950ac71",
+  "name": "Support Crew",
+  "permissions": [
+    "connect_voice",
+    "create_invites",
+    "send_messages",
+    "speak",
+    "view_channels"
+  ],
+  "hierarchy_position": 1,
+  "version": 1,
+  "is_default": false
+}
+```
+
+Creation does not select the role as default or assign it to a member; those are
+separate operations. It preserves the bootstrap `Member` role and its existing
+assignments. The create request is not idempotent: each successful POST creates
+a new role ID, even when its name matches an existing role. There is no
+request-ID or exactly-once retry contract.
+
+#### List roles
+
+`GET /api/v1/servers/{server_id}/roles` returns `200` with `roles` and
+`next_cursor`. An empty catalog is `{"roles": [], "next_cursor": null}`.
+Every current member of an active server may read the catalog without
+role-management grants. Each item uses the same seven-field object shown above.
+Responses contain role metadata and explicit grant names, not member
+assignments, profiles, or assignment audit data.
+
+`limit` defaults to 50 and accepts 1–100. Results are ordered by ascending
+`hierarchy_position`, then role UUID. Pass the last role UUID from a page as
+`cursor`; `next_cursor` contains that UUID only when another page exists, and
+otherwise is `null`. Pages reflect current state independently rather than one
+frozen snapshot. If the anchor is unknown, removed, or belongs to another
+server, the API returns `422 {"detail":"Invalid role list cursor"}`; restart
+from the first page.
+
+#### List members assigned to a role
+
+`GET /api/v1/servers/{server_id}/roles/{role_id}/members` returns `200` with one
+bounded page of explicit current assignments. Its optional `limit` defaults to
+50 and must be between 1 and 100. Its optional `cursor` is a membership UUID
+returned as `next_cursor`. Malformed UUIDs or values, and unknown query fields,
+receive a safe `422` response.
+
+The actor must first be a current member of the requested active server, then
+must be its owner, hold an explicit `administrator` grant, or hold
+`manage_roles`. This read does not apply the mutation grant ceiling: a limited
+manager may list a role whose grants exceed the manager's own grants. The actor
+identity comes from Gateway, not a request field. A role name or platform staff
+status does not grant authority. A nonmember or inaccessible or suspended
+server receives `404 {"detail":"Server not found"}`; a current member without
+role-management authority receives `403 {"detail":"Missing required permission"}`.
+The service checks authority before resolving the role or cursor. An authorized
+request for a missing or foreign role receives `404 {"detail":"Role not found"}`.
+
+Only explicit assignments joined to current memberships in this server are
+returned. Default-role selection alone creates no assignment; a later join
+receives the selected default as an explicit assignment. If a member leaves and
+rejoins, the new membership UUID does not restore assignments from the old
+membership incarnation.
+
+The response contains only membership and user references. Each member object
+has exactly `membership_id` and `user_id`:
+
+```json
+{
+  "members": [
+    {
+      "membership_id": "00000000-0000-4000-8000-000000000001",
+      "user_id": "00000000-0000-4000-8000-000000000002"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+Members are ordered by ascending membership UUID. The server fetches at most
+`limit + 1` assignments to determine whether another page exists and returns
+at most `limit` members. `next_cursor` is the last returned membership UUID
+only when another row exists; otherwise it is `null`. An existing role with
+no current assignments returns `{"members":[],"next_cursor":null}`.
+
+The cursor must still identify an assigned, current membership in this server
+and role. A missing, departed, unassigned, foreign-server, or other-role anchor
+returns `422 {"detail":"Invalid role member list cursor"}` after the actor and
+role checks. Restart from the first page. Each page rechecks authority and reads
+current assignments independently; pages do not form a snapshot or an
+authorization lease, so a change can invalidate a later cursor. Results omit
+assignment audit fields, profiles, email, account and session state, private
+content, and effective permissions.
+
+Successes and expected Servers-owned identity, validation, and domain errors
+use `Cache-Control: no-store`, including malformed path UUIDs. Gateway
+session and ingress errors keep their existing contract. Listing changes no
+assignments, role or default state, access versions, or outbox rows.
+
+Verify this flow through the isolated real-Gateway contract runner. Set
+`infra_dir` to the absolute path of your `discordia-infra` checkout:
+
+```bash
+infra_dir=/absolute/path/to/discordia-infra
+bash scripts/assert-member-role-contract.sh \
+  "$infra_dir/.env.test.example" \
+  "$infra_dir/compose.test.yaml"
+```
+
+#### Select the default role for future members
+
+`PUT /api/v1/servers/{server_id}/default-role` accepts exactly one required
+UUID, `role_id`:
+
+```json
+{"role_id":"2a7c0df1-5bc3-48d3-94c1-0b771c001002"}
+```
+
+The role must belong to the requested server. The current owner or a current
+member with the explicit `administrator` grant may select any role, including
+one with no grants. A limited manager must have `manage_roles`, and every
+explicit grant on the selected role must already be in that member's current
+grant union. The service checks current membership and authority before it
+looks up the target, then repeats those checks after waiting for the server
+mutation lock. Role names, hierarchy position, creator ID, and platform staff
+status do not grant authority.
+
+Success returns `200` with the existing unwrapped seven-field role object and
+`is_default: true`; it is the same representation used by the catalog. Selecting
+the role that is already current is also a `200` after the same fresh checks.
+
+```json
+{
+  "id": "2a7c0df1-5bc3-48d3-94c1-0b771c001002",
+  "server_id": "7a4e1543-7718-469d-8a54-28d19950ac71",
+  "name": "Support Crew",
+  "permissions": ["send_messages", "view_channels"],
+  "hierarchy_position": 4,
+  "version": 1,
+  "is_default": true
+}
+```
+
+The operation changes only `Server.default_role_id`. It does not rewrite
+existing member assignments, edit role grants, increment role or access
+versions, or create an outbox event. A later invitation join uses the shared
+server lock to receive one complete default choice: a join ordered before the
+selection gets the old role, and one ordered after it gets the selected role.
+The join transaction commits the new assignment, one access-version increment,
+and the usual `servers.membership_changed.v1` outbox intent together. That event
+projects membership presence; it is not a role-permission change event.
+Redeeming an invitation as an existing member does not add the new default or
+change that member's assignments. See the
+[redemption decision](docs/adr/0003-invitation-redemption.md).
+
+The existing deferred same-server `fk_servers_default_role` constraint keeps
+the selected role from being deleted at commit and remains a final database
+guard. To remove the current default, first select a replacement with this
+endpoint. Selection changes future joins only; existing assignments remain
+until the old role is deleted. The deletion request then removes those
+assignments with the old role. This selection API adds no database migration or
+environment variable.
+
+Verify selection through the real Gateway and its subsequent invitation join
+with the extended [role contract runner](scripts/assert-role-catalog-contract.sh).
+
+#### Replace role permissions
+
+`PUT /api/v1/servers/{server_id}/roles/{role_id}/permissions` replaces the
+role's complete explicit grant set. The body has exactly these two fields:
+
+```json
+{
+  "permissions": ["manage_messages", "view_channels"],
+  "version": 7
+}
+```
+
+`permissions` accepts only the allowlisted names: `administrator`,
+`ban_members`, `connect_voice`, `create_invites`, `manage_channels`,
+`manage_messages`, `manage_roles`, `send_messages`, `speak`, and
+`view_channels`. The array is treated as a mathematical set, so input order
+and duplicates do not change the result. An empty array removes every grant.
+`version` must be the current positive signed-64-bit role version; strings,
+booleans, and fractional numbers are not coerced. Unknown names, missing or
+extra fields, and malformed values return `422`.
+
+The current owner or a member with the explicit `administrator` grant may
+replace any allowlisted set. A manager relying on `manage_roles` must already
+hold both every current grant on the target role and every requested grant in
+their current explicit grant union. Role names, display hierarchy, and global
+staff status do not grant this authority. A member without owner,
+administrator, or manage_roles authority, or a limited manager failing either
+grant ceiling, receives `403 {"detail":"Missing required permission"}`.
+
+If the target currently grants `administrator`, removing it returns
+`409 {"detail":"Cannot remove your own administrator permission"}` when the
+actor's current membership is assigned that role. This guard also applies to
+the owner and to an actor holding a second administrator role. It does not
+apply to an unassigned role or one assigned only to other members. An
+authorized replacement returns `200` with the same seven-field role object
+used by creation and catalog reads; its permission array is unique and sorted.
+The role keeps its ID, name, position, default status, and assignments; the
+route does not add channel overrides.
+An authorized absent or cross-server target returns
+`404 {"detail":"Role not found"}`; the missing, inaccessible, suspended, or
+nonmember server result remains
+`404 {"detail":"Server not found"}`. A stale version returns
+`409 {"detail":"Role version conflict"}`.
+
+After the server mutation lock, Servers rechecks current membership, authority,
+the role, and the supplied version before deciding whether the set changed.
+A real replacement advances `Role.version` and the server-wide
+`Server.access_version` once and stores exactly one
+`servers.permissions_changed.v1` outbox row atomically with the new grants.
+This conservative invalidation also applies to an unassigned role or a change
+whose grants overlap another role. An identical set preserves the role edit
+timestamp, both versions, and outbox; a stale version conflicts even when the
+requested set is identical.
+
+Every assigned member sees the committed grants on their next authoritative
+Servers access query. The existing internal channel-access provider reads those
+current grants, so this route does not enumerate assignees or emit one event per
+member. The role event payload contains only `server_id`, `access_version`,
+`actor_id`, and `changed_at`. The existing outbox publisher delivers it
+asynchronously and may retry the same event; broker delivery does not promise
+immediate socket eviction, client refresh, or protection for an already-running
+access decision. Rolling back the endpoint code does not undo committed grant
+changes or delete pending outbox rows.
+
+Role successes and expected body, path, domain, and trusted-identity responses
+use `Cache-Control: no-store`. The existing Gateway session and ingress error
+contracts remain in force; an invalid trusted user identity returns `401`.
+Role permission replacement adds no configuration variables or migrations.
+Verify the isolated real Gateway and Servers contract with:
+
+```bash
+bash scripts/assert-role-permissions-contract.sh \
+  ../../../discordia-infra/.env.test.example ../../../discordia-infra/compose.test.yaml
+```
+
+#### Delete a non-default role
+
+`DELETE /api/v1/servers/{server_id}/roles/{role_id}` requires a JSON body with
+only the role's last observed positive version:
+
+```json
+{"version":4}
+```
+
+Use the `version` from the role object returned by the catalog. It must be a
+strict JSON integer from 1 through 9,223,372,036,854,775,807; booleans,
+strings, missing values, and extra fields are rejected with `422`. The actor
+comes from Gateway identity, never from the request body.
+
+The actor must be a current member of the requested active server. The current
+owner or a member with the explicit `administrator` grant may delete any
+non-default role. A limited manager must also hold `manage_roles`, and every
+explicit grant on the target role must be in that member's current grant union.
+Under the server mutation lock, Servers reads current membership and authority
+before resolving the role. Role names, hierarchy
+position, creator ID, and platform staff status do not grant authority.
+There is no separate ban on deleting a non-default role assigned to the actor:
+the service evaluates current authority before removing any assignments or
+grants.
+
+Success is an empty `204` response with `Cache-Control: no-store`, sent only
+after the transaction commits. The operation explicitly removes the target
+role's membership assignments and permission rows before deleting the role.
+Other roles, memberships, and assignments remain. A permission also granted by
+another role still applies, and hierarchy positions are not compacted.
+
+After current membership, authority, and any manager grant-ceiling checks, a
+target that is still the selected default returns
+`409 {"detail":"Default role cannot be deleted"}`. Select a replacement
+first. The current-default check takes precedence over a stale role version;
+an otherwise eligible stale request returns
+`409 {"detail":"Role version conflict"}`. An authorized request for an absent
+or cross-server role returns `404 {"detail":"Role not found"}`. A retry that
+still passes fresh membership and authority checks returns the absent-role 404
+and creates no second version increment or outbox intent.
+
+Each successful deletion advances `Server.access_version` once and stores one
+`servers.permissions_changed.v1` outbox intent in the same transaction,
+including for an empty or unassigned role. Its payload contains exactly the
+four required keys: `server_id`, `access_version`, the authenticated `actor_id`,
+and UTC `changed_at`. A fresh
+Servers access decision observes the committed role removal, while an
+overlapping grant from another role remains effective. The common worker maps
+`changed_at` and selects permission-change rows when it starts with RabbitMQ
+settings. A committed intent can remain pending while the broker is absent or
+unavailable, retry/progress is outstanding, or routing and confirmation have
+not completed. Pending status reflects publication progress; the event type is
+mapped and selected. Publication does not promise downstream
+consumption, proactive socket eviction, or unread refresh, and an in-flight
+access decision may finish from its earlier snapshot. The set-based cleanup
+keeps affected members out of Python, but
+PostgreSQL holds the server mutation lock while it removes the child rows.
+
+The extended [role contract runner](scripts/assert-role-catalog-contract.sh)
+covers the real Gateway deletion path alongside role creation, catalog,
+default selection, and invitation join behavior.
+
+#### Assign or remove a role
+
+Use the bodyless `PUT /api/v1/servers/{server_id}/members/{membership_id}/roles/{role_id}`
+to assign a role, and `DELETE` on the same path to remove it. The target is a
+current `membership_id` incarnation in that server, not a user ID; a membership
+created after leaving has a new ID. All path IDs are UUIDs. The authenticated
+actor comes from Gateway, not from a request field.
+
+Both routes return `200` with the same bounded response shape for a real change
+and a checked no-op:
+
+```json
+{
+  "server_id": "7a4e1543-7718-469d-8a54-28d19950ac71",
+  "membership_id": "3f04af9e-073a-4621-a1df-020b70110001",
+  "role_id": "2a7c0df1-5bc3-48d3-94c1-0b771c001002",
+  "assigned": true,
+  "access_version": 13
+}
+```
+
+For DELETE, `assigned` is `false`. A real change returns the newly committed
+`access_version`; an already-present grant or absent assignment returns the
+current version without rewriting assignment audit data or adding an event.
+The version is a positive signed 64-bit integer.
+
+The actor must be a current member of an active server and must be its owner,
+hold `administrator`, or hold `manage_roles`. A limited manager may assign or
+remove only a role whose current explicit grants are all in the manager's own
+current grant union. Owners and administrators bypass that ceiling. Role names,
+display hierarchy, creator identity, and platform staff status do not grant
+authority. Servers checks authority before resolving targets, then resolves the
+membership before the role. An inaccessible server or nonmember actor receives
+`404 {"detail":"Server not found"}`; an authorized actor receives
+`404 {"detail":"Member not found"}` or `404 {"detail":"Role not found"}`
+for an absent, foreign, or stale target. A failed authority or grant-ceiling
+check returns `403 {"detail":"Missing required permission"}`.
+
+Each real pair change commits the assignment, one `Server.access_version`
+increment, and one `servers.permissions_changed.v1` outbox intent in the same
+transaction. The assignment payload is exactly `server_id`, `access_version`,
+`actor_id`, and `changed_at`. A successful response follows that commit. A fresh
+authoritative access query then evaluates the member's current role-grant union,
+so grants still supplied by another role remain effective. The selected default
+is not an implicit current-member assignment; removing its explicit assignment
+does not change which role is selected.
+
+The intent is staged as pending at commit. If RabbitMQ is configured and the
+integrated baseline's shared outbox worker starts, it may attempt publication
+later. This capability is inherited from that baseline: DIS-182 adds no
+publisher implementation, dependency, environment setting, or migration. The
+HTTP success reports the database commit only; it does not promise broker
+confirmation, consumer refresh, or socket eviction. Success and expected
+Servers-owned errors use `Cache-Control: no-store`, including malformed nested
+UUID paths. Gateway session and ingress failures retain their existing
+contracts.
+
+The same [isolated Gateway runner](#list-members-assigned-to-a-role) verifies
+assignment, removal, and member listing with real sessions.
+
+#### Read current members and role assignments
+
+These bodyless reads return `200` with current membership IDs or one selected
+member's explicit role assignments through the protected Gateway prefix:
+
+- `GET /api/v1/servers/{server_id}/members`
+- `GET /api/v1/servers/{server_id}/members/{membership_id}/roles`
+
+Both accept `limit` (default 50, from 1 through 100) and an optional opaque
+`cursor` of at most 512 characters. They return at most `limit` entries.
+The first endpoint lists current memberships in ascending `(joined_at,
+membership_id)` order, including members with no role assignments. Each member
+object contains exactly `membership_id` and `user_id`. The selected-member
+endpoint returns the current membership and user IDs, one ascending UUID page
+of `assigned_role_ids`, a complete permission presentation, and
+`next_cursor`. It returns only explicit assignments; selecting a default role
+does not manufacture an assignment for an existing member.
+
+The discovery response contains exactly `server_id`, string
+`access_version`, `members`, and `next_cursor`. A selected-member response
+contains exactly `server_id`, `membership_id`, `user_id`, string
+`access_version`, `assigned_role_ids`, `permission_presentation`, and
+`next_cursor`. UUIDs are JSON strings; each array page has at most 100
+entries, and `next_cursor` is a string of at most 512 characters or `null`.
+The presentation contains exactly:
+
+| Field | Meaning |
+| --- | --- |
+| `scope` | Always `"server"`. |
+| `explicit_grants` | The complete sorted, duplicate-free union of grants on all assigned roles, independent of the role-ID page; at most ten names. |
+| `is_owner` | Whether this current membership is `owner_membership_id`. |
+| `is_administrator` | Whether the member's explicit grant union contains `administrator`. |
+| `eligibility` | Booleans for `ban_members`, `connect_voice`, `create_invites`, `manage_channels`, `manage_messages`, `manage_roles`, `send_messages`, `speak`, and `view_channels`. |
+| `restricted_permissions` | Sorted current restrictions; a mute returns `["send_messages","speak"]`. |
+| `mute_expires_at` | The active mute's UTC expiry, or `null`. |
+| `evaluated_at` | The UTC PostgreSQL instant used to evaluate mute expiry. |
+
+A discovery page can look like this:
+
+```json
+{
+  "server_id": "7a4e1543-7718-469d-8a54-28d19950ac71",
+  "access_version": "13",
+  "members": [
+    {
+      "membership_id": "3f04af9e-073a-4621-a1df-020b70110001",
+      "user_id": "c7a34336-8c1f-43fa-a42a-020b70110002"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+This selected-member example has two assignments. Both roles grant
+`view_channels`; the complete union reports that permission once:
+
+```json
+{
+  "server_id": "7a4e1543-7718-469d-8a54-28d19950ac71",
+  "membership_id": "3f04af9e-073a-4621-a1df-020b70110001",
+  "user_id": "c7a34336-8c1f-43fa-a42a-020b70110002",
+  "access_version": "13",
+  "assigned_role_ids": [
+    "2a7c0df1-5bc3-48d3-94c1-0b771c001002",
+    "2a7c0df1-5bc3-48d3-94c1-0b771c001003"
+  ],
+  "permission_presentation": {
+    "scope": "server",
+    "explicit_grants": ["send_messages", "view_channels"],
+    "is_owner": false,
+    "is_administrator": false,
+    "eligibility": {
+      "ban_members": false,
+      "connect_voice": false,
+      "create_invites": false,
+      "manage_channels": false,
+      "manage_messages": false,
+      "manage_roles": false,
+      "send_messages": true,
+      "speak": false,
+      "view_channels": true
+    },
+    "restricted_permissions": [],
+    "mute_expires_at": null,
+    "evaluated_at": "2026-10-08T12:00:00Z"
+  },
+  "next_cursor": null
+}
+```
+
+For a current member with no assignments, `assigned_role_ids` and
+`explicit_grants` are empty and `next_cursor` is `null`; no default role is
+inferred. If one of two roles that both grant `send_messages` is removed, the
+grant remains in the complete union while the other role still supplies it.
+Current owners and explicit administrators bypass ordinary grant prerequisites.
+A current mute still makes `send_messages` and `speak` ineligible for an owner
+or administrator; the presentation exposes those restrictions and the expiry.
+For ordinary members, `send_messages`, `connect_voice`, `speak`, and
+`manage_messages` also require `view_channels`.
+
+Eligibility summarizes server-level grant and mute prerequisites. It does not
+decide access to a channel or approve an operation: channel kind, resource
+scope, hierarchy, delegation ceilings, optimistic versions, and
+operation-specific guards still apply. The response contains no profile, email,
+account state, mute reason, or assignment audit fields.
+
+Roster enumeration admits a current owner, explicit administrator, or member
+with `manage_roles` or `ban_members`. A ban-only moderator receives only the
+existing membership and user references, including unassigned members. It grants
+no access to selected-member roles or permission presentation, or to member-by-role
+listing: those reads still require owner, administrator, or `manage_roles` authority.
+The mutation delegation ceiling does not restrict these reads. Each continuation
+rechecks current actor membership and authority before resolving the cursor or
+selected target. A missing,
+inaccessible, or suspended server and a nonmember actor return
+`404 {"detail":"Server not found"}`; a current member without read authority
+returns `403 {"detail":"Missing required permission"}`. After those checks,
+an absent, foreign, departed, or old-incarnation selected membership returns
+`404 {"detail":"Member not found"}`. Leaving and rejoining creates a new
+membership ID; an old target ID never names the replacement membership.
+
+The bounded cursor is an unsigned, versioned position scoped to endpoint kind,
+server, actor membership incarnation, and observed access version. It also
+contains the last membership or role UUID, and selected-member cursors bind the
+target membership ID. A cursor is not an authorization credential. A
+same-scope cursor with a different access version returns
+`409 {"detail":"Member read version conflict"}`; discard collected role IDs
+and restart at the first page. A malformed, foreign, reused for another target,
+or missing-anchor cursor returns `422 {"detail":"Invalid member read cursor"}`.
+Other invalid query or UUID path inputs return a safe `422`.
+
+Membership pages are current enumerations, not one frozen roster across
+requests; no roster lock survives between pages. Revision checks detect
+versioned changes, and a disappeared anchor requires a restart. For role reads,
+`assigned_role_ids` is complete only after every compatible page has been
+received through `next_cursor: null`. The terminal page contains only its own
+IDs, not earlier pages. The permission presentation is complete on every page
+and independent of that ID limit. Use the latest successfully received
+presentation; natural mute expiry can change it while `access_version` stays
+equal. Completed paging establishes the assignments for that compatible
+revision, not permanent authorization.
+
+Read `access_version` is a canonical decimal JSON string from `"1"` through
+`"9223372036854775807"`. Reject zero, signs, leading zeros, whitespace,
+fractions, and overflow in cursor revisions. Keep these values as strings or
+lossless integers; App clients must not pass them through JavaScript
+`Number`. Existing role-object versions, event payloads, and assignment
+mutation acknowledgements keep their current numeric representation. Parse an
+existing acknowledgement losslessly or reject an unsafe integer; never compare
+a rounded acknowledgement with a read revision.
+
+A successful role mutation and its subsequent read are separate outcomes. A
+refresh reports the state a later request observes; refresh failure or
+cancellation does not undo a committed mutation and must not trigger an
+automatic retry of that mutation. Reconcile with a fresh read. For the owning
+service flow, see the [member read and refresh sequence](docs/architecture.md#member-read-and-refresh-flow).
+
+Successes and expected Servers validation, identity, and domain errors use
+`Cache-Control: no-store`. Gateway session and ingress failures retain their
+existing contract. A malformed trusted `X-Discordia-User-Id` returns
+`401 {"detail":"Invalid user identity"}`. The complete role and member-read
+contract is in [ADR 0007](docs/adr/0007-role-administration-contract.md).
+
+#### Denials and caching
+
+A missing, inaccessible, or suspended server and a nonmember all receive the
+same `404 {"detail":"Server not found"}`. A reader without the endpoint's
+required authority (roster enumeration also admits `ban_members`), or a mutation
+actor who lacks its required authority or fails its grant ceiling, receives
+`403 {"detail":"Missing required permission"}`. Read authority does not use
+the mutation grant ceiling. An authorized
+selection request for a missing or foreign role receives
+`404 {"detail":"Role not found"}`. Invalid request, path, query, or cursor
+input receives a safe `422` response. Implemented role and member-read successes and
+expected body, path, query, domain, and trusted-identity responses set
+`Cache-Control: no-store`.
+Gateway session and ingress failures retain their existing
+`invalid_session`, `session_validation_unavailable`, and `invalid_gateway`
+contracts.
+
+Default selection, assignment and removal, permission replacement,
+non-default role deletion, member-by-role listing, current-member enumeration,
+and selected-member role reads are separate operations. Role creation does not
+select the role as default or assign it to a member; use the corresponding route
+above.
 
 ### Administrative server listing
 
@@ -223,9 +813,98 @@ ephemeral databases and dynamically allocated ports, and stops its own container
 afterward. Session credentials stay out of output. The Backoffice screen is delivered
 separately by DIS-242; Web and Android do not consume this administrative endpoint.
 
+### Administrative server deletion
+
+Global staff permanently deletes a server with
+`DELETE /api/v1/servers/{server_id}` through Gateway and this exact JSON body:
+
+```json
+{"confirm_server_name":"Current server name"}
+```
+
+Confirmation is trimmed and compared case-sensitively with the current name. The
+endpoint reuses DIS-241's `X-Discordia-Is-Staff` validation and `StaffRequiredError`;
+owners and community administrators without global staff authority receive `403`.
+Missing, duplicate, or noncanonical trusted headers receive `401`, an unknown server
+receives `404`, and a mismatched confirmation receives `409`. Responses and expected
+errors use `Cache-Control: no-store`.
+
+Acceptance returns `202` only after one PostgreSQL transaction makes the server
+terminal and removes its channels, categories, roles, permissions, memberships,
+assignments, mutes, bans, ownership transfers, and invitations. It also clears the
+server icon reference, but does not delete immutable provider bytes. Staff listing,
+member navigation, internal access decisions, invitation flows, and all supported
+community mutations exclude the retained audit root. Suspension reactivation and an
+old creation-request replay cannot restore it.
+
+The response exposes the stable operation rather than claiming remote cleanup is
+already complete:
+
+```json
+{
+  "server_id": "uuid",
+  "deletion_event_id": "uuid",
+  "access_version": 9,
+  "status": "pending",
+  "requested_at": "2026-10-11T16:00:00Z",
+  "completed_at": null
+}
+```
+
+Repeating the confirmed command returns the same `deletion_event_id`. After both
+owner receipts commit, the same retry reports `status: "completed"` and a non-null
+`completed_at`; it never emits a second source event. Servers publishes the canonical
+`servers.server_deleted.v1` request. Communications replies with
+`communications.server_history_deleted.v1` carrying `deletion_event_id`; Notifications
+replies with `notifications.server_state_deleted.v1` carrying `source_event_id`.
+Both receipts include the same `server_id`, are idempotent, and cannot close an
+operation for another source event. See the
+[terminal deletion decision](docs/adr/0008-server-deletion-events.md) for the full
+wire examples, concurrency fence, deployment order, dead-letter behavior, and
+forward-only recovery after the first deletion.
+
 `GET /api/v1/servers/{server_id}` returns categories and each channel's current
+metadata only when the member's explicit grant union includes `view_channels`,
+or the current member is the owner or an administrator. Without visibility it
+returns 200 with server identity, unchanged independent management hints, and
+empty `categories` and `channels`. No selected default role is inferred.
+The credential-protected membership-only watch decision and client WebSocket
+refresh lifecycle are defined in the
+[shared navigation contract](../discordia-infra/docs/contracts/server-navigation-v1.md).
+
+For authorized navigation, channels retain their
 `category_id`, `topic`, and `version`, so a client can regroup navigation after
-a reload. `category_id: null` is the synthetic **General** grouping; General is
+a reload. The response also includes `can_delete_channels`, `can_manage_messages`,
+and `can_ban_members` booleans for the authenticated member. Message moderation
+is true for the current owner, an administrator, or a member holding both
+`view_channels` and `manage_messages`; sending permission is not required, and
+the two grants may come from different assigned roles. These are current UI
+hints, not mutation authorization. Communications rechecks channel access and
+authorship/moderation for every message deletion. Author-owned deletion does not
+require the moderation hint. Responses use `Cache-Control: no-store`; role changes
+appear on the next navigation read. Clients consuming this additive field should
+treat its absence from an older backend as no moderation hint.
+
+Ban capability is true for the current owner, an explicit administrator, or a
+member with `ban_members`, without requiring `view_channels`. It is a presentation
+hint, not a lease or a decision about any target: the ban command rechecks current
+permission, hierarchy, and target state. Role-management authority alone does not
+grant this capability. A fresh read reflects committed grant or membership changes.
+Clients treat an absent `can_ban_members` field from an older backend as false.
+
+Verify navigation, caller-specific hints, forged identity rejection, and grant
+revocation with real Users sessions through Gateway:
+
+```bash
+bash scripts/assert-navigation-contract.sh \
+  ../discordia-infra/.env.test.example ../discordia-infra/compose.test.yaml
+```
+
+The runner uses a unique Compose project, dynamically allocated loopback ports,
+tmpfs databases, disposable signing keys and private session state. It cleans up
+only its own containers and images. It adds no environment variable or migration.
+
+`category_id: null` is the synthetic **General** grouping; General is
 not stored as a category row. Categories are returned in stable creation order.
 Owners, administrators, and members with `manage_channels` can create a
 category with `POST /api/v1/servers/{server_id}/categories`. Names are trimmed,
@@ -282,6 +961,110 @@ member see permitted channels and listen in permitted voice rooms. Publication
 of `servers.permissions_changed.v1` is implemented, but Communications consumption
 and active connection revalidation belong to DIS-217. Web and Mobile controls
 belong to DIS-218. See the [temporary mute decision](docs/adr/0005-temporary-member-mutes.md).
+
+## Server bans
+
+Current owners, explicit administrators, and members with `ban_members` may use
+`POST /api/v1/servers/{server_id}/bans` through Gateway. The strict body contains
+`user_id` and `request_id` UUIDs plus an optional `reason` of at most 500 characters.
+Reasons are trimmed, blank becomes null, and null bytes are rejected. Gateway
+supplies the actor; the body cannot supply authority or trusted identity fields.
+
+The target is the user's current membership and roles when the command executes.
+Leaving and rejoining after selection does not protect the new membership. Self
+and owner targets are prohibited. Non-owner moderators, including administrators,
+must strictly outrank the target: positive lower role positions are stronger,
+while position zero and unassigned members rank last. Ownership bypasses only
+the ordinary hierarchy comparison, never the self/owner guard.
+
+Creation returns `201` with `id`, `server_id`, `user_id`, `created_by_user_id`,
+`request_id`, normalized `reason`, `created_at`, `revoked_at`, and
+`revoked_by_user_id`. An exact retry by the same current authorized actor returns
+the retained row with `200`, even though the target membership was deleted. A
+changed target/reason for that request identity, or another command for an active
+ban, returns `409 {"detail":"Server ban command conflict"}`. A retained revoked
+row remains the retry result; replay never creates a replacement ban.
+
+`GET /api/v1/servers/{server_id}/bans/{user_id}/current` returns the active ban
+with `200` after fresh active-server membership and moderation-capability checks.
+It does not require target membership or apply creation hierarchy to deleted
+membership data. Missing or suspended servers, nonmember actors, missing targets
+and absent current bans use `404 {"detail":"Server ban unavailable"}`; capability
+or hierarchy denials use `403 {"detail":"Missing required permission"}`.
+Invalid body/path inputs return `422`. Successes and expected Servers errors use
+`Cache-Control: no-store`; Gateway keeps its existing session/ingress contract.
+
+`GET /api/v1/servers/{server_id}/bans` returns
+`{"server_id": "...", "bans": [...], "next_cursor": null}` with the existing
+nine-field ban representation. It includes only active bans, newest first by
+`created_at` then `id`. Query `limit` defaults to 50 and accepts 1–100; pass the
+returned UUID `next_cursor` unchanged as `cursor` to continue. Extra query
+parameters are rejected. An empty catalog has `bans: []` and `next_cursor: null`.
+
+Every page requires current active-server membership and owner, administrator,
+or `ban_members` authority, checked before cursor lookup. A missing or foreign-server
+cursor returns `422 {"detail":"Invalid server ban list cursor"}`; malformed
+queries return `422`, and permission/unavailability responses follow the current-ban
+read above. A revoked anchor remains usable because its creation position is retained.
+Pages are current observations, not a frozen snapshot: new bans require a first-page
+refresh and revocations may remove rows from later pages. The catalog does not use
+`access_version` as a revision, lock rows, change audit or membership, or emit events.
+Successes and expected errors remain non-cacheable.
+
+`DELETE /api/v1/servers/{server_id}/bans/{ban_id}` is bodyless and returns `200`
+with the same nine-field ban representation after commit. A current member of
+an active server with owner, explicit `administrator`, or `ban_members` authority
+may revoke any retained ban, including one created by another moderator. Actor
+authority is checked before resolving the scoped ban. The banned user's removed
+membership and role hierarchy are not revocation requirements.
+
+The first revocation writes `revoked_at` and `revoked_by_user_id` together and
+retains all creation audit and request identity. An authorized repeat returns
+the same audit, even when another moderator retries it. An unknown or foreign
+ban uses the same `404` above; missing capability uses `403`, and malformed path
+UUIDs use `422`. Identity, validation and domain errors remain non-cacheable.
+Revocation selects the ban ID rather than the user's current ban, so repeating an
+old request never lifts a later replacement ban.
+
+Revocation locks the active server before the retained ban and changes audit only.
+It does not create membership, restore assignments or mutes, consume invitation
+uses, advance `access_version`, or write an outbox event. After commit, a valid
+invitation may create a new membership with the then-current default role and its
+usual join event. Invalid, expired, revoked or exhausted invitations remain denied.
+A redemption ordered before revocation still sees the active ban and fails without
+consuming a use; one ordered after revocation may join. The original ban-creation
+request continues returning the retained revoked row without removing that new
+membership. A failed revocation transaction rolls back both audit fields.
+
+The server-first transaction commits the retained ban, membership deletion,
+cascading assignment/mute removal, one access-version increment, and one existing
+`servers.membership_changed.v1` intent with `present: false`. Invitation redemption
+uses the same lock and existing active-ban guard, so redemption ordered after
+the ban fails without consuming an invitation use. Reasons stay out of events.
+Current Servers decisions deny the removed member immediately after commit;
+Communications socket eviction and Notifications projection happen asynchronously.
+The existing Communications consumer closes all of that user's local sockets.
+Broker confirmation does not prove either consumer has finished.
+
+No new environment variable, dependency or migration is required. Endpoint rollback
+does not restore membership, change committed revocations, or delete pending events.
+Rolling back the catalog endpoint removes list availability without changing ban
+state. The canonical
+[ban transaction and delivery flow](docs/architecture.md#durable-server-bans)
+explains the lifecycle. Verify the full system with an initialized ignored Infra
+environment and Docker Desktop running:
+
+```bash
+bash scripts/assert-server-ban-contract.sh /absolute/path/to/discordia-infra
+```
+
+The runner invokes Infra's `local-up.sh` with a temporary normalized Compose
+definition: Servers and its migration service build from this worktree, other
+owners from the provided Infra definition. It isolates ports, image tags, networks
+and data volumes, uses real login/invitation/ban requests and RabbitMQ consumers,
+and removes only its own runtime. Failure diagnostics are retained privately.
+The same runner verifies revocation without access effects, invitation rejoin,
+fresh WebSocket subscription, and Notifications' new membership projection.
 
 ## Tests
 
@@ -355,7 +1138,11 @@ when configured. The local origin settings are rejected in production. See the
 Set `INVITATIONS_LANDING_URL=https://discordia-app.onrender.com/invite` in the Servers
 runtime environment. It is a non-secret client URL, including the landing route;
 local web development may use `http://localhost:5173/invite`. Existing query strings,
-fragments, credentials, and non-loopback HTTP are invalid. The setting is read at
+fragments and credentials are invalid. Non-loopback HTTP must match the exact
+`INVITATIONS_ALLOWED_LAN_IPV4` local testing opt-in; its blank default retains
+loopback-only HTTP. Local icon delivery uses the independent
+`CDN_ALLOWED_LAN_IPV4` opt-in. Both settings are forbidden in production, and
+Infra refreshes them before LAN startup. The setting is read at
 startup, so restart the service after changing it.
 
 Omitting the variable keeps existing deployments compatible: invitation creation

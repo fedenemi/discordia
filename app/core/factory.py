@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI
 
@@ -13,12 +14,61 @@ from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
 from app.integrations.object_storage import build_server_icon_storage
 from app.integrations.rabbitmq import RabbitMqCommunityTransport
+from app.modules.community.bans_router import router as bans_router
 from app.modules.community.community_events import (
-    ChannelDeletionAcknowledgementHandler,
     CommunityOutboxPublisherWorker,
+    DeletionAcknowledgementHandler,
 )
 from app.modules.community.internal_router import router as internal_community_router
+from app.modules.community.member_reads_router import router as member_reads_router
 from app.modules.community.router import router as community_router
+from app.modules.community.schemas import DeleteRoleRequest
+from app.modules.community.server_deletion_router import router as server_deletion_router
+
+
+def _install_exact_role_revision_openapi_bound(application: FastAPI) -> None:
+    """Keep the signed-bigint role maximum exact in this app's OpenAPI output.
+
+    Pydantic retains the field's JSON Schema maximum as an integer, but FastAPI's
+    OpenAPI model represents ``Schema.maximum`` as a float and rounds the largest
+    signed 64-bit value. Wrap only this application's generator and restore the
+    field-specific value after FastAPI finishes generation. Runtime strict-integer
+    validation remains on ``DeleteRoleRequest``; other schemas are unchanged.
+    """
+    fastapi_openapi = application.openapi
+    exact_maximum = DeleteRoleRequest.model_json_schema()["properties"]["version"]["maximum"]
+
+    def openapi_with_exact_role_revision_bound() -> dict[str, Any]:
+        """Restore only the role revision bound in the generated document."""
+        document = fastapi_openapi()
+        role_request_schema = document["components"]["schemas"]["DeleteRoleRequest"]
+        role_request_schema["properties"]["version"]["maximum"] = exact_maximum
+        return document
+
+    application.openapi = openapi_with_exact_role_revision_bound
+
+
+def _preserve_exact_role_version_openapi_limit(application: FastAPI) -> FastAPI:
+    """Keep the signed-bigint maximum exact in the final application OpenAPI.
+
+    Pydantic emits the exact integer bound, but FastAPI normalizes the whole
+    document through an OpenAPI model whose ``maximum`` field is a float; the
+    largest signed 64-bit integer therefore rounds up in the published schema.
+    Wrap FastAPI's existing cached composer and correct only this request field
+    after normalization. Runtime validation and all other OpenAPI contracts stay
+    under their existing owners.
+    """
+    original_openapi = application.openapi
+
+    def openapi_with_exact_role_version_limit() -> dict[str, Any]:
+        """Patch the normalized cached document before it is returned or served."""
+        document = original_openapi()
+        request_schema = document["components"]["schemas"]["ReplaceRolePermissionsRequest"]
+        request_schema["properties"]["version"]["maximum"] = 2**63 - 1
+        return document
+
+    application.openapi = openapi_with_exact_role_version_limit
+    return application
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -44,7 +94,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         try:
             if resolved_settings.rabbitmq is not None:
-                handler = ChannelDeletionAcknowledgementHandler(session_factory)
+                handler = DeletionAcknowledgementHandler(session_factory)
                 transport = RabbitMqCommunityTransport(resolved_settings.rabbitmq, handler)
                 await transport.start()
                 worker = CommunityOutboxPublisherWorker(
@@ -77,10 +127,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(health_router)
     application.include_router(
+        server_deletion_router,
+        prefix="/api/v1/servers",
+        tags=["servers"],
+    )
+    application.include_router(
         community_router,
         prefix="/api/v1/servers",
         tags=["servers"],
     )
+    application.include_router(
+        member_reads_router,
+        prefix="/api/v1/servers",
+        tags=["servers"],
+    )
     application.include_router(internal_community_router, tags=["internal"])
+    application.include_router(bans_router, prefix="/api/v1/servers", tags=["servers"])
+    _install_exact_role_revision_openapi_bound(application)
 
-    return application
+    return _preserve_exact_role_version_openapi_limit(application)

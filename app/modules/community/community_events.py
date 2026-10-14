@@ -1,4 +1,4 @@
-"""Publish committed community events and record channel deletion receipts.
+"""Publish committed community events and record deletion receipts.
 
 The HTTP request commits authoritative state and an outbox row together. This
 worker sends stable events later, so a broker outage cannot undo an accepted
@@ -21,16 +21,23 @@ from sqlalchemy import select
 from app.db.session import SessionFactory
 from app.modules.community.models import CommunityOutbox
 from app.modules.community.repository import record_purge_acknowledgement
+from app.modules.community.server_deletion_repository import (
+    record_server_purge_acknowledgement,
+)
 
 logger = logging.getLogger(__name__)
 DELETION_EVENT = "servers.channel_deleted.v1"
+SERVER_DELETION_EVENT = "servers.server_deleted.v1"
 MEMBERSHIP_EVENT = "servers.membership_changed.v1"
 ACCESS_EVENT = "servers.access_changed.v1"
 PERMISSIONS_EVENT = "servers.permissions_changed.v1"
 HISTORY_ACK = "communications.channel_history_deleted.v1"
 STATE_ACK = "notifications.channel_state_deleted.v1"
+SERVER_HISTORY_ACK = "communications.server_history_deleted.v1"
+SERVER_STATE_ACK = "notifications.server_state_deleted.v1"
 _EVENT_TIMESTAMP_KEYS = {
     DELETION_EVENT: "requested_at",
+    SERVER_DELETION_EVENT: "requested_at",
     MEMBERSHIP_EVENT: "changed_at",
     ACCESS_EVENT: "acted_at",
     PERMISSIONS_EVENT: "changed_at",
@@ -175,12 +182,42 @@ class StateDeletedEnvelope(BaseModel):
     payload: StateDeletedPayload
 
 
-class ChannelDeletionAcknowledgementHandler:
-    """Accept only receipts for the exact committed deletion event.
+class ServerHistoryDeletedPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    server_id: UUID
+    deletion_event_id: UUID
+    purged_at: AwareDatetime
 
-    A channel ID alone is insufficient: a mismatched source event or server would
-    falsely finalize another deletion. Row locking and nullable completion times
-    make duplicate deliveries harmless, including two competing Servers consumers.
+
+class ServerStateDeletedPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    server_id: UUID
+    source_event_id: UUID
+    completed_at: AwareDatetime
+
+
+class ServerHistoryDeletedEnvelope(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: UUID
+    type: Literal["communications.server_history_deleted.v1"]
+    occurred_at: AwareDatetime
+    payload: ServerHistoryDeletedPayload
+
+
+class ServerStateDeletedEnvelope(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: UUID
+    type: Literal["notifications.server_state_deleted.v1"]
+    occurred_at: AwareDatetime
+    payload: ServerStateDeletedPayload
+
+
+class DeletionAcknowledgementHandler:
+    """Accept only receipts for the exact committed channel or server deletion.
+
+    A resource ID alone is insufficient: every receipt must correlate to the source
+    event and owner-specific contract. Row locks make duplicate delivery harmless,
+    including two Servers processes competing on the shared durable work queue.
     """
 
     def __init__(self, session_factory: SessionFactory) -> None:
@@ -190,16 +227,44 @@ class ChannelDeletionAcknowledgementHandler:
         """Validate transport fields before changing the tombstone transactionally."""
         if routing_key == HISTORY_ACK:
             event = HistoryDeletedEnvelope.model_validate_json(body)
-            source_id = event.payload.deletion_event_id
-            service = "communications"
+            await self._record_channel(event.payload, "communications")
         elif routing_key == STATE_ACK:
             event = StateDeletedEnvelope.model_validate_json(body)
-            source_id = event.payload.source_event_id
-            service = "notifications"
+            await self._record_channel(event.payload, "notifications")
+        elif routing_key == SERVER_HISTORY_ACK:
+            event = ServerHistoryDeletedEnvelope.model_validate_json(body)
+            await self._record_server(
+                event.payload.server_id,
+                event.payload.deletion_event_id,
+                "communications",
+            )
+        elif routing_key == SERVER_STATE_ACK:
+            event = ServerStateDeletedEnvelope.model_validate_json(body)
+            await self._record_server(
+                event.payload.server_id,
+                event.payload.source_event_id,
+                "notifications",
+            )
         else:
             raise ValueError("Unexpected acknowledgement routing key")
-        payload = event.payload
+
+    async def _record_channel(
+        self, payload: HistoryDeletedPayload | StateDeletedPayload, service: str
+    ) -> None:
+        """Commit one owner-specific channel receipt before transport acknowledgement."""
+        source_id = (
+            payload.deletion_event_id
+            if isinstance(payload, HistoryDeletedPayload)
+            else payload.source_event_id
+        )
         async with self._session_factory() as session, session.begin():
             await record_purge_acknowledgement(
                 session, payload.channel_id, payload.server_id, source_id, service
+            )
+
+    async def _record_server(self, server_id: UUID, deletion_event_id: UUID, service: str) -> None:
+        """Commit one owner-specific server receipt before transport acknowledgement."""
+        async with self._session_factory() as session, session.begin():
+            await record_server_purge_acknowledgement(
+                session, server_id, deletion_event_id, service
             )

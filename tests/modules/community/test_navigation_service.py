@@ -48,7 +48,7 @@ class TestGetServerNavigation:
                 version=3,
             )
         ]
-        mock_permissions.return_value = (False, {"manage_channels"})
+        mock_permissions.return_value = (False, {"manage_channels", "view_channels"})
 
         navigation = await get_server_navigation(session, user_id, server_id)
 
@@ -63,7 +63,7 @@ class TestGetServerNavigation:
         assert navigation.channels[0].topic == "General discussion"
         assert navigation.channels[0].version == 3
         assert navigation.can_delete_channels is True
-        assert navigation.can_moderate_members is False
+        assert navigation.can_manage_messages is False
         mock_find_server.assert_awaited_once_with(session, user_id, server_id)
         mock_find_categories.assert_awaited_once_with(session, server_id)
         mock_find_channels.assert_awaited_once_with(session, server_id)
@@ -106,15 +106,18 @@ class TestGetServerNavigation:
         [
             (True, set(), True),
             (False, {"administrator"}, True),
-            (False, {"ban_members"}, True),
-            (False, {"manage_channels"}, False),
+            (False, {"view_channels", "manage_messages"}, True),
+            (False, {"manage_messages"}, False),
+            (False, {"view_channels"}, False),
+            (False, {"manage_channels", "view_channels", "send_messages"}, False),
+            (False, set(), False),
         ],
     )
     @patch("app.modules.community.repository.get_effective_permissions")
     @patch("app.modules.community.repository.find_channels_by_server", return_value=[])
     @patch("app.modules.community.repository.find_categories_by_server", return_value=[])
     @patch("app.modules.community.repository.find_server_for_member")
-    async def test_projects_current_member_moderation_capability(
+    async def test_projects_message_moderation_independently_of_channel_management(
         self,
         mock_find_server: AsyncMock,
         mock_find_categories: AsyncMock,
@@ -132,7 +135,10 @@ class TestGetServerNavigation:
 
         navigation = await get_server_navigation(AsyncMock(), uuid4(), server_id)
 
-        assert navigation.can_moderate_members is expected
+        assert navigation.can_manage_messages is expected
+        assert navigation.can_delete_channels is (
+            is_owner or bool(permissions & {"manage_channels", "administrator"})
+        )
 
     @patch("app.modules.community.repository.get_effective_permissions")
     @patch("app.modules.community.repository.find_channels_by_server")
@@ -188,6 +194,36 @@ class TestGetServerNavigation:
         navigation = await get_server_navigation(AsyncMock(), uuid4(), server_id)
 
         assert navigation.channels[0].category_id is None
+
+
+@pytest.mark.parametrize(
+    ("is_owner", "permissions", "expected"),
+    [
+        (True, set(), True),
+        (False, {"administrator"}, True),
+        (False, {"ban_members"}, True),
+        (False, {"ban_members", "view_channels"}, True),
+        (False, {"manage_roles"}, False),
+        (False, {"view_channels"}, False),
+        (False, set(), False),
+    ],
+)
+async def test_navigation_ban_hint_requires_no_visibility_or_role_management(
+    is_owner, permissions, expected
+):
+    server = SimpleNamespace(id=uuid4(), name="Moderation", icon_url=None)
+    with (
+        patch("app.modules.community.repository.find_server_for_member", return_value=server),
+        patch("app.modules.community.repository.find_categories_by_server", return_value=[]),
+        patch("app.modules.community.repository.find_channels_by_server", return_value=[]),
+        patch(
+            "app.modules.community.repository.get_effective_permissions",
+            return_value=(is_owner, permissions),
+        ) as grants,
+    ):
+        navigation = await get_server_navigation(AsyncMock(), uuid4(), server.id)
+    assert navigation.can_ban_members is expected
+    grants.assert_awaited_once()
 
 
 class TestListMemberServers:

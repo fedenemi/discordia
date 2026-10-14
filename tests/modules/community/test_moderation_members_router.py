@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
-from unittest.mock import ANY, AsyncMock, patch
+from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
 import pytest_asyncio
@@ -10,7 +10,11 @@ from httpx import ASGITransport, AsyncClient
 
 from app.core.factory import create_app
 from app.db.session import get_session
-from app.modules.community.moderation import ModerationPermissionDeniedError
+from app.modules.community.moderation import (
+    ModeratableMember,
+    ModeratableMute,
+    ModerationPermissionDeniedError,
+)
 
 NOW = datetime(2026, 10, 6, 12, tzinfo=UTC)
 
@@ -42,23 +46,15 @@ async def test_returns_one_bounded_non_cacheable_page_without_audit_details(
     requester_id = uuid4()
     mute_id = uuid4()
     cursor = uuid4()
-    page = {
-        "members": [
-            {
-                "membership_id": membership_id,
-                "user_id": user_id,
-                "current_mute": {
-                    "id": mute_id,
-                    "expires_at": NOW + timedelta(minutes=15),
-                },
-            }
-        ],
-        "next_cursor": cursor,
-    }
+    member = ModeratableMember(
+        membership_id=membership_id,
+        user_id=user_id,
+        current_mute=ModeratableMute(id=mute_id, expires_at=NOW + timedelta(minutes=15)),
+    )
     with patch(
-        "app.modules.community.router.list_moderatable_members",
+        "app.modules.community.moderation.ModerationService.list_members",
         new_callable=AsyncMock,
-        return_value=page,
+        return_value=(7, [member], cursor),
     ) as list_members:
         response = await client.get(
             f"/api/v1/servers/{server_id}/moderation/members?limit=1",
@@ -69,6 +65,8 @@ async def test_returns_one_bounded_non_cacheable_page_without_audit_details(
     assert response.headers["Cache-Control"] == "no-store"
     payload = response.json()
     assert payload == {
+        "server_id": str(server_id),
+        "access_version": "7",
         "members": [
             {
                 "membership_id": str(membership_id),
@@ -84,9 +82,8 @@ async def test_returns_one_bounded_non_cacheable_page_without_audit_details(
     assert "created_by_user_id" not in str(payload)
     assert "reason" not in str(payload)
     list_members.assert_awaited_once_with(
-        ANY,
-        requester_id,
         server_id,
+        requester_id,
         1,
         None,
     )
@@ -98,33 +95,23 @@ async def test_projects_only_an_effective_mute_for_active_revoked_and_expired_ro
     server_id = uuid4()
     memberships = [uuid4(), uuid4(), uuid4()]
     users = [uuid4(), uuid4(), uuid4()]
-    page = {
-        "members": [
-            {
-                "membership_id": memberships[0],
-                "user_id": users[0],
-                "current_mute": {
-                    "id": uuid4(),
-                    "expires_at": NOW + timedelta(minutes=1),
-                },
-            },
-            {
-                "membership_id": memberships[1],
-                "user_id": users[1],
-                "current_mute": None,
-            },
-            {
-                "membership_id": memberships[2],
-                "user_id": users[2],
-                "current_mute": None,
-            },
-        ],
-        "next_cursor": None,
-    }
+    members = [
+        ModeratableMember(
+            membership_id=memberships[0],
+            user_id=users[0],
+            current_mute=ModeratableMute(id=uuid4(), expires_at=NOW + timedelta(minutes=1)),
+        ),
+        ModeratableMember(
+            membership_id=memberships[1], user_id=users[1], current_mute=None
+        ),
+        ModeratableMember(
+            membership_id=memberships[2], user_id=users[2], current_mute=None
+        ),
+    ]
     with patch(
-        "app.modules.community.router.list_moderatable_members",
+        "app.modules.community.moderation.ModerationService.list_members",
         new_callable=AsyncMock,
-        return_value=page,
+        return_value=(1, members, None),
     ):
         response = await client.get(
             f"/api/v1/servers/{server_id}/moderation/members",
@@ -142,7 +129,7 @@ async def test_projects_only_an_effective_mute_for_active_revoked_and_expired_ro
 async def test_requires_current_moderation_authority(client: AsyncClient) -> None:
     server_id = uuid4()
     with patch(
-        "app.modules.community.router.list_moderatable_members",
+        "app.modules.community.moderation.ModerationService.list_members",
         new_callable=AsyncMock,
         side_effect=ModerationPermissionDeniedError(),
     ):
@@ -161,7 +148,7 @@ async def test_rejects_missing_identity_and_unbounded_pages_before_reading(
 ) -> None:
     server_id = uuid4()
     with patch(
-        "app.modules.community.router.list_moderatable_members",
+        "app.modules.community.moderation.ModerationService.list_members",
         new_callable=AsyncMock,
     ) as list_members:
         missing = await client.get(f"/api/v1/servers/{server_id}/moderation/members")
