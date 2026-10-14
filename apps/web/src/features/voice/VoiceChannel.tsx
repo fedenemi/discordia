@@ -15,6 +15,7 @@ type Props = Readonly<{
   channelName: string;
   refreshSession: RefreshSessionHandler;
   back: () => void;
+  entryDisabled?: boolean;
 }>;
 
 const initial: VoiceRoomSnapshot = {
@@ -206,7 +207,12 @@ export function VoiceChannel(props: Props) {
       {(state.status === 'idle' ||
         state.status === 'left' ||
         state.status === 'error') && (
-        <button className="servers-primary" type="button" onClick={join}>
+        <button
+          className="servers-primary"
+          type="button"
+          onClick={join}
+          disabled={props.entryDisabled}
+        >
           {state.status === 'error' ? 'Reintentar voz' : 'Unirme a voz'}
         </button>
       )}
