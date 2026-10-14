@@ -59,6 +59,9 @@ class PostgresChannelActivityStore(
                     Types.TIMESTAMP_WITH_TIMEZONE,
                 )
 
+        if (jdbcTemplate.lockServerAndCheckDeleted(serverId)) {
+            return ChannelActivityUpdateOutcome.UNCHANGED
+        }
         acquireChannelLock(parameters)
         val current = findCurrent(parameters)
         if (current == null) {
