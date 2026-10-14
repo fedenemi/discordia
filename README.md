@@ -56,6 +56,13 @@ any, cannot be recovered because its credentials never reached the client.
 After login, registration, or session restoration, both clients read the authenticated profile and use its authoritative name as the visible account label. If that profile read is temporarily unavailable, the valid session remains usable with its existing label.
 
 Web and Mobile server creation, server-detail navigation, and paginated member
+discovery retain membership independently of channel visibility. Servers returns
+empty category/channel arrays without `view_channels` or owner/admin bypass.
+Dedicated membership-authorized Gateway WebSocket watches refresh detail and
+channel screens after role invalidations without polling, including restoration
+from zero roles. See the [navigation contract](../discordia-infra/docs/contracts/server-navigation-v1.md).
+
+Server creation, navigation, and paginated member
 server lists use protected Servers contracts through the Gateway. Creation
 supports an optional icon upload; iconless requests keep the existing JSON
 contract, while selected files use multipart through the same adapter. Returned
