@@ -13,7 +13,7 @@ the existing membership contract rather than a second moderation event type.
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, tuple_, update
+from sqlalchemy import delete, func, or_, select, true, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community.models import (
@@ -28,7 +28,10 @@ from app.modules.community.models import (
 )
 from app.modules.community.moderation import (
     MemberMuteDetails,
+    ModeratableMember,
+    ModeratableMute,
     ModerationActor,
+    ModerationService,
     ModerationTarget,
     ServerBanDetails,
 )
@@ -101,6 +104,7 @@ class SqlAlchemyModerationRepository:
                 _permission_exists("administrator").label("is_administrator"),
                 _permission_exists("ban_members").label("can_ban_members"),
                 _highest_role_position().label("highest_role_position"),
+                Server.access_version,
             )
             .select_from(Server)
             .join(Membership, Membership.server_id == Server.id)
@@ -358,6 +362,65 @@ class SqlAlchemyModerationRepository:
             statement = statement.with_for_update()
         mute = await self._session.scalar(statement)
         return _mute_details(mute) if mute is not None else None
+
+    async def list_moderatable_members(
+        self, server_id: UUID, actor: ModerationActor, limit: int, cursor: UUID | None
+    ) -> tuple[list[ModeratableMember], UUID | None]:
+        """Return a keyset-bounded page of targets below the current actor."""
+        target_position = _highest_role_position()
+        current_mute = (
+            select(MemberMute.id.label("mute_id"), MemberMute.expires_at)
+            .where(
+                MemberMute.server_id == server_id,
+                MemberMute.membership_id == Membership.id,
+                MemberMute.revoked_at.is_(None),
+                MemberMute.expires_at > func.clock_timestamp(),
+            )
+            .order_by(MemberMute.created_at.desc(), MemberMute.id.desc())
+            .limit(1)
+            .lateral("current_mute")
+        )
+        statement = (
+            select(
+                Membership.id.label("membership_id"),
+                Membership.user_id,
+                current_mute.c.mute_id,
+                current_mute.c.expires_at,
+            )
+            .select_from(Server)
+            .join(Membership, Membership.server_id == Server.id)
+            .outerjoin(current_mute, true())
+            .where(
+                Server.id == server_id,
+                Membership.id != actor.membership_id,
+                Membership.id != Server.owner_membership_id,
+            )
+        )
+        if not actor.is_owner:
+            actor_rank = ModerationService._rank(actor.highest_role_position)
+            if actor_rank == float("inf"):
+                return [], None
+            statement = statement.where(or_(target_position == 0, target_position > actor_rank))
+        if cursor is not None:
+            statement = statement.where(Membership.id > cursor)
+        rows = list(
+            (await self._session.execute(statement.order_by(Membership.id).limit(limit + 1))).all()
+        )
+        page = rows[:limit]
+        members = [
+            ModeratableMember(
+                membership_id=row.membership_id,
+                user_id=row.user_id,
+                current_mute=(
+                    ModeratableMute(id=row.mute_id, expires_at=row.expires_at)
+                    if row.mute_id is not None
+                    else None
+                ),
+            )
+            for row in page
+        ]
+        next_cursor = page[-1].membership_id if len(rows) > limit and page else None
+        return members, next_cursor
 
     async def insert_mute_with_event(
         self,

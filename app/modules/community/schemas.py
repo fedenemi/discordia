@@ -396,6 +396,45 @@ class ServerNavigationResponse(BaseModel):
     can_ban_members: bool
 
 
+class ModeratableMuteResponse(BaseModel):
+    """Expose only the active mute facts needed by moderation controls."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    expires_at: AwareDatetime
+
+
+class ModeratableMemberResponse(BaseModel):
+    """One currently eligible target without moderation audit details."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    membership_id: UUID
+    user_id: UUID
+    current_mute: ModeratableMuteResponse | None
+
+
+class ModeratableMemberPageResponse(BaseModel):
+    """One bounded member page tied to the server access revision."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    server_id: UUID
+    access_version: MemberReadVersion
+    members: list[ModeratableMemberResponse] = Field(max_length=100)
+    next_cursor: UUID | None
+
+
+class ModeratableMemberPageQuery(BaseModel):
+    """Bound moderation-target reads to a small keyset page."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=100)
+    cursor: UUID | None = None
+
+
 class AdminServerListQuery(BaseModel):
     """Bound administrative discovery and normalize its literal name prefix."""
 

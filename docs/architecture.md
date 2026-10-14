@@ -285,6 +285,16 @@ and inserts one `servers.permissions_changed.v1` outbox row in the same transact
 The underlying role grants are never edited. See the
 [temporary member mute decision](adr/0005-temporary-member-mutes.md).
 
+`GET /api/v1/servers/{server_id}/moderation/members` exposes a bounded,
+non-cacheable control projection. It repeats the same current owner,
+administrator or `ban_members` authorization and strict target hierarchy used
+by mute commands. Each member contains only `membership_id`, `user_id`, and an
+optional effective mute with `id` and `expires_at`; actor, reason and revocation
+audit remain private. The page also identifies its `server_id` and current
+`access_version`, while its UUID keyset cursor is only a position and never an
+authorization lease. Every continuation rechecks current authority and target
+eligibility, and clients must still let each mutation reauthorize independently.
+
 ## Durable server bans
 
 The dedicated `community/bans_router.py` exposes creation, revocation, active
