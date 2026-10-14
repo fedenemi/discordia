@@ -16,6 +16,43 @@ from app.db.session import get_session
 AUTH_HEADER = "X-Test-Service-Authorization"
 AUTH_CREDENTIAL = "test-only-internal-credential"
 ENDPOINT = "/internal/v1/channel-access-decisions"
+NAVIGATION_ENDPOINT = "/internal/v1/server-navigation-access-decisions"
+
+
+async def test_navigation_watch_requires_service_credential(client, session_mock):
+    response = await client.post(
+        NAVIGATION_ENDPOINT, json={"user_id": str(uuid4()), "server_id": str(uuid4())}
+    )
+    assert response.status_code == 401
+    session_mock.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("present", [True, False])
+async def test_navigation_watch_uses_membership_without_role_queries(client, session_mock, present):
+    server_id, membership_id = uuid4(), uuid4()
+    result = Mock()
+    result.one_or_none.return_value = (
+        (server_id, membership_id, 9223372036854775807) if present else None
+    )
+    session_mock.execute.return_value = result
+    response = await client.post(
+        NAVIGATION_ENDPOINT,
+        json={"user_id": str(uuid4()), "server_id": str(server_id)},
+        headers={AUTH_HEADER: AUTH_CREDENTIAL},
+    )
+    assert response.status_code == (200 if present else 404)
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == (
+        {
+            "allowed": True,
+            "server_id": str(server_id),
+            "membership_id": str(membership_id),
+            "access_version": "9223372036854775807",
+        }
+        if present
+        else {"allowed": False}
+    )
+    assert session_mock.execute.await_count == 1
 
 
 @pytest_asyncio.fixture
