@@ -205,6 +205,13 @@ owning contracts.
 
 ## Server creation and optional icons
 
+An accepted 201 or replay 200 supplies a server summary for the replacement
+detail route. The existing protected navigation GET supplies categories and
+current channel metadata; creation does not synthesize missing versions or
+placement. A detail-read failure retries only that GET. Malformed creation
+acknowledgements retain uncertain-request recovery and the original UUID.
+This behavior requires a rebuilt Android client; older APKs are unchanged.
+
 Mobile sends iconless server creation through the existing JSON contract. With a
 selected image, the shared Gateway adapter sends `name`, `request_id`, and an
 `icon` part using an `expo-file-system` `File` in `FormData`. Expo 57 fetch

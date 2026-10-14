@@ -72,7 +72,7 @@ vi.mock('react-native', () => {
   };
 });
 
-const detail = { id: 'server-1', name: 'La Taberna', channels: [] };
+const detail = { id: 'server-1', name: 'La Taberna' };
 const asset = {
   uri: 'file:///icon.png',
   fileName: 'icon.png',

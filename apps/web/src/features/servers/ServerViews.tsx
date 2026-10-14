@@ -171,7 +171,7 @@ export function CreateServer({
   created,
 }: AdapterProps & {
   cancel: () => void;
-  created: (server: ServerDetail) => void;
+  created: (server: ServerSummary) => void;
 }) {
   const form = useCreateServer(created, adapter);
   const [previewUrl, setPreviewUrl] = useState<string>();

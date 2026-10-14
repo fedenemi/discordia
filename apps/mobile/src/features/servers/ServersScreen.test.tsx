@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ServersScreen } from './ServersScreen';
+import { router } from 'expo-router';
 
 const route = vi.hoisted(() => ({ params: {} as Record<string, string> }));
 
@@ -45,7 +46,7 @@ vi.mock('../../components/ui/MobileBottomNavigation', () => ({
 }));
 vi.mock('./ServerViews', () => ({
   ChannelRoute: () => createElement('ChannelRoute'),
-  CreateServer: () => createElement('CreateServer'),
+  CreateServer: (props: Record<string, unknown>) => createElement('CreateServer', props),
   ServerDetails: () => createElement('ServerDetails'),
   ServerList: () => createElement('ServerList'),
 }));
@@ -80,6 +81,18 @@ async function render(params: Record<string, string>) {
 }
 
 describe('Mobile Servers screen', () => {
+  it('replaces creation with the acknowledged server route without requiring channels', async () => {
+    const view = await render({ view: 'create' });
+    const creation = view.container.queryAll(node => node.type === 'CreateServer')[0];
+    await act(async () =>
+      creation.props.created({ id: 'created-server', name: 'Community' }),
+    );
+    expect(router.replace).toHaveBeenCalledExactlyOnceWith({
+      pathname: '/home',
+      params: { server: 'created-server' },
+    });
+    await act(async () => view.unmount());
+  });
   it('hides the application header while opening a text channel', async () => {
     const view = await render({ server: 'server-1', channel: 'channel-1' });
 
