@@ -7,6 +7,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.discordia.notifications.config.ChannelActivityTopology
 import org.discordia.notifications.config.MembershipTopology
+import org.discordia.notifications.config.ServerDeletionTopology
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry
@@ -58,11 +59,35 @@ class ReadinessIntegrationTests {
     }
 
     @Test
+    fun missingServerDeletionIndexReturnsUnavailable() {
+        val index = "ix_server_deletions_cleanup"
+        val definition =
+            jdbc.queryForObject(
+                "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = ?",
+                String::class.java,
+                index,
+            )!!
+        jdbc.execute("DROP INDEX $index")
+        try {
+            mockMvc.get("/readyz").andExpect {
+                status { isServiceUnavailable() }
+                content { json("""{"status":"unavailable"}""") }
+            }
+            mockMvc.get("/livez").andExpect { status { isOk() } }
+        } finally {
+            jdbc.execute(definition)
+        }
+    }
+
+    @Test
     fun reportsReadyWhenAllDependenciesRespond() {
         val channelActivity = listener(ChannelActivityTopology.LISTENER_ID)
         val membership = listener(MembershipTopology.LISTENER_ID)
-        await("both listener startups") {
-            hasActiveConsumer(channelActivity) && hasActiveConsumer(membership)
+        val serverDeletion = listener(ServerDeletionTopology.LISTENER_ID)
+        await("required listener startups") {
+            hasActiveConsumer(channelActivity) &&
+                hasActiveConsumer(membership) &&
+                hasActiveConsumer(serverDeletion)
         }
 
         mockMvc.get("/readyz").andExpect {
@@ -107,6 +132,27 @@ class ReadinessIntegrationTests {
         }
 
         await("membership listener restart") { hasActiveConsumer(listener) }
+        mockMvc.get("/readyz").andExpect {
+            status { isOk() }
+            content { json("""{"status":"ok"}""") }
+        }
+    }
+
+    @Test
+    fun readinessFollowsServerDeletionListenerStopAndRecovery() {
+        val listener = listener(ServerDeletionTopology.LISTENER_ID)
+
+        listener.stop()
+        try {
+            mockMvc.get("/readyz").andExpect {
+                status { isServiceUnavailable() }
+                content { json("""{"status":"unavailable"}""") }
+            }
+        } finally {
+            listener.start()
+        }
+
+        await("server-deletion listener restart") { hasActiveConsumer(listener) }
         mockMvc.get("/readyz").andExpect {
             status { isOk() }
             content { json("""{"status":"ok"}""") }
