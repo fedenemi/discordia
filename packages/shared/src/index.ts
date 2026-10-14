@@ -15,6 +15,8 @@ export * from './servers/servers';
 export * from './servers/mockServersAdapter';
 export * from './servers/gatewayServersAdapter';
 export * from './servers/hooks';
+export * from './servers/navigationLive';
+export type { NavigationLiveOptions } from './servers/useServerNavigation';
 export * from './profile/profile';
 export * from './profile/gatewayProfile';
 export * from './profile/editProfile';
@@ -27,6 +29,45 @@ export * from './invitations/invitations';
 export * from './invitations/gatewayInvitationsAdapter';
 export * from './invitations/redeemInvitation';
 export * from './invitations/hooks';
+export {
+  mergeRoleCatalog,
+  RoleError,
+  validateRoleName,
+  validateRolePermissions,
+} from './roles/roles';
+export type {
+  CreateRoleInput,
+  DeleteRoleInput,
+  ReplaceRolePermissionsInput,
+  RoleErrorCode,
+  RoleMember,
+  RoleMemberPage,
+  RolePage,
+  RolePermission,
+  RoleMembersAdapter,
+  RolesAdapter,
+  SelectDefaultRoleInput,
+  ServerRole,
+} from './roles/roles';
+export type {
+  MemberPermissionPresentation,
+  MemberRoleChangeResult,
+  MemberRolePage,
+  MemberRolesAdapter,
+  ServerMemberPage,
+  ServerMemberRef,
+} from './roles/memberRoles';
+export * from './roles/gatewayRolesAdapter';
+export * from './roles/hooks';
+export * from './roles/useRoleDeletionPresentation';
+export * from './roles/defaultRole';
+export * from './roles/useEditRolePermissions';
+export * from './roles/useRolePermissionEditor';
+export * from './roles/useRoleMembers';
+export * from './roles/memberRoleHooks';
+export * from './roles/useNamedRoleMembers';
+export * from './roles/useRetainedRoleManagementMembers';
+export * from './roles/useMemberRoleNames';
 export * from './notifications/unread';
 export * from './notifications/unreadLive';
 export * from './notifications/gatewayUnreadAdapter';
@@ -41,5 +82,8 @@ export * from './voice/voicePresence';
 export * from './voice/gatewayVoicePresenceAdapter';
 export * from './voice/useVoicePresence';
 export * from './profile/gatewayProfileNames';
+export * from './moderation/moderation';
+export * from './moderation/gatewayModerationAdapter';
+export * from './moderation/useServerModeration';
 
 export * from './voice/voiceMicrophone';

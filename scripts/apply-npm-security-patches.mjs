@@ -5,4 +5,4 @@ import {
 
 applyNpmSecurityPatches();
 verifyNpmSecurityPatches();
-console.log('Local npm security backports passed their regression checks.');
+console.log('Local security checks and Android picker backport checks passed.');

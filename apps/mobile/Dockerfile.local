@@ -1,0 +1,45 @@
+# syntax=docker/dockerfile:1.7
+# Disposable local testing toolchain; no production runtime or signing key.
+FROM node:22.22.3-bookworm AS builder
+RUN apt-get update && apt-get install --yes --no-install-recommends \
+      openjdk-17-jdk-headless unzip curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && npm install --global npm@11.19.0
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 \
+    ANDROID_HOME=/opt/android-sdk \
+    ANDROID_SDK_ROOT=/opt/android-sdk \
+    EXPO_NO_DOTENV=1 CI=1
+# Pin command-line tools as well as the RN 0.86.3 native catalog requirements.
+RUN curl --fail --location --retry 3 \
+      https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip \
+      --output /tmp/android-tools.zip \
+    && mkdir -p "$ANDROID_HOME/cmdline-tools" \
+    && unzip -q /tmp/android-tools.zip -d "$ANDROID_HOME/cmdline-tools" \
+    && mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest" \
+    && rm /tmp/android-tools.zip \
+    && yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null \
+    && "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+      'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' \
+      'ndk;27.1.12297006' 'cmake;3.22.1'
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY apps/web/package.json apps/web/package.json
+COPY apps/mobile/package.json apps/mobile/package.json
+COPY packages/shared/package.json packages/shared/package.json
+COPY scripts/apply-npm-security-patches.mjs scripts/npm-security-patches.mjs scripts/native-picker-patches.mjs scripts/
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY apps/mobile apps/mobile
+COPY packages/shared packages/shared
+COPY scripts/build-local-android.mjs scripts/build-local-android.mjs
+ARG EXPO_PUBLIC_API_BASE_URL
+ARG APP_SOURCE_REVISION=unknown
+ARG APP_SOURCE_DIRTY=true
+ENV EXPO_PUBLIC_API_BASE_URL=${EXPO_PUBLIC_API_BASE_URL}
+# Gradle caches have process locks that cannot coordinate across build containers.
+# Serialize this cache even when separate Infra checkouts build concurrently.
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
+    node scripts/build-local-android.mjs
+
+FROM scratch AS artifact
+COPY --from=builder /output/discordia-local.apk /discordia-local.apk
+COPY --from=builder /output/build-info.json /build-info.json

@@ -1,0 +1,474 @@
+/** Consume the maintained Servers ban and roster contracts through Gateway.
+ * Reads never cache authority. A deadline includes response parsing, and a
+ * dispatched write with an unclassified result stays uncertain. Bodies and
+ * upstream error text are never used as UI messages or logged here.
+ */
+import { getActiveSession } from '../auth/activeSession';
+import { createGatewayProfileNamesReader } from '../profile/gatewayProfileNames';
+import {
+  ModerationError,
+  validateBanReason,
+  type BanCommand,
+  type ModerationAdapter,
+  type ModerationPage,
+  type MemberMute,
+  type MuteCommand,
+  type ServerBan,
+  type ServerBanPage,
+} from './moderation';
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const record = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value && typeof value === 'object' && !Array.isArray(value));
+const isUuid = (value: unknown): value is string =>
+  typeof value === 'string' && uuid.test(value);
+const isDate = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  /(?:Z|[+-]\d\d:\d\d)$/.test(value) &&
+  Number.isFinite(Date.parse(value));
+const nullableDate = (value: unknown) => value === null || isDate(value);
+const nullableUuid = (value: unknown) => value === null || isUuid(value);
+
+function parsePage(value: unknown, serverId: string): ModerationPage {
+  if (
+    !record(value) ||
+    value.server_id !== serverId ||
+    typeof value.access_version !== 'string' ||
+    !/^[1-9][0-9]{0,18}$/.test(value.access_version) ||
+    BigInt(value.access_version) > 9223372036854775807n ||
+    !Array.isArray(value.members) ||
+    value.members.length > 50 ||
+    !(
+      value.next_cursor === null ||
+      (typeof value.next_cursor === 'string' &&
+        value.next_cursor.length > 0 &&
+        value.next_cursor.length <= 512)
+    )
+  ) {
+    throw new ModerationError('service_unavailable');
+  }
+  const members = value.members.map((member) => {
+    if (
+      !record(member) ||
+      !isUuid(member.membership_id) ||
+      !isUuid(member.user_id) ||
+      !(
+        member.current_mute === null ||
+        (record(member.current_mute) &&
+          isUuid(member.current_mute.id) &&
+          isDate(member.current_mute.expires_at))
+      )
+    )
+      throw new ModerationError('service_unavailable');
+    return {
+      membershipId: member.membership_id,
+      userId: member.user_id,
+      currentMute:
+        member.current_mute === null
+          ? null
+          : {
+              id: member.current_mute.id as string,
+              expiresAt: member.current_mute.expires_at as string,
+            },
+    };
+  });
+  if (
+    new Set(members.map((member) => member.membershipId)).size !==
+      members.length ||
+    new Set(members.map((member) => member.userId)).size !== members.length ||
+    (value.next_cursor !== null && members.length === 0)
+  )
+    throw new ModerationError('service_unavailable');
+  return {
+    serverId,
+    accessVersion: value.access_version,
+    members,
+    nextCursor: value.next_cursor,
+  };
+}
+
+function parseMute(
+  value: unknown,
+  serverId: string,
+  membershipId: string,
+): MemberMute {
+  if (
+    !record(value) ||
+    !isUuid(value.id) ||
+    value.server_id !== serverId ||
+    value.membership_id !== membershipId ||
+    !isUuid(value.created_by_user_id) ||
+    !isUuid(value.request_id) ||
+    !(value.reason === null || typeof value.reason === 'string') ||
+    !isDate(value.created_at) ||
+    !isDate(value.expires_at) ||
+    !nullableDate(value.revoked_at) ||
+    !nullableUuid(value.revoked_by_user_id) ||
+    (value.revoked_at === null) !== (value.revoked_by_user_id === null)
+  )
+    throw new ModerationError('service_unavailable');
+  return {
+    id: value.id,
+    serverId,
+    membershipId,
+    actorId: value.created_by_user_id,
+    requestId: value.request_id,
+    reason: value.reason as string | null,
+    createdAt: value.created_at,
+    expiresAt: value.expires_at,
+    revokedAt: value.revoked_at as string | null,
+    revokedBy: value.revoked_by_user_id as string | null,
+  };
+}
+
+function parseBan(value: unknown, serverId: string, userId: string): ServerBan {
+  if (
+    !record(value) ||
+    !isUuid(value.id) ||
+    value.server_id !== serverId ||
+    value.user_id !== userId ||
+    !isUuid(value.created_by_user_id) ||
+    !isUuid(value.request_id) ||
+    !(
+      value.reason === null ||
+      (typeof value.reason === 'string' && !validateBanReason(value.reason))
+    ) ||
+    !isDate(value.created_at) ||
+    !nullableDate(value.revoked_at) ||
+    !nullableUuid(value.revoked_by_user_id) ||
+    (value.revoked_at === null) !== (value.revoked_by_user_id === null)
+  )
+    throw new ModerationError('service_unavailable');
+  return {
+    id: value.id,
+    serverId,
+    userId,
+    actorId: value.created_by_user_id,
+    requestId: value.request_id,
+    reason: value.reason as string | null,
+    createdAt: value.created_at,
+    revokedAt: value.revoked_at as string | null,
+    revokedBy: value.revoked_by_user_id as string | null,
+  };
+}
+
+function responseError(
+  status: number,
+  write: boolean,
+  cursor: boolean,
+): ModerationError {
+  if (status === 401) return new ModerationError('session_expired');
+  if (status === 403) return new ModerationError('forbidden');
+  if (status === 404) return new ModerationError('unavailable');
+  if (status === 409) return new ModerationError('conflict');
+  if (status === 422)
+    return new ModerationError(cursor ? 'invalid_cursor' : 'invalid_input');
+  return new ModerationError(write ? 'uncertain' : 'service_unavailable');
+}
+
+type Request = Readonly<{
+  path: string;
+  signal: AbortSignal;
+  body?: Readonly<Record<string, unknown>>;
+  cursor?: boolean;
+  method?: 'DELETE';
+  noContent?: boolean;
+}>;
+const isWrite = (input: Request) =>
+  Boolean(input.body || input.method === 'DELETE');
+/** Bound fetch and JSON parsing even when the fetch implementation ignores abort.
+ * The logical actor is captured before dispatch; token renewal is allowed, but
+ * switching logins retires the result. Abort cannot undo a committed ban.
+ */
+async function request(
+  fetcher: typeof fetch,
+  url: string,
+  input: Request,
+): Promise<unknown> {
+  const session = getActiveSession();
+  if (!session) throw new ModerationError('session_expired');
+  if (input.signal.aborted) throw new ModerationError('cancelled');
+  const controller = new AbortController();
+  let rejectAbort!: (error: Error) => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    rejectAbort = reject;
+  });
+  const abort = () => {
+    controller.abort();
+    rejectAbort(
+      new ModerationError(isWrite(input) ? 'uncertain' : 'cancelled'),
+    );
+  };
+  input.signal.addEventListener('abort', abort, { once: true });
+  const timeout = setTimeout(abort, 15_000);
+  try {
+    const value = await Promise.race([
+      readResponse(fetcher, url, input, session.accessToken, controller.signal),
+      aborted,
+    ]);
+    const active = getActiveSession();
+    if (
+      active?.identity.userId !== session.identity.userId ||
+      active.identity.sessionId !== session.identity.sessionId
+    )
+      throw new ModerationError('session_expired');
+    return value;
+  } catch (error) {
+    if (error instanceof ModerationError) throw error;
+    throw new ModerationError(
+      isWrite(input) ? 'uncertain' : 'service_unavailable',
+    );
+  } finally {
+    clearTimeout(timeout);
+    input.signal.removeEventListener('abort', abort);
+    controller.abort();
+  }
+}
+
+async function readResponse(
+  fetcher: typeof fetch,
+  url: string,
+  input: Request,
+  token: string,
+  signal: AbortSignal,
+) {
+  const response = await fetcher(url + input.path, {
+    method: input.method ?? (input.body ? 'POST' : 'GET'),
+    cache: 'no-store',
+    signal,
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+      ...(input.body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(input.body ? { body: JSON.stringify(input.body) } : {}),
+  });
+  if (
+    !(input.noContent
+      ? response.status === 204
+      : input.body
+        ? response.status === 200 || response.status === 201
+        : response.status === 200)
+  ) {
+    if (
+      input.method === 'DELETE' &&
+      ![401, 403, 404, 422].includes(response.status)
+    )
+      throw new ModerationError('uncertain');
+    throw responseError(response.status, isWrite(input), Boolean(input.cursor));
+  }
+  if (input.noContent) return undefined;
+  return response.json();
+}
+
+/** The platform supplies only its public Gateway origin. Names reuse Users' existing
+ * bounded lookup; the adapter never accepts trusted actor headers or refresh tokens.
+ */
+export function createGatewayModerationAdapter({
+  apiBaseUrl,
+  fetch: fetcher = globalThis.fetch,
+}: Readonly<{ apiBaseUrl: string; fetch?: typeof fetch }>): ModerationAdapter {
+  const base = `${apiBaseUrl.replace(/\/+$/, '')}/api/v1/servers`;
+  return {
+    ...banCatalogOperations(fetcher, base),
+    names: createGatewayProfileNamesReader(apiBaseUrl, fetcher),
+    async list(serverId, cursor, signal) {
+      const tail =
+        cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
+      return parsePage(
+        await request(fetcher, base, {
+          path: `/${encodeURIComponent(serverId)}/moderation/members?limit=50${tail}`,
+          signal,
+          cursor: cursor !== null,
+        }),
+        serverId,
+      );
+    },
+    async ban(serverId, command, signal) {
+      if (
+        !isUuid(command.userId) ||
+        !isUuid(command.requestId) ||
+        validateBanReason(command.reason ?? '')
+      )
+        throw new ModerationError('invalid_input');
+      const value = await request(fetcher, base, {
+        path: `/${encodeURIComponent(serverId)}/bans`,
+        signal,
+        body: {
+          user_id: command.userId,
+          request_id: command.requestId,
+          reason: command.reason,
+        },
+      });
+      return parseAcknowledgement(value, serverId, command);
+    },
+    async current(serverId, userId, signal) {
+      return parseBan(
+        await request(fetcher, base, {
+          path: `/${encodeURIComponent(serverId)}/bans/${encodeURIComponent(userId)}/current`,
+          signal,
+        }),
+        serverId,
+        userId,
+      );
+    },
+    async applyMute(serverId, command, signal) {
+      if (
+        !isUuid(command.membershipId) ||
+        !isUuid(command.requestId) ||
+        !isDate(command.expiresAt) ||
+        !(command.reason === null || typeof command.reason === 'string')
+      )
+        throw new ModerationError('invalid_input');
+      const value = await request(fetcher, base, {
+        path: `/${encodeURIComponent(serverId)}/members/${encodeURIComponent(command.membershipId)}/mutes`,
+        signal,
+        body: {
+          request_id: command.requestId,
+          expires_at: command.expiresAt,
+          reason: command.reason,
+        },
+      });
+      return parseMuteAcknowledgement(value, serverId, command);
+    },
+    async currentMute(serverId, membershipId, signal) {
+      if (!isUuid(membershipId)) throw new ModerationError('invalid_input');
+      return parseMute(
+        await request(fetcher, base, {
+          path: `/${encodeURIComponent(serverId)}/members/${encodeURIComponent(membershipId)}/mutes/current`,
+          signal,
+        }),
+        serverId,
+        membershipId,
+      );
+    },
+    async revokeMute(serverId, membershipId, muteId, signal) {
+      if (!isUuid(membershipId) || !isUuid(muteId))
+        throw new ModerationError('invalid_input');
+      await request(fetcher, base, {
+        path: `/${encodeURIComponent(serverId)}/members/${encodeURIComponent(membershipId)}/mutes/${encodeURIComponent(muteId)}`,
+        signal,
+        method: 'DELETE',
+        noContent: true,
+      });
+    },
+  };
+}
+
+/** Catalog pages are current observations, not membership-version snapshots.
+ * Retained ban IDs are the only safe revocation target; Users names are enriched
+ * separately and never determine identity or permission.
+ */
+function parseBanPage(value: unknown, serverId: string): ServerBanPage {
+  if (
+    !record(value) ||
+    value.server_id !== serverId ||
+    !Array.isArray(value.bans) ||
+    value.bans.length > 50 ||
+    !(value.next_cursor === null || isUuid(value.next_cursor))
+  )
+    throw new ModerationError('service_unavailable');
+  const bans = value.bans.map((item: unknown) => {
+    if (!record(item) || !isUuid(item.user_id))
+      throw new ModerationError('service_unavailable');
+    const ban = parseBan(item, serverId, item.user_id);
+    if (ban.revokedAt !== null)
+      throw new ModerationError('service_unavailable');
+    return ban;
+  });
+  if (
+    new Set(bans.map((ban) => ban.id)).size !== bans.length ||
+    new Set(bans.map((ban) => ban.userId)).size !== bans.length ||
+    (value.next_cursor !== null && bans.length === 0)
+  )
+    throw new ModerationError('service_unavailable');
+  return { serverId, bans, nextCursor: value.next_cursor as string | null };
+}
+
+/** DELETE is bodyless and may return an earlier moderator's unchanged audit.
+ * Validate the retained ID and completed revocation, not the current actor as
+ * revoker. Unclassified or malformed write results remain uncertain.
+ */
+function banCatalogOperations(fetcher: typeof fetch, base: string) {
+  return {
+    async listBans(
+      serverId: string,
+      cursor: string | null,
+      signal: AbortSignal,
+    ) {
+      const tail =
+        cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
+      return parseBanPage(
+        await request(fetcher, base, {
+          path: `/${encodeURIComponent(serverId)}/bans?limit=50${tail}`,
+          signal,
+          cursor: cursor !== null,
+        }),
+        serverId,
+      );
+    },
+    async revokeBan(serverId: string, banId: string, signal: AbortSignal) {
+      if (!isUuid(banId)) throw new ModerationError('invalid_input');
+      const value = await request(fetcher, base, {
+        path: `/${encodeURIComponent(serverId)}/bans/${encodeURIComponent(banId)}`,
+        signal,
+        method: 'DELETE',
+      });
+      try {
+        if (!record(value) || !isUuid(value.user_id)) throw new Error();
+        const ban = parseBan(value, serverId, value.user_id);
+        if (ban.id !== banId || ban.revokedAt === null) throw new Error();
+        return ban;
+      } catch {
+        throw new ModerationError('uncertain');
+      }
+    },
+  };
+}
+
+/** A successful HTTP status alone cannot prove this actor's exact command.
+ * A malformed acknowledgement freezes the same intent for reconciliation.
+ */
+function parseAcknowledgement(
+  value: unknown,
+  serverId: string,
+  command: BanCommand,
+) {
+  try {
+    const ban = parseBan(value, serverId, command.userId);
+    if (
+      ban.requestId !== command.requestId ||
+      ban.actorId !== getActiveSession()?.identity.userId ||
+      ban.reason !== command.reason
+    )
+      throw new ModerationError('uncertain');
+    return ban;
+  } catch {
+    throw new ModerationError('uncertain');
+  }
+}
+
+/** A mute acknowledgement resolves an intent only when it is the exact command
+ * issued by the current moderator. Malformed successes remain uncertain so an
+ * explicit retry can preserve the request identity.
+ */
+function parseMuteAcknowledgement(
+  value: unknown,
+  serverId: string,
+  command: MuteCommand,
+) {
+  try {
+    const mute = parseMute(value, serverId, command.membershipId);
+    if (
+      mute.requestId !== command.requestId ||
+      mute.actorId !== getActiveSession()?.identity.userId ||
+      Date.parse(mute.expiresAt) !== Date.parse(command.expiresAt) ||
+      mute.reason !== command.reason ||
+      mute.revokedAt !== null
+    )
+      throw new Error();
+    return mute;
+  } catch {
+    throw new ModerationError('uncertain');
+  }
+}

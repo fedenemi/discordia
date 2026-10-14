@@ -83,7 +83,7 @@ export const mockServersAdapter: ServersAdapter = {
       ],
     };
     servers = [...servers, server];
-    return server;
+    return { id: server.id, name: server.name };
   },
   async createCategory(serverId, name) {
     const error = validateCategoryName(name);
@@ -250,20 +250,6 @@ export const mockServersAdapter: ServersAdapter = {
             channels: item.channels.filter((entry) => entry.id !== channelId),
           }
         : item,
-    );
-  },
-  async listModeratableMembers() {
-    await waitForSession();
-    return { members: [], nextCursor: null };
-  },
-  async applyMemberMute() {
-    throw new ServerError(
-      'La moderación no está disponible en la demostración.',
-    );
-  },
-  async revokeMemberMute() {
-    throw new ServerError(
-      'La moderación no está disponible en la demostración.',
     );
   },
 };

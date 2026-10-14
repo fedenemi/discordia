@@ -1,11 +1,37 @@
 import { act, createElement, type PropsWithChildren } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ServerError, type ServerDetail, type ServersAdapter } from '@discordia/shared';
-import { ModerationPanel } from './ModerationPanel';
+import {
+  ServerError,
+  clearActiveSession,
+  setActiveSession,
+  type RolePage,
+  type ServerDetail,
+} from '@discordia/shared';
+import {
+  deferred,
+  defaultRole,
+  role,
+  session,
+} from '../../../../../packages/shared/src/roles/testFixtures';
 import { ChannelRoute, ServerDetails } from './ServerViews';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const navigationState = vi.hoisted(() => ({
+  last: undefined as undefined | { retry: () => void },
+}));
+vi.mock('@discordia/shared', async importOriginal => {
+  const actual = await importOriginal<typeof import('@discordia/shared')>();
+  return {
+    ...actual,
+    useServerDetail(...args: Parameters<typeof actual.useServerDetail>) {
+      const state = actual.useServerDetail(...args);
+      navigationState.last = state;
+      return state;
+    },
+  };
+});
 
 const adapter = vi.hoisted(() => ({
   open: vi.fn(),
@@ -13,20 +39,27 @@ const adapter = vi.hoisted(() => ({
   createCategory: vi.fn(),
   moveChannel: vi.fn(),
   deleteChannel: vi.fn(),
-  listModeratableMembers: vi.fn(),
-  applyMemberMute: vi.fn(),
-  revokeMemberMute: vi.fn(),
 }));
 
+const rolesAdapter = vi.hoisted(() => ({
+  list: vi.fn(),
+  create: vi.fn(),
+  selectDefault: vi.fn(),
+  replacePermissions: vi.fn(),
+  listMembers: vi.fn(),
+}));
+const roleMemberNamesReader = vi.hoisted(() => vi.fn(async () => new Map()));
+vi.mock('../../core/mobileRolesAdapter', () => ({
+  mobileRolesAdapter: rolesAdapter,
+  mobileRoleMemberNamesReader: roleMemberNamesReader,
+}));
 vi.mock('../../core/mobileServersAdapter', () => ({ mobileServersAdapter: adapter }));
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
 vi.mock('../voice/VoiceChannel', () => ({
   VoiceChannel: (props: Record<string, unknown>) => createElement('VoiceRoom', props),
 }));
 vi.mock('expo-router', () => ({ useFocusEffect: vi.fn() }));
-vi.mock('expo-crypto', () => ({
-  randomUUID: vi.fn(() => '40000000-0000-4000-8000-000000000001'),
-}));
+vi.mock('expo-crypto', () => ({ randomUUID: vi.fn() }));
 vi.mock('expo-image-picker', () => ({
   requestMediaLibraryPermissionsAsync: vi.fn(),
   launchImageLibraryAsync: vi.fn(),
@@ -45,7 +78,13 @@ vi.mock('react-native', () => {
     Image: host('Image'),
     FlatList: host('FlatList'),
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
-    Modal: host('Modal'),
+    // Match Android's unmount of hidden Modal children.
+    Modal: ({
+      visible,
+      children,
+      ...props
+    }: PropsWithChildren<Record<string, unknown>>) =>
+      visible ? createElement('Modal', { visible, ...props }, children) : null,
     Platform: { OS: 'android' },
     Pressable: host('Pressable'),
     ScrollView: host('ScrollView'),
@@ -69,14 +108,6 @@ const detail: ServerDetail = {
   categories: [],
   channels: [channel],
 };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>(complete => {
-    resolve = complete;
-  });
-  return { promise, resolve };
-}
 
 function findText(root: TestInstance, value: string) {
   return root
@@ -144,22 +175,66 @@ async function render() {
 }
 
 beforeEach(() => {
+  setActiveSession(session);
+  rolesAdapter.list.mockReset().mockResolvedValue({
+    roles: [{ ...defaultRole, serverId: detail.id }],
+    nextCursor: null,
+  });
+  rolesAdapter.create.mockReset();
+  rolesAdapter.selectDefault.mockReset();
+  rolesAdapter.replacePermissions.mockReset();
   adapter.open.mockReset().mockResolvedValue(detail);
   adapter.updateChannel.mockReset();
   adapter.createCategory.mockReset();
   adapter.moveChannel.mockReset();
   adapter.deleteChannel.mockReset().mockResolvedValue(undefined);
-  adapter.listModeratableMembers.mockReset().mockResolvedValue({
-    members: [],
-    nextCursor: null,
-  });
-  adapter.applyMemberMute.mockReset();
-  adapter.revokeMemberMute.mockReset().mockResolvedValue(undefined);
 });
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  clearActiveSession();
+  vi.clearAllMocks();
+});
 
 describe('Mobile server details, categories, and channel administration', () => {
+  it('renders safe empty navigation without category names or channel entry controls', async () => {
+    adapter.open.mockResolvedValue({ ...detail, channels: [], categories: [] });
+    const view = await render();
+    expect(findText(view.container, 'No hay canales disponibles.')).toBeDefined();
+    expect(
+      view.container.queryAll(
+        node =>
+          node.type === 'Pressable' &&
+          String(node.props.accessibilityLabel ?? '').startsWith('Abrir canal'),
+      ),
+    ).toHaveLength(0);
+    await act(async () => view.unmount());
+  });
+  it('opens Roles with the native adapter for a member and preserves back navigation', async () => {
+    setActiveSession(session);
+    adapter.open.mockResolvedValue({ ...detail, canDeleteChannels: false });
+    rolesAdapter.list.mockResolvedValue({
+      roles: [{ ...role, serverId: detail.id }],
+      nextCursor: null,
+    });
+    const back = vi.fn();
+    const view = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () =>
+      view.render(<ServerDetails id={detail.id} back={back} openChannel={vi.fn()} />),
+    );
+    await press(view.container, 'Roles');
+    expect(findText(view.container, role.name)).toBeDefined();
+    expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
+      detail.id,
+      null,
+      expect.any(AbortSignal),
+    );
+    expect(button(view.container, 'Crear rol').props.disabled).not.toBe(true);
+    await press(view.container, 'Cerrar roles');
+    await press(view.container, 'Volver a mis servidores');
+    expect(back).toHaveBeenCalledOnce();
+    expect(rolesAdapter.create).not.toHaveBeenCalled();
+    await act(async () => view.unmount());
+  });
   it('renders the stored server icon and falls back to initials on failure', async () => {
     const uri = 'https://images.example.test/server.png';
     adapter.open.mockResolvedValue({ ...detail, iconUrl: uri });
@@ -202,6 +277,29 @@ describe('Mobile server details, categories, and channel administration', () => 
       channelId: 'voice-1',
       channelName: 'Sala',
     });
+    await act(async () => view.unmount());
+  });
+  it('keeps the voice view and shows feedback after a transient navigation failure', async () => {
+    adapter.open.mockResolvedValue({
+      ...detail,
+      channels: [{ id: 'voice-1', name: 'Sala', kind: 'voice' }],
+    });
+    const view = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () =>
+      view.render(
+        <ChannelRoute
+          serverId="server-1"
+          channelId="voice-1"
+          messagesAdapter={{ connect: vi.fn() }}
+          back={vi.fn()}
+        />,
+      ),
+    );
+    adapter.open.mockRejectedValueOnce(new ServerError('Temporary navigation failure'));
+    await act(async () => navigationState.last!.retry());
+    expect(findText(view.container, 'Temporary navigation failure')).toBeDefined();
+    const voice = view.container.queryAll(node => node.type === 'VoiceRoom')[0];
+    expect(voice.props).toMatchObject({ channelId: 'voice-1', entryDisabled: true });
     await act(async () => view.unmount());
   });
   it('hides deletion without the current Servers capability', async () => {
@@ -347,226 +445,6 @@ describe('Mobile server details, categories, and channel administration', () => 
     await act(async () => view.unmount());
   });
 
-  it('hides moderation and does not load members without the current capability', async () => {
-    adapter.open.mockResolvedValue({ ...detail, canModerateMembers: false });
-    const view = await render();
-    expect(findText(view.container, 'Moderación')).toBeUndefined();
-    expect(adapter.listModeratableMembers).not.toHaveBeenCalled();
-    await act(async () => view.unmount());
-  });
-
-  it('shows member loading, error, manual refresh, and recovery states', async () => {
-    const pending = deferred<{
-      members: { membershipId: string; displayName: string; currentMute: null }[];
-      nextCursor: null;
-    }>();
-    adapter.open.mockResolvedValue({ ...detail, canModerateMembers: true });
-    adapter.listModeratableMembers
-      .mockReset()
-      .mockReturnValueOnce(pending.promise)
-      .mockRejectedValueOnce(new Error('private upstream details'))
-      .mockResolvedValueOnce({
-        members: [{ membershipId: 'member-1', displayName: 'Ana', currentMute: null }],
-        nextCursor: null,
-      });
-
-    const view = await render();
-    expect(findText(view.container, 'Cargando miembros…')).toBeDefined();
-    await act(async () => {
-      pending.resolve({ members: [], nextCursor: null });
-      await Promise.resolve();
-    });
-    await press(view.container, 'Actualizar miembros');
-    expect(findText(view.container, 'No pudimos cargar los miembros.')).toBeDefined();
-    expect(findText(view.container, 'private upstream details')).toBeUndefined();
-    await press(view.container, 'Reintentar miembros');
-    expect(findText(view.container, 'Ana')).toBeDefined();
-    expect(adapter.listModeratableMembers).toHaveBeenCalledTimes(3);
-    await act(async () => view.unmount());
-  });
-
-  it('applies and revokes a temporary mute with accessible native controls', async () => {
-    const membershipId = 'member-1';
-    const muteId = 'mute-1';
-    adapter.open.mockResolvedValue({ ...detail, canModerateMembers: true });
-    adapter.listModeratableMembers.mockResolvedValue({
-      members: [{ membershipId, displayName: 'Ana', currentMute: null }],
-      nextCursor: null,
-    });
-    adapter.applyMemberMute.mockResolvedValue({
-      id: muteId,
-      membershipId,
-      expiresAt: '2026-10-06T13:00:00Z',
-    });
-    const view = await render();
-    expect(findText(view.container, 'Moderación')).toBeDefined();
-    expect(findText(view.container, 'Ana')).toBeDefined();
-    expect(findText(view.container, membershipId)).toBeUndefined();
-
-    await enterEditField(view.container, 'Duración del mute en minutos', '0');
-    await press(view.container, 'Aplicar mute');
-    expect(adapter.applyMemberMute).not.toHaveBeenCalled();
-    expect(
-      findText(view.container, 'Ingresá una duración mayor que cero.'),
-    ).toBeDefined();
-
-    await enterEditField(view.container, 'Duración del mute en minutos', '30');
-    await press(view.container, 'Aplicar mute');
-    expect(adapter.applyMemberMute).toHaveBeenCalledOnce();
-    expect(adapter.applyMemberMute.mock.calls[0][0]).toBe('server-1');
-    expect(adapter.applyMemberMute.mock.calls[0][1]).toBe(membershipId);
-    expect(adapter.applyMemberMute.mock.calls[0][2].requestId).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
-    );
-    expect(
-      findText(
-        view.container,
-        `Mute vigente hasta ${new Date('2026-10-06T13:00:00Z').toLocaleString('es-AR')}`,
-      ),
-    ).toBeDefined();
-
-    await press(view.container, 'Levantar mute de Ana');
-    expect(adapter.revokeMemberMute).toHaveBeenCalledExactlyOnceWith(
-      'server-1',
-      membershipId,
-      muteId,
-    );
-    await act(async () => view.unmount());
-  });
-
-  it('loads another member page and mutes the explicitly selected native member', async () => {
-    const firstMembershipId = 'member-1';
-    const secondMembershipId = 'member-2';
-    adapter.listModeratableMembers
-      .mockResolvedValueOnce({
-        members: [
-          {
-            membershipId: firstMembershipId,
-            displayName: 'Ana',
-            currentMute: null,
-          },
-        ],
-        nextCursor: 'page-2',
-      })
-      .mockResolvedValueOnce({
-        members: [
-          {
-            membershipId: secondMembershipId,
-            displayName: 'Bea',
-            currentMute: null,
-          },
-        ],
-        nextCursor: null,
-      });
-    adapter.applyMemberMute.mockResolvedValue({
-      id: 'mute-2',
-      membershipId: secondMembershipId,
-      expiresAt: '2026-10-06T14:00:00Z',
-    });
-    const view = createRoot({ textComponentTypes: ['Text'] });
-    await act(async () =>
-      view.render(
-        <ModerationPanel
-          serverId="server-1"
-          adapter={adapter as unknown as ServersAdapter}
-        />,
-      ),
-    );
-
-    await press(view.container, 'Cargar más miembros');
-    expect(adapter.listModeratableMembers).toHaveBeenNthCalledWith(
-      2,
-      'server-1',
-      'page-2',
-    );
-    await press(view.container, 'Seleccionar a Bea');
-    expect(findText(view.container, 'Miembro seleccionado: Bea')).toBeDefined();
-    await press(view.container, 'Aplicar mute');
-
-    expect(adapter.applyMemberMute).toHaveBeenCalledExactlyOnceWith(
-      'server-1',
-      secondMembershipId,
-      expect.objectContaining({
-        requestId: '40000000-0000-4000-8000-000000000001',
-      }),
-    );
-    expect(
-      findText(
-        view.container,
-        `Mute vigente hasta ${new Date('2026-10-06T14:00:00Z').toLocaleString('es-AR')}`,
-      ),
-    ).toBeDefined();
-    await act(async () => view.unmount());
-  });
-
-  it('refreshes native members after a deterministic mute error', async () => {
-    adapter.listModeratableMembers
-      .mockResolvedValueOnce({
-        members: [{ membershipId: 'member-1', displayName: 'Ana', currentMute: null }],
-        nextCursor: null,
-      })
-      .mockResolvedValueOnce({
-        members: [{ membershipId: 'member-2', displayName: 'Bea', currentMute: null }],
-        nextCursor: null,
-      });
-    adapter.applyMemberMute.mockRejectedValueOnce(
-      new ServerError('El mute cambió. Actualizá los miembros.'),
-    );
-    const view = createRoot({ textComponentTypes: ['Text'] });
-    await act(async () =>
-      view.render(
-        <ModerationPanel
-          serverId="server-1"
-          adapter={adapter as unknown as ServersAdapter}
-        />,
-      ),
-    );
-
-    await press(view.container, 'Aplicar mute');
-
-    expect(
-      findText(view.container, 'El mute cambió. Actualizá los miembros.'),
-    ).toBeDefined();
-    expect(findText(view.container, 'Bea')).toBeDefined();
-    expect(adapter.listModeratableMembers).toHaveBeenCalledTimes(2);
-    expect(() => button(view.container, 'Reintentar mute')).toThrow(
-      'Button not found: Reintentar mute',
-    );
-    await act(async () => view.unmount());
-  });
-
-  it('retries an uncertain native mute with the same request identity', async () => {
-    adapter.listModeratableMembers.mockResolvedValue({
-      members: [{ membershipId: 'member-1', displayName: 'Ana', currentMute: null }],
-      nextCursor: null,
-    });
-    adapter.applyMemberMute
-      .mockRejectedValueOnce(new ServerError('No pudimos confirmar el resultado.', true))
-      .mockResolvedValueOnce({
-        id: 'mute-1',
-        membershipId: 'member-1',
-        expiresAt: '2026-10-06T14:00:00Z',
-      });
-    const view = createRoot({ textComponentTypes: ['Text'] });
-    await act(async () =>
-      view.render(
-        <ModerationPanel
-          serverId="server-1"
-          adapter={adapter as unknown as ServersAdapter}
-        />,
-      ),
-    );
-
-    await press(view.container, 'Aplicar mute');
-    await press(view.container, 'Reintentar mute');
-
-    expect(adapter.applyMemberMute).toHaveBeenCalledTimes(2);
-    expect(adapter.applyMemberMute.mock.calls[1][2]).toEqual(
-      adapter.applyMemberMute.mock.calls[0][2],
-    );
-    await act(async () => view.unmount());
-  });
-
   it('requires the exact name, then removes the channel after one acknowledged request', async () => {
     let finish!: () => void;
     adapter.deleteChannel.mockImplementation(
@@ -681,5 +559,44 @@ describe('Mobile server details, categories, and channel administration', () => 
     });
     expect(findText(view.container, 'Canal anuncios actualizado.')).toBeDefined();
     await act(async () => view.unmount());
+  });
+});
+
+describe('Android default-role setting navigation (DIS-188)', () => {
+  it('offers the setting without channel-management authority, uses the configured adapter, and retires reads on close/back', async () => {
+    adapter.open.mockResolvedValue({ ...detail, canDeleteChannels: false });
+    const pending = deferred<RolePage>();
+    rolesAdapter.list.mockReturnValueOnce(pending.promise);
+    const back = vi.fn();
+    const view = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () =>
+      view.render(<ServerDetails id={detail.id} back={back} openChannel={vi.fn()} />),
+    );
+    try {
+      await press(view.container, 'Rol predeterminado');
+      expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
+        detail.id,
+        null,
+        expect.any(AbortSignal),
+      );
+      await press(view.container, 'Cerrar rol predeterminado');
+      expect(rolesAdapter.list.mock.calls[0][2].aborted).toBe(true);
+      expect(
+        view.container.queryAll(node => node.props.accessibilityRole === 'radio'),
+      ).toHaveLength(0);
+      await press(view.container, 'Rol predeterminado');
+      expect(rolesAdapter.list).toHaveBeenCalledTimes(2);
+      await act(async () => pending.resolve({ roles: [], nextCursor: null }));
+      expect(
+        view.container
+          .queryAll(node => node.type === 'Text')
+          .some(node => node.children.join('').includes('Rol predeterminado actual:')),
+      ).toBe(true);
+      await press(view.container, 'Volver a mis servidores');
+      expect(back).toHaveBeenCalledOnce();
+      expect(rolesAdapter.selectDefault).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => view.unmount());
+    }
   });
 });

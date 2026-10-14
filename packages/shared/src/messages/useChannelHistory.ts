@@ -26,7 +26,12 @@ type HistoryArgs = {
   connection: { current: ChannelMessagesConnection | undefined };
   receive: (message: ChannelMessage) => void;
   markHistoryLoaded: (page: readonly ChannelMessage[]) => void;
-  oldestSequence: () => number | undefined;
+  representedMessages: () => readonly ChannelMessage[];
+  representedOnAdmission: () => readonly ChannelMessage[];
+  reconcileHistory: (
+    page: readonly ChannelMessage[],
+    represented: readonly ChannelMessage[],
+  ) => void;
 };
 
 function emptyHistory(destination: string): HistoryState {
@@ -38,9 +43,13 @@ function emptyHistory(destination: string): HistoryState {
  * the represented range, one bounded page at a time, after every admission.
  * A declining cursor is required to prevent malformed adapters from looping.
  */
-async function readRepresentedHistory(args: HistoryArgs, signal: AbortSignal) {
+async function readRepresentedHistory(
+  args: HistoryArgs,
+  signal: AbortSignal,
+  represented: readonly ChannelMessage[],
+) {
   const messages: ChannelMessage[] = [];
-  const oldest = args.oldestSequence();
+  const oldest = represented[0]?.sequence;
   let before: number | undefined;
   let page: ChannelHistoryPage;
   do {
@@ -61,7 +70,7 @@ async function readRepresentedHistory(args: HistoryArgs, signal: AbortSignal) {
     }
     before = page.nextCursor;
   } while (oldest !== undefined && before !== undefined && before > oldest);
-  return { messages, nextCursor: page.nextCursor };
+  return { messages, nextCursor: page.nextCursor, represented };
 }
 
 /** Refresh after admission, discarding aborted snapshots and preserving live revisions. */
@@ -73,8 +82,16 @@ function useRecentHistory(
   previousRead: { current: AbortController | undefined },
   setStored: React.Dispatch<React.SetStateAction<HistoryState>>,
 ) {
+  const previousAdmission = useRef<ChannelMessagesConnection | undefined>(
+    undefined,
+  );
   useEffect(() => {
     if (!opened || !args.adapter.loadHistory) return;
+    const represented =
+      previousAdmission.current === opened
+        ? args.representedMessages()
+        : args.representedOnAdmission();
+    previousAdmission.current = opened;
     const controller = new AbortController();
     previousRead.current?.abort();
     previousRead.current = undefined;
@@ -83,6 +100,7 @@ function useRecentHistory(
       opened,
       controller,
       history.initialized,
+      represented,
       setStored,
     );
     return () => {
@@ -106,6 +124,7 @@ async function refreshHistory(
   opened: ChannelMessagesConnection,
   controller: AbortController,
   initialized: boolean,
+  represented: readonly ChannelMessage[],
   setStored: React.Dispatch<React.SetStateAction<HistoryState>>,
 ) {
   const isCurrent = () =>
@@ -115,11 +134,16 @@ async function refreshHistory(
     destination: args.destination,
     loading: true,
     error: '',
+    connection: undefined,
   }));
   try {
-    const page = await readRepresentedHistory(args, controller.signal);
+    const page = await readRepresentedHistory(
+      args,
+      controller.signal,
+      represented,
+    );
     if (!isCurrent()) return;
-    page.messages.forEach(args.receive);
+    args.reconcileHistory(page.messages, page.represented);
     if (!initialized)
       args.markHistoryLoaded(
         page.messages.slice().sort((a, b) => a.sequence - b.sequence),
@@ -229,5 +253,9 @@ export function useChannelHistory(args: HistoryArgs) {
     historyReady,
     loadPrevious,
     retryHistory,
+    refreshHistory: () => {
+      setStored((value) => ({ ...value, connection: undefined }));
+      setRetry((value) => value + 1);
+    },
   };
 }

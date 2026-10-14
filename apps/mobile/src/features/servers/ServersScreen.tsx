@@ -4,9 +4,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   type AuthenticatedUser,
   type ChannelMessagesAdapter,
-  type ServerDetail,
+  type ServerSummary,
   type UnreadAdapter,
   type VoicePresenceAdapter,
+  type RolesAdapter,
+  type RoleMembersAdapter,
+  type MemberRolesAdapter,
+  type ProfileNamesReader,
 } from '@discordia/shared';
 import { mobileChannelMessagesAdapter } from '../../core/mobileChannelMessagesAdapter';
 import { mobileUnreadAdapter } from '../../core/mobileUnreadAdapter';
@@ -19,12 +23,18 @@ import { styles } from './styles';
 export function ServersScreen({
   user,
   profile,
+  rolesAdapter,
+  memberRolesAdapter,
+  profileNamesReader,
   messagesAdapter = mobileChannelMessagesAdapter,
   unreadAdapter = mobileUnreadAdapter,
   voicePresenceAdapter = mobileVoicePresenceAdapter,
 }: {
   user: AuthenticatedUser;
   profile: () => void;
+  rolesAdapter?: RolesAdapter & RoleMembersAdapter;
+  memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
+  profileNamesReader?: ProfileNamesReader;
   messagesAdapter?: ChannelMessagesAdapter;
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
@@ -41,7 +51,7 @@ export function ServersScreen({
   const openChannel = (channelId: string) =>
     router.push({ pathname: '/home', params: { server, channel: channelId } });
   const backToServer = () => router.replace({ pathname: '/home', params: { server } });
-  const created = (item: ServerDetail) =>
+  const created = (item: ServerSummary) =>
     router.replace({ pathname: '/home', params: { server: item.id } });
   return (
     <SafeAreaView style={styles.safe}>
@@ -71,6 +81,9 @@ export function ServersScreen({
             id={server}
             back={back}
             openChannel={openChannel}
+            rolesAdapter={rolesAdapter}
+            memberRolesAdapter={memberRolesAdapter}
+            profileNamesReader={profileNamesReader}
             unreadAdapter={unreadAdapter}
             voicePresenceAdapter={voicePresenceAdapter}
             refreshSession={mobileGatewaySession.refresh}

@@ -3,11 +3,9 @@ import {
   validateServerIcon,
   useCreateCategory,
   useCreateServer,
-  useMoveChannel,
   useServerList,
   useServerDetail,
   useServerUnreadSnapshots,
-  useVoicePresence,
   type VoicePresenceAdapter,
   serverInitials,
   type ServerIconUpload,
@@ -15,6 +13,11 @@ import {
   type ServerChannel,
   type ServerSummary,
   type ServersAdapter,
+  type RoleMembersAdapter,
+  type RolesAdapter,
+  type MemberRolesAdapter,
+  type ProfileNamesReader,
+  type ModerationAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type ServerUnreadSnapshot,
@@ -27,8 +30,12 @@ import { CreateChannelForm } from './CreateChannelForm';
 import { EditChannelForm } from './EditChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
-import { VoicePresenceList } from './VoicePresenceList';
+import { ChannelGroups } from './ChannelGroups';
+import { DefaultRolePanel } from './DefaultRolePanel';
+import { RolesPanel } from './RolesPanel';
+import { MemberRolesEntry } from './MemberRolesEntry';
 import { ModerationPanel } from './ModerationPanel';
+import { useNavigationVisibility } from '../../core/useNavigationVisibility';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -163,7 +170,7 @@ export function CreateServer({
   created,
 }: AdapterProps & {
   cancel: () => void;
-  created: (server: ServerDetail) => void;
+  created: (server: ServerSummary) => void;
 }) {
   const form = useCreateServer(created, adapter);
   const [previewUrl, setPreviewUrl] = useState<string>();
@@ -221,6 +228,11 @@ export function CreateServer({
 export function ServerDetails({
   id,
   adapter,
+  rolesAdapter,
+  roleMemberNamesReader,
+  memberRolesAdapter,
+  profileNamesReader,
+  moderationAdapter,
   back,
   openChannel,
   invitationsAdapter,
@@ -229,6 +241,11 @@ export function ServerDetails({
   refreshSession,
 }: AdapterProps & {
   id: string;
+  rolesAdapter: RolesAdapter & RoleMembersAdapter;
+  roleMemberNamesReader?: ProfileNamesReader;
+  memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
+  profileNamesReader?: ProfileNamesReader;
+  moderationAdapter?: ModerationAdapter;
   back: () => void;
   openChannel: (channelId: string) => void;
   invitationsAdapter?: InvitationsAdapter;
@@ -236,10 +253,12 @@ export function ServerDetails({
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession?: RefreshSessionHandler;
 }) {
-  const state = useServerDetail(id, adapter);
+  const active = useNavigationVisibility();
+  const state = useServerDetail(id, adapter, { active });
   const unread = useServerUnreadSnapshots([id], unreadAdapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [creatingCategory, setCreatingCategory] = useState(false);
+  const [showDefaultRole, setShowDefaultRole] = useState(false);
   const [confirmation, setConfirmation] = useState('');
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(
     null,
@@ -314,6 +333,16 @@ export function ServerDetails({
                   name={state.data.name}
                 />
               </span>
+              <RolesPanel
+                serverId={state.data.id}
+                adapter={rolesAdapter}
+                namesReader={roleMemberNamesReader}
+              />
+              <MemberRolesEntry
+                serverId={state.data.id}
+                adapter={memberRolesAdapter}
+                profileNamesReader={profileNamesReader}
+              />
               <button
                 className="servers-primary"
                 onClick={() => {
@@ -336,8 +365,30 @@ export function ServerDetails({
                   ＋ Crear categoría
                 </button>
               )}
+              <button type="button" onClick={() => setShowDefaultRole(true)}>
+                Rol predeterminado
+              </button>
             </div>
           </header>
+          {moderationAdapter && (
+            <ModerationPanel
+              serverId={state.data.id}
+              adapter={moderationAdapter}
+              enabled={state.data.canBanMembers === true && !state.error}
+              refreshNavigation={state.retry}
+            />
+          )}
+          {showDefaultRole && (
+            <div className="default-role-panel-host">
+              <button type="button" onClick={() => setShowDefaultRole(false)}>
+                Cerrar rol predeterminado
+              </button>
+              <DefaultRolePanel
+                serverId={state.data.id}
+                adapter={rolesAdapter}
+              />
+            </div>
+          )}
           {confirmation && (
             <p className="servers-success" role="status">
               {confirmation}
@@ -405,14 +456,8 @@ export function ServerDetails({
               adapter={invitationsAdapter}
             />
           )}
-          {state.data.canModerateMembers && (
-            <ModerationPanel
-              key={state.data.id}
-              serverId={state.data.id}
-              adapter={adapter}
-            />
-          )}
           <ChannelGroups
+            disabled={state.stale}
             voicePresenceAdapter={
               state.error ? undefined : voicePresenceAdapter
             }
@@ -462,7 +507,8 @@ export function ChannelRoute({
   refreshSession: RefreshSessionHandler;
   back: () => void;
 }) {
-  const state = useServerDetail(serverId, serversAdapter);
+  const active = useNavigationVisibility();
+  const state = useServerDetail(serverId, serversAdapter, { active });
   const channel = state.data?.channels.find(({ id }) => id === channelId);
   return (
     <>
@@ -474,6 +520,8 @@ export function ChannelRoute({
           channelName={channel.name}
           channelId={channelId}
           adapter={messagesAdapter}
+          canManageMessages={state.data.canManageMessages === true}
+          refreshNavigation={state.retry}
           unreadAdapter={unreadAdapter}
           back={back}
         />
@@ -486,6 +534,7 @@ export function ChannelRoute({
       )}
       {state.data && channel?.kind === 'voice' && (
         <VoiceChannel
+          entryDisabled={state.stale}
           serverId={serverId}
           channelId={channelId}
           serverName={state.data.name}
@@ -744,194 +793,6 @@ function CreateCategoryForm({
         </div>
       </form>
     </section>
-  );
-}
-
-function ChannelGroups({
-  server,
-  adapter,
-  unread,
-  openChannel,
-  moved,
-  onDelete,
-  onEdit,
-  voicePresenceAdapter,
-  refreshSession,
-}: {
-  server: ServerDetail;
-  adapter: ServersAdapter;
-  unread?: ServerUnreadSnapshot;
-  onDelete: (channel: ServerChannel) => void;
-  onEdit: (channel: ServerChannel) => void;
-  openChannel: (channelId: string) => void;
-  moved: (channel: ServerChannel) => void;
-  voicePresenceAdapter?: VoicePresenceAdapter;
-  refreshSession?: RefreshSessionHandler;
-}) {
-  const unreadChannels = new Set(unread?.unreadChannelIds ?? []);
-  const presence = useVoicePresence(
-    server.id,
-    server.channels
-      .filter((channel) => channel.kind === 'voice')
-      .map((channel) => channel.id),
-    voicePresenceAdapter,
-    refreshSession,
-  );
-  const categories = server.categories ?? [];
-  const groups = [{ id: null, name: 'General' }, ...categories];
-  return (
-    <div className="server-channel-groups">
-      {presence.pageCount > 1 && (
-        <nav aria-label="Grupos de canales de voz">
-          <button
-            disabled={presence.page === 0}
-            onClick={() => presence.setPage(presence.page - 1)}
-          >
-            Anteriores
-          </button>
-          <span>
-            Grupo {presence.page + 1} de {presence.pageCount}
-          </span>
-          <button
-            disabled={presence.page + 1 === presence.pageCount}
-            onClick={() => presence.setPage(presence.page + 1)}
-          >
-            Siguientes
-          </button>
-        </nav>
-      )}
-      {groups.map((group) => (
-        <section key={group.id ?? 'general'}>
-          <h2>{group.name}</h2>
-          <ul>
-            {server.channels
-              .filter(
-                (channel) =>
-                  (channel.categoryId ?? null) === group.id &&
-                  (channel.kind !== 'voice' ||
-                    presence.visibleIds.includes(channel.id)),
-              )
-              .map((channel) => (
-                <ChannelEntry
-                  key={channel.id}
-                  serverId={server.id}
-                  channel={channel}
-                  categories={categories}
-                  canManageChannels={Boolean(server.canDeleteChannels)}
-                  unread={unreadChannels.has(channel.id)}
-                  adapter={adapter}
-                  openChannel={openChannel}
-                  moved={moved}
-                  onDelete={onDelete}
-                  onEdit={onEdit}
-                  presence={presence}
-                  voicePresenceAdapter={voicePresenceAdapter}
-                />
-              ))}
-          </ul>
-        </section>
-      ))}
-    </div>
-  );
-}
-
-function ChannelEntry({
-  serverId,
-  channel,
-  categories,
-  canManageChannels,
-  unread,
-  adapter,
-  openChannel,
-  moved,
-  onDelete,
-  onEdit,
-  presence,
-  voicePresenceAdapter,
-}: {
-  serverId: string;
-  channel: ServerChannel;
-  categories: ServerDetail['categories'];
-  canManageChannels: boolean;
-  unread: boolean;
-  adapter: ServersAdapter;
-  openChannel: (channelId: string) => void;
-  moved: (channel: ServerChannel) => void;
-  onDelete: (channel: ServerChannel) => void;
-  onEdit: (channel: ServerChannel) => void;
-  presence: ReturnType<typeof useVoicePresence>;
-  voicePresenceAdapter?: VoicePresenceAdapter;
-}) {
-  const placement = useMoveChannel(serverId, channel, moved, adapter);
-  const kindLabel = channel.kind === 'text' ? 'texto' : 'voz';
-  return (
-    <li>
-      <button
-        className="server-channel-button"
-        onClick={() => openChannel(channel.id)}
-        aria-label={
-          channel.kind === 'text'
-            ? `Abrir canal ${channel.name}${unread ? ', sin leer' : ''}`
-            : `Abrir canal de voz ${channel.name}`
-        }
-      >
-        <span aria-hidden="true">{channel.kind === 'text' ? '#' : '◖◗'}</span>
-        <strong>{channel.name}</strong>
-        <span aria-hidden="true">→</span>
-      </button>
-      {channel.kind === 'text' && unread && (
-        <span className="channel-unread-badge">Sin leer</span>
-      )}
-      {channel.kind === 'voice' && voicePresenceAdapter && (
-        <VoicePresenceList
-          state={presence.channels[channel.id]}
-          retry={presence.retry}
-        />
-      )}
-      {canManageChannels && (
-        <label className="server-channel-placement">
-          <span className="visually-hidden">Categoría de {channel.name}</span>
-          <select
-            aria-label={`Categoría de ${channel.name}`}
-            value={channel.categoryId ?? ''}
-            disabled={placement.busy}
-            onChange={(event) =>
-              void placement.move(event.target.value || null)
-            }
-          >
-            <option value="">General</option>
-            {categories.map((category) => (
-              <option key={category.id} value={category.id}>
-                {category.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {canManageChannels && (
-        <button
-          className="server-channel-edit"
-          aria-label={`Editar canal de ${kindLabel} ${channel.name}`}
-          onClick={() => onEdit(channel)}
-        >
-          Editar
-        </button>
-      )}
-      {canManageChannels && (
-        <button
-          className="server-channel-delete"
-          aria-label={`Eliminar canal de ${kindLabel} ${channel.name}`}
-          onClick={() => onDelete(channel)}
-        >
-          Eliminar
-        </button>
-      )}
-      {placement.error && (
-        <p className="servers-field-error" role="alert">
-          {placement.error}
-        </p>
-      )}
-    </li>
   );
 }
 

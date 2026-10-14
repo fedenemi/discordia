@@ -3,6 +3,16 @@
   "main": "expo-router/entry",
   "version": "0.1.0",
   "private": true,
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-modules-core",
+          "expo-image-picker"
+        ]
+      }
+    }
+  },
   "engines": {
     "node": ">=22 <23"
   },

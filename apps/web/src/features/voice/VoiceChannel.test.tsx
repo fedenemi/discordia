@@ -55,7 +55,7 @@ vi.mock('./voiceRoom', () => ({
 }));
 
 const back = vi.fn();
-function mount() {
+function mount(entryDisabled = false) {
   return render(
     <VoiceChannel
       serverId="server"
@@ -64,6 +64,7 @@ function mount() {
       channelName="Sala"
       refreshSession={vi.fn()}
       back={back}
+      entryDisabled={entryDisabled}
     />,
   );
 }
@@ -79,6 +80,13 @@ afterEach(() => {
 });
 
 describe('Web voice controls', () => {
+  it('disables entry while navigation cannot be refreshed', () => {
+    mount(true);
+    const join = screen.getByRole('button', { name: 'Unirme a voz' });
+    expect((join as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(join);
+    expect(runtime.attempts).toHaveLength(0);
+  });
   it('leaves without navigating, clears playback, ignores late state and allows a fresh join', async () => {
     mount();
     fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));

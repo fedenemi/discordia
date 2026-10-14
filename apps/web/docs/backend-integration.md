@@ -7,6 +7,12 @@ publishes an approved, versioned contract.
 
 ## Current readiness
 
+The member moderation panel consumes DIS-278 navigation/roster and DIS-212 ban
+contracts through Gateway. The [moderation guide](../../../docs/moderation-ui.md)
+owns the shared client contract, recovery rules, and current acceptance evidence.
+The active-ban section also consumes DIS-280 catalog and DIS-214 bodyless
+retained-ID revocation contracts through the same protected Gateway origin.
+
 Discordia already has persistence models, migrations, health checks, local
 Compose wiring, gateway routing and approved login, registration, recovery,
 session, and own-profile contracts. Web calls `POST /api/v1/users/sessions` and
@@ -27,8 +33,8 @@ Servers route through that adapter. The authenticated profile screen
 calls `GET /api/v1/users/me/profile` through the Gateway with the current access
 token and saves supplied name, description or avatar fields with multipart
 `PATCH` at the same path. Users now consumes the trusted identity supplied by
-Gateway, so no direct-service workaround is needed. Other product HTTP
-integrations remain pending. The DIS-272 unread controls are integrated through
+Gateway, so no direct-service workaround is needed. Other unimplemented product
+HTTP integrations remain pending. The DIS-272 unread controls are integrated through
 the existing authenticated Gateway `/ws`; service-to-Web acceptance remains
 with DIS-273, and other realtime capabilities remain pending.
 
@@ -41,6 +47,16 @@ acknowledges the immediate access fence; Communications and Notifications purge
 their data asynchronously. See [the UI decision](../../../docs/adr/0001-channel-deletion-ui.md).
 
 ## Category organization
+
+Navigation is the current member's authorized collection. A zero-role member
+without `view_channels` still opens server detail, with no category/channel
+metadata or entry controls and “No hay canales disponibles.” Shared owns a
+dedicated navigation watch through Gateway `/ws`, independent of unread scopes.
+Ready and role invalidations trigger serialized HTTP reads, including a follow-up
+for changes during a read; there is no polling. Hidden tabs retire the watch and
+return establishes a new baseline. Transient failures mark entries stale and
+disable entry; confirmed denial clears protected metadata. See the
+[canonical navigation contract](../../../../discordia-infra/docs/contracts/server-navigation-v1.md).
 
 Web reads the complete category collection and each channel's `category_id` and
 `version` from protected server navigation. The shared adapter rejects navigation
@@ -57,6 +73,113 @@ General. The capability only controls presentation: Servers authorizes each
 request. Moves are not retried automatically, and a conflict leaves the current
 grouping visible until navigation is refreshed. Live persistence after reload
 still requires the DIS-221 Servers contract through Gateway.
+
+## Server roles (DIS-176)
+
+### Permission editing (DIS-180)
+
+DIS-180 adds permission editing to this panel through Shared's
+`useRolePermissionEditor` owner, which composes `useEditRolePermissions` and
+the existing versioned Gateway permission `PUT`. The owner remains mounted
+outside the dialog presentation and is retired on server, adapter, or logical
+login replacement. Each row action uses role UUID identity, and the editor
+shows all ten explicit grants. Dirty state follows the Shared hook's current
+baseline, including a newer catalog revision after an older save acknowledgement.
+Servers remains authoritative for permission checks and the own-administrator
+safeguard. Conflicts, uncertain outcomes, and newer catalog observations
+preserve the draft until a fresh catalog read is explicitly used to rebase it.
+A polite save announcement remains distinct from a failed follow-up catalog
+refresh. The 52-case executable suite is
+[RolesPanel.permissions.test.tsx](../src/features/servers/RolesPanel.permissions.test.tsx);
+the [role UI guide](../../../docs/roles-ui.md#permission-editor-dis-180)
+documents recovery and acceptance. Its source tests use controlled adapters
+and real Shared hooks. Browser permission acceptance and fresh two-assignee
+capability reads passed on 2026-10-10; see the
+[runtime evidence](../../../docs/roles-ui.md#dis-180-runtime-acceptance-2026-10-10).
+No Gateway contract changes are needed.
+
+### Member assignment (DIS-184)
+
+DIS-184 adds a separate **Roles de miembros** panel to Web server detail.
+Partial roster refreshes retain unrelated omitted members, but an explicitly
+observed replacement membership for the same user retires the old selection
+and its protected observations. Select the replacement explicitly for fresh
+reads; role commands continue to use membership IDs.
+`main.tsx` constructs the existing Gateway role adapter and Users
+`createGatewayProfileNamesReader` once from `VITE_API_BASE_URL`, then forwards
+them through App and server navigation. The panel composes Shared catalog,
+member-list, assignment, and name-resolution hooks. It selects and mutates by
+membership ID, shows the membership ID beside display names, and preserves
+Servers' permission presentation without calculating grants from role metadata.
+These changes use existing Gateway and Users contracts; they add no endpoint,
+schema, environment variable, or migration. Focused component and navigation
+results are recorded in the [DIS-184 handoff](../../../docs/dis184-test-handoff.md).
+Fresh Gateway tests and Web grant/removal, overlap, denial, keyboard focus,
+partial replacement, two-Web-client refresh, and persistence checks pass in
+[runtime acceptance](../../../docs/dis184-runtime-acceptance.md). Restart
+persistence required re-authentication and explicit read recovery. Corrected
+Android emulator checks now pass within the recorded TalkBack/platform limits.
+Android↔Web explicit UI refresh now passes in both directions; Gateway logs
+verify the current membership ID, and overlapping permission remains granted
+after removal of one contributing role. The final Web entry extraction passes
+live keyboard wrapping and Escape focus return. Hardware-touch TalkBack passes
+within the runtime record's limits; physical-device and human-listening
+acceptance remain pending.
+
+After an uncertain pair mutation, a failed, stale, or partial assignment read
+keeps commands disabled. A fresh complete read enables a new explicit command
+while the prior uncertainty and mutation error stay visible; refresh does not
+acknowledge or repeat the mutation.
+
+Server detail opens a Web role panel for catalog reads and role creation. The
+shared Gateway adapter sends `GET` and `POST` to
+`/api/v1/servers/{server_id}/roles` with the existing access token; `main.tsx`
+constructs it once from `VITE_API_BASE_URL` and passes it through the server screens. Servers
+owns the catalog, the returned role fields, and create authorization. The panel
+does not infer permission from role names or navigation hints; a `403` is shown
+as safe feedback. It displays the role acknowledged by the create response alongside the
+loaded catalog pages, keeps pagination state separate, and requires explicit
+acknowledgement before retrying an uncertain POST. It does not retry
+automatically.
+
+The panel and its navigation test sources are
+[RolesPanel.test.tsx](../src/features/servers/RolesPanel.test.tsx) and
+[ServersScreen.roles.test.tsx](../src/features/servers/ServersScreen.roles.test.tsx).
+DIS-176's browser walkthrough and live Gateway acceptance are pending; test
+source or a successful adapter check alone does not establish that evidence.
+See the [role UI guide](../../../docs/roles-ui.md),
+[shared role guide](../../../docs/roles-shared.md), and
+[Servers ADR 0007](../../../../discordia-servers/docs/adr/0007-role-administration-contract.md)
+for presentation, adapter behavior, and the canonical authorization contract.
+
+### Named role-member read (DIS-196)
+
+Each role row can explicitly read its current assignments through
+`GET /api/v1/servers/{server_id}/roles/{role_id}/members?limit=50`. The Shared
+member hook preserves Servers order and membership IDs, then resolves distinct
+returned account IDs through the separate Users profile-name reader. Missing or
+failed names keep the assignment visible with **Nombre no disponible** and its
+account ID. Member refresh, one-page continuation, and name-only retry remain
+separate actions. Replacing the Users reader cancels its old name work without
+repeating a valid member request; terminal catalog or member access loss hides
+the selected member view and retires both reads.
+
+The production reader is built once beside the role adapter from
+`VITE_API_BASE_URL` and passed through the server screens. Automated UI coverage
+is in [RolesPanel.members.test.tsx](../src/features/servers/RolesPanel.members.test.tsx).
+See the [named member UI and lifecycle guide](../../../docs/roles-ui.md#named-member-view)
+and [Shared contract and read diagram](../../../docs/roles-shared.md#named-role-member-state).
+
+DIS-192 adds deletion from the existing panel through Shared's
+`useRoleDeletionPresentation` (which owns `useDeleteRole`) and
+`RolesAdapter.delete`. The Gateway request still carries only the captured
+role UUID and observed version; the exact-name confirmation remains local to
+the panel. An empty `204` filters the acknowledged UUID immediately and remains
+a successful deletion if the follow-up catalog read fails. A denial preserves
+the role; conflicts require a fresh catalog read and review; `404`, absence, or
+an unavailable result never count as deletion success. The focused Web role
+suite covers these outcomes; installed-browser acceptance is recorded in the
+[DIS-192 verification handoff](../../../docs/role-deletion-tests.md).
 
 ## Registration response recovery
 
@@ -82,6 +205,13 @@ Gateway edge policy and the cross-client rationale are recorded in
 [Gateway ADR 0005](../../../../discordia-gateway/docs/adr/0005-registration-outcome-recovery.md).
 
 ## Server creation and optional icons
+
+An accepted 201 or replay 200 supplies a server summary for navigation. The
+creation response is not a channel-navigation snapshot: the detail screen
+loads categories and current channel metadata with the existing protected GET.
+If that read fails, its retry reads detail again without repeating the POST.
+Malformed creation acknowledgements still retain the original request identity
+because they cannot establish whether the write committed.
 
 The shared adapter sends server creation through Gateway with the active bearer
 token. It preserves the existing JSON request for iconless creation and sends
@@ -170,15 +300,15 @@ compatibility, and Web/Android verification commands.
 
 ## Temporary member moderation
 
-The shared Servers adapter reads
+The shared moderation adapter reads
 `GET /api/v1/servers/{server_id}/moderation/members` through Gateway. The page is
 non-cacheable and contains only the current moderator's eligible targets,
-`membership_id`, and the active mute's ID and expiry when one exists. It is not a
-directory or a permission grant. The adapter resolves the page's `user_id` values
-in one `POST /api/v1/users/profile-names` request; an unavailable profile is shown
-with a safe generic label rather than exposing a raw identifier.
+`membership_id`, the current access version, and the active mute's ID and expiry
+when one exists. It is not a directory or a permission grant. The adapter
+resolves the page's `user_id` values through the bounded Users name lookup; a row
+without an available name cannot be selected.
 
-`can_moderate_members` from server navigation controls whether the browser shows
+`can_ban_members` from server navigation controls whether the browser shows
 the moderation panel. Servers remains authoritative: the panel must handle safe
 feedback from current `401`, `403`, `404`, `409`, `422`, network, and malformed
 response outcomes, and a user can explicitly refresh the member page after an
@@ -237,6 +367,14 @@ request body. `200` (existing member) and `201` (new member) navigate to the
 server. Servers uses the same `404` for invalid links and bans; Web cannot reveal
 which condition applies. The page offers an explicit Android handoff to the
 native `discordia://invite` route. See the [Web joining decision](../../../docs/adr/0004-web-invitation-entry.md).
+
+## Message deletion
+
+Both clients consume Servers' `can_manage_messages` navigation hint and the
+existing Communications deletion command, acknowledgement, and tombstones.
+Shared owns selection, confirmation state, serialized mutations, and complete
+history reconciliation; each platform presents its menu and modal controls.
+See [message deletion behavior and acceptance](../../../docs/message-deletion.md).
 
 ## Unread indicators
 
@@ -325,23 +463,43 @@ service code.
 
 ## Transport decision
 
-| Need                                           | Intended transport                                            | Current state                                                          |
-| ---------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Sign in, register, or recover access           | Versioned HTTP through the gateway                            | Integrated through Gateway                                             |
-| Read the current profile                       | Versioned HTTP through the gateway                            | Integrated and verified locally                                        |
-| Save the current profile                       | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                                  |
-| Create or open a server                        | Versioned HTTP through the gateway                            | Web/Gateway icon storage verified; physical Android acceptance pending |
-| Create text or voice channel metadata          | Versioned HTTP through the gateway                            | Integrated and verified locally                                        |
-| Create categories and move channels            | Versioned HTTP through the gateway                            | Client integrated; live persistence pending                            |
-| Load server and channel unread indicators      | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                          |
-| Change a role or load a remote list or history | Versioned HTTP through the gateway                            | Frontend integration pending                                           |
-| Deliver a live channel message                 | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required              |
-| Deliver voice room changes and call signaling  | Authenticated WebSocket through the gateway to Communications | Web wired and locally verified                                         |
-| Send audio frames                              | Peer-to-peer WebRTC                                           | Two local browsers received RTP; STUN/TURN pending                     |
-| Notify a user away from the app                | Notification provider owned by Notifications                  | Push and browser delivery contract pending                             |
+| Need                                          | Intended transport                                            | Current state                                                                                                   |
+| --------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Sign in, register, or recover access          | Versioned HTTP through the gateway                            | Integrated through Gateway                                                                                      |
+| Read the current profile                      | Versioned HTTP through the gateway                            | Integrated and verified locally                                                                                 |
+| Save the current profile                      | Versioned multipart HTTP through the gateway                  | Integrated; manual acceptance pending                                                                           |
+| Create or open a server                       | Versioned HTTP through the gateway                            | Web/Gateway icon storage verified; physical Android acceptance pending                                          |
+| Create text or voice channel metadata         | Versioned HTTP through the gateway                            | Integrated and verified locally                                                                                 |
+| Create categories and move channels           | Versioned HTTP through the gateway                            | Client integrated; live persistence pending                                                                     |
+| Load server and channel unread indicators     | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                                                                   |
+| Select a role as the default for future joins | Versioned HTTP through the gateway                            | Default-role panel integrated; prior browser acceptance passed, current combined verification pending (DIS-188) |
+| Deliver a live channel message                | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required                                                       |
+| Deliver voice room changes and call signaling | Authenticated WebSocket through the gateway to Communications | Web wired and locally verified                                                                                  |
+| Send audio frames                             | Peer-to-peer WebRTC                                           | Two local browsers received RTP; STUN/TURN pending                                                              |
+| Notify a user away from the app               | Notification provider owned by Notifications                  | Push and browser delivery contract pending                                                                      |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
+
+## Default-role selection
+
+The server-detail setting uses the shared `useDefaultRole` hook and
+`RolesAdapter`. Web production composition creates the Gateway adapter from the
+existing `VITE_API_BASE_URL`; fixture-only compositions can omit it. The panel
+uses role IDs for selection, offers an explicit save, and relies on Servers to
+authorize each mutation. Its displayed current default comes from a confirmed
+catalog read. An unresolved catalog, save acknowledgement, post-save refresh
+failure, and uncertain save outcome remain separate states. See the
+[shared role guide](../../../docs/roles-shared.md#web-and-android-setting-panels)
+for the presentation and recovery contract.
+
+Panel and server-detail navigation coverage is present in the [panel tests](../src/features/servers/DefaultRolePanel.test.tsx)
+and [navigation tests](../src/features/servers/DefaultRoleNavigation.test.tsx).
+No browser runtime acceptance is recorded yet. Verification still needs to
+exercise an authorized selection and reopen, ordinary-member denial, read and
+mutation failures, narrow layout and keyboard access, and the integrated
+invitation join that proves a new member receives the selected role. Existing
+members must remain unchanged.
 
 ## Mock-first workflow
 
@@ -399,3 +557,17 @@ Browser CORS approval belongs to the gateway. Do not add direct-service origins
 or browser workarounds in the client. Keep keyboard focus available during every
 remote state, make retries accessible, and close/reconnect a socket according to
 the approved browser lifecycle contract rather than component re-renders.
+
+## Role deletion integration (DIS-192)
+
+The [deletion acceptance suite](../src/features/servers/RolesPanel.deletion.test.tsx)
+exercises the implemented panel with real Shared hooks and the existing
+RolesAdapter boundary. Exact-name consent, UUID/version targeting, pending
+controls, safe feedback, conflict/uncertainty recovery, cumulative deletion
+filtering, and scope retirement are covered. See the
+[test handoff](../../../docs/role-deletion-tests.md) for command results and
+the rebuilt browser recovery walkthrough. It observed an actual member denial,
+later-page recovery after both real conflicts, fresh consent after controlled
+uncertainty, and terminal feedback across closing and reopening. The report
+distinguishes these observations from injected failures and other platforms'
+evidence limits. The existing catalog/create suite is unchanged.

@@ -1,3 +1,5 @@
+import type { NavigationLiveAdapter } from './navigationLive';
+
 /** Screen-facing server data. Gateway transport remains a separate integration. */
 export type ServerSummary = Readonly<{
   id: string;
@@ -27,25 +29,11 @@ export type ServerDetail = ServerSummary &
     channels: readonly ServerChannel[];
     /** A current UI hint; Servers rechecks permission when deletion is requested. */
     canDeleteChannels?: boolean;
-    /** A current UI hint; Servers rechecks moderation authority for every command. */
-    canModerateMembers?: boolean;
+    /** Presentation only; Communications checks current authority on every deletion. */
+    canManageMessages?: boolean;
+    /** Presentation only; Servers rechecks current authority and target hierarchy. */
+    canBanMembers?: boolean;
   }>;
-
-export type CurrentMemberMute = Readonly<{ id: string; expiresAt: string }>;
-export type ModeratableMember = Readonly<{
-  membershipId: string;
-  displayName: string;
-  currentMute: CurrentMemberMute | null;
-}>;
-export type ModeratableMemberPage = Readonly<{
-  members: readonly ModeratableMember[];
-  nextCursor: string | null;
-}>;
-export type ApplyMemberMuteInput = Readonly<{
-  requestId: string;
-  expiresAt: string;
-  reason?: string;
-}>;
 
 export type ServerIconUpload =
   | Readonly<{
@@ -76,7 +64,7 @@ const SERVER_ICON_MIME_TYPES = new Set([
   'image/webp',
 ]);
 
-/** Create a client id for one logical server creation, not for each retry. */
+/** Create a client id for one logical command, not for each retry. */
 export function createServerRequestId(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
@@ -105,9 +93,11 @@ export type UpdateChannelInput = Readonly<{
 }>;
 
 export type ServersAdapter = Readonly<{
+  navigationLive?: NavigationLiveAdapter;
   list(cursor?: string | null): Promise<ServerPage>;
   open(id: string): Promise<ServerDetail>;
-  create(input: CreateServerInput): Promise<ServerDetail>;
+  /** Creation confirms identity; open reads authoritative navigation separately. */
+  create(input: CreateServerInput): Promise<ServerSummary>;
   createCategory(serverId: string, name: string): Promise<ServerCategory>;
   createChannel(
     serverId: string,
@@ -129,26 +119,13 @@ export type ServersAdapter = Readonly<{
     channelId: string,
     confirmName: string,
   ): Promise<void>;
-  listModeratableMembers?(
-    serverId: string,
-    cursor?: string | null,
-  ): Promise<ModeratableMemberPage>;
-  applyMemberMute?(
-    serverId: string,
-    membershipId: string,
-    input: ApplyMemberMuteInput,
-  ): Promise<CurrentMemberMute & Readonly<{ membershipId: string }>>;
-  revokeMemberMute?(
-    serverId: string,
-    membershipId: string,
-    muteId: string,
-  ): Promise<void>;
 }>;
 
 export class ServerError extends Error {
   constructor(
     message: string,
     public readonly outcomeUncertain = false,
+    public readonly accessDenied = false,
   ) {
     super(message);
     this.name = 'ServerError';

@@ -126,7 +126,7 @@ async function press(label: string) {
     action();
   });
 }
-async function mount(channelId = 'voice-1', back = vi.fn()) {
+async function mount(channelId = 'voice-1', back = vi.fn(), entryDisabled = false) {
   await act(async () => {
     root = createRoot({ textComponentTypes: ['Text'] });
     root.render(
@@ -136,6 +136,7 @@ async function mount(channelId = 'voice-1', back = vi.fn()) {
         channelId={channelId}
         channelName="Sala"
         back={back}
+        entryDisabled={entryDisabled}
       />,
     );
   });
@@ -151,6 +152,14 @@ afterEach(async () => {
 });
 
 describe('Android voice screen', () => {
+  it('disables entry while navigation cannot be refreshed', async () => {
+    await mount('voice-1', vi.fn(), true);
+    const join = root.container.queryAll(
+      node => node.type === 'Pressable' && text(node, 'Unirme a voz'),
+    )[0];
+    expect(join.props.disabled).toBe(true);
+    expect(runtime.attempts).toHaveLength(0);
+  });
   it('leaves without navigating or accepting late events and permits a fresh join', async () => {
     const back = vi.fn();
     await mount('voice-1', back);

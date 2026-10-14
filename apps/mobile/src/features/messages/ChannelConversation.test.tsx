@@ -66,6 +66,7 @@ vi.mock('react-native', () => {
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
     Platform: { OS: 'android' },
     Pressable: host('Pressable'),
+    Modal: host('Modal'),
     ScrollView: ScrollHost,
     Text: host('Text'),
     TextInput: host('TextInput'),
@@ -662,6 +663,7 @@ describe('Android message editing controls', () => {
       nativeEvent: { layout: { y, height, x: 0, width: 320 } },
     });
     try {
+      await settle(() => press(view.container, 'Acciones del mensaje 1'));
       await settle(() => {
         viewport.props.onLayout(layout(0, 400));
         list.props.onLayout(layout(40, 800));
@@ -753,15 +755,19 @@ describe('Android message editing controls', () => {
     try {
       expect(
         view.container.queryAll(
-          node => node.type === 'Text' && node.children.join('') === 'Editar mensaje',
+          node =>
+            node.type === 'Pressable' &&
+            node.props.accessibilityLabel === 'Acciones del mensaje 1',
         ),
       ).toHaveLength(1);
       await settle(() => input(view.container).props.onChangeText('New draft'));
+      await settle(() => press(view.container, 'Acciones del mensaje 1'));
       await settle(() => press(view.container, 'Editar mensaje'));
       expect(editorInput().props.value).toBe('Original');
       await settle(() => editorInput().props.onChangeText('Discard'));
       await settle(() => press(view.container, 'Cancelar'));
       expect(edit).not.toHaveBeenCalled();
+      await settle(() => press(view.container, 'Acciones del mensaje 1'));
       await settle(() => press(view.container, 'Editar mensaje'));
       await settle(() => editorInput().props.onChangeText(' '));
       await settle(() => press(view.container, 'Guardar'));

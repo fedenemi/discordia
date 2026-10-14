@@ -8,343 +8,280 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearActiveSession,
-  mockChannelMessagesAdapter,
-  mockServersAdapter,
-  ServerError,
-  setAuthenticatedUser,
-  type ServersAdapter,
+  setActiveSession,
+  ModerationError,
 } from '@discordia/shared';
+import {
+  adapterFixture,
+  page,
+  serverId,
+  session,
+} from '../../../../../packages/shared/src/moderation/testFixtures';
 import { ModerationPanel } from './ModerationPanel';
-import { ServersScreen } from './ServersScreen';
 
-const serverId = '10000000-0000-4000-8000-000000000001';
-const membershipId = '20000000-0000-4000-8000-000000000001';
-const secondMembershipId = '20000000-0000-4000-8000-000000000002';
-const muteId = '30000000-0000-4000-8000-000000000001';
-const expiresAt = '2026-10-06T12:15:00.000Z';
-const user = { displayName: 'Moderadora', email: 'moderator@example.test' };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((complete) => {
-    resolve = complete;
-  });
-  return { promise, resolve };
-}
-
-function service(canModerateMembers: boolean) {
-  const listModeratableMembers = vi.fn().mockResolvedValue({
-    members: [
-      {
-        membershipId,
-        displayName: 'Ana',
-        currentMute: null,
-      },
-    ],
-    nextCursor: null,
-  });
-  const applyMemberMute = vi.fn().mockResolvedValue({
-    id: muteId,
-    membershipId,
-    expiresAt,
-  });
-  const revokeMemberMute = vi.fn().mockResolvedValue(undefined);
-  const adapter = {
-    ...mockServersAdapter,
-    open: vi.fn().mockResolvedValue({
-      id: serverId,
-      name: 'La Taberna',
-      channels: [],
-      canDeleteChannels: false,
-      canModerateMembers,
-    }),
-    listModeratableMembers,
-    applyMemberMute,
-    revokeMemberMute,
-  } as unknown as ServersAdapter;
-  return {
-    adapter,
-    listModeratableMembers,
-    applyMemberMute,
-    revokeMemberMute,
-  };
-}
-
-function show(adapter: ServersAdapter) {
-  render(
-    <ServersScreen
-      user={user}
-      profile={vi.fn()}
-      logout={vi.fn()}
-      logoutBusy={false}
-      logoutError=""
-      refreshSession={vi.fn().mockResolvedValue(undefined)}
-      adapter={adapter}
-      messagesAdapter={mockChannelMessagesAdapter}
-    />,
-  );
-}
-
+const refresh = vi.fn();
 beforeEach(() => {
-  clearActiveSession();
-  setAuthenticatedUser(user);
-  window.history.replaceState(null, '', `/home#server/${serverId}`);
+  setActiveSession(session);
+  refresh.mockReset();
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open');
+  };
 });
-
 afterEach(() => {
   cleanup();
-  vi.unstubAllGlobals();
+  clearActiveSession();
 });
-
-describe('Web temporary member moderation', () => {
-  it('does not expose member data or actions without the current capability', async () => {
-    const current = service(false);
-    show(current.adapter);
-
-    await screen.findByRole('heading', { name: 'La Taberna' });
-    expect(screen.queryByRole('heading', { name: 'Moderación' })).toBeNull();
-    expect(current.listModeratableMembers).not.toHaveBeenCalled();
-  });
-
-  it('shows member loading, error, manual refresh, and recovery states', async () => {
-    const pending = deferred<{
-      members: {
-        membershipId: string;
-        displayName: string;
-        currentMute: null;
-      }[];
-      nextCursor: null;
-    }>();
-    const current = service(true);
-    current.listModeratableMembers
-      .mockReset()
-      .mockReturnValueOnce(pending.promise)
-      .mockRejectedValueOnce(new Error('private upstream details'))
-      .mockResolvedValueOnce({
-        members: [{ membershipId, displayName: 'Ana', currentMute: null }],
-        nextCursor: null,
-      });
-    show(current.adapter);
-
-    expect(await screen.findByText('Cargando miembros…')).toBeInTheDocument();
-    pending.resolve({ members: [], nextCursor: null });
-    await screen.findByRole('button', { name: 'Actualizar miembros' });
+async function open(adapter = adapterFixture()) {
+  const view = render(
+    <ModerationPanel
+      serverId={serverId}
+      adapter={adapter}
+      enabled
+      refreshNavigation={refresh}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Moderación' }));
+  await screen.findByText('Alex');
+  return { ...view, adapter };
+}
+const select = () =>
+  fireEvent.click(screen.getByRole('button', { name: 'Banear a Alex' }));
+describe('Web moderation panel', () => {
+  it('applies a temporary mute from the shared moderation workspace', async () => {
+    const { adapter } = await open();
     fireEvent.click(
-      screen.getByRole('button', { name: 'Actualizar miembros' }),
+      screen.getByRole('button', { name: 'Aplicar mute a Alex' }),
     );
     expect(
-      await screen.findByText('No pudimos cargar los miembros.'),
-    ).toBeInTheDocument();
-    expect(screen.queryByText('private upstream details')).toBeNull();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Reintentar miembros' }),
-    );
-    expect(await screen.findByText('Ana')).toBeInTheDocument();
-    expect(current.listModeratableMembers).toHaveBeenCalledTimes(3);
-  });
-
-  it('blocks invalid duration and applies a positive duration to the selected member', async () => {
-    const current = service(true);
-    show(current.adapter);
-
-    expect(
-      await screen.findByRole('heading', { name: 'Moderación' }),
-    ).toBeInTheDocument();
-    await waitFor(() =>
-      expect(current.listModeratableMembers).toHaveBeenCalledWith(serverId),
-    );
-    expect(screen.getByText('Ana')).toBeInTheDocument();
-    expect(screen.queryByText(membershipId)).toBeNull();
-
-    const duration = screen.getByLabelText('Duración del mute en minutos');
-    fireEvent.change(duration, { target: { value: '0' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Aplicar mute' }));
-    expect(current.applyMemberMute).not.toHaveBeenCalled();
-    expect(
-      screen.getByText('Ingresá una duración mayor que cero.'),
-    ).toBeInTheDocument();
-
-    fireEvent.change(duration, { target: { value: '15' } });
-    const beforeApply = Date.now();
-    fireEvent.click(screen.getByRole('button', { name: 'Aplicar mute' }));
-    await waitFor(() => expect(current.applyMemberMute).toHaveBeenCalledOnce());
-    const afterApply = Date.now();
-    const [calledServer, calledMembership, input] =
-      current.applyMemberMute.mock.calls[0];
-    expect(calledServer).toBe(serverId);
-    expect(calledMembership).toBe(membershipId);
-    expect(Date.parse(input.expiresAt)).toBeGreaterThanOrEqual(
-      beforeApply + 15 * 60_000,
-    );
-    expect(Date.parse(input.expiresAt)).toBeLessThanOrEqual(
-      afterApply + 15 * 60_000,
-    );
-    expect(input.requestId).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
-    );
-    expect(await screen.findByText(/Mute vigente hasta/)).toBeInTheDocument();
-  });
-
-  it('loads another page and applies the mute to the explicitly selected member', async () => {
-    const current = service(true);
-    current.listModeratableMembers
-      .mockReset()
-      .mockResolvedValueOnce({
-        members: [{ membershipId, displayName: 'Ana', currentMute: null }],
-        nextCursor: 'page-2',
-      })
-      .mockResolvedValueOnce({
-        members: [
-          {
-            membershipId: secondMembershipId,
-            displayName: 'Bea',
-            currentMute: { id: muteId, expiresAt },
-          },
-        ],
-        nextCursor: null,
-      });
-    show(current.adapter);
-
-    await screen.findByText('Ana');
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Cargar más miembros' }),
-    );
-    expect(await screen.findByText('Bea')).toBeInTheDocument();
-    expect(current.listModeratableMembers).toHaveBeenNthCalledWith(
-      2,
-      serverId,
-      'page-2',
-    );
-    fireEvent.change(screen.getByLabelText('Miembro'), {
-      target: { value: secondMembershipId },
+      screen.getByRole('dialog', { name: 'Aplicar mute temporal' }),
+    ).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Duración del mute en minutos'), {
+      target: { value: '30' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Aplicar mute' }));
-
-    await waitFor(() => expect(current.applyMemberMute).toHaveBeenCalledOnce());
-    expect(current.applyMemberMute.mock.calls[0][1]).toBe(secondMembershipId);
-    expect(screen.getByText(/Mute vigente hasta/)).toHaveTextContent(
-      new Date(expiresAt).toLocaleString('es-AR'),
-    );
+    await screen.findByText('Mute aplicado correctamente.');
+    expect(vi.mocked(adapter.applyMute).mock.calls[0][1]).toMatchObject({
+      membershipId: page.members[0].membershipId,
+      reason: null,
+    });
   });
-
-  it('refreshes after deterministic errors without offering an idempotent retry', async () => {
-    const current = service(true);
-    current.listModeratableMembers
-      .mockResolvedValueOnce({
-        members: [{ membershipId, displayName: 'Ana', currentMute: null }],
-        nextCursor: null,
-      })
-      .mockResolvedValueOnce({
-        members: [
-          {
-            membershipId: secondMembershipId,
-            displayName: 'Bea',
-            currentMute: null,
-          },
-        ],
-        nextCursor: null,
-      });
-    current.applyMemberMute.mockRejectedValueOnce(
-      new ServerError('El mute cambió. Actualizá los miembros.'),
-    );
-    show(current.adapter);
-    await screen.findByText('Ana');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Aplicar mute' }));
-
-    expect(
-      await screen.findByText('El mute cambió. Actualizá los miembros.'),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: 'Reintentar mute' }),
-    ).toBeNull();
-    await waitFor(() =>
-      expect(current.listModeratableMembers).toHaveBeenCalledTimes(2),
-    );
-    expect(await screen.findByText('Bea')).toBeInTheDocument();
-  });
-
-  it('uses a valid UUID when the browser randomUUID API is unavailable', async () => {
-    vi.stubGlobal('crypto', {});
-    const current = service(true);
-    show(current.adapter);
-    await screen.findByText('Ana');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Aplicar mute' }));
-
-    await waitFor(() => expect(current.applyMemberMute).toHaveBeenCalledOnce());
-    expect(current.applyMemberMute.mock.calls[0][2].requestId).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
-    );
-  });
-
-  it('revalidates the selected member when the server changes', async () => {
-    const current = service(true);
-    current.listModeratableMembers
-      .mockReset()
-      .mockResolvedValueOnce({
-        members: [{ membershipId, displayName: 'Ana', currentMute: null }],
-        nextCursor: null,
-      })
-      .mockResolvedValueOnce({
-        members: [
-          {
-            membershipId: secondMembershipId,
-            displayName: 'Bea',
-            currentMute: null,
-          },
-        ],
-        nextCursor: null,
-      });
-    const rendered = render(
-      <ModerationPanel serverId={serverId} adapter={current.adapter} />,
-    );
-    await screen.findByText('Ana');
-
-    rendered.rerender(
+  it('hides the entry without a current capability and does not fetch members', () => {
+    const adapter = adapterFixture();
+    render(
       <ModerationPanel
-        serverId="10000000-0000-4000-8000-000000000002"
-        adapter={current.adapter}
+        serverId={serverId}
+        adapter={adapter}
+        enabled={false}
+        refreshNavigation={refresh}
       />,
     );
-
-    expect(await screen.findByText('Bea')).toBeInTheDocument();
-    expect(screen.getByLabelText('Miembro')).toHaveValue(secondMembershipId);
+    expect(screen.queryByRole('button', { name: 'Moderación' })).toBeNull();
+    expect(adapter.list).not.toHaveBeenCalled();
   });
-
-  it('keeps one request identity after an uncertain result and revokes the exact mute', async () => {
-    const current = service(true);
-    current.applyMemberMute
-      .mockRejectedValueOnce(
-        new ServerError('No pudimos confirmar el resultado.', true),
-      )
-      .mockResolvedValueOnce({ id: muteId, membershipId, expiresAt });
-    show(current.adapter);
-    await screen.findByText('Ana');
-    fireEvent.change(screen.getByLabelText('Duración del mute en minutos'), {
-      target: { value: '15' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Aplicar mute' }));
+  it('requires confirmation and preserves cancel without an API mutation', async () => {
+    const { adapter } = await open();
+    select();
     expect(
-      await screen.findByRole('button', { name: 'Reintentar mute' }),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Reintentar mute' }));
-    await waitFor(() =>
-      expect(current.applyMemberMute).toHaveBeenCalledTimes(2),
+      screen.getByRole('dialog', { name: 'Confirmar baneo' }),
+    ).toBeTruthy();
+    expect(screen.getByText(/no podrá volver con invitaciones/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(adapter.ban).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('submits the optional reason and removes an acknowledged ban from the roster', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.list)
+      .mockResolvedValueOnce(page)
+      .mockResolvedValue({ ...page, members: [] });
+    await open(adapter);
+    select();
+    fireEvent.change(screen.getByLabelText('Motivo (opcional)'), {
+      target: { value: '  Repeated harassment  ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Banear miembro' }));
+    await screen.findByText(/El miembro está baneado/);
+    expect(vi.mocked(adapter.ban).mock.calls[0][1].reason).toBe(
+      'Repeated harassment',
     );
-    expect(current.applyMemberMute.mock.calls[1][2].requestId).toBe(
-      current.applyMemberMute.mock.calls[0][2].requestId,
-    );
-
+    expect(screen.queryByRole('button', { name: 'Banear a Alex' })).toBeNull();
+    expect(refresh).toHaveBeenCalled();
+  });
+  it('keeps safe permission/hierarchy feedback within confirmation', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.ban).mockRejectedValue(new ModerationError('forbidden'));
+    await open(adapter);
+    select();
+    fireEvent.click(screen.getByRole('button', { name: 'Banear miembro' }));
+    await screen.findByText(/jerarquía del miembro/);
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeTruthy();
+  });
+  it('preserves the frozen intent across close and reopen without sending a new write', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.ban).mockRejectedValue(new ModerationError('uncertain'));
+    await open(adapter);
+    select();
+    fireEvent.click(screen.getByRole('button', { name: 'Banear miembro' }));
+    await screen.findByRole('button', { name: 'Consultar estado' });
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Levantar mute de Ana' }),
+      screen.getByRole('button', { name: 'Cerrar y resolver después' }),
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Moderación' }));
+    expect(
+      screen.getByRole('button', { name: 'Reintentar la misma acción' }),
+    ).toBeTruthy();
+    expect(screen.getByLabelText('Motivo (opcional)')).toHaveProperty(
+      'disabled',
+      true,
+    );
+    expect(adapter.ban).toHaveBeenCalledTimes(1);
+  });
+  it('disables unnamed rows while still allowing named ones', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.names).mockResolvedValue(new Map());
+    render(
+      <ModerationPanel
+        serverId={serverId}
+        adapter={adapter}
+        enabled
+        refreshNavigation={refresh}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Moderación' }));
     await waitFor(() =>
-      expect(current.revokeMemberMute).toHaveBeenCalledExactlyOnceWith(
-        serverId,
-        membershipId,
-        muteId,
+      expect(screen.getByRole('button', { name: /^Banear a / })).toHaveProperty(
+        'disabled',
+        true,
       ),
     );
+    expect(
+      screen.getByRole('button', { name: 'Reintentar nombres' }),
+    ).toBeTruthy();
+  });
+});
+
+describe('Web active bans', () => {
+  async function catalog(adapter = adapterFixture()) {
+    await open(adapter);
+    expect(adapter.listBans).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Baneos activos' }));
+    await screen.findByRole('button', { name: 'Revocar baneo de Alex' });
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Revocar baneo de Alex' }),
+      ).toHaveProperty('disabled', false),
+    );
+    return adapter;
+  }
+  it('requires confirmation and supports Escape cancellation with focus return', async () => {
+    const adapter = await catalog();
+    const action = screen.getByRole('button', {
+      name: 'Revocar baneo de Alex',
+    });
+    action.focus();
+    fireEvent.click(action);
+    const dialog = screen.getByRole('dialog', { name: 'Confirmar revocación' });
+    const readsBeforeFocus = vi.mocked(adapter.listBans).mock.calls.length;
+    fireEvent(window, new Event('focus'));
+    expect(adapter.listBans).toHaveBeenCalledTimes(readsBeforeFocus);
+    expect(
+      screen.getByText(/No se reincorporará automáticamente/),
+    ).toBeTruthy();
+    fireEvent(dialog, new Event('cancel', { bubbles: true, cancelable: true }));
+    expect(adapter.revokeBan).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(action);
+  });
+  it('revokes by retained ban ID and keeps success when refresh fails', async () => {
+    const adapter = await catalog();
+    vi.mocked(adapter.listBans).mockRejectedValue(
+      new ModerationError('service_unavailable'),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Revocar baneo de Alex' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Revocar baneo' }));
+    await screen.findByText(/Baneo revocado/);
+    expect(
+      screen.queryByRole('button', { name: 'Revocar baneo de Alex' }),
+    ).toBeNull();
+    expect(adapter.revokeBan).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/lista está desactualizada/)).toBeTruthy();
+  });
+  it('preserves an uncertain revocation on close/reopen without another write', async () => {
+    const adapter = await catalog();
+    vi.mocked(adapter.revokeBan).mockRejectedValueOnce(
+      new ModerationError('uncertain'),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Revocar baneo de Alex' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Revocar baneo' }));
+    await screen.findByRole('button', { name: 'Reintentar la misma acción' });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Cerrar y resolver después' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Moderación' }));
+    await screen.findByRole('button', { name: 'Reintentar la misma acción' });
+    expect(adapter.revokeBan).toHaveBeenCalledTimes(1);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Reintentar la misma acción' }),
+    );
+    await screen.findByText(/Baneo revocado/);
+    expect(vi.mocked(adapter.revokeBan).mock.calls[1][1]).toBe(
+      vi.mocked(adapter.revokeBan).mock.calls[0][1],
+    );
+  });
+  it('shows UUID and allows revocation without a name', async () => {
+    const adapter = adapterFixture();
+    await open(adapter);
+    vi.mocked(adapter.names).mockResolvedValue(new Map());
+    fireEvent.click(screen.getByRole('button', { name: 'Baneos activos' }));
+    await screen.findByRole('button', { name: /^Revocar baneo de [0-9]/ });
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /^Revocar baneo de [0-9]/ }),
+      ).toHaveProperty('disabled', false),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: /^Revocar baneo de [0-9]/ }),
+    );
+    expect(
+      screen.getByRole('dialog', { name: 'Confirmar revocación' }).textContent,
+    ).toContain('Nombre no encontrado');
+    expect(screen.getByRole('dialog').textContent).toContain(
+      '22222222-2222-4222-8222-222222222222',
+    );
+  });
+  it('clears protected content when revocation loses authority', async () => {
+    const adapter = await catalog();
+    vi.mocked(adapter.revokeBan).mockRejectedValue(
+      new ModerationError('forbidden'),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Revocar baneo de Alex' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Revocar baneo' }));
+    await screen.findByText(/moderación ya no está disponible/);
+    expect(
+      screen.queryByRole('button', { name: /^Revocar baneo de/ }),
+    ).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('shows an empty catalog and refreshes it on focus without dispatching writes', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.listBans).mockResolvedValue({
+      serverId,
+      bans: [],
+      nextCursor: null,
+    });
+    await open(adapter);
+    fireEvent.click(screen.getByRole('button', { name: 'Baneos activos' }));
+    await screen.findByText(/No hay baneos activos/);
+    fireEvent(window, new Event('focus'));
+    await waitFor(() => expect(adapter.listBans).toHaveBeenCalledTimes(2));
+    expect(adapter.revokeBan).not.toHaveBeenCalled();
   });
 });

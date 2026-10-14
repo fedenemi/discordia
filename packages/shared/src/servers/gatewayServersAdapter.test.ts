@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createGatewayServersAdapter } from './gatewayServersAdapter';
 import { ServerError } from './servers';
 
-const creationResponse = {
+const navigationFixture = {
   server: {
     id: '11111111-1111-4111-8111-111111111111',
     name: 'La Taberna',
@@ -25,7 +25,7 @@ const creationResponse = {
     {
       id: '55555555-5555-4555-8555-555555555555',
       server_id: '11111111-1111-4111-8111-111111111111',
-      name: 'general',
+      name: 'general-voice',
       kind: 'voice',
       category_id: null,
       version: 1,
@@ -34,21 +34,41 @@ const creationResponse = {
   ],
 };
 
+// Exact creation representation: bootstrap responses do not include navigation metadata.
+const creationResponse = {
+  server: navigationFixture.server,
+  channels: navigationFixture.channels.map(
+    ({ id, server_id, name, kind, created_at }) => ({
+      id,
+      server_id,
+      name,
+      kind,
+      created_at,
+    }),
+  ),
+};
+const createdSummary = {
+  id: creationResponse.server.id,
+  name: creationResponse.server.name,
+};
+
 const detail = {
+  canManageMessages: false,
+  canBanMembers: false,
   id: creationResponse.server.id,
   name: 'La Taberna',
   categories: [],
   channels: [
     {
-      id: creationResponse.channels[0].id,
+      id: navigationFixture.channels[0].id,
       name: 'general',
       kind: 'text',
       topic: 'Charlas generales',
       version: 1,
     },
     {
-      id: creationResponse.channels[1].id,
-      name: 'general',
+      id: navigationFixture.channels[1].id,
+      name: 'general-voice',
       kind: 'voice',
       version: 1,
     },
@@ -107,7 +127,12 @@ describe('Optional server icon transport (DIS-265)', () => {
     );
     expect((await fresh.adapter.list()).servers[0].iconUrl).toBe(iconUrl);
     fresh.fetch.mockResolvedValueOnce(
-      jsonResponse({ ...withIcon, categories: [], can_delete_channels: true }),
+      jsonResponse({
+        ...navigationFixture,
+        server: withIcon.server,
+        categories: [],
+        can_delete_channels: true,
+      }),
     );
     expect((await fresh.adapter.open(detail.id)).iconUrl).toBe(iconUrl);
   });
@@ -251,41 +276,93 @@ function setup(response = jsonResponse(creationResponse, 201)) {
   return { adapter, fetch, getAuthorization };
 }
 
-type ModerationClient = Readonly<{
-  listModeratableMembers(
-    serverId: string,
-    cursor?: string | null,
-  ): Promise<{
-    members: readonly {
-      membershipId: string;
-      displayName: string;
-      currentMute: { id: string; expiresAt: string } | null;
-    }[];
-    nextCursor: string | null;
-  }>;
-  applyMemberMute(
-    serverId: string,
-    membershipId: string,
-    input: { requestId: string; expiresAt: string; reason?: string },
-  ): Promise<{ id: string; membershipId: string; expiresAt: string }>;
-  revokeMemberMute(
-    serverId: string,
-    membershipId: string,
-    muteId: string,
-  ): Promise<void>;
-}>;
-
-function moderationClient(
-  adapter: ReturnType<typeof createGatewayServersAdapter>,
-): ModerationClient {
-  return adapter as unknown as ModerationClient;
-}
-
 describe('Gateway Servers adapter', () => {
+  it.each([200, 201])(
+    'accepts the actual creation acknowledgement for HTTP %s',
+    async (status) => {
+      const { adapter, fetch } = setup(jsonResponse(creationResponse, status));
+      await expect(adapter.create(createInput)).resolves.toEqual(
+        createdSummary,
+      );
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(fetch.mock.calls[0][1]?.method).toBe('POST');
+    },
+  );
+
+  it.each(['image/png', 'image/jpeg', 'image/webp'])(
+    'accepts %s multipart creation without navigation fields',
+    async (mimeType) => {
+      const iconUrl = 'https://images.example.test/server-icon';
+      const { adapter, fetch } = setup(
+        jsonResponse(
+          {
+            ...creationResponse,
+            server: { ...creationResponse.server, icon_url: iconUrl },
+          },
+          201,
+        ),
+      );
+      const data = new Blob(['fixture'], { type: mimeType });
+      await expect(
+        adapter.create({
+          ...createInput,
+          icon: {
+            kind: 'web',
+            data,
+            fileName: 'icon',
+            mimeType,
+            size: data.size,
+          },
+        }),
+      ).resolves.toEqual({ ...createdSummary, iconUrl });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect((fetch.mock.calls[0][1]!.body as FormData).get('request_id')).toBe(
+        requestId,
+      );
+    },
+  );
+
+  it.each([
+    null,
+    {},
+    { server: {} },
+    { server: { id: '', name: 'Community' } },
+    {
+      server: { ...creationResponse.server, icon_url: 7 },
+    },
+  ])(
+    'retains uncertain creation recovery for malformed acknowledgement %j',
+    async (body) => {
+      const { adapter, fetch } = setup(jsonResponse(body, 201));
+      await expect(adapter.create(createInput)).rejects.toMatchObject({
+        outcomeUncertain: true,
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    { category_id: undefined },
+    { category_id: 7 },
+    { version: undefined },
+    { version: 0 },
+    { version: 1.5 },
+    { version: '1' },
+  ])('keeps navigation metadata strict for %j', async (invalid) => {
+    const { adapter } = setup(
+      jsonResponse({
+        ...navigationFixture,
+        categories: [],
+        channels: [{ ...navigationFixture.channels[0], ...invalid }],
+      }),
+    );
+    await expect(adapter.open(detail.id)).rejects.toBeInstanceOf(ServerError);
+  });
+
   it('creates a server through the Gateway', async () => {
     const { adapter, fetch } = setup();
 
-    await expect(adapter.create(createInput)).resolves.toEqual(detail);
+    await expect(adapter.create(createInput)).resolves.toEqual(createdSummary);
 
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       'https://gateway.example.test/api/v1/servers',
@@ -338,7 +415,7 @@ describe('Gateway Servers adapter', () => {
 
   it('accepts an idempotent creation response', async () => {
     const { adapter } = setup(jsonResponse(creationResponse, 200));
-    await expect(adapter.create(createInput)).resolves.toEqual(detail);
+    await expect(adapter.create(createInput)).resolves.toEqual(createdSummary);
   });
 
   it('opens a server through its protected navigation route', async () => {
@@ -346,15 +423,14 @@ describe('Gateway Servers adapter', () => {
       server: creationResponse.server,
       categories,
       channels: [
-        creationResponse.channels[1],
+        navigationFixture.channels[1],
         {
-          ...creationResponse.channels[0],
+          ...navigationFixture.channels[0],
           category_id: categories[1].id,
           version: 4,
         },
       ],
       can_delete_channels: true,
-      can_moderate_members: true,
     };
     const { adapter, fetch } = setup(jsonResponse(navigationResponse));
 
@@ -370,7 +446,6 @@ describe('Gateway Servers adapter', () => {
         },
       ],
       canDeleteChannels: true,
-      canModerateMembers: true,
     });
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       `https://gateway.example.test/api/v1/servers/${creationResponse.server.id}`,
@@ -382,236 +457,6 @@ describe('Gateway Servers adapter', () => {
         },
       },
     );
-  });
-
-  describe('temporary member moderation (DIS-218)', () => {
-    const serverId = creationResponse.server.id;
-    const membershipId = '77777777-7777-4777-8777-777777777777';
-    const unnamedMembershipId = '88888888-8888-4888-8888-888888888888';
-    const userId = '99999999-9999-4999-8999-999999999999';
-    const unnamedUserId = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
-    const muteId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-    const expiresAt = '2026-10-06T13:00:00Z';
-
-    it('loads one bounded Servers page and resolves its names in one Users request', async () => {
-      const page = {
-        members: [
-          {
-            membership_id: membershipId,
-            user_id: userId,
-            current_mute: { id: muteId, expires_at: expiresAt },
-          },
-          {
-            membership_id: unnamedMembershipId,
-            user_id: unnamedUserId,
-            current_mute: null,
-          },
-        ],
-        next_cursor: unnamedMembershipId,
-      };
-      const { adapter, fetch } = setup(jsonResponse(page));
-      fetch.mockResolvedValueOnce(jsonResponse(page));
-      fetch.mockResolvedValueOnce(
-        jsonResponse([{ user_id: userId, name: 'Ana' }]),
-      );
-
-      await expect(
-        moderationClient(adapter).listModeratableMembers(serverId),
-      ).resolves.toEqual({
-        members: [
-          {
-            membershipId,
-            displayName: 'Ana',
-            currentMute: { id: muteId, expiresAt },
-          },
-          {
-            membershipId: unnamedMembershipId,
-            displayName: 'Miembro',
-            currentMute: null,
-          },
-        ],
-        nextCursor: unnamedMembershipId,
-      });
-      expect(fetch).toHaveBeenNthCalledWith(
-        1,
-        `https://gateway.example.test/api/v1/servers/${serverId}/moderation/members?limit=50`,
-        {
-          method: 'GET',
-          headers: {
-            Accept: 'application/json',
-            Authorization: 'Bearer access-token',
-          },
-        },
-      );
-      expect(fetch).toHaveBeenNthCalledWith(
-        2,
-        'https://gateway.example.test/api/v1/users/profile-names',
-        {
-          method: 'POST',
-          headers: {
-            Accept: 'application/json',
-            Authorization: 'Bearer access-token',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ user_ids: [userId, unnamedUserId] }),
-        },
-      );
-    });
-
-    it('preserves the caller request identity across an uncertain apply retry', async () => {
-      const response = {
-        id: muteId,
-        server_id: serverId,
-        membership_id: membershipId,
-        created_by_user_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-        request_id: requestId,
-        reason: null,
-        created_at: '2026-10-06T12:00:00Z',
-        expires_at: expiresAt,
-        revoked_at: null,
-        revoked_by_user_id: null,
-      };
-      const { adapter, fetch } = setup();
-      fetch.mockResolvedValueOnce(jsonResponse({ detail: 'private' }, 503));
-      fetch.mockResolvedValueOnce(jsonResponse(response, 200));
-      const input = { requestId, expiresAt };
-
-      await expect(
-        moderationClient(adapter).applyMemberMute(
-          serverId,
-          membershipId,
-          input,
-        ),
-      ).rejects.toBeInstanceOf(ServerError);
-      await expect(
-        moderationClient(adapter).applyMemberMute(
-          serverId,
-          membershipId,
-          input,
-        ),
-      ).resolves.toEqual({ id: muteId, membershipId, expiresAt });
-      const bodies = fetch.mock.calls.map(([, options]) =>
-        JSON.parse(options?.body as string),
-      );
-      expect(bodies).toEqual([
-        { request_id: requestId, expires_at: expiresAt, reason: null },
-        { request_id: requestId, expires_at: expiresAt, reason: null },
-      ]);
-      expect(fetch).toHaveBeenNthCalledWith(
-        1,
-        `https://gateway.example.test/api/v1/servers/${serverId}/members/${membershipId}/mutes`,
-        {
-          method: 'POST',
-          headers: {
-            Accept: 'application/json',
-            Authorization: 'Bearer access-token',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            request_id: requestId,
-            expires_at: expiresAt,
-            reason: null,
-          }),
-        },
-      );
-    });
-
-    it('revokes the exact retained mute without a request body', async () => {
-      const { adapter, fetch } = setup(new Response(null, { status: 204 }));
-
-      await expect(
-        moderationClient(adapter).revokeMemberMute(
-          serverId,
-          membershipId,
-          muteId,
-        ),
-      ).resolves.toBeUndefined();
-      expect(fetch).toHaveBeenCalledExactlyOnceWith(
-        `https://gateway.example.test/api/v1/servers/${serverId}/members/${membershipId}/mutes/${muteId}`,
-        {
-          method: 'DELETE',
-          headers: {
-            Accept: 'application/json',
-            Authorization: 'Bearer access-token',
-          },
-        },
-      );
-    });
-
-    it.each([401, 403, 404, 409, 422])(
-      'maps moderation HTTP %s without exposing upstream details',
-      async (status) => {
-        const { adapter } = setup(
-          jsonResponse({ detail: 'private moderation details' }, status),
-        );
-        let failure: unknown;
-        try {
-          await moderationClient(adapter).applyMemberMute(
-            serverId,
-            membershipId,
-            { requestId, expiresAt },
-          );
-        } catch (error) {
-          failure = error;
-        }
-        expect(failure).toBeInstanceOf(ServerError);
-        expect((failure as Error).message).not.toContain(
-          'private moderation details',
-        );
-      },
-    );
-
-    it('marks a malformed successful mute response as outcome-uncertain', async () => {
-      const { adapter } = setup(jsonResponse({ id: muteId }, 201));
-      let failure: unknown;
-
-      try {
-        await moderationClient(adapter).applyMemberMute(
-          serverId,
-          membershipId,
-          { requestId, expiresAt },
-        );
-      } catch (error) {
-        failure = error;
-      }
-
-      expect(failure).toBeInstanceOf(ServerError);
-      expect((failure as ServerError).outcomeUncertain).toBe(true);
-    });
-
-    it('strictly rejects malformed pages and mute summaries', async () => {
-      const malformed = setup(jsonResponse({ members: [{}] }));
-      await expect(
-        moderationClient(malformed.adapter).listModeratableMembers(serverId),
-      ).rejects.toThrow('respuesta inesperada');
-
-      const malformedMute = setup(
-        jsonResponse({
-          members: [
-            {
-              membership_id: membershipId,
-              user_id: userId,
-              current_mute: { expires_at: expiresAt },
-            },
-          ],
-          next_cursor: null,
-        }),
-      );
-      await expect(
-        moderationClient(malformedMute.adapter).listModeratableMembers(
-          serverId,
-        ),
-      ).rejects.toThrow('respuesta inesperada');
-    });
-
-    it('hides network details from moderation failures', async () => {
-      const offline = setup();
-      offline.fetch.mockRejectedValueOnce(new TypeError('private network'));
-
-      await expect(
-        moderationClient(offline.adapter).listModeratableMembers(serverId),
-      ).rejects.toThrow('No pudimos comunicarnos');
-    });
   });
 
   it('creates normalized channel metadata through the protected Gateway route', async () => {
@@ -650,7 +495,7 @@ describe('Gateway Servers adapter', () => {
   });
 
   it('sends one versioned channel update and returns the refreshed channel', async () => {
-    const channelId = creationResponse.channels[0].id;
+    const channelId = navigationFixture.channels[0].id;
     const updatedResponse = {
       ...createdChannelResponse,
       id: channelId,
@@ -863,7 +708,7 @@ describe('Gateway Servers adapter', () => {
   });
 
   it('sends one confirmed deletion and checks the acknowledged channel', async () => {
-    const channelId = creationResponse.channels[0].id;
+    const channelId = navigationFixture.channels[0].id;
     const { adapter, fetch } = setup(
       jsonResponse({
         channel_id: channelId,
@@ -982,7 +827,7 @@ describe('Gateway Servers adapter', () => {
         categories: [],
         channels: [
           {
-            ...creationResponse.channels[0],
+            ...navigationFixture.channels[0],
             version: undefined,
           },
         ],
@@ -997,7 +842,7 @@ describe('Gateway Servers adapter', () => {
     const { adapter } = setup(
       jsonResponse({
         server: creationResponse.server,
-        channels: creationResponse.channels,
+        channels: navigationFixture.channels,
       }),
     );
 
@@ -1013,7 +858,7 @@ describe('Gateway Servers adapter', () => {
         categories,
         channels: [
           {
-            ...creationResponse.channels[0],
+            ...navigationFixture.channels[0],
             category_id: '99999999-9999-4999-8999-999999999999',
           },
         ],
@@ -1032,4 +877,76 @@ describe('Gateway Servers adapter', () => {
       'La sesión terminó. Volvé a iniciar sesión.',
     );
   });
+});
+
+describe('navigation message moderation hint', () => {
+  it.each([true, false, undefined])(
+    'maps %s without borrowing channel-management authority',
+    async (capability) => {
+      const navigation = {
+        ...navigationFixture,
+        categories: [],
+        can_delete_channels: true,
+        ...(capability === undefined
+          ? {}
+          : { can_manage_messages: capability }),
+      };
+      const { adapter } = setup(jsonResponse(navigation));
+      await expect(
+        adapter.open(creationResponse.server.id),
+      ).resolves.toMatchObject({
+        canManageMessages: capability === true,
+        canDeleteChannels: true,
+      });
+    },
+  );
+  it.each([null, 'true', 1, {}, []])(
+    'rejects present non-boolean capability %j',
+    async (capability) => {
+      const { adapter } = setup(
+        jsonResponse({
+          ...navigationFixture,
+          categories: [],
+          can_manage_messages: capability,
+        }),
+      );
+      await expect(
+        adapter.open(creationResponse.server.id),
+      ).rejects.toBeInstanceOf(ServerError);
+    },
+  );
+});
+
+describe('navigation member banning hint', () => {
+  it.each([true, false, undefined])(
+    'maps %s independently of role authority',
+    async (capability) => {
+      const { adapter } = setup(
+        jsonResponse({
+          ...navigationFixture,
+          categories: [],
+          can_manage_roles: true,
+          ...(capability === undefined ? {} : { can_ban_members: capability }),
+        }),
+      );
+      await expect(
+        adapter.open(creationResponse.server.id),
+      ).resolves.toMatchObject({ canBanMembers: capability === true });
+    },
+  );
+  it.each([null, 'true', 1, {}, []])(
+    'rejects non-boolean %j',
+    async (capability) => {
+      const { adapter } = setup(
+        jsonResponse({
+          ...navigationFixture,
+          categories: [],
+          can_ban_members: capability,
+        }),
+      );
+      await expect(
+        adapter.open(creationResponse.server.id),
+      ).rejects.toBeInstanceOf(ServerError);
+    },
+  );
 });

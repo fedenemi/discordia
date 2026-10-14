@@ -10,6 +10,10 @@ import {
 import { getActiveSession, subscribeToSession } from '../auth/activeSession';
 import { mockServersAdapter } from './mockServersAdapter';
 import {
+  useServerNavigation,
+  type NavigationLiveOptions,
+} from './useServerNavigation';
+import {
   createServerRequestId,
   ServerError,
   serverErrorMessage,
@@ -21,7 +25,6 @@ import {
   type ChannelKind,
   type ServerCategory,
   type ServerChannel,
-  type ServerDetail,
   type ServerIconUpload,
   type ServerPage,
   type ServerSummary,
@@ -29,42 +32,6 @@ import {
   type CreateServerInput,
   type UpdateChannelInput,
 } from './servers';
-
-/** Ignores stale reads after navigation and retains loaded content during retry. */
-function useServerResource<T>(read: () => Promise<T>) {
-  const [data, setData] = useState<T>();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError('');
-    void read().then(
-      (value) => {
-        if (active) {
-          setData(value);
-          setLoading(false);
-        }
-      },
-      (failure: unknown) => {
-        if (active) {
-          setError(serverErrorMessage(failure));
-          setLoading(false);
-        }
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [read, attempt]);
-  return {
-    data,
-    loading,
-    error,
-    retry: useCallback(() => setAttempt((value) => value + 1), []),
-  };
-}
 
 type ServerListState = Readonly<{
   data: readonly ServerSummary[];
@@ -193,8 +160,9 @@ export function useServerList(adapter: ServersAdapter = mockServersAdapter) {
 export function useServerDetail(
   id: string,
   adapter: ServersAdapter = mockServersAdapter,
+  options?: NavigationLiveOptions,
 ) {
-  return useServerResource(useCallback(() => adapter.open(id), [adapter, id]));
+  return useServerNavigation(id, adapter, options);
 }
 
 type StateSetter<T> = Dispatch<SetStateAction<T>>;
@@ -210,7 +178,7 @@ type CreateServerAttemptOptions = Readonly<{
   form: CreateServerAttemptForm;
   adapter: ServersAdapter;
   createRequestId: () => string;
-  onCreated: (server: ServerDetail) => void;
+  onCreated: (server: ServerSummary) => void;
   setNameError: StateSetter<string | undefined>;
   setIconError: StateSetter<string | undefined>;
 }>;
@@ -319,7 +287,7 @@ function isCurrentCreateSession(
 function recordServerCreateSuccess(
   options: CreateServerAttemptOptions,
   state: CreateServerAttemptState,
-  server: ServerDetail,
+  server: ServerSummary,
   generation: number,
 ): void {
   if (!isCurrentCreateSession(state, generation)) return;
@@ -370,7 +338,7 @@ async function submitServerCreate(
   state.submitting.current = true;
   state.setBusy(true);
   try {
-    let server: ServerDetail;
+    let server: ServerSummary;
     try {
       server = await options.adapter.create(request);
     } catch (failure) {
@@ -454,7 +422,7 @@ function rejectServerCreateIcon(
 }
 
 export function useCreateServer(
-  onCreated: (server: ServerDetail) => void,
+  onCreated: (server: ServerSummary) => void,
   adapter: ServersAdapter = mockServersAdapter,
   createRequestId: () => string = createServerRequestId,
 ) {

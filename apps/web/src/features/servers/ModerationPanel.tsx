@@ -1,233 +1,533 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  createServerRequestId,
-  ServerError,
-  serverErrorMessage,
-  type ModeratableMember,
-  type ServersAdapter,
+  getActiveSession,
+  useServerModeration,
+  type ModerationAdapter,
 } from '@discordia/shared';
+import './moderation.css';
+import { BanCatalog, RevokeBanConfirmation } from './BanCatalog';
 
-type PendingMute = Readonly<{
-  member: ModeratableMember;
-  requestId: string;
-  expiresAt: string;
-}>;
-
-/** Keep the browser affordance useful while Servers remains the authorization authority. */
-export function ModerationPanel({
-  serverId,
-  adapter,
-}: {
+type Props = {
   serverId: string;
-  adapter: ServersAdapter;
-}) {
-  const [members, setMembers] = useState<readonly ModeratableMember[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [duration, setDuration] = useState('15');
-  const [selected, setSelected] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [pending, setPending] = useState<PendingMute | null>(null);
+  adapter: ModerationAdapter;
+  enabled: boolean;
+  refreshNavigation: () => void;
+};
+type State = ReturnType<typeof useServerModeration>;
 
-  async function load(cursor: string | null = null, preserveError = false) {
-    setLoading(true);
-    if (!preserveError) setError('');
-    try {
-      if (!adapter.listModeratableMembers)
-        throw new Error('Moderation unavailable');
-      const page = await adapter.listModeratableMembers(serverId, cursor);
-      setMembers((current) =>
-        cursor
-          ? [
-              ...current,
-              ...page.members.filter(
-                (member) =>
-                  !current.some(
-                    (existing) => existing.membershipId === member.membershipId,
-                  ),
-              ),
-            ]
-          : page.members,
-      );
-      setNextCursor(page.nextCursor);
-      if (!cursor) {
-        setSelected((current) =>
-          page.members.some((member) => member.membershipId === current)
-            ? current
-            : page.members[0]?.membershipId || '',
-        );
-      }
-    } catch {
-      setError('No pudimos cargar los miembros.');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    let active = true;
-    void (async () => {
-      try {
-        if (!adapter.listModeratableMembers)
-          throw new Error('Moderation unavailable');
-        const page = await adapter.listModeratableMembers(serverId);
-        if (!active) return;
-        setMembers(page.members);
-        setNextCursor(page.nextCursor);
-        setSelected(page.members[0]?.membershipId || '');
-      } catch {
-        if (active) setError('No pudimos cargar los miembros.');
-      } finally {
-        if (active) setLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [adapter, serverId]);
-
-  const member = members.find((item) => item.membershipId === selected);
-  async function apply(retry = false) {
-    const minutes = Number(duration);
-    if (!retry && (!Number.isFinite(minutes) || minutes <= 0 || !member)) {
-      setError('Ingresá una duración mayor que cero.');
-      return;
-    }
-    const next = retry
-      ? pending
-      : {
-          member: member!,
-          requestId: createServerRequestId(),
-          expiresAt: new Date(Date.now() + minutes * 60_000).toISOString(),
-        };
-    if (!next) return;
-    setPending(next);
-    setBusy(true);
-    setError('');
-    try {
-      if (!adapter.applyMemberMute) throw new Error('Moderation unavailable');
-      const mute = await adapter.applyMemberMute(
-        serverId,
-        next.member.membershipId,
-        { requestId: next.requestId, expiresAt: next.expiresAt },
-      );
-      setMembers((items) =>
-        items.map((item) =>
-          item.membershipId === next.member.membershipId
-            ? { ...item, currentMute: mute }
-            : item,
-        ),
-      );
-      setPending(null);
-    } catch (failure) {
-      const uncertain =
-        !(failure instanceof ServerError) || failure.outcomeUncertain;
-      setError(
-        failure instanceof ServerError
-          ? failure.message
-          : 'No pudimos confirmar el resultado del mute.',
-      );
-      if (!uncertain) {
-        setPending(null);
-        await load(null, true);
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function revoke(target: ModeratableMember) {
-    if (!target.currentMute) return;
-    setBusy(true);
-    setError('');
-    try {
-      if (!adapter.revokeMemberMute) throw new Error('Moderation unavailable');
-      await adapter.revokeMemberMute(
-        serverId,
-        target.membershipId,
-        target.currentMute.id,
-      );
-      setMembers((items) =>
-        items.map((item) =>
-          item.membershipId === target.membershipId
-            ? { ...item, currentMute: null }
-            : item,
-        ),
-      );
-    } catch (failure) {
-      setError(serverErrorMessage(failure));
-      await load(null, true);
-    } finally {
-      setBusy(false);
-    }
-  }
+export function ModerationPanel(props: Props) {
+  const [opened, setOpened] = useState(false);
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
   return (
-    <section className="moderation-panel">
-      <h2>Moderación</h2>
-      {loading && <p role="status">Cargando miembros…</p>}
-      {error && (
-        <div role="alert">
-          <p>{error}</p>
-          {pending ? (
-            <button onClick={() => void apply(true)}>Reintentar mute</button>
-          ) : (
-            <button onClick={() => void load()}>Reintentar miembros</button>
+    <div className="moderation-entry">
+      {props.enabled && (
+        <button
+          type="button"
+          ref={trigger}
+          className="servers-primary"
+          aria-expanded={open}
+          onClick={() => {
+            setOpened(true);
+            setOpen(true);
+          }}
+        >
+          Moderación
+        </button>
+      )}
+      {opened && <ModerationWorkspace {...props} open={open} close={close} />}
+    </div>
+  );
+}
+
+/** Keep the hook owner mounted while collapsed so closing an uncertain command
+ * cannot silently replace its idempotency key. Native dialog supplies focus
+ * containment and restores the member button when confirmation ends.
+ */
+function ModerationWorkspace({
+  open,
+  close,
+  ...props
+}: Props & { open: boolean; close: () => void }) {
+  const [section, setSection] = useState<'members' | 'bans'>('members');
+  const state = useServerModeration(
+    props.serverId,
+    props.adapter,
+    props.enabled,
+    props.refreshNavigation,
+    open && section === 'bans',
+  );
+  useBanCatalogFocus(
+    open && section === 'bans' && state.available && !state.revoke.selected,
+    state.bans.refresh,
+  );
+  return (
+    <section
+      hidden={!open || !props.enabled}
+      className="moderation-panel"
+      aria-label="Moderación de miembros"
+    >
+      <ModerationHeader state={state} close={close} />
+      {!state.available ? (
+        <p role="alert">
+          La moderación ya no está disponible. Actualizá el servidor.
+        </p>
+      ) : (
+        <ModerationSections
+          state={state}
+          section={section}
+          setSection={setSection}
+        />
+      )}
+      {state.ban.notice && <p role="status">{state.ban.notice}</p>}
+      {state.mute.notice && <p role="status">{state.mute.notice}</p>}
+      <BanConfirmation
+        state={state}
+        open={open && props.enabled && state.available}
+        closePanel={close}
+      />
+      <RevokeBanConfirmation
+        state={state}
+        open={open && props.enabled && state.available}
+        closePanel={close}
+      />
+      <MuteConfirmation
+        state={state}
+        open={open && props.enabled && state.available}
+        closePanel={close}
+      />
+    </section>
+  );
+}
+
+function ModerationSections({
+  state,
+  section,
+  setSection,
+}: {
+  state: State;
+  section: 'members' | 'bans';
+  setSection: (section: 'members' | 'bans') => void;
+}) {
+  return (
+    <>
+      <div className="moderation-actions" aria-label="Secciones de moderación">
+        <button
+          type="button"
+          aria-pressed={section === 'members'}
+          disabled={Boolean(
+            state.ban.selected || state.revoke.selected || state.mute.selected,
           )}
-        </div>
+          onClick={() => setSection('members')}
+        >
+          Miembros
+        </button>
+        <button
+          type="button"
+          aria-pressed={section === 'bans'}
+          disabled={Boolean(
+            state.ban.selected || state.revoke.selected || state.mute.selected,
+          )}
+          onClick={() => setSection('bans')}
+        >
+          Baneos activos
+        </button>
+      </div>
+      {section === 'members' ? (
+        <ModerationMembers state={state} />
+      ) : (
+        <BanCatalog state={state} />
       )}
-      {!loading && !error && (
-        <button onClick={() => void load()}>Actualizar miembros</button>
+    </>
+  );
+}
+
+/** A visible catalog recovers on browser focus/visibility without polling or writes. */
+function useBanCatalogFocus(visible: boolean, refresh: () => Promise<void>) {
+  useEffect(() => {
+    if (!visible) return;
+    const read = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
+    window.addEventListener('focus', read);
+    document.addEventListener('visibilitychange', read);
+    return () => {
+      window.removeEventListener('focus', read);
+      document.removeEventListener('visibilitychange', read);
+    };
+  }, [visible, refresh]);
+}
+
+function ModerationMembers({ state }: { state: State }) {
+  return (
+    <>
+      <RosterFeedback state={state} />
+      <RosterControls state={state} />
+      <MemberRows state={state} />
+    </>
+  );
+}
+
+function RosterFeedback({ state }: { state: State }) {
+  const members = state.members;
+  return (
+    <>
+      <p>
+        Elegí un miembro para aplicar o levantar un mute temporal, o confirmar su
+        baneo. Los permisos y la jerarquía determinan las acciones disponibles.
+      </p>
+      {members.loading && <p role="status">Cargando miembros…</p>}
+      {members.error && <p role="alert">{members.error.message}</p>}
+      {members.stale && <p role="status">La lista está desactualizada.</p>}
+      {members.loaded && members.members.length === 0 && (
+        <p>No hay miembros en la página cargada.</p>
       )}
-      {nextCursor && (
-        <button disabled={loading} onClick={() => void load(nextCursor)}>
+      {members.namesError && (
+        <p role="alert">
+          No pudimos consultar todos los nombres. Los miembros sin nombre no se
+          pueden seleccionar.
+        </p>
+      )}
+    </>
+  );
+}
+
+function RosterControls({ state }: { state: State }) {
+  const members = state.members;
+  const locked = moderationLocked(state);
+  return (
+    <>
+      <div className="moderation-actions">
+        <button
+          type="button"
+          disabled={members.loading || locked}
+          onClick={() => void members.refresh()}
+        >
+          Actualizar miembros
+        </button>
+        {members.namesError && (
+          <button
+            type="button"
+            disabled={members.loading || locked}
+            onClick={() => void members.retryNames()}
+          >
+            Reintentar nombres
+          </button>
+        )}
+      </div>
+      {members.nextCursor && (
+        <button
+          type="button"
+          disabled={members.loading || locked}
+          onClick={members.loadMore}
+        >
           Cargar más miembros
         </button>
       )}
-      {members.length > 0 && (
-        <>
-          <label>
-            Miembro
-            <select
-              value={selected}
-              onChange={(event) => setSelected(event.target.value)}
-            >
-              {members.map((item) => (
-                <option key={item.membershipId} value={item.membershipId}>
-                  {item.displayName}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Duración del mute en minutos
-            <input
-              aria-label="Duración del mute en minutos"
-              value={duration}
-              inputMode="numeric"
-              onChange={(event) => setDuration(event.target.value)}
-            />
-          </label>
-          <button disabled={busy} onClick={() => void apply()}>
-            Aplicar mute
-          </button>
-        </>
+      {members.loaded && (
+        <p>
+          {members.nextCursor
+            ? 'Lista parcial; hay más miembros.'
+            : 'Fin de las páginas disponibles.'}
+        </p>
       )}
-      {members.map(
-        (item) =>
-          item.currentMute && (
-            <p key={item.membershipId}>
-              Mute vigente hasta{' '}
-              {new Date(item.currentMute.expiresAt).toLocaleString('es-AR')}{' '}
+    </>
+  );
+}
+
+function MemberRows({ state }: { state: State }) {
+  const members = state.members;
+  const locked = moderationLocked(state);
+  return (
+    <ul className="moderation-members">
+      {members.members.map((member) => (
+        <li key={member.membershipId}>
+          <div>
+            <strong>{member.displayName ?? 'Nombre no disponible'}</strong>
+            <small>{member.userId}</small>
+            {member.currentMute && (
+              <small>
+                Mute vigente hasta{' '}
+                {new Date(member.currentMute.expiresAt).toLocaleString('es-AR')}
+              </small>
+            )}
+          </div>
+          {member.userId !== getActiveSession()?.identity.userId && (
+            <div className="moderation-actions">
               <button
-                disabled={busy}
-                aria-label={`Levantar mute de ${item.displayName}`}
-                onClick={() => void revoke(item)}
+                type="button"
+                aria-label={`${member.currentMute ? 'Levantar mute de' : 'Aplicar mute a'} ${member.displayName ?? member.userId}`}
+                disabled={
+                  !member.displayName ||
+                  locked ||
+                  members.loading ||
+                  members.stale
+                }
+                onClick={() => state.mute.select(member)}
               >
-                Levantar mute
+                {member.currentMute ? 'Levantar mute' : 'Aplicar mute'}
               </button>
-            </p>
-          ),
+              <button
+                type="button"
+                aria-label={`Banear a ${member.displayName ?? member.userId}`}
+                disabled={
+                  !member.displayName ||
+                  locked ||
+                  members.loading ||
+                  members.stale
+                }
+                onClick={() => state.ban.select(member)}
+              >
+                Banear
+              </button>
+            </div>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function moderationLocked(state: State) {
+  return (
+    state.ban.busy ||
+    state.ban.uncertain ||
+    state.revoke.busy ||
+    state.revoke.uncertain ||
+    state.mute.busy ||
+    state.mute.uncertain
+  );
+}
+
+function MuteConfirmation({
+  state,
+  open,
+  closePanel,
+}: {
+  state: State;
+  open: boolean;
+  closePanel: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const mute = state.mute;
+  useEffect(() => {
+    const element = dialog.current;
+    if (open && mute.selected && !element?.open) element?.showModal();
+    else if ((!open || !mute.selected) && element?.open) element.close();
+    return () => {
+      if (element?.open) element.close();
+    };
+  }, [open, mute.selected]);
+  const applying = mute.action === 'apply';
+  return (
+    <dialog
+      ref={dialog}
+      className="moderation-confirmation"
+      aria-labelledby="mute-confirm-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!mute.busy && !mute.uncertain) mute.cancel();
+      }}
+    >
+      <h2 id="mute-confirm-title">
+        {applying ? 'Aplicar mute temporal' : 'Levantar mute temporal'}
+      </h2>
+      <p>
+        Miembro: <strong>{mute.selected?.displayName}</strong>
+      </p>
+      {applying ? (
+        <label>
+          Duración del mute en minutos
+          <input
+            aria-label="Duración del mute en minutos"
+            inputMode="numeric"
+            value={mute.duration}
+            disabled={mute.busy || mute.uncertain}
+            onChange={(event) => mute.setDuration(event.target.value)}
+          />
+        </label>
+      ) : (
+        <p>
+          Vigente hasta{' '}
+          {mute.selected?.currentMute
+            ? new Date(mute.selected.currentMute.expiresAt).toLocaleString(
+                'es-AR',
+              )
+            : 'una fecha no disponible'}
+          .
+        </p>
       )}
-    </section>
+      {mute.error && <p role="alert">{mute.error}</p>}
+      {mute.busy && <p role="status">Consultando la acción…</p>}
+      <div className="moderation-actions">
+        {!mute.uncertain && (
+          <button type="button" disabled={mute.busy} onClick={mute.cancel}>
+            Cancelar
+          </button>
+        )}
+        {applying && mute.uncertain && (
+          <button
+            type="button"
+            disabled={mute.busy}
+            onClick={() => void mute.reconcile()}
+          >
+            Consultar estado
+          </button>
+        )}
+        <button
+          type="button"
+          className="moderation-destructive"
+          disabled={mute.busy}
+          onClick={() => void mute.submit()}
+        >
+          {mute.busy
+            ? 'Esperando…'
+            : mute.uncertain
+              ? 'Reintentar la misma acción'
+              : applying
+                ? 'Aplicar mute'
+                : 'Levantar mute'}
+        </button>
+        {mute.uncertain && (
+          <button type="button" disabled={mute.busy} onClick={closePanel}>
+            Cerrar y resolver después
+          </button>
+        )}
+      </div>
+    </dialog>
+  );
+}
+
+function BanConfirmation({
+  state,
+  open,
+  closePanel,
+}: {
+  state: State;
+  open: boolean;
+  closePanel: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const ban = state.ban;
+  useEffect(() => {
+    const element = dialog.current;
+    if (open && ban.selected && !element?.open) element?.showModal();
+    else if ((!open || !ban.selected) && element?.open) element.close();
+    return () => {
+      if (element?.open) element.close();
+    };
+  }, [open, ban.selected]);
+  return (
+    <dialog
+      ref={dialog}
+      className="moderation-confirmation"
+      aria-labelledby="ban-confirm-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!ban.busy && !ban.uncertain) ban.cancel();
+      }}
+    >
+      <h2 id="ban-confirm-title">Confirmar baneo</h2>
+      <p>
+        Vas a banear a <strong>{ban.selected?.displayName}</strong>.
+      </p>
+      <small>{ban.selected?.userId}</small>
+      <p>
+        Perderá acceso al servidor y no podrá volver con invitaciones mientras
+        el baneo esté activo. La acción afecta al usuario aunque salga y vuelva
+        a unirse.
+      </p>
+      <BanReason state={state} />
+      <BanActions state={state} closePanel={closePanel} />
+    </dialog>
+  );
+}
+
+function BanReason({ state }: { state: State }) {
+  const ban = state.ban;
+  return (
+    <>
+      <label htmlFor="ban-reason">Motivo (opcional)</label>
+      <textarea
+        id="ban-reason"
+        aria-describedby="ban-reason-limit"
+        value={ban.reason}
+        disabled={ban.busy || ban.uncertain}
+        onChange={(event) => ban.setReason(event.target.value)}
+      />
+      <p id="ban-reason-limit">Hasta 500 caracteres.</p>
+      {ban.error && <p role="alert">{ban.error}</p>}
+      {ban.busy && <p role="status">Consultando la acción…</p>}
+    </>
+  );
+}
+
+function BanActions({
+  state,
+  closePanel,
+}: {
+  state: State;
+  closePanel: () => void;
+}) {
+  const ban = state.ban;
+  return (
+    <div className="moderation-actions">
+      {!ban.uncertain && (
+        <button type="button" disabled={ban.busy} onClick={ban.cancel}>
+          Cancelar
+        </button>
+      )}
+      {ban.uncertain && (
+        <button
+          type="button"
+          disabled={ban.busy}
+          onClick={() => void ban.reconcile()}
+        >
+          Consultar estado
+        </button>
+      )}
+      <button
+        type="button"
+        className="moderation-destructive"
+        disabled={ban.busy}
+        onClick={() => void ban.submit()}
+      >
+        {ban.busy
+          ? 'Esperando…'
+          : ban.uncertain
+            ? 'Reintentar la misma acción'
+            : 'Banear miembro'}
+      </button>
+      {ban.uncertain && (
+        <button type="button" disabled={ban.busy} onClick={closePanel}>
+          Cerrar y resolver después
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ModerationHeader({
+  state,
+  close,
+}: {
+  state: State;
+  close: () => void;
+}) {
+  return (
+    <header>
+      <h2>Moderación de miembros</h2>
+      <button
+        type="button"
+        onClick={close}
+        disabled={state.ban.busy || state.revoke.busy || state.mute.busy}
+      >
+        Cerrar moderación
+      </button>
+    </header>
   );
 }

@@ -1,0 +1,82 @@
+.moderation-panel,
+.moderation-confirmation {
+  padding: 1.25rem;
+  border: 1px solid #4a4960;
+  border-radius: 1rem;
+  background: #1b1b29;
+  color: #f5f5fa;
+  margin-top: 1rem;
+}
+.moderation-panel header,
+.moderation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+.moderation-panel header {
+  justify-content: space-between;
+}
+.moderation-members {
+  list-style: none;
+  padding: 0;
+}
+.moderation-members li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid #4a4960;
+}
+.moderation-members li div {
+  min-width: 0;
+}
+.moderation-panel small,
+.moderation-confirmation small {
+  display: block;
+  overflow-wrap: anywhere;
+  color: #babacc;
+}
+.moderation-confirmation {
+  max-width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+  margin: auto;
+}
+.moderation-confirmation::backdrop {
+  background: rgb(0 0 0 / 70%);
+}
+.moderation-confirmation textarea {
+  display: block;
+  width: 100%;
+  min-height: 6rem;
+  margin: 0.5rem 0;
+  color: #f5f5fa;
+  background: #151521;
+  border: 1px solid #6e6b92;
+  padding: 0.75rem;
+}
+.moderation-destructive {
+  background: #702f42;
+  color: #fff;
+  border: 1px solid #ffb5be;
+}
+.moderation-panel [role='alert'],
+.moderation-confirmation [role='alert'] {
+  color: #ffb5be;
+}
+.moderation-entry button:focus-visible,
+.moderation-confirmation button:focus-visible,
+.moderation-confirmation textarea:focus-visible {
+  outline: 3px solid #aba8ff;
+  outline-offset: 3px;
+}
+.moderation-entry [hidden] {
+  display: none;
+}
+
+.moderation-panel p,
+.moderation-confirmation p {
+  overflow-wrap: anywhere;
+}

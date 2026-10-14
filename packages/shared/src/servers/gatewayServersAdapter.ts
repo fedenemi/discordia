@@ -5,15 +5,14 @@ import {
   normalizeUpdateChannelInput,
   type CreateServerInput,
   type CreateChannelInput,
-  type ApplyMemberMuteInput,
-  type CurrentMemberMute,
-  type ModeratableMemberPage,
   type ServerChannel,
   type ServerDetail,
   type ServerPage,
+  type ServerSummary,
   type ServersAdapter,
   type UpdateChannelInput,
 } from './servers';
+import type { NavigationLiveAdapter } from './navigationLive';
 
 const SERVERS_PATH = '/api/v1/servers';
 const DELETE_TIMEOUT_MS = 15_000;
@@ -25,6 +24,7 @@ type GatewayAuthorization = Readonly<{
 
 type GatewayServersAdapterOptions = Readonly<{
   apiBaseUrl: string;
+  navigationLive?: NavigationLiveAdapter;
   createMultipartFormData?: (input: CreateServerInput) => FormData;
   fetch?: typeof fetch;
   getAuthorization: () => GatewayAuthorization | undefined;
@@ -43,13 +43,21 @@ function unexpectedResponse(outcomeUncertain = false): ServerError {
 
 function responseError(status: number): ServerError {
   if (status === 401) {
-    return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+    return new ServerError(
+      'La sesión terminó. Volvé a iniciar sesión.',
+      false,
+      true,
+    );
   }
   if (status === 403) {
-    return new ServerError('No tenés permiso para acceder a este servidor.');
+    return new ServerError(
+      'No tenés permiso para acceder a este servidor.',
+      false,
+      true,
+    );
   }
   if (status === 404) {
-    return new ServerError('Este servidor no está disponible.');
+    return new ServerError('Este servidor no está disponible.', false, true);
   }
   if (status === 422) {
     return new ServerError(
@@ -214,25 +222,6 @@ function updateResponseError(status: number): ServerError {
   return new ServerError('No pudimos guardar los cambios. Intentá nuevamente.');
 }
 
-function moderationResponseError(status: number): ServerError {
-  if (status === 401)
-    return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
-  if (status === 403)
-    return new ServerError('Ya no tenés permiso para moderar miembros acá.');
-  if (status === 404)
-    return new ServerError('El miembro o el mute ya no está disponible.');
-  if (status === 409)
-    return new ServerError(
-      'El mute cambió. Actualizá los miembros antes de intentar de nuevo.',
-    );
-  if (status === 422)
-    return new ServerError('Revisá la duración del mute e intentá nuevamente.');
-  return new ServerError(
-    'No pudimos completar la moderación. Intentá nuevamente.',
-    status >= 500,
-  );
-}
-
 function parseChannel(value: unknown): ServerDetail['channels'][number] {
   if (
     !isRecord(value) ||
@@ -290,8 +279,9 @@ function parseDetailWithCategories(
       typeof server.icon_url !== 'string') ||
     (value.can_delete_channels !== undefined &&
       typeof value.can_delete_channels !== 'boolean') ||
-    (value.can_moderate_members !== undefined &&
-      typeof value.can_moderate_members !== 'boolean')
+    ('can_manage_messages' in value &&
+      typeof value.can_manage_messages !== 'boolean') ||
+    ('can_ban_members' in value && typeof value.can_ban_members !== 'boolean')
   ) {
     throw unexpectedResponse();
   }
@@ -303,25 +293,41 @@ function parseDetailWithCategories(
       : {}),
     categories,
     channels: value.channels.map(parseChannel),
+    canManageMessages: value.can_manage_messages === true,
+    canBanMembers: value.can_ban_members === true,
     ...(typeof value.can_delete_channels === 'boolean'
       ? { canDeleteChannels: value.can_delete_channels }
-      : {}),
-    ...(typeof value.can_moderate_members === 'boolean'
-      ? { canModerateMembers: value.can_moderate_members }
       : {}),
   };
 }
 
-/** Keeps the older create response compatible when it omits category navigation. */
-function parseCreatedDetail(value: unknown): ServerDetail {
-  if (!isRecord(value)) throw unexpectedResponse();
-  let categories: ServerDetail['categories'] = [];
-  if (Array.isArray(value.categories)) {
-    categories = value.categories.map(parseCategory);
-  } else if (value.categories !== undefined) {
+/**
+ * Creation acknowledges a committed server, not a navigation snapshot. Its
+ * bootstrap channels omit category and version metadata, and replay can follow
+ * later channel edits. Only the subsequent navigation GET supplies those facts.
+ */
+function parseCreatedServer(value: unknown): ServerSummary {
+  if (!isRecord(value) || !isRecord(value.server)) {
     throw unexpectedResponse();
   }
-  return parseDetailWithCategories(value, categories);
+  const { server } = value;
+  if (
+    typeof server.id !== 'string' ||
+    !server.id ||
+    typeof server.name !== 'string' ||
+    (server.icon_url !== null &&
+      server.icon_url !== undefined &&
+      typeof server.icon_url !== 'string')
+  ) {
+    throw unexpectedResponse();
+  }
+  return {
+    id: server.id,
+    name: server.name,
+    ...(typeof server.icon_url === 'string'
+      ? { iconUrl: server.icon_url }
+      : {}),
+  };
 }
 
 /**
@@ -343,79 +349,6 @@ function parseNavigationDetail(value: unknown): ServerDetail {
     throw unexpectedResponse();
   }
   return detail;
-}
-
-function parseModeratableMemberPage(value: unknown): Readonly<{
-  members: readonly (ModeratableMemberPage['members'][number] &
-    Readonly<{ userId: string }>)[];
-  nextCursor: string | null;
-}> {
-  if (
-    !isRecord(value) ||
-    !Array.isArray(value.members) ||
-    (value.next_cursor !== null && typeof value.next_cursor !== 'string')
-  )
-    throw unexpectedResponse();
-  return {
-    members: value.members.map((entry) => {
-      if (
-        !isRecord(entry) ||
-        typeof entry.membership_id !== 'string' ||
-        typeof entry.user_id !== 'string'
-      )
-        throw unexpectedResponse();
-      const mute = entry.current_mute;
-      let currentMute = null;
-      if (mute !== null) {
-        if (!isRecord(mute)) throw unexpectedResponse();
-        const id = mute.id;
-        const expiresAt = mute.expires_at;
-        if (typeof id !== 'string' || typeof expiresAt !== 'string') {
-          throw unexpectedResponse();
-        }
-        currentMute = { id, expiresAt };
-      }
-      return {
-        membershipId: entry.membership_id,
-        userId: entry.user_id,
-        displayName: 'Miembro',
-        currentMute,
-      };
-    }),
-    nextCursor: value.next_cursor,
-  };
-}
-
-function parseMute(
-  value: unknown,
-): CurrentMemberMute & Readonly<{ membershipId: string }> {
-  if (
-    !isRecord(value) ||
-    typeof value.id !== 'string' ||
-    typeof value.membership_id !== 'string' ||
-    typeof value.expires_at !== 'string'
-  )
-    throw unexpectedResponse();
-  return {
-    id: value.id,
-    membershipId: value.membership_id,
-    expiresAt: value.expires_at,
-  };
-}
-
-function parseProfileNames(value: unknown): ReadonlyMap<string, string> {
-  if (!Array.isArray(value)) throw unexpectedResponse();
-  const names = new Map<string, string>();
-  for (const entry of value) {
-    if (
-      !isRecord(entry) ||
-      typeof entry.user_id !== 'string' ||
-      typeof entry.name !== 'string'
-    )
-      throw unexpectedResponse();
-    names.set(entry.user_id, entry.name);
-  }
-  return names;
 }
 
 function parseServerPage(value: unknown): ServerPage {
@@ -486,19 +419,27 @@ async function readDetail(
   response: Response,
   expectedStatuses: readonly number[],
   parse: (value: unknown) => ServerDetail,
-  serverCreation = false,
 ) {
   if (!expectedStatuses.includes(response.status)) {
-    throw serverCreation
-      ? await createResponseError(response)
-      : responseError(response.status);
+    throw responseError(response.status);
   }
   try {
     return parse(await response.json());
   } catch (error) {
-    if (serverCreation) throw unexpectedResponse(true);
     if (error instanceof ServerError) throw error;
     throw unexpectedResponse();
+  }
+}
+
+/** A malformed acknowledgement cannot prove rollback, so retain the request ID. */
+async function readCreatedServer(response: Response): Promise<ServerSummary> {
+  if (response.status !== 200 && response.status !== 201) {
+    throw await createResponseError(response);
+  }
+  try {
+    return parseCreatedServer(await response.json());
+  } catch {
+    throw unexpectedResponse(true);
   }
 }
 
@@ -544,6 +485,7 @@ async function readCategory(response: Response) {
 
 export function createGatewayServersAdapter({
   apiBaseUrl,
+  navigationLive,
   createMultipartFormData = defaultCreateMultipartFormData,
   fetch: fetchImplementation = globalThis.fetch,
   getAuthorization,
@@ -553,7 +495,11 @@ export function createGatewayServersAdapter({
   function authorization(): GatewayAuthorization {
     const current = getAuthorization();
     if (!current) {
-      throw new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+      throw new ServerError(
+        'La sesión terminó. Volvé a iniciar sesión.',
+        false,
+        true,
+      );
     }
     return current;
   }
@@ -579,13 +525,13 @@ export function createGatewayServersAdapter({
     init: RequestInit,
     expectedStatuses: readonly number[],
     parse: (value: unknown) => ServerDetail,
-    serverCreation = false,
   ): Promise<ServerDetail> {
     const response = await authorizedFetch(url, init);
-    return readDetail(response, expectedStatuses, parse, serverCreation);
+    return readDetail(response, expectedStatuses, parse);
   }
 
   return {
+    navigationLive,
     async list(cursor = null) {
       const url = cursor
         ? `${serversUrl}?limit=50&cursor=${encodeURIComponent(cursor)}`
@@ -619,7 +565,8 @@ export function createGatewayServersAdapter({
               request_id: input.requestId,
             }),
           };
-      return request(serversUrl, init, [200, 201], parseCreatedDetail, true);
+      const response = await authorizedFetch(serversUrl, init);
+      return readCreatedServer(response);
     },
     async createCategory(serverId, name) {
       const response = await authorizedFetch(
@@ -722,72 +669,6 @@ export function createGatewayServersAdapter({
       } finally {
         clearTimeout(timeout);
       }
-    },
-    async listModeratableMembers(serverId, cursor = null) {
-      const suffix = cursor
-        ? `?limit=50&cursor=${encodeURIComponent(cursor)}`
-        : '?limit=50';
-      const response = await authorizedFetch(
-        `${serversUrl}/${encodeURIComponent(serverId)}/moderation/members${suffix}`,
-        { method: 'GET' },
-      );
-      if (response.status !== 200)
-        throw moderationResponseError(response.status);
-      try {
-        const page = parseModeratableMemberPage(await response.json());
-        const profiles = await authorizedFetch(
-          `${apiBaseUrl.replace(/\/$/, '')}/api/v1/users/profile-names`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              user_ids: page.members.map((member) => member.userId),
-            }),
-          },
-        );
-        if (profiles.status !== 200)
-          throw moderationResponseError(profiles.status);
-        const names = parseProfileNames(await profiles.json());
-        return {
-          members: page.members.map(({ userId, ...member }) => ({
-            ...member,
-            displayName: names.get(userId) ?? 'Miembro',
-          })),
-          nextCursor: page.nextCursor,
-        };
-      } catch (error) {
-        if (error instanceof ServerError) throw error;
-        throw unexpectedResponse();
-      }
-    },
-    async applyMemberMute(serverId, membershipId, input: ApplyMemberMuteInput) {
-      const response = await authorizedFetch(
-        `${serversUrl}/${encodeURIComponent(serverId)}/members/${encodeURIComponent(membershipId)}/mutes`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            request_id: input.requestId,
-            expires_at: input.expiresAt,
-            reason: input.reason ?? null,
-          }),
-        },
-      );
-      if (response.status !== 200 && response.status !== 201)
-        throw moderationResponseError(response.status);
-      try {
-        return parseMute(await response.json());
-      } catch {
-        throw unexpectedResponse(true);
-      }
-    },
-    async revokeMemberMute(serverId, membershipId, muteId) {
-      const response = await authorizedFetch(
-        `${serversUrl}/${encodeURIComponent(serverId)}/members/${encodeURIComponent(membershipId)}/mutes/${encodeURIComponent(muteId)}`,
-        { method: 'DELETE' },
-      );
-      if (response.status !== 204)
-        throw moderationResponseError(response.status);
     },
   };
 }

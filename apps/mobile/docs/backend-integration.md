@@ -1,11 +1,50 @@
 # Mobile backend integration
 
+DIS-184 adds a separate native **Roles de miembros** panel to server detail.
+Partial roster refreshes retain unrelated omitted members, but an explicitly
+observed replacement membership for the same user retires the old selection
+and its protected observations. Select the replacement explicitly for fresh
+reads; role commands continue to use membership IDs.
+Mobile forwards composition props for tests and defaults to the stable Gateway
+role adapter plus the existing Users `createGatewayProfileNamesReader`, both
+constructed from `EXPO_PUBLIC_API_BASE_URL`. The native panel composes Shared
+catalog, member-list, assignment, and name-resolution hooks; it uses membership
+IDs for selection and mutations and renders Servers' permission presentation
+directly. These changes use existing contracts and add no endpoint, schema,
+environment variable, or migration. Focused suites pass. Corrected bundled APK
+checks on the isolated Android 16/API 36 AVD pass grant/removal, overlap, denial,
+partial replacement, current-ID targeting, native restart persistence, Back/Close
+focus, scrolling and 200% text. The large-text heading defect found on device
+is corrected. TalkBack keyboard traversal, checked/disabled states and alert
+speech were verified with device-local input and captured TTS. Hardware touch
+exploration, double-tap selection, two-finger scrolling and touch Back/Close
+focus return also pass. Android↔Web explicit UI refresh passes in both directions
+through Gateway, retaining each client's prior view until refresh and restoring
+the fixture after the role round trip. Physical-device, Spanish pronunciation
+and human-listening checks remain pending. Corrected APKs
+compile with JDK 17 and short native staging, independently of blocked Metro
+startup; see the [Android build guide](android-build.md). Fresh Web, Gateway and
+native evidence remain separate;
+details are recorded in [runtime acceptance](../../../docs/dis184-runtime-acceptance.md)
+and the [DIS-184 handoff](../../../docs/dis184-test-handoff.md).
+
+After an uncertain pair mutation, a failed, stale, or partial assignment read
+keeps commands disabled. A fresh complete read enables a new explicit command
+while the prior uncertainty and mutation error stay visible; refresh does not
+acknowledge or repeat the mutation.
+
 This guide records the agreed frontend boundary for the Android and iOS client.
 It is a working reference, not an API specification: routes, payloads,
 authentication, and realtime events are implemented only after their owning
 backend service publishes an approved, versioned contract.
 
 ## Current readiness
+
+The member moderation panel consumes DIS-278 navigation/roster and DIS-212 ban
+contracts through Gateway. The [moderation guide](../../../docs/moderation-ui.md)
+owns the shared client contract, recovery rules, and current acceptance evidence.
+The active-ban section also consumes DIS-280 catalog and DIS-214 bodyless
+retained-ID revocation contracts through the same protected Gateway origin.
 
 Discordia has persistence models, migrations, health checks, local Compose
 wiring, gateway routing infrastructure, and approved Users session and recovery
@@ -32,8 +71,8 @@ native Gateway WebSocket adapter. It sends the in-memory access token in the
 `Authorization: Bearer` handshake header; no token is persisted or placed in the
 URL. The native messaging handshake is approved and implemented. Focused adapter
 and screen tests cover client behavior, but physical Android delivery is still
-pending. Other product HTTP endpoints and public OpenAPI documents remain
-pending. Unread indicators also use the approved authenticated Gateway `/ws`
+pending. The remaining product HTTP endpoints and public OpenAPI documents are
+not yet implemented. Unread indicators also use the approved authenticated Gateway `/ws`
 controls described below; DIS-273 still owns service-to-Android acceptance.
 Mobile reads channel history through the protected Gateway route and requests
 WebSocket replay after its last contiguous sequence. Mobile waits for channel
@@ -64,6 +103,16 @@ Component and bundle checks do not establish physical Android integration eviden
 
 ## Category organization
 
+Navigation is the current member's authorized collection. Without visibility,
+server detail remains available with empty categories/channels and
+“No hay canales disponibles.” Its dedicated membership-authorized Gateway `/ws`
+watch survives zero roles, so role restoration refreshes the screen automatically.
+Shared serializes ready/invalidation reads without polling; Android supplies the
+native bearer constructor and route-focus/foreground lifecycle. Transient read
+failure retains stale feedback with entry disabled; confirmed denial clears
+protected observations. Removed channels retire detail and management views.
+See the [canonical navigation contract](../../../../discordia-infra/docs/contracts/server-navigation-v1.md).
+
 Mobile reads the complete category collection and every channel's `category_id`
 and `version` from protected server navigation. The shared adapter rejects a
 missing collection or a reference to an unknown category instead of hiding the
@@ -79,15 +128,99 @@ mutations. A failed or conflicting move keeps the current grouping and requires
 a refreshed navigation before retry. Persistence after reload and physical
 Android behavior remain live acceptance gates for the DIS-221 dependency.
 
+## Server roles (DIS-176)
+
+DIS-180 adds native permission editing through Shared's
+`useRolePermissionEditor` owner, which composes `useEditRolePermissions` and
+the existing versioned Gateway permission `PUT`. The owner remains in
+`RolesWorkspace`, outside the native `Modal`; close/reopen retains the draft,
+selection, and recovery state, while server, adapter, or logical login
+replacement retires it. Named native checkboxes expose all ten explicit grants
+and their checked and disabled states. Dirty state follows the current Shared
+baseline rather than an older save acknowledgement. Servers remains authoritative
+for permission checks and the own-administrator safeguard. Conflicts and
+uncertain outcomes preserve the draft until a fresh catalog read is explicitly
+used to rebase it. A polite save announcement stays separate from a failed
+catalog refresh. The 52-case executable suite is
+[RolesPanel.permissions.test.tsx](../src/features/servers/RolesPanel.permissions.test.tsx);
+the [role UI guide](../../../docs/roles-ui.md#permission-editor-dis-180)
+documents recovery and acceptance. The test `Modal` mock removes children when
+hidden, but source tests do not verify the installed React Native lifecycle or
+spoken TalkBack output. Installed-emulator permission acceptance and fresh
+two-assignee capability reads passed on 2026-10-10. The
+[runtime evidence](../../../docs/roles-ui.md#dis-180-runtime-acceptance-2026-10-10)
+records save/version, force-stop persistence, denial, the own-admin safeguard,
+touch targets, large text, keyboard/Back behavior and TalkBack speech-output
+checks; host audio was not captured. No Gateway contract changes are needed.
+
+The existing server-detail view opens a native role panel for catalog reads and
+role creation. It uses the shared hooks and stable Gateway adapter for `GET` and
+`POST /api/v1/servers/{server_id}/roles`, built from
+`EXPO_PUBLIC_API_BASE_URL`; it does not call Servers directly. The panel shows
+the returned role alongside loaded catalog pages, keeps partial-page state
+explicit, and requires acknowledgement before a second attempt after an
+uncertain create. Servers owns authorization and returned role values. The UI
+does not infer create access from role names, hierarchy, staff status, or
+channel-management hints.
+
+The component test source is
+[RolesPanel.test.tsx](../src/features/servers/RolesPanel.test.tsx), and the
+server-detail integration assertions are in
+[ServerDetails.test.tsx](../src/features/servers/ServerDetails.test.tsx).
+DIS-176 Android runtime acceptance is pending: an Expo export or adapter test is
+not an installed-app check. The walkthrough must cover Gateway-backed creation,
+denial, persistence after restart, server/session replacement, keyboard and
+large-text layout, and accessible controls. Physical-device acceptance remains
+pending. See the [role UI guide](../../../docs/roles-ui.md),
+[shared role guide](../../../docs/roles-shared.md), and
+[Servers ADR 0007](../../../../discordia-servers/docs/adr/0007-role-administration-contract.md).
+
+### Named role-member read (DIS-196)
+
+Each native role row can explicitly read its current assignments through
+`GET /api/v1/servers/{server_id}/roles/{role_id}/members?limit=50`. The Shared
+member hook keeps Servers ordering and membership IDs, then resolves distinct
+returned account IDs through the separate Users profile-name reader. Missing or
+failed names retain the assignment with **Nombre no disponible** and its
+account ID. Member refresh, one-page continuation, and name-only retry are
+separate actions. Replacing the Users reader cancels old name work while a valid
+member request can finish for the replacement reader. Terminal catalog or
+member access loss hides the member region and retires both reads.
+
+The stable native reader is constructed beside the role adapter from
+`EXPO_PUBLIC_API_BASE_URL`. Automated UI coverage is in
+[RolesPanel.members.test.tsx](../src/features/servers/RolesPanel.members.test.tsx);
+reader coverage is in
+[mobileRoleMemberNamesReader.test.ts](../src/core/mobileRoleMemberNamesReader.test.ts).
+See the [named member UI and lifecycle guide](../../../docs/roles-ui.md#named-member-view)
+and [Shared contract and read diagram](../../../docs/roles-shared.md#named-role-member-state).
+
+DIS-192 adds non-default role deletion through Shared's `useRoleDeletionPresentation`
+(which owns `useDeleteRole`) and `RolesAdapter.delete`. The Gateway request still
+carries only the captured role UUID and observed version; exact-name confirmation
+stays in the native Modal. An empty `204` filters the acknowledged UUID
+immediately and remains a successful deletion if the follow-up catalog read
+fails. A denial preserves the role; conflicts require a fresh catalog read and
+review; `404`, absence, or an unavailable result never count as deletion
+success. The focused Android role suite covers these outcomes. Installed-APK
+evidence is recorded in the [DIS-192 verification handoff](../../../docs/role-deletion-tests.md).
+
 Mobile server cards and server details now read the existing DIS-156 Notifications
 unread snapshot through Gateway. See [Unread indicators](#unread-indicators) for the
 refresh, failure, and live-verification rules.
 
-Other product HTTP endpoints and public OpenAPI documents remain pending; realtime
+Other unimplemented product HTTP endpoints and public OpenAPI documents remain pending; realtime
 capabilities beyond channel messaging and unread indicators still require their
 owning contracts.
 
 ## Server creation and optional icons
+
+An accepted 201 or replay 200 supplies a server summary for the replacement
+detail route. The existing protected navigation GET supplies categories and
+current channel metadata; creation does not synthesize missing versions or
+placement. A detail-read failure retries only that GET. Malformed creation
+acknowledgements retain uncertain-request recovery and the original UUID.
+This behavior requires a rebuilt Android client; older APKs are unchanged.
 
 Mobile sends iconless server creation through the existing JSON contract. With a
 selected image, the shared Gateway adapter sends `name`, `request_id`, and an
@@ -143,27 +276,48 @@ service code.
 
 ## Transport decision
 
-| Need                                               | Intended transport                                            | Current state                                                                     |
-| -------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts                                      |
-| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending                                      |
-| Create and open a server                           | Versioned HTTP through the gateway                            | Accepted locally on Android 16/API 36; physical-phone acceptance remains separate |
-| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android                                       |
-| Create categories and move channels                | Versioned HTTP through the gateway                            | Client integrated; physical Android pending                                       |
-| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending                                   |
-| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending                                   |
-| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                        |
-| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                        |
-| Load channel history and older pages               | Versioned HTTP through the gateway                            | Mobile adapter implemented; Android acceptance pending                            |
-| Read server and text-channel unread state          | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                                     |
-| Change a role or load another list                 | Versioned HTTP through the gateway                            | Contract pending                                                                  |
-| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending                            |
-| Deliver voice-room changes and call signaling      | Authenticated WebSocket through the gateway to Communications | Native voice client implemented; physical acceptance pending                      |
-| Send voice audio                                   | Peer-to-peer native WebRTC                                    | No STUN/TURN; physical and cross-client audio pending                             |
-| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending                                   |
+| Need                                               | Intended transport                                            | Current state                                                                                                   |
+| -------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Register, sign in and manage the current session   | Versioned HTTP through the gateway                            | Integrated with the approved Users contracts                                                                    |
+| Recover access and replace a forgotten password    | Versioned HTTP through the gateway                            | Integrated; physical deep-link check pending                                                                    |
+| Create and open a server                           | Versioned HTTP through the gateway                            | Accepted locally on Android 16/API 36; physical-phone acceptance remains separate                               |
+| Create text and voice channel metadata             | Versioned HTTP through the gateway                            | Integrated and accepted on physical Android                                                                     |
+| Create categories and move channels                | Versioned HTTP through the gateway                            | Client integrated; physical Android pending                                                                     |
+| Read the current user's profile                    | Versioned HTTP through the gateway                            | Integrated; physical Android acceptance pending                                                                 |
+| Save the current user's profile                    | Versioned multipart HTTP through the gateway                  | Integrated; physical Android acceptance pending                                                                 |
+| Create, list, share, and revoke server invitations | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                                                      |
+| Confirm and initiate channel deletion              | Versioned HTTP through the gateway                            | Integrated; physical Android check pending                                                                      |
+| Load channel history and older pages               | Versioned HTTP through the gateway                            | Mobile adapter implemented; Android acceptance pending                                                          |
+| Read server and text-channel unread state          | HTTP snapshots plus Gateway `/ws` controls                    | Client integrated; DIS-273 acceptance pending                                                                   |
+| Select a role as the default for future joins      | Versioned HTTP through the gateway                            | Default-role panel integrated; prior Android acceptance passed, current combined verification pending (DIS-188) |
+| Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending                                                          |
+| Deliver voice-room changes and call signaling      | Authenticated WebSocket through the gateway to Communications | Native voice client implemented; physical acceptance pending                                                    |
+| Send voice audio                                   | Peer-to-peer native WebRTC                                    | No STUN/TURN; physical and cross-client audio pending                                                           |
+| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending                                                                 |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
+
+## Default-role selection
+
+The server-detail setting uses the shared `useDefaultRole` hook and defaults to
+the native Gateway `RolesAdapter` configured with the existing
+`EXPO_PUBLIC_API_BASE_URL`. The panel presents role IDs as native radio choices
+with selected and disabled accessibility state and uses the shared Servers
+controls for save and recovery. Servers remains the
+authorization authority. Current-default, save acknowledgement, post-save
+refresh failure, and uncertain outcomes are shown separately; an uncertain
+save is reconciled with a read rather than resent. See the
+[shared role guide](../../../docs/roles-shared.md#web-and-android-setting-panels)
+for the presentation and recovery contract.
+
+Panel and server-detail navigation coverage is present in the [panel tests](../src/features/servers/DefaultRolePanel.test.tsx)
+and [server-detail tests](../src/features/servers/ServerDetails.test.tsx).
+No Android runtime acceptance is recorded yet. Verification still needs to
+exercise an authorized selection and reopen, ordinary-member denial, read and
+mutation failures, large text and touch interaction, and the integrated
+invitation join that proves a new member receives the selected role. Existing
+members must remain unchanged. Physical-Android acceptance remains unmet.
 
 ## Mock-first workflow
 
@@ -186,15 +340,15 @@ Mobile and a Mobile action must appear in Web.
 
 ## Temporary member moderation
 
-The shared Servers adapter reads
+The shared moderation adapter reads
 `GET /api/v1/servers/{server_id}/moderation/members` only through Gateway. The
 non-cacheable page contains targets that the current moderator may act on now,
-their `membership_id`, and an optional active mute ID and expiry. It is neither a
-profile directory nor a durable permission. The adapter resolves the returned
-`user_id` values in one `POST /api/v1/users/profile-names` request and uses a safe
-generic member label if a profile is unavailable.
+their `membership_id`, the current access version, and an optional active mute
+ID and expiry. It is neither a profile directory nor a durable permission. The
+adapter resolves the returned `user_id` values through the bounded Users name
+lookup; a row without an available name cannot be selected.
 
-`can_moderate_members` controls whether the native moderation panel is shown.
+`can_ban_members` controls whether the native moderation panel is shown.
 That navigation value is only a UI affordance: Servers rechecks membership,
 hierarchy, and authority for every read, apply, and revoke request. The panel
 surfaces safe feedback for current `401`, `403`, `404`, `409`, `422`, network,
@@ -280,6 +434,14 @@ The history refresh covers previously loaded pages; a creation replay cursor
 alone cannot recover edits to older messages. See the [maintained behavior and
 acceptance guide](../../../docs/message-editing.md) for protocol, retries,
 compatibility, and Web/Android verification commands.
+
+## Message deletion
+
+Both clients consume Servers' `can_manage_messages` navigation hint and the
+existing Communications deletion command, acknowledgement, and tombstones.
+Shared owns selection, confirmation state, serialized mutations, and complete
+history reconciliation; each platform presents its menu and modal controls.
+See [message deletion behavior and acceptance](../../../docs/message-deletion.md).
 
 ## Unread indicators
 
@@ -445,3 +607,18 @@ model and sent with supplied text fields as multipart data. A successful respons
 updates both the visible profile and the presentation identity stored with the
 native refresh session; storage failure never rewrites a successful server result
 as a failed save.
+
+## Role deletion integration (DIS-192)
+
+The [deletion acceptance suite](../src/features/servers/RolesPanel.deletion.test.tsx)
+exercises the implemented native panel with real Shared hooks and the existing
+RolesAdapter boundary. Exact-name consent, UUID/version targeting, pending
+controls, safe feedback, conflict/uncertainty recovery, cumulative deletion
+filtering, and scope retirement are covered. See the
+[test handoff](../../../docs/role-deletion-tests.md) for command results and
+the installed-APK recovery walkthrough and the explicit spoken TalkBack limit.
+The walkthrough observed later-page conflict recovery, fresh consent after a
+controlled denial or uncertainty, and terminal session feedback across Back and
+reopening, with recovery after a new login. The report distinguishes real
+Gateway conflicts from injected failures. The existing catalog/create suite is
+unchanged; the DIS-192 emulator exception does not change other device requirements.

@@ -1,4 +1,5 @@
 import { MessageEditor } from './MessageEditor';
+import { MessageActions, MessageDialogs } from './MessageActions';
 import * as Crypto from 'expo-crypto';
 import { useRef } from 'react';
 import {
@@ -30,6 +31,8 @@ type Props = Readonly<{
   channelId: string;
   adapter: ChannelMessagesAdapter;
   unreadAdapter?: UnreadAdapter;
+  canManageMessages?: boolean;
+  refreshNavigation?: () => void;
   back: () => void;
 }>;
 
@@ -49,6 +52,8 @@ export function ChannelConversation({
   channelId,
   adapter,
   unreadAdapter,
+  canManageMessages = false,
+  refreshNavigation,
   back,
 }: Props) {
   const messagesScroll = useRef<ScrollView>(null);
@@ -57,6 +62,7 @@ export function ChannelConversation({
     channelId,
     adapter,
     Crypto.randomUUID,
+    { canManageMessages, refreshNavigation },
   );
   const read = useViewedReadProgress({
     serverId,
@@ -211,33 +217,31 @@ export function ChannelConversation({
                     <Text style={styles.messageContent}>{message.content}</Text>
                   )}
                   {message.editedAt && <Text style={styles.hint}>editado</Text>}
-                  {message.own &&
-                    conversation.canEdit &&
-                    conversation.editing?.messageId !== message.id && (
-                      <ServerButton
-                        title="Editar mensaje"
-                        disabled={
-                          conversation.sending ||
-                          conversation.editing?.saving ||
-                          conversation.status !== 'connected'
-                        }
-                        onPress={() => conversation.startEdit(message)}
-                      />
-                    )}
                 </View>
+                <MessageActions message={message} conversation={conversation} />
               </View>
             ))
           )}
         </View>
       </ScrollView>
 
+      {(conversation.messageFeedback || conversation.editFeedback) && (
+        <Text accessibilityLiveRegion="polite" style={styles.hint}>
+          {conversation.messageFeedback || conversation.editFeedback}
+        </Text>
+      )}
+      <MessageDialogs conversation={conversation} />
       <View accessibilityLabel="Compositor de mensajes" style={styles.messageComposer}>
         <View style={styles.messageComposerRow}>
           <TextInput
             accessibilityLabel={`Mensaje para #${channelName}`}
             accessibilityHint={`Hasta ${CHANNEL_MESSAGE_MAX_LENGTH} caracteres`}
             multiline
-            editable={!conversation.forbidden && !conversation.editing?.saving}
+            editable={
+              !conversation.forbidden &&
+              !conversation.editing?.saving &&
+              !conversation.deleting?.pending
+            }
             value={conversation.draft}
             onChangeText={conversation.setDraft}
             placeholder={`Escribí en #${channelName}`}
@@ -256,6 +260,7 @@ export function ChannelConversation({
               disabled:
                 conversation.sending ||
                 conversation.editing?.saving ||
+                conversation.deleting?.pending ||
                 conversation.forbidden ||
                 conversation.status !== 'connected',
               busy: conversation.sending,
@@ -263,6 +268,7 @@ export function ChannelConversation({
             disabled={
               conversation.sending ||
               conversation.editing?.saving ||
+              conversation.deleting?.pending ||
               conversation.forbidden ||
               conversation.status !== 'connected'
             }
@@ -273,6 +279,7 @@ export function ChannelConversation({
               styles.messageSend,
               (conversation.sending ||
                 conversation.editing?.saving ||
+                conversation.deleting?.pending ||
                 conversation.forbidden ||
                 conversation.status !== 'connected') &&
                 styles.disabled,

@@ -1,8 +1,9 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import {
   ActivityIndicator,
+  AccessibilityInfo,
   FlatList,
   Image,
   Pressable,
@@ -10,6 +11,7 @@ import {
   Text,
   TextInput,
   View,
+  findNodeHandle,
   type StyleProp,
   type TextStyle,
   type ViewStyle,
@@ -24,6 +26,10 @@ import {
   useVoicePresence,
   type VoicePresenceAdapter,
   type RefreshSessionHandler,
+  type RolesAdapter,
+  type RoleMembersAdapter,
+  type MemberRolesAdapter,
+  type ProfileNamesReader,
   serverInitials,
   type ChannelMessagesAdapter,
   type ServerChannel,
@@ -34,21 +40,23 @@ import {
 } from '@discordia/shared';
 import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScrollView';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
-import { VoicePresenceList } from './VoicePresenceList';
+import { MobileChannelEntry, UnreadBadge } from './MobileChannelEntry';
 import { useVoicePresenceVisibility } from './useVoicePresenceVisibility';
-import {
-  pickMobileServerIcon,
-  ServerIconPickerError,
-} from '../../core/mobileServerIconPicker';
+import { useMobileServerIconPicker } from '../../core/mobileServerIconPicker';
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { VoiceChannel } from '../voice/VoiceChannel';
 import { CreateChannelForm } from './CreateChannelForm';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { EditChannelForm } from './EditChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
-import { ReadFeedback, ServerButton } from './ServerControls';
+import { DefaultRolePanel } from './DefaultRolePanel';
+import { RolesPanel } from './RolesPanel';
+import { MemberRolesPanel } from './MemberRolesPanel';
 import { ModerationPanel } from './ModerationPanel';
+import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
+import { mobileRolesAdapter } from '../../core/mobileRolesAdapter';
+import { getMobileProfileNamesReader } from '../../core/mobileProfileNamesReader';
 
 export function ServerList({
   create,
@@ -122,28 +130,10 @@ export function CreateServer({
   created,
 }: {
   cancel: () => void;
-  created: (server: ServerDetail) => void;
+  created: (server: ServerSummary) => void;
 }) {
   const form = useCreateServer(created, mobileServersAdapter, randomUUID);
-  const [pickerError, setPickerError] = useState('');
-
-  async function chooseIcon() {
-    setPickerError('');
-    try {
-      const selected = await pickMobileServerIcon();
-      if (selected) form.setIcon(selected);
-    } catch (failure) {
-      if (failure instanceof ServerIconPickerError && failure.code === 'invalid_image') {
-        form.rejectIconSelection(failure.message);
-        return;
-      }
-      setPickerError(
-        failure instanceof ServerIconPickerError
-          ? failure.message
-          : 'No pudimos preparar la imagen seleccionada.',
-      );
-    }
-  }
+  const picker = useMobileServerIconPicker(form);
 
   return (
     <KeyboardAwareScrollView contentContainerStyle={styles.content}>
@@ -168,22 +158,22 @@ export function CreateServer({
         <Text style={styles.hint}>Opcional. JPEG, PNG o WebP; hasta 5 MiB.</Text>
         <ServerButton
           title="Elegir imagen"
-          disabled={form.busy || form.uncertain}
-          onPress={() => void chooseIcon()}
+          disabled={form.busy || form.uncertain || picker.choosing}
+          onPress={() => void picker.choose()}
         />
         {(form.icon || form.iconError) && (
           <ServerButton
             title={form.icon ? 'Quitar imagen' : 'Descartar selección'}
-            disabled={form.busy || form.uncertain}
+            disabled={form.busy || form.uncertain || picker.choosing}
             onPress={() => {
               form.setIcon(undefined);
-              setPickerError('');
+              picker.clearError();
             }}
           />
         )}
-        {Boolean(pickerError || form.iconError) && (
+        {Boolean(picker.error || form.iconError) && (
           <Text accessibilityRole="alert" style={styles.error}>
-            {pickerError || form.iconError}
+            {picker.error || form.iconError}
           </Text>
         )}
         <ServerNameField form={form} />
@@ -201,7 +191,7 @@ export function CreateServer({
                 : 'Crear servidor'
           }
           primary
-          disabled={form.busy}
+          disabled={form.busy || picker.choosing}
           onPress={() => void form.submit()}
         />
         <ServerButton title="Cancelar" disabled={form.busy} onPress={cancel} />
@@ -214,6 +204,9 @@ export function ServerDetails({
   id,
   back,
   openChannel,
+  rolesAdapter = mobileRolesAdapter,
+  memberRolesAdapter = mobileRolesAdapter,
+  profileNamesReader,
   unreadAdapter,
   voicePresenceAdapter,
   refreshSession,
@@ -221,19 +214,49 @@ export function ServerDetails({
   id: string;
   back: () => void;
   openChannel: (channelId: string) => void;
+  rolesAdapter?: RolesAdapter & RoleMembersAdapter;
+  memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
+  profileNamesReader?: ProfileNamesReader;
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession?: RefreshSessionHandler;
 }) {
-  const state = useServerDetail(id, mobileServersAdapter);
+  const navigationVisible = useVoicePresenceVisibility(
+    Boolean(mobileServersAdapter.navigationLive),
+  );
+  const state = useServerDetail(id, mobileServersAdapter, { active: navigationVisible });
   const unread = useServerUnreadSnapshots([id], unreadAdapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [creatingCategory, setCreatingCategory] = useState(false);
+  const [showDefaultRole, setShowDefaultRole] = useState(false);
+  const [showMemberRoles, setShowMemberRoles] = useState(false);
+  const memberRolesEntry = useRef<View>(null);
+  const restoreMemberRolesFocus = useRef(false);
   const [confirmation, setConfirmation] = useState('');
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(null);
   const [editingChannel, setEditingChannel] = useState<ServerChannel | null>(null);
   const [movingChannel, setMovingChannel] = useState<ServerChannel | null>(null);
   const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
+  const [observedNavigation, setObservedNavigation] = useState<ServerDetail>();
+  if (state.data && !state.loading && !state.error && observedNavigation !== state.data) {
+    setObservedNavigation(state.data);
+    const includes = (channel: ServerChannel | null) =>
+      !channel || state.data?.channels.some(item => item.id === channel.id);
+    if (!includes(editingChannel)) setEditingChannel(null);
+    if (!includes(deletingChannel)) setDeletingChannel(null);
+    if (!includes(movingChannel)) setMovingChannel(null);
+  }
+  useEffect(() => {
+    if (!showMemberRoles && restoreMemberRolesFocus.current) {
+      restoreMemberRolesFocus.current = false;
+      const handle = findNodeHandle(memberRolesEntry.current);
+      if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
+    }
+  }, [showMemberRoles]);
+  function closeMemberRoles() {
+    restoreMemberRolesFocus.current = true;
+    setShowMemberRoles(false);
+  }
   const visible = useVoicePresenceVisibility(Boolean(voicePresenceAdapter));
   const presence = useVoicePresence(
     id,
@@ -269,20 +292,53 @@ export function ServerDetails({
             {state.data.name}
           </Text>
           <Text style={styles.text}>Estos son los canales de tu comunidad.</Text>
+          <ServerButton
+            title="Rol predeterminado"
+            onPress={() => setShowDefaultRole(true)}
+          />
+          {showDefaultRole && (
+            <View style={{ gap: 12 }}>
+              <ServerButton
+                title="Cerrar rol predeterminado"
+                onPress={() => setShowDefaultRole(false)}
+              />
+              <DefaultRolePanel serverId={state.data.id} adapter={rolesAdapter} />
+            </View>
+          )}
           {unread.snapshots[id]?.hasUnread ? (
             <UnreadBadge
               label="Actividad sin leer"
               accessibilityLabel={`Actividad sin leer en ${state.data.name}`}
             />
           ) : null}
-          <InvitationsPanel serverId={state.data.id} />
-          {state.data.canModerateMembers && (
-            <ModerationPanel
-              key={state.data.id}
+          <RolesPanel serverId={state.data.id} adapter={rolesAdapter} />
+          <Pressable
+            ref={memberRolesEntry}
+            accessibilityRole="button"
+            accessibilityLabel="Roles de miembros"
+            accessibilityState={{ expanded: showMemberRoles }}
+            onPress={() => setShowMemberRoles(true)}
+            style={({ pressed }) => [
+              styles.button,
+              styles.primary,
+              pressed && styles.pressed,
+            ]}>
+            <Text style={styles.buttonText}>Roles de miembros</Text>
+          </Pressable>
+          {showMemberRoles && (
+            <MemberRolesPanel
               serverId={state.data.id}
-              adapter={mobileServersAdapter}
+              adapter={memberRolesAdapter}
+              profileNamesReader={profileNamesReader ?? getMobileProfileNamesReader()}
+              onClose={closeMemberRoles}
             />
           )}
+          <ModerationPanel
+            serverId={state.data.id}
+            enabled={state.data.canBanMembers === true && !state.error}
+            refreshNavigation={state.retry}
+          />
+          <InvitationsPanel serverId={state.data.id} />
           <ServerButton
             title="Crear canal"
             primary
@@ -397,49 +453,56 @@ export function ServerDetails({
               />
             </View>
           )}
-          {[{ id: null, name: 'General' }, ...(state.data.categories ?? [])].map(
-            category => (
-              <View key={category.id ?? 'general'} style={styles.channelGroup}>
-                <Text accessibilityRole="header" style={styles.eyebrow}>
-                  {category.name}
-                </Text>
-                {state.data?.channels
-                  .filter(
-                    channel =>
-                      (channel.categoryId ?? null) === category.id &&
-                      !deletedIds.includes(channel.id) &&
-                      (channel.kind !== 'voice' ||
-                        presence.visibleIds.includes(channel.id)),
-                  )
-                  .map(channel => (
-                    <MobileChannelEntry
-                      key={channel.id}
-                      channel={channel}
-                      unread={Boolean(
-                        channel.kind === 'text' &&
-                        unread.snapshots[id]?.unreadChannelIds.includes(channel.id),
-                      )}
-                      canManageChannels={Boolean(state.data?.canDeleteChannels)}
-                      openChannel={openChannel}
-                      edit={() => {
-                        setConfirmation('');
-                        setEditingChannel(channel);
-                      }}
-                      move={() => {
-                        setConfirmation('');
-                        setMovingChannel(channel);
-                      }}
-                      remove={() => {
-                        setConfirmation('');
-                        setDeletingChannel(channel);
-                      }}
-                      presence={presence}
-                      voicePresenceAdapter={voicePresenceAdapter}
-                    />
-                  ))}
-              </View>
-            ),
+          {!state.data.channels.length && !state.data.categories.length && (
+            <Text accessibilityLiveRegion="polite" style={styles.text}>
+              No hay canales disponibles.
+            </Text>
           )}
+          {(state.data.channels.length || state.data.categories.length
+            ? [{ id: null, name: 'General' }, ...(state.data.categories ?? [])]
+            : []
+          ).map(category => (
+            <View key={category.id ?? 'general'} style={styles.channelGroup}>
+              <Text accessibilityRole="header" style={styles.eyebrow}>
+                {category.name}
+              </Text>
+              {state.data?.channels
+                .filter(
+                  channel =>
+                    (channel.categoryId ?? null) === category.id &&
+                    !deletedIds.includes(channel.id) &&
+                    (channel.kind !== 'voice' ||
+                      presence.visibleIds.includes(channel.id)),
+                )
+                .map(channel => (
+                  <MobileChannelEntry
+                    disabled={state.stale}
+                    key={channel.id}
+                    channel={channel}
+                    unread={Boolean(
+                      channel.kind === 'text' &&
+                      unread.snapshots[id]?.unreadChannelIds.includes(channel.id),
+                    )}
+                    canManageChannels={Boolean(state.data?.canDeleteChannels)}
+                    openChannel={openChannel}
+                    edit={() => {
+                      setConfirmation('');
+                      setEditingChannel(channel);
+                    }}
+                    move={() => {
+                      setConfirmation('');
+                      setMovingChannel(channel);
+                    }}
+                    remove={() => {
+                      setConfirmation('');
+                      setDeletingChannel(channel);
+                    }}
+                    presence={presence}
+                    voicePresenceAdapter={voicePresenceAdapter}
+                  />
+                ))}
+            </View>
+          ))}
         </>
       )}
     </KeyboardAwareScrollView>
@@ -575,77 +638,6 @@ function MoveChannelPanel({
   );
 }
 
-function MobileChannelEntry({
-  channel,
-  unread,
-  canManageChannels,
-  openChannel,
-  edit,
-  move,
-  remove,
-  presence,
-  voicePresenceAdapter,
-}: {
-  channel: ServerChannel;
-  unread: boolean;
-  canManageChannels: boolean;
-  openChannel: (channelId: string) => void;
-  edit: () => void;
-  move: () => void;
-  remove: () => void;
-  presence: ReturnType<typeof useVoicePresence>;
-  voicePresenceAdapter?: VoicePresenceAdapter;
-}) {
-  const kind = channel.kind;
-  const kindLabel = kind === 'text' ? 'texto' : 'voz';
-  return (
-    <View>
-      <View style={styles.channelRow}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Abrir canal ${channel.name}${
-            kind === 'text' && unread ? ', actividad sin leer' : ''
-          }`}
-          onPress={() => openChannel(channel.id)}
-          style={({ pressed }) => [styles.channelButton, pressed && styles.pressed]}>
-          <Text style={[styles.channelText, styles.channelName]}>
-            {kind === 'text' ? '#' : '◖◗'} {channel.name}
-          </Text>
-          {kind === 'text' && unread ? (
-            <UnreadBadge label="Sin leer" accessible={false} />
-          ) : null}
-          <Text style={styles.channelArrow} accessibilityElementsHidden>
-            →
-          </Text>
-        </Pressable>
-        {canManageChannels && (
-          <>
-            <ServerButton
-              title="Editar"
-              accessibilityLabel={`Editar canal de ${kindLabel} ${channel.name}`}
-              onPress={edit}
-            />
-            <ServerButton
-              title="Mover"
-              accessibilityLabel={`Mover canal de ${kindLabel} ${channel.name}`}
-              onPress={move}
-            />
-            <ServerButton
-              title="Eliminar"
-              accessibilityLabel={`Eliminar canal de ${kindLabel} ${channel.name}`}
-              destructive
-              onPress={remove}
-            />
-          </>
-        )}
-      </View>
-      {kind === 'voice' && voicePresenceAdapter && (
-        <VoicePresenceList state={presence.channels[channel.id]} retry={presence.retry} />
-      )}
-    </View>
-  );
-}
-
 export function ChannelRoute({
   serverId,
   channelId,
@@ -659,33 +651,43 @@ export function ChannelRoute({
   unreadAdapter?: UnreadAdapter;
   back: () => void;
 }) {
-  const state = useServerDetail(serverId, mobileServersAdapter);
+  const active = useVoicePresenceVisibility(Boolean(mobileServersAdapter.navigationLive));
+  const state = useServerDetail(serverId, mobileServersAdapter, { active });
   const channel = state.data?.channels.find(({ id }) => id === channelId);
 
   if (channel?.kind === 'voice') {
     return (
-      <VoiceChannel
-        key={`${serverId}/${channelId}`}
-        serverId={serverId}
-        channelId={channelId}
-        channelName={channel.name}
-        back={back}
-      />
+      <>
+        <ReadFeedback {...state} />
+        <VoiceChannel
+          entryDisabled={state.stale}
+          key={`${serverId}/${channelId}`}
+          serverId={serverId}
+          channelId={channelId}
+          channelName={channel.name}
+          back={back}
+        />
+      </>
     );
   }
 
   if (state.data && channel?.kind === 'text') {
     return (
-      <ChannelConversation
-        serverName={state.data.name}
-        serverId={serverId}
-        channelName={channel.name}
-        channelTopic={channel.topic}
-        channelId={channelId}
-        adapter={messagesAdapter}
-        unreadAdapter={unreadAdapter}
-        back={back}
-      />
+      <>
+        <ReadFeedback {...state} />
+        <ChannelConversation
+          serverName={state.data.name}
+          serverId={serverId}
+          channelName={channel.name}
+          channelTopic={channel.topic}
+          channelId={channelId}
+          adapter={messagesAdapter}
+          canManageMessages={state.data.canManageMessages === true}
+          refreshNavigation={state.retry}
+          unreadAdapter={unreadAdapter}
+          back={back}
+        />
+      </>
     );
   }
 
@@ -741,27 +743,6 @@ function ServerCard({
           onPress={() => open(server.id)}
         />
       </View>
-    </View>
-  );
-}
-
-function UnreadBadge({
-  label,
-  accessibilityLabel,
-  accessible = true,
-}: {
-  label: string;
-  accessibilityLabel?: string;
-  accessible?: boolean;
-}) {
-  return (
-    <View
-      accessible={accessible}
-      accessibilityLabel={accessibilityLabel}
-      style={styles.unreadBadge}>
-      <Text accessible={false} style={styles.unreadBadgeText}>
-        {label}
-      </Text>
     </View>
   );
 }
