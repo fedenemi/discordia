@@ -3,6 +3,7 @@ import { configDefaults, defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'jsdom',
+    maxWorkers: 1,
     exclude: [
       ...configDefaults.exclude,
       'src/roles/gatewayRolesAdapter.gateway.test.ts',
