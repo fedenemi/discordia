@@ -61,6 +61,7 @@ async def _seed_test_server(
             id=category_id,
             server_id=server_id,
             name="Text Channels",
+            position=0,
             created_at=datetime(2020, 1, 1, tzinfo=UTC),
         )
     )
@@ -86,7 +87,7 @@ async def test_find_category_by_id(database_connection: AsyncConnection) -> None
 
 
 @pytest.mark.integration
-async def test_create_and_find_categories_by_name_and_stable_order(
+async def test_create_and_find_categories_by_name_and_manual_order(
     database_connection: AsyncConnection,
 ) -> None:
     server_id, _, seeded_category_id = await _seed_test_server(database_connection)
@@ -103,9 +104,7 @@ async def test_create_and_find_categories_by_name_and_stable_order(
     assert found is not None
     assert found.id == created.id
     assert found.server_id == server_id
-    assert [(category.created_at, category.id) for category in categories] == sorted(
-        (category.created_at, category.id) for category in categories
-    )
+    assert [category.position for category in categories] == [0, 1]
     assert [category.id for category in categories] == [seeded_category_id, created.id]
 
 
