@@ -33,14 +33,15 @@ from app.db.base import Base
 
 
 class Server(Base):
-    """Anchor community ownership, default access, and the access-version fence.
+    """Anchor community ownership, default access, and server-wide revisions.
 
     Owner membership and default role must belong to this same server. Their composite
     foreign keys are deferred so bootstrap can insert the mutually dependent root,
     membership, and role in one transaction, while commit still rejects missing or
     cross-community references. ``access_version`` is the monotonic value carried by
     permission-sensitive events; the schema stores it but workflows decide when to
-    advance it.
+    advance it. ``order_version`` is a separate optimistic fence for category and
+    channel ordering so presentation changes do not impersonate access changes.
     """
 
     __tablename__ = "servers"
@@ -52,6 +53,7 @@ class Server(Base):
         ),
         CheckConstraint("name = btrim(name) AND length(name) > 0", name="name_normalized"),
         CheckConstraint("access_version > 0", name="access_version"),
+        CheckConstraint("order_version > 0", name="order_version"),
         CheckConstraint(
             "(suspended_at IS NULL) = (suspended_by_user_id IS NULL) "
             "AND (suspended_at IS NOT NULL OR suspension_reason IS NULL)",
@@ -97,6 +99,7 @@ class Server(Base):
     owner_membership_id: Mapped[UUID] = mapped_column()
     default_role_id: Mapped[UUID] = mapped_column()
     access_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
+    order_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -177,13 +180,22 @@ class Category(Base):
     __table_args__ = (
         UniqueConstraint("server_id", "id", name="uq_categories_server_id_id"),
         UniqueConstraint("server_id", "name", name="uq_categories_server_id_name"),
+        UniqueConstraint(
+            "server_id",
+            "position",
+            name="uq_categories_server_id_position",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
         CheckConstraint("name = btrim(name) AND length(name) > 0", name="name_normalized"),
+        CheckConstraint("position >= 0", name="position"),
         Index("ix_categories_server_created_at_id", "server_id", "created_at", "id"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     server_id: Mapped[UUID] = mapped_column(ForeignKey("servers.id", ondelete="RESTRICT"))
     name: Mapped[str] = mapped_column(String(100))
+    position: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -205,11 +217,21 @@ class Channel(Base):
             name="uq_channels_server_id_category_id_name",
             postgresql_nulls_not_distinct=True,
         ),
+        UniqueConstraint(
+            "server_id",
+            "category_id",
+            "position",
+            name="uq_channels_server_id_category_id_position",
+            deferrable=True,
+            initially="DEFERRED",
+            postgresql_nulls_not_distinct=True,
+        ),
         CheckConstraint(
             "name = lower(btrim(name)) AND length(name) > 0",
             name="name_normalized",
         ),
         CheckConstraint("kind IN ('text', 'voice')", name="kind"),
+        CheckConstraint("position >= 0", name="position"),
         CheckConstraint("version > 0", name="version"),
         ForeignKeyConstraint(
             ["server_id", "category_id"],
@@ -239,6 +261,7 @@ class Channel(Base):
     name: Mapped[str] = mapped_column(String(100))
     kind: Mapped[str] = mapped_column(String(8))
     topic: Mapped[str] = mapped_column(String(1024), server_default="")
+    position: Mapped[int] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(BigInteger, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
