@@ -13,6 +13,7 @@ import {
   type ChannelMessagesWithHistoryAdapter,
   type RefreshSessionHandler,
   type VoicePresenceAdapter,
+  type OwnershipTransfersAdapter,
 } from '@discordia/shared';
 import {
   ServerList,
@@ -39,6 +40,7 @@ type Props = Readonly<{
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession: RefreshSessionHandler;
+  ownershipTransfersAdapter?: OwnershipTransfersAdapter;
 }>;
 
 function useServerNavigation() {
@@ -80,6 +82,7 @@ export function ServersScreen({
   unreadAdapter,
   voicePresenceAdapter,
   refreshSession,
+  ownershipTransfersAdapter,
 }: Props) {
   const { page, navigate } = useServerNavigation();
   const content = useRef<HTMLElement>(null);
@@ -133,6 +136,7 @@ export function ServersScreen({
             unreadAdapter={unreadAdapter}
             voicePresenceAdapter={voicePresenceAdapter}
             refreshSession={refreshSession}
+            ownershipTransfersAdapter={ownershipTransfersAdapter}
           />
         ) : (
           <ServerList
