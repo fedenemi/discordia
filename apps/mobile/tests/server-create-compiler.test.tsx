@@ -80,6 +80,7 @@ const uuid = vi.fn(() => requestId);
 const detail: shared.ServerDetail = {
   id: 'server-1',
   name: 'Android study',
+  ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   categories: [],
   channels: [],
 };
