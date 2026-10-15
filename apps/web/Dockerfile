@@ -11,8 +11,8 @@ COPY scripts/rolePermissionEditor.contract.ts scripts/
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY apps/web apps/web
 COPY packages/shared packages/shared
-# Web typechecks its tests, including the two-platform DIS-184 test helpers.
-COPY scripts/memberRolesPanel.contract.ts scripts/memberRolesPanel.fixtures.ts scripts/
+# Web typechecks its tests, including the shared two-platform test helpers.
+COPY scripts/memberRolesPanel.contract.ts scripts/memberRolesPanel.fixtures.ts scripts/ownershipTransferPanel.contract.ts scripts/ownershipTransferPanel.fixtures.ts scripts/
 ARG VITE_API_BASE_URL
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 RUN npm run build:web
