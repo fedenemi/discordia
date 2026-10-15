@@ -110,6 +110,12 @@ function text(instance: TestInstance, value: string) {
     .queryAll(node => node.type === 'Text')
     .some(node => node.children.join('') === value);
 }
+function allText(instance: TestInstance) {
+  return instance
+    .queryAll(node => node.type === 'Text')
+    .map(node => node.children.join(''))
+    .join(' ');
+}
 async function press(label: string) {
   await act(async () => {
     const button = root.container
@@ -120,7 +126,7 @@ async function press(label: string) {
     action();
   });
 }
-async function mount(channelId = 'voice-1', back = vi.fn()) {
+async function mount(channelId = 'voice-1', back = vi.fn(), entryDisabled = false) {
   await act(async () => {
     root = createRoot({ textComponentTypes: ['Text'] });
     root.render(
@@ -130,6 +136,7 @@ async function mount(channelId = 'voice-1', back = vi.fn()) {
         channelId={channelId}
         channelName="Sala"
         back={back}
+        entryDisabled={entryDisabled}
       />,
     );
   });
@@ -145,6 +152,14 @@ afterEach(async () => {
 });
 
 describe('Android voice screen', () => {
+  it('disables entry while navigation cannot be refreshed', async () => {
+    await mount('voice-1', vi.fn(), true);
+    const join = root.container.queryAll(
+      node => node.type === 'Pressable' && text(node, 'Unirme a voz'),
+    )[0];
+    expect(join.props.disabled).toBe(true);
+    expect(runtime.attempts).toHaveLength(0);
+  });
   it('leaves without navigating or accepting late events and permits a fresh join', async () => {
     const back = vi.fn();
     await mount('voice-1', back);
@@ -212,6 +227,68 @@ describe('Android voice screen', () => {
     expect(text(root.container, 'Participantes: 1')).toBe(true);
     expect(text(root.container, 'Conexiones de audio: 0')).toBe(true);
     expect(text(root.container, 'Unirme a voz')).toBe(false);
+  });
+
+  it('shows permission denial without claiming a mute and retries with a fresh room', async () => {
+    await mount();
+    await press('Unirme a voz');
+    await act(async () => {
+      runtime.attempts[0].options.onChange({
+        status: 'error',
+        locallyMutedParticipants: new Set(),
+        participants: [],
+        microphone: {
+          muted: false,
+          trackAvailable: false,
+          announcement: 'idle',
+        },
+        connectedPeers: 0,
+        error: 'No tenés permiso para hablar en este canal.',
+      });
+    });
+    expect(text(root.container, 'No tenés permiso para hablar en este canal.')).toBe(
+      true,
+    );
+    expect(allText(root.container).toLowerCase()).not.toContain('mute');
+    await press('Unirme a voz');
+    expect(runtime.attempts).toHaveLength(2);
+    expect(runtime.attempts[0].close).toHaveBeenCalledOnce();
+    expect(runtime.attempts[1].join).toHaveBeenCalledOnce();
+  });
+
+  it('offers a fresh permission decision after active access is revoked', async () => {
+    await mount();
+    await press('Unirme a voz');
+    await act(async () => {
+      runtime.attempts[0].options.onChange({
+        status: 'joined',
+        locallyMutedParticipants: new Set(),
+        participants: [],
+        microphone: {
+          muted: false,
+          trackAvailable: true,
+          announcement: 'confirmed',
+        },
+        connectedPeers: 0,
+      });
+      runtime.attempts[0].options.onChange({
+        status: 'error',
+        locallyMutedParticipants: new Set(),
+        participants: [],
+        microphone: {
+          muted: false,
+          trackAvailable: false,
+          announcement: 'idle',
+        },
+        connectedPeers: 0,
+        error: 'Perdiste acceso para hablar. Volvé a intentarlo.',
+      });
+    });
+    expect(text(root.container, 'Perdiste acceso para hablar. Volvé a intentarlo.')).toBe(
+      true,
+    );
+    await press('Unirme a voz');
+    expect(runtime.attempts).toHaveLength(2);
   });
 
   it('closes on background and requires a new join after returning', async () => {

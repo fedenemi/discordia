@@ -59,6 +59,32 @@ Profile avatar selection uses Expo Image Picker. Photo-library permission is
 requested only after the user chooses the edit action and explicitly asks to
 select an image; denial leaves text editing and the existing profile usable.
 
+### Android image-picker lifecycle
+
+The install-time [Expo backports](../../../scripts/native-picker-patches.mjs)
+repair the activity-result boundary in `expo-modules-core` 57.0.18 and
+`expo-image-picker` 57.0.19. A React context can survive font-size activity
+replacement while its launcher has been unregistered. On an explicit launch,
+the registry binds to the current activity on the main thread and retires the
+old request code. A late result cannot complete a newer selection.
+
+Each native pick owns a child coroutine tied to the actual activity lifecycle.
+Destroying that activity cancels the pick and immediately releases admission;
+cleanup from the retired job cannot release a newer pick. Ordinary backgrounding
+for Android's photo chooser preserves the operation. Interrupted selections are
+discarded, rather than recovered into a replacement form. The creation form also
+ignores retired JavaScript callbacks and blocks duplicate selection or creation
+while its chooser is pending. Original-asset validation and disabled server-icon
+cropping remain unchanged.
+
+These pinned repairs run during the existing root install and require a native
+APK rebuild. Mobile's Android autolinking builds the two patched modules from
+source; Expo's precompiled binaries would otherwise omit the Kotlin changes.
+Review them before upgrading Expo; an unexpected package version
+or source fragment fails installation. Remove the backports only after an
+upstream replacement passes activity-recreation and interrupted-pick acceptance.
+JavaScript exports do not verify or deliver this native repair.
+
 ## Shared implementation
 
 Business types, validation, form state, mock adapters, Gateway transport and

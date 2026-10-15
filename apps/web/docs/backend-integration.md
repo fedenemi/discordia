@@ -48,6 +48,16 @@ their data asynchronously. See [the UI decision](../../../docs/adr/0001-channel-
 
 ## Category organization
 
+Navigation is the current member's authorized collection. A zero-role member
+without `view_channels` still opens server detail, with no category/channel
+metadata or entry controls and “No hay canales disponibles.” Shared owns a
+dedicated navigation watch through Gateway `/ws`, independent of unread scopes.
+Ready and role invalidations trigger serialized HTTP reads, including a follow-up
+for changes during a read; there is no polling. Hidden tabs retire the watch and
+return establishes a new baseline. Transient failures mark entries stale and
+disable entry; confirmed denial clears protected metadata. See the
+[canonical navigation contract](../../../../discordia-infra/docs/contracts/server-navigation-v1.md).
+
 Web reads the complete category collection and each channel's `category_id` and
 `version` from protected server navigation. The shared adapter rejects navigation
 without `categories` or with a channel that references an unknown category, so
@@ -196,6 +206,13 @@ Gateway edge policy and the cross-client rationale are recorded in
 
 ## Server creation and optional icons
 
+An accepted 201 or replay 200 supplies a server summary for navigation. The
+creation response is not a channel-navigation snapshot: the detail screen
+loads categories and current channel metadata with the existing protected GET.
+If that read fails, its retry reads detail again without repeating the POST.
+Malformed creation acknowledgements still retain the original request identity
+because they cannot establish whether the write committed.
+
 The shared adapter sends server creation through Gateway with the active bearer
 token. It preserves the existing JSON request for iconless creation and sends
 `name`, `request_id`, and `icon` as multipart when a file is selected; the
@@ -280,6 +297,39 @@ The history refresh covers previously loaded pages; a creation replay cursor
 alone cannot recover edits to older messages. See the [maintained behavior and
 acceptance guide](../../../docs/message-editing.md) for protocol, retries,
 compatibility, and Web/Android verification commands.
+
+## Temporary member moderation
+
+The shared moderation adapter reads
+`GET /api/v1/servers/{server_id}/moderation/members` through Gateway. The page is
+non-cacheable and contains only the current moderator's eligible targets,
+`membership_id`, the current access version, and the active mute's ID and expiry
+when one exists. It is not a directory or a permission grant. The adapter
+resolves the page's `user_id` values through the bounded Users name lookup; a row
+without an available name cannot be selected.
+
+`can_ban_members` from server navigation controls whether the browser shows
+the moderation panel. Servers remains authoritative: the panel must handle safe
+feedback from current `401`, `403`, `404`, `409`, `422`, network, and malformed
+response outcomes, and a user can explicitly refresh the member page after an
+unsuccessful operation. It must not infer that a member is still a valid target
+from an earlier page.
+
+Applying a mute sends the selected `membership_id`, an `expires_at` computed from
+a positive duration in minutes, and a client-generated `request_id` to the
+existing mute route. If the result is uncertain, the browser keeps that same
+request ID and expiry for its explicit retry; a new submission is a new command.
+Revocation uses the returned mute ID. Servers owns idempotency, expiry,
+membership, hierarchy, and authorization; the client does not emulate any of
+those rules.
+
+A mute affects `send_messages` and `speak`, not `connect_voice`. A rejected text
+connection disables composition and offers an explicit reconnect. That retry
+creates a new connection so Communications can ask Servers for the current
+decision after an expiry or manual revocation; it never treats the retry as local
+authorization. Voice uses the existing explicit join/retry flow for the same
+reason. The UI must describe a denial as current permissions rather than assume
+that every denial is a mute.
 
 ## Voice
 

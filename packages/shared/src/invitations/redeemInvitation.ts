@@ -69,6 +69,13 @@ function parseJoin(body: unknown, status: number): InvitationJoin {
 /** Redeem through Gateway with the current login, never with the invitation as
  * authentication. A timeout or lost response may follow a committed join, so
  * callers must present an uncertain result instead of claiming failure.
+ *
+ * Check the aborted property before dispatch and after reading the response:
+ * React Native may not implement AbortSignal.throwIfAborted(). The second check
+ * also rejects late success when fetch or response parsing ignores cancellation.
+ * Cancellation stops local waiting; it cannot roll back a committed membership.
+ * Logout or login replacement fences results, while token renewal in the same
+ * login preserves the attempt. Every exit releases the timer and abort listener.
  */
 export function createGatewayInvitationRedemption(
   apiBaseUrl: string,
@@ -84,7 +91,7 @@ export function createGatewayInvitationRedemption(
     if (signal.aborted) cancel();
     const timeout = setTimeout(cancel, TIMEOUT_MS);
     try {
-      controller.signal.throwIfAborted();
+      if (controller.signal.aborted) throw new Error('Request aborted');
       const response = await fetcher(url, {
         method: 'POST',
         signal: controller.signal,
@@ -103,7 +110,7 @@ export function createGatewayInvitationRedemption(
       if (response.status !== 200 && response.status !== 201)
         throw new InvitationJoinError('uncertain');
       const body: unknown = await response.json();
-      controller.signal.throwIfAborted();
+      if (controller.signal.aborted) throw new Error('Request aborted');
       requireSameLogin(session);
       return parseJoin(body, response.status);
     } catch (error) {

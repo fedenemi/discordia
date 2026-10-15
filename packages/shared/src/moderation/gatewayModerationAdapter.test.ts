@@ -21,7 +21,9 @@ const signal = () => new AbortController().signal;
 const wirePage = {
   server_id: serverId,
   access_version: '9007199254740993',
-  members: [{ membership_id: membershipId, user_id: userId }],
+  members: [
+    { membership_id: membershipId, user_id: userId, current_mute: null },
+  ],
   next_cursor: null,
 };
 beforeEach(() => {
@@ -39,7 +41,7 @@ describe('moderation Gateway boundary', () => {
     const page = await client().list(serverId, null, signal());
     expect(page.accessVersion).toBe('9007199254740993');
     expect(fetcher).toHaveBeenCalledExactlyOnceWith(
-      `https://gateway.test/api/v1/servers/${serverId}/members?limit=50`,
+      `https://gateway.test/api/v1/servers/${serverId}/moderation/members?limit=50`,
       expect.objectContaining({
         method: 'GET',
         cache: 'no-store',
@@ -152,6 +154,47 @@ describe('moderation Gateway boundary', () => {
     await client().current(serverId, userId, signal());
     expect(fetcher.mock.calls[0][0]).toBe(
       `https://gateway.test/api/v1/servers/${serverId}/bans/${userId}/current`,
+    );
+  });
+  it('applies, reconciles and revokes a temporary mute through retained identities', async () => {
+    const muteId = '88888888-8888-4888-8888-888888888888';
+    const muteCommand = {
+      membershipId,
+      requestId: '99999999-9999-4999-8999-999999999999',
+      expiresAt: '2026-10-15T12:00:00Z',
+      reason: null,
+    } as const;
+    const wireMute = {
+      id: muteId,
+      server_id: serverId,
+      membership_id: membershipId,
+      created_by_user_id: session.identity.userId,
+      request_id: muteCommand.requestId,
+      reason: null,
+      created_at: '2026-10-15T11:00:00Z',
+      expires_at: muteCommand.expiresAt,
+      revoked_at: null,
+      revoked_by_user_id: null,
+    };
+    fetcher
+      .mockResolvedValueOnce(Response.json(wireMute, { status: 201 }))
+      .mockResolvedValueOnce(Response.json(wireMute))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    await client().applyMute(serverId, muteCommand, signal());
+    await client().currentMute(serverId, membershipId, signal());
+    await client().revokeMute(serverId, membershipId, muteId, signal());
+
+    expect(JSON.parse(fetcher.mock.calls[0][1]?.body as string)).toEqual({
+      request_id: muteCommand.requestId,
+      expires_at: muteCommand.expiresAt,
+      reason: null,
+    });
+    expect(fetcher.mock.calls[1][0]).toBe(
+      `https://gateway.test/api/v1/servers/${serverId}/members/${membershipId}/mutes/current`,
+    );
+    expect(fetcher.mock.calls[2][0]).toBe(
+      `https://gateway.test/api/v1/servers/${serverId}/members/${membershipId}/mutes/${muteId}`,
     );
   });
   it('bounds ignored cancellation and never sends a second write', async () => {

@@ -321,9 +321,8 @@ describe('channel conversation', () => {
   ] as const)(
     'keeps the draft after a %s send failure',
     async (code, feedback) => {
-      const adapter: ChannelMessagesWithHistoryAdapter = {
-        loadHistory: async () => ({ messages: [] }),
-        async connect(_context, listener) {
+      const connect = vi.fn(
+        async (_context, listener: ChannelMessagesListener) => {
           listener.onStatus('connected');
           return {
             send: vi
@@ -332,6 +331,10 @@ describe('channel conversation', () => {
             close: vi.fn(),
           };
         },
+      );
+      const adapter: ChannelMessagesWithHistoryAdapter = {
+        loadHistory: async () => ({ messages: [] }),
+        connect,
       };
       show(adapter);
       await screen.findByText('Conectado');
@@ -341,6 +344,14 @@ describe('channel conversation', () => {
 
       expect(await screen.findByText(feedback)).toBeInTheDocument();
       expect(draft).toHaveValue('Conservar este borrador');
+      if (code === 'forbidden') {
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Reintentar conexión' }),
+        );
+        await waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
+        expect(await screen.findByText('Conectado')).toBeInTheDocument();
+        expect(draft).toBeEnabled();
+      }
     },
   );
 

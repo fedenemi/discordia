@@ -84,12 +84,18 @@ function ModerationWorkspace({
         />
       )}
       {state.ban.notice && <p role="status">{state.ban.notice}</p>}
+      {state.mute.notice && <p role="status">{state.mute.notice}</p>}
       <BanConfirmation
         state={state}
         open={open && props.enabled && state.available}
         closePanel={close}
       />
       <RevokeBanConfirmation
+        state={state}
+        open={open && props.enabled && state.available}
+        closePanel={close}
+      />
+      <MuteConfirmation
         state={state}
         open={open && props.enabled && state.available}
         closePanel={close}
@@ -113,7 +119,9 @@ function ModerationSections({
         <button
           type="button"
           aria-pressed={section === 'members'}
-          disabled={Boolean(state.ban.selected || state.revoke.selected)}
+          disabled={Boolean(
+            state.ban.selected || state.revoke.selected || state.mute.selected,
+          )}
           onClick={() => setSection('members')}
         >
           Miembros
@@ -121,7 +129,9 @@ function ModerationSections({
         <button
           type="button"
           aria-pressed={section === 'bans'}
-          disabled={Boolean(state.ban.selected || state.revoke.selected)}
+          disabled={Boolean(
+            state.ban.selected || state.revoke.selected || state.mute.selected,
+          )}
           onClick={() => setSection('bans')}
         >
           Baneos activos
@@ -167,8 +177,9 @@ function RosterFeedback({ state }: { state: State }) {
   return (
     <>
       <p>
-        Elegí un miembro para confirmar su baneo. Los permisos y la jerarquía
-        determinan a quién podés banear.
+        Elegí un miembro para aplicar o levantar un mute temporal, o confirmar
+        su baneo. Los permisos y la jerarquía determinan las acciones
+        disponibles.
       </p>
       {members.loading && <p role="status">Cargando miembros…</p>}
       {members.error && <p role="alert">{members.error.message}</p>}
@@ -188,7 +199,7 @@ function RosterFeedback({ state }: { state: State }) {
 
 function RosterControls({ state }: { state: State }) {
   const members = state.members;
-  const locked = state.ban.busy || state.ban.uncertain;
+  const locked = moderationLocked(state);
   return (
     <>
       <div className="moderation-actions">
@@ -231,7 +242,7 @@ function RosterControls({ state }: { state: State }) {
 
 function MemberRows({ state }: { state: State }) {
   const members = state.members;
-  const locked = state.ban.busy || state.ban.uncertain;
+  const locked = moderationLocked(state);
   return (
     <ul className="moderation-members">
       {members.members.map((member) => (
@@ -239,25 +250,156 @@ function MemberRows({ state }: { state: State }) {
           <div>
             <strong>{member.displayName ?? 'Nombre no disponible'}</strong>
             <small>{member.userId}</small>
+            {member.currentMute && (
+              <small>
+                Mute vigente hasta{' '}
+                {new Date(member.currentMute.expiresAt).toLocaleString('es-AR')}
+              </small>
+            )}
           </div>
           {member.userId !== getActiveSession()?.identity.userId && (
-            <button
-              type="button"
-              aria-label={`Banear a ${member.displayName ?? member.userId}`}
-              disabled={
-                !member.displayName ||
-                locked ||
-                members.loading ||
-                members.stale
-              }
-              onClick={() => state.ban.select(member)}
-            >
-              Banear
-            </button>
+            <div className="moderation-actions">
+              <button
+                type="button"
+                aria-label={`${member.currentMute ? 'Levantar mute de' : 'Aplicar mute a'} ${member.displayName ?? member.userId}`}
+                disabled={
+                  !member.displayName ||
+                  locked ||
+                  members.loading ||
+                  members.stale
+                }
+                onClick={() => state.mute.select(member)}
+              >
+                {member.currentMute ? 'Levantar mute' : 'Aplicar mute'}
+              </button>
+              <button
+                type="button"
+                aria-label={`Banear a ${member.displayName ?? member.userId}`}
+                disabled={
+                  !member.displayName ||
+                  locked ||
+                  members.loading ||
+                  members.stale
+                }
+                onClick={() => state.ban.select(member)}
+              >
+                Banear
+              </button>
+            </div>
           )}
         </li>
       ))}
     </ul>
+  );
+}
+
+function moderationLocked(state: State) {
+  return (
+    state.ban.busy ||
+    state.ban.uncertain ||
+    state.revoke.busy ||
+    state.revoke.uncertain ||
+    state.mute.busy ||
+    state.mute.uncertain
+  );
+}
+
+function MuteConfirmation({
+  state,
+  open,
+  closePanel,
+}: {
+  state: State;
+  open: boolean;
+  closePanel: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const mute = state.mute;
+  useEffect(() => {
+    const element = dialog.current;
+    if (open && mute.selected && !element?.open) element?.showModal();
+    else if ((!open || !mute.selected) && element?.open) element.close();
+    return () => {
+      if (element?.open) element.close();
+    };
+  }, [open, mute.selected]);
+  const applying = mute.action === 'apply';
+  return (
+    <dialog
+      ref={dialog}
+      className="moderation-confirmation"
+      aria-labelledby="mute-confirm-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!mute.busy && !mute.uncertain) mute.cancel();
+      }}
+    >
+      <h2 id="mute-confirm-title">
+        {applying ? 'Aplicar mute temporal' : 'Levantar mute temporal'}
+      </h2>
+      <p>
+        Miembro: <strong>{mute.selected?.displayName}</strong>
+      </p>
+      {applying ? (
+        <label>
+          Duración del mute en minutos
+          <input
+            aria-label="Duración del mute en minutos"
+            inputMode="numeric"
+            value={mute.duration}
+            disabled={mute.busy || mute.uncertain}
+            onChange={(event) => mute.setDuration(event.target.value)}
+          />
+        </label>
+      ) : (
+        <p>
+          Vigente hasta{' '}
+          {mute.selected?.currentMute
+            ? new Date(mute.selected.currentMute.expiresAt).toLocaleString(
+                'es-AR',
+              )
+            : 'una fecha no disponible'}
+          .
+        </p>
+      )}
+      {mute.error && <p role="alert">{mute.error}</p>}
+      {mute.busy && <p role="status">Consultando la acción…</p>}
+      <div className="moderation-actions">
+        {!mute.uncertain && (
+          <button type="button" disabled={mute.busy} onClick={mute.cancel}>
+            Cancelar
+          </button>
+        )}
+        {applying && mute.uncertain && (
+          <button
+            type="button"
+            disabled={mute.busy}
+            onClick={() => void mute.reconcile()}
+          >
+            Consultar estado
+          </button>
+        )}
+        <button
+          type="button"
+          className="moderation-destructive"
+          disabled={mute.busy}
+          onClick={() => void mute.submit()}
+        >
+          {mute.busy
+            ? 'Esperando…'
+            : mute.uncertain
+              ? 'Reintentar la misma acción'
+              : applying
+                ? 'Aplicar mute'
+                : 'Levantar mute'}
+        </button>
+        {mute.uncertain && (
+          <button type="button" disabled={mute.busy} onClick={closePanel}>
+            Cerrar y resolver después
+          </button>
+        )}
+      </div>
+    </dialog>
   );
 }
 
@@ -383,7 +525,7 @@ function ModerationHeader({
       <button
         type="button"
         onClick={close}
-        disabled={state.ban.busy || state.revoke.busy}
+        disabled={state.ban.busy || state.revoke.busy || state.mute.busy}
       >
         Cerrar moderación
       </button>

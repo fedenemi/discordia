@@ -67,16 +67,20 @@ function adapter(
 ) {
   let listener: ChannelMessagesListener;
   const close = vi.fn();
-  const service: ChannelMessagesAdapter = {
-    loadHistory: async () => ({ messages: [] }),
-    async connect(_context, nextListener) {
+  const connect = vi.fn(
+    async (_context, nextListener: ChannelMessagesListener) => {
       listener = nextListener;
       nextListener.onStatus('connected');
       return { send, close };
     },
+  );
+  const service: ChannelMessagesAdapter = {
+    loadHistory: async () => ({ messages: [] }),
+    connect,
   };
   return {
     service,
+    connect,
     send,
     close,
     emit: (incoming: ChannelMessage = message()) =>
@@ -139,7 +143,7 @@ describe('useChannelMessages', () => {
     expect(result.current.draft).toBe('');
   });
 
-  it('retains the draft and exposes safe feedback after send failure', async () => {
+  it('retains the draft and opens a fresh permission decision after forbidden retry', async () => {
     const fixture = adapter(
       vi
         .fn()
@@ -164,8 +168,10 @@ describe('useChannelMessages', () => {
     await act(() => result.current.send());
     expect(fixture.send).toHaveBeenCalledOnce();
     act(() => result.current.retry());
-    expect(result.current.status).toBe('error');
-    expect(result.current.forbidden).toBe(true);
+    await waitFor(() => expect(fixture.connect).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+    expect(result.current.forbidden).toBe(false);
+    expect(result.current.draft).toBe('No borrar');
   });
 
   it('reuses the message identifier for an unchanged uncertain retry', async () => {

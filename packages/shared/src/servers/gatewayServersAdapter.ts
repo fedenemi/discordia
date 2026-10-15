@@ -8,9 +8,11 @@ import {
   type ServerChannel,
   type ServerDetail,
   type ServerPage,
+  type ServerSummary,
   type ServersAdapter,
   type UpdateChannelInput,
 } from './servers';
+import type { NavigationLiveAdapter } from './navigationLive';
 
 const SERVERS_PATH = '/api/v1/servers';
 const DELETE_TIMEOUT_MS = 15_000;
@@ -22,6 +24,7 @@ type GatewayAuthorization = Readonly<{
 
 type GatewayServersAdapterOptions = Readonly<{
   apiBaseUrl: string;
+  navigationLive?: NavigationLiveAdapter;
   createMultipartFormData?: (input: CreateServerInput) => FormData;
   fetch?: typeof fetch;
   getAuthorization: () => GatewayAuthorization | undefined;
@@ -40,13 +43,21 @@ function unexpectedResponse(outcomeUncertain = false): ServerError {
 
 function responseError(status: number): ServerError {
   if (status === 401) {
-    return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+    return new ServerError(
+      'La sesión terminó. Volvé a iniciar sesión.',
+      false,
+      true,
+    );
   }
   if (status === 403) {
-    return new ServerError('No tenés permiso para acceder a este servidor.');
+    return new ServerError(
+      'No tenés permiso para acceder a este servidor.',
+      false,
+      true,
+    );
   }
   if (status === 404) {
-    return new ServerError('Este servidor no está disponible.');
+    return new ServerError('Este servidor no está disponible.', false, true);
   }
   if (status === 422) {
     return new ServerError(
@@ -290,16 +301,33 @@ function parseDetailWithCategories(
   };
 }
 
-/** Keeps the older create response compatible when it omits category navigation. */
-function parseCreatedDetail(value: unknown): ServerDetail {
-  if (!isRecord(value)) throw unexpectedResponse();
-  let categories: ServerDetail['categories'] = [];
-  if (Array.isArray(value.categories)) {
-    categories = value.categories.map(parseCategory);
-  } else if (value.categories !== undefined) {
+/**
+ * Creation acknowledges a committed server, not a navigation snapshot. Its
+ * bootstrap channels omit category and version metadata, and replay can follow
+ * later channel edits. Only the subsequent navigation GET supplies those facts.
+ */
+function parseCreatedServer(value: unknown): ServerSummary {
+  if (!isRecord(value) || !isRecord(value.server)) {
     throw unexpectedResponse();
   }
-  return parseDetailWithCategories(value, categories);
+  const { server } = value;
+  if (
+    typeof server.id !== 'string' ||
+    !server.id ||
+    typeof server.name !== 'string' ||
+    (server.icon_url !== null &&
+      server.icon_url !== undefined &&
+      typeof server.icon_url !== 'string')
+  ) {
+    throw unexpectedResponse();
+  }
+  return {
+    id: server.id,
+    name: server.name,
+    ...(typeof server.icon_url === 'string'
+      ? { iconUrl: server.icon_url }
+      : {}),
+  };
 }
 
 /**
@@ -391,19 +419,27 @@ async function readDetail(
   response: Response,
   expectedStatuses: readonly number[],
   parse: (value: unknown) => ServerDetail,
-  serverCreation = false,
 ) {
   if (!expectedStatuses.includes(response.status)) {
-    throw serverCreation
-      ? await createResponseError(response)
-      : responseError(response.status);
+    throw responseError(response.status);
   }
   try {
     return parse(await response.json());
   } catch (error) {
-    if (serverCreation) throw unexpectedResponse(true);
     if (error instanceof ServerError) throw error;
     throw unexpectedResponse();
+  }
+}
+
+/** A malformed acknowledgement cannot prove rollback, so retain the request ID. */
+async function readCreatedServer(response: Response): Promise<ServerSummary> {
+  if (response.status !== 200 && response.status !== 201) {
+    throw await createResponseError(response);
+  }
+  try {
+    return parseCreatedServer(await response.json());
+  } catch {
+    throw unexpectedResponse(true);
   }
 }
 
@@ -449,6 +485,7 @@ async function readCategory(response: Response) {
 
 export function createGatewayServersAdapter({
   apiBaseUrl,
+  navigationLive,
   createMultipartFormData = defaultCreateMultipartFormData,
   fetch: fetchImplementation = globalThis.fetch,
   getAuthorization,
@@ -458,7 +495,11 @@ export function createGatewayServersAdapter({
   function authorization(): GatewayAuthorization {
     const current = getAuthorization();
     if (!current) {
-      throw new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+      throw new ServerError(
+        'La sesión terminó. Volvé a iniciar sesión.',
+        false,
+        true,
+      );
     }
     return current;
   }
@@ -484,13 +525,13 @@ export function createGatewayServersAdapter({
     init: RequestInit,
     expectedStatuses: readonly number[],
     parse: (value: unknown) => ServerDetail,
-    serverCreation = false,
   ): Promise<ServerDetail> {
     const response = await authorizedFetch(url, init);
-    return readDetail(response, expectedStatuses, parse, serverCreation);
+    return readDetail(response, expectedStatuses, parse);
   }
 
   return {
+    navigationLive,
     async list(cursor = null) {
       const url = cursor
         ? `${serversUrl}?limit=50&cursor=${encodeURIComponent(cursor)}`
@@ -524,7 +565,8 @@ export function createGatewayServersAdapter({
               request_id: input.requestId,
             }),
           };
-      return request(serversUrl, init, [200, 201], parseCreatedDetail, true);
+      const response = await authorizedFetch(serversUrl, init);
+      return readCreatedServer(response);
     },
     async createCategory(serverId, name) {
       const response = await authorizedFetch(

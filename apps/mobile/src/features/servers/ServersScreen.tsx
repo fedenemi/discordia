@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   type AuthenticatedUser,
   type ChannelMessagesAdapter,
-  type ServerDetail,
+  type ServerSummary,
   type UnreadAdapter,
   type VoicePresenceAdapter,
   type RolesAdapter,
@@ -51,7 +51,7 @@ export function ServersScreen({
   const openChannel = (channelId: string) =>
     router.push({ pathname: '/home', params: { server, channel: channelId } });
   const backToServer = () => router.replace({ pathname: '/home', params: { server } });
-  const created = (item: ServerDetail) =>
+  const created = (item: ServerSummary) =>
     router.replace({ pathname: '/home', params: { server: item.id } });
   return (
     <SafeAreaView style={styles.safe}>

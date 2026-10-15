@@ -40,6 +40,11 @@ for configuration and physical-phone smoke checks.
 
 The root install applies two version-pinned security backports for transitive packages without published fixes. The audit gate runs regression checks against the installed code before accepting those advisories; remove each backport and its exact audit exception when a fixed upstream version is adopted.
 
+The same root install applies pinned Android image-picker lifecycle repairs.
+Rebuild the native APK after installing them; JavaScript-only updates cannot
+replace native launcher code. See [Mobile lifecycle ownership](apps/mobile/docs/architecture.md#android-image-picker-lifecycle)
+for the activity, cancellation and upgrade boundaries.
+
 Web and Mobile login, registration, password-recovery request, and password reset call their approved Users contracts through the configured Gateway. Recovery proof is read from the email-link fragment, removed from platform navigation, kept only in memory, and never creates a session after reset. Mobile requests response-body refresh-token delivery, keeps the refresh token in the native secure store, restores and renews the session through the Gateway, and revokes it before local logout. The email opens Web at `/password-recovery`; that page can explicitly pass the proof to Mobile through `discordia://reset-password`. Physical-device acceptance of the handoff remains pending. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
 
 Registration normally activates the session returned by `POST /api/v1/users`. If that
@@ -56,6 +61,13 @@ any, cannot be recovered because its credentials never reached the client.
 After login, registration, or session restoration, both clients read the authenticated profile and use its authoritative name as the visible account label. If that profile read is temporarily unavailable, the valid session remains usable with its existing label.
 
 Web and Mobile server creation, server-detail navigation, and paginated member
+discovery retain membership independently of channel visibility. Servers returns
+empty category/channel arrays without `view_channels` or owner/admin bypass.
+Dedicated membership-authorized Gateway WebSocket watches refresh detail and
+channel screens after role invalidations without polling, including restoration
+from zero roles. See the [navigation contract](../discordia-infra/docs/contracts/server-navigation-v1.md).
+
+Server creation, navigation, and paginated member
 server lists use protected Servers contracts through the Gateway. Creation
 supports an optional icon upload; iconless requests keep the existing JSON
 contract, while selected files use multipart through the same adapter. Returned
@@ -134,8 +146,9 @@ Web and Mobile invitation management consume DIS-124 through Gateway: duration a
 optional use limits, a one-time link, paginated manageable metadata, and confirmed
 revocation. Web copies the link; Mobile displays selectable text and opens the native
 share sheet without storing the bearer. The backend must configure its invitation
-landing URL. Web and Mobile joining use the DIS-128/DIS-129 redemption flow; a
-physical Android and live Gateway check remain pending. Read
+landing URL. Web and Mobile joining use the DIS-128/DIS-129 redemption flow.
+Local Gateway joining passed in Web and a rebuilt Android 16/API 36 emulator APK;
+physical Android acceptance remains pending. Read
 [the decisions and walkthrough](docs/invitations-decisions.md) for the auth/session
 boundary, secret handling, retry choices, and current limitations.
 

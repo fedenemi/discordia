@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createGatewayServersAdapter } from './gatewayServersAdapter';
 import { ServerError } from './servers';
 
-const creationResponse = {
+const navigationFixture = {
   server: {
     id: '11111111-1111-4111-8111-111111111111',
     name: 'La Taberna',
@@ -25,13 +25,31 @@ const creationResponse = {
     {
       id: '55555555-5555-4555-8555-555555555555',
       server_id: '11111111-1111-4111-8111-111111111111',
-      name: 'general',
+      name: 'general-voice',
       kind: 'voice',
       category_id: null,
       version: 1,
       created_at: '2026-09-18T18:00:00Z',
     },
   ],
+};
+
+// Exact creation representation: bootstrap responses do not include navigation metadata.
+const creationResponse = {
+  server: navigationFixture.server,
+  channels: navigationFixture.channels.map(
+    ({ id, server_id, name, kind, created_at }) => ({
+      id,
+      server_id,
+      name,
+      kind,
+      created_at,
+    }),
+  ),
+};
+const createdSummary = {
+  id: creationResponse.server.id,
+  name: creationResponse.server.name,
 };
 
 const detail = {
@@ -42,15 +60,15 @@ const detail = {
   categories: [],
   channels: [
     {
-      id: creationResponse.channels[0].id,
+      id: navigationFixture.channels[0].id,
       name: 'general',
       kind: 'text',
       topic: 'Charlas generales',
       version: 1,
     },
     {
-      id: creationResponse.channels[1].id,
-      name: 'general',
+      id: navigationFixture.channels[1].id,
+      name: 'general-voice',
       kind: 'voice',
       version: 1,
     },
@@ -109,7 +127,12 @@ describe('Optional server icon transport (DIS-265)', () => {
     );
     expect((await fresh.adapter.list()).servers[0].iconUrl).toBe(iconUrl);
     fresh.fetch.mockResolvedValueOnce(
-      jsonResponse({ ...withIcon, categories: [], can_delete_channels: true }),
+      jsonResponse({
+        ...navigationFixture,
+        server: withIcon.server,
+        categories: [],
+        can_delete_channels: true,
+      }),
     );
     expect((await fresh.adapter.open(detail.id)).iconUrl).toBe(iconUrl);
   });
@@ -254,10 +277,92 @@ function setup(response = jsonResponse(creationResponse, 201)) {
 }
 
 describe('Gateway Servers adapter', () => {
+  it.each([200, 201])(
+    'accepts the actual creation acknowledgement for HTTP %s',
+    async (status) => {
+      const { adapter, fetch } = setup(jsonResponse(creationResponse, status));
+      await expect(adapter.create(createInput)).resolves.toEqual(
+        createdSummary,
+      );
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(fetch.mock.calls[0][1]?.method).toBe('POST');
+    },
+  );
+
+  it.each(['image/png', 'image/jpeg', 'image/webp'])(
+    'accepts %s multipart creation without navigation fields',
+    async (mimeType) => {
+      const iconUrl = 'https://images.example.test/server-icon';
+      const { adapter, fetch } = setup(
+        jsonResponse(
+          {
+            ...creationResponse,
+            server: { ...creationResponse.server, icon_url: iconUrl },
+          },
+          201,
+        ),
+      );
+      const data = new Blob(['fixture'], { type: mimeType });
+      await expect(
+        adapter.create({
+          ...createInput,
+          icon: {
+            kind: 'web',
+            data,
+            fileName: 'icon',
+            mimeType,
+            size: data.size,
+          },
+        }),
+      ).resolves.toEqual({ ...createdSummary, iconUrl });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect((fetch.mock.calls[0][1]!.body as FormData).get('request_id')).toBe(
+        requestId,
+      );
+    },
+  );
+
+  it.each([
+    null,
+    {},
+    { server: {} },
+    { server: { id: '', name: 'Community' } },
+    {
+      server: { ...creationResponse.server, icon_url: 7 },
+    },
+  ])(
+    'retains uncertain creation recovery for malformed acknowledgement %j',
+    async (body) => {
+      const { adapter, fetch } = setup(jsonResponse(body, 201));
+      await expect(adapter.create(createInput)).rejects.toMatchObject({
+        outcomeUncertain: true,
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    { category_id: undefined },
+    { category_id: 7 },
+    { version: undefined },
+    { version: 0 },
+    { version: 1.5 },
+    { version: '1' },
+  ])('keeps navigation metadata strict for %j', async (invalid) => {
+    const { adapter } = setup(
+      jsonResponse({
+        ...navigationFixture,
+        categories: [],
+        channels: [{ ...navigationFixture.channels[0], ...invalid }],
+      }),
+    );
+    await expect(adapter.open(detail.id)).rejects.toBeInstanceOf(ServerError);
+  });
+
   it('creates a server through the Gateway', async () => {
     const { adapter, fetch } = setup();
 
-    await expect(adapter.create(createInput)).resolves.toEqual(detail);
+    await expect(adapter.create(createInput)).resolves.toEqual(createdSummary);
 
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       'https://gateway.example.test/api/v1/servers',
@@ -310,7 +415,7 @@ describe('Gateway Servers adapter', () => {
 
   it('accepts an idempotent creation response', async () => {
     const { adapter } = setup(jsonResponse(creationResponse, 200));
-    await expect(adapter.create(createInput)).resolves.toEqual(detail);
+    await expect(adapter.create(createInput)).resolves.toEqual(createdSummary);
   });
 
   it('opens a server through its protected navigation route', async () => {
@@ -318,9 +423,9 @@ describe('Gateway Servers adapter', () => {
       server: creationResponse.server,
       categories,
       channels: [
-        creationResponse.channels[1],
+        navigationFixture.channels[1],
         {
-          ...creationResponse.channels[0],
+          ...navigationFixture.channels[0],
           category_id: categories[1].id,
           version: 4,
         },
@@ -390,7 +495,7 @@ describe('Gateway Servers adapter', () => {
   });
 
   it('sends one versioned channel update and returns the refreshed channel', async () => {
-    const channelId = creationResponse.channels[0].id;
+    const channelId = navigationFixture.channels[0].id;
     const updatedResponse = {
       ...createdChannelResponse,
       id: channelId,
@@ -603,7 +708,7 @@ describe('Gateway Servers adapter', () => {
   });
 
   it('sends one confirmed deletion and checks the acknowledged channel', async () => {
-    const channelId = creationResponse.channels[0].id;
+    const channelId = navigationFixture.channels[0].id;
     const { adapter, fetch } = setup(
       jsonResponse({
         channel_id: channelId,
@@ -722,7 +827,7 @@ describe('Gateway Servers adapter', () => {
         categories: [],
         channels: [
           {
-            ...creationResponse.channels[0],
+            ...navigationFixture.channels[0],
             version: undefined,
           },
         ],
@@ -737,7 +842,7 @@ describe('Gateway Servers adapter', () => {
     const { adapter } = setup(
       jsonResponse({
         server: creationResponse.server,
-        channels: creationResponse.channels,
+        channels: navigationFixture.channels,
       }),
     );
 
@@ -753,7 +858,7 @@ describe('Gateway Servers adapter', () => {
         categories,
         channels: [
           {
-            ...creationResponse.channels[0],
+            ...navigationFixture.channels[0],
             category_id: '99999999-9999-4999-8999-999999999999',
           },
         ],
@@ -779,7 +884,7 @@ describe('navigation message moderation hint', () => {
     'maps %s without borrowing channel-management authority',
     async (capability) => {
       const navigation = {
-        ...creationResponse,
+        ...navigationFixture,
         categories: [],
         can_delete_channels: true,
         ...(capability === undefined
@@ -800,7 +905,7 @@ describe('navigation message moderation hint', () => {
     async (capability) => {
       const { adapter } = setup(
         jsonResponse({
-          ...creationResponse,
+          ...navigationFixture,
           categories: [],
           can_manage_messages: capability,
         }),
@@ -818,7 +923,7 @@ describe('navigation member banning hint', () => {
     async (capability) => {
       const { adapter } = setup(
         jsonResponse({
-          ...creationResponse,
+          ...navigationFixture,
           categories: [],
           can_manage_roles: true,
           ...(capability === undefined ? {} : { can_ban_members: capability }),
@@ -834,7 +939,7 @@ describe('navigation member banning hint', () => {
     async (capability) => {
       const { adapter } = setup(
         jsonResponse({
-          ...creationResponse,
+          ...navigationFixture,
           categories: [],
           can_ban_members: capability,
         }),

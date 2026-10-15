@@ -103,6 +103,16 @@ Component and bundle checks do not establish physical Android integration eviden
 
 ## Category organization
 
+Navigation is the current member's authorized collection. Without visibility,
+server detail remains available with empty categories/channels and
+“No hay canales disponibles.” Its dedicated membership-authorized Gateway `/ws`
+watch survives zero roles, so role restoration refreshes the screen automatically.
+Shared serializes ready/invalidation reads without polling; Android supplies the
+native bearer constructor and route-focus/foreground lifecycle. Transient read
+failure retains stale feedback with entry disabled; confirmed denial clears
+protected observations. Removed channels retire detail and management views.
+See the [canonical navigation contract](../../../../discordia-infra/docs/contracts/server-navigation-v1.md).
+
 Mobile reads the complete category collection and every channel's `category_id`
 and `version` from protected server navigation. The shared adapter rejects a
 missing collection or a reference to an unknown category instead of hiding the
@@ -204,6 +214,13 @@ capabilities beyond channel messaging and unread indicators still require their
 owning contracts.
 
 ## Server creation and optional icons
+
+An accepted 201 or replay 200 supplies a server summary for the replacement
+detail route. The existing protected navigation GET supplies categories and
+current channel metadata; creation does not synthesize missing versions or
+placement. A detail-read failure retries only that GET. Malformed creation
+acknowledgements retain uncertain-request recovery and the original UUID.
+This behavior requires a rebuilt Android client; older APKs are unchanged.
 
 Mobile sends iconless server creation through the existing JSON contract. With a
 selected image, the shared Gateway adapter sends `name`, `request_id`, and an
@@ -320,6 +337,36 @@ members must remain unchanged. Physical-Android acceptance remains unmet.
 
 For realtime stories, prove cross-client behavior: a Web action must appear in
 Mobile and a Mobile action must appear in Web.
+
+## Temporary member moderation
+
+The shared moderation adapter reads
+`GET /api/v1/servers/{server_id}/moderation/members` only through Gateway. The
+non-cacheable page contains targets that the current moderator may act on now,
+their `membership_id`, the current access version, and an optional active mute
+ID and expiry. It is neither a profile directory nor a durable permission. The
+adapter resolves the returned `user_id` values through the bounded Users name
+lookup; a row without an available name cannot be selected.
+
+`can_ban_members` controls whether the native moderation panel is shown.
+That navigation value is only a UI affordance: Servers rechecks membership,
+hierarchy, and authority for every read, apply, and revoke request. The panel
+surfaces safe feedback for current `401`, `403`, `404`, `409`, `422`, network,
+and malformed-response outcomes, and offers an explicit member refresh after an
+unsuccessful operation. It never treats an earlier list entry as authorization.
+
+Applying a mute sends a positive duration in minutes as `expires_at` with a
+native-generated `request_id`. An uncertain explicit retry retains the same
+request ID and expiry; a later new action is a new command. Revocation uses the
+active mute ID returned by Servers. Idempotency, expiry, target eligibility, and
+authorization belong to Servers and must not be reimplemented in Android UI.
+
+A mute denies `send_messages` and `speak`; it does not deny `connect_voice`.
+After a text `forbidden` outcome, the composer remains disabled until the user
+explicitly reconnects. That new connection lets Communications obtain a new
+Servers decision after an unmute or expiry; it does not grant access locally.
+Voice keeps its existing explicit join/retry path. Native feedback must refer to
+current permissions and must not claim that every text or voice denial is a mute.
 
 ## Channel-message UI
 

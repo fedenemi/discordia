@@ -146,15 +146,16 @@ describe('Server fixtures and validation', () => {
       requestId: crypto.randomUUID(),
     });
     expect(created.name).toBe('Mi comunidad');
-    expect(created.channels.map((channel) => channel.kind)).toEqual([
+    const opened = await mockServersAdapter.open(created.id);
+    expect(opened.channels.map((channel) => channel.kind)).toEqual([
       'text',
       'voice',
     ]);
-    expect(created.channels.map((channel) => channel.name)).toEqual([
+    expect(opened.channels.map((channel) => channel.name)).toEqual([
       'general',
       'general-voice',
     ]);
-    expect(await mockServersAdapter.open(created.id)).toEqual(created);
+    expect(created).toEqual({ id: opened.id, name: opened.name });
     const channel = await mockServersAdapter.createChannel(created.id, {
       name: ' Noticias ',
       kind: 'text',

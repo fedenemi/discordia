@@ -25,6 +25,13 @@ The service rechecks membership on every page, so browser memory is not the
 source of truth after reload or a new login.
 Keep request IDs/idempotency and transport error mapping in that adapter;
 screens must not invent endpoints or enforce domain authorization.
+Creation returns a server summary acknowledgement, not navigation detail. Its
+bootstrap channels do not carry category placement or optimistic versions.
+After a valid 201 or replay 200, both clients replace the creation route with
+the acknowledged server ID and load the strict navigation GET. A failed read
+stays on detail with read-only retry; it does not reopen or resubmit creation.
+Navigation remains the authority for categories, channel versions, topics and
+current capability hints, including after a replay following channel edits.
 Name validation follows the current Servers schema (nonblank printable text,
 at most 100 Unicode code points). The initial text channel is named `general` and
 the voice channel is named `general-voice`.

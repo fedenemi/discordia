@@ -6,7 +6,7 @@ COPY package.json package-lock.json ./
 COPY apps/web/package.json apps/web/package.json
 COPY apps/mobile/package.json apps/mobile/package.json
 COPY packages/shared/package.json packages/shared/package.json
-COPY scripts/apply-npm-security-patches.mjs scripts/npm-security-patches.mjs scripts/
+COPY scripts/apply-npm-security-patches.mjs scripts/npm-security-patches.mjs scripts/native-picker-patches.mjs scripts/
 COPY scripts/rolePermissionEditor.contract.ts scripts/
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY apps/web apps/web

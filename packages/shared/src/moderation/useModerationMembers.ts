@@ -4,6 +4,7 @@ import {
   ModerationError,
   type ModerationMember,
   type ModerationPage,
+  type CurrentMemberMute,
 } from './moderation';
 import {
   currentModerationScope,
@@ -99,7 +100,19 @@ export function useModerationMembers(
       })),
     [update],
   );
-  return { ...state, refresh, loadMore, retryNames, remove };
+  const replaceMute = useCallback(
+    (membershipId: string, currentMute: CurrentMemberMute | null) =>
+      update((previous) => ({
+        ...previous,
+        members: previous.members.map((member) =>
+          member.membershipId === membershipId
+            ? { ...member, currentMute }
+            : member,
+        ),
+      })),
+    [update],
+  );
+  return { ...state, refresh, loadMore, retryNames, remove, replaceMute };
 }
 
 type Active = { current: AbortController | null };
