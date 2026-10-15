@@ -359,8 +359,13 @@ async def assignment_community(runtime_engine, role_community):
                 c.roles[name] = role.id
                 session.add_all(RolePermission(role_id=role.id, permission=p) for p in grants)
             c.channels = {}
-            for kind in ("text", "voice"):
-                channel = Channel(server_id=c.server_id, name=f"assignment {kind}", kind=kind)
+            for position, kind in enumerate(("text", "voice"), start=2):
+                channel = Channel(
+                    server_id=c.server_id,
+                    name=f"assignment {kind}",
+                    kind=kind,
+                    position=position,
+                )
                 session.add(channel)
                 await session.flush([channel])
                 c.channels[kind] = channel.id
