@@ -89,6 +89,7 @@ const channel = {
 const detail: ServerDetail = {
   id: 'server-1',
   name: 'Community',
+  ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   canDeleteChannels: true,
   categories: [],
   channels: [channel],
