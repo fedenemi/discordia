@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0007_member_mutes"
+EXPECTED_DATABASE_REVISION = "0008_channel_ordering"
 
 SCHEMA_READINESS_QUERY = """
     SELECT
@@ -47,7 +47,13 @@ SCHEMA_READINESS_QUERY = """
                 'public.ix_member_mutes_server_membership_expires_at'
             )
               AND relkind = 'i'
-        ) AS member_mutes_index_ready
+        ) AS member_mutes_index_ready,
+        (SELECT count(*) = 2
+         FROM pg_constraint
+         WHERE conname IN (
+             'uq_categories_server_id_position',
+             'uq_channels_server_id_category_id_position'
+         )) AS ordering_constraints_ready
     """
 
 
@@ -91,6 +97,7 @@ async def _database_is_ready(request: Request) -> bool:
         visibility_index_ready,
         category_name_unique_ready,
         member_mutes_index_ready,
+        ordering_constraints_ready,
     ) = result
     return bool(
         revision_ready
@@ -98,6 +105,7 @@ async def _database_is_ready(request: Request) -> bool:
         and visibility_index_ready
         and category_name_unique_ready
         and member_mutes_index_ready
+        and ordering_constraints_ready
     )
 
 
