@@ -1,7 +1,7 @@
-from sqlalchemy import ForeignKeyConstraint, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint
 
 from app.db.base import Base
-from app.modules.community.models import Channel, MemberMute, Server
+from app.modules.community.models import Category, Channel, MemberMute, Server
 
 EXPECTED_TABLES = {
     "servers",
@@ -47,6 +47,33 @@ def test_channel_names_use_null_aware_scoped_uniqueness() -> None:
     )
 
     assert constraint.dialect_options["postgresql"]["nulls_not_distinct"] is True
+
+
+def test_navigation_positions_are_nonnegative_and_deferred_unique() -> None:
+    category_constraint = next(
+        constraint
+        for constraint in Category.__table__.constraints
+        if constraint.name == "uq_categories_server_id_position"
+    )
+    channel_constraint = next(
+        constraint
+        for constraint in Channel.__table__.constraints
+        if constraint.name == "uq_channels_server_id_category_id_position"
+    )
+
+    assert category_constraint.deferrable is True
+    assert category_constraint.initially == "DEFERRED"
+    assert channel_constraint.deferrable is True
+    assert channel_constraint.initially == "DEFERRED"
+    assert channel_constraint.dialect_options["postgresql"]["nulls_not_distinct"] is True
+    assert any(
+        isinstance(constraint, CheckConstraint) and constraint.name == "ck_categories_position"
+        for constraint in Category.__table__.constraints
+    )
+    assert any(
+        isinstance(constraint, CheckConstraint) and constraint.name == "ck_channels_position"
+        for constraint in Channel.__table__.constraints
+    )
 
 
 def test_text_channel_visibility_index_matches_keyset_query() -> None:
