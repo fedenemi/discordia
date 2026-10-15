@@ -36,6 +36,7 @@ import {
 const fixture: ServerDetail = {
   id: 'server-1',
   name: 'La Taberna',
+  ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   categories: [{ id: 'category-1', name: 'Equipo' }],
   channels: [
     { id: 'text-1', name: 'general', kind: 'text', version: 1 },
@@ -155,7 +156,11 @@ describe('Server fixtures and validation', () => {
       'general',
       'general-voice',
     ]);
-    expect(created).toEqual({ id: opened.id, name: opened.name });
+    expect(created).toEqual({
+      id: opened.id,
+      name: opened.name,
+      ownerMembershipId: opened.ownerMembershipId,
+    });
     const channel = await mockServersAdapter.createChannel(created.id, {
       name: ' Noticias ',
       kind: 'text',
@@ -456,7 +461,12 @@ describe('Shared server screen behavior', () => {
       const committed = new Map<
         string,
         {
-          server: { id: string; name: string; icon_url: null };
+          server: {
+            id: string;
+            name: string;
+            icon_url: null;
+            owner_membership_id: string;
+          };
           channels: [];
         }
       >();
@@ -468,7 +478,12 @@ describe('Shared server screen behavior', () => {
           if (stored)
             return new Response(JSON.stringify(stored), { status: 200 });
           committed.set(input.request_id, {
-            server: { id: 'server-1', name: input.name, icon_url: null },
+            server: {
+              id: 'server-1',
+              name: input.name,
+              icon_url: null,
+              owner_membership_id: fixture.ownerMembershipId,
+            },
             channels: [],
           });
           return new Response(
@@ -518,7 +533,12 @@ describe('Shared server screen behavior', () => {
         .mockResolvedValueOnce(
           new Response(
             JSON.stringify({
-              server: { id: 'server-1', name: 'Corrected', icon_url: null },
+              server: {
+                id: 'server-1',
+                name: 'Corrected',
+                icon_url: null,
+                owner_membership_id: fixture.ownerMembershipId,
+              },
               channels: [],
             }),
             { status: 201 },
@@ -552,6 +572,7 @@ describe('Shared server screen behavior', () => {
         id: '11111111-1111-4111-8111-111111111111',
         name: 'Corrected',
         icon_url: null,
+        owner_membership_id: fixture.ownerMembershipId,
       },
       channels: [],
     };

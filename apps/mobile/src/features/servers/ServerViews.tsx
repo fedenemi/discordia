@@ -37,6 +37,7 @@ import {
   type ServerSummary,
   type ServerUnreadSnapshot,
   type UnreadAdapter,
+  type OwnershipTransfersAdapter,
 } from '@discordia/shared';
 import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScrollView';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
@@ -57,6 +58,7 @@ import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
 import { mobileRolesAdapter } from '../../core/mobileRolesAdapter';
 import { getMobileProfileNamesReader } from '../../core/mobileProfileNamesReader';
+import { OwnershipTransferPanel } from './OwnershipTransferPanel';
 
 export function ServerList({
   create,
@@ -207,6 +209,7 @@ export function ServerDetails({
   rolesAdapter = mobileRolesAdapter,
   memberRolesAdapter = mobileRolesAdapter,
   profileNamesReader,
+  ownershipTransfersAdapter,
   unreadAdapter,
   voicePresenceAdapter,
   refreshSession,
@@ -217,6 +220,7 @@ export function ServerDetails({
   rolesAdapter?: RolesAdapter & RoleMembersAdapter;
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
+  ownershipTransfersAdapter?: OwnershipTransfersAdapter;
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession?: RefreshSessionHandler;
@@ -230,7 +234,9 @@ export function ServerDetails({
   const [creatingCategory, setCreatingCategory] = useState(false);
   const [showDefaultRole, setShowDefaultRole] = useState(false);
   const [showMemberRoles, setShowMemberRoles] = useState(false);
+  const [showOwnershipTransfer, setShowOwnershipTransfer] = useState(false);
   const memberRolesEntry = useRef<View>(null);
+  const ownershipTransferEntry = useRef<View>(null);
   const restoreMemberRolesFocus = useRef(false);
   const [confirmation, setConfirmation] = useState('');
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(null);
@@ -256,6 +262,11 @@ export function ServerDetails({
   function closeMemberRoles() {
     restoreMemberRolesFocus.current = true;
     setShowMemberRoles(false);
+  }
+  function closeOwnershipTransfer() {
+    setShowOwnershipTransfer(false);
+    const handle = findNodeHandle(ownershipTransferEntry.current);
+    if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
   }
   const visible = useVoicePresenceVisibility(Boolean(voicePresenceAdapter));
   const presence = useVoicePresence(
@@ -292,6 +303,12 @@ export function ServerDetails({
             {state.data.name}
           </Text>
           <Text style={styles.text}>Estos son los canales de tu comunidad.</Text>
+          <View accessibilityRole="summary" style={styles.invitationSection}>
+            <Text style={styles.fieldLabel}>Propietario actual</Text>
+            <Text selectable style={styles.text}>
+              {state.data.ownerMembershipId}
+            </Text>
+          </View>
           <ServerButton
             title="Rol predeterminado"
             onPress={() => setShowDefaultRole(true)}
@@ -331,6 +348,27 @@ export function ServerDetails({
               adapter={memberRolesAdapter}
               profileNamesReader={profileNamesReader ?? getMobileProfileNamesReader()}
               onClose={closeMemberRoles}
+            />
+          )}
+          {ownershipTransfersAdapter && (
+            <Pressable
+              ref={ownershipTransferEntry}
+              accessibilityRole="button"
+              accessibilityLabel="Transferir propiedad"
+              onPress={() => setShowOwnershipTransfer(true)}
+              style={({ pressed }) => [styles.button, pressed && styles.pressed]}>
+              <Text style={styles.buttonText}>Transferir propiedad</Text>
+            </Pressable>
+          )}
+          {showOwnershipTransfer && ownershipTransfersAdapter && (
+            <OwnershipTransferPanel
+              serverId={state.data.id}
+              ownerMembershipId={state.data.ownerMembershipId}
+              adapter={ownershipTransfersAdapter}
+              membersAdapter={memberRolesAdapter}
+              profileNamesReader={profileNamesReader ?? getMobileProfileNamesReader()}
+              refreshServer={async () => state.retry()}
+              onClose={closeOwnershipTransfer}
             />
           )}
           <ModerationPanel

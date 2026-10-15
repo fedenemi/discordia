@@ -50,6 +50,7 @@ const creationResponse = {
 const createdSummary = {
   id: creationResponse.server.id,
   name: creationResponse.server.name,
+  ownerMembershipId: creationResponse.server.owner_membership_id,
 };
 
 const detail = {
@@ -57,6 +58,7 @@ const detail = {
   canBanMembers: false,
   id: creationResponse.server.id,
   name: 'La Taberna',
+  ownerMembershipId: creationResponse.server.owner_membership_id,
   categories: [],
   channels: [
     {
@@ -390,7 +392,13 @@ describe('Gateway Servers adapter', () => {
     const { adapter, fetch } = setup(jsonResponse(page));
 
     await expect(adapter.list()).resolves.toEqual({
-      servers: [{ id: detail.id, name: detail.name }],
+      servers: [
+        {
+          id: detail.id,
+          name: detail.name,
+          ownerMembershipId: detail.ownerMembershipId,
+        },
+      ],
       nextCursor: page.next_cursor,
     });
     fetch.mockResolvedValueOnce(jsonResponse(page));
@@ -834,6 +842,33 @@ describe('Gateway Servers adapter', () => {
       }),
     );
     await expect(incompleteNavigation.adapter.open(detail.id)).rejects.toThrow(
+      'El servidor devolvió una respuesta inesperada.',
+    );
+  });
+
+  it.each([undefined, null, 'not-a-uuid'])(
+    'rejects navigation without a valid owner membership: %s',
+    async (owner_membership_id) => {
+      const { adapter } = setup(
+        jsonResponse({
+          server: { ...creationResponse.server, owner_membership_id },
+          categories: [],
+          channels: creationResponse.channels,
+        }),
+      );
+      await expect(adapter.open(detail.id)).rejects.toThrow(
+        'El servidor devolvió una respuesta inesperada.',
+      );
+    },
+  );
+
+  it('rejects a listing whose current owner membership is missing', async () => {
+    const { owner_membership_id: _owner, ...withoutOwner } =
+      creationResponse.server;
+    const { adapter } = setup(
+      jsonResponse({ servers: [withoutOwner], next_cursor: null }),
+    );
+    await expect(adapter.list()).rejects.toThrow(
       'El servidor devolvió una respuesta inesperada.',
     );
   });

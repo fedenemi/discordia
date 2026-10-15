@@ -10,6 +10,7 @@ import type { NavigationLiveListener } from './navigationLive';
 const populated: ServerDetail = {
   id: 'server',
   name: 'Community',
+  ownerMembershipId: '00000000-0000-4000-8000-000000000001',
   categories: [],
   channels: [{ id: 'text', name: 'general', kind: 'text', version: 1 }],
 };

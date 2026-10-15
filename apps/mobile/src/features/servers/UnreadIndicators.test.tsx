@@ -112,8 +112,16 @@ vi.mock('./DeleteChannelConfirmation', () => ({ DeleteChannelConfirmation: () =>
 vi.mock('./InvitationsPanel', () => ({ InvitationsPanel: () => null }));
 vi.mock('../voice/VoiceChannel', () => ({ VoiceChannel: () => null }));
 
-const firstServer = { id: '10000000-0000-4000-8000-000000000001', name: 'La Taberna' };
-const secondServer = { id: '10000000-0000-4000-8000-000000000002', name: 'El Refugio' };
+const firstServer = {
+  id: '10000000-0000-4000-8000-000000000001',
+  name: 'La Taberna',
+  ownerMembershipId: '12000000-0000-4000-8000-000000000001',
+};
+const secondServer = {
+  id: '10000000-0000-4000-8000-000000000002',
+  name: 'El Refugio',
+  ownerMembershipId: '12000000-0000-4000-8000-000000000002',
+};
 const detail: ServerDetail = {
   ...firstServer,
   canDeleteChannels: false,

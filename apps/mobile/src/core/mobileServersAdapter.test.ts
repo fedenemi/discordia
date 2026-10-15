@@ -99,6 +99,7 @@ function createdResponse() {
         id: '11111111-1111-4111-8111-111111111111',
         name: 'Community',
         icon_url: 'https://images.example.test/icon.png',
+        owner_membership_id: '22222222-2222-4222-8222-222222222222',
       },
       channels: [],
     }),

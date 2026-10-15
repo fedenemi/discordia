@@ -4,6 +4,8 @@ import type { NavigationLiveAdapter } from './navigationLive';
 export type ServerSummary = Readonly<{
   id: string;
   name: string;
+  /** Current membership incarnation authorized by Servers as the owner. */
+  ownerMembershipId: string;
   iconUrl?: string;
 }>;
 export type ServerPage = Readonly<{

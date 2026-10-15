@@ -46,6 +46,26 @@ results for the person to inspect by refreshing the server list. The response
 acknowledges the immediate access fence; Communications and Notifications purge
 their data asynchronously. See [the UI decision](../../../docs/adr/0001-channel-deletion-ui.md).
 
+## Ownership transfer (DIS-211)
+
+Web consumes the Servers ownership-transfer contract only through the configured
+Gateway origin. Shared parses `owner_membership_id` from server list and detail
+responses, and the detail screen shows that membership even if a name cannot be
+enriched. The modal lists only current roster memberships, excludes the owner,
+requires an explicit confirmation, and restores focus to its entry control on
+close.
+
+The owner can propose a transfer; only the exact pending recipient can accept or
+reject it. A pending-read `404` is an intentionally non-revealing empty state.
+Servers authorizes every operation, so the Web visibility check is not a
+permission decision. A timeout or malformed POST/PUT result is uncertain and
+requires an explicit pending refresh or retry; the client does not automatically
+resend a mutation. Acceptance refreshes server detail to observe the new owner.
+
+See the [shared ownership-transfer guide](../../../docs/ownership-transfers.md)
+for endpoints, status/error semantics, current Verification limits, and the
+real-Gateway runner.
+
 ## Category organization
 
 Navigation is the current member's authorized collection. A zero-role member

@@ -35,6 +35,7 @@ const user = { displayName: 'Demo', email: 'demo@example.test' };
 const serverDetail: ServerDetail = {
   id: '10000000-0000-4000-8000-000000000001',
   name: 'La Taberna',
+  ownerMembershipId: '12000000-0000-4000-8000-000000000001',
   canDeleteChannels: true,
   categories: [],
   channels: [
@@ -324,6 +325,7 @@ describe('Server UI journey', () => {
           {
             id: '10000000-0000-4000-8000-000000000002',
             name: 'Otra comunidad',
+            ownerMembershipId: '12000000-0000-4000-8000-000000000002',
           },
         ],
         nextCursor: null,
@@ -436,6 +438,7 @@ describe('Server UI journey', () => {
             {
               id: '10000000-0000-4000-8000-000000000002',
               name: 'Otra comunidad',
+              ownerMembershipId: '12000000-0000-4000-8000-000000000002',
             },
           ],
           nextCursor: null,
@@ -721,6 +724,7 @@ describe('Server UI journey', () => {
     const server: ServerDetail = {
       id: '10000000-0000-4000-8000-000000000001',
       name: 'Servidor',
+      ownerMembershipId: '12000000-0000-4000-8000-000000000001',
       categories: [],
       channels: [
         {
@@ -789,7 +793,11 @@ describe('Server UI journey', () => {
         .fn()
         .mockResolvedValueOnce({
           servers: [
-            { id: '10000000-0000-4000-8000-000000000001', name: 'La Taberna' },
+            {
+              id: '10000000-0000-4000-8000-000000000001',
+              name: 'La Taberna',
+              ownerMembershipId: '12000000-0000-4000-8000-000000000001',
+            },
           ],
           nextCursor: 'cursor-1',
         })
@@ -798,6 +806,7 @@ describe('Server UI journey', () => {
             {
               id: '10000000-0000-4000-8000-000000000002',
               name: 'Otra comunidad',
+              ownerMembershipId: '12000000-0000-4000-8000-000000000002',
             },
           ],
           nextCursor: null,
@@ -882,7 +891,13 @@ describe('Server UI journey', () => {
     const adapter: ServersAdapter = {
       ...mockServersAdapter,
       list: vi.fn().mockResolvedValue({
-        servers: [{ id: serverDetail.id, name: serverDetail.name }],
+        servers: [
+          {
+            id: serverDetail.id,
+            name: serverDetail.name,
+            ownerMembershipId: serverDetail.ownerMembershipId,
+          },
+        ],
         nextCursor: null,
       }),
       open: vi.fn().mockResolvedValue(serverDetail),
@@ -909,7 +924,13 @@ describe('Server UI journey', () => {
     const adapter: ServersAdapter = {
       ...mockServersAdapter,
       list: vi.fn().mockResolvedValue({
-        servers: [{ id: serverDetail.id, name: serverDetail.name }],
+        servers: [
+          {
+            id: serverDetail.id,
+            name: serverDetail.name,
+            ownerMembershipId: serverDetail.ownerMembershipId,
+          },
+        ],
         nextCursor: null,
       }),
     };
@@ -941,7 +962,13 @@ describe('Server UI journey', () => {
     const adapter: ServersAdapter = {
       ...mockServersAdapter,
       list: vi.fn().mockResolvedValue({
-        servers: [{ id: serverDetail.id, name: serverDetail.name }],
+        servers: [
+          {
+            id: serverDetail.id,
+            name: serverDetail.name,
+            ownerMembershipId: serverDetail.ownerMembershipId,
+          },
+        ],
         nextCursor: null,
       }),
     };

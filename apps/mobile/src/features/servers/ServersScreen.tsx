@@ -11,11 +11,13 @@ import {
   type RoleMembersAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
+  type OwnershipTransfersAdapter,
 } from '@discordia/shared';
 import { mobileChannelMessagesAdapter } from '../../core/mobileChannelMessagesAdapter';
 import { mobileUnreadAdapter } from '../../core/mobileUnreadAdapter';
 import { mobileVoicePresenceAdapter } from '../../core/mobileVoicePresenceAdapter';
 import { mobileGatewaySession } from '../../core/mobileGatewaySession';
+import { mobileOwnershipTransfersAdapter } from '../../core/mobileOwnershipTransfersAdapter';
 import { MobileBottomNavigation } from '../../components/ui/MobileBottomNavigation';
 import { ChannelRoute, CreateServer, ServerDetails, ServerList } from './ServerViews';
 import { styles } from './styles';
@@ -29,6 +31,7 @@ export function ServersScreen({
   messagesAdapter = mobileChannelMessagesAdapter,
   unreadAdapter = mobileUnreadAdapter,
   voicePresenceAdapter = mobileVoicePresenceAdapter,
+  ownershipTransfersAdapter = mobileOwnershipTransfersAdapter,
 }: {
   user: AuthenticatedUser;
   profile: () => void;
@@ -38,6 +41,7 @@ export function ServersScreen({
   messagesAdapter?: ChannelMessagesAdapter;
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
+  ownershipTransfersAdapter?: OwnershipTransfersAdapter;
 }) {
   const { view, server, channel } = useLocalSearchParams<{
     view?: string;
@@ -87,6 +91,7 @@ export function ServersScreen({
             unreadAdapter={unreadAdapter}
             voicePresenceAdapter={voicePresenceAdapter}
             refreshSession={mobileGatewaySession.refresh}
+            ownershipTransfersAdapter={ownershipTransfersAdapter}
           />
         ) : (
           <ServerList create={create} open={open} unreadAdapter={unreadAdapter} />

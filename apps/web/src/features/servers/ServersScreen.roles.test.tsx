@@ -56,6 +56,7 @@ describe('Web role wiring from the existing server-detail route', () => {
       open: vi.fn(async () => ({
         id: serverId,
         name: 'Role community',
+        ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
         categories: [],
         canDeleteChannels: false,
         channels: [
