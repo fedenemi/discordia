@@ -8,6 +8,7 @@ from sqlalchemy import and_, exists, func, or_, select, true, tuple_, update
 from sqlalchemy import delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.community import ordering_repository
 from app.modules.community.invitations import InvitationActor, InvitationDetails
 from app.modules.community.models import (
     Category,
@@ -111,11 +112,20 @@ async def find_channels_by_server(
     session: AsyncSession,
     server_id: UUID,
 ) -> list[Channel]:
-    """Return all channels belonging to a server, ordered by creation time."""
+    """Return General first, then category groups and their persisted positions."""
     statement = (
         select(Channel)
+        .outerjoin(
+            Category,
+            and_(Category.server_id == Channel.server_id, Category.id == Channel.category_id),
+        )
         .where(Channel.server_id == server_id)
-        .order_by(Channel.created_at, Channel.id)
+        .order_by(
+            Channel.category_id.is_not(None),
+            Category.position,
+            Channel.position,
+            Channel.id,
+        )
     )
     result = await session.execute(statement)
     return list(result.scalars().all())
@@ -201,11 +211,11 @@ async def find_categories_by_server(
     session: AsyncSession,
     server_id: UUID,
 ) -> list[Category]:
-    """Return one server's categories in stable creation order for navigation."""
+    """Return one server's categories in persisted manual order."""
     statement = (
         select(Category)
         .where(Category.server_id == server_id)
-        .order_by(Category.created_at, Category.id)
+        .order_by(Category.position, Category.id)
     )
     return list((await session.execute(statement)).scalars().all())
 
@@ -228,9 +238,18 @@ async def create_category(
     server_id: UUID,
     name: str,
 ) -> Category:
-    """Stage one category inside the caller-owned transaction."""
-    category = Category(id=uuid4(), server_id=server_id, name=name)
+    """Append one category and advance order inside the caller-owned transaction.
+
+    Production callers hold the active server lock before invoking this helper;
+    that fence makes the maximum-position read and revision increment single-writer.
+    """
+    server = await session.get(Server, server_id)
+    if server is None:
+        raise ValueError("Cannot create a category for a missing server")
+    position = await ordering_repository.next_category_position(session, server_id)
+    category = Category(id=uuid4(), server_id=server_id, name=name, position=position)
     session.add(category)
+    ordering_repository.advance_order_version(server)
     await session.flush()
     return category
 
@@ -269,7 +288,11 @@ async def create_channel(
     kind: str,
     topic: str = "",
 ) -> Channel:
-    """Create and persist a new channel within the caller's transaction."""
+    """Append a channel in its group and advance the locked server order."""
+    server = await session.get(Server, server_id)
+    if server is None:
+        raise ValueError("Cannot create a channel for a missing server")
+    position = await ordering_repository.next_channel_position(session, server_id, category_id)
     channel = Channel(
         id=uuid4(),
         server_id=server_id,
@@ -277,8 +300,10 @@ async def create_channel(
         name=name,
         kind=kind,
         topic=topic,
+        position=position,
     )
     session.add(channel)
+    ordering_repository.advance_order_version(server)
     await session.flush()
     return channel
 
@@ -293,30 +318,29 @@ async def update_channel(
     topic: str | None,
     category_id: UUID | None | _CategoryNotProvided = _CATEGORY_NOT_PROVIDED,
 ) -> Channel | None:
-    """Apply one versioned metadata and optional placement update atomically.
+    """Apply one locked metadata or placement update at the expected version.
 
-    The sentinel preserves omission; null means General; the version check prevents lost updates.
+    Category movement appends to the current destination tail, closes the source
+    gap, and advances the server order revision. The server and channel locks make
+    the version comparison and multi-row ordering change one transaction.
     """
-    values: dict[str, object] = {"version": Channel.version + 1}
-    if name is not None:
-        values["name"] = name
-    if topic is not None:
-        values["topic"] = topic
-    if not isinstance(category_id, _CategoryNotProvided):
-        values["category_id"] = category_id
-
-    statement = (
-        update(Channel)
-        .where(
-            Channel.id == channel_id,
-            Channel.server_id == server_id,
-            Channel.version == expected_version,
-        )
-        .values(**values)
-        .returning(Channel)
+    server = await ordering_repository.lock_active_server(session, server_id)
+    if server is None:
+        return None
+    channel = await ordering_repository.find_channel_for_update(session, server_id, channel_id)
+    if channel is None or channel.version != expected_version:
+        return None
+    category_was_provided = not isinstance(category_id, _CategoryNotProvided)
+    destination_category_id = None if not category_was_provided else category_id
+    return await ordering_repository.update_channel(
+        session,
+        server,
+        channel,
+        name=name,
+        topic=topic,
+        category_was_provided=category_was_provided,
+        category_id=destination_category_id,
     )
-    result = await session.execute(statement)
-    return result.scalar_one_or_none()
 
 
 def _permission_grant_exists(membership_id, server_id, permission: str):
@@ -630,6 +654,7 @@ async def create_server_atomically(
         category_id=None,
         name=_DEFAULT_TEXT_CHANNEL_NAME,
         kind="text",
+        position=0,
     )
     voice_channel = Channel(
         id=uuid4(),
@@ -637,6 +662,7 @@ async def create_server_atomically(
         category_id=None,
         name=_DEFAULT_VOICE_CHANNEL_NAME,
         kind="voice",
+        position=1,
     )
     session.add(text_channel)
     session.add(voice_channel)
@@ -745,6 +771,8 @@ async def delete_channel_with_tombstone(
     3. Inserts a ``ChannelDeletion`` tombstone.
     4. Inserts a ``CommunityOutbox`` event for downstream consumers.
     """
+    await ordering_repository.remove_channel_from_order(session, server, channel)
+
     # 1. Bump access version.
     new_version_stmt = (
         update(Server)
