@@ -320,6 +320,7 @@ class ChannelResponse(BaseModel):
     server_id: UUID
     name: str
     kind: str
+    position: int = Field(ge=0)
     created_at: datetime
 
 
@@ -331,6 +332,7 @@ class ServerResponse(BaseModel):
     icon_url: str | None
     owner_membership_id: UUID
     default_role_id: UUID
+    order_version: str
     created_at: datetime
 
 
@@ -357,6 +359,7 @@ class NavigationChannelResponse(BaseModel):
     name: str
     kind: str
     topic: str
+    position: int = Field(ge=0)
     version: int = Field(gt=0)
 
 
@@ -365,12 +368,14 @@ class NavigationCategoryResponse(BaseModel):
 
     id: UUID
     name: str
+    position: int = Field(ge=0)
 
 
 class ServerNavigationResponse(BaseModel):
     """Member navigation and current UI hints, never mutation authorization."""
 
     server: NavigationServerResponse
+    order_version: str
     categories: list[NavigationCategoryResponse]
     channels: list[NavigationChannelResponse]
     can_delete_channels: bool
@@ -689,6 +694,8 @@ class CategoryDetailResponse(BaseModel):
     id: UUID
     server_id: UUID
     name: str
+    position: int = Field(ge=0)
+    order_version: str
     created_at: datetime
 
 
@@ -701,7 +708,9 @@ class ChannelDetailResponse(BaseModel):
     name: str
     kind: str
     topic: str
+    position: int = Field(ge=0)
     version: int
+    order_version: str
     created_at: datetime
 
 
@@ -755,6 +764,51 @@ class UpdateChannelRequest(BaseModel):
         if not self.model_fields_set & {"name", "topic", "category_id"}:
             raise ValueError("Request must include name, topic, or category_id")
         return self
+
+
+class ReorderNavigationRequest(BaseModel):
+    """Move one category or channel against the last observed order revision.
+
+    Channel requests must explicitly name their destination category; null keeps
+    General as a synthetic group. Category requests omit ``category_id`` because
+    categories are ordered only within their server.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    resource_type: Literal["category", "channel"]
+    resource_id: UUID
+    category_id: UUID | None = None
+    position: StrictInt = Field(ge=0)
+    order_version: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
+
+    @field_validator("order_version")
+    @classmethod
+    def order_version_must_fit_signed_bigint(cls, value: str) -> str:
+        """Keep the concurrency token exact across JavaScript clients and PostgreSQL."""
+        if int(value) > 9_223_372_036_854_775_807:
+            raise ValueError("Order version exceeds the signed 64-bit range")
+        return value
+
+    @model_validator(mode="after")
+    def destination_matches_resource_type(self) -> "ReorderNavigationRequest":
+        """Require an explicit channel group and forbid one for categories."""
+        category_was_provided = "category_id" in self.model_fields_set
+        if self.resource_type == "channel" and not category_was_provided:
+            raise ValueError("Channel ordering requires category_id, including null for General")
+        if self.resource_type == "category" and category_was_provided:
+            raise ValueError("Category ordering does not accept category_id")
+        return self
+
+
+class ReorderNavigationResponse(BaseModel):
+    """Acknowledge the committed target placement and new order revision."""
+
+    resource_type: Literal["category", "channel"]
+    resource_id: UUID
+    category_id: UUID | None
+    position: int = Field(ge=0)
+    order_version: str
 
 
 class DeleteChannelRequest(BaseModel):
