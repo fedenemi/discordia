@@ -39,6 +39,8 @@ class TestCreateCategoryEndpoint:
             id=uuid4(),
             server_id=server_id,
             name="Study Rooms",
+            position=0,
+            order_version="2",
             created_at=datetime.now(UTC),
         )
 
