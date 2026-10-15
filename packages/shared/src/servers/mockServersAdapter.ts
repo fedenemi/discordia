@@ -23,6 +23,10 @@ let nextId = 0;
 let nextChannelId = 0;
 let nextCategoryId = 0;
 
+function mockOwnerMembershipId(): string {
+  return '00000000-0000-4000-8000-000000000001';
+}
+
 // A logout or user switch also invalidates work still waiting on the mock delay.
 subscribeToSession(() => {
   const user = getSessionState().user;
@@ -45,7 +49,11 @@ export const mockServersAdapter: ServersAdapter = {
   async list() {
     await waitForSession();
     return {
-      servers: servers.map(({ id, name }) => ({ id, name })),
+      servers: servers.map(({ id, name, ownerMembershipId }) => ({
+        id,
+        name,
+        ownerMembershipId,
+      })),
       nextCursor: null,
     };
   },
@@ -65,6 +73,7 @@ export const mockServersAdapter: ServersAdapter = {
     const server: ServerDetail = {
       id,
       name: input.name.trim(),
+      ownerMembershipId: mockOwnerMembershipId(),
       canDeleteChannels: true,
       categories: [],
       channels: [
