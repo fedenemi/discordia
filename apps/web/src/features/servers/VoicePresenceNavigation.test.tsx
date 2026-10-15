@@ -114,6 +114,7 @@ describe('voice presence in Web channel navigation', () => {
       open: vi.fn().mockResolvedValue({
         id: 'server',
         name: 'Comunidad',
+        ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
         channels: [{ id: 'text', name: 'Chat', kind: 'text' }, ...channels],
       }),
     };
