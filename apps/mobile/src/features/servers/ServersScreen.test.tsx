@@ -33,6 +33,9 @@ vi.mock('react-native-safe-area-context', () => ({
 vi.mock('../../core/mobileChannelMessagesAdapter', () => ({
   mobileChannelMessagesAdapter: {},
 }));
+vi.mock('../../core/mobileOwnershipTransfersAdapter', () => ({
+  mobileOwnershipTransfersAdapter: {},
+}));
 vi.mock('../../core/mobileUnreadAdapter', () => ({ mobileUnreadAdapter: {} }));
 vi.mock('../../core/mobileVoicePresenceAdapter', () => ({
   mobileVoicePresenceAdapter: {},
