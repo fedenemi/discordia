@@ -61,6 +61,14 @@ supports an optional icon upload; iconless requests keep the existing JSON
 contract, while selected files use multipart through the same adapter. Returned
 icon URLs appear in server navigation and detail.
 
+Web and Android ownership-transfer panels consume the existing authenticated
+Servers contract through Gateway. They display the owner membership, select only
+current roster memberships, require confirmation before proposing or responding,
+and keep uncertain mutations explicit rather than automatically resending them.
+Servers remains the authorization authority. See the [ownership-transfer guide](docs/ownership-transfers.md)
+for the paths, membership-incarnation rule, non-revealing pending read, and
+Verification handoff.
+
 Shared role types, validation, the Gateway adapter, catalog display merge
 helper and hooks support role catalogs, role creation, future-join selection,
 read-only member-by-role listing, complete explicit permission replacement,
