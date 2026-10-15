@@ -147,7 +147,12 @@ async def test_scoped_owner_default_category_and_assignment_references_reject_cr
     member_id = uuid4()
     role_id = uuid4()
     await database_connection.execute(
-        insert(Category).values(id=category_id, server_id=first.server_id, name="Category")
+        insert(Category).values(
+            id=category_id,
+            server_id=first.server_id,
+            name="Category",
+            position=0,
+        )
     )
     await database_connection.execute(
         insert(Membership).values(
@@ -173,6 +178,7 @@ async def test_scoped_owner_default_category_and_assignment_references_reject_cr
             category_id=category_id,
             name="cross-scope",
             kind="text",
+            position=0,
         ),
         "23503",
     )
@@ -212,6 +218,7 @@ async def test_null_category_names_are_unique_within_one_server(
             server_id=identifiers.server_id,
             name="general",
             kind="text",
+            position=0,
         )
     )
     await _assert_integrity_error(
@@ -221,6 +228,7 @@ async def test_null_category_names_are_unique_within_one_server(
             server_id=identifiers.server_id,
             name="general",
             kind="voice",
+            position=1,
         ),
         "23505",
     )
@@ -237,6 +245,7 @@ async def test_category_names_are_unique_per_server_but_reusable_between_servers
             id=uuid4(),
             server_id=first.server_id,
             name="Study Rooms",
+            position=0,
         )
     )
 
@@ -246,6 +255,7 @@ async def test_category_names_are_unique_per_server_but_reusable_between_servers
             id=uuid4(),
             server_id=first.server_id,
             name="Study Rooms",
+            position=1,
         ),
         "23505",
     )
@@ -254,6 +264,7 @@ async def test_category_names_are_unique_per_server_but_reusable_between_servers
             id=uuid4(),
             server_id=second.server_id,
             name="Study Rooms",
+            position=0,
         )
     )
 
@@ -275,6 +286,8 @@ async def test_display_names_reject_surrounding_whitespace(
         )
     else:
         values["server_id"] = identifiers.server_id
+    if model is Category:
+        values["position"] = 0
     if model is Role:
         values["hierarchy_position"] = 1
 
@@ -380,6 +393,7 @@ async def test_representative_community_checks_reject_invalid_rows(
             server_id=identifiers.server_id,
             name="Not-Normalized",
             kind="text",
+            position=0,
         ),
         insert(Role).values(
             id=uuid4(),
@@ -437,6 +451,7 @@ async def test_partial_server_creation_rolls_back_atomically(runtime_engine: Asy
                 server_id=identifiers.server_id,
                 name="general",
                 kind="text",
+                position=0,
             )
         )
         await transaction.rollback()
@@ -503,6 +518,7 @@ async def test_concurrent_channel_version_update_has_one_winner(
                 server_id=identifiers.server_id,
                 name="versioned",
                 kind="text",
+                position=0,
             )
         )
 
@@ -903,7 +919,7 @@ def test_real_readiness_is_bounded_and_recovers(
             "SCHEMA_READINESS_QUERY",
             "SELECT $1 = $1 AS revision_ready, pg_sleep(30) IS NULL AS schema_ready, "
             "true AS visibility_index_ready, true AS category_name_unique_ready, "
-            "true AS member_mutes_index_ready",
+            "true AS member_mutes_index_ready, true AS ordering_constraints_ready",
         )
         started_at = time.monotonic()
         unavailable_response = client.get("/readyz")
@@ -957,7 +973,7 @@ async def test_category_uniqueness_migration_round_trip(
         else:
             assert completed.returncode != 0
 
-    assert await migration_state() == ("0007_member_mutes", True, True)
+    assert await migration_state() == ("0008_channel_ordering", True, True)
 
     run_migration("downgrade", "0003_owner_membership_backfill")
     assert await migration_state() == ("0003_owner_membership_backfill", True, False)
@@ -996,7 +1012,7 @@ async def test_category_uniqueness_migration_round_trip(
             )
 
     run_migration("upgrade", "head")
-    assert await migration_state() == ("0007_member_mutes", True, True)
+    assert await migration_state() == ("0008_channel_ordering", True, True)
 
     with TestClient(create_app(integration_database.runtime)) as client:
         assert client.get("/readyz").status_code == 200
