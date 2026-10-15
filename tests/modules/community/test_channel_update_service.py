@@ -29,8 +29,19 @@ def _channel(
         name=name,
         kind="text",
         topic=topic,
+        position=0,
         version=version,
         created_at=datetime.now(UTC),
+    )
+
+
+def _manager(server_id: UUID, error: HTTPException | None = None):
+    """Patch the shared server-lock and authorization boundary for service tests."""
+    return patch(
+        "app.modules.community.service.require_channel_manager",
+        new_callable=AsyncMock,
+        return_value=SimpleNamespace(id=server_id, order_version=3),
+        side_effect=error,
     )
 
 
@@ -57,6 +68,7 @@ async def test_updates_name_or_topic_and_returns_the_new_version(
     )
 
     with (
+        _manager(server_id),
         patch(
             "app.modules.community.repository.find_server_for_member",
             new_callable=AsyncMock,
@@ -121,6 +133,7 @@ async def test_moves_a_channel_to_a_valid_category() -> None:
     )
 
     with (
+        _manager(server_id),
         patch(
             "app.modules.community.repository.find_server_for_member",
             new_callable=AsyncMock,
@@ -175,6 +188,7 @@ async def test_moves_a_channel_to_general_with_explicit_null() -> None:
     moved = _channel(server_id, channel_id=channel_id, category_id=None, version=2)
 
     with (
+        _manager(server_id),
         patch(
             "app.modules.community.repository.find_server_for_member",
             new_callable=AsyncMock,
@@ -227,6 +241,7 @@ async def test_rejects_a_missing_or_cross_server_destination_category() -> None:
     destination_category_id = uuid4()
 
     with (
+        _manager(server_id),
         patch(
             "app.modules.community.repository.find_server_for_member",
             new_callable=AsyncMock,
@@ -282,6 +297,7 @@ async def test_rejects_duplicate_name_in_the_destination_category() -> None:
     )
 
     with (
+        _manager(server_id),
         patch(
             "app.modules.community.repository.find_server_for_member",
             new_callable=AsyncMock,
@@ -333,6 +349,7 @@ async def test_rejects_duplicate_name_within_the_same_category() -> None:
     duplicate = _channel(server_id, category_id=category_id, name="announcements")
 
     with (
+        _manager(server_id),
         patch(
             "app.modules.community.repository.find_server_for_member",
             new_callable=AsyncMock,
@@ -375,6 +392,10 @@ async def test_rejects_member_without_manage_channels() -> None:
     user_id, server_id = uuid4(), uuid4()
 
     with (
+        _manager(
+            server_id,
+            HTTPException(status_code=403, detail="Missing required permission"),
+        ),
         patch(
             "app.modules.community.repository.find_server_for_member",
             new_callable=AsyncMock,
@@ -411,6 +432,10 @@ async def test_hides_missing_server_and_missing_or_cross_server_channel(
     user_id, server_id = uuid4(), uuid4()
 
     with (
+        _manager(
+            server_id,
+            None if server_exists else HTTPException(status_code=404, detail="Server not found"),
+        ),
         patch(
             "app.modules.community.repository.find_server_for_member",
             new_callable=AsyncMock,
@@ -445,6 +470,7 @@ async def test_rejects_stale_version_without_overwriting() -> None:
     user_id, server_id, channel_id = uuid4(), uuid4(), uuid4()
 
     with (
+        _manager(server_id),
         patch(
             "app.modules.community.repository.find_server_for_member",
             new_callable=AsyncMock,
@@ -491,6 +517,7 @@ async def test_translates_concurrent_duplicate_name_constraint() -> None:
     user_id, server_id, channel_id = uuid4(), uuid4(), uuid4()
 
     with (
+        _manager(server_id),
         patch(
             "app.modules.community.repository.find_server_for_member",
             new_callable=AsyncMock,
@@ -537,6 +564,7 @@ async def test_concurrent_move_constraint_conflict_rolls_back_without_commit() -
     destination_category_id = uuid4()
 
     with (
+        _manager(server_id),
         patch(
             "app.modules.community.repository.find_server_for_member",
             new_callable=AsyncMock,
