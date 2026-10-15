@@ -101,6 +101,27 @@ native confirmation collects the exact channel name; an accepted response remove
 the channel from navigation while downstream history and read-state cleanup runs.
 Component and bundle checks do not establish physical Android integration evidence.
 
+## Ownership transfer (DIS-211)
+
+Mobile consumes the Servers ownership-transfer contract only through the public
+Gateway origin configured by `EXPO_PUBLIC_API_BASE_URL`. Shared parses
+`owner_membership_id` from server list and detail responses, and the native
+detail screen displays that membership even when a display name cannot be
+enriched. The native panel lists only current roster memberships, excludes the
+owner, exposes accessible selection and confirmation controls, and returns focus
+to its entry after close.
+
+The owner can propose a transfer; only the exact pending recipient can accept or
+reject it. A pending-read `404` is an intentionally non-revealing empty state.
+Servers authorizes every operation, so Mobile does not treat visible controls as
+permission. A timeout or malformed POST/PUT result is uncertain and requires an
+explicit pending refresh or retry; the client does not automatically resend a
+mutation. Acceptance refreshes server detail to observe the new owner.
+
+See the [shared ownership-transfer guide](../../../docs/ownership-transfers.md)
+for endpoints, status/error semantics, current Verification limits, and the
+real-Gateway runner. An Expo export is not installed-Android evidence.
+
 ## Category organization
 
 Mobile reads the complete category collection and every channel's `category_id`
