@@ -25,6 +25,7 @@ import {
   type ServerUnreadSnapshot,
   type UnreadAdapter,
   type RefreshSessionHandler,
+  type OwnershipTransfersAdapter,
 } from '@discordia/shared';
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { VoiceChannel } from '../voice/VoiceChannel';
@@ -37,6 +38,7 @@ import { DefaultRolePanel } from './DefaultRolePanel';
 import { RolesPanel } from './RolesPanel';
 import { MemberRolesEntry } from './MemberRolesEntry';
 import { ModerationPanel } from './ModerationPanel';
+import { OwnershipTransferPanel } from './OwnershipTransferPanel';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -240,6 +242,7 @@ export function ServerDetails({
   unreadAdapter,
   voicePresenceAdapter,
   refreshSession,
+  ownershipTransfersAdapter,
 }: AdapterProps & {
   id: string;
   rolesAdapter: RolesAdapter & RoleMembersAdapter;
@@ -253,12 +256,15 @@ export function ServerDetails({
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession?: RefreshSessionHandler;
+  ownershipTransfersAdapter?: OwnershipTransfersAdapter;
 }) {
   const state = useServerDetail(id, adapter);
   const unread = useServerUnreadSnapshots([id], unreadAdapter);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [creatingCategory, setCreatingCategory] = useState(false);
   const [showDefaultRole, setShowDefaultRole] = useState(false);
+  const [showOwnershipTransfer, setShowOwnershipTransfer] = useState(false);
+  const ownershipEntry = useRef<HTMLButtonElement>(null);
   const [confirmation, setConfirmation] = useState('');
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(
     null,
@@ -343,6 +349,17 @@ export function ServerDetails({
                 adapter={memberRolesAdapter}
                 profileNamesReader={profileNamesReader}
               />
+              {ownershipTransfersAdapter &&
+                memberRolesAdapter &&
+                profileNamesReader && (
+                  <button
+                    ref={ownershipEntry}
+                    type="button"
+                    onClick={() => setShowOwnershipTransfer(true)}
+                  >
+                    Transferir propiedad
+                  </button>
+                )}
               <button
                 className="servers-primary"
                 onClick={() => {
@@ -368,8 +385,28 @@ export function ServerDetails({
               <button type="button" onClick={() => setShowDefaultRole(true)}>
                 Rol predeterminado
               </button>
+              <div className="ownership-transfer__owner">
+                Propietario actual: <span>{state.data.ownerMembershipId}</span>
+              </div>
             </div>
           </header>
+          {showOwnershipTransfer &&
+            ownershipTransfersAdapter &&
+            memberRolesAdapter &&
+            profileNamesReader && (
+              <OwnershipTransferPanel
+                serverId={state.data.id}
+                ownerMembershipId={state.data.ownerMembershipId}
+                adapter={ownershipTransfersAdapter}
+                membersAdapter={memberRolesAdapter}
+                profileNamesReader={profileNamesReader}
+                refreshServer={async () => state.retry()}
+                onClose={() => {
+                  setShowOwnershipTransfer(false);
+                  queueMicrotask(() => ownershipEntry.current?.focus());
+                }}
+              />
+            )}
           {moderationAdapter && (
             <ModerationPanel
               serverId={state.data.id}
