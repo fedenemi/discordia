@@ -40,7 +40,9 @@ def _channel_response(
         name=name,
         kind=kind,
         topic="General discussion",
+        position=0,
         version=1,
+        order_version="2",
         created_at=datetime.now(UTC),
     )
 
