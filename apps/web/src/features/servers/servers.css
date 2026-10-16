@@ -396,6 +396,34 @@
   letter-spacing: 0.08em;
   color: #b3b3c6;
 }
+.server-category-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.server-order-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.server-order-actions button {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0.625rem;
+  border: 1px solid #505068;
+  border-radius: 0.5rem;
+  background: #10101a;
+  color: #f5f5fa;
+}
+.server-order-actions button:focus-visible {
+  outline: 3px solid #9c8cff;
+  outline-offset: 2px;
+}
+.server-order-actions button:disabled {
+  opacity: 0.45;
+}
 .server-channel-groups ul {
   list-style: none;
   padding: 0;
@@ -413,7 +441,7 @@
   margin-left: auto;
 }
 .server-channel-placement select {
-  min-height: 36px;
+  min-height: 44px;
   max-width: 180px;
   border: 1px solid #505068;
   border-radius: 8px;
