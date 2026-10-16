@@ -52,6 +52,42 @@ client shows category creation and placement controls. It is a presentation
 hint only: Servers remains responsible for authorizing both mutations, so a
 stale or forged client cannot grant that permission.
 
+## Navigation ordering (DIS-224)
+
+DIS-224 extends the shared navigation model with each category and channel's
+persisted zero-based `position` and the server-wide `order_version` decimal
+string. Web and Android use the same Gateway adapter and do not keep a separate
+device-local order.
+
+- Administrators use labelled up/down actions to reorder a category or a
+  channel in its current group. Moving a channel to another category or back to
+  General places it at the end of that destination group.
+- Web exposes channel placement inline. Android opens the channel's
+  **Reordenar** panel, whose controls have descriptive accessibility labels and
+  touch-sized buttons. General remains synthetic and cannot itself be moved.
+- Each action sends exactly one
+  `PATCH /api/v1/servers/{server_id}/navigation-order` through Gateway with the
+  resource, target position, current `order_version`, and an explicit
+  `category_id` for channels. Category requests omit `category_id`.
+- The clients keep the visible snapshot unchanged while the request is pending.
+  After Servers acknowledges the exact resource and position with a current
+  revision, they reload navigation and render only the returned authoritative
+  order. They never infer surrounding positions or retry an uncertain write.
+- Permission loss, missing resources, stale revisions, invalid destinations,
+  malformed acknowledgements, and transport failures retain the previous
+  order and expose an accessible error asking the person to refresh. Controls
+  are hidden without the current channel-management capability and disabled
+  while navigation is stale or another ordering request is pending.
+
+Shared adapter tests exercise the exact request/response contract, decimal
+revision validation, dense persisted positions, safe status mapping, and lost
+or mismatched acknowledgements. Web and Android presentation tests cover
+category/channel movement, permission-hidden controls, errors, no speculative
+reorder, and the authoritative reload after success. End-to-end acceptance
+still requires the DIS-223 Servers implementation through Gateway and a
+physical Android run; an Expo bundle export verifies compilation, not native
+interaction or persistence by itself.
+
 ## Web behavior
 
 - Channel creation starts from an available server detail.
