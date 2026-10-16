@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, insert, update
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from app.core.factory import create_app
 from app.db.session import create_session_factory, get_session
@@ -79,6 +79,7 @@ async def _seed_server_with_member(
             category_id=None,
             name="general",
             kind="text",
+            position=0,
         )
     )
 
@@ -136,10 +137,14 @@ async def test_member_list_uses_bounded_pages_and_never_includes_other_users_ser
 
 @pytest.mark.integration
 async def test_navigation_get_returns_the_topic_persisted_during_creation(
-    database_connection: AsyncConnection,
+    runtime_engine: AsyncEngine,
+    fixture_community_cleanup,
 ) -> None:
-    server_id, owner_user_id, _, _ = await _seed_server_with_member(database_connection)
-    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+    async with runtime_engine.begin() as connection:
+        server_id, owner_user_id, _, _ = await _seed_server_with_member(connection)
+        fixture_community_cleanup.add(server_id)
+    factory = create_session_factory(runtime_engine)
+    async with factory.begin() as session:
         channel = await create_channel(
             session,
             server_id=server_id,
@@ -152,7 +157,7 @@ async def test_navigation_get_returns_the_topic_persisted_during_creation(
     app = create_app()
 
     async def database_session():
-        async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        async with factory() as session:
             yield session
 
     app.dependency_overrides[get_session] = database_session
@@ -172,10 +177,14 @@ async def test_navigation_get_returns_the_topic_persisted_during_creation(
 
 @pytest.mark.integration
 async def test_category_and_channel_movement_persist_across_fresh_navigation_sessions(
-    database_connection: AsyncConnection,
+    runtime_engine: AsyncEngine,
+    fixture_community_cleanup,
 ) -> None:
-    server_id, owner_user_id, _, _ = await _seed_server_with_member(database_connection)
-    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+    async with runtime_engine.begin() as connection:
+        server_id, owner_user_id, _, _ = await _seed_server_with_member(connection)
+        fixture_community_cleanup.add(server_id)
+    factory = create_session_factory(runtime_engine)
+    async with factory.begin() as session:
         channel = await create_channel(
             session,
             server_id=server_id,
@@ -187,7 +196,7 @@ async def test_category_and_channel_movement_persist_across_fresh_navigation_ses
     app = create_app()
 
     async def fresh_database_session():
-        async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        async with factory() as session:
             yield session
 
     app.dependency_overrides[get_session] = fresh_database_session

@@ -18,6 +18,7 @@ def _category(server_id: UUID, *, name: str = "Study Rooms") -> SimpleNamespace:
         id=uuid4(),
         server_id=server_id,
         name=name,
+        position=0,
         created_at=datetime.now(UTC),
     )
 
@@ -40,14 +41,9 @@ async def test_owner_and_channel_managers_can_create_categories(
 
     with (
         patch(
-            "app.modules.community.repository.lock_server_for_member",
+            "app.modules.community.service.require_channel_manager",
             new_callable=AsyncMock,
-            return_value=SimpleNamespace(id=server_id),
-        ),
-        patch(
-            "app.modules.community.repository.get_effective_permissions",
-            new_callable=AsyncMock,
-            return_value=(is_owner, permissions),
+            return_value=SimpleNamespace(id=server_id, order_version=2),
         ),
         patch(
             "app.modules.community.repository.find_category_by_name",
@@ -85,14 +81,9 @@ async def test_member_without_permission_receives_403_before_name_lookup() -> No
 
     with (
         patch(
-            "app.modules.community.repository.lock_server_for_member",
+            "app.modules.community.service.require_channel_manager",
             new_callable=AsyncMock,
-            return_value=SimpleNamespace(id=server_id),
-        ),
-        patch(
-            "app.modules.community.repository.get_effective_permissions",
-            new_callable=AsyncMock,
-            return_value=(False, {"view_channels"}),
+            side_effect=HTTPException(status_code=403, detail="Missing required permission"),
         ),
         patch(
             "app.modules.community.repository.find_category_by_name",
@@ -122,14 +113,10 @@ async def test_non_member_receives_404_before_permission_or_name_lookup() -> Non
 
     with (
         patch(
-            "app.modules.community.repository.lock_server_for_member",
+            "app.modules.community.service.require_channel_manager",
             new_callable=AsyncMock,
-            return_value=None,
+            side_effect=HTTPException(status_code=404, detail="Server not found"),
         ),
-        patch(
-            "app.modules.community.repository.get_effective_permissions",
-            new_callable=AsyncMock,
-        ) as permissions,
         patch(
             "app.modules.community.repository.find_category_by_name",
             new_callable=AsyncMock,
@@ -145,7 +132,6 @@ async def test_non_member_receives_404_before_permission_or_name_lookup() -> Non
 
     assert error.value.status_code == 404
     assert error.value.detail == "Server not found"
-    permissions.assert_not_awaited()
     find_name.assert_not_awaited()
 
 
@@ -155,14 +141,9 @@ async def test_visible_duplicate_name_returns_409_without_writing() -> None:
 
     with (
         patch(
-            "app.modules.community.repository.lock_server_for_member",
+            "app.modules.community.service.require_channel_manager",
             new_callable=AsyncMock,
-            return_value=SimpleNamespace(id=server_id),
-        ),
-        patch(
-            "app.modules.community.repository.get_effective_permissions",
-            new_callable=AsyncMock,
-            return_value=(True, set()),
+            return_value=SimpleNamespace(id=server_id, order_version=1),
         ),
         patch(
             "app.modules.community.repository.find_category_by_name",
@@ -194,14 +175,9 @@ async def test_unique_constraint_race_returns_409_and_rolls_back() -> None:
 
     with (
         patch(
-            "app.modules.community.repository.lock_server_for_member",
+            "app.modules.community.service.require_channel_manager",
             new_callable=AsyncMock,
-            return_value=SimpleNamespace(id=server_id),
-        ),
-        patch(
-            "app.modules.community.repository.get_effective_permissions",
-            new_callable=AsyncMock,
-            return_value=(False, {"manage_channels"}),
+            return_value=SimpleNamespace(id=server_id, order_version=1),
         ),
         patch(
             "app.modules.community.repository.find_category_by_name",

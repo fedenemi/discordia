@@ -34,6 +34,7 @@ _FAKE_SERVER_RESPONSE = CreateServerResponse(
         icon_url=None,
         owner_membership_id=uuid4(),
         default_role_id=uuid4(),
+        order_version="1",
         created_at=datetime.now(UTC),
     ),
     channels=[
@@ -42,6 +43,7 @@ _FAKE_SERVER_RESPONSE = CreateServerResponse(
             server_id=uuid4(),
             name="general",
             kind="text",
+            position=0,
             created_at=datetime.now(UTC),
         ),
         ChannelResponse(
@@ -49,6 +51,7 @@ _FAKE_SERVER_RESPONSE = CreateServerResponse(
             server_id=uuid4(),
             name="general",
             kind="voice",
+            position=1,
             created_at=datetime.now(UTC),
         ),
     ],

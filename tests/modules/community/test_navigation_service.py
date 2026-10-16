@@ -34,10 +34,11 @@ class TestGetServerNavigation:
             name="Study Group",
             icon_url="https://cdn.example.com/study-group.png",
             owner_membership_id=uuid4(),
+            order_version=7,
         )
         mock_find_categories.return_value = [
-            SimpleNamespace(id=category_id, name="Study Rooms"),
-            SimpleNamespace(id=uuid4(), name="Voice"),
+            SimpleNamespace(id=category_id, name="Study Rooms", position=0),
+            SimpleNamespace(id=uuid4(), name="Voice", position=1),
         ]
         mock_find_channels.return_value = [
             SimpleNamespace(
@@ -46,6 +47,7 @@ class TestGetServerNavigation:
                 name="general",
                 kind="text",
                 topic="General discussion",
+                position=2,
                 version=3,
             )
         ]
@@ -60,12 +62,14 @@ class TestGetServerNavigation:
             navigation.server.owner_membership_id
             == mock_find_server.return_value.owner_membership_id
         )
+        assert navigation.order_version == "7"
         assert [category.name for category in navigation.categories] == ["Study Rooms", "Voice"]
         assert navigation.channels[0].id == channel_id
         assert navigation.channels[0].category_id == category_id
         assert navigation.channels[0].name == "general"
         assert navigation.channels[0].kind == "text"
         assert navigation.channels[0].topic == "General discussion"
+        assert navigation.channels[0].position == 2
         assert navigation.channels[0].version == 3
         assert navigation.can_delete_channels is True
         assert navigation.can_manage_messages is False
@@ -98,7 +102,11 @@ class TestGetServerNavigation:
     ) -> None:
         server_id = uuid4()
         mock_find_server.return_value = SimpleNamespace(
-            id=server_id, name="Study Group", icon_url=None, owner_membership_id=uuid4()
+            id=server_id,
+            name="Study Group",
+            icon_url=None,
+            owner_membership_id=uuid4(),
+            order_version=1,
         )
         mock_permissions.return_value = (is_owner, permissions)
 
@@ -134,7 +142,11 @@ class TestGetServerNavigation:
     ) -> None:
         server_id = uuid4()
         mock_find_server.return_value = SimpleNamespace(
-            id=server_id, name="Study Group", icon_url=None, owner_membership_id=uuid4()
+            id=server_id,
+            name="Study Group",
+            icon_url=None,
+            owner_membership_id=uuid4(),
+            order_version=1,
         )
         mock_permissions.return_value = (is_owner, permissions)
 
@@ -181,7 +193,11 @@ class TestGetServerNavigation:
     ) -> None:
         server_id = uuid4()
         mock_find_server.return_value = SimpleNamespace(
-            id=server_id, name="Study Group", icon_url=None, owner_membership_id=uuid4()
+            id=server_id,
+            name="Study Group",
+            icon_url=None,
+            owner_membership_id=uuid4(),
+            order_version=1,
         )
         mock_find_categories.return_value = []
         mock_find_channels.return_value = [
@@ -191,6 +207,7 @@ class TestGetServerNavigation:
                 name="general",
                 kind="text",
                 topic="",
+                position=0,
                 version=1,
             )
         ]
@@ -217,7 +234,11 @@ async def test_navigation_ban_hint_requires_no_visibility_or_role_management(
     is_owner, permissions, expected
 ):
     server = SimpleNamespace(
-        id=uuid4(), name="Moderation", icon_url=None, owner_membership_id=uuid4()
+        id=uuid4(),
+        name="Moderation",
+        icon_url=None,
+        owner_membership_id=uuid4(),
+        order_version=1,
     )
     with (
         patch("app.modules.community.repository.find_server_for_member", return_value=server),

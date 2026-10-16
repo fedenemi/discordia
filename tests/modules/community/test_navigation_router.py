@@ -43,9 +43,10 @@ def _navigation_response(server_id: UUID) -> ServerNavigationResponse:
             icon_url="https://cdn.example.com/study-group.png",
             owner_membership_id=uuid4(),
         ),
+        order_version="4",
         categories=[
-            NavigationCategoryResponse(id=category_id, name="Study Rooms"),
-            NavigationCategoryResponse(id=uuid4(), name="Voice"),
+            NavigationCategoryResponse(id=category_id, name="Study Rooms", position=0),
+            NavigationCategoryResponse(id=uuid4(), name="Voice", position=1),
         ],
         channels=[
             NavigationChannelResponse(
@@ -54,6 +55,7 @@ def _navigation_response(server_id: UUID) -> ServerNavigationResponse:
                 name="general",
                 kind="text",
                 topic="General discussion",
+                position=0,
                 version=2,
             ),
             NavigationChannelResponse(
@@ -62,6 +64,7 @@ def _navigation_response(server_id: UUID) -> ServerNavigationResponse:
                 name="lounge",
                 kind="voice",
                 topic="",
+                position=1,
                 version=1,
             ),
         ],

@@ -66,6 +66,7 @@ async def _seed_server_with_member(session: AsyncSession) -> dict:
         server_id=server_id,
         name="general",
         kind="text",
+        position=0,
     )
     session.add(channel)
     await session.flush()

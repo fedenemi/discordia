@@ -6,6 +6,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.transactions import read_only_repeatable_read
 from app.integrations.object_storage.ports import (
     ServerIconStorage,
     ServerIconStorageError,
@@ -13,7 +14,8 @@ from app.integrations.object_storage.ports import (
     ValidatedServerIcon,
 )
 from app.modules.community import repository
-from app.modules.community.models import Server
+from app.modules.community.models import Category, Channel, Server
+from app.modules.community.ordering import require_channel_manager
 from app.modules.community.schemas import (
     CategoryDetailResponse,
     ChannelAccessDecisionRequest,
@@ -230,17 +232,33 @@ async def get_server_navigation(
     means synthetic General. Message and ban actions recheck their own current
     visibility, permission, membership, hierarchy, and target requirements.
     """
-    server = await repository.find_server_for_member(session, user_id, server_id)
-    if server is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Server not found",
-        )
+    async with read_only_repeatable_read(session):
+        server = await repository.find_server_for_member(session, user_id, server_id)
+        if server is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Server not found",
+            )
 
-    is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
-    can_view = is_owner or bool(permissions & {"administrator", "view_channels"})
-    categories = await repository.find_categories_by_server(session, server_id) if can_view else []
-    channels = await repository.find_channels_by_server(session, server_id) if can_view else []
+        is_owner, permissions = await repository.get_effective_permissions(
+            session, server_id, user_id
+        )
+        can_view = is_owner or bool(permissions & {"administrator", "view_channels"})
+        categories = (
+            await repository.find_categories_by_server(session, server_id) if can_view else []
+        )
+        channels = await repository.find_channels_by_server(session, server_id) if can_view else []
+        return _build_navigation_response(server, categories, channels, is_owner, permissions)
+
+
+def _build_navigation_response(
+    server: Server,
+    categories: list[Category],
+    channels: list[Channel],
+    is_owner: bool,
+    permissions: set[str],
+) -> ServerNavigationResponse:
+    """Map one consistent navigation snapshot to its public transport shape."""
     return ServerNavigationResponse(
         server=NavigationServerResponse(
             id=server.id,
@@ -248,17 +266,22 @@ async def get_server_navigation(
             icon_url=server.icon_url,
             owner_membership_id=server.owner_membership_id,
         ),
-        categories=[NavigationCategoryResponse(id=c.id, name=c.name) for c in categories],
+        order_version=str(server.order_version),
+        categories=[
+            NavigationCategoryResponse(id=item.id, name=item.name, position=item.position)
+            for item in categories
+        ],
         channels=[
             NavigationChannelResponse(
-                id=channel.id,
-                category_id=channel.category_id,
-                name=channel.name,
-                kind=channel.kind,
-                topic=channel.topic,
-                version=channel.version,
+                id=item.id,
+                category_id=item.category_id,
+                name=item.name,
+                kind=item.kind,
+                topic=item.topic,
+                position=item.position,
+                version=item.version,
             )
-            for channel in channels
+            for item in channels
         ],
         can_delete_channels=is_owner or bool(permissions & _CHANNEL_MANAGEMENT_PERMISSIONS),
         can_manage_messages=is_owner
@@ -282,15 +305,7 @@ async def create_category(
     stable 409 and translates the database uniqueness race to the same response;
     rollback prevents a failed insertion from leaking partial transaction state.
     """
-    server = await repository.lock_server_for_member(session, user_id, server_id)
-    if server is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
-
-    is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
-    if not is_owner and not permissions & _CHANNEL_MANAGEMENT_PERMISSIONS:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Missing required permission"
-        )
+    server = await require_channel_manager(session, user_id, server_id)
 
     existing = await repository.find_category_by_name(session, server_id, request.name)
     if existing is not None:
@@ -309,7 +324,14 @@ async def create_category(
             detail="Category name already exists in this server",
         ) from exc
 
-    return CategoryDetailResponse.model_validate(category, from_attributes=True)
+    return CategoryDetailResponse(
+        id=category.id,
+        server_id=category.server_id,
+        name=category.name,
+        position=category.position,
+        order_version=str(server.order_version),
+        created_at=category.created_at,
+    )
 
 
 async def list_member_servers(
@@ -362,18 +384,7 @@ async def create_channel(
     member receives 403 without persisting a channel. Authorized requests keep
     the existing category 404 and duplicate-name 409 behavior.
     """
-    server = await repository.lock_server_for_member(session, user_id, server_id)
-    if server is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Server not found",
-        )
-
-    is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
-    if not is_owner and not permissions & _CHANNEL_MANAGEMENT_PERMISSIONS:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Missing required permission"
-        )
+    server = await require_channel_manager(session, user_id, server_id)
 
     if request.category_id is not None:
         category = await repository.find_category_by_id(session, server_id, request.category_id)
@@ -383,12 +394,12 @@ async def create_channel(
                 detail="Category not found",
             )
 
-    return await _create_channel_with_unique_name(session, server_id, request)
+    return await _create_channel_with_unique_name(session, server, request)
 
 
 async def _create_channel_with_unique_name(
     session: AsyncSession,
-    server_id: UUID,
+    server: Server,
     request: CreateChannelRequest,
 ) -> ChannelDetailResponse:
     """Insert and commit a channel while preserving scoped name uniqueness.
@@ -400,7 +411,7 @@ async def _create_channel_with_unique_name(
     into the existing response schema through its attributes.
     """
     existing = await repository.find_channel_by_name(
-        session, server_id, request.category_id, request.name
+        session, server.id, request.category_id, request.name
     )
     if existing is not None:
         raise HTTPException(
@@ -411,7 +422,7 @@ async def _create_channel_with_unique_name(
     try:
         channel = await repository.create_channel(
             session,
-            server_id=server_id,
+            server_id=server.id,
             category_id=request.category_id,
             name=request.name,
             kind=request.kind,
@@ -425,7 +436,7 @@ async def _create_channel_with_unique_name(
             detail="Channel name already exists in this scope",
         ) from exc
 
-    return ChannelDetailResponse.model_validate(channel, from_attributes=True)
+    return _channel_detail_response(channel, server.order_version)
 
 
 async def update_channel(
@@ -442,27 +453,32 @@ async def update_channel(
     final name and placement are checked together before the one versioned SQL
     update, then the database uniqueness constraint closes a concurrent race.
     """
-    server = await repository.lock_server_for_member(session, user_id, server_id)
-    if server is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
-
-    is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
-    if not is_owner and not permissions & _CHANNEL_MANAGEMENT_PERMISSIONS:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Missing required permission"
-        )
+    server = await require_channel_manager(session, user_id, server_id)
 
     channel = await repository.find_channel_by_id(session, server_id, channel_id)
     if channel is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found")
 
+    category_was_provided = await _validate_channel_update(session, server_id, channel, request)
+    updated = await _commit_channel_update(
+        session, server_id, channel_id, request, category_was_provided
+    )
+    return _channel_detail_response(updated, server.order_version)
+
+
+async def _validate_channel_update(
+    session: AsyncSession,
+    server_id: UUID,
+    channel: Channel,
+    request: UpdateChannelRequest,
+) -> bool:
+    """Validate the final category and scoped name while the server lock is held."""
     category_was_provided = "category_id" in request.model_fields_set
     final_category_id = request.category_id if category_was_provided else channel.category_id
     if category_was_provided and final_category_id is not None:
         category = await repository.find_category_by_id(session, server_id, final_category_id)
         if category is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found")
-
     if request.name is not None or category_was_provided:
         duplicate = await repository.find_channel_by_name(
             session, server_id, final_category_id, request.name or channel.name
@@ -472,18 +488,28 @@ async def update_channel(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Channel name already exists in this scope",
             )
+    return category_was_provided
 
+
+async def _commit_channel_update(
+    session: AsyncSession,
+    server_id: UUID,
+    channel_id: UUID,
+    request: UpdateChannelRequest,
+    category_was_provided: bool,
+) -> Channel:
+    """Commit one checked channel update and normalize expected write conflicts."""
+    arguments = {
+        "server_id": server_id,
+        "channel_id": channel_id,
+        "expected_version": request.version,
+        "name": request.name,
+        "topic": request.topic,
+    }
+    if category_was_provided:
+        arguments["category_id"] = request.category_id
     try:
-        update_arguments = {
-            "server_id": server_id,
-            "channel_id": channel_id,
-            "expected_version": request.version,
-            "name": request.name,
-            "topic": request.topic,
-        }
-        if category_was_provided:
-            update_arguments["category_id"] = request.category_id
-        updated = await repository.update_channel(session, **update_arguments)
+        updated = await repository.update_channel(session, **arguments)
         if updated is None:
             await session.rollback()
             raise HTTPException(
@@ -491,6 +517,7 @@ async def update_channel(
                 detail="Channel version conflict",
             )
         await session.commit()
+        return updated
     except IntegrityError as exc:
         await session.rollback()
         raise HTTPException(
@@ -498,15 +525,20 @@ async def update_channel(
             detail="Channel name already exists in this scope",
         ) from exc
 
+
+def _channel_detail_response(channel: Channel, order_version: int) -> ChannelDetailResponse:
+    """Expose one committed channel together with the current navigation revision."""
     return ChannelDetailResponse(
-        id=updated.id,
-        server_id=updated.server_id,
-        category_id=updated.category_id,
-        name=updated.name,
-        kind=updated.kind,
-        topic=updated.topic,
-        version=updated.version,
-        created_at=updated.created_at,
+        id=channel.id,
+        server_id=channel.server_id,
+        category_id=channel.category_id,
+        name=channel.name,
+        kind=channel.kind,
+        topic=channel.topic,
+        position=channel.position,
+        version=channel.version,
+        order_version=str(order_version),
+        created_at=channel.created_at,
     )
 
 
@@ -596,6 +628,7 @@ def _build_response(server, channels) -> CreateServerResponse:
             icon_url=server.icon_url,
             owner_membership_id=server.owner_membership_id,
             default_role_id=server.default_role_id,
+            order_version=str(server.order_version),
             created_at=server.created_at,
         ),
         channels=[
@@ -604,6 +637,7 @@ def _build_response(server, channels) -> CreateServerResponse:
                 server_id=ch.server_id,
                 name=ch.name,
                 kind=ch.kind,
+                position=ch.position,
                 created_at=ch.created_at,
             )
             for ch in channels
@@ -621,21 +655,8 @@ async def delete_channel(
     channel_id: UUID,
     request: DeleteChannelRequest,
 ) -> ChannelDeletionResponse:
-    """Fence a channel for deletion after authorization and explicit confirmation.
-
-    Authorization requires the server owner, or a member holding
-    ``manage_channels`` or ``administrator``. The client must confirm by
-    sending the channel's current name.
-    """
-    server = await repository.lock_server_for_member(session, user_id, server_id)
-    if server is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
-
-    is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
-    if not is_owner and not permissions & _CHANNEL_MANAGEMENT_PERMISSIONS:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Missing required permission"
-        )
+    """Authorize, confirm, and fence one channel deletion transaction."""
+    server = await require_channel_manager(session, user_id, server_id)
 
     channel = await repository.find_channel_by_id(session, server_id, channel_id)
     if channel is None:
