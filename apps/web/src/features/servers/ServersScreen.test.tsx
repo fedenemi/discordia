@@ -35,6 +35,7 @@ const user = { displayName: 'Demo', email: 'demo@example.test' };
 const serverDetail: ServerDetail = {
   id: '10000000-0000-4000-8000-000000000001',
   name: 'La Taberna',
+  orderVersion: '1',
   canDeleteChannels: true,
   categories: [],
   channels: [
@@ -42,12 +43,14 @@ const serverDetail: ServerDetail = {
       id: '11000000-0000-4000-8000-000000000001',
       name: 'general',
       kind: 'text' as const,
+      position: 0,
       version: 1,
     },
     {
       id: '11000000-0000-4000-8000-000000000003',
       name: 'general-voice',
       kind: 'voice' as const,
+      position: 1,
       version: 1,
     },
   ],
@@ -371,6 +374,8 @@ describe('Server UI journey', () => {
           id: '11000000-0000-4000-8000-000000000002',
           name: 'noticias',
           kind: 'text' as const,
+          position: 2,
+          version: 1,
         },
       ],
     };
@@ -721,12 +726,14 @@ describe('Server UI journey', () => {
     const server: ServerDetail = {
       id: '10000000-0000-4000-8000-000000000001',
       name: 'Servidor',
+      orderVersion: '1',
       categories: [],
       channels: [
         {
           id: '11000000-0000-4000-8000-000000000001',
           name: 'general',
           kind: 'text' as const,
+          position: 0,
           version: 1,
         },
       ],
@@ -742,6 +749,7 @@ describe('Server UI journey', () => {
       createChannel: vi.fn(),
       updateChannel: vi.fn(),
       moveChannel: vi.fn(),
+      reorderNavigation: vi.fn(),
       deleteChannel: vi.fn().mockResolvedValue(undefined),
     };
     const messagesAdapter: ChannelMessagesWithHistoryAdapter = {
@@ -993,20 +1001,26 @@ describe('Server UI journey', () => {
       screen.queryByRole('button', { name: '＋ Crear categoría' }),
     ).toBeNull();
     expect(screen.queryByLabelText('Categoría de general')).toBeNull();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Mover canal general hacia abajo',
+      }),
+    ).toBeNull();
   });
 
   it('renders General first and preserves category and channel order from Servers', async () => {
     const ordered = {
       ...serverDetail,
       categories: [
-        { id: 'category-2', name: 'Proyectos' },
-        { id: 'category-1', name: 'Equipo' },
+        { id: 'category-2', name: 'Proyectos', position: 0 },
+        { id: 'category-1', name: 'Equipo', position: 1 },
       ],
       channels: [
         {
           id: 'general-voice',
           name: 'Sala general',
           kind: 'voice' as const,
+          position: 0,
           version: 1,
         },
         {
@@ -1014,6 +1028,7 @@ describe('Server UI journey', () => {
           name: 'Entrega',
           kind: 'text' as const,
           categoryId: 'category-2',
+          position: 0,
           version: 2,
         },
         {
@@ -1021,6 +1036,7 @@ describe('Server UI journey', () => {
           name: 'Diseño',
           kind: 'voice' as const,
           categoryId: 'category-2',
+          position: 1,
           version: 4,
         },
         {
@@ -1028,6 +1044,7 @@ describe('Server UI journey', () => {
           name: 'Coordinación',
           kind: 'text' as const,
           categoryId: 'category-1',
+          position: 0,
           version: 3,
         },
       ],
@@ -1058,6 +1075,101 @@ describe('Server UI journey', () => {
     ]);
   });
 
+  it('keeps the visible order until Servers acknowledges it and then reloads categories', async () => {
+    let current: ServerDetail = {
+      ...serverDetail,
+      categories: [
+        { id: 'category-1', name: 'Equipo', position: 0 },
+        { id: 'category-2', name: 'Proyectos', position: 1 },
+      ],
+    };
+    let acknowledge!: (
+      result: Awaited<ReturnType<ServersAdapter['reorderNavigation']>>,
+    ) => void;
+    const reorderNavigation = vi
+      .fn<ServersAdapter['reorderNavigation']>()
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            acknowledge = resolve;
+          }),
+      );
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi.fn(async () => current),
+      reorderNavigation,
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+
+    click('Mover categoría Equipo hacia abajo');
+    expect(
+      screen
+        .getAllByRole('heading', { level: 2 })
+        .map((node) => node.textContent),
+    ).toEqual(['General', 'Equipo', 'Proyectos']);
+    expect(screen.getByText('Guardando el nuevo orden…')).toBeInTheDocument();
+    expect(reorderNavigation).toHaveBeenCalledExactlyOnceWith(serverDetail.id, {
+      resourceType: 'category',
+      resourceId: 'category-1',
+      position: 1,
+      orderVersion: '1',
+    });
+
+    current = {
+      ...current,
+      orderVersion: '2',
+      categories: [
+        { id: 'category-2', name: 'Proyectos', position: 0 },
+        { id: 'category-1', name: 'Equipo', position: 1 },
+      ],
+    };
+    await act(async () =>
+      acknowledge({
+        resourceType: 'category',
+        resourceId: 'category-1',
+        categoryId: null,
+        position: 1,
+        orderVersion: '2',
+      }),
+    );
+    await waitFor(() => expect(adapter.open).toHaveBeenCalledTimes(2));
+    expect(
+      screen
+        .getAllByRole('heading', { level: 2 })
+        .map((node) => node.textContent),
+    ).toEqual(['General', 'Proyectos', 'Equipo']);
+  });
+
+  it('retains the rendered channel order and explains a rejected reorder', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi.fn().mockResolvedValue(serverDetail),
+      reorderNavigation: vi
+        .fn<ServersAdapter['reorderNavigation']>()
+        .mockRejectedValue(
+          new ServerError(
+            'El orden cambió en otro dispositivo. Actualizá la lista antes de intentar de nuevo.',
+          ),
+        ),
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    click('Mover canal general hacia abajo');
+    expect(
+      await screen.findByText(/El orden cambió en otro dispositivo/),
+    ).toHaveAttribute('role', 'alert');
+    expect(adapter.open).toHaveBeenCalledTimes(1);
+    expect(
+      screen
+        .getAllByRole('button')
+        .map((node) => node.getAttribute('aria-label'))
+        .filter((label) => label?.startsWith('Abrir canal')),
+    ).toEqual(['Abrir canal general', 'Abrir canal de voz general-voice']);
+  });
+
   it('retains category input after failure and refreshes after creation', async () => {
     let current = serverDetail;
     const createCategory = vi
@@ -1066,7 +1178,7 @@ describe('Server UI journey', () => {
         new ServerError('Ya existe una categoría con ese nombre.'),
       )
       .mockImplementation(async (_serverId, name) => {
-        const category = { id: 'category-1', name: name.trim() };
+        const category = { id: 'category-1', name: name.trim(), position: 0 };
         current = { ...current, categories: [category] };
         return category;
       });
@@ -1104,34 +1216,45 @@ describe('Server UI journey', () => {
     expect(adapter.open).toHaveBeenCalledTimes(2);
   });
 
-  it('moves a channel to a category and back to General using refreshed versions', async () => {
-    const category = { id: 'category-1', name: 'Equipo' };
+  it('moves a channel to a category and back to General using refreshed order revisions', async () => {
+    const category = { id: 'category-1', name: 'Equipo', position: 0 };
     let current: ServerDetail = {
       ...serverDetail,
       categories: [category],
       channels: [{ ...serverDetail.channels[0], version: 1 }],
     };
-    const moveChannel = vi
-      .fn<ServersAdapter['moveChannel']>()
-      .mockImplementation(async (_serverId, channelId, categoryId, version) => {
+    const reorderNavigation = vi
+      .fn<ServersAdapter['reorderNavigation']>()
+      .mockImplementation(async (_serverId, input) => {
         const previous = current.channels.find(
-          (channel) => channel.id === channelId,
+          (channel) => channel.id === input.resourceId,
         )!;
+        if (input.resourceType !== 'channel') {
+          throw new Error('Expected a channel ordering command');
+        }
+        const orderVersion = (BigInt(current.orderVersion) + 1n).toString();
         const moved = {
           id: previous.id,
           name: previous.name,
           kind: previous.kind,
           ...(previous.topic ? { topic: previous.topic } : {}),
-          ...(categoryId ? { categoryId } : {}),
-          version: version + 1,
+          ...(input.categoryId ? { categoryId: input.categoryId } : {}),
+          position: input.position,
+          version: previous.version + 1,
         };
-        current = { ...current, channels: [moved] };
-        return moved;
+        current = { ...current, orderVersion, channels: [moved] };
+        return {
+          resourceType: 'channel',
+          resourceId: moved.id,
+          categoryId: input.categoryId,
+          position: input.position,
+          orderVersion,
+        };
       });
     const adapter: ServersAdapter = {
       ...mockServersAdapter,
       open: vi.fn(async () => current),
-      moveChannel,
+      reorderNavigation,
     };
     window.history.replaceState(null, '', '/home#server/server-1');
     show(adapter);
@@ -1141,12 +1264,13 @@ describe('Server UI journey', () => {
       target: { value: category.id },
     });
     await waitFor(() =>
-      expect(moveChannel).toHaveBeenLastCalledWith(
-        serverDetail.id,
-        serverDetail.channels[0].id,
-        category.id,
-        1,
-      ),
+      expect(reorderNavigation).toHaveBeenLastCalledWith(serverDetail.id, {
+        resourceType: 'channel',
+        resourceId: serverDetail.channels[0].id,
+        categoryId: category.id,
+        position: 0,
+        orderVersion: '1',
+      }),
     );
     await waitFor(() => expect(adapter.open).toHaveBeenCalledTimes(2));
     expect(screen.getByLabelText('Categoría de general')).toHaveValue(
@@ -1164,12 +1288,13 @@ describe('Server UI journey', () => {
       target: { value: '' },
     });
     await waitFor(() =>
-      expect(moveChannel).toHaveBeenLastCalledWith(
-        serverDetail.id,
-        serverDetail.channels[0].id,
-        null,
-        2,
-      ),
+      expect(reorderNavigation).toHaveBeenLastCalledWith(serverDetail.id, {
+        resourceType: 'channel',
+        resourceId: serverDetail.channels[0].id,
+        categoryId: null,
+        position: 0,
+        orderVersion: '2',
+      }),
     );
     await waitFor(() => expect(adapter.open).toHaveBeenCalledTimes(3));
     expect(screen.getByLabelText('Categoría de general')).toHaveValue('');

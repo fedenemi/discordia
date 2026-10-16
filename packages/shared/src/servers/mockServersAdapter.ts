@@ -1,6 +1,7 @@
 import { getSessionState, subscribeToSession } from '../auth/activeSession';
 import {
   ServerError,
+  isNavigationOrderVersion,
   normalizeCategoryName,
   normalizeChannelInput,
   normalizeUpdateChannelInput,
@@ -40,6 +41,37 @@ async function waitForSession(): Promise<void> {
   }
 }
 
+function advanceOrderVersion(server: ServerDetail): string {
+  return (BigInt(server.orderVersion) + 1n).toString();
+}
+
+function inChannelGroup(
+  channel: ServerDetail['channels'][number],
+  categoryId: string | null,
+): boolean {
+  return (channel.categoryId ?? null) === categoryId;
+}
+
+function positionedChannels(
+  channels: readonly ServerDetail['channels'][number][],
+): ServerDetail['channels'] {
+  return channels.map((channel, position) => ({ ...channel, position }));
+}
+
+function replaceChannelGroups(
+  server: ServerDetail,
+  groups: readonly (readonly ServerDetail['channels'][number][])[],
+): ServerDetail['channels'] {
+  const replacements = new Map(
+    groups.flatMap((group) =>
+      positionedChannels(group).map((channel) => [channel.id, channel]),
+    ),
+  );
+  return server.channels
+    .map((channel) => replacements.get(channel.id) ?? channel)
+    .sort((left, right) => left.position - right.position);
+}
+
 /** Ephemeral UI fixture; never uploads files or calls a backend. */
 export const mockServersAdapter: ServersAdapter = {
   async list() {
@@ -65,6 +97,7 @@ export const mockServersAdapter: ServersAdapter = {
     const server: ServerDetail = {
       id,
       name: input.name.trim(),
+      orderVersion: '1',
       canDeleteChannels: true,
       categories: [],
       channels: [
@@ -72,12 +105,14 @@ export const mockServersAdapter: ServersAdapter = {
           id: `${id}-text`,
           name: 'general',
           kind: 'text' as const,
+          position: 0,
           version: 1,
         },
         {
           id: `${id}-voice`,
           name: 'general-voice',
           kind: 'voice' as const,
+          position: 1,
           version: 1,
         },
       ],
@@ -98,10 +133,15 @@ export const mockServersAdapter: ServersAdapter = {
     const category = {
       id: `demo-category-${++nextCategoryId}`,
       name: normalized,
+      position: server.categories.length,
     };
     servers = servers.map((item) =>
       item.id === serverId
-        ? { ...item, categories: [...item.categories, category] }
+        ? {
+            ...item,
+            orderVersion: advanceOrderVersion(item),
+            categories: [...item.categories, category],
+          }
         : item,
     );
     return category;
@@ -133,13 +173,20 @@ export const mockServersAdapter: ServersAdapter = {
       id: `demo-channel-${++nextChannelId}`,
       name: normalized.name,
       kind: normalized.kind,
+      position: server.channels.filter((item) =>
+        inChannelGroup(item, normalized.categoryId ?? null),
+      ).length,
       version: 1,
       ...(normalized.topic ? { topic: normalized.topic } : {}),
       ...(normalized.categoryId ? { categoryId: normalized.categoryId } : {}),
     };
     servers = servers.map((item) =>
       item.id === serverId
-        ? { ...item, channels: [...item.channels, channel] }
+        ? {
+            ...item,
+            orderVersion: advanceOrderVersion(item),
+            channels: [...item.channels, channel],
+          }
         : item,
     );
     return channel;
@@ -216,22 +263,152 @@ export const mockServersAdapter: ServersAdapter = {
     ) {
       throw new ServerError('La categoría no está disponible.');
     }
+    const sourceCategoryId = channel.categoryId ?? null;
+    const destination = server.channels.filter(
+      (item) => item.id !== channelId && inChannelGroup(item, categoryId),
+    );
+    const source = server.channels.filter(
+      (item) => item.id !== channelId && inChannelGroup(item, sourceCategoryId),
+    );
     const moved = {
       ...channel,
       ...(categoryId ? { categoryId } : { categoryId: undefined }),
+      position:
+        sourceCategoryId === categoryId ? channel.position : destination.length,
       version: channel.version + 1,
     };
     servers = servers.map((item) =>
       item.id === serverId
         ? {
             ...item,
-            channels: item.channels.map((entry) =>
-              entry.id === channelId ? moved : entry,
-            ),
+            orderVersion:
+              sourceCategoryId === categoryId
+                ? item.orderVersion
+                : advanceOrderVersion(item),
+            channels:
+              sourceCategoryId === categoryId
+                ? item.channels.map((entry) =>
+                    entry.id === channelId ? moved : entry,
+                  )
+                : replaceChannelGroups(item, [source, [...destination, moved]]),
           }
         : item,
     );
     return moved;
+  },
+  async reorderNavigation(serverId, input) {
+    await waitForSession();
+    const server = servers.find((item) => item.id === serverId);
+    if (!server) throw new ServerError('Este servidor no está disponible.');
+    if (!server.canDeleteChannels)
+      throw new ServerError('Ya no tenés permiso para reordenar canales acá.');
+    if (
+      !isNavigationOrderVersion(input.orderVersion) ||
+      input.orderVersion !== server.orderVersion
+    ) {
+      throw new ServerError(
+        'El orden cambió en otro dispositivo. Actualizá la lista antes de intentar de nuevo.',
+      );
+    }
+    if (!Number.isInteger(input.position) || input.position < 0) {
+      throw new ServerError(
+        'Esa posición ya no está disponible. Actualizá la lista.',
+      );
+    }
+
+    let changed = false;
+    let next = server;
+    if (input.resourceType === 'category') {
+      const category = server.categories.find(
+        ({ id }) => id === input.resourceId,
+      );
+      if (!category)
+        throw new ServerError('La categoría ya no está disponible.');
+      if (input.position >= server.categories.length)
+        throw new ServerError(
+          'Esa posición ya no está disponible. Actualizá la lista.',
+        );
+      changed = category.position !== input.position;
+      if (changed) {
+        const categories = server.categories.filter(
+          ({ id }) => id !== category.id,
+        );
+        categories.splice(input.position, 0, category);
+        next = {
+          ...server,
+          orderVersion: advanceOrderVersion(server),
+          categories: categories.map((item, position) => ({
+            ...item,
+            position,
+          })),
+        };
+      }
+    } else {
+      const channel = server.channels.find(({ id }) => id === input.resourceId);
+      if (!channel) throw new ServerError('El canal ya no está disponible.');
+      if (
+        input.categoryId !== null &&
+        !server.categories.some(({ id }) => id === input.categoryId)
+      ) {
+        throw new ServerError('La categoría ya no está disponible.');
+      }
+      const sourceCategoryId = channel.categoryId ?? null;
+      const source = server.channels.filter(
+        (item) =>
+          item.id !== channel.id && inChannelGroup(item, sourceCategoryId),
+      );
+      const destination =
+        sourceCategoryId === input.categoryId
+          ? source
+          : server.channels.filter((item) =>
+              inChannelGroup(item, input.categoryId),
+            );
+      const maximum = destination.length;
+      if (input.position > maximum)
+        throw new ServerError(
+          'Esa posición ya no está disponible. Actualizá la lista.',
+        );
+      if (
+        sourceCategoryId !== input.categoryId &&
+        destination.some((item) => item.name === channel.name)
+      ) {
+        throw new ServerError(
+          'Ya existe un canal con ese nombre en la categoría de destino.',
+        );
+      }
+      changed =
+        sourceCategoryId !== input.categoryId ||
+        channel.position !== input.position;
+      if (changed) {
+        const moved = {
+          ...channel,
+          ...(input.categoryId
+            ? { categoryId: input.categoryId }
+            : { categoryId: undefined }),
+          position: input.position,
+          version:
+            sourceCategoryId === input.categoryId
+              ? channel.version
+              : channel.version + 1,
+        };
+        destination.splice(input.position, 0, moved);
+        next = {
+          ...server,
+          orderVersion: advanceOrderVersion(server),
+          channels: replaceChannelGroups(server, [source, destination]),
+        };
+      }
+    }
+    if (changed) {
+      servers = servers.map((item) => (item.id === serverId ? next : item));
+    }
+    return {
+      resourceType: input.resourceType,
+      resourceId: input.resourceId,
+      categoryId: input.resourceType === 'channel' ? input.categoryId : null,
+      position: input.position,
+      orderVersion: next.orderVersion,
+    };
   },
   async deleteChannel(serverId, channelId, confirmName) {
     await waitForSession();
@@ -243,11 +420,25 @@ export const mockServersAdapter: ServersAdapter = {
       throw new ServerError('Ya no tenés permiso para eliminar canales acá.');
     if (confirmName !== channel.name)
       throw new ServerError('El nombre del canal no coincide.');
+    const remainingGroup = server.channels.filter(
+      (item) =>
+        item.id !== channel.id &&
+        inChannelGroup(item, channel.categoryId ?? null),
+    );
     servers = servers.map((item) =>
       item.id === serverId
         ? {
             ...item,
-            channels: item.channels.filter((entry) => entry.id !== channelId),
+            orderVersion: advanceOrderVersion(item),
+            channels: replaceChannelGroups(
+              {
+                ...item,
+                channels: item.channels.filter(
+                  (entry) => entry.id !== channelId,
+                ),
+              },
+              [remainingGroup],
+            ),
           }
         : item,
     );

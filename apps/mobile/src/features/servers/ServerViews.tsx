@@ -19,7 +19,7 @@ import {
 import {
   useCreateCategory,
   useCreateServer,
-  useMoveChannel,
+  useReorderNavigation,
   useServerList,
   useServerDetail,
   useServerUnreadSnapshots,
@@ -238,6 +238,15 @@ export function ServerDetails({
   const [movingChannel, setMovingChannel] = useState<ServerChannel | null>(null);
   const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
   const [observedNavigation, setObservedNavigation] = useState<ServerDetail>();
+  const ordering = useReorderNavigation(
+    state.data,
+    () => {
+      setMovingChannel(null);
+      setConfirmation('Orden de navegación actualizado.');
+      state.retry();
+    },
+    mobileServersAdapter,
+  );
   if (state.data && !state.loading && !state.error && observedNavigation !== state.data) {
     setObservedNavigation(state.data);
     const includes = (channel: ServerChannel | null) =>
@@ -365,6 +374,16 @@ export function ServerDetails({
               {confirmation}
             </Text>
           )}
+          {ordering.busy && (
+            <Text accessibilityLiveRegion="polite" style={styles.hint}>
+              Guardando el nuevo orden…
+            </Text>
+          )}
+          {Boolean(ordering.error) && (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {ordering.error}
+            </Text>
+          )}
           {creatingChannel && (
             <CreateChannelForm
               serverId={state.data.id}
@@ -425,15 +444,11 @@ export function ServerDetails({
           )}
           {movingChannel && (
             <MoveChannelPanel
-              serverId={state.data.id}
+              server={state.data}
               channel={movingChannel}
-              categories={state.data.categories ?? []}
+              ordering={ordering}
+              disabled={state.stale}
               cancel={() => setMovingChannel(null)}
-              moved={channel => {
-                setMovingChannel(null);
-                setConfirmation(`Canal ${channel.name} movido.`);
-                state.retry();
-              }}
             />
           )}
           {presence.pageCount > 1 && (
@@ -463,9 +478,46 @@ export function ServerDetails({
             : []
           ).map(category => (
             <View key={category.id ?? 'general'} style={styles.channelGroup}>
-              <Text accessibilityRole="header" style={styles.eyebrow}>
-                {category.name}
-              </Text>
+              <View style={styles.categoryHeading}>
+                <Text accessibilityRole="header" style={styles.eyebrow}>
+                  {category.name}
+                </Text>
+                {state.data?.canDeleteChannels && category.id !== null && (
+                  <View
+                    accessibilityRole="toolbar"
+                    accessibilityLabel={`Orden de la categoría ${category.name}`}
+                    style={styles.orderActions}>
+                    <ServerButton
+                      title="↑"
+                      accessibilityLabel={`Mover categoría ${category.name} hacia arriba`}
+                      disabled={state.stale || ordering.busy || category.position === 0}
+                      onPress={() =>
+                        void ordering.reorder({
+                          resourceType: 'category',
+                          resourceId: category.id,
+                          position: category.position - 1,
+                        })
+                      }
+                    />
+                    <ServerButton
+                      title="↓"
+                      accessibilityLabel={`Mover categoría ${category.name} hacia abajo`}
+                      disabled={
+                        state.stale ||
+                        ordering.busy ||
+                        category.position + 1 >= state.data.categories.length
+                      }
+                      onPress={() =>
+                        void ordering.reorder({
+                          resourceType: 'category',
+                          resourceId: category.id,
+                          position: category.position + 1,
+                        })
+                      }
+                    />
+                  </View>
+                )}
+              </View>
               {state.data?.channels
                 .filter(
                   channel =>
@@ -484,6 +536,7 @@ export function ServerDetails({
                       unread.snapshots[id]?.unreadChannelIds.includes(channel.id),
                     )}
                     canManageChannels={Boolean(state.data?.canDeleteChannels)}
+                    managementDisabled={state.stale || ordering.busy}
                     openChannel={openChannel}
                     edit={() => {
                       setConfirmation('');
@@ -572,49 +625,87 @@ function CreateCategoryForm({
 }
 
 function MoveDestinationControls({
-  categories,
-  placement,
+  server,
+  channel,
+  ordering,
+  disabled,
   cancel,
 }: {
-  categories: ServerDetail['categories'];
-  placement: ReturnType<typeof useMoveChannel>;
+  server: ServerDetail;
+  channel: ServerChannel;
+  ordering: ReturnType<typeof useReorderNavigation>;
+  disabled: boolean;
   cancel: () => void;
 }) {
+  const categoryId = channel.categoryId ?? null;
+  const groupSize = server.channels.filter(
+    item => (item.categoryId ?? null) === categoryId,
+  ).length;
+  const destinations = [{ id: null, name: 'General' }, ...server.categories];
   return (
     <View style={styles.formActions}>
       <ServerButton
-        title="Mover a General"
-        disabled={placement.busy}
-        onPress={() => void placement.move(null)}
+        title="Subir"
+        accessibilityLabel={`Mover canal ${channel.name} hacia arriba`}
+        disabled={disabled || ordering.busy || channel.position === 0}
+        onPress={() =>
+          void ordering.reorder({
+            resourceType: 'channel',
+            resourceId: channel.id,
+            categoryId,
+            position: channel.position - 1,
+          })
+        }
       />
-      {categories.map(category => (
+      <ServerButton
+        title="Bajar"
+        accessibilityLabel={`Mover canal ${channel.name} hacia abajo`}
+        disabled={disabled || ordering.busy || channel.position + 1 >= groupSize}
+        onPress={() =>
+          void ordering.reorder({
+            resourceType: 'channel',
+            resourceId: channel.id,
+            categoryId,
+            position: channel.position + 1,
+          })
+        }
+      />
+      {destinations.map(destination => (
         <ServerButton
-          key={category.id}
-          title={`Mover a ${category.name}`}
+          key={destination.id ?? 'general'}
+          title={`Mover a ${destination.name} al final`}
           primary
-          disabled={placement.busy}
-          onPress={() => void placement.move(category.id)}
+          disabled={disabled || ordering.busy || destination.id === categoryId}
+          onPress={() =>
+            void ordering.reorder({
+              resourceType: 'channel',
+              resourceId: channel.id,
+              categoryId: destination.id,
+              position: server.channels.filter(
+                item => (item.categoryId ?? null) === destination.id,
+              ).length,
+            })
+          }
         />
       ))}
-      <ServerButton title="Cancelar" disabled={placement.busy} onPress={cancel} />
+      <ServerButton title="Cancelar" disabled={ordering.busy} onPress={cancel} />
     </View>
   );
 }
 
 function MoveChannelPanel({
-  serverId,
+  server,
   channel,
-  categories,
+  ordering,
+  disabled,
   cancel,
-  moved,
 }: {
-  serverId: string;
+  server: ServerDetail;
   channel: ServerChannel;
-  categories: ServerDetail['categories'];
+  ordering: ReturnType<typeof useReorderNavigation>;
+  disabled: boolean;
   cancel: () => void;
-  moved: (channel: ServerChannel) => void;
 }) {
-  const placement = useMoveChannel(serverId, channel, moved, mobileServersAdapter);
   return (
     <View style={styles.channelForm}>
       <Text style={styles.eyebrow}>ORGANIZAR CANAL</Text>
@@ -622,16 +713,14 @@ function MoveChannelPanel({
         Mover {channel.name}
       </Text>
       <Text style={styles.text}>
-        Elegí General para dejar el canal fuera de una categoría.
+        Cambiá su posición actual o elegí otro grupo. El orden se confirma al recargar la
+        navegación desde Servers.
       </Text>
-      {Boolean(placement.error) && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {placement.error}
-        </Text>
-      )}
       <MoveDestinationControls
-        categories={categories}
-        placement={placement}
+        server={server}
+        channel={channel}
+        ordering={ordering}
+        disabled={disabled}
         cancel={cancel}
       />
     </View>

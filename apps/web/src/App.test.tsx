@@ -104,14 +104,22 @@ describe('Web authentication journey', () => {
       createChannel: vi.fn(),
       updateChannel: vi.fn(),
       moveChannel: vi.fn(),
+      reorderNavigation: vi.fn(),
       deleteChannel: vi.fn(),
       open: vi.fn().mockResolvedValue({
         id: serverId,
         name: 'La Taberna',
+        orderVersion: '1',
         canDeleteChannels: false,
         categories: [],
         channels: [
-          { id: 'channel-1', name: 'general', kind: 'text', version: 1 },
+          {
+            id: 'channel-1',
+            name: 'general',
+            kind: 'text',
+            position: 0,
+            version: 1,
+          },
         ],
       }),
     };
@@ -370,6 +378,7 @@ describe('Web authentication journey', () => {
       createChannel: vi.fn(),
       updateChannel: vi.fn(),
       moveChannel: vi.fn(),
+      reorderNavigation: vi.fn(),
       deleteChannel: vi.fn(),
     };
     render(
@@ -411,10 +420,17 @@ describe('Web authentication journey', () => {
       open: vi.fn().mockResolvedValue({
         id: 'server-1',
         name: 'La Taberna',
+        orderVersion: '1',
         canDeleteChannels: true,
         categories: [],
         channels: [
-          { id: 'channel-1', name: 'general', kind: 'text', version: 1 },
+          {
+            id: 'channel-1',
+            name: 'general',
+            kind: 'text',
+            position: 0,
+            version: 1,
+          },
         ],
       }),
       create: vi.fn(),
@@ -422,6 +438,7 @@ describe('Web authentication journey', () => {
       createChannel: vi.fn(),
       updateChannel: vi.fn(),
       moveChannel: vi.fn(),
+      reorderNavigation: vi.fn(),
       deleteChannel: vi.fn().mockImplementation(
         () =>
           new Promise<void>((resolve) => {
@@ -671,6 +688,7 @@ describe('Web default-role App composition (DIS-188)', () => {
       open: vi.fn().mockResolvedValue({
         id: serverId,
         name: 'Role setting server',
+        orderVersion: '1',
         canDeleteChannels: false,
         categories: [],
         channels: [],

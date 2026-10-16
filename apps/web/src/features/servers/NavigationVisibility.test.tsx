@@ -22,8 +22,17 @@ it('automatically withdraws and restores entries without exposing empty syntheti
   const detail: ServerDetail = {
     id: 'server',
     name: 'Community',
+    orderVersion: '1',
     categories: [],
-    channels: [{ id: 'text', name: 'protected', kind: 'text', version: 1 }],
+    channels: [
+      {
+        id: 'text',
+        name: 'protected',
+        kind: 'text',
+        position: 0,
+        version: 1,
+      },
+    ],
   };
   const adapter = {
     ...mockServersAdapter,
