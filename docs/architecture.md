@@ -84,12 +84,15 @@ for parameters, examples and the isolated Gateway integration runner. Backoffice
 consumes this capability; no administrative UI or new service boundary is introduced.
 
 `GET /api/v1/servers/{server_id}` returns a server-owned navigation contract:
-`categories` plus channels that each carry `category_id`, current `topic`, and
-optimistic `version`, as well as `can_delete_channels`, `can_manage_messages`, and
-`can_ban_members` for the current member.
-Categories are listed in stable creation order so a client can reconstruct
-groups after a reload. General is synthetic rather than a `categories` row:
-`category_id: null` places a channel there. Servers derives the channel-deletion
+`categories` plus channels that each carry `category_id`, zero-based `position`,
+current `topic`, and optimistic `version`, as well as a decimal-string
+`order_version` and `can_delete_channels`, `can_manage_messages`, and
+`can_ban_members` for the current member. One read-only repeatable-read transaction
+projects the server revision, categories, channels, and current hints, so a reload
+cannot combine two committed layouts. General is synthetic rather than a
+`categories` row: `category_id: null` places a channel there. General channels are
+returned first; real categories and channels use their persisted positions.
+Servers derives the channel-deletion
 hint from ownership, `manage_channels`, or `administrator`; channel
 mutations check the rule again because membership and roles may change after
 navigation is loaded. The response is `Cache-Control: no-store` because both
@@ -159,9 +162,22 @@ server, while explicit `null` moves the channel to General. The service checks
 the final name and category scope before the repository applies all requested
 changes through one versioned update. That update increments the version, so a
 concurrent metadata or placement change returns `409` rather than being silently
-overwritten. Channel names remain unique in `(server_id, category_id)` and the
-database constraint closes races after the service-level check. Manual category
-or channel ordering is deliberately outside this capability.
+overwritten. Moving through this metadata route appends the channel to the
+destination group, closes its old gap, and advances the separate server order
+revision. Channel names remain unique in `(server_id, category_id)` and the
+database constraint closes races after the service-level check.
+
+`PATCH /api/v1/servers/{server_id}/navigation-order` owns explicit category and
+channel movement. The request carries one resource, a zero-based destination, and
+the last observed `order_version`; channel requests explicitly select a real
+category or null General group. The application first locks the active server row,
+then rechecks membership and `manage_channels`/`administrator` authority. That row
+is the single mutation fence for create, move, placement update, and deletion.
+Deferred unique constraints permit set-based position shifts inside the transaction
+while still rejecting a non-unique committed layout. A successful visible move
+increments `order_version` once; a same-position move retains it. Waiters refresh
+the locked server and reject a stale revision with `409`, so concurrent clients
+cannot both commit from the same snapshot.
 
 `POST /api/v1/servers/{server_id}/channels` creates text or voice channel
 metadata for the current owner or a member with `manage_channels` or
@@ -783,8 +799,11 @@ startup must not call `create_all()` or apply migrations.
 
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout. Readiness requires migration `0007_member_mutes`, the
-`member_mutes` table, and its current-mute lookup index.
+with a bounded timeout. Readiness requires migration `0008_channel_ordering`, the
+existing member-mute objects, and the category/channel position constraints. The
+migration ranks existing categories per server and channels per stored group by
+`(created_at, id)` before making positions non-null. Downgrade preserves rows and
+channel placement but removes manual-order metadata.
 
 ## Community event delivery
 
