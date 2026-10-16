@@ -31,6 +31,7 @@ const user = { displayName: 'Demo', email: 'demo@example.test' };
 const detail: ServerDetail = {
   id: serverId,
   name: 'Test community',
+  orderVersion: '1',
   canDeleteChannels: false,
   categories: [],
   channels: [],
