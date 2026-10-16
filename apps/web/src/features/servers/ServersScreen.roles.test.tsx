@@ -56,6 +56,7 @@ describe('Web role wiring from the existing server-detail route', () => {
       open: vi.fn(async () => ({
         id: serverId,
         name: 'Role community',
+        orderVersion: '1',
         categories: [],
         canDeleteChannels: false,
         channels: [
@@ -63,6 +64,7 @@ describe('Web role wiring from the existing server-detail route', () => {
             id: 'channel-1',
             name: 'general',
             kind: 'text' as const,
+            position: 0,
             version: 1,
           },
         ],
