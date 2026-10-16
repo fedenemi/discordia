@@ -13,6 +13,7 @@ export function MobileChannelEntry({
   channel,
   unread,
   canManageChannels,
+  managementDisabled,
   openChannel,
   edit,
   move,
@@ -24,6 +25,7 @@ export function MobileChannelEntry({
   channel: ServerChannel;
   unread: boolean;
   canManageChannels: boolean;
+  managementDisabled: boolean;
   openChannel: (channelId: string) => void;
   edit: () => void;
   move: () => void;
@@ -60,17 +62,20 @@ export function MobileChannelEntry({
             <ServerButton
               title="Editar"
               accessibilityLabel={`Editar canal de ${kindLabel} ${channel.name}`}
+              disabled={managementDisabled}
               onPress={edit}
             />
             <ServerButton
-              title="Mover"
-              accessibilityLabel={`Mover canal de ${kindLabel} ${channel.name}`}
+              title="Reordenar"
+              accessibilityLabel={`Reordenar canal de ${kindLabel} ${channel.name}`}
+              disabled={managementDisabled}
               onPress={move}
             />
             <ServerButton
               title="Eliminar"
               accessibilityLabel={`Eliminar canal de ${kindLabel} ${channel.name}`}
               destructive
+              disabled={managementDisabled}
               onPress={remove}
             />
           </>
