@@ -81,6 +81,16 @@ membership-scoped mute table and current-decision index. `/readyz` requires this
 revision. It adds no configuration variable or dependency; its downgrade removes
 only mute history after the newer schema revisions remain in place.
 
+Migration `0008_channel_ordering` follows the mute revision. It adds a positive
+`servers.order_version`, zero-based category positions per server, and zero-based
+channel positions per `(server_id, category_id)`, treating null as the General
+group. Existing rows are backfilled losslessly in their prior `(created_at, id)`
+order; the migration does not create a General category or change any channel's
+category. Apply it before deploying code that writes positions because the new
+columns become non-null and `/readyz` requires both ordering constraints. Its
+downgrade retains every category, channel, and placement, but necessarily discards
+manual order and the concurrency revision.
+
 Generate a revision after adding or changing models:
 
 ```bash
@@ -806,8 +816,10 @@ afterward. Session credentials stay out of output. The Backoffice screen is deli
 separately by DIS-242; Web and Android do not consume this administrative endpoint.
 
 `GET /api/v1/servers/{server_id}` returns categories and each channel's current
-`category_id`, `topic`, and `version`, so a client can regroup navigation after
-a reload. The response also includes `can_delete_channels`, `can_manage_messages`,
+`category_id`, zero-based `position`, `topic`, and `version`, so a client can
+regroup navigation after a reload. Its decimal-string `order_version` identifies
+that complete ordered snapshot without losing bigint precision in JavaScript. The
+response also includes `can_delete_channels`, `can_manage_messages`,
 and `can_ban_members` booleans for the authenticated member. Message moderation
 is true for the current owner, an administrator, or a member holding both
 `view_channels` and `manage_messages`; sending permission is not required, and
@@ -834,11 +846,14 @@ bash scripts/assert-navigation-contract.sh \
 ```
 
 The runner uses a unique Compose project, dynamically allocated loopback ports,
-tmpfs databases, disposable signing keys and private session state. It cleans up
-only its own containers and images. It adds no environment variable or migration.
+tmpfs databases, disposable signing keys and private session state. It creates and
+reorders fixtures through the real Gateway, verifies the same result for another
+member after reload, and checks permission and stale-version failures. It cleans up
+only its own containers and images and adds no environment variable.
 
 `category_id: null` is the synthetic **General** grouping; General is
-not stored as a category row. Categories are returned in stable creation order.
+not stored as a category row. Categories and channels are returned in their
+persisted positions; General channels precede real category groups.
 Owners, administrators, and members with `manage_channels` can create a
 category with `POST /api/v1/servers/{server_id}/categories`. Names are trimmed,
 must be non-empty printable text of at most 100 characters, and are unique per
@@ -851,10 +866,23 @@ The same authorized members can send
 and/or `category_id` plus the last observed `version`. Omitting `category_id`
 preserves its placement, a category UUID moves the channel only when that
 category belongs to the same server, and `category_id: null` moves it to
-General. A successful update increments the version and returns the complete
-channel; a stale version or duplicate name in the destination category returns
+General. A placement change appends to the destination group, closes the source
+gap, advances both the channel `version` and server `order_version`, and returns
+the complete channel. A stale version or duplicate name in the destination returns
 `409` without overwriting data. A missing or cross-server category returns
-`404`. Manual category or channel ordering is not part of this API.
+`404`.
+
+Manual movement uses
+`PATCH /api/v1/servers/{server_id}/navigation-order`. The strict request moves
+exactly one resource and contains `resource_type` (`category` or `channel`),
+`resource_id`, zero-based `position`, and the last observed decimal-string
+`order_version`. Channel moves also require an explicit destination `category_id`;
+null addresses General, while category moves must omit that field. Positions must
+exist in the current source group or be a valid insertion slot in a different
+group. Owners, administrators, and members with `manage_channels` may move items.
+Servers serializes all ordering-aware writes with the server row, rechecks current
+authority after acquiring it, and returns `409` to one of two requests using the
+same revision. A checked same-position move is a no-op and retains the revision.
 Owners and members with `manage_channels` or `administrator` can create text and
 voice channels with `POST /api/v1/servers/{server_id}/channels`, which returns
 `201` with the created channel. A member without either grant receives
