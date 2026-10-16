@@ -471,8 +471,8 @@ export function ServerDetails({
             adapter={adapter}
             openChannel={openChannel}
             unread={unread.snapshots[id]}
-            moved={(channel) => {
-              setConfirmation(`Canal ${channel.name} movido.`);
+            reordered={() => {
+              setConfirmation('Orden de navegación actualizado.');
               state.retry();
             }}
             onDelete={(channel) => {
