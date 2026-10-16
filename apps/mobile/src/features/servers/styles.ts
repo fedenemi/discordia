@@ -139,6 +139,14 @@ export const styles = StyleSheet.create({
     backgroundColor: '#36314F',
   },
   channelGroup: { gap: 14, padding: 20, backgroundColor: '#1B1B29', borderRadius: 16 },
+  categoryHeading: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  orderActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   // Keep names full-width; management actions wrap below instead of squeezing them.
   channelRow: { gap: 12 },
   channelActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
