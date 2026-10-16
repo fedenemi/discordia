@@ -38,6 +38,7 @@ const adapter = vi.hoisted(() => ({
   updateChannel: vi.fn(),
   createCategory: vi.fn(),
   moveChannel: vi.fn(),
+  reorderNavigation: vi.fn(),
   deleteChannel: vi.fn(),
 }));
 
@@ -99,11 +100,13 @@ const channel = {
   id: 'channel-1',
   name: 'general',
   kind: 'text',
+  position: 0,
   version: 1,
 } as const;
 const detail: ServerDetail = {
   id: 'server-1',
   name: 'Community',
+  orderVersion: '1',
   canDeleteChannels: true,
   categories: [],
   channels: [channel],
@@ -187,6 +190,7 @@ beforeEach(() => {
   adapter.updateChannel.mockReset();
   adapter.createCategory.mockReset();
   adapter.moveChannel.mockReset();
+  adapter.reorderNavigation.mockReset();
   adapter.deleteChannel.mockReset().mockResolvedValue(undefined);
 });
 
@@ -250,7 +254,7 @@ describe('Mobile server details, categories, and channel administration', () => 
   it('opens voice navigation and supplies the selected room to the native screen', async () => {
     adapter.open.mockResolvedValue({
       ...detail,
-      channels: [{ id: 'voice-1', name: 'Sala', kind: 'voice' }],
+      channels: [{ id: 'voice-1', name: 'Sala', kind: 'voice', position: 0, version: 1 }],
     });
     const openChannel = vi.fn();
     const view = createRoot({ textComponentTypes: ['Text'] });
@@ -282,7 +286,7 @@ describe('Mobile server details, categories, and channel administration', () => 
   it('keeps the voice view and shows feedback after a transient navigation failure', async () => {
     adapter.open.mockResolvedValue({
       ...detail,
-      channels: [{ id: 'voice-1', name: 'Sala', kind: 'voice' }],
+      channels: [{ id: 'voice-1', name: 'Sala', kind: 'voice', position: 0, version: 1 }],
     });
     const view = createRoot({ textComponentTypes: ['Text'] });
     await act(async () =>
@@ -319,7 +323,7 @@ describe('Mobile server details, categories, and channel administration', () => 
         node =>
           node.type === 'Pressable' &&
           (node.props.accessibilityLabel === 'Crear categoría' ||
-            node.props.accessibilityLabel === 'Mover canal de texto general'),
+            node.props.accessibilityLabel === 'Reordenar canal de texto general'),
       ),
     ).toHaveLength(0);
     await act(async () => view.unmount());
@@ -329,16 +333,17 @@ describe('Mobile server details, categories, and channel administration', () => 
     adapter.open.mockResolvedValue({
       ...detail,
       categories: [
-        { id: 'category-2', name: 'Proyectos' },
-        { id: 'category-1', name: 'Equipo' },
+        { id: 'category-2', name: 'Proyectos', position: 0 },
+        { id: 'category-1', name: 'Equipo', position: 1 },
       ],
       channels: [
-        { ...channel, id: 'general-1', name: 'Sala general' },
+        { ...channel, id: 'general-1', name: 'Sala general', position: 0 },
         {
           ...channel,
           id: 'project-2',
           name: 'Entrega',
           categoryId: 'category-2',
+          position: 0,
         },
         {
           ...channel,
@@ -346,12 +351,14 @@ describe('Mobile server details, categories, and channel administration', () => 
           name: 'Diseño',
           kind: 'voice',
           categoryId: 'category-2',
+          position: 1,
         },
         {
           ...channel,
           id: 'team-1',
           name: 'Coordinación',
           categoryId: 'category-1',
+          position: 0,
         },
       ],
     });
@@ -377,11 +384,106 @@ describe('Mobile server details, categories, and channel administration', () => 
     await act(async () => view.unmount());
   });
 
+  it('keeps category order visible until Servers acknowledges and reloads it', async () => {
+    let current: ServerDetail = {
+      ...detail,
+      categories: [
+        { id: 'category-1', name: 'Equipo', position: 0 },
+        { id: 'category-2', name: 'Proyectos', position: 1 },
+      ],
+    };
+    let acknowledge!: (result: {
+      resourceType: 'category';
+      resourceId: string;
+      categoryId: null;
+      position: number;
+      orderVersion: string;
+    }) => void;
+    adapter.open.mockImplementation(async () => current);
+    adapter.reorderNavigation.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          acknowledge = resolve;
+        }),
+    );
+    const view = await render();
+
+    await press(view.container, 'Mover categoría Equipo hacia abajo');
+    const before = view.container
+      .queryAll(node => node.type === 'Text')
+      .map(node => node.children.join(''));
+    expect(before.indexOf('Equipo')).toBeLessThan(before.indexOf('Proyectos'));
+    expect(findText(view.container, 'Guardando el nuevo orden…')).toBeDefined();
+    expect(adapter.reorderNavigation).toHaveBeenCalledExactlyOnceWith(detail.id, {
+      resourceType: 'category',
+      resourceId: 'category-1',
+      position: 1,
+      orderVersion: '1',
+    });
+
+    current = {
+      ...current,
+      orderVersion: '2',
+      categories: [
+        { id: 'category-2', name: 'Proyectos', position: 0 },
+        { id: 'category-1', name: 'Equipo', position: 1 },
+      ],
+    };
+    await act(async () => {
+      acknowledge({
+        resourceType: 'category',
+        resourceId: 'category-1',
+        categoryId: null,
+        position: 1,
+        orderVersion: '2',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const after = view.container
+      .queryAll(node => node.type === 'Text')
+      .map(node => node.children.join(''));
+    expect(adapter.open).toHaveBeenCalledTimes(2);
+    expect(after.indexOf('Proyectos')).toBeLessThan(after.indexOf('Equipo'));
+    await act(async () => view.unmount());
+  });
+
+  it('retains category order and exposes an accessible rejected-reorder error', async () => {
+    const ordered: ServerDetail = {
+      ...detail,
+      categories: [
+        { id: 'category-1', name: 'Equipo', position: 0 },
+        { id: 'category-2', name: 'Proyectos', position: 1 },
+      ],
+    };
+    adapter.open.mockResolvedValue(ordered);
+    adapter.reorderNavigation.mockRejectedValue(
+      new ServerError(
+        'El orden cambió en otro dispositivo. Actualizá la lista antes de intentar de nuevo.',
+      ),
+    );
+    const view = await render();
+    await press(view.container, 'Mover categoría Equipo hacia abajo');
+
+    const error = findText(
+      view.container,
+      'El orden cambió en otro dispositivo. Actualizá la lista antes de intentar de nuevo.',
+    );
+    expect(error).toBeDefined();
+    expect(error?.props.accessibilityRole).toBe('alert');
+    expect(adapter.open).toHaveBeenCalledTimes(1);
+    const labels = view.container
+      .queryAll(node => node.type === 'Text')
+      .map(node => node.children.join(''));
+    expect(labels.indexOf('Equipo')).toBeLessThan(labels.indexOf('Proyectos'));
+    await act(async () => view.unmount());
+  });
+
   it('creates a category and reloads navigation from Servers', async () => {
     let current = detail;
     adapter.open.mockImplementation(async () => current);
     adapter.createCategory.mockImplementation(async (_serverId, name) => {
-      const category = { id: 'category-1', name: name.trim() };
+      const category = { id: 'category-1', name: name.trim(), position: 0 };
       current = { ...current, categories: [category] };
       return category;
     });
@@ -399,48 +501,64 @@ describe('Mobile server details, categories, and channel administration', () => 
     await act(async () => view.unmount());
   });
 
-  it('moves a channel to a category and back to General with refreshed versions', async () => {
-    const category = { id: 'category-1', name: 'Equipo' };
+  it('moves a channel to a category and back to General with refreshed order revisions', async () => {
+    const category = { id: 'category-1', name: 'Equipo', position: 0 };
     let current: ServerDetail = {
       ...detail,
       categories: [category],
     };
     adapter.open.mockImplementation(async () => current);
-    adapter.moveChannel.mockImplementation(
-      async (_serverId, channelId, categoryId, version) => {
-        const previous = current.channels.find(item => item.id === channelId)!;
-        const moved = {
-          id: previous.id,
-          name: previous.name,
-          kind: previous.kind,
-          ...(previous.topic ? { topic: previous.topic } : {}),
-          ...(categoryId ? { categoryId } : {}),
-          version: version + 1,
-        };
-        current = { ...current, channels: [moved] };
-        return moved;
-      },
-    );
+    adapter.reorderNavigation.mockImplementation(async (_serverId, input) => {
+      const previous = current.channels.find(item => item.id === input.resourceId)!;
+      if (input.resourceType !== 'channel') {
+        throw new Error('Expected a channel ordering command');
+      }
+      const orderVersion = (BigInt(current.orderVersion) + 1n).toString();
+      const moved = {
+        id: previous.id,
+        name: previous.name,
+        kind: previous.kind,
+        ...(previous.topic ? { topic: previous.topic } : {}),
+        ...(input.categoryId ? { categoryId: input.categoryId } : {}),
+        position: input.position,
+        version: previous.version + 1,
+      };
+      current = { ...current, orderVersion, channels: [moved] };
+      return {
+        resourceType: 'channel',
+        resourceId: moved.id,
+        categoryId: input.categoryId,
+        position: input.position,
+        orderVersion,
+      };
+    });
     const view = await render();
-    await press(view.container, 'Mover canal de texto general');
-    await press(view.container, 'Mover a Equipo');
-    expect(adapter.moveChannel).toHaveBeenLastCalledWith(
-      detail.id,
-      channel.id,
-      category.id,
-      1,
-    );
+    await press(view.container, 'Reordenar canal de texto general');
+    await press(view.container, 'Mover a Equipo al final');
+    expect(adapter.reorderNavigation).toHaveBeenLastCalledWith(detail.id, {
+      resourceType: 'channel',
+      resourceId: channel.id,
+      categoryId: category.id,
+      position: 0,
+      orderVersion: '1',
+    });
     expect(adapter.open).toHaveBeenCalledTimes(2);
     expect(
-      findText(findText(view.container, category.name)!.parent!, '# general'),
+      findText(findText(view.container, category.name)!.parent!.parent!, '# general'),
     ).toBeDefined();
 
-    await press(view.container, 'Mover canal de texto general');
-    await press(view.container, 'Mover a General');
-    expect(adapter.moveChannel).toHaveBeenLastCalledWith(detail.id, channel.id, null, 2);
+    await press(view.container, 'Reordenar canal de texto general');
+    await press(view.container, 'Mover a General al final');
+    expect(adapter.reorderNavigation).toHaveBeenLastCalledWith(detail.id, {
+      resourceType: 'channel',
+      resourceId: channel.id,
+      categoryId: null,
+      position: 0,
+      orderVersion: '2',
+    });
     expect(adapter.open).toHaveBeenCalledTimes(3);
     expect(
-      findText(findText(view.container, 'General')!.parent!, '# general'),
+      findText(findText(view.container, 'General')!.parent!.parent!, '# general'),
     ).toBeDefined();
     await act(async () => view.unmount());
   });
