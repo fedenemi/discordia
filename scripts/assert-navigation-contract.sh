@@ -44,14 +44,15 @@ python3 "$repository/scripts/support/role-catalog-probe.py" contexts \
   "$temporary_directory/compose.json" "$repository" "$project"
 compose=(docker compose --project-name "$project" -f "$temporary_directory/compose.json")
 
-stage=local-up
-# Use Infra's entrypoint with isolated generated inputs, never the shared stack.
-COMPOSE_FILE="$temporary_directory/compose.json" COMPOSE_PROJECT_NAME="$project" \
-  COMPOSE_PARALLEL_LIMIT=1 bash "$infra/scripts/local-up.sh" \
-  >"$temporary_directory/local-up.log" 2>&1 || {
-    echo 'Isolated local-up failed; diagnostics are private to this runner.' >&2
-    exit 1
-  }
+stage=start
+# Migration jobs share the runtime image; build each isolated tag once.
+if docker buildx version >/dev/null 2>&1; then
+  "${compose[@]}" build users servers gateway
+else
+  COMPOSE_BAKE=false "${compose[@]}" build users servers gateway
+fi
+"${compose[@]}" up --detach --wait users servers identity-echo
+"${compose[@]}" up --detach --wait gateway
 
 stage=identity-fixtures
 password_hash=$("${compose[@]}" exec -T users python -c \
@@ -76,6 +77,8 @@ stage=navigation-fixtures
 "${compose[@]}" exec -T servers python /test-support/navigation-probe.py bootstrap
 stage=navigation-and-forgery
 "${compose[@]}" exec -T servers python /test-support/navigation-probe.py verify
+stage=persisted-ordering
+"${compose[@]}" exec -T servers python /test-support/navigation-probe.py ordering
 stage=revocation
 "${compose[@]}" exec -T servers python /test-support/navigation-probe.py revoked
 echo 'Navigation and moderation roster Gateway contract passed.'
