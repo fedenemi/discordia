@@ -43,11 +43,13 @@ it('navigates after a bootstrap acknowledgement and retries failed navigation wi
     .mockResolvedValueOnce(
       json({
         server,
+        order_version: '1',
         categories: [],
-        channels: channels.map((channel) => ({
+        channels: channels.map((channel, position) => ({
           ...channel,
           category_id: null,
           topic: '',
+          position,
           version: 3,
         })),
       }),
