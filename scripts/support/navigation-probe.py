@@ -143,6 +143,7 @@ def navigation(state, actor, extra_headers=None):
     assert headers["Cache-Control"] == "no-store", "Navigation must not be cached"
     assert set(body) == {
         "server",
+        "order_version",
         "categories",
         "channels",
         "can_delete_channels",
@@ -151,7 +152,100 @@ def navigation(state, actor, extra_headers=None):
     }, "Unexpected navigation contract"
     assert isinstance(body["can_manage_messages"], bool), "Moderation hint must be boolean"
     assert isinstance(body["can_ban_members"], bool), "Ban hint must be boolean"
+    assert type(body["order_version"]) is str and int(body["order_version"]) > 0
+    assert [item["position"] for item in body["categories"]] == list(
+        range(len(body["categories"]))
+    ), "Category positions are not dense"
+    groups = {None: []} | {item["id"]: [] for item in body["categories"]}
+    for channel in body["channels"]:
+        groups[channel["category_id"]].append(channel["position"])
+    assert all(positions == list(range(len(positions))) for positions in groups.values()), (
+        "Channel positions are not dense within groups"
+    )
     return body
+
+
+def verify_ordering():
+    """Persist real Gateway moves and expose one layout to every current member."""
+    state = json.loads(STATE.read_text())
+    base = f"/api/v1/servers/{state['server_id']}"
+    categories = []
+    for name in ("Project Rooms", "Voice Rooms"):
+        status, body, _ = request(
+            "POST", base + "/categories", {"name": name}, token=state["owner"]
+        )
+        assert status == 201, "Ordering category fixture creation failed"
+        categories.append(body)
+    status, channel, _ = request(
+        "POST",
+        base + "/channels",
+        {"name": "announcements", "kind": "text", "category_id": categories[0]["id"]},
+        token=state["owner"],
+    )
+    assert status == 201, "Ordering channel fixture creation failed"
+
+    observed = navigation(state, "owner")
+    path = base + "/navigation-order"
+    status, category_move, headers = request(
+        "PATCH",
+        path,
+        {
+            "resource_type": "category",
+            "resource_id": categories[1]["id"],
+            "position": 0,
+            "order_version": observed["order_version"],
+        },
+        token=state["owner"],
+    )
+    assert status == 200 and headers["Cache-Control"] == "no-store"
+    stale_status, _, _ = request(
+        "PATCH",
+        path,
+        {
+            "resource_type": "category",
+            "resource_id": categories[0]["id"],
+            "position": 0,
+            "order_version": observed["order_version"],
+        },
+        token=state["owner"],
+    )
+    assert stale_status == 409, "Stale ordering revision was accepted"
+    status, channel_move, _ = request(
+        "PATCH",
+        path,
+        {
+            "resource_type": "channel",
+            "resource_id": channel["id"],
+            "category_id": categories[1]["id"],
+            "position": 0,
+            "order_version": category_move["order_version"],
+        },
+        token=state["owner"],
+    )
+    assert status == 200, "Cross-category channel move failed"
+
+    owner, member = navigation(state, "owner"), navigation(state, "member")
+    assert owner["order_version"] == channel_move["order_version"]
+    assert owner["categories"] == member["categories"]
+    assert owner["channels"] == member["channels"]
+    assert [item["id"] for item in owner["categories"]] == [
+        categories[1]["id"],
+        categories[0]["id"],
+    ]
+    moved = next(item for item in owner["channels"] if item["id"] == channel["id"])
+    assert moved["category_id"] == categories[1]["id"] and moved["position"] == 0
+    denied, _, _ = request(
+        "PATCH",
+        path,
+        {
+            "resource_type": "category",
+            "resource_id": categories[0]["id"],
+            "position": 0,
+            "order_version": owner["order_version"],
+        },
+        token=state["member"],
+    )
+    assert denied == 403, "Member without channel management reordered navigation"
 
 
 def verify():
@@ -334,6 +428,8 @@ if __name__ == "__main__":
         bootstrap()
     elif action == "verify":
         verify()
+    elif action == "ordering":
+        verify_ordering()
     elif action == "revoked":
         revoked()
     else:

@@ -21,6 +21,7 @@ from app.modules.community.community_events import (
 )
 from app.modules.community.internal_router import router as internal_community_router
 from app.modules.community.member_reads_router import router as member_reads_router
+from app.modules.community.ordering_router import router as ordering_router
 from app.modules.community.ownership_transfers_router import (
     router as ownership_transfers_router,
 )
@@ -141,6 +142,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(
         member_reads_router,
+        prefix="/api/v1/servers",
+        tags=["servers"],
+    )
+    application.include_router(
+        ordering_router,
         prefix="/api/v1/servers",
         tags=["servers"],
     )

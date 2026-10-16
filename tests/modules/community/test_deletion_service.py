@@ -38,6 +38,18 @@ def _mock_tombstone(channel_id=None, server_id=None):
 class TestDeleteChannel:
     """Verify authorization, confirmation, and fencing logic."""
 
+    @pytest.fixture(autouse=True)
+    def channel_manager(self):
+        async def authorize(_session, _user_id, server_id):
+            return _mock_server(server_id=server_id)
+
+        with patch(
+            "app.modules.community.service.require_channel_manager",
+            new_callable=AsyncMock,
+            side_effect=authorize,
+        ) as manager:
+            yield manager
+
     @patch("app.modules.community.service.repository")
     async def test_deletes_channel_for_owner(self, mock_repo) -> None:
         session = AsyncMock()
@@ -96,9 +108,9 @@ class TestDeleteChannel:
         assert result.channel_id == channel.id
 
     @patch("app.modules.community.service.repository")
-    async def test_rejects_non_member_with_404(self, mock_repo) -> None:
+    async def test_rejects_non_member_with_404(self, mock_repo, channel_manager) -> None:
         session = AsyncMock()
-        mock_repo.lock_server_for_member = AsyncMock(return_value=None)
+        channel_manager.side_effect = HTTPException(status_code=404, detail="Server not found")
 
         request = DeleteChannelRequest(confirm_channel_name="general")
         with pytest.raises(HTTPException) as exc_info:
@@ -108,13 +120,16 @@ class TestDeleteChannel:
         assert exc_info.value.detail == "Server not found"
 
     @patch("app.modules.community.service.repository")
-    async def test_rejects_unprivileged_member_with_403(self, mock_repo) -> None:
+    async def test_rejects_unprivileged_member_with_403(self, mock_repo, channel_manager) -> None:
         session = AsyncMock()
         server = _mock_server()
 
         mock_repo.lock_server_for_member = AsyncMock(return_value=server)
         mock_repo.get_effective_permissions = AsyncMock(
             return_value=(False, {"view_channels", "send_messages"})
+        )
+        channel_manager.side_effect = HTTPException(
+            status_code=403, detail="Missing required permission"
         )
 
         request = DeleteChannelRequest(confirm_channel_name="general")

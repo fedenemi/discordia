@@ -83,6 +83,7 @@ async def icon_client(settings, monkeypatch, icon_origin, request):
             icon_url=icon_url,
             owner_membership_id=uuid4(),
             default_role_id=uuid4(),
+            order_version=1,
             created_at=datetime.now(UTC),
         )
         channels = [
@@ -91,9 +92,12 @@ async def icon_client(settings, monkeypatch, icon_origin, request):
                 server_id=server.id,
                 name=name,
                 kind=kind,
+                position=position,
                 created_at=datetime.now(UTC),
             )
-            for name, kind in [("general", "text"), ("general-voice", "voice")]
+            for position, (name, kind) in enumerate(
+                [("general", "text"), ("general-voice", "voice")]
+            )
         ]
         return SimpleNamespace(server=server, channels=channels)
 
