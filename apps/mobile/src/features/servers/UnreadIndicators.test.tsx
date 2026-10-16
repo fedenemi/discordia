@@ -32,6 +32,7 @@ const adapters = vi.hoisted(() => ({
     createCategory: vi.fn(),
     createChannel: vi.fn(),
     moveChannel: vi.fn(),
+    reorderNavigation: vi.fn(),
     deleteChannel: vi.fn(),
   },
 }));
@@ -116,6 +117,7 @@ const firstServer = { id: '10000000-0000-4000-8000-000000000001', name: 'La Tabe
 const secondServer = { id: '10000000-0000-4000-8000-000000000002', name: 'El Refugio' };
 const detail: ServerDetail = {
   ...firstServer,
+  orderVersion: '1',
   canDeleteChannels: false,
   categories: [],
   channels: [
@@ -123,12 +125,14 @@ const detail: ServerDetail = {
       id: '11000000-0000-4000-8000-000000000001',
       name: 'general',
       kind: 'text',
+      position: 0,
       version: 1,
     },
     {
       id: '11000000-0000-4000-8000-000000000003',
       name: 'sala-de-voz',
       kind: 'voice',
+      position: 1,
       version: 1,
     },
   ],
