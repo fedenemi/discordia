@@ -30,6 +30,7 @@ const user = { displayName: 'Demo', email: 'demo@example.test' };
 const serverDetail: ServerDetail = {
   id: defaultRole.serverId,
   name: 'La Taberna',
+  orderVersion: '1',
   canDeleteChannels: false,
   categories: [],
   channels: [],
