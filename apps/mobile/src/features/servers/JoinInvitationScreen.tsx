@@ -117,9 +117,9 @@ function ConfirmInvitation(props: Props & { token: string; loginKey: string }) {
 const styles = StyleSheet.create({
   explanation: {
     color: theme.colors.muted,
-    fontSize: 15,
-    marginBottom: 20,
+    fontSize: 14,
+    marginBottom: 12,
     textAlign: 'center',
   },
-  links: { alignItems: 'center', gap: 18, marginTop: 24 },
+  links: { alignItems: 'center', gap: 8, marginTop: 16 },
 });
