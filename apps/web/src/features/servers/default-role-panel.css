@@ -1,17 +1,17 @@
 .default-role-panel-host {
   display: grid;
   gap: 12px;
-  margin: 20px 0 28px;
+  margin: 12px 0;
 }
 
 .default-role-panel {
   display: grid;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
-  padding: 20px;
+  padding: 16px;
   border: 1px solid #41415a;
   border-radius: 16px;
-  background: #191925;
+  background: var(--color-surface);
 }
 
 .default-role-panel h2,
@@ -44,7 +44,7 @@
   border: 1px solid #676780;
   border-radius: 10px;
   background: #11111b;
-  color: #f5f5fa;
+  color: var(--color-text);
   font: inherit;
 }
 

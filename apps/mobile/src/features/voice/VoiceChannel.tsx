@@ -1,3 +1,4 @@
+import { MotionView } from '../../components/ui/MotionView';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { AppState, ScrollView, Text, View } from 'react-native';
@@ -214,11 +215,14 @@ function VoiceParticipants({
 }) {
   const userId = getActiveSession()?.identity.userId;
   return (
-    <View style={styles.cardBody}>
+    <View style={styles.voiceList}>
       <Text style={styles.subtitle}>Participantes: {snapshot.participants.length}</Text>
       <Text style={styles.hint}>Conexiones de audio: {snapshot.connectedPeers}</Text>
       {snapshot.participants.map((participant, index) => (
-        <View key={participant.participant_id}>
+        <MotionView key={participant.participant_id} style={styles.voiceParticipant}>
+          <View style={styles.voiceAvatar} accessibilityElementsHidden>
+            <Text style={styles.subtitle}>{index + 1}</Text>
+          </View>
           <Text style={styles.text}>
             {participant.user_id === userId ? 'Tu cuenta' : `Participante ${index + 1}`} —{' '}
             {voiceParticipantMicrophoneLabel(participant)}
@@ -234,7 +238,7 @@ function VoiceParticipants({
               }
             />
           )}
-        </View>
+        </MotionView>
       ))}
     </View>
   );

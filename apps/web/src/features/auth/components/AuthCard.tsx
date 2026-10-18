@@ -10,14 +10,11 @@ export function AuthCard({
   return (
     <section aria-labelledby="auth-title" className="auth-card">
       <div className="auth-card__heading">
-        <BrandMark />
-        <p className="brand-name">Discordia</p>
-        <h1
-          aria-label={title === 'DISCORDIA' ? 'Discordia' : undefined}
-          id="auth-title"
-        >
-          {title}
-        </h1>
+        <div className="auth-brand">
+          <BrandMark />
+          <p className="brand-name">Discordia</p>
+        </div>
+        <h1 id="auth-title">{title}</h1>
         <p>{subtitle}</p>
       </div>
       {children}

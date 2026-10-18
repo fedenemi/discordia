@@ -1,5 +1,6 @@
+import { MotionModal as Modal } from '../../components/ui/MotionModal';
 import { useCallback, useEffect, useRef } from 'react';
-import { AppState, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useServerModeration, type NamedServerBan } from '@discordia/shared';
 import { ServerButton } from './ServerControls';

@@ -1,3 +1,4 @@
+import { openServerManagement } from '../../test/serverManagement';
 import {
   act,
   cleanup,
@@ -92,9 +93,10 @@ describe('Web default-role setting navigation (DIS-188)', () => {
         .mockResolvedValue({ members: [], nextCursor: null }),
     };
     show(adapter, rolesAdapter);
-    await screen.findByRole('button', { name: 'Abrir La Taberna' });
-    click('Abrir La Taberna');
+    await screen.findByRole('button', { name: 'Ir a La Taberna' });
+    click('Ir a La Taberna');
     await screen.findByRole('heading', { name: 'La Taberna' });
+    openServerManagement('Roles y permisos');
     click('Rol predeterminado');
     expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
       detail.id,
@@ -106,6 +108,7 @@ describe('Web default-role setting navigation (DIS-188)', () => {
     expect(
       screen.queryByRole('combobox', { name: 'Rol para futuros ingresos' }),
     ).toBeNull();
+    openServerManagement('Roles y permisos');
     click('Rol predeterminado');
     await screen.findByText(/Rol predeterminado actual:/);
     await act(async () => pending.resolve({ roles: [], nextCursor: null }));
@@ -113,9 +116,12 @@ describe('Web default-role setting navigation (DIS-188)', () => {
       screen.queryByText(/No hay roles en las páginas cargadas/),
     ).toBeNull();
     expect(rolesAdapter.list).toHaveBeenCalledTimes(2);
-    click('← Mis servidores');
-    await screen.findByRole('heading', { name: 'Mis servidores' });
-    expect(screen.queryByRole('combobox')).toBeNull();
+    click('Cambiar servidor');
+    expect(
+      screen.getByRole('button', { name: 'Contraer barra lateral' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Empezá a conversar')).toBeNull();
+    expect(screen.getByRole('combobox').closest('[inert]')).not.toBeNull();
     expect(rolesAdapter.selectDefault).not.toHaveBeenCalled();
   });
 
@@ -129,6 +135,7 @@ describe('Web default-role setting navigation (DIS-188)', () => {
       testRolesAdapter,
     );
     await screen.findByRole('heading', { name: 'La Taberna' });
+    openServerManagement('Roles y permisos');
     expect(
       screen.getByRole('button', { name: 'Rol predeterminado' }),
     ).toBeInTheDocument();

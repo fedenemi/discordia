@@ -1,6 +1,7 @@
 type AuthFieldProps = Readonly<{
   autoComplete?: string;
   error?: string;
+  disabled?: boolean;
   label: string;
   name: string;
   onChange: (value: string) => void;
@@ -11,6 +12,7 @@ type AuthFieldProps = Readonly<{
 export function AuthField({
   autoComplete,
   error,
+  disabled,
   label,
   name,
   onChange,
@@ -25,6 +27,7 @@ export function AuthField({
         aria-describedby={error ? errorId : undefined}
         aria-invalid={Boolean(error)}
         autoComplete={autoComplete}
+        disabled={disabled}
         id={name}
         name={name}
         onChange={(event) => onChange(event.target.value)}

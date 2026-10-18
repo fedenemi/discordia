@@ -1,3 +1,4 @@
+import { openServerManagement } from '../../test/serverManagement';
 import {
   act,
   cleanup,
@@ -72,7 +73,10 @@ describe('DIS-184 Web member-role navigation', () => {
     const fixture = panelFixture();
     show(fixture);
     await screen.findByRole('heading', { name: detail.name });
+    openServerManagement('Miembros');
+    openServerManagement('Roles y permisos');
     expect(screen.getByRole('button', { name: 'Roles' })).toBeInTheDocument();
+    openServerManagement('Miembros');
     expect(
       screen.getByRole('button', { name: 'Roles de miembros' }),
     ).toBeInTheDocument();
@@ -108,6 +112,8 @@ describe('DIS-184 Web member-role navigation', () => {
       const fixture = panelFixture();
       show(fixture);
       await screen.findByRole('heading', { name: detail.name });
+      openServerManagement('Miembros');
+      openServerManagement('Miembros');
       const entry = screen.getByRole('button', { name: 'Roles de miembros' });
       entry.focus();
       await act(async () => fireEvent.click(entry));
@@ -127,9 +133,10 @@ describe('DIS-184 Web member-role navigation', () => {
     fixture.profileNamesReader.mockReturnValueOnce(names.promise);
     const view = show(fixture);
     await screen.findByRole('heading', { name: detail.name });
+    openServerManagement('Miembros');
     await act(async () => click('Roles de miembros'));
     await act(async () => {
-      window.history.replaceState(null, '', '/home');
+      window.history.replaceState(null, '', '/home#create');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     expect(fixture.profileNamesReader.mock.calls[0][1].aborted).toBe(true);
@@ -141,6 +148,7 @@ describe('DIS-184 Web member-role navigation', () => {
     window.history.replaceState(null, '', `/home#server/${serverId}`);
     show(fixture);
     await screen.findByRole('heading', { name: detail.name });
+    openServerManagement('Miembros');
     await act(async () => click('Roles de miembros'));
     expect(fixture.profileNamesReader).toHaveBeenCalledTimes(2);
     expect(fixture.adapter.listMembers).toHaveBeenCalledTimes(2);
@@ -170,6 +178,7 @@ describe('DIS-184 Web member-role navigation', () => {
       />,
     );
     await screen.findByRole('heading', { name: detail.name });
+    openServerManagement('Miembros');
     await act(async () => click('Roles de miembros'));
     expect(fixture.adapter.listMembers).toHaveBeenCalledTimes(1);
     expect(fixture.profileNamesReader).toHaveBeenCalledTimes(1);

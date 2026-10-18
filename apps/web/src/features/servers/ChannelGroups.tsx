@@ -1,4 +1,17 @@
 import {
+  useId,
+  useRef,
+  useState,
+  type MouseEvent,
+  type KeyboardEvent,
+} from 'react';
+import {
+  channelDragHandlers,
+  sectionDropHandlers,
+  type Dragging,
+  type Move,
+} from './channelDragging';
+import {
   useReorderNavigation,
   useVoicePresence,
   type ServerDetail,
@@ -9,10 +22,31 @@ import {
   type RefreshSessionHandler,
 } from '@discordia/shared';
 import { VoicePresenceList } from './VoicePresenceList';
+import { tiltCard, resetCard } from './cardHover';
+
+export type SidebarMenuItem = {
+  channel?: ServerChannel;
+  categoryId: string | null;
+  categoryName: string;
+  move?: Move;
+};
+export type SidebarInteractions = {
+  enabled: boolean;
+  refresh: () => void;
+  drag: Dragging;
+  menu: (
+    event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>,
+    item: SidebarMenuItem,
+  ) => void;
+};
+function menuKey(event: KeyboardEvent<HTMLElement>) {
+  return event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
+}
 
 export function ChannelGroups({
   disabled,
   server,
+  ownAvatarUrl,
   adapter,
   unread,
   openChannel,
@@ -20,10 +54,16 @@ export function ChannelGroups({
   onDelete,
   onEdit,
   voicePresenceAdapter,
+  voicePresence,
   refreshSession,
+  management = true,
+  selectedChannelId,
+  collapsible = false,
+  sidebar,
 }: {
   disabled?: boolean;
   server: ServerDetail;
+  ownAvatarUrl?: string | null;
   adapter: ServersAdapter;
   unread?: ServerUnreadSnapshot;
   onDelete: (channel: ServerChannel) => void;
@@ -31,24 +71,27 @@ export function ChannelGroups({
   openChannel: (channelId: string) => void;
   reordered: () => void;
   voicePresenceAdapter?: VoicePresenceAdapter;
+  voicePresence?: ReturnType<typeof useVoicePresence>;
   refreshSession?: RefreshSessionHandler;
+  management?: boolean;
+  selectedChannelId?: string;
+  collapsible?: boolean;
+  sidebar?: SidebarInteractions;
 }) {
+  const groupListId = useId();
+  const [collapsedGroups, setCollapsedGroups] = useState(new Set<string>());
   const unreadChannels = new Set(unread?.unreadChannelIds ?? []);
-  const presence = useVoicePresence(
+  const ownPresence = useVoicePresence(
     server.id,
     server.channels
       .filter((channel) => channel.kind === 'voice')
       .map((channel) => channel.id),
-    voicePresenceAdapter,
+    voicePresence ? undefined : voicePresenceAdapter,
     refreshSession,
   );
+  const presence = voicePresence ?? ownPresence;
   const categories = server.categories ?? [];
   const groups = [{ id: null, name: 'General' }, ...categories];
-  const channelCounts = new Map<string | null, number>();
-  for (const channel of server.channels) {
-    const categoryId = channel.categoryId ?? null;
-    channelCounts.set(categoryId, (channelCounts.get(categoryId) ?? 0) + 1);
-  }
   const ordering = useReorderNavigation(server, reordered, adapter);
   if (!server.channels.length && !categories.length) {
     return <p role="status">No hay canales disponibles.</p>;
@@ -62,7 +105,16 @@ export function ChannelGroups({
       )}
       {ordering.error && (
         <p className="servers-field-error" role="alert">
-          {ordering.error}
+          {ordering.error}{' '}
+          <button
+            type="button"
+            onClick={() => {
+              ordering.clearError();
+              reordered();
+            }}
+          >
+            Actualizar canales
+          </button>
         </p>
       )}
       {presence.pageCount > 1 && (
@@ -85,78 +137,109 @@ export function ChannelGroups({
         </nav>
       )}
       {groups.map((group) => {
-        const channels = server.channels.filter(
-          (channel) =>
-            (channel.categoryId ?? null) === group.id &&
-            (channel.kind !== 'voice' ||
-              presence.visibleIds.includes(channel.id)),
-        );
+        const groupKey = `${server.id}:${group.id ?? 'general'}`;
+        const collapsed = collapsible && collapsedGroups.has(groupKey);
+        const listId = `${groupListId}-${groupKey}`;
         return (
-          <section key={group.id ?? 'general'}>
-            <div className="server-category-heading">
-              <h2>{group.name}</h2>
-              {server.canDeleteChannels && group.id !== null && (
-                <div
-                  className="server-order-actions"
-                  role="group"
-                  aria-label={`Orden de la categoría ${group.name}`}
-                >
-                  <button
-                    type="button"
-                    aria-label={`Mover categoría ${group.name} hacia arriba`}
-                    disabled={disabled || ordering.busy || group.position === 0}
-                    onClick={() =>
-                      void ordering.reorder({
-                        resourceType: 'category',
-                        resourceId: group.id,
-                        position: group.position - 1,
-                      })
-                    }
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Mover categoría ${group.name} hacia abajo`}
-                    disabled={
-                      disabled ||
-                      ordering.busy ||
-                      group.position + 1 >= categories.length
-                    }
-                    onClick={() =>
-                      void ordering.reorder({
-                        resourceType: 'category',
-                        resourceId: group.id,
-                        position: group.position + 1,
-                      })
-                    }
-                  >
-                    ↓
-                  </button>
-                </div>
-              )}
-            </div>
-            <ul>
-              {channels.map((channel) => (
-                <ChannelEntry
-                  disabled={disabled}
-                  key={channel.id}
-                  channel={channel}
-                  categories={categories}
-                  canManageChannels={Boolean(server.canDeleteChannels)}
-                  unread={unreadChannels.has(channel.id)}
-                  openChannel={openChannel}
-                  groupSize={channelCounts.get(group.id) ?? 0}
-                  destinationSize={(categoryId) =>
-                    channelCounts.get(categoryId) ?? 0
+          <section
+            key={group.id ?? 'general'}
+            className={
+              sidebar?.drag.dragged && sidebar.drag.over === group.id
+                ? 'sidebar-channel-drop'
+                : undefined
+            }
+            {...(sidebar
+              ? sectionDropHandlers(
+                  sidebar.drag,
+                  group,
+                  sidebar.enabled &&
+                    Boolean(sidebar.drag.dragged) &&
+                    !sidebar.drag.movingId,
+                )
+              : {})}
+            onContextMenu={(event) => {
+              if (sidebar?.enabled)
+                sidebar.menu(event, {
+                  categoryId: group.id,
+                  categoryName: group.name,
+                });
+            }}
+          >
+            <h2>
+              {collapsible ? (
+                <button
+                  type="button"
+                  className="server-channel-group-toggle"
+                  aria-expanded={!collapsed}
+                  aria-controls={listId}
+                  onKeyDown={(event) => {
+                    if (sidebar?.enabled && menuKey(event))
+                      sidebar.menu(event, {
+                        categoryId: group.id,
+                        categoryName: group.name,
+                      });
+                  }}
+                  onClick={() =>
+                    setCollapsedGroups((previous) => {
+                      const next = new Set(previous);
+                      if (next.has(groupKey)) next.delete(groupKey);
+                      else next.add(groupKey);
+                      return next;
+                    })
                   }
-                  ordering={ordering}
-                  onDelete={onDelete}
-                  onEdit={onEdit}
-                  presence={presence}
-                  voicePresenceAdapter={voicePresenceAdapter}
-                />
-              ))}
+                >
+                  <span
+                    className="server-channel-group-chevron"
+                    aria-hidden="true"
+                  >
+                    ›
+                  </span>
+                  <span>{group.name}</span>
+                </button>
+              ) : (
+                group.name
+              )}
+            </h2>
+            <ul id={listId} hidden={collapsed}>
+              {server.channels
+                .filter(
+                  (channel) =>
+                    (channel.categoryId ?? null) === group.id &&
+                    (channel.kind !== 'voice' ||
+                      presence.visibleIds.includes(channel.id)),
+                )
+                .map((channel) => (
+                  <ChannelEntry
+                    disabled={disabled}
+                    key={channel.id}
+                    serverId={server.id}
+                    ownAvatarUrl={ownAvatarUrl}
+                    channel={channel}
+                    categories={categories}
+                    canManageChannels={
+                      management && Boolean(server.canDeleteChannels)
+                    }
+                    selected={selectedChannelId === channel.id}
+                    unread={unreadChannels.has(channel.id)}
+                    openChannel={openChannel}
+                    orderingBusy={ordering.busy}
+                    move={(categoryId) =>
+                      ordering.reorder({
+                        resourceType: 'channel',
+                        resourceId: channel.id,
+                        categoryId,
+                        position: server.channels.filter(
+                          (item) => (item.categoryId ?? null) === categoryId,
+                        ).length,
+                      })
+                    }
+                    onDelete={onDelete}
+                    onEdit={onEdit}
+                    presence={presence}
+                    voicePresenceAdapter={voicePresenceAdapter}
+                    sidebar={sidebar}
+                  />
+                ))}
             </ul>
           </section>
         );
@@ -167,97 +250,137 @@ export function ChannelGroups({
 
 function ChannelEntry({
   disabled,
+  serverId,
+  ownAvatarUrl,
   channel,
   categories,
   canManageChannels,
   unread,
   openChannel,
-  groupSize,
-  destinationSize,
-  ordering,
+  orderingBusy,
+  move,
   onDelete,
   onEdit,
   presence,
   voicePresenceAdapter,
+  selected,
+  sidebar,
 }: {
   disabled?: boolean;
+  serverId: string;
+  ownAvatarUrl?: string | null;
   channel: ServerChannel;
   categories: ServerDetail['categories'];
   canManageChannels: boolean;
   unread: boolean;
   openChannel: (channelId: string) => void;
-  groupSize: number;
-  destinationSize: (categoryId: string | null) => number;
-  ordering: ReturnType<typeof useReorderNavigation>;
+  orderingBusy: boolean;
+  move: Move;
   onDelete: (channel: ServerChannel) => void;
   onEdit: (channel: ServerChannel) => void;
   presence: ReturnType<typeof useVoicePresence>;
   voicePresenceAdapter?: VoicePresenceAdapter;
+  selected?: boolean;
+  sidebar?: SidebarInteractions;
 }) {
   const kindLabel = channel.kind === 'text' ? 'texto' : 'voz';
-  const controlsDisabled = disabled || ordering.busy;
+  const dragged = useRef(false);
+  const menuItem = {
+    channel,
+    categoryId: channel.categoryId ?? null,
+    categoryName:
+      categories.find((category) => category.id === channel.categoryId)?.name ??
+      'General',
+    move,
+  };
+  const dragging = sidebar
+    ? channelDragHandlers(
+        channel,
+        sidebar.drag,
+        move,
+        sidebar.enabled && !sidebar.drag.movingId && !orderingBusy,
+      )
+    : undefined;
   return (
-    <li>
+    <li
+      onDragStart={(event) => {
+        if (
+          !(event.target instanceof HTMLElement) ||
+          !event.target.closest('.server-channel-button')
+        ) {
+          event.preventDefault();
+          return;
+        }
+        dragging?.onDragStart(event);
+        if (dragging && !event.defaultPrevented) dragged.current = true;
+      }}
+      onDragEnd={dragging?.onDragEnd}
+      onContextMenu={(event) => {
+        if (sidebar?.enabled) sidebar.menu(event, menuItem);
+      }}
+    >
       <button
         className="server-channel-button"
+        draggable={sidebar?.enabled && !sidebar.drag.movingId && !orderingBusy}
+        aria-current={selected ? 'page' : undefined}
         disabled={disabled}
-        onClick={() => openChannel(channel.id)}
+        title={channel.name}
+        onPointerMove={(event) => tiltCard(event, 3)}
+        onPointerLeave={resetCard}
+        onPointerCancel={resetCard}
+        onPointerDown={(event) => {
+          if (event.button === 0) dragged.current = false;
+        }}
+        onKeyDown={(event) => {
+          if (sidebar?.enabled && menuKey(event)) sidebar.menu(event, menuItem);
+        }}
+        onClick={(event) => {
+          if (dragged.current && event.detail > 0) {
+            dragged.current = false;
+            return;
+          }
+          openChannel(channel.id);
+        }}
         aria-label={
           channel.kind === 'text'
             ? `Abrir canal ${channel.name}${unread ? ', sin leer' : ''}`
             : `Abrir canal de voz ${channel.name}`
         }
       >
-        <span aria-hidden="true">{channel.kind === 'text' ? '#' : '◖◗'}</span>
-        <strong>{channel.name}</strong>
-        <span aria-hidden="true">→</span>
+        <span className="server-channel-surface">
+          <span className="server-channel-icon" aria-hidden="true">
+            {channel.kind === 'text' ? (
+              '#'
+            ) : (
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M11 5 6 9H3v6h3l5 4V5Z" />
+                <path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" />
+              </svg>
+            )}
+          </span>
+          <strong>{channel.name}</strong>
+          <span aria-hidden="true">→</span>
+        </span>
       </button>
       {channel.kind === 'text' && unread && (
         <span className="channel-unread-badge">Sin leer</span>
       )}
       {channel.kind === 'voice' && voicePresenceAdapter && (
         <VoicePresenceList
+          serverId={serverId}
+          channelId={channel.id}
+          ownAvatarUrl={ownAvatarUrl}
           state={presence.channels[channel.id]}
-          retry={presence.retry}
         />
-      )}
-      {canManageChannels && (
-        <div
-          className="server-order-actions"
-          role="group"
-          aria-label={`Orden del canal ${channel.name}`}
-        >
-          <button
-            type="button"
-            aria-label={`Mover canal ${channel.name} hacia arriba`}
-            disabled={controlsDisabled || channel.position === 0}
-            onClick={() =>
-              void ordering.reorder({
-                resourceType: 'channel',
-                resourceId: channel.id,
-                categoryId: channel.categoryId ?? null,
-                position: channel.position - 1,
-              })
-            }
-          >
-            ↑
-          </button>
-          <button
-            type="button"
-            aria-label={`Mover canal ${channel.name} hacia abajo`}
-            disabled={controlsDisabled || channel.position + 1 >= groupSize}
-            onClick={() =>
-              void ordering.reorder({
-                resourceType: 'channel',
-                resourceId: channel.id,
-                categoryId: channel.categoryId ?? null,
-                position: channel.position + 1,
-              })
-            }
-          >
-            ↓
-          </button>
-        </div>
       )}
       {canManageChannels && (
         <label className="server-channel-placement">
@@ -265,17 +388,8 @@ function ChannelEntry({
           <select
             aria-label={`Categoría de ${channel.name}`}
             value={channel.categoryId ?? ''}
-            disabled={controlsDisabled}
-            onChange={(event) => {
-              const categoryId = event.target.value || null;
-              if (categoryId === (channel.categoryId ?? null)) return;
-              void ordering.reorder({
-                resourceType: 'channel',
-                resourceId: channel.id,
-                categoryId,
-                position: destinationSize(categoryId),
-              });
-            }}
+            disabled={disabled || orderingBusy}
+            onChange={(event) => void move(event.target.value || null)}
           >
             <option value="">General</option>
             {categories.map((category) => (

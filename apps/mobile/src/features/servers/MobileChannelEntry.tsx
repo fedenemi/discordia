@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from 'react-native';
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+import { Text, View } from 'react-native';
 import {
   useVoicePresence,
   type ServerChannel,

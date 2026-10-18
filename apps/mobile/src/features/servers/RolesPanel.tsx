@@ -1,11 +1,11 @@
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+import { MotionModal as Modal } from '../../components/ui/MotionModal';
 import { RoleMembers } from './RoleMembers';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
-  Modal,
   Platform,
-  Pressable,
   ScrollView,
   Text,
   TextInput,

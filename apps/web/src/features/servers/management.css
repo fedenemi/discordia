@@ -1,0 +1,524 @@
+.management-workspace {
+  width: min(1200px, 100%);
+  margin-inline: auto;
+  min-width: 0;
+}
+.management-workspace .management-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 24px;
+  padding: 20px 24px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: linear-gradient(
+    115deg,
+    var(--color-brand-soft),
+    var(--color-surface)
+  );
+}
+.management-workspace .management-heading h2 {
+  margin: 4px 0 6px;
+  font-size: clamp(22px, 3vw, 28px);
+  letter-spacing: -0.8px;
+}
+.management-heading .servers-eyebrow {
+  margin: 0;
+  font-size: 10px;
+  letter-spacing: 1.8px;
+  color: var(--color-brand);
+}
+.management-server-name {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.management-workspace .management-back {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+}
+.management-layout {
+  display: grid;
+  grid-template-columns: 252px minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+.management-workspace .management-navigation {
+  display: grid;
+  gap: 24px;
+  margin: 0;
+  padding: 16px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+.management-navigation-group {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.management-navigation-group > p {
+  margin: 0 8px 6px;
+  color: var(--color-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+.management-workspace .management-navigation button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  min-height: 64px;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+}
+.management-navigation button > svg {
+  flex-shrink: 0;
+  color: var(--color-muted);
+}
+.management-navigation button > span:not(.management-navigation-arrow) {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.management-navigation strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.management-navigation small {
+  color: var(--color-muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+.management-navigation-arrow {
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: 20px;
+}
+.management-workspace .management-navigation button[aria-current='page'] {
+  border-color: var(--color-brand);
+  background: linear-gradient(
+    120deg,
+    var(--color-brand-soft),
+    var(--color-raised)
+  );
+  box-shadow: inset 3px 0 var(--color-brand);
+}
+.management-navigation button[aria-current='page'] > svg,
+.management-navigation
+  button[aria-current='page']
+  .management-navigation-arrow {
+  color: var(--color-brand);
+}
+.management-panels,
+.management-content,
+.management-card,
+.management-card-body {
+  min-width: 0;
+}
+.management-workspace .management-content {
+  display: grid;
+  gap: 16px;
+  max-width: none;
+}
+.management-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 4px 0 8px;
+}
+.management-section-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 48px;
+  height: 48px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--color-brand-soft);
+  color: var(--color-brand);
+}
+.management-section-heading h3 {
+  margin: 0 0 6px;
+  font-size: 21px;
+  letter-spacing: -0.5px;
+}
+.management-section-heading p,
+.management-card-heading p {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.management-card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+.management-card-heading {
+  padding: 18px 20px 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+.management-card-heading h4 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  letter-spacing: -0.2px;
+}
+.management-card-body {
+  display: grid;
+  gap: 16px;
+  padding: 18px 20px;
+}
+.management-card-body > button,
+.management-card-body > .roles-panel-entry > button,
+.management-card-body > .invitation-management > button,
+.management-card-body > .moderation-entry > button {
+  justify-self: start;
+}
+.management-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.management-creation-forms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  align-items: start;
+  gap: 16px;
+  min-width: 0;
+}
+.management-creation-forms .channel-form-card {
+  min-width: 0;
+}
+.management-creation-forms .channel-form-card h2 {
+  font-size: 18px;
+  margin-top: 0;
+}
+.management-creation-forms .channel-form-card > div > p:not(.servers-eyebrow) {
+  color: var(--color-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.management-workspace
+  :is(.management-card-body, .management-content)
+  > .channel-action-card {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+.channel-action-card .management-card-heading h2 {
+  margin: 4px 0 8px;
+  font-size: 18px;
+  letter-spacing: -0.3px;
+}
+.channel-action-card .management-card-heading .servers-eyebrow {
+  font-size: 10px;
+  color: var(--color-brand);
+}
+.channel-action-card > form.management-card-body {
+  gap: 0;
+  margin: 0;
+}
+.channel-action-card form > label {
+  margin: 12px 0 8px;
+  font-weight: 600;
+}
+.channel-action-card .server-delete-actions {
+  margin-top: 20px;
+}
+.management-card-body .server-channel-groups {
+  margin: 0;
+}
+.management-card-body .server-channel-groups > section {
+  padding: 12px;
+  border-color: var(--color-border);
+  background: var(--color-input);
+}
+.management-card-body .server-channel-groups h2 {
+  margin: 4px 0 12px;
+}
+.management-card-body .server-channel-groups ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.management-card-body .server-channel-groups li {
+  align-items: center;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-raised);
+}
+.management-card-body .server-channel-button {
+  flex-basis: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+}
+.management-card-body .server-channel-surface {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.management-card-body .server-channel-surface strong {
+  flex: 1;
+}
+.management-card-body .server-channel-surface > span:last-child {
+  color: var(--color-muted);
+  font-size: 11px;
+}
+.management-card-body .server-channel-placement {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.management-card-body .server-channel-placement select {
+  width: 100%;
+  min-height: 44px;
+}
+.management-workspace :is(input:not([type='checkbox']), select, textarea) {
+  border-radius: var(--radius-control);
+  border-color: var(--color-border);
+  background: var(--color-input);
+  color: var(--color-text);
+}
+.management-workspace
+  :is(
+    .channel-form-card,
+    .category-form-card,
+    .default-role-panel,
+    .invitation-workspace,
+    .moderation-panel
+  ) {
+  margin: 0;
+  padding: 18px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+.management-card-body :is(.invitation-workspace, .moderation-panel) {
+  margin-top: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+.management-card-body .invitation-management,
+.management-card-body .default-role-panel-host {
+  margin: 0;
+}
+.management-card-body .invitation-management--inline .invitation-workspace,
+.management-card-body .moderation-entry--inline .moderation-panel {
+  margin-top: 0;
+}
+.management-workspace
+  :is(
+    .invitation-create,
+    .invitation-list,
+    .roles-panel__catalog,
+    .roles-panel__members,
+    .roles-panel__creation
+  ) {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0 0;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--color-input);
+}
+.management-workspace
+  :is(
+    .invitation-list h3,
+    .invitation-create h3,
+    .roles-panel__catalog h3,
+    .roles-panel__creation h3,
+    .moderation-panel h3
+  ) {
+  margin: 0;
+  font-size: 16px;
+}
+.management-workspace .invitation-list-heading {
+  margin-top: 0;
+}
+.management-workspace
+  :is(
+    .invitation-list li,
+    .moderation-members li,
+    .roles-panel__list > li,
+    .roles-panel__member-row
+  ) {
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-raised);
+}
+.management-workspace .moderation-members {
+  display: grid;
+  gap: 8px;
+}
+.management-workspace .moderation-members li {
+  flex-wrap: wrap;
+}
+.management-workspace
+  .moderation-actions[aria-label='Secciones de moderación'] {
+  margin: 16px 0;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+.management-workspace .moderation-actions button[aria-pressed='true'] {
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
+}
+.management-workspace .roles-panel__backdrop {
+  backdrop-filter: blur(8px);
+}
+.management-workspace .roles-panel__dialog {
+  padding: 20px;
+  border-color: var(--color-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-panel);
+}
+.management-workspace .roles-panel__header {
+  align-items: center;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+.management-workspace :is(.roles-panel__list, .roles-panel__member-list) {
+  padding: 0 4px 0 0;
+}
+.management-workspace .roles-panel__role-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.management-workspace .roles-panel__catalog.roles-panel__catalog--list {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.management-workspace .roles-panel__role-copy {
+  grid-column: 1 / -1;
+}
+.management-workspace .roles-panel__permission-editor {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+}
+.roles-panel-inline,
+.member-roles-inline {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+}
+.member-roles-inline {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  align-items: start;
+}
+.management-workspace
+  :is(.roles-panel-inline, .member-roles-inline)
+  > :is(.roles-panel__catalog, .roles-panel__members, .roles-panel__creation) {
+  margin: 0;
+}
+.management-workspace :is(.roles-panel-inline, .member-roles-inline) button {
+  min-height: 44px;
+}
+.management-workspace
+  :is(.roles-panel-inline, .member-roles-inline)
+  button:disabled {
+  opacity: 0.62;
+}
+.management-workspace .roles-panel-inline .roles-panel__destructive {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+.management-workspace .roles-panel-inline .roles-panel__confirmation {
+  margin: 0;
+  padding: 16px;
+  border: 1px solid var(--color-danger);
+  border-radius: 16px;
+  background: var(--color-input);
+}
+.management-workspace .roles-panel-inline .roles-panel__confirmation > input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+}
+.member-roles-inline > :is(.roles-panel__status, .roles-panel__error) {
+  grid-column: 1 / -1;
+}
+.management-workspace .roles-panel__permissions {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.roles-panel__permission-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  gap: 8px;
+}
+.roles-panel__permission-group legend {
+  padding: 0 6px;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.roles-panel__permission-group .roles-panel__permission {
+  border-color: var(--color-border);
+  background: var(--color-input);
+  font-size: 13px;
+}
+@media (max-width: 1000px) {
+  .management-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .management-workspace .management-navigation {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+@media (max-width: 600px) {
+  .management-workspace .management-heading {
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .management-workspace .management-navigation {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .management-workspace .management-navigation button {
+    min-height: 52px;
+  }
+  .management-navigation small {
+    display: none;
+  }
+  .management-card-heading,
+  .management-card-body,
+  .management-workspace .roles-panel__dialog {
+    padding: 14px;
+  }
+  .management-section-heading {
+    align-items: flex-start;
+  }
+  .management-workspace .roles-panel__role-row,
+  .roles-panel__permission-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

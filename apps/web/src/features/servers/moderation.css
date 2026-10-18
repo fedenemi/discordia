@@ -1,10 +1,10 @@
 .moderation-panel,
 .moderation-confirmation {
-  padding: 1.25rem;
+  padding: 1rem;
   border: 1px solid #4a4960;
   border-radius: 1rem;
   background: #1b1b29;
-  color: #f5f5fa;
+  color: var(--color-text);
   margin-top: 1rem;
 }
 .moderation-panel header,
@@ -39,20 +39,39 @@
   color: #babacc;
 }
 .moderation-confirmation {
-  max-width: min(34rem, calc(100vw - 2rem));
-  max-height: calc(100vh - 2rem);
-  overflow: auto;
-  margin: auto;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 16px 0 0;
+  padding: 18px;
+  border-color: var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-input);
 }
-.moderation-confirmation::backdrop {
-  background: rgb(0 0 0 / 70%);
+.moderation-confirmation h2 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: -0.3px;
+}
+.moderation-confirmation p {
+  margin: 0;
+  line-height: 1.6;
+}
+.moderation-confirmation input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
 }
 .moderation-confirmation textarea {
   display: block;
   width: 100%;
   min-height: 6rem;
   margin: 0.5rem 0;
-  color: #f5f5fa;
+  color: var(--color-text);
   background: #151521;
   border: 1px solid #6e6b92;
   padding: 0.75rem;
@@ -78,5 +97,85 @@
 
 .moderation-panel p,
 .moderation-confirmation p {
+  overflow-wrap: anywhere;
+}
+
+.management-workspace .moderation-entry--inline .moderation-panel {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.moderation-entry--inline .moderation-panel[hidden] {
+  display: none;
+}
+.moderation-entry--inline
+  .moderation-panel
+  .moderation-actions[aria-label='Secciones de moderación'] {
+  justify-self: start;
+  gap: 4px;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+}
+.moderation-entry--inline
+  .moderation-actions[aria-label='Secciones de moderación']
+  button {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-color: transparent;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 12px;
+}
+.moderation-entry--inline .moderation-actions {
+  gap: 8px;
+}
+.moderation-entry--inline
+  .moderation-panel
+  .moderation-actions
+  button[aria-pressed='true'] {
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
+}
+.moderation-entry--inline .moderation-panel .moderation-actions:empty {
+  display: none;
+}
+.moderation-entry--inline .moderation-confirmation {
+  margin: 0;
+  padding: 14px;
+}
+.moderation-entry--inline .moderation-confirmation h2 {
+  font-size: 15px;
+}
+.moderation-entry--inline .moderation-confirmation :is(p, label, button) {
+  font-size: 12px;
+}
+.moderation-entry--inline .moderation-confirmation textarea {
+  min-height: 72px;
+  margin: 0;
+  border-color: var(--color-border);
+  border-radius: 10px;
+  background: var(--color-input);
+}
+.moderation-metadata {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  font-size: 12px;
+}
+.moderation-metadata dt {
+  margin-bottom: 4px;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+.moderation-metadata dd {
+  margin: 0;
   overflow-wrap: anywhere;
 }

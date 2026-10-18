@@ -9,9 +9,13 @@ const route = vi.hoisted(() => ({ params: {} as Record<string, string> }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
+vi.mock('./ServerRail', () => ({ ServerRail: () => createElement('ServerRail') }));
+vi.mock('./serverRail.styles', () => ({ styles: { workspace: {}, content: {} } }));
+vi.mock('./useServerRail', () => ({ useServerRail: () => ({ expanded: false }) }));
 vi.mock('expo-router', () => ({
   router: { push: vi.fn(), replace: vi.fn() },
   useLocalSearchParams: () => route.params,
+  useFocusEffect: vi.fn(),
 }));
 
 vi.mock('react-native', () => {
@@ -23,10 +27,15 @@ vi.mock('react-native', () => {
       return createElement(name, props, children);
     };
   }
-  return { Text: host('Text'), View: host('View') };
+  return {
+    Text: host('Text'),
+    View: host('View'),
+    Platform: { OS: 'android', Version: 36 },
+  };
 });
 
 vi.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   SafeAreaView: ({ children, ...props }: PropsWithChildren) =>
     createElement('SafeAreaView', props, children),
 }));
@@ -43,6 +52,9 @@ vi.mock('../../core/mobileGatewaySession', () => ({
 }));
 vi.mock('../../components/ui/MobileBottomNavigation', () => ({
   MobileBottomNavigation: () => createElement('MobileBottomNavigation'),
+}));
+vi.mock('../../core/mobileServersAdapter', () => ({
+  mobileServersAdapter: { list: async () => ({ servers: [], nextCursor: null }) },
 }));
 vi.mock('./ServerViews', () => ({
   ChannelRoute: () => createElement('ChannelRoute'),
@@ -81,6 +93,16 @@ async function render(params: Record<string, string>) {
 }
 
 describe('Mobile Servers screen', () => {
+  it('returns to the selected server when creation is canceled', async () => {
+    const view = await render({ view: 'create', server: 'selected-server' });
+    const creation = view.container.queryAll(node => node.type === 'CreateServer')[0];
+    await act(async () => creation.props.cancel());
+    expect(router.replace).toHaveBeenCalledExactlyOnceWith({
+      pathname: '/home',
+      params: { server: 'selected-server', view: undefined, channel: undefined },
+    });
+    await act(async () => view.unmount());
+  });
   it('replaces creation with the acknowledged server route without requiring channels', async () => {
     const view = await render({ view: 'create' });
     const creation = view.container.queryAll(node => node.type === 'CreateServer')[0];
@@ -101,9 +123,7 @@ describe('Mobile Servers screen', () => {
         node => node.type === 'Text' && node.children.join('') === 'Discordia',
       ),
     ).toHaveLength(0);
-    expect(
-      view.container.queryAll(node => node.type === 'MobileBottomNavigation'),
-    ).toHaveLength(1);
+    expect(view.container.queryAll(node => node.type === 'ServerRail')).toHaveLength(1);
     expect(view.container.queryAll(node => node.type === 'ChannelRoute')).toHaveLength(1);
     await act(async () => view.unmount());
   });
@@ -116,9 +136,13 @@ describe('Mobile Servers screen', () => {
         node => node.type === 'Text' && node.children.join('') === 'Discordia',
       ),
     ).toHaveLength(1);
+    expect(view.container.queryAll(node => node.type === 'ServerRail')).toHaveLength(1);
     expect(
-      view.container.queryAll(node => node.type === 'MobileBottomNavigation'),
+      view.container.queryAll(
+        node => node.type === 'Text' && node.children.join('') === 'Empezá a conversar',
+      ),
     ).toHaveLength(1);
+    expect(view.container.queryAll(node => node.type === 'ServerList')).toHaveLength(0);
     await act(async () => view.unmount());
   });
 });

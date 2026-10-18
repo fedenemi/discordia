@@ -1,16 +1,12 @@
+import { MotionPressable as Pressable } from '../../../components/ui/MotionPressable';
+import { theme } from '../../../components/ui/theme';
 import { useState } from 'react';
-import {
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-  type TextInputProps,
-} from 'react-native';
+import { StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 
 type AuthFieldProps = Readonly<{
   autoComplete?: TextInputProps['autoComplete'];
   error?: string;
+  disabled?: boolean;
   keyboardType?: TextInputProps['keyboardType'];
   label: string;
   onChangeText: (value: string) => void;
@@ -22,6 +18,7 @@ type AuthFieldProps = Readonly<{
 export function AuthField({
   autoComplete,
   error,
+  disabled,
   keyboardType,
   label,
   onChangeText,
@@ -41,6 +38,7 @@ export function AuthField({
           autoCapitalize="none"
           autoComplete={autoComplete}
           autoCorrect={false}
+          editable={!disabled}
           keyboardType={keyboardType}
           onChangeText={onChangeText}
           secureTextEntry={isPassword && !passwordVisible}
@@ -57,6 +55,7 @@ export function AuthField({
           <Pressable
             accessibilityLabel={passwordVisible ? `Ocultar ${label}` : `Mostrar ${label}`}
             accessibilityRole="button"
+            disabled={disabled}
             hitSlop={8}
             onPress={() => setPasswordVisible(visible => !visible)}
             style={styles.visibilityButton}>
@@ -81,20 +80,19 @@ const styles = StyleSheet.create({
   },
   label: {
     marginBottom: 9,
-    color: '#B3B3C0',
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
+    color: theme.colors.text,
+    fontSize: 13,
+    fontWeight: '600',
   },
   input: {
-    minHeight: 60,
+    minHeight: 52,
     paddingHorizontal: 16,
+    paddingVertical: 12,
     borderWidth: 1,
-    borderColor: '#303145',
-    borderRadius: 10,
-    color: '#F8F8FC',
-    backgroundColor: '#151522',
+    borderColor: theme.colors.border,
+    borderRadius: theme.radius.control,
+    color: theme.colors.text,
+    backgroundColor: theme.colors.input,
     fontSize: 17,
   },
   inputError: {

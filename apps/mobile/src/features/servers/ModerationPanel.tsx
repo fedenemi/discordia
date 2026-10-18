@@ -1,10 +1,12 @@
+import { MotionModal as Modal } from '../../components/ui/MotionModal';
+import { theme } from '../../components/ui/theme';
 import { useState } from 'react';
 import {
   getActiveSession,
   useServerModeration,
   type ModerationAdapter,
 } from '@discordia/shared';
-import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { getMobileModerationAdapter } from '../../core/mobileModerationAdapter';
 import { ServerButton } from './ServerControls';
 import { BanCatalog, RevokeBanModal, useBanCatalogFocus } from './BanCatalog';
@@ -474,21 +476,25 @@ function BanActions({ state, close }: { state: State; close: () => void }) {
 const styles = StyleSheet.create({
   panel: {
     flexGrow: 1,
-    padding: 24,
-    paddingTop: 48,
-    gap: 16,
-    backgroundColor: '#1B1B29',
+    padding: 16,
+    gap: 12,
+    backgroundColor: theme.colors.surface,
   },
-  group: { gap: 14 },
-  title: { color: '#F5F5FA', fontSize: 24, fontWeight: '700' },
-  name: { color: '#F5F5FA', fontSize: 18, fontWeight: '600' },
-  text: { color: '#BABACC', fontSize: 16, lineHeight: 24 },
-  identity: { color: '#BABACC', fontSize: 13 },
+  group: { gap: 12 },
+  title: { color: theme.colors.text, fontSize: 24, fontWeight: '700' },
+  name: { color: theme.colors.text, fontSize: 18, fontWeight: '600' },
+  text: { color: theme.colors.muted, fontSize: 16, lineHeight: 24 },
+  identity: { color: theme.colors.muted, fontSize: 13 },
   error: { color: '#FFB5BE', fontSize: 16 },
-  member: { gap: 8, paddingVertical: 12, borderBottomWidth: 1, borderColor: '#4A4960' },
+  member: {
+    gap: 8,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderColor: theme.colors.border,
+  },
   input: {
-    color: '#F5F5FA',
-    backgroundColor: '#151521',
+    color: theme.colors.text,
+    backgroundColor: theme.colors.surface,
     minHeight: 100,
     padding: 12,
     borderWidth: 1,

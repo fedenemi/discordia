@@ -75,6 +75,7 @@ vi.mock('react-native', () => {
     };
   }
   return {
+    BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
     ActivityIndicator: host('ActivityIndicator'),
     Image: host('Image'),
     FlatList: host('FlatList'),
@@ -135,6 +136,12 @@ async function press(root: TestInstance, title: string) {
   });
 }
 
+async function manage(root: TestInstance, section: string) {
+  if (!button(root, 'Administrar servidor').props.accessibilityState.expanded)
+    await press(root, 'Administrar servidor');
+  await press(root, section);
+}
+
 async function enterName(root: TestInstance, name: string) {
   await act(async () => {
     const input = root
@@ -174,6 +181,7 @@ async function render() {
   await act(async () =>
     view.render(<ServerDetails id="server-1" back={vi.fn()} openChannel={vi.fn()} />),
   );
+  await manage(view.container, 'Canales');
   return view;
 }
 
@@ -225,6 +233,7 @@ describe('Mobile server details, categories, and channel administration', () => 
     await act(async () =>
       view.render(<ServerDetails id={detail.id} back={back} openChannel={vi.fn()} />),
     );
+    await manage(view.container, 'Roles y permisos');
     await press(view.container, 'Roles');
     expect(findText(view.container, role.name)).toBeDefined();
     expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
@@ -234,7 +243,7 @@ describe('Mobile server details, categories, and channel administration', () => 
     );
     expect(button(view.container, 'Crear rol').props.disabled).not.toBe(true);
     await press(view.container, 'Cerrar roles');
-    await press(view.container, 'Volver a mis servidores');
+    await press(view.container, 'Cambiar servidor');
     expect(back).toHaveBeenCalledOnce();
     expect(rolesAdapter.create).not.toHaveBeenCalled();
     await act(async () => view.unmount());
@@ -407,6 +416,7 @@ describe('Mobile server details, categories, and channel administration', () => 
         }),
     );
     const view = await render();
+    await manage(view.container, 'Canales');
 
     await press(view.container, 'Mover categoría Equipo hacia abajo');
     const before = view.container
@@ -463,6 +473,7 @@ describe('Mobile server details, categories, and channel administration', () => 
       ),
     );
     const view = await render();
+    await manage(view.container, 'Canales');
     await press(view.container, 'Mover categoría Equipo hacia abajo');
 
     const error = findText(
@@ -488,6 +499,7 @@ describe('Mobile server details, categories, and channel administration', () => 
       return category;
     });
     const view = await render();
+    await manage(view.container, 'Canales');
     await press(view.container, 'Crear categoría');
     await enterCategoryName(view.container, 'Equipo Creativo');
     await press(view.container, 'Confirmar creación de categoría');
@@ -533,6 +545,7 @@ describe('Mobile server details, categories, and channel administration', () => 
       };
     });
     const view = await render();
+    await manage(view.container, 'Canales');
     await press(view.container, 'Reordenar canal de texto general');
     await press(view.container, 'Mover a Equipo al final');
     expect(adapter.reorderNavigation).toHaveBeenLastCalledWith(detail.id, {
@@ -691,6 +704,7 @@ describe('Android default-role setting navigation (DIS-188)', () => {
       view.render(<ServerDetails id={detail.id} back={back} openChannel={vi.fn()} />),
     );
     try {
+      await manage(view.container, 'Roles y permisos');
       await press(view.container, 'Rol predeterminado');
       expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
         detail.id,
@@ -702,6 +716,7 @@ describe('Android default-role setting navigation (DIS-188)', () => {
       expect(
         view.container.queryAll(node => node.props.accessibilityRole === 'radio'),
       ).toHaveLength(0);
+      await manage(view.container, 'Roles y permisos');
       await press(view.container, 'Rol predeterminado');
       expect(rolesAdapter.list).toHaveBeenCalledTimes(2);
       await act(async () => pending.resolve({ roles: [], nextCursor: null }));
@@ -710,7 +725,7 @@ describe('Android default-role setting navigation (DIS-188)', () => {
           .queryAll(node => node.type === 'Text')
           .some(node => node.children.join('').includes('Rol predeterminado actual:')),
       ).toBe(true);
-      await press(view.container, 'Volver a mis servidores');
+      await press(view.container, 'Cambiar servidor');
       expect(back).toHaveBeenCalledOnce();
       expect(rolesAdapter.selectDefault).not.toHaveBeenCalled();
     } finally {

@@ -1,11 +1,5 @@
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { MotionModal as Modal } from '../../components/ui/MotionModal';
+import { KeyboardAvoidingView, Platform, Text, TextInput, View } from 'react-native';
 import {
   useDeleteChannel,
   type ServerChannel,

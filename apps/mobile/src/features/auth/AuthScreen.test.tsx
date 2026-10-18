@@ -1,6 +1,8 @@
 import {
   act,
   createElement,
+  useImperativeHandle,
+  type Ref,
   type PropsWithChildren,
   type ReactElement,
   type ReactNode,
@@ -11,11 +13,33 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthError, clearActiveSession } from '@discordia/shared';
 
 import { AuthScreen } from './AuthScreen';
+import { RegisterScreen } from './RegisterScreen';
+import {
+  RegistrationEnergyProvider,
+  useRegistrationDashboardReveal,
+} from './RegistrationEnergy';
+import { MotionStack } from '../../components/ui/MotionStack';
+import {
+  clearNativeInvitation,
+  rememberNativeInvitation,
+} from '../../core/nativeInvitation';
+import { router } from 'expo-router';
+import { MotionPreference } from '../../components/ui/motion';
+
+const motionEvents = vi.hoisted(() => ({
+  change: undefined as ((enabled: boolean) => void) | undefined,
+  back: undefined as (() => boolean) | undefined,
+}));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 vi.mock('expo-router', () => ({
   router: { push: vi.fn(), replace: vi.fn() },
+  Stack: Object.assign(
+    ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) =>
+      createElement('Stack', props, children),
+    { Screen: (props: Record<string, unknown>) => createElement('StackScreen', props) },
+  ),
 }));
 
 vi.mock('react-native', () => {
@@ -28,6 +52,24 @@ vi.mock('react-native', () => {
     };
   }
   return {
+    Keyboard: { dismiss: vi.fn() },
+    AccessibilityInfo: {
+      addEventListener: vi.fn((event: string, handler: (enabled: boolean) => void) => {
+        if (event === 'reduceMotionChanged') motionEvents.change = handler;
+        return { remove: vi.fn() };
+      }),
+    },
+    BackHandler: {
+      addEventListener: (_event: string, listener: () => boolean) => {
+        motionEvents.back = listener;
+        return {
+          remove: () => {
+            motionEvents.back = undefined;
+          },
+        };
+      },
+    },
+    useWindowDimensions: () => ({ width: 400, height: 800 }),
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
     Platform: { OS: 'android' },
     Pressable: ({
@@ -45,7 +87,22 @@ vi.mock('react-native', () => {
     StyleSheet: { create: (styles: unknown) => styles },
     Text: host('Text'),
     TextInput: host('TextInput'),
-    View: host('View'),
+    View: function NativeView({
+      children,
+      ref,
+      ...props
+    }: PropsWithChildren<{
+      ref?: Ref<{
+        measureInWindow: (
+          callback: (x: number, y: number, width: number, height: number) => void,
+        ) => void;
+      }>;
+    }>) {
+      useImperativeHandle(ref, () => ({
+        measureInWindow: callback => callback(0, 0, 320, 56),
+      }));
+      return createElement('View', props, children);
+    },
   };
 });
 
@@ -92,9 +149,19 @@ async function settle(action: () => void) {
 }
 
 afterEach(() => {
+  clearNativeInvitation();
   clearActiveSession();
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
+
+function PresentationProbe() {
+  return createElement('PresentationState', useRegistrationDashboardReveal());
+}
+const presentation = (view: Root) =>
+  view.container.queryAll(node => node.type === 'PresentationState')[0].props;
+const homeAnimation = (view: Root) =>
+  view.container.queryAll(node => node.type === 'StackScreen')[0].props.options.animation;
 
 describe('Mobile login screen', () => {
   it('starts empty and validates untouched fields without calling login', async () => {
@@ -153,3 +220,189 @@ describe('Mobile login screen', () => {
     await act(async () => view.unmount());
   });
 });
+
+function registrationButton(root: TestInstance) {
+  const button = root
+    .queryAll(node => node.type === 'Pressable')
+    .find(
+      node =>
+        node.props.accessibilityRole === 'button' &&
+        node.props.accessibilityLabel === 'Crear cuenta',
+    );
+  if (!button) throw new Error('Registration button missing');
+  return button;
+}
+async function fillRegistration(root: TestInstance) {
+  await settle(() => {
+    field(root, 'Nombre de usuario').props.onChangeText('New Person');
+    field(root, 'Correo electrónico').props.onChangeText('new@example.test');
+    field(root, 'Contraseña').props.onChangeText('Password1');
+    field(root, 'Confirmar contraseña').props.onChangeText('Password1');
+  });
+}
+
+describe('Mobile registration energy interaction', () => {
+  it('requires valid data, retains failure and disables retry until a real edit', async () => {
+    const register = vi
+      .fn()
+      .mockRejectedValue(
+        new AuthError('email_in_use', 'Este correo ya está registrado.'),
+      );
+    const view = await render(<RegisterScreen register={register} />);
+    expect(registrationButton(view.container).props.disabled).toBe(true);
+    await fillRegistration(view.container);
+    expect(registrationButton(view.container).props.disabled).toBe(false);
+    await settle(() => registrationButton(view.container).props.onPress());
+    expect(register).toHaveBeenCalledOnce();
+    expect(text(view.container, 'Este correo ya está registrado.')).toBeDefined();
+    expect(registrationButton(view.container).props.disabled).toBe(true);
+    await settle(() => registrationButton(view.container).props.onPress());
+    expect(register).toHaveBeenCalledOnce();
+    await settle(() =>
+      field(view.container, 'Nombre de usuario').props.onChangeText('New Person'),
+    );
+    expect(registrationButton(view.container).props.disabled).toBe(true);
+    await settle(() =>
+      field(view.container, 'Nombre de usuario').props.onChangeText('Edited Person'),
+    );
+    expect(registrationButton(view.container).props.disabled).toBe(false);
+    expect(field(view.container, 'Contraseña').props.value).toBe('Password1');
+    await act(async () => view.unmount());
+  });
+
+  it('reveals the normal authenticated destination during the covering wave', async () => {
+    vi.useFakeTimers();
+    const register = vi
+      .fn()
+      .mockResolvedValue({ email: 'new@example.test', displayName: 'New Person' });
+    const view = await render(
+      <RegistrationEnergyProvider>
+        <RegisterScreen register={register} />
+        <PresentationProbe />
+        <MotionStack />
+      </RegistrationEnergyProvider>,
+    );
+    await fillRegistration(view.container);
+    await settle(() => registrationButton(view.container).props.onPress());
+    expect(register).toHaveBeenCalledOnce();
+    expect(presentation(view).phase).toBe('waiting');
+    expect(homeAnimation(view)).toBe('none');
+    expect(
+      view.container.queryAll(node => node.type === 'Stack')[0].props.screenOptions
+        .animation,
+    ).toBe('slide_from_right');
+    expect(router.replace).not.toHaveBeenCalled();
+    expect(text(view.container, 'Cuenta creada. Entrando a tu comunidad…')).toBeDefined();
+    await act(async () => vi.advanceTimersByTime(1599));
+    expect(router.replace).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(router.replace).toHaveBeenCalledExactlyOnceWith('/home');
+    await act(async () => vi.advanceTimersByTime(300));
+    expect(homeAnimation(view)).toBe('slide_from_right');
+    await act(async () => vi.advanceTimersByTime(500));
+    expect(presentation(view).phase).toBe('assembling');
+    await act(async () => vi.advanceTimersByTime(400));
+    expect(
+      text(view.container, 'Cuenta creada. Entrando a tu comunidad…'),
+    ).toBeUndefined();
+    expect(motionEvents.back?.()).toBe(true);
+    expect(
+      view.container.queryAll(
+        node =>
+          node.type === 'View' &&
+          node.props.importantForAccessibility === 'no-hide-descendants' &&
+          node.props.pointerEvents === 'none',
+      ).length,
+    ).toBeGreaterThan(0);
+    await act(async () => vi.advanceTimersByTime(600));
+    expect(presentation(view).phase).toBe('complete');
+    expect(motionEvents.back).toBeUndefined();
+    expect(router.replace).toHaveBeenCalledOnce();
+    await act(async () => view.unmount());
+  });
+
+  it('keeps invitation routing and its normal slide without saving a dashboard reveal', async () => {
+    vi.useFakeTimers();
+    rememberNativeInvitation(`discordia://invite#token=${'a'.repeat(43)}`);
+    const view = await render(
+      <RegistrationEnergyProvider>
+        <RegisterScreen
+          register={vi
+            .fn()
+            .mockResolvedValue({ email: 'new@example.test', displayName: 'New Person' })}
+        />
+        <PresentationProbe />
+        <MotionStack />
+      </RegistrationEnergyProvider>,
+    );
+    await fillRegistration(view.container);
+    await settle(() => registrationButton(view.container).props.onPress());
+    expect(presentation(view).phase).toBe('idle');
+    expect(homeAnimation(view)).toBe('slide_from_right');
+    await act(async () => vi.advanceTimersByTime(3400));
+    expect(router.replace).toHaveBeenCalledExactlyOnceWith('/invite');
+    expect(presentation(view).phase).toBe('idle');
+    await act(async () => view.unmount());
+  });
+
+  it('retires a one-time arrival on interruption and clears timers on unmount', async () => {
+    vi.useFakeTimers();
+    const view = await render(
+      <RegistrationEnergyProvider>
+        <RegisterScreen
+          register={vi
+            .fn()
+            .mockResolvedValue({ email: 'new@example.test', displayName: 'New Person' })}
+        />
+        <PresentationProbe />
+        <MotionStack />
+      </RegistrationEnergyProvider>,
+    );
+    await fillRegistration(view.container);
+    await settle(() => registrationButton(view.container).props.onPress());
+    await act(async () => presentation(view).cancel());
+    await act(async () => vi.advanceTimersByTime(4000));
+    expect(router.replace).not.toHaveBeenCalled();
+    expect(presentation(view).phase).toBe('idle');
+    expect(homeAnimation(view)).toBe('slide_from_right');
+    await act(async () => view.unmount());
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+it.each([0, 2600])(
+  'cancels native registration motion when reduced motion is enabled at %i ms',
+  async elapsed => {
+    vi.useFakeTimers();
+    const view = await render(
+      <MotionPreference>
+        <RegistrationEnergyProvider>
+          <RegisterScreen
+            register={vi.fn().mockResolvedValue({
+              email: 'new@example.test',
+              displayName: 'New Person',
+            })}
+          />
+          <PresentationProbe />
+          <MotionStack />
+        </RegistrationEnergyProvider>
+      </MotionPreference>,
+    );
+    await fillRegistration(view.container);
+    await settle(() => registrationButton(view.container).props.onPress());
+    await act(async () => vi.advanceTimersByTime(elapsed));
+    const listener = motionEvents.change;
+    if (!listener) throw new Error('Reduced motion listener missing');
+    await act(async () => listener(true));
+    await act(async () => vi.advanceTimersByTime(0));
+    expect(router.replace).toHaveBeenCalledExactlyOnceWith('/home');
+    expect(presentation(view).phase).toBe('idle');
+    expect(homeAnimation(view)).toBe('none');
+    expect(
+      text(view.container, 'Cuenta creada. Entrando a tu comunidad…'),
+    ).toBeUndefined();
+    await act(async () => vi.advanceTimersByTime(3000));
+    expect(router.replace).toHaveBeenCalledOnce();
+    await act(async () => view.unmount());
+  },
+);

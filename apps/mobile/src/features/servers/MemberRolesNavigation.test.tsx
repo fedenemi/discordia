@@ -1,3 +1,4 @@
+import { BackHandler } from 'react-native';
 import { act, createElement, type PropsWithChildren } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,8 +21,14 @@ import { ServersScreen } from './ServersScreen';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const native = vi.hoisted(() => ({ open: vi.fn(), focus: vi.fn() }));
+vi.mock('./ServerRail', () => ({ ServerRail: () => createElement('ServerRail') }));
+vi.mock('./serverRail.styles', () => ({ styles: { workspace: {}, content: {} } }));
+vi.mock('./useServerRail', () => ({ useServerRail: () => ({ expanded: false }) }));
 vi.mock('../../core/mobileServersAdapter', () => ({
-  mobileServersAdapter: { open: native.open },
+  mobileServersAdapter: {
+    open: native.open,
+    list: async () => ({ servers: [], nextCursor: null }),
+  },
 }));
 vi.mock('../../core/mobileRolesAdapter', () => ({
   mobileRolesAdapter: { list: vi.fn(), create: vi.fn() },
@@ -53,6 +60,7 @@ vi.mock('expo-router', () => ({
   router: { replace: vi.fn(), push: vi.fn() },
 }));
 vi.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   SafeAreaView: ({ children }: PropsWithChildren) =>
     createElement('SafeAreaView', {}, children),
 }));
@@ -135,6 +143,8 @@ async function show(fixture: PanelFixture, screen = false) {
       ),
     ),
   );
+  await press(view.container, 'Administrar servidor');
+  await press(view.container, 'Miembros');
   return view;
 }
 beforeEach(() => {
@@ -153,7 +163,7 @@ describe('DIS-184 Android member-role navigation', () => {
   it('offers a separate action independent of channel hints and consumes the supplied boundaries', async () => {
     const fixture = panelFixture();
     const view = await show(fixture);
-    expect(button(view.container, 'Roles')).toBeDefined();
+    expect(button(view.container, 'Roles y permisos')).toBeDefined();
     expect(button(view.container, 'Roles de miembros').props.accessibilityRole).toBe(
       'button',
     );
@@ -211,4 +221,46 @@ describe('DIS-184 Android member-role navigation', () => {
     expect(fixture.adapter.listMembers).toHaveBeenCalledTimes(1);
     expect(fixture.profileNamesReader).toHaveBeenCalledTimes(1);
   });
+});
+
+it('closes management on hardware Back before leaving the server', async () => {
+  const fixture = panelFixture();
+  const view = await show(fixture);
+  const callback = vi.mocked(BackHandler.addEventListener).mock.calls.at(-1)?.[1];
+  expect(callback).toBeDefined();
+  await act(async () => {
+    expect(callback?.({ type: 'hardwareBackPress', timeStamp: 0 })).toBe(true);
+  });
+  expect(
+    button(view.container, 'Administrar servidor').props.accessibilityState.expanded,
+  ).toBe(false);
+  expect(fixture.adapter.listMembers).not.toHaveBeenCalled();
+});
+
+it('suspends management Back while the server rail covers it and restores the same section', async () => {
+  const fixture = panelFixture();
+  const view = await show(fixture);
+  const listener = vi.mocked(BackHandler.addEventListener).mock.results.at(-1)?.value;
+  const calls = vi.mocked(BackHandler.addEventListener).mock.calls.length;
+  const renderCovered = (navigationExpanded: boolean) =>
+    view.render(
+      <ServerDetails
+        id={serverId}
+        back={vi.fn()}
+        openChannel={vi.fn()}
+        rolesAdapter={fixture.rolesAdapter}
+        memberRolesAdapter={fixture.adapter}
+        profileNamesReader={fixture.profileNamesReader}
+        navigationExpanded={navigationExpanded}
+      />,
+    );
+  await act(async () => renderCovered(true));
+  expect(listener?.remove).toHaveBeenCalledOnce();
+  expect(BackHandler.addEventListener).toHaveBeenCalledTimes(calls);
+  expect(
+    button(view.container, 'Administrar servidor').props.accessibilityState.expanded,
+  ).toBe(true);
+  await act(async () => renderCovered(false));
+  expect(BackHandler.addEventListener).toHaveBeenCalledTimes(calls + 1);
+  expect(button(view.container, 'Roles de miembros')).toBeDefined();
 });

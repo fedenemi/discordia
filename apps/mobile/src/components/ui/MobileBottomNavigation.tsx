@@ -1,5 +1,7 @@
+import { MotionPressable as Pressable } from './MotionPressable';
+import { theme } from './theme';
 import { useEffect, useState } from 'react';
-import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Keyboard, StyleSheet, Text, View } from 'react-native';
 
 export type MobileDestination = 'servers' | 'profile';
 
@@ -79,8 +81,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingTop: 8,
     borderTopWidth: 1,
-    borderColor: '#303044',
-    backgroundColor: '#171722',
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface,
   },
   destination: {
     minHeight: 52,
@@ -91,18 +93,18 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   destinationSelected: {
-    backgroundColor: '#35315C',
+    backgroundColor: theme.colors.brandSoft,
   },
   symbol: {
-    color: '#AFAFC0',
+    color: theme.colors.muted,
     fontSize: 19,
     fontWeight: '800',
   },
   label: {
-    color: '#AFAFC0',
+    color: theme.colors.muted,
     fontSize: 13,
     fontWeight: '700',
   },
-  textSelected: { color: '#F1EFFF' },
+  textSelected: { color: theme.colors.text },
   pressed: { opacity: 0.78 },
 });

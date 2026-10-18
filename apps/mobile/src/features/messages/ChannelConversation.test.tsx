@@ -112,7 +112,7 @@ async function settle(action: () => void) {
 }
 
 describe('Mobile channel conversation', () => {
-  it('keeps the composer outside the message scroll and fills the chat viewport on Android', async () => {
+  it('keeps the composer outside the message scroll and accounts for Android safe areas', async () => {
     const adapter: ChannelMessagesAdapter = {
       async connect(_context, listener) {
         listener.onStatus('connected');
@@ -123,6 +123,7 @@ describe('Mobile channel conversation', () => {
     await act(async () => {
       view.render(
         <ChannelConversation
+          topInset={84}
           serverName="Comunidad"
           serverId="server-1"
           channelName="general"
@@ -139,7 +140,7 @@ describe('Mobile channel conversation', () => {
     )[0];
     const scroll = view.container.queryAll(node => node.type === 'ScrollView')[0];
     expect(keyboardView?.props.behavior).toBe('height');
-    expect(keyboardView?.props.keyboardVerticalOffset).toBe(-12);
+    expect(keyboardView?.props.keyboardVerticalOffset).toBe(72);
     expect(scroll?.queryAll(node => node.type === 'TextInput')).toHaveLength(0);
     expect(
       scroll?.queryAll(

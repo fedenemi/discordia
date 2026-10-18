@@ -368,6 +368,9 @@ describe('Android optional server icon (DIS-265)', () => {
     });
     await show();
     await press('Elegir imagen');
+    await vi.waitFor(() =>
+      expect(previews()[0]?.props.source).toEqual({ uri: asset.uri }),
+    );
     expect(fetch).toHaveBeenCalledWith(asset.uri);
     await press('Crear servidor');
     expect(mocks.create.mock.calls[0][0].icon).toMatchObject({
@@ -388,6 +391,13 @@ describe('Android optional server icon (DIS-265)', () => {
     });
     await show();
     await press('Elegir imagen');
+    await vi.waitFor(() =>
+      expect(
+        view.container.queryAll(
+          node => node.type === 'Text' && node.props.accessibilityRole === 'alert',
+        ),
+      ).not.toHaveLength(0),
+    );
     expect(previews()).toHaveLength(0);
     expect(
       view.container.queryAll(

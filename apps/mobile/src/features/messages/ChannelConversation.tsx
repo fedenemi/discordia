@@ -1,3 +1,5 @@
+import { MotionView } from '../../components/ui/MotionView';
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { MessageEditor } from './MessageEditor';
 import { MessageActions, MessageDialogs } from './MessageActions';
 import * as Crypto from 'expo-crypto';
@@ -5,7 +7,6 @@ import { useRef } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   ScrollView,
   Text,
   TextInput,
@@ -34,6 +35,7 @@ type Props = Readonly<{
   canManageMessages?: boolean;
   refreshNavigation?: () => void;
   back: () => void;
+  topInset?: number;
 }>;
 
 const statusText: Record<ChannelConnectionStatus, string> = {
@@ -43,6 +45,9 @@ const statusText: Record<ChannelConnectionStatus, string> = {
   error: 'Sin conexión',
 };
 
+// Android keyboard coordinates are screen-relative, while this view begins
+// inside ServersScreen's safe area. Preserve the existing composer margin
+// adjustment after translating the keyboard boundary into the content origin.
 const androidKeyboardGap = 12;
 
 export function ChannelConversation({
@@ -55,6 +60,7 @@ export function ChannelConversation({
   canManageMessages = false,
   refreshNavigation,
   back,
+  topInset = 0,
 }: Props) {
   const messagesScroll = useRef<ScrollView>(null);
   const conversation = useChannelMessages(
@@ -80,7 +86,9 @@ export function ChannelConversation({
     <KeyboardAvoidingView
       style={styles.body}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={Platform.OS === 'android' ? -androidKeyboardGap : 0}>
+      keyboardVerticalOffset={
+        Platform.OS === 'android' ? topInset - androidKeyboardGap : 0
+      }>
       <View
         accessibilityLabel={`Canal #${channelName}`}
         style={styles.messageCompactHeader}>
@@ -195,7 +203,8 @@ export function ChannelConversation({
             </View>
           ) : (
             conversation.messages.map(message => (
-              <View
+              <MotionView
+                distance={0}
                 key={message.id}
                 onLayout={event => {
                   read.onMessageLayout(message.sequence, event);
@@ -219,7 +228,7 @@ export function ChannelConversation({
                   {message.editedAt && <Text style={styles.hint}>editado</Text>}
                 </View>
                 <MessageActions message={message} conversation={conversation} />
-              </View>
+              </MotionView>
             ))
           )}
         </View>

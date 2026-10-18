@@ -1,4 +1,5 @@
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+import { Text, TextInput, View } from 'react-native';
 import {
   useCreateChannel,
   type ChannelKind,

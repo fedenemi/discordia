@@ -49,6 +49,7 @@ vi.mock('react-native', () => {
     return NativeHost;
   };
   return {
+    BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
     ActivityIndicator: host('ActivityIndicator'),
     Image: host('Image'),
     FlatList: host('FlatList'),

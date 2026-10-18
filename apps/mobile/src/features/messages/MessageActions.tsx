@@ -1,4 +1,7 @@
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+import { MotionModal as Modal } from '../../components/ui/MotionModal';
+import { theme } from '../../components/ui/theme';
+import { StyleSheet, Text, View } from 'react-native';
 import { type ChannelMessage, useChannelMessages } from '@discordia/shared';
 import { ServerButton } from '../servers/ServerControls';
 
@@ -110,8 +113,8 @@ export function MessageDialogs({ conversation }: { conversation: Conversation })
 
 const styles = StyleSheet.create({
   trigger: {
-    minWidth: 44,
-    minHeight: 44,
+    minWidth: 48,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'flex-start',
@@ -125,7 +128,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.7)',
   },
   panel: { backgroundColor: '#202032', borderRadius: 16, padding: 24, gap: 12 },
-  heading: { color: '#F5F5FA', fontSize: 20, fontWeight: '700' },
+  heading: { color: theme.colors.text, fontSize: 20, fontWeight: '700' },
   copy: { color: '#C8C8D8', fontSize: 16 },
   error: { color: '#FFB1B9', fontSize: 16 },
 });

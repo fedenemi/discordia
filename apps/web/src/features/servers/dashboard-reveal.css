@@ -1,0 +1,66 @@
+/* Pause the same animation behind coverage, then release it once. Keeping its
+   name after completion avoids restarting the ordinary surface entrances. */
+.servers-shell[data-dashboard-reveal]
+  :is(
+    .servers-sidebar,
+    .primary-navigation-trigger > button,
+    .community-welcome,
+    .community-art,
+    .community-welcome-copy > :not(button),
+    .community-welcome-copy > button,
+    .dashboard-community-area,
+    .server-start,
+    .server-start h1,
+    .server-start p
+  ) {
+  --assembly-delay: 0ms;
+  --assembly-duration: 420ms;
+  --assembly-distance: 8px;
+  animation: dashboard-assemble var(--assembly-duration) var(--ease-out)
+    var(--assembly-delay) backwards;
+}
+.servers-shell[data-dashboard-reveal]
+  :is(.community-welcome, .community-art, .server-start) {
+  --assembly-delay: 120ms;
+  --assembly-duration: 500ms;
+}
+.servers-shell[data-dashboard-reveal]
+  :is(.community-welcome-copy > :not(button), .server-start h1) {
+  --assembly-delay: 260ms;
+  --assembly-duration: 500ms;
+}
+.servers-shell[data-dashboard-reveal]
+  :is(
+    .community-welcome-copy > button,
+    .dashboard-community-area,
+    .server-start p
+  ) {
+  --assembly-delay: 420ms;
+  --assembly-duration: 580ms;
+  --assembly-distance: 16px;
+}
+.servers-shell[data-dashboard-reveal='waiting']
+  :is(
+    .servers-sidebar,
+    .primary-navigation-trigger > button,
+    .community-welcome,
+    .community-art,
+    .community-welcome-copy > :not(button),
+    .community-welcome-copy > button,
+    .dashboard-community-area,
+    .server-start,
+    .server-start h1,
+    .server-start p
+  ) {
+  animation-play-state: paused;
+}
+@keyframes dashboard-assemble {
+  from {
+    opacity: 0;
+    transform: translateY(var(--assembly-distance)) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
