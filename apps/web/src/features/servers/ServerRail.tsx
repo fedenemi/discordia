@@ -403,6 +403,26 @@ export function ServerRail(props: Props) {
             }}
           />
           <footer className="rail-footer">
+            <RailUnreadFeedback unread={props.unread} />
+            {props.unreadAdapter?.markAll && (
+              <button
+                className="rail-card-button rail-mark-all"
+                aria-label="Marcar todo como leído"
+                title="Marcar todo como leído"
+                disabled={props.unread.markingAll}
+                onClick={() => void props.unread.markAll()}
+              >
+                <span className="rail-card-surface" aria-hidden="true">
+                  <span className="rail-user-icon">✓</span>
+                  <span className="rail-label">Marcar todo como leído</span>
+                </span>
+              </button>
+            )}
+            {props.unread.markAllError && (
+              <p className="rail-feedback" role="alert">
+                No pudimos terminar de marcar todo. {props.unread.markAllError}
+              </p>
+            )}
             <span
               className="rail-divider rail-call-divider"
               aria-hidden="true"
@@ -441,5 +461,27 @@ export function ServerRail(props: Props) {
         </div>
       </aside>
     </>
+  );
+}
+
+/** Freshness is passive feedback, separate from membership navigation. Keep
+ * errors and recovery available to assistive technology even with the rail
+ * collapsed; this presentation never polls or offers another snapshot request.
+ */
+function RailUnreadFeedback({ unread }: Pick<Props, 'unread'>) {
+  const message =
+    unread.health === 'recovering'
+      ? 'Recuperando actividad sin leer…'
+      : unread.error
+        ? `Actividad sin leer desactualizada. ${unread.error}`
+        : unread.health === 'stale'
+          ? 'Actividad sin leer desactualizada.'
+          : '';
+  if (!message) return null;
+  return (
+    <span className="rail-unread-health" role="status" title={message}>
+      <span aria-hidden="true">◦</span>
+      <span className="visually-hidden">{message}</span>
+    </span>
   );
 }
