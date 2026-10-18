@@ -184,6 +184,7 @@ async def _seed_access_fixture(connection: AsyncConnection) -> AccessFixture:
                 "server_id": server_id,
                 "name": "alpha",
                 "kind": "text",
+                "position": 0,
                 "created_at": created_at,
             },
             {
@@ -191,6 +192,7 @@ async def _seed_access_fixture(connection: AsyncConnection) -> AccessFixture:
                 "server_id": server_id,
                 "name": "voice",
                 "kind": "voice",
+                "position": 1,
                 "created_at": created_at + timedelta(seconds=1),
             },
             {
@@ -198,6 +200,7 @@ async def _seed_access_fixture(connection: AsyncConnection) -> AccessFixture:
                 "server_id": server_id,
                 "name": "beta",
                 "kind": "text",
+                "position": 2,
                 "created_at": created_at + timedelta(seconds=2),
             },
             {
@@ -205,6 +208,7 @@ async def _seed_access_fixture(connection: AsyncConnection) -> AccessFixture:
                 "server_id": server_id,
                 "name": "gamma",
                 "kind": "text",
+                "position": 3,
                 "created_at": created_at + timedelta(seconds=3),
             },
         ],
@@ -246,6 +250,7 @@ async def _seed_access_fixture(connection: AsyncConnection) -> AccessFixture:
             server_id=other_server_id,
             name="other",
             kind="text",
+            position=0,
         )
     )
 

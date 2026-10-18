@@ -50,7 +50,7 @@ async def test_deletion_removes_owned_graph_and_closes_after_exact_receipts(
         )
         server_id = created.server.id
         fixture_community_cleanup.add(server_id)
-        category = Category(server_id=server_id, name="Archive")
+        category = Category(server_id=server_id, name="Archive", position=0)
         role = Role(server_id=server_id, name="Reviewer", hierarchy_position=1)
         membership = Membership(server_id=server_id, user_id=member)
         session.add_all([category, role, membership])

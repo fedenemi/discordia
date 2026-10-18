@@ -7,15 +7,13 @@ presentation. It reads the existing membership, assignment, grant, ownership,
 and mute rows without taking the mutation fence or writing audit or event state.
 """
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.transactions import read_only_repeatable_read
 from app.modules.community import repository, role_repository
 from app.modules.community.models import Server
 from app.modules.community.roles import _may_manage_roles
@@ -29,28 +27,6 @@ from app.modules.community.schemas import (
     decode_member_read_cursor,
     encode_member_read_cursor,
 )
-
-_READ_ONLY_REPEATABLE_READ = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
-
-
-@asynccontextmanager
-async def _member_read_snapshot(session: AsyncSession) -> AsyncIterator[None]:
-    """Own one repeatable-read, read-only transaction and always release its connection.
-
-    Actor authorization and every protected projection must share a database
-    snapshot, so PostgreSQL transaction settings are the first command after
-    begin and precede the first data query. A successful response is still a
-    read: rollback ends the operation-scoped transaction without changing
-    engine-wide isolation or leaving the pooled connection checked out. The
-    ``finally`` path also handles domain errors, database errors, and request
-    cancellation.
-    """
-    try:
-        await session.begin()
-        await session.execute(text(_READ_ONLY_REPEATABLE_READ))
-        yield
-    finally:
-        await session.rollback()
 
 
 async def _require_member_reader(
@@ -229,7 +205,7 @@ async def list_role_management_members(
     Ban-only readers gain target references without privileged role details;
     each ban command must still reauthorize current permission and hierarchy.
     """
-    async with _member_read_snapshot(session):
+    async with read_only_repeatable_read(session):
         server, actor_membership_id = await _require_member_reader(
             session, user_id, server_id, allow_ban_members=True
         )
@@ -277,7 +253,7 @@ async def read_member_roles(
     page. Consumers assemble assignments only after every compatible page ends
     at ``next_cursor is null`` and treat presentation as time-dependent state.
     """
-    async with _member_read_snapshot(session):
+    async with read_only_repeatable_read(session):
         server, actor_membership_id = await _require_member_reader(session, user_id, server_id)
         target = await role_repository.find_member_read_target(session, server.id, membership_id)
         if target is None:

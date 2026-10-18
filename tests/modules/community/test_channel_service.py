@@ -19,10 +19,9 @@ class TestCreateChannelService:
     @pytest.fixture(autouse=True)
     def permission_lookup(self):
         with patch(
-            "app.modules.community.repository.get_effective_permissions",
+            "app.modules.community.service.require_channel_manager",
             new_callable=AsyncMock,
         ) as lookup:
-            lookup.return_value = (True, set())
             yield lookup
 
     @patch("app.modules.community.repository.create_channel")
@@ -42,6 +41,7 @@ class TestCreateChannelService:
         now = datetime.now(UTC)
 
         mock_find_server.return_value = SimpleNamespace(id=server_id)
+        permission_lookup.return_value = SimpleNamespace(id=server_id, order_version=2)
         mock_create_channel.return_value = SimpleNamespace(
             id=channel_id,
             server_id=server_id,
@@ -49,6 +49,7 @@ class TestCreateChannelService:
             name="announcements",
             kind="text",
             topic="Important updates",
+            position=0,
             version=1,
             created_at=now,
         )
@@ -70,8 +71,7 @@ class TestCreateChannelService:
         assert response.version == 1
         assert response.created_at == now
 
-        mock_find_server.assert_awaited_once_with(session, user_id, server_id)
-        permission_lookup.assert_awaited_once_with(session, server_id, user_id)
+        permission_lookup.assert_awaited_once_with(session, user_id, server_id)
         mock_find_channel.assert_awaited_once_with(session, server_id, None, "announcements")
         mock_create_channel.assert_awaited_once_with(
             session,
@@ -103,6 +103,7 @@ class TestCreateChannelService:
         now = datetime.now(UTC)
 
         mock_find_server.return_value = SimpleNamespace(id=server_id)
+        permission_lookup.return_value = SimpleNamespace(id=server_id, order_version=2)
         mock_find_category.return_value = SimpleNamespace(id=category_id, server_id=server_id)
         mock_create_channel.return_value = SimpleNamespace(
             id=channel_id,
@@ -111,6 +112,7 @@ class TestCreateChannelService:
             name="voice-chat",
             kind="voice",
             topic="",
+            position=0,
             version=1,
             created_at=now,
         )
@@ -126,7 +128,7 @@ class TestCreateChannelService:
         assert response.id == channel_id
         assert response.category_id == category_id
         assert response.kind == "voice"
-        permission_lookup.assert_awaited_once_with(session, server_id, user_id)
+        permission_lookup.assert_awaited_once_with(session, user_id, server_id)
         mock_find_category.assert_awaited_once_with(session, server_id, category_id)
         mock_find_channel.assert_awaited_once_with(session, server_id, category_id, "voice-chat")
         session.commit.assert_awaited_once()
@@ -141,14 +143,14 @@ class TestCreateChannelService:
         user_id = uuid4()
         server_id = uuid4()
         request = CreateChannelRequest(name="secret", kind="text")
+        permission_lookup.side_effect = HTTPException(status_code=404, detail="Server not found")
 
         with pytest.raises(HTTPException) as exc_info:
             await create_channel(session, user_id, server_id, request)
 
         assert exc_info.value.status_code == 404
         assert exc_info.value.detail == "Server not found"
-        mock_find_server.assert_awaited_once_with(session, user_id, server_id)
-        permission_lookup.assert_not_awaited()
+        permission_lookup.assert_awaited_once_with(session, user_id, server_id)
         session.commit.assert_not_awaited()
 
     @pytest.mark.parametrize("permission", ["manage_channels", "administrator"])
@@ -166,7 +168,7 @@ class TestCreateChannelService:
         session = AsyncMock()
         user_id, server_id = uuid4(), uuid4()
         mock_find_server.return_value = SimpleNamespace(id=server_id)
-        permission_lookup.return_value = (False, {permission})
+        permission_lookup.return_value = SimpleNamespace(id=server_id, order_version=2)
         mock_create_channel.return_value = SimpleNamespace(
             id=uuid4(),
             server_id=server_id,
@@ -174,6 +176,7 @@ class TestCreateChannelService:
             name="team-chat",
             kind="text",
             topic="",
+            position=0,
             version=1,
             created_at=datetime.now(UTC),
         )
@@ -183,7 +186,7 @@ class TestCreateChannelService:
         )
 
         assert response.name == "team-chat"
-        permission_lookup.assert_awaited_once_with(session, server_id, user_id)
+        permission_lookup.assert_awaited_once_with(session, user_id, server_id)
         mock_find_channel.assert_awaited_once()
         mock_create_channel.assert_awaited_once()
         session.commit.assert_awaited_once()
@@ -203,7 +206,9 @@ class TestCreateChannelService:
         session = AsyncMock()
         user_id, server_id, category_id = uuid4(), uuid4(), uuid4()
         mock_find_server.return_value = SimpleNamespace(id=server_id)
-        permission_lookup.return_value = (False, set())
+        permission_lookup.side_effect = HTTPException(
+            status_code=403, detail="Missing required permission"
+        )
         mock_create_channel.return_value = SimpleNamespace(
             id=uuid4(),
             server_id=server_id,
@@ -211,6 +216,7 @@ class TestCreateChannelService:
             name="private",
             kind="voice",
             topic="",
+            position=0,
             version=1,
             created_at=datetime.now(UTC),
         )
@@ -225,7 +231,7 @@ class TestCreateChannelService:
 
         assert exc_info.value.status_code == 403
         assert exc_info.value.detail == "Missing required permission"
-        permission_lookup.assert_awaited_once_with(session, server_id, user_id)
+        permission_lookup.assert_awaited_once_with(session, user_id, server_id)
         mock_find_category.assert_not_awaited()
         mock_find_channel.assert_not_awaited()
         mock_create_channel.assert_not_awaited()
@@ -237,12 +243,14 @@ class TestCreateChannelService:
         self,
         mock_find_server: AsyncMock,
         mock_find_category: AsyncMock,
+        permission_lookup: AsyncMock,
     ) -> None:
         session = AsyncMock()
         user_id = uuid4()
         server_id = uuid4()
         category_id = uuid4()
         mock_find_server.return_value = SimpleNamespace(id=server_id)
+        permission_lookup.return_value = SimpleNamespace(id=server_id, order_version=1)
 
         request = CreateChannelRequest(
             name="general",
@@ -264,11 +272,13 @@ class TestCreateChannelService:
         self,
         mock_find_server: AsyncMock,
         mock_find_channel: AsyncMock,
+        permission_lookup: AsyncMock,
     ) -> None:
         session = AsyncMock()
         user_id = uuid4()
         server_id = uuid4()
         mock_find_server.return_value = SimpleNamespace(id=server_id)
+        permission_lookup.return_value = SimpleNamespace(id=server_id, order_version=1)
         mock_find_channel.return_value = SimpleNamespace(id=uuid4(), name="general")
 
         request = CreateChannelRequest(name="general", kind="text")
@@ -288,11 +298,13 @@ class TestCreateChannelService:
         mock_find_server: AsyncMock,
         mock_find_channel: AsyncMock,
         mock_create_channel: AsyncMock,
+        permission_lookup: AsyncMock,
     ) -> None:
         session = AsyncMock()
         user_id = uuid4()
         server_id = uuid4()
         mock_find_server.return_value = SimpleNamespace(id=server_id)
+        permission_lookup.return_value = SimpleNamespace(id=server_id, order_version=1)
         mock_create_channel.return_value = SimpleNamespace(
             id=uuid4(),
             server_id=server_id,
@@ -300,6 +312,7 @@ class TestCreateChannelService:
             name="general",
             kind="text",
             topic="",
+            position=0,
             version=1,
             created_at=datetime.now(UTC),
         )
