@@ -74,9 +74,9 @@ export function StatusMessage({
 
 const styles = StyleSheet.create({
   primaryButton: {
-    minHeight: 52,
+    minHeight: 48,
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 6,
@@ -85,7 +85,7 @@ const styles = StyleSheet.create({
   },
   primaryButtonText: {
     color: '#FFFFFF',
-    fontSize: 17,
+    fontSize: 15,
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -107,11 +107,11 @@ const styles = StyleSheet.create({
     opacity: 0.85,
   },
   status: {
-    marginBottom: 18,
+    marginBottom: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 12,
   },
   statusError: {
     borderColor: '#66363F',
