@@ -457,10 +457,16 @@ export function useCreateServer(
   };
 }
 
+/** Create directly in the selected category using the existing channel contract.
+ * Omitting categoryId retains General placement for existing callers. Creation
+ * includes placement in one request, so a failure cannot leave a newly created
+ * channel waiting for a second, separately authorized move.
+ */
 export function useCreateChannel(
   serverId: string,
   onCreated: (channel: ServerChannel) => void,
   adapter: ServersAdapter = mockServersAdapter,
+  categoryId?: string,
 ) {
   const [name, setName] = useState('');
   const [kind, setKind] = useState<ChannelKind>('text');
@@ -493,6 +499,7 @@ export function useCreateChannel(
         name,
         kind,
         topic,
+        ...(categoryId ? { categoryId } : {}),
       });
       if (mounted.current) onCreated(channel);
     } catch (failure) {
