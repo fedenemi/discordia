@@ -19,8 +19,11 @@ and Moderation, and retains visited sections while hidden. Hidden sections are
 removed from native accessibility. Hardware Back closes management before leaving
 the server. Controls wrap with larger system text.
 
-The workspace replaces bottom navigation with a persistent 64 dp server rail.
-Profile retains its existing labeled bottom navigation and keyboard behavior.
+Portrait follows the narrow Web workspace: a persistent 88 dp server rail,
+compact channel cards, and centered dialogs. Landscape retains a 64 dp rail,
+using labeled bottom navigation only when its available width is below 600 dp.
+Profile is a centered card in portrait and retains bottom navigation in landscape.
+Bottom navigation hides while the keyboard is open.
 Text keeps its keyboard-safe composer and visibility-based mark-read behavior.
 Voice participants use tiles; calls still retire on route blur/background.
 Unread badges have passive freshness feedback and no manual refresh/retry action;
@@ -77,8 +80,9 @@ retire it immediately. Data arriving later uses ordinary presentation.
 
 ## Expandable server rail
 
-Dashboard, server, management and chat share a 64 dp icon rail. Expansion overlays
-content to at most 280 dp, leaving 32 dp for dismissal; content never shifts.
+Dashboard, server, management and chat share the same server rail. Portrait uses
+Web's 88 dp collapsed width; landscape uses 64 dp. Expansion overlays content to
+at most 344 dp, leaving 32 dp for dismissal; content never shifts.
 Only the server list scrolls, with the toggle above and create-server/account controls
 pinned below. Expanded account controls open the existing profile editor. The
 workspace owns its paginated list and unread snapshots above route content.
@@ -112,3 +116,75 @@ focus, while changing a retry callback alone does not trigger another read.
 
 Server-list taps remain handled while the chat keyboard is visible, so choosing
 a server navigates on the first tap rather than only dismissing the keyboard.
+
+## Compact server administration
+
+Administration replaces the server overview while open. Portrait uses Web's
+bordered community heading and vertical navigation grouped into server structure
+and community. The heading, navigation and selected content share one scrolling
+viewport. Landscape retains horizontally scrollable section tabs.
+Visited sections retain their operation owners and exclude hidden controls from
+accessibility. Hardware Back returns to channels; switching sections preserves
+permission drafts and uncertain commands.
+
+Use the same bordered dark cards and violet selection as Web. Channels use one
+column of section cards on phones, dashed add-section/add-channel entries, and
+pencil, placement and trash icons with 48 dp targets. Placement offers explicit
+up/down and searchable section destinations for touch access. Creation stays in
+its section, deletion confirms inline with the required channel name, and editing
+uses a compact overlay with the channel board blurred behind it.
+
+Roles and members use compact expandable rows. Role cards contain permissions,
+named member avatars, searchable member assignment and the default-role option.
+Members have a searchable roster, inline role addition/removal and Servers'
+effective permission presentation. Name-only profile reads use initials as the
+avatar fallback. Preserve paging, missing-name recovery and mutation uncertainty;
+search describes only loaded pages and never implies a complete server roster.
+Permission saves use a short Android toast, with an accessibility announcement;
+unchanged permissions cannot be submitted and discarding keeps the role open.
+
+Invitations use a dashed creation entry, compact expiry selection and searchable
+cards. Moderation uses member/active-ban tabs, searchable member cards, and inline
+mute, ban and revoke confirmations. Keep critical consequences, validation and
+recovery visible; omit redundant catalog/status explanations and account IDs from
+ordinary member rows. All forms remain keyboard-aware and long names/system text
+wrap instead of reducing touch targets.
+
+## Desktop styling on Android
+
+Authentication, recovery, reset and invitation entry share a compact centered
+brand card, labeled 48 dp fields, violet focus borders and the same dark surfaces
+as Web. Registration keeps its existing energy animation and reduced-motion behavior.
+Server navigation has a single community identity row with a settings icon,
+quiet section dividers and compact channel/presence rows instead of large action cards.
+
+Profile keeps identity and description in a compact card. Editing opens a
+keyboard-aware sheet with a photo preview, name and description; the profile
+behind it blurs on supported Android versions. The save action stays disabled
+until an edit exists. Creation, channel editing and message actions share the
+same bordered sheet, close control and pending-operation dismissal guards.
+Portrait and tablet forms center as dialogs with 12 dp outer margins; narrow
+landscape forms retain bottom-sheet presentation. Destructive
+actions retain their consequences and confirmation requirements.
+
+Chat uses consecutive author groups, round portrait fallbacks, resolved sender
+names and an inline send control. Long press and the overflow control open the
+message sheet. Editing stays in the message with compact accept/cancel icons.
+Visibility measurements, history recovery and keyboard ownership remain in the
+existing conversation. User-name enrichment uses the existing Shared hook and
+never gates delivery. Native avatars fall back when the available profile contract
+does not include a picture.
+
+Voice shares the chat header and presents a centered welcome or bordered
+participant tiles, with microphone and hang-up controls anchored below. An
+overflow sheet owns each remote participant's local mute control. Existing
+presence supplies the pre-join roster and names without capturing audio. The
+native call still ends on route blur or backgrounding; its short footer explains
+this Android lifecycle difference. The visual redesign does not extend call lifetime
+or add Web-only media capabilities.
+
+Portrait orientation comes from native screen dimensions, independently of the
+keyboard's reduced window height. Rotation updates navigation and dialog placement
+without replacing operation owners. The native gradient backgrounds use the
+installed React Native renderer and retain solid fallback surfaces; no extra native
+dependency is required.
