@@ -97,7 +97,10 @@ describe('registration dashboard assembly', () => {
     );
     expect(list).toHaveBeenCalledTimes(reads);
     expect(register).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole('button', { name: /Mi perfil/ }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Expandir barra lateral' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Editar perfil' }));
     await act(async () => {
       window.history.replaceState(null, '', '/home');
       window.dispatchEvent(new PopStateEvent('popstate'));
