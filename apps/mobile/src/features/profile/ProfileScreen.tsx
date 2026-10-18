@@ -1,7 +1,19 @@
 import { MotionView } from '../../components/ui/MotionView';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Image,
+  Platform,
+  Text,
+  TextInput,
+  View,
+  ToastAndroid,
+  AccessibilityInfo,
+} from 'react-native';
+import { usePortraitLayout } from '../../components/ui/usePortraitLayout';
+import { Sheet } from '../../components/ui/Sheet';
+import { Icon, IconButton } from '../../components/ui/Icon';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   PROFILE_DESCRIPTION_MAX_LENGTH,
@@ -15,11 +27,7 @@ import {
 } from '@discordia/shared';
 import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScrollView';
 import { MobileBottomNavigation } from '../../components/ui/MobileBottomNavigation';
-import {
-  profileDescription,
-  profileInitials,
-  profileRegistrationDate,
-} from './presentation';
+import { profileDescription, profileRegistrationDate } from './presentation';
 import { profileStyles as styles } from './styles';
 
 type Props = Readonly<{
@@ -75,9 +83,9 @@ function ProfileAvatar({ profile }: { profile: OwnProfile }) {
   return (
     <View
       accessible
-      accessibilityLabel={`Avatar de ejemplo de ${profile.displayName}`}
+      accessibilityLabel={`Avatar de ${profile.displayName}`}
       style={styles.avatarFallback}>
-      <Text style={styles.initials}>{profileInitials(profile.displayName)}</Text>
+      <Icon name="user" color="#C9C4FF" size={48} />
     </View>
   );
 }
@@ -117,86 +125,106 @@ function ProfileEditForm({
     }
   }
 
+  const avatarUri =
+    editor.values.avatar && 'uri' in editor.values.avatar
+      ? editor.values.avatar.uri
+      : undefined;
+  const changed =
+    editor.values.displayName !== profile.displayName ||
+    editor.values.description !== (profile.description ?? '') ||
+    Boolean(editor.values.avatar);
   return (
-    <View style={styles.form} accessibilityLabel="Editar perfil">
-      <View style={styles.field}>
-        <Text style={styles.label}>Nombre</Text>
-        <TextInput
-          accessibilityLabel="Nombre"
-          autoCapitalize="words"
-          editable={!editor.busy}
-          maxLength={PROFILE_NAME_MAX_LENGTH + 1}
-          onChangeText={value => editor.setField('displayName', value)}
-          style={styles.input}
-          value={editor.values.displayName}
-        />
-        {editor.errors.displayName && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {editor.errors.displayName}
-          </Text>
-        )}
-      </View>
-      <View style={styles.field}>
-        <Text style={styles.label}>Descripción</Text>
-        <TextInput
-          accessibilityLabel="Descripción"
-          editable={!editor.busy}
-          maxLength={PROFILE_DESCRIPTION_MAX_LENGTH + 1}
-          multiline
-          onChangeText={value => editor.setField('description', value)}
-          style={[styles.input, styles.textarea]}
-          textAlignVertical="top"
-          value={editor.values.description}
-        />
-        <Text style={styles.hint}>
-          {editor.values.description.length}/{PROFILE_DESCRIPTION_MAX_LENGTH}
-        </Text>
-        {editor.errors.description && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {editor.errors.description}
-          </Text>
-        )}
-      </View>
-      <View style={styles.field}>
-        <Text style={styles.label}>Foto de perfil</Text>
-        <ProfileButton
-          title={pickerBusy ? 'Abriendo fotos…' : 'Elegir imagen'}
-          disabled={pickerBusy || editor.busy}
-          onPress={() => void chooseAvatar()}
-        />
-        <Text style={styles.hint}>JPG, PNG o WebP de hasta 5 MB.</Text>
-        {editor.values.avatar && (
-          <Text style={styles.selectedFile}>{editor.values.avatar.fileName}</Text>
-        )}
+    <Sheet title="Editar perfil" close={cancel} locked={editor.busy || pickerBusy}>
+      <View style={styles.form} accessibilityLabel="Editar perfil">
+        <View style={styles.avatarEditor}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Elegir foto de perfil"
+            disabled={pickerBusy || editor.busy}
+            onPress={() => void chooseAvatar()}>
+            {avatarUri ? (
+              <Image source={{ uri: avatarUri }} style={styles.avatar} />
+            ) : (
+              <ProfileAvatar profile={profile} />
+            )}
+            <View style={styles.avatarPencil}>
+              <Icon name="edit" size={18} />
+            </View>
+          </Pressable>
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text style={styles.label}>Foto de perfil</Text>
+            <Text style={styles.hint}>
+              {pickerBusy ? 'Abriendo fotos…' : 'JPG, PNG o WebP · Hasta 5 MB'}
+            </Text>
+          </View>
+        </View>
         {(pickerError || editor.errors.avatar) && (
           <Text accessibilityRole="alert" style={styles.error}>
             {pickerError || editor.errors.avatar}
           </Text>
         )}
-      </View>
-      {editor.formError && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {editor.formError}
-        </Text>
-      )}
-      <View style={styles.formActions}>
-        <View style={styles.formAction}>
-          <ProfileButton
-            title="Cancelar"
-            disabled={editor.busy || pickerBusy}
-            onPress={cancel}
+        <View style={styles.field}>
+          <Text style={styles.label}>Nombre</Text>
+          <TextInput
+            accessibilityLabel="Nombre"
+            autoCapitalize="words"
+            editable={!editor.busy}
+            maxLength={PROFILE_NAME_MAX_LENGTH + 1}
+            onChangeText={value => editor.setField('displayName', value)}
+            style={styles.input}
+            value={editor.values.displayName}
           />
+          {editor.errors.displayName && (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {editor.errors.displayName}
+            </Text>
+          )}
         </View>
-        <View style={styles.formAction}>
-          <ProfileButton
-            title={editor.busy ? 'Guardando…' : 'Guardar cambios'}
-            disabled={editor.busy || pickerBusy}
-            primary
-            onPress={() => void editor.submit()}
+        <View style={styles.field}>
+          <Text style={styles.label}>Descripción</Text>
+          <TextInput
+            accessibilityLabel="Descripción"
+            editable={!editor.busy}
+            maxLength={PROFILE_DESCRIPTION_MAX_LENGTH + 1}
+            multiline
+            onChangeText={value => editor.setField('description', value)}
+            style={[styles.input, styles.textarea]}
+            textAlignVertical="top"
+            value={editor.values.description}
           />
+          <Text style={styles.hint}>
+            {editor.values.description.length}/{PROFILE_DESCRIPTION_MAX_LENGTH}
+          </Text>
+          {editor.errors.description && (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {editor.errors.description}
+            </Text>
+          )}
+        </View>
+        {editor.formError && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {editor.formError}
+          </Text>
+        )}
+        <View style={styles.formActions}>
+          <View style={styles.formAction}>
+            <ProfileButton
+              title="Cancelar"
+              disabled={editor.busy || pickerBusy}
+              onPress={cancel}
+            />
+          </View>
+          <View style={styles.formAction}>
+            <ProfileButton
+              title={editor.busy ? 'Guardando…' : 'Guardar cambios'}
+              disabled={editor.busy || pickerBusy || !changed}
+              primary
+              onPress={() => void editor.submit()}
+            />
+          </View>
         </View>
       </View>
-    </View>
+    </Sheet>
   );
 }
 
@@ -228,63 +256,76 @@ function ProfileDetails({
     setVisibleProfile(next);
     setEditing(false);
     setNotice('Perfil actualizado correctamente.');
+    if (Platform.OS === 'android')
+      ToastAndroid.show('Perfil actualizado', ToastAndroid.SHORT);
+    AccessibilityInfo.announceForAccessibility('Perfil actualizado');
   }
 
   return (
-    <View style={styles.body}>
-      <View style={styles.identity} accessibilityLabel="Identidad del perfil">
-        <ProfileAvatar profile={visibleProfile} />
-        <Text accessibilityRole="header" style={styles.name}>
-          {visibleProfile.displayName}
-        </Text>
-        <Text style={styles.caption}>Tu espacio en Discordia</Text>
-      </View>
-      <View style={styles.information} accessibilityLabel="Información del perfil">
-        <Text accessibilityRole="header" style={styles.subtitle}>
-          Acerca de mí
-        </Text>
-        {editing && updater && pickAvatar ? (
-          <ProfileEditForm
-            profile={visibleProfile}
-            updater={updater}
-            pickAvatar={pickAvatar}
-            cancel={() => setEditing(false)}
-            updated={updated}
-          />
-        ) : (
-          <>
-            <Text style={styles.text}>
-              {profileDescription(visibleProfile.description)}
+    <>
+      <View
+        collapsable={false}
+        style={[
+          styles.body,
+          editing &&
+            Platform.OS === 'android' &&
+            Number(Platform.Version) >= 31 && { filter: [{ blur: 6 }] },
+        ]}
+        pointerEvents={editing ? 'none' : 'auto'}
+        importantForAccessibility={editing ? 'no-hide-descendants' : 'auto'}>
+        <View style={styles.identity} accessibilityLabel="Identidad del perfil">
+          <ProfileAvatar profile={visibleProfile} />
+          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+            <Text accessibilityRole="header" style={styles.name}>
+              {visibleProfile.displayName}
             </Text>
-            <View style={styles.metadata}>
-              <Text style={styles.label}>Miembro desde</Text>
-              <Text style={styles.text}>
-                {profileRegistrationDate(visibleProfile.registeredAt)}
-              </Text>
-            </View>
-            <ProfileButton
-              title="Editar perfil"
-              disabled={!updater || !pickAvatar}
-              primary
-              onPress={() => {
-                setNotice('');
-                setEditing(true);
-              }}
-            />
-            {(!updater || !pickAvatar) && (
-              <Text style={styles.hint}>
-                La edición no está disponible en este entorno.
-              </Text>
-            )}
-            {Boolean(notice) && (
-              <Text accessibilityLiveRegion="polite" style={styles.success}>
-                {notice}
-              </Text>
-            )}
-          </>
-        )}
+            <Text style={styles.caption}>Mi cuenta</Text>
+          </View>
+        </View>
+        <View style={styles.information} accessibilityLabel="Información del perfil">
+          <Text accessibilityRole="header" style={styles.subtitle}>
+            Acerca de mí
+          </Text>
+          <Text style={styles.text}>
+            {profileDescription(visibleProfile.description)}
+          </Text>
+          <View style={styles.metadata}>
+            <Text style={styles.label}>Miembro desde</Text>
+            <Text style={styles.text}>
+              {profileRegistrationDate(visibleProfile.registeredAt)}
+            </Text>
+          </View>
+          <ProfileButton
+            title="Editar perfil"
+            disabled={!updater || !pickAvatar}
+            primary
+            onPress={() => {
+              setNotice('');
+              setEditing(true);
+            }}
+          />
+          {(!updater || !pickAvatar) && (
+            <Text style={styles.hint}>
+              La edición no está disponible en este entorno.
+            </Text>
+          )}
+          {Boolean(notice) && Platform.OS !== 'android' && (
+            <Text accessibilityLiveRegion="polite" style={styles.success}>
+              {notice}
+            </Text>
+          )}
+        </View>
       </View>
-    </View>
+      {editing && updater && pickAvatar && (
+        <ProfileEditForm
+          profile={visibleProfile}
+          updater={updater}
+          pickAvatar={pickAvatar}
+          cancel={() => setEditing(false)}
+          updated={updated}
+        />
+      )}
+    </>
   );
 }
 
@@ -333,18 +374,20 @@ export function ProfileScreen({
   updater,
   pickAvatar,
 }: Props) {
+  const portrait = usePortraitLayout();
   return (
     <SafeAreaView style={styles.safe}>
-      <KeyboardAwareScrollView contentContainerStyle={styles.content}>
-        <View style={styles.header}>
-          <Text style={styles.brand}>Discordia / Perfil</Text>
-        </View>
+      <KeyboardAwareScrollView
+        contentContainerStyle={[styles.content, portrait && styles.portraitContent]}>
         <MotionView style={styles.card}>
-          <View style={styles.cover}>
-            <Text style={styles.eyebrow}>TU CUENTA</Text>
-            <Text accessibilityRole="header" style={styles.title}>
-              Mi perfil
-            </Text>
+          <View style={[styles.header, styles.dialogHeader]}>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={styles.caption}>Discordia</Text>
+              <Text accessibilityRole="header" style={styles.title}>
+                Mi perfil
+              </Text>
+            </View>
+            <IconButton icon="close" label="Volver a los servidores" onPress={back} />
           </View>
           <ProfileContent
             reader={reader}
@@ -352,26 +395,28 @@ export function ProfileScreen({
             pickAvatar={pickAvatar}
             initialEditing={initialEditing}
           />
+          <View style={[styles.footer, { padding: 16, paddingTop: 0 }]}>
+            {Boolean(logoutError) && (
+              <Text accessibilityRole="alert" style={styles.error}>
+                {logoutError}
+              </Text>
+            )}
+            <ProfileButton
+              title={logoutBusy ? 'Cerrando sesión…' : 'Cerrar sesión'}
+              disabled={logoutBusy}
+              onPress={logout}
+            />
+          </View>
         </MotionView>
-        <View style={styles.footer}>
-          {Boolean(logoutError) && (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {logoutError}
-            </Text>
-          )}
-          <ProfileButton
-            title={logoutBusy ? 'Cerrando sesión…' : 'Cerrar sesión'}
-            disabled={logoutBusy}
-            onPress={logout}
-          />
-        </View>
       </KeyboardAwareScrollView>
-      <MobileBottomNavigation
-        active="profile"
-        navigate={destination => {
-          if (destination === 'servers') back();
-        }}
-      />
+      {!portrait && (
+        <MobileBottomNavigation
+          active="profile"
+          navigate={destination => {
+            if (destination === 'servers') back();
+          }}
+        />
+      )}
     </SafeAreaView>
   );
 }
