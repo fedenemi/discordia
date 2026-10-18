@@ -132,7 +132,9 @@ describe('Android native message deletion controls', () => {
     const test = await fixture();
     expect(() => button(test.view.container, 'Acciones del mensaje 2')).toThrow();
     const trigger = button(test.view.container, 'Acciones del mensaje 1');
-    expect(trigger.props.style).toMatchObject({ minWidth: 44, minHeight: 44 });
+    expect(trigger.props.style).toContainEqual(
+      expect.objectContaining({ minWidth: 48, minHeight: 48 }),
+    );
     await selectDelete(test.view);
     expect(text(test.view.container, '¿Eliminar este mensaje?')).toBeDefined();
     expect(
