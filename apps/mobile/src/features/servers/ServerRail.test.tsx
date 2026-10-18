@@ -20,12 +20,14 @@ vi.mock('expo-router', () => ({
     }, [callback]);
   },
 }));
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   const host = (name: string) =>
     function Host({ children, ...props }: PropsWithChildren) {
       return createElement(name, props, children);
     };
   return {
+    ...nativePresentation,
     Text: host('Text'),
     View: host('View'),
     Image: host('Image'),
