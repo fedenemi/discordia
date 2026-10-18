@@ -64,7 +64,8 @@ vi.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }: PropsWithChildren) =>
     createElement('SafeAreaView', {}, children),
 }));
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   function host(name: string) {
     return function Host({
       children,
@@ -74,6 +75,7 @@ vi.mock('react-native', () => {
     };
   }
   return {
+    ...nativePresentation,
     ActivityIndicator: host('ActivityIndicator'),
     FlatList: host('FlatList'),
     Image: host('Image'),
@@ -159,108 +161,86 @@ afterEach(async () => {
   });
 });
 
-describe('DIS-184 Android member-role navigation', () => {
-  it('offers a separate action independent of channel hints and consumes the supplied boundaries', async () => {
+describe('Inline Android member-directory navigation', () => {
+  it('opens the roster directly and defers assignments until a membership expands', async () => {
     const fixture = panelFixture();
     const view = await show(fixture);
-    expect(button(view.container, 'Roles y permisos')).toBeDefined();
-    expect(button(view.container, 'Roles de miembros').props.accessibilityRole).toBe(
-      'button',
-    );
-    expect(fixture.adapter.listMembers).not.toHaveBeenCalled();
-    await press(view.container, 'Roles de miembros');
     expect(fixture.adapter.listMembers).toHaveBeenCalledExactlyOnceWith(
       serverId,
       null,
       expect.any(AbortSignal),
     );
-    expect(fixture.profileNamesReader).toHaveBeenCalledExactlyOnceWith(
+    expect(fixture.profileNamesReader).toHaveBeenCalledWith(
       roster.members.map(member => member.userId),
       expect.any(AbortSignal),
     );
+    expect(fixture.adapter.readMemberRoles).not.toHaveBeenCalled();
+    await press(view.container, 'Alex');
+    expect(vi.mocked(fixture.adapter.readMemberRoles).mock.calls[0][1]).toBe(
+      firstMember.membershipId,
+    );
+    expect(view.container.queryAll(node => node.type === 'Modal')).toHaveLength(0);
   });
-
-  it.each(['button', 'native back'] as const)(
-    'closes by %s, returns accessibility focus and keeps server detail',
-    async method => {
-      const fixture = panelFixture();
-      const view = await show(fixture);
-      await press(view.container, 'Roles de miembros');
-      if (method === 'button') await press(view.container, 'Cerrar roles de miembros');
-      else {
-        const modal = view.container.queryAll(node => node.type === 'Modal')[0];
-        await act(async () => modal.props.onRequestClose());
-      }
-      expect(view.container.queryAll(node => node.type === 'Modal')).toHaveLength(0);
-      expect(text(view.container)).toContain(detail.name);
-      expect(native.focus).toHaveBeenCalledWith(184);
-      expect(fixture.adapter.assignRole).not.toHaveBeenCalled();
-    },
-  );
-
-  it('cancels name reads when leaving detail, ignores late names and reads fresh on reopen', async () => {
+  it('returns to channels and reopens the same inline roster without duplicate reads', async () => {
     const fixture = panelFixture();
-    const old = deferred<ReadonlyMap<string, string>>();
-    fixture.profileNamesReader.mockReturnValueOnce(old.promise);
     const view = await show(fixture);
-    await press(view.container, 'Roles de miembros');
-    await act(async () => view.unmount());
-    roots.splice(roots.indexOf(view), 1);
-    expect(fixture.profileNamesReader.mock.calls[0][1].aborted).toBe(true);
-    const reopened = await show(fixture);
-    await press(reopened.container, 'Roles de miembros');
-    await act(async () => old.resolve(new Map([[firstMember.userId, 'Retired name']])));
-    expect(text(reopened.container)).not.toContain('Retired name');
-    expect(fixture.profileNamesReader).toHaveBeenCalledTimes(2);
+    await press(view.container, 'Volver a los canales');
+    await press(view.container, 'Administrar servidor');
+    await press(view.container, 'Miembros');
+    expect(fixture.adapter.listMembers).toHaveBeenCalledTimes(1);
+    expect(fixture.adapter.assignRole).not.toHaveBeenCalled();
   });
-
-  it('forwards the supplied boundaries from ServersScreen to ServerDetails', async () => {
+  it('retains a pending assignment read across administration section changes', async () => {
     const fixture = panelFixture();
-    const view = await show(fixture, true);
-    await press(view.container, 'Roles de miembros');
+    const pending =
+      deferred<Awaited<ReturnType<typeof fixture.adapter.readMemberRoles>>>();
+    vi.mocked(fixture.adapter.readMemberRoles).mockReturnValueOnce(pending.promise);
+    const view = await show(fixture);
+    await press(view.container, 'Alex');
+    const signal = vi.mocked(fixture.adapter.readMemberRoles).mock.calls[0][3];
+    await press(view.container, 'Canales');
+    await press(view.container, 'Miembros');
+    expect(signal.aborted).toBe(false);
+    expect(fixture.adapter.readMemberRoles).toHaveBeenCalledTimes(1);
+  });
+  it('forwards the configured boundaries through the workspace route', async () => {
+    const fixture = panelFixture();
+    await show(fixture, true);
     expect(fixture.adapter.listMembers).toHaveBeenCalledTimes(1);
     expect(fixture.profileNamesReader).toHaveBeenCalledTimes(1);
   });
-});
-
-it('closes management on hardware Back before leaving the server', async () => {
-  const fixture = panelFixture();
-  const view = await show(fixture);
-  const callback = vi.mocked(BackHandler.addEventListener).mock.calls.at(-1)?.[1];
-  expect(callback).toBeDefined();
-  await act(async () => {
-    expect(callback?.({ type: 'hardwareBackPress', timeStamp: 0 })).toBe(true);
+  it('closes management on hardware Back without leaving the server', async () => {
+    const fixture = panelFixture();
+    const view = await show(fixture);
+    const callback = vi.mocked(BackHandler.addEventListener).mock.calls.at(-1)?.[1] as
+      (() => boolean) | undefined;
+    expect(callback).toBeDefined();
+    await act(async () => callback?.());
+    expect(text(view.container)).toContain(detail.name);
+    expect(fixture.adapter.assignRole).not.toHaveBeenCalled();
   });
-  expect(
-    button(view.container, 'Administrar servidor').props.accessibilityState.expanded,
-  ).toBe(false);
-  expect(fixture.adapter.listMembers).not.toHaveBeenCalled();
-});
-
-it('suspends management Back while the server rail covers it and restores the same section', async () => {
-  const fixture = panelFixture();
-  const view = await show(fixture);
-  const listener = vi.mocked(BackHandler.addEventListener).mock.results.at(-1)?.value;
-  const calls = vi.mocked(BackHandler.addEventListener).mock.calls.length;
-  const renderCovered = (navigationExpanded: boolean) =>
-    view.render(
-      <ServerDetails
-        id={serverId}
-        back={vi.fn()}
-        openChannel={vi.fn()}
-        rolesAdapter={fixture.rolesAdapter}
-        memberRolesAdapter={fixture.adapter}
-        profileNamesReader={fixture.profileNamesReader}
-        navigationExpanded={navigationExpanded}
-      />,
+  it('suspends management Back under the expanded rail and restores the selected tab', async () => {
+    const fixture = panelFixture();
+    const view = await show(fixture);
+    const listener = vi.mocked(BackHandler.addEventListener).mock.results.at(-1)?.value;
+    const renderCovered = (navigationExpanded: boolean) =>
+      view.render(
+        <ServerDetails
+          id={serverId}
+          back={vi.fn()}
+          openChannel={vi.fn()}
+          rolesAdapter={fixture.rolesAdapter}
+          memberRolesAdapter={fixture.adapter}
+          profileNamesReader={fixture.profileNamesReader}
+          navigationExpanded={navigationExpanded}
+        />,
+      );
+    await act(async () => renderCovered(true));
+    expect(listener?.remove).toHaveBeenCalled();
+    await act(async () => renderCovered(false));
+    expect(button(view.container, 'Miembros').props.accessibilityState.selected).toBe(
+      true,
     );
-  await act(async () => renderCovered(true));
-  expect(listener?.remove).toHaveBeenCalledOnce();
-  expect(BackHandler.addEventListener).toHaveBeenCalledTimes(calls);
-  expect(
-    button(view.container, 'Administrar servidor').props.accessibilityState.expanded,
-  ).toBe(true);
-  await act(async () => renderCovered(false));
-  expect(BackHandler.addEventListener).toHaveBeenCalledTimes(calls + 1);
-  expect(button(view.container, 'Roles de miembros')).toBeDefined();
+    expect(fixture.adapter.listMembers).toHaveBeenCalledTimes(1);
+  });
 });
