@@ -1,4 +1,5 @@
 import { MotionPressable as Pressable } from './MotionPressable';
+import { Icon, type IconName } from './Icon';
 import { theme } from './theme';
 import { useEffect, useState } from 'react';
 import { Keyboard, StyleSheet, Text, View } from 'react-native';
@@ -8,15 +9,16 @@ export type MobileDestination = 'servers' | 'profile';
 type Props = Readonly<{
   active: MobileDestination;
   navigate: (destination: MobileDestination) => void;
+  allowActivePress?: boolean;
 }>;
 
 const destinations: readonly {
   id: MobileDestination;
   label: string;
-  symbol: string;
+  icon: IconName;
 }[] = [
-  { id: 'servers', label: 'Servidores', symbol: '⌂' },
-  { id: 'profile', label: 'Perfil', symbol: '●' },
+  { id: 'servers', label: 'Servidores', icon: 'channels' },
+  { id: 'profile', label: 'Perfil', icon: 'user' },
 ];
 
 /**
@@ -24,10 +26,14 @@ const destinations: readonly {
  *
  * The navigation disappears while the keyboard is open so it cannot compete
  * with a focused field or composer for the reduced viewport. Detail navigation
- * remains owned by each screen, and selecting the active destination is a
- * deliberate no-op rather than resetting that screen unexpectedly.
+ * remains owned by each screen. A workspace may reopen its server drawer from
+ * the active tab; Profile keeps that tab a no-op instead of resetting its draft.
  */
-export function MobileBottomNavigation({ active, navigate }: Props) {
+export function MobileBottomNavigation({
+  active,
+  navigate,
+  allowActivePress = false,
+}: Props) {
   const [keyboardVisible, setKeyboardVisible] = useState(false);
 
   useEffect(() => {
@@ -53,16 +59,18 @@ export function MobileBottomNavigation({ active, navigate }: Props) {
             accessibilityRole="tab"
             accessibilityLabel={destination.label}
             accessibilityState={{ selected }}
-            disabled={selected}
+            disabled={selected && !allowActivePress}
             onPress={() => navigate(destination.id)}
             style={({ pressed }) => [
               styles.destination,
               selected && styles.destinationSelected,
               pressed && styles.pressed,
             ]}>
-            <Text style={[styles.symbol, selected && styles.textSelected]}>
-              {destination.symbol}
-            </Text>
+            <Icon
+              name={destination.icon}
+              size={20}
+              color={selected ? theme.colors.brand : theme.colors.muted}
+            />
             <Text style={[styles.label, selected && styles.textSelected]}>
               {destination.label}
             </Text>
@@ -75,7 +83,7 @@ export function MobileBottomNavigation({ active, navigate }: Props) {
 
 const styles = StyleSheet.create({
   navigation: {
-    minHeight: 68,
+    minHeight: 64,
     flexDirection: 'row',
     gap: 10,
     paddingHorizontal: 14,
@@ -85,7 +93,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surface,
   },
   destination: {
-    minHeight: 52,
+    minHeight: 48,
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -102,7 +110,7 @@ const styles = StyleSheet.create({
   },
   label: {
     color: theme.colors.muted,
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
   },
   textSelected: { color: theme.colors.text },
