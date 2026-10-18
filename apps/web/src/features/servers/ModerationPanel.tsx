@@ -6,12 +6,22 @@ import {
 } from '@discordia/shared';
 import './moderation.css';
 import { BanCatalog, RevokeBanConfirmation } from './BanCatalog';
+import { useModerationConfirmationFocus } from './useModerationConfirmationFocus';
+import {
+  AdministrationItem,
+  matchesAdministrationSearch,
+} from './AdministrationItem';
+import { MessageAvatar } from '../messages/MessageAvatar';
 
 type Props = {
   serverId: string;
   adapter: ModerationAdapter;
   enabled: boolean;
   refreshNavigation: () => void;
+  inline?: boolean;
+  active?: boolean;
+  onClose?: () => void;
+  ownAvatarUrl?: string | null;
 };
 type State = ReturnType<typeof useServerModeration>;
 
@@ -20,12 +30,18 @@ export function ModerationPanel(props: Props) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = () => {
+    if (props.inline) {
+      props.onClose?.();
+      return;
+    }
     setOpen(false);
     trigger.current?.focus();
   };
   return (
-    <div className="moderation-entry">
-      {props.enabled && (
+    <div
+      className={`moderation-entry${props.inline ? ' moderation-entry--inline' : ''}`}
+    >
+      {!props.inline && props.enabled && (
         <button
           type="button"
           ref={trigger}
@@ -39,14 +55,22 @@ export function ModerationPanel(props: Props) {
           Moderación
         </button>
       )}
-      {opened && <ModerationWorkspace {...props} open={open} close={close} />}
+      {(props.inline || opened) && (
+        <ModerationWorkspace
+          {...props}
+          open={props.inline ? (props.active ?? true) : open}
+          close={close}
+        />
+      )}
     </div>
   );
 }
 
 /** Keep the hook owner mounted while collapsed so closing an uncertain command
- * cannot silently replace its idempotency key. Native dialog supplies focus
- * containment and restores the member button when confirmation ends.
+ * cannot silently replace its idempotency key. Inline confirmations move focus
+ * to their card and restore the invoking row when they end. Inline
+ * administration uses the section's visibility to suspend confirmations and ban
+ * recovery listeners; resolving later returns to channels without retiring state.
  */
 function ModerationWorkspace({
   open,
@@ -71,7 +95,7 @@ function ModerationWorkspace({
       className="moderation-panel"
       aria-label="Moderación de miembros"
     >
-      <ModerationHeader state={state} close={close} />
+      {!props.inline && <ModerationHeader state={state} close={close} />}
       {!state.available ? (
         <p role="alert">
           La moderación ya no está disponible. Actualizá el servidor.
@@ -81,6 +105,7 @@ function ModerationWorkspace({
           state={state}
           section={section}
           setSection={setSection}
+          ownAvatarUrl={props.ownAvatarUrl}
         />
       )}
       {state.ban.notice && <p role="status">{state.ban.notice}</p>}
@@ -108,10 +133,12 @@ function ModerationSections({
   state,
   section,
   setSection,
+  ownAvatarUrl,
 }: {
   state: State;
   section: 'members' | 'bans';
   setSection: (section: 'members' | 'bans') => void;
+  ownAvatarUrl?: string | null;
 }) {
   return (
     <>
@@ -138,7 +165,7 @@ function ModerationSections({
         </button>
       </div>
       {section === 'members' ? (
-        <ModerationMembers state={state} />
+        <ModerationMembers state={state} ownAvatarUrl={ownAvatarUrl} />
       ) : (
         <BanCatalog state={state} />
       )}
@@ -162,13 +189,29 @@ function useBanCatalogFocus(visible: boolean, refresh: () => Promise<void>) {
   }, [visible, refresh]);
 }
 
-function ModerationMembers({ state }: { state: State }) {
+function ModerationMembers({
+  state,
+  ownAvatarUrl,
+}: {
+  state: State;
+  ownAvatarUrl?: string | null;
+}) {
+  const [query, setQuery] = useState('');
   return (
-    <>
+    <div className="administration-directory">
+      <input
+        type="search"
+        className="administration-search"
+        placeholder="Buscar miembro"
+        aria-label="Buscar miembro para moderar"
+        value={query}
+        disabled={moderationLocked(state)}
+        onChange={(event) => setQuery(event.target.value)}
+      />
       <RosterFeedback state={state} />
       <RosterControls state={state} />
-      <MemberRows state={state} />
-    </>
+      <MemberRows state={state} query={query} ownAvatarUrl={ownAvatarUrl} />
+    </div>
   );
 }
 
@@ -176,11 +219,6 @@ function RosterFeedback({ state }: { state: State }) {
   const members = state.members;
   return (
     <>
-      <p>
-        Elegí un miembro para aplicar o levantar un mute temporal, o confirmar
-        su baneo. Los permisos y la jerarquía determinan las acciones
-        disponibles.
-      </p>
       {members.loading && <p role="status">Cargando miembros…</p>}
       {members.error && <p role="alert">{members.error.message}</p>}
       {members.stale && <p role="status">La lista está desactualizada.</p>}
@@ -203,13 +241,16 @@ function RosterControls({ state }: { state: State }) {
   return (
     <>
       <div className="moderation-actions">
-        <button
-          type="button"
-          disabled={members.loading || locked}
-          onClick={() => void members.refresh()}
-        >
-          Actualizar miembros
-        </button>
+        {(members.error || members.stale) && (
+          <button
+            type="button"
+            data-moderation-refresh
+            disabled={members.loading || locked}
+            onClick={() => void members.refresh()}
+          >
+            Actualizar miembros
+          </button>
+        )}
         {members.namesError && (
           <button
             type="button"
@@ -229,72 +270,111 @@ function RosterControls({ state }: { state: State }) {
           Cargar más miembros
         </button>
       )}
-      {members.loaded && (
-        <p>
-          {members.nextCursor
-            ? 'Lista parcial; hay más miembros.'
-            : 'Fin de las páginas disponibles.'}
-        </p>
-      )}
     </>
   );
 }
 
-function MemberRows({ state }: { state: State }) {
-  const members = state.members;
-  const locked = moderationLocked(state);
+function MemberRows({
+  state,
+  query,
+  ownAvatarUrl,
+}: {
+  state: State;
+  query: string;
+  ownAvatarUrl?: string | null;
+}) {
+  const matches = state.members.members.filter((member) =>
+    matchesAdministrationSearch(query, member.displayName ?? '', member.userId),
+  );
   return (
-    <ul className="moderation-members">
-      {members.members.map((member) => (
-        <li key={member.membershipId}>
-          <div>
-            <strong>{member.displayName ?? 'Nombre no disponible'}</strong>
-            <small>{member.userId}</small>
-            {member.currentMute && (
-              <small>
-                Mute vigente hasta{' '}
-                {new Date(member.currentMute.expiresAt).toLocaleString('es-AR')}
-              </small>
-            )}
-          </div>
-          {member.userId !== getActiveSession()?.identity.userId && (
-            <div className="moderation-actions">
-              <button
-                type="button"
-                aria-label={`${member.currentMute ? 'Levantar mute de' : 'Aplicar mute a'} ${member.displayName ?? member.userId}`}
-                disabled={
-                  !member.displayName ||
-                  locked ||
-                  members.loading ||
-                  members.stale
-                }
-                onClick={() => state.mute.select(member)}
-              >
-                {member.currentMute ? 'Levantar mute' : 'Aplicar mute'}
-              </button>
-              <button
-                type="button"
-                aria-label={`Banear a ${member.displayName ?? member.userId}`}
-                disabled={
-                  !member.displayName ||
-                  locked ||
-                  members.loading ||
-                  members.stale
-                }
-                onClick={() => state.ban.select(member)}
-              >
-                Banear
-              </button>
-            </div>
-          )}
-        </li>
-      ))}
-    </ul>
+    <>
+      {query.trim() && !matches.length && !state.members.loading && (
+        <p role="status">Sin coincidencias en los miembros cargados.</p>
+      )}
+      <ul className="moderation-members administration-list">
+        {matches.map((member) => (
+          <ModerationMember
+            key={member.membershipId}
+            state={state}
+            member={member}
+            ownAvatarUrl={ownAvatarUrl}
+          />
+        ))}
+      </ul>
+    </>
+  );
+}
+
+type Member = State['members']['members'][number];
+function ModerationMember({
+  state,
+  member,
+  ownAvatarUrl,
+}: {
+  state: State;
+  member: Member;
+  ownAvatarUrl?: string | null;
+}) {
+  const self = member.userId === getActiveSession()?.identity.userId;
+  const selected =
+    state.ban.selected?.membershipId === member.membershipId ||
+    state.mute.selected?.membershipId === member.membershipId;
+  return (
+    <AdministrationItem
+      name={member.displayName ?? 'Nombre no disponible'}
+      icon={<MessageAvatar src={self ? ownAvatarUrl : undefined} />}
+      badge={member.currentMute ? 'Silenciado' : self ? 'Vos' : undefined}
+      locked={moderationLocked(state)}
+      forceOpen={selected}
+    >
+      <small>Cuenta: {member.userId}</small>
+      {member.currentMute && (
+        <p>
+          Silenciado hasta{' '}
+          {new Date(member.currentMute.expiresAt).toLocaleString('es-AR')}
+        </p>
+      )}
+      {!self && <MemberActions state={state} member={member} />}
+    </AdministrationItem>
+  );
+}
+
+function MemberActions({ state, member }: { state: State; member: Member }) {
+  const disabled =
+    !member.displayName ||
+    moderationLocked(state) ||
+    state.members.loading ||
+    state.members.stale;
+  return (
+    <div className="moderation-actions">
+      <button
+        type="button"
+        data-moderation-mute={member.membershipId}
+        aria-label={`${member.currentMute ? 'Levantar mute de' : 'Aplicar mute a'} ${member.displayName ?? member.userId}`}
+        disabled={disabled}
+        onClick={() => state.mute.select(member)}
+      >
+        {member.currentMute ? 'Levantar mute' : 'Aplicar mute'}
+      </button>
+      <button
+        type="button"
+        className="moderation-destructive"
+        data-moderation-ban={member.membershipId}
+        aria-label={`Banear a ${member.displayName ?? member.userId}`}
+        disabled={disabled}
+        onClick={() => state.ban.select(member)}
+      >
+        Banear
+      </button>
+    </div>
   );
 }
 
 function moderationLocked(state: State) {
   return (
+    Boolean(
+      state.ban.selected || state.revoke.selected || state.mute.selected,
+    ) ||
     state.ban.busy ||
     state.ban.uncertain ||
     state.revoke.busy ||
@@ -313,25 +393,27 @@ function MuteConfirmation({
   open: boolean;
   closePanel: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const mute = state.mute;
-  useEffect(() => {
-    const element = dialog.current;
-    if (open && mute.selected && !element?.open) element?.showModal();
-    else if ((!open || !mute.selected) && element?.open) element.close();
-    return () => {
-      if (element?.open) element.close();
-    };
-  }, [open, mute.selected]);
+  const confirmation = useModerationConfirmationFocus(
+    open,
+    mute.selected?.membershipId,
+    'mute',
+  );
   const applying = mute.action === 'apply';
   return (
-    <dialog
-      ref={dialog}
+    <section
+      ref={confirmation}
+      hidden={!open || !mute.selected}
+      tabIndex={-1}
+      role="region"
+      aria-busy={mute.busy}
       className="moderation-confirmation"
       aria-labelledby="mute-confirm-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!mute.busy && !mute.uncertain) mute.cancel();
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !mute.busy && !mute.uncertain) {
+          event.preventDefault();
+          mute.cancel();
+        }
       }}
     >
       <h2 id="mute-confirm-title">
@@ -399,7 +481,7 @@ function MuteConfirmation({
           </button>
         )}
       </div>
-    </dialog>
+    </section>
   );
 }
 
@@ -412,24 +494,26 @@ function BanConfirmation({
   open: boolean;
   closePanel: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const ban = state.ban;
-  useEffect(() => {
-    const element = dialog.current;
-    if (open && ban.selected && !element?.open) element?.showModal();
-    else if ((!open || !ban.selected) && element?.open) element.close();
-    return () => {
-      if (element?.open) element.close();
-    };
-  }, [open, ban.selected]);
+  const confirmation = useModerationConfirmationFocus(
+    open,
+    ban.selected?.membershipId,
+    'ban',
+  );
   return (
-    <dialog
-      ref={dialog}
+    <section
+      ref={confirmation}
+      hidden={!open || !ban.selected}
+      tabIndex={-1}
+      role="region"
+      aria-busy={ban.busy}
       className="moderation-confirmation"
       aria-labelledby="ban-confirm-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!ban.busy && !ban.uncertain) ban.cancel();
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !ban.busy && !ban.uncertain) {
+          event.preventDefault();
+          ban.cancel();
+        }
       }}
     >
       <h2 id="ban-confirm-title">Confirmar baneo</h2>
@@ -444,7 +528,7 @@ function BanConfirmation({
       </p>
       <BanReason state={state} />
       <BanActions state={state} closePanel={closePanel} />
-    </dialog>
+    </section>
   );
 }
 
