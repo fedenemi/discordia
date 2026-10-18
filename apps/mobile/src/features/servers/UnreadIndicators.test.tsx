@@ -32,6 +32,7 @@ const adapters = vi.hoisted(() => ({
     createCategory: vi.fn(),
     createChannel: vi.fn(),
     moveChannel: vi.fn(),
+    reorderNavigation: vi.fn(),
     deleteChannel: vi.fn(),
   },
 }));
@@ -57,7 +58,8 @@ vi.mock('expo-image-picker', () => ({
   launchImageLibraryAsync: vi.fn(),
 }));
 
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   function host(name: string) {
     return function Host({
       children,
@@ -90,6 +92,8 @@ vi.mock('react-native', () => {
     );
   }
   return {
+    ...nativePresentation,
+    BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
     ActivityIndicator: host('ActivityIndicator'),
     FlatList,
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
@@ -116,6 +120,7 @@ const firstServer = { id: '10000000-0000-4000-8000-000000000001', name: 'La Tabe
 const secondServer = { id: '10000000-0000-4000-8000-000000000002', name: 'El Refugio' };
 const detail: ServerDetail = {
   ...firstServer,
+  orderVersion: '1',
   canDeleteChannels: false,
   categories: [],
   channels: [
@@ -123,12 +128,14 @@ const detail: ServerDetail = {
       id: '11000000-0000-4000-8000-000000000001',
       name: 'general',
       kind: 'text',
+      position: 0,
       version: 1,
     },
     {
       id: '11000000-0000-4000-8000-000000000003',
       name: 'sala-de-voz',
       kind: 'voice',
+      position: 1,
       version: 1,
     },
   ],
@@ -302,7 +309,7 @@ describe('Mobile unread indicators', () => {
       button(view.container, 'Abrir canal general, actividad sin leer'),
     ).toBeDefined();
     expect(text(view.container, 'Sin leer')).toBeDefined();
-    const voiceRow = button(view.container, '◖◗ sala-de-voz');
+    const voiceRow = button(view.container, 'Abrir canal sala-de-voz');
     expect(voiceRow.props.disabled).not.toBe(true);
     expect(voiceRow.props.accessibilityLabel).toBe('Abrir canal sala-de-voz');
     expect(text(voiceRow, 'Sin leer')).toBeUndefined();
@@ -310,7 +317,7 @@ describe('Mobile unread indicators', () => {
       view.container.queryAll(
         node => node.type === 'Text' && node.children.join('') === 'Sin leer',
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     expect(live.adapter.connect).toHaveBeenCalledTimes(1);
     expect(live.attempts[0].connection.close).not.toHaveBeenCalled();
     await act(async () => view.unmount());
@@ -469,7 +476,7 @@ describe('Mobile unread indicators', () => {
       view.container.queryAll(
         node => node.type === 'Text' && node.children.join('') === 'Sin leer',
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     expect(
       button(view.container, 'Abrir canal general, actividad sin leer'),
     ).toBeDefined();
@@ -480,7 +487,7 @@ describe('Mobile unread indicators', () => {
           node.props.accessibilityLabel === 'Abrir canal sala-de-voz, actividad sin leer',
       ),
     ).toHaveLength(0);
-    expect(text(view.container, '◖◗ sala-de-voz')).toBeDefined();
+    expect(text(view.container, 'sala-de-voz')).toBeDefined();
 
     await act(async () => list.unmount());
     await act(async () => view.unmount());
@@ -502,7 +509,7 @@ describe('Mobile unread indicators', () => {
       secondServer.id,
       expect.any(AbortSignal),
     );
-    expect(text(view.container, 'Abrir El Refugio')).toBeDefined();
+    expect(button(view.container, 'Abrir El Refugio, actividad sin leer')).toBeDefined();
     expect(
       view.container.queryAll(
         node =>
@@ -514,7 +521,7 @@ describe('Mobile unread indicators', () => {
     await act(async () => view.unmount());
   });
 
-  it('preserves successful server badges during partial failure and retries without blocking navigation', async () => {
+  it('preserves successful server badges during partial failure without manual reads', async () => {
     adapters.servers.list.mockResolvedValue({
       servers: [firstServer, secondServer],
       nextCursor: null,
@@ -536,13 +543,16 @@ describe('Mobile unread indicators', () => {
     expect(button(view.container, 'Abrir La Taberna, actividad sin leer')).toBeDefined();
     expect(button(view.container, 'Abrir El Refugio')).toBeDefined();
 
-    await settle(() => button(view.container, 'Reintentar indicadores').props.onPress());
-
-    expect(readServer).toHaveBeenCalledTimes(4);
     expect(
-      text(view.container, 'La actividad sin leer no está disponible por el momento.'),
-    ).toBeUndefined();
-    expect(text(view.container, 'Actividad sin leer')).toBeDefined();
+      view.container.queryAll(
+        node =>
+          node.type === 'Pressable' &&
+          /Reintentar indicadores|Actualizar actividad/.test(
+            String(node.props.accessibilityLabel),
+          ),
+      ),
+    ).toHaveLength(0);
+    expect(readServer).toHaveBeenCalledTimes(2);
 
     await act(async () => view.unmount());
   });
@@ -555,7 +565,7 @@ describe('Mobile unread indicators', () => {
 
     expect(
       text(view.container, 'No pudimos consultar la actividad sin leer.'),
-    ).toBeDefined();
+    ).toBeUndefined();
     const channelButton = button(view.container, 'Abrir canal general');
     expect(channelButton.props.disabled).not.toBe(true);
     await settle(() => channelButton.props.onPress());
@@ -598,7 +608,7 @@ describe('Mobile unread indicators', () => {
     await act(async () => view.unmount());
   });
 
-  it('offers manual refresh independently from the server list request', async () => {
+  it('does not expose manual notification refresh or repeat settled reads', async () => {
     let request = 0;
     const readServer: UnreadAdapter['readServer'] = vi.fn(async id => {
       request += 1;
@@ -607,12 +617,18 @@ describe('Mobile unread indicators', () => {
     const view = await renderList({ readServer });
 
     expect(text(view.container, 'Actividad sin leer')).toBeUndefined();
-    expect(button(view.container, 'Actualizar actividad sin leer')).toBeDefined();
-    await settle(() => button(view.container, 'Actualizar indicadores').props.onPress());
-
-    expect(readServer).toHaveBeenCalledTimes(2);
+    expect(
+      view.container.queryAll(
+        node =>
+          node.type === 'Pressable' &&
+          /Actualizar actividad|Actualizar indicadores/.test(
+            String(node.props.accessibilityLabel),
+          ),
+      ),
+    ).toHaveLength(0);
+    await settle();
+    expect(readServer).toHaveBeenCalledTimes(1);
     expect(adapters.servers.list).toHaveBeenCalledTimes(1);
-    expect(text(view.container, 'Actividad sin leer')).toBeDefined();
 
     await act(async () => view.unmount());
   });

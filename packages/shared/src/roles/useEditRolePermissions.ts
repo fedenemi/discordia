@@ -716,6 +716,12 @@ function useRoleEditActions(context: EditContext) {
       setEditPermissions(context, permissions),
     [context],
   );
+  // Revert only the draft. Keep the acknowledged baseline and any outstanding
+  // version/recovery fence; discarding local edits is not a fresh server read.
+  const discardChanges = useCallback(() => {
+    if (context.state.baseline)
+      setEditPermissions(context, context.state.baseline.permissions);
+  }, [context]);
   const submit = useCallback(async (): Promise<void> => {
     const prepared = prepareRoleEdit(context);
     if (prepared) await performRoleEdit(context, prepared);
@@ -735,6 +741,7 @@ function useRoleEditActions(context: EditContext) {
     refreshError: state.refreshError,
     requiresReload: state.requiresReload,
     setPermissions,
+    discardChanges,
     submit,
     resetFromRole,
   };

@@ -1,4 +1,7 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { MotionView } from '../../../components/ui/MotionView';
+import { MotionPressable as Pressable } from '../../../components/ui/MotionPressable';
+import { theme } from '../../../components/ui/theme';
+import { StyleSheet, Text } from 'react-native';
 import type { ReactNode } from 'react';
 
 export function PrimaryButton({
@@ -30,9 +33,15 @@ export function PrimaryButton({
 export function TextLink({
   children,
   onPress,
-}: Readonly<{ children: ReactNode; onPress: () => void }>) {
+  disabled,
+}: Readonly<{ children: ReactNode; onPress: () => void; disabled?: boolean }>) {
   return (
-    <Pressable accessibilityRole="link" hitSlop={10} onPress={onPress}>
+    <Pressable
+      accessibilityRole="link"
+      disabled={disabled}
+      hitSlop={10}
+      onPress={onPress}
+      style={styles.linkTarget}>
       {({ pressed }) => (
         <Text style={[styles.link, pressed ? styles.linkPressed : undefined]}>
           {children}
@@ -48,7 +57,8 @@ export function StatusMessage({
 }: Readonly<{ children?: ReactNode; tone?: 'error' | 'success' }>) {
   if (!children) return null;
   return (
-    <View
+    <MotionView
+      distance={0}
       accessibilityLiveRegion="polite"
       style={[
         styles.status,
@@ -58,34 +68,37 @@ export function StatusMessage({
         style={tone === 'success' ? styles.statusSuccessText : styles.statusErrorText}>
         {children}
       </Text>
-    </View>
+    </MotionView>
   );
 }
 
 const styles = StyleSheet.create({
   primaryButton: {
-    minHeight: 58,
+    minHeight: 48,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 6,
-    borderRadius: 10,
-    backgroundColor: '#5B63F6',
+    borderRadius: theme.radius.control,
+    backgroundColor: theme.colors.action,
   },
   primaryButtonText: {
     color: '#FFFFFF',
-    fontSize: 17,
-    fontWeight: '800',
+    fontSize: 15,
+    fontWeight: '700',
     textAlign: 'center',
   },
   buttonPressed: {
-    backgroundColor: '#6B72FF',
+    backgroundColor: theme.colors.actionHover,
     transform: [{ scale: 0.99 }],
   },
   buttonDisabled: {
     opacity: 0.65,
   },
+  linkTarget: { minHeight: 48, minWidth: 48, justifyContent: 'center' },
   link: {
-    color: '#7E85FF',
+    color: '#AFB4FF',
     fontSize: 15,
     fontWeight: '600',
   },
@@ -94,11 +107,11 @@ const styles = StyleSheet.create({
     opacity: 0.85,
   },
   status: {
-    marginBottom: 18,
+    marginBottom: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 12,
   },
   statusError: {
     borderColor: '#66363F',

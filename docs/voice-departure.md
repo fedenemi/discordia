@@ -3,7 +3,11 @@
 Web and Android provide **Salir de voz** while joined and **Cancelar unión** while
 permission or admission is pending. Both actions stay on the channel screen,
 confirm that local audio is off and permit a fresh explicit join. Login is unchanged.
-Navigation and Android background/focus cleanup retain their existing behavior.
+Web channel/server navigation retains the workspace-owned call and playback.
+Both sidebars show its channel and provide return/hang-up actions. Explicitly
+joining another voice channel stops the previous attempt before starting its
+replacement. Web workspace/session departure and Android route/background cleanup
+still end their media.
 
 Each platform owns its media lifecycle in `src/features/voice`. Shared's existing
 voice parser and the backend protocol are unchanged. Controllers stop microphone

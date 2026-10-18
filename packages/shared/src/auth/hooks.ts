@@ -28,6 +28,7 @@ function useAuthForm<T extends Record<string, string>>(
   validate: (values: T) => Errors<T>,
   execute: (values: T) => Promise<void>,
   fallbackError: string,
+  requireChangeAfterFailure = false,
 ) {
   const [values, setValues] = useState(initialValues);
   const [errors, setErrors] = useState<Errors<T>>({});
@@ -36,13 +37,23 @@ function useAuthForm<T extends Record<string, string>>(
   const [busy, setBusy] = useState(false);
   const [complete, setComplete] = useState(false);
   const submitting = useRef(false);
+  const revision = useRef(0);
+  const failedRevision = useRef<number | undefined>(undefined);
 
   function setField<K extends keyof T>(field: K, value: T[K]) {
+    if (requireChangeAfterFailure && (submitting.current || complete)) return;
+    if (values[field] === value) return;
+    revision.current += 1;
     setValues((current) => ({ ...current, [field]: value }));
   }
 
   async function submit(): Promise<void> {
-    if (submitting.current) return;
+    if (
+      submitting.current ||
+      (requireChangeAfterFailure &&
+        (complete || failedRevision.current === revision.current))
+    )
+      return;
     const nextErrors = validate(values);
     setErrors(nextErrors);
     setFormError('');
@@ -55,6 +66,7 @@ function useAuthForm<T extends Record<string, string>>(
       await execute(values);
       setComplete(true);
     } catch (error) {
+      failedRevision.current = revision.current;
       setFormError(error instanceof AuthError ? error.message : fallbackError);
       setFormErrorCode(error instanceof AuthError ? error.code : '');
     } finally {
@@ -71,6 +83,8 @@ function useAuthForm<T extends Record<string, string>>(
     formErrorCode,
     busy,
     complete,
+    retryBlocked:
+      requireChangeAfterFailure && failedRevision.current === revision.current,
     submit,
   };
 }
@@ -90,24 +104,66 @@ export function useLoginForm(login: LoginHandler, onSuccess: () => void) {
   );
 }
 
+type RegistrationValues = {
+  username: string;
+  email: string;
+  password: string;
+  confirmation: string;
+};
+
+function registrationErrors({
+  username,
+  email,
+  password,
+  confirmation,
+}: RegistrationValues) {
+  return {
+    username: validateUsername(username),
+    email: validateEmail(email),
+    password: validateSecurePassword(password),
+    confirmation: validatePasswordConfirmation(password, confirmation),
+  };
+}
+
+/**
+ * Share registration admission with both presentations. A failed request is never
+ * repeated by Enter, double press or an unchanged form. Editing releases that
+ * local lock; transport still owns exact-504 uncertain-registration recovery.
+ * Progress is decorative and uses the existing validators as the ready authority.
+ */
 export function useRegisterForm(
   register: RegisterHandler,
   onSuccess: () => void,
 ) {
-  return useAuthForm(
+  const form = useAuthForm(
     { username: '', email: '', password: '', confirmation: '' },
-    ({ username, email, password, confirmation }) => ({
-      username: validateUsername(username),
-      email: validateEmail(email),
-      password: validateSecurePassword(password),
-      confirmation: validatePasswordConfirmation(password, confirmation),
-    }),
+    registrationErrors,
     async ({ username, email, password }) => {
       setAuthenticatedUser(await register({ username, email, password }));
       onSuccess();
     },
     'No pudimos crear la cuenta. Intentá nuevamente.',
+    true,
   );
+  const validation = registrationErrors(form.values);
+  const ready = !Object.values(validation).some(Boolean);
+  const fields = Object.keys(form.values) as (keyof RegistrationValues)[];
+  const progress =
+    fields.reduce(
+      (total, field) =>
+        total +
+        (validation[field]
+          ? Math.min(0.9, form.values[field].trim().length / 12)
+          : 1),
+      0,
+    ) / fields.length;
+  const errors = Object.fromEntries(
+    fields.map((field) => [
+      field,
+      form.values[field] ? validation[field] : form.errors[field],
+    ]),
+  );
+  return { ...form, errors, ready, progress };
 }
 
 export function useRecoveryForm(adapter: PasswordRecoveryAdapter) {

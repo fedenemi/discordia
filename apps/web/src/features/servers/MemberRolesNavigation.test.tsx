@@ -1,3 +1,4 @@
+import { openServerManagement } from '../../test/serverManagement';
 import {
   act,
   cleanup,
@@ -31,6 +32,7 @@ const user = { displayName: 'Demo', email: 'demo@example.test' };
 const detail: ServerDetail = {
   id: serverId,
   name: 'Test community',
+  orderVersion: '1',
   canDeleteChannels: false,
   categories: [],
   channels: [],
@@ -66,86 +68,75 @@ afterEach(() => {
   clearActiveSession();
 });
 
-describe('DIS-184 Web member-role navigation', () => {
-  it('offers a separate action without channel-management hints and forwards the supplied boundaries only on open', async () => {
+describe('Web member directory navigation', () => {
+  it('opens the inline searchable roster and reads assignments only for an expanded membership', async () => {
     const fixture = panelFixture();
     show(fixture);
     await screen.findByRole('heading', { name: detail.name });
-    expect(screen.getByRole('button', { name: 'Roles' })).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Roles de miembros' }),
-    ).toBeInTheDocument();
     expect(fixture.adapter.listMembers).not.toHaveBeenCalled();
-    expect(fixture.profileNamesReader).not.toHaveBeenCalled();
-    await act(async () => click('Roles de miembros'));
-    expect(
-      screen.getByRole('dialog', { name: 'Roles de miembros' }),
-    ).toBeInTheDocument();
+    openServerManagement('Miembros');
+    const rows = await screen.findAllByRole('button', { name: 'Alex' });
     expect(fixture.adapter.listMembers).toHaveBeenCalledExactlyOnceWith(
       serverId,
       null,
       expect.any(AbortSignal),
     );
     expect(fixture.profileNamesReader).toHaveBeenCalledExactlyOnceWith(
-      roster.members.map((member) => member.userId),
+      roster.members.map((m) => m.userId),
       expect.any(AbortSignal),
     );
-    fireEvent.click(
-      screen.getByRole('radio', { name: new RegExp(firstMember.membershipId) }),
-    );
+    expect(fixture.adapter.readMemberRoles).not.toHaveBeenCalled();
+    fireEvent.click(rows[0]);
     expect(fixture.adapter.readMemberRoles).toHaveBeenCalledWith(
       serverId,
       firstMember.membershipId,
       null,
       expect.any(AbortSignal),
     );
+    expect(
+      await screen.findByRole('region', { name: 'Permisos efectivos' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('dialog', { name: 'Roles de miembros' }),
+    ).toBeNull();
   });
-
-  it.each(['button', 'Escape'] as const)(
-    'closes by %s and returns focus to the entry action',
-    async (method) => {
+  it.each(['section', 'channels'] as const)(
+    'retains the member owner across %s navigation without mutations',
+    async (destination) => {
       const fixture = panelFixture();
       show(fixture);
       await screen.findByRole('heading', { name: detail.name });
-      const entry = screen.getByRole('button', { name: 'Roles de miembros' });
-      entry.focus();
-      await act(async () => fireEvent.click(entry));
-      if (method === 'button') click('Cerrar roles de miembros');
-      else fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+      openServerManagement('Miembros');
+      fireEvent.click(
+        (await screen.findAllByRole('button', { name: 'Alex' }))[0],
+      );
+      if (destination === 'section') openServerManagement('Roles y permisos');
+      else click('Volver a los canales');
+      openServerManagement('Miembros');
+      expect(fixture.adapter.listMembers).toHaveBeenCalledTimes(1);
       expect(
-        screen.queryByRole('dialog', { name: 'Roles de miembros' }),
-      ).toBeNull();
-      expect(entry).toHaveFocus();
+        screen.getByRole('region', { name: 'Permisos efectivos' }),
+      ).toBeInTheDocument();
       expect(fixture.adapter.assignRole).not.toHaveBeenCalled();
     },
   );
-
-  it('retires an in-flight name read on leaving server detail and resolves names again on reopen', async () => {
+  it('retires pending name reads after server departure and ignores their late result', async () => {
     const fixture = panelFixture();
-    const names = deferred<Awaited<ReturnType<ProfileNamesReader>>>();
-    fixture.profileNamesReader.mockReturnValueOnce(names.promise);
+    const pending = deferred<Awaited<ReturnType<ProfileNamesReader>>>();
+    fixture.profileNamesReader.mockReturnValueOnce(pending.promise);
     const view = show(fixture);
     await screen.findByRole('heading', { name: detail.name });
-    await act(async () => click('Roles de miembros'));
-    await act(async () => {
-      window.history.replaceState(null, '', '/home');
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    });
-    expect(fixture.profileNamesReader.mock.calls[0][1].aborted).toBe(true);
-    await act(async () =>
-      names.resolve(new Map([[firstMember.userId, 'Retired name']])),
-    );
-    expect(screen.queryByText('Retired name')).toBeNull();
+    openServerManagement('Miembros');
+    await act(async () => Promise.resolve());
+    const signal = fixture.profileNamesReader.mock.calls[0][1];
     view.unmount();
-    window.history.replaceState(null, '', `/home#server/${serverId}`);
-    show(fixture);
-    await screen.findByRole('heading', { name: detail.name });
-    await act(async () => click('Roles de miembros'));
-    expect(fixture.profileNamesReader).toHaveBeenCalledTimes(2);
-    expect(fixture.adapter.listMembers).toHaveBeenCalledTimes(2);
+    expect(signal.aborted).toBe(true);
+    await act(async () =>
+      pending.resolve(new Map([[firstMember.userId, 'Late name']])),
+    );
+    expect(screen.queryByText('Late name')).toBeNull();
   });
-
-  it('forwards stable role/name boundaries from App through server navigation', async () => {
+  it('forwards role/name adapters from App to the inline directory', async () => {
     const fixture = panelFixture();
     setActiveSession({
       ...session,
@@ -169,7 +160,8 @@ describe('DIS-184 Web member-role navigation', () => {
       />,
     );
     await screen.findByRole('heading', { name: detail.name });
-    await act(async () => click('Roles de miembros'));
+    openServerManagement('Miembros');
+    await screen.findAllByRole('button', { name: 'Alex' });
     expect(fixture.adapter.listMembers).toHaveBeenCalledTimes(1);
     expect(fixture.profileNamesReader).toHaveBeenCalledTimes(1);
   });

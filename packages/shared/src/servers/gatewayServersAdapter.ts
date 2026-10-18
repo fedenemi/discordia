@@ -1,5 +1,6 @@
 import {
   ServerError,
+  isNavigationOrderVersion,
   normalizeCategoryName,
   normalizeChannelInput,
   normalizeUpdateChannelInput,
@@ -10,6 +11,8 @@ import {
   type ServerPage,
   type ServerSummary,
   type ServersAdapter,
+  type ReorderNavigationInput,
+  type ReorderNavigationResult,
   type UpdateChannelInput,
 } from './servers';
 import type { NavigationLiveAdapter } from './navigationLive';
@@ -187,6 +190,29 @@ function movementResponseError(status: number): ServerError {
   );
 }
 
+function orderingResponseError(status: number): ServerError {
+  if (status === 401)
+    return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
+  if (status === 403)
+    return new ServerError('Ya no tenés permiso para reordenar canales acá.');
+  if (status === 404)
+    return new ServerError(
+      'El canal o la categoría ya no está disponible. Actualizá la lista.',
+    );
+  if (status === 409)
+    return new ServerError(
+      'El orden cambió en otro dispositivo. Actualizá la lista antes de intentar de nuevo.',
+    );
+  if (status === 422)
+    return new ServerError(
+      'Esa posición ya no está disponible. Actualizá la lista.',
+    );
+  return new ServerError(
+    'No pudimos confirmar el nuevo orden. Actualizá la lista antes de intentar de nuevo.',
+    status >= 500,
+  );
+}
+
 function deletionResponseError(status: number): ServerError {
   if (status === 401)
     return new ServerError('La sesión terminó. Volvé a iniciar sesión.');
@@ -230,6 +256,9 @@ function parseChannel(value: unknown): ServerDetail['channels'][number] {
     (value.kind !== 'text' && value.kind !== 'voice') ||
     (value.topic !== undefined && typeof value.topic !== 'string') ||
     (value.category_id !== null && typeof value.category_id !== 'string') ||
+    typeof value.position !== 'number' ||
+    !Number.isInteger(value.position) ||
+    value.position < 0 ||
     typeof value.version !== 'number' ||
     !Number.isInteger(value.version) ||
     value.version < 1
@@ -244,6 +273,7 @@ function parseChannel(value: unknown): ServerDetail['channels'][number] {
     ...(typeof value.category_id === 'string'
       ? { categoryId: value.category_id }
       : {}),
+    position: value.position,
     version: value.version,
   };
 }
@@ -252,11 +282,14 @@ function parseCategory(value: unknown): ServerDetail['categories'][number] {
   if (
     !isRecord(value) ||
     typeof value.id !== 'string' ||
-    typeof value.name !== 'string'
+    typeof value.name !== 'string' ||
+    typeof value.position !== 'number' ||
+    !Number.isInteger(value.position) ||
+    value.position < 0
   ) {
     throw unexpectedResponse();
   }
-  return { id: value.id, name: value.name };
+  return { id: value.id, name: value.name, position: value.position };
 }
 
 function parseDetailWithCategories(
@@ -279,26 +312,41 @@ function parseDetailWithCategories(
       typeof server.icon_url !== 'string') ||
     (value.can_delete_channels !== undefined &&
       typeof value.can_delete_channels !== 'boolean') ||
+    typeof value.order_version !== 'string' ||
+    !isNavigationOrderVersion(value.order_version) ||
     ('can_manage_messages' in value &&
       typeof value.can_manage_messages !== 'boolean') ||
     ('can_ban_members' in value && typeof value.can_ban_members !== 'boolean')
   ) {
     throw unexpectedResponse();
   }
+  const channels = value.channels.map(parseChannel);
   return {
     id: server.id,
     name: server.name,
     ...(typeof server.icon_url === 'string'
       ? { iconUrl: server.icon_url }
       : {}),
-    categories,
-    channels: value.channels.map(parseChannel),
+    orderVersion: value.order_version,
+    categories: [...categories].sort(
+      (left, right) => left.position - right.position,
+    ),
+    channels: [...channels].sort(
+      (left, right) => left.position - right.position,
+    ),
     canManageMessages: value.can_manage_messages === true,
     canBanMembers: value.can_ban_members === true,
     ...(typeof value.can_delete_channels === 'boolean'
       ? { canDeleteChannels: value.can_delete_channels }
       : {}),
   };
+}
+
+function hasDensePositions(items: readonly { position: number }[]): boolean {
+  return (
+    new Set(items.map(({ position }) => position)).size === items.length &&
+    items.every(({ position }) => position < items.length)
+  );
 }
 
 /**
@@ -342,11 +390,18 @@ function parseNavigationDetail(value: unknown): ServerDetail {
   const detail = parseDetailWithCategories(value, categories);
   const categoryIds = new Set(categories.map((category) => category.id));
   if (
+    !hasDensePositions(detail.categories) ||
     detail.channels.some(
       (channel) => channel.categoryId && !categoryIds.has(channel.categoryId),
     )
   ) {
     throw unexpectedResponse();
+  }
+  for (const categoryId of [null, ...categoryIds]) {
+    const group = detail.channels.filter(
+      (channel) => (channel.categoryId ?? null) === categoryId,
+    );
+    if (!hasDensePositions(group)) throw unexpectedResponse();
   }
   return detail;
 }
@@ -391,6 +446,9 @@ function parseCreatedChannel(value: unknown): ServerChannel {
     (value.category_id !== null &&
       value.category_id !== undefined &&
       typeof value.category_id !== 'string') ||
+    typeof value.position !== 'number' ||
+    !Number.isInteger(value.position) ||
+    value.position < 0 ||
     typeof value.version !== 'number' ||
     !Number.isInteger(value.version) ||
     value.version < 1
@@ -405,7 +463,31 @@ function parseCreatedChannel(value: unknown): ServerChannel {
     ...(typeof value.category_id === 'string'
       ? { categoryId: value.category_id }
       : {}),
+    position: value.position,
     version: value.version,
+  };
+}
+
+function parseReorderNavigationResult(value: unknown): ReorderNavigationResult {
+  if (
+    !isRecord(value) ||
+    (value.resource_type !== 'category' && value.resource_type !== 'channel') ||
+    typeof value.resource_id !== 'string' ||
+    (value.category_id !== null && typeof value.category_id !== 'string') ||
+    typeof value.position !== 'number' ||
+    !Number.isInteger(value.position) ||
+    value.position < 0 ||
+    typeof value.order_version !== 'string' ||
+    !isNavigationOrderVersion(value.order_version)
+  ) {
+    throw unexpectedResponse(true);
+  }
+  return {
+    resourceType: value.resource_type,
+    resourceId: value.resource_id,
+    categoryId: value.category_id,
+    position: value.position,
+    orderVersion: value.order_version,
   };
 }
 
@@ -480,6 +562,31 @@ async function readCategory(response: Response) {
   } catch (error) {
     if (error instanceof ServerError) throw error;
     throw unexpectedResponse();
+  }
+}
+
+async function readReorderNavigation(
+  response: Response,
+  input: ReorderNavigationInput,
+): Promise<ReorderNavigationResult> {
+  if (response.status !== 200) throw orderingResponseError(response.status);
+  try {
+    const result = parseReorderNavigationResult(await response.json());
+    const categoryId =
+      input.resourceType === 'channel' ? input.categoryId : null;
+    if (
+      result.resourceType !== input.resourceType ||
+      result.resourceId !== input.resourceId ||
+      result.categoryId !== categoryId ||
+      result.position !== input.position ||
+      BigInt(result.orderVersion) < BigInt(input.orderVersion)
+    ) {
+      throw unexpectedResponse(true);
+    }
+    return result;
+  } catch (error) {
+    if (error instanceof ServerError) throw error;
+    throw unexpectedResponse(true);
   }
 }
 
@@ -611,6 +718,30 @@ export function createGatewayServersAdapter({
         },
       );
       return readChannel(response, [200], movementResponseError);
+    },
+    /**
+     * Submit one position against the observed server revision. The client does
+     * not retry or synthesize surrounding positions because a lost response may
+     * already have committed; navigation must be read again after acknowledgement.
+     */
+    async reorderNavigation(serverId, input) {
+      const response = await authorizedFetch(
+        `${serversUrl}/${encodeURIComponent(serverId)}/navigation-order`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            resource_type: input.resourceType,
+            resource_id: input.resourceId,
+            ...(input.resourceType === 'channel'
+              ? { category_id: input.categoryId }
+              : {}),
+            position: input.position,
+            order_version: input.orderVersion,
+          }),
+        },
+      );
+      return readReorderNavigation(response, input);
     },
     async updateChannel(
       serverId: string,

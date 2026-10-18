@@ -331,6 +331,11 @@ function usePermissionEditorActions(state: PermissionEditorActionState) {
     dirty: edit.dirty,
     currentRecovery,
     discardRequested: state.discardRequested,
+    discardChanges: () => {
+      if (creationBusy || edit.busy) return;
+      edit.discardChanges();
+      state.setDiscardRequested(false);
+    },
     ...createSelectionActions({
       selected,
       dirty: edit.dirty,

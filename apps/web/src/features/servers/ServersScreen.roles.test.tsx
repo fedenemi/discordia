@@ -1,3 +1,4 @@
+import { openServerManagement } from '../../test/serverManagement';
 import {
   cleanup,
   fireEvent,
@@ -56,6 +57,7 @@ describe('Web role wiring from the existing server-detail route', () => {
       open: vi.fn(async () => ({
         id: serverId,
         name: 'Role community',
+        orderVersion: '1',
         categories: [],
         canDeleteChannels: false,
         channels: [
@@ -63,6 +65,7 @@ describe('Web role wiring from the existing server-detail route', () => {
             id: 'channel-1',
             name: 'general',
             kind: 'text' as const,
+            position: 0,
             version: 1,
           },
         ],
@@ -81,7 +84,7 @@ describe('Web role wiring from the existing server-detail route', () => {
       />,
     );
     await screen.findByRole('heading', { name: 'Role community' });
-    fireEvent.click(screen.getByRole('button', { name: 'Roles' }));
+    openServerManagement('Roles y permisos');
     const catalog = within(
       screen.getByRole('region', { name: 'Catálogo de roles' }),
     );
@@ -99,11 +102,14 @@ describe('Web role wiring from the existing server-detail route', () => {
       expect.any(AbortSignal),
     );
     expect(screen.getByRole('button', { name: 'Crear rol' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar roles' }));
+    expect(screen.queryByRole('button', { name: 'Cerrar roles' })).toBeNull();
     expect(
-      screen.getByRole('heading', { name: 'Role community' }),
+      screen.getByRole('heading', { name: 'Administrar servidor' }),
     ).toBeInTheDocument();
     expect(window.location.hash).toBe(`#server/${serverId}`);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Volver a los canales' }),
+    );
     fireEvent.click(
       screen.getByRole('button', { name: 'Abrir canal general' }),
     );

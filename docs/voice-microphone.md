@@ -9,9 +9,11 @@ track immediately, then announces that choice after the earlier request settles.
 
 A missing/ended track requires leaving and joining again; no state is published
 as if capture succeeded. Denied permission never opens a voice socket. Network
-loss, withdrawn access, navigation and Android backgrounding retain existing
-media cleanup. Rejoining explicitly on the same screen retains the local mute
-choice and declares it with the new participant. Screen departure forgets it.
+loss, withdrawn access, Web workspace/session departure and Android backgrounding
+retain media cleanup. Rejoining retains the local mute choice and declares it
+with the new participant. Web keeps its call and microphone/silence-everyone
+choices across channel/server navigation; workspace/session departure forgets
+them. Android screen departure still ends the call and forgets its choice.
 
 ## Protocol and rollout
 

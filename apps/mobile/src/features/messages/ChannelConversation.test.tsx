@@ -34,7 +34,8 @@ vi.mock('expo-crypto', () => ({
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   function ScrollHost({
     children,
     ref,
@@ -52,6 +53,7 @@ vi.mock('react-native', () => {
     };
   }
   return {
+    ...nativePresentation,
     ActivityIndicator: host('ActivityIndicator'),
     AppState: {
       currentState: 'active',
@@ -112,7 +114,7 @@ async function settle(action: () => void) {
 }
 
 describe('Mobile channel conversation', () => {
-  it('keeps the composer outside the message scroll and fills the chat viewport on Android', async () => {
+  it('keeps the composer outside the message scroll and accounts for Android safe areas', async () => {
     const adapter: ChannelMessagesAdapter = {
       async connect(_context, listener) {
         listener.onStatus('connected');
@@ -123,6 +125,7 @@ describe('Mobile channel conversation', () => {
     await act(async () => {
       view.render(
         <ChannelConversation
+          topInset={84}
           serverName="Comunidad"
           serverId="server-1"
           channelName="general"
@@ -139,7 +142,7 @@ describe('Mobile channel conversation', () => {
     )[0];
     const scroll = view.container.queryAll(node => node.type === 'ScrollView')[0];
     expect(keyboardView?.props.behavior).toBe('height');
-    expect(keyboardView?.props.keyboardVerticalOffset).toBe(-12);
+    expect(keyboardView?.props.keyboardVerticalOffset).toBe(72);
     expect(scroll?.queryAll(node => node.type === 'TextInput')).toHaveLength(0);
     expect(
       scroll?.queryAll(
@@ -231,7 +234,7 @@ describe('Mobile channel conversation', () => {
     });
 
     expect(text(view.container, 'Charlas sin tema fijo')).toBeUndefined();
-    expect(text(view.container, '# random')).toBeDefined();
+    expect(text(view.container, 'random')).toBeDefined();
     expect(
       text(view.container, 'Conversá con las personas de Comunidad.'),
     ).toBeUndefined();
@@ -687,7 +690,7 @@ describe('Android message editing controls', () => {
       await settle(() => vi.runOnlyPendingTimers());
       expect(scrollTo).toHaveBeenLastCalledWith({ y: 628, animated: false });
       expect(scrollToEnd).not.toHaveBeenCalled();
-      await settle(() => press(view.container, 'Cancelar'));
+      await settle(() => press(view.container, 'Cancelar edición'));
       await settle(() => keyboardListeners.get('keyboardDidShow')!());
       await settle(() => vi.runOnlyPendingTimers());
       expect(scrollToEnd).toHaveBeenCalledOnce();
@@ -765,21 +768,21 @@ describe('Android message editing controls', () => {
       await settle(() => press(view.container, 'Editar mensaje'));
       expect(editorInput().props.value).toBe('Original');
       await settle(() => editorInput().props.onChangeText('Discard'));
-      await settle(() => press(view.container, 'Cancelar'));
+      await settle(() => press(view.container, 'Cancelar edición'));
       expect(edit).not.toHaveBeenCalled();
       await settle(() => press(view.container, 'Acciones del mensaje 1'));
       await settle(() => press(view.container, 'Editar mensaje'));
       await settle(() => editorInput().props.onChangeText(' '));
-      await settle(() => press(view.container, 'Guardar'));
+      await settle(() => press(view.container, 'Guardar mensaje'));
       expect(text(view.container, 'Escribí un mensaje antes de enviarlo.')).toBeDefined();
       edit.mockRejectedValueOnce(new ChannelMessagesError('', 'not_found'));
       await settle(() => editorInput().props.onChangeText('Keep draft'));
-      await settle(() => press(view.container, 'Guardar'));
+      await settle(() => press(view.container, 'Guardar mensaje'));
       expect(editorInput().props.value).toBe('Keep draft');
       expect(
         text(view.container, 'Este mensaje ya no está disponible para editar.'),
       ).toBeDefined();
-      await settle(() => press(view.container, 'Guardar'));
+      await settle(() => press(view.container, 'Guardar mensaje'));
       expect(text(view.container, 'Keep draft')).toBeDefined();
       expect(text(view.container, 'editado')).toBeDefined();
       expect(input(view.container).props.value).toBe('New draft');

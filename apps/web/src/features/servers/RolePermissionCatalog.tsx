@@ -5,6 +5,8 @@ import {
   useRolePermissionEditor,
 } from '@discordia/shared';
 import { ROLE_PERMISSION_VALUES } from '../../../../../packages/shared/src/roles/roles';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 type Editor = ReturnType<typeof useRolePermissionEditor>;
 type Props = Readonly<{
@@ -28,6 +30,22 @@ const permissionLabels: Record<RolePermission, string> = {
   speak: 'Hablar en canales de voz',
   view_channels: 'Ver canales',
 };
+
+const permissionGroups = {
+  'Administración y seguridad': [
+    'administrator',
+    'manage_roles',
+    'ban_members',
+  ],
+  'Canales y mensajes': [
+    'view_channels',
+    'manage_channels',
+    'send_messages',
+    'manage_messages',
+  ],
+  'Canales de voz': ['connect_voice', 'speak'],
+  Invitaciones: ['create_invites'],
+} satisfies Record<string, readonly RolePermission[]>;
 
 export function RolePermissionCatalog({
   catalog,
@@ -145,7 +163,13 @@ function CatalogRows({
   );
 }
 
-export function PermissionEditorPanel({ editor }: { editor: Editor }) {
+export function PermissionEditorPanel({
+  editor,
+  onDiscard = editor.discardChanges,
+}: {
+  editor: Editor;
+  onDiscard?: () => void;
+}) {
   const role = editor.selected;
   if (!role) return null;
   return (
@@ -153,24 +177,22 @@ export function PermissionEditorPanel({ editor }: { editor: Editor }) {
       className="roles-panel__permission-editor"
       aria-label={`Permisos de ${role.name}`}
     >
-      <h3>Permisos de {role.name}</h3>
-      <p className="roles-panel__hint">
-        Posición jerárquica: {role.hierarchyPosition}
-      </p>
-      <p className="roles-panel__hint">
-        Son concesiones explícitas del rol. El servidor vuelve a comprobar cada
-        cambio.
-      </p>
-      <DiscardNotice editor={editor} />
+      <h3>Permisos</h3>
+      <DiscardNotice editor={editor} onDiscard={onDiscard} />
       <PermissionChoices editor={editor} />
       <EditorFeedback editor={editor} />
-      {editor.saved && <SavedPermissions role={editor.saved} />}
-      <PermissionEditorActions editor={editor} />
+      <PermissionEditorActions editor={editor} onDiscard={onDiscard} />
     </section>
   );
 }
 
-function DiscardNotice({ editor }: { editor: Editor }) {
+function DiscardNotice({
+  editor,
+  onDiscard,
+}: {
+  editor: Editor;
+  onDiscard: () => void;
+}) {
   if (!editor.discardRequested || !editor.dirty) return null;
   return (
     <div className="roles-panel__discard">
@@ -180,7 +202,7 @@ function DiscardNotice({ editor }: { editor: Editor }) {
       <button
         className="roles-panel__secondary"
         type="button"
-        onClick={editor.discard}
+        onClick={onDiscard}
       >
         Descartar cambios
       </button>
@@ -188,22 +210,32 @@ function DiscardNotice({ editor }: { editor: Editor }) {
   );
 }
 
-function PermissionEditorActions({ editor }: { editor: Editor }) {
+function PermissionEditorActions({
+  editor,
+  onDiscard,
+}: {
+  editor: Editor;
+  onDiscard: () => void;
+}) {
   return (
     <>
-      <button
-        className="roles-panel__secondary"
-        type="button"
-        disabled={editor.rebaseDisabled}
-        onClick={editor.useSaved}
-      >
-        Usar permisos guardados
-      </button>
+      {editor.dirty && !editor.discardRequested && (
+        <button
+          className="roles-panel__secondary"
+          type="button"
+          disabled={editor.busy}
+          onClick={onDiscard}
+        >
+          Descartar cambios
+        </button>
+      )}
       <button
         className="servers-primary"
         type="button"
-        disabled={editor.submitDisabled}
-        onClick={() => void editor.edit.submit()}
+        disabled={editor.submitDisabled || !editor.dirty}
+        onClick={() => {
+          if (!editor.submitDisabled && editor.dirty) void editor.edit.submit();
+        }}
       >
         {editor.edit.busy ? 'Guardando permisos…' : 'Guardar permisos'}
       </button>
@@ -214,22 +246,29 @@ function PermissionEditorActions({ editor }: { editor: Editor }) {
 function PermissionChoices({ editor }: { editor: Editor }) {
   return (
     <div className="roles-panel__permissions">
-      {ROLE_PERMISSION_VALUES.map((permission) => (
-        <label className="roles-panel__permission" key={permission}>
-          <input
-            type="checkbox"
-            checked={editor.edit.permissions.includes(permission)}
-            disabled={editor.controlsDisabled}
-            onChange={(event) => {
-              const grants = editor.edit.permissions.filter(
-                (item) => item !== permission,
-              );
-              if (event.currentTarget.checked) grants.push(permission);
-              editor.edit.setPermissions(grants);
-            }}
-          />
-          {permissionLabels[permission]}
-        </label>
+      {Object.entries(permissionGroups).map(([title, permissions]) => (
+        <fieldset className="roles-panel__permission-group" key={title}>
+          <legend>{title}</legend>
+          {ROLE_PERMISSION_VALUES.filter((permission) =>
+            (permissions as readonly RolePermission[]).includes(permission),
+          ).map((permission) => (
+            <label className="roles-panel__permission" key={permission}>
+              <input
+                type="checkbox"
+                checked={editor.edit.permissions.includes(permission)}
+                disabled={editor.controlsDisabled}
+                onChange={(event) => {
+                  const grants = editor.edit.permissions.filter(
+                    (item) => item !== permission,
+                  );
+                  if (event.currentTarget.checked) grants.push(permission);
+                  editor.edit.setPermissions(grants);
+                }}
+              />
+              {permissionLabels[permission]}
+            </label>
+          ))}
+        </fieldset>
       ))}
     </div>
   );
@@ -248,10 +287,9 @@ function EditorFeedback({ editor }: { editor: Editor }) {
           {error}
         </p>
       )}
-      {recovery?.status === 'required' && (
+      {(recovery?.status === 'required' || recovery?.status === 'ready') && (
         <p className="roles-panel__status" role="status">
-          Actualizá el catálogo para revisar los permisos actuales antes de
-          guardar.
+          Recargá la página para revisar los permisos actuales antes de guardar.
         </p>
       )}
       {recovery?.status === 'reading' && (
@@ -273,27 +311,49 @@ function EditorFeedback({ editor }: { editor: Editor }) {
   );
 }
 
-function SavedPermissions({ role }: { role: ServerRole }) {
-  return (
-    <section
-      className="roles-panel__saved"
-      role="region"
-      aria-label="Permisos guardados"
-    >
-      <p className="roles-panel__status" role="status">
-        Permisos guardados correctamente. Versión {role.version}.
-      </p>
-      <h4>Permisos guardados · versión {role.version}</h4>
-      {role.permissions.length ? (
-        <ul>
-          {role.permissions.map((permission) => (
-            <li key={permission}>{permissionLabels[permission]}</li>
-          ))}
-        </ul>
-      ) : (
-        <p>Sin permisos explícitos.</p>
-      )}
-    </section>
+/** Announce each acknowledged save once from the retained workspace, rather than
+ * replaying feedback when an expanded card remounts. A timed portal avoids the
+ * administration scroller; hiding the workspace suppresses its visual notice.
+ */
+export function PermissionSaveNotice({
+  saved,
+  visible,
+}: {
+  saved?: ServerRole;
+  visible: boolean;
+}) {
+  const revision = saved ? `${saved.id}:${saved.version}` : undefined;
+  const acknowledged = useRef(revision);
+  const [notice, setNotice] = useState<string>();
+  useEffect(() => {
+    if (!revision || acknowledged.current === revision) return;
+    acknowledged.current = revision;
+    setNotice(revision);
+  }, [revision]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(undefined), 3500);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  if (!notice || !visible) return null;
+  return createPortal(
+    <div key={notice} className="role-save-notice" role="status">
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="m5 12 4 4L19 6" />
+      </svg>
+      <span>Cambios guardados correctamente.</span>
+    </div>,
+    document.body,
   );
 }
 

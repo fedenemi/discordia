@@ -1,3 +1,4 @@
+import { theme } from '../../components/ui/theme';
 import { router } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 import { PrimaryButton, StatusMessage, TextLink } from './components/AuthControls';
@@ -13,7 +14,7 @@ export function AuthScreen({ login }: AuthScreenProps) {
   const { email, password } = values;
 
   return (
-    <AuthLayout subtitle="¡Qué bueno verte de nuevo!" title="DISCORDIA">
+    <AuthLayout subtitle="¡Qué bueno verte de nuevo!" title="Tu gente te espera.">
       <AuthField
         autoComplete="email"
         error={errors.email}
@@ -57,12 +58,13 @@ const styles = StyleSheet.create({
   },
   switchRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     flexWrap: 'wrap',
     justifyContent: 'center',
     marginTop: 24,
   },
   switchText: {
-    color: '#A0A0AD',
+    color: theme.colors.muted,
     fontSize: 15,
   },
 });

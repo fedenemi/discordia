@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   invitationExpiryOptions,
   useAuthSession,
@@ -9,31 +9,43 @@ import {
   type Invitation,
   type InvitationsAdapter,
 } from '@discordia/shared';
+import {
+  AdministrationItem,
+  matchesAdministrationSearch,
+} from './AdministrationItem';
 import './invitations.css';
 
-type Props = { serverId: string; adapter: InvitationsAdapter };
+type Props = {
+  serverId: string;
+  adapter: InvitationsAdapter;
+  inline?: boolean;
+};
 type CreateState = ReturnType<typeof useCreateInvitation>;
 type RevokeState = ReturnType<typeof useRevokeInvitation>;
 
 /** A new login remounts all secret-bearing state, even for the same user.
  * Token refresh keeps the session ID and therefore preserves the current panel.
+ * Inline administration opens immediately and keeps this owner mounted when its
+ * section is hidden, preserving drafts, one-time links and uncertain revocations.
  */
 export function InvitationsPanel(props: Props) {
   const { session } = useAuthSession();
   const [open, setOpen] = useState(false);
   return (
     <section
-      className="invitation-management"
+      className={`invitation-management${props.inline ? ' invitation-management--inline' : ''}`}
       aria-label="Administración de invitaciones"
     >
-      <button
-        aria-expanded={open}
-        aria-controls="invitation-workspace"
-        onClick={() => setOpen(!open)}
-      >
-        {open ? 'Cerrar invitaciones' : 'Administrar invitaciones'}
-      </button>
-      {open &&
+      {!props.inline && (
+        <button
+          aria-expanded={open}
+          aria-controls="invitation-workspace"
+          onClick={() => setOpen(!open)}
+        >
+          {open ? 'Cerrar invitaciones' : 'Administrar invitaciones'}
+        </button>
+      )}
+      {(props.inline || open) &&
         (session ? (
           <InvitationWorkspace
             {...props}
@@ -46,7 +58,7 @@ export function InvitationsPanel(props: Props) {
   );
 }
 
-function InvitationWorkspace({ serverId, adapter }: Props) {
+function InvitationWorkspace({ serverId, adapter, inline }: Props) {
   const list = useInvitationList(serverId, adapter);
   const form = useCreateInvitation(serverId, adapter, () => {
     list.refresh();
@@ -59,30 +71,30 @@ function InvitationWorkspace({ serverId, adapter }: Props) {
   });
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    heading.current?.focus();
-  }, []);
+    if (!inline) heading.current?.focus();
+  }, [inline]);
   const denied =
     list.error?.code === 'unavailable' ||
     list.error?.code === 'session_expired';
   return (
-    <div id="invitation-workspace" className="invitation-workspace">
-      <h2 ref={heading} tabIndex={-1}>
+    <div
+      id="invitation-workspace"
+      className="invitation-workspace administration-directory"
+    >
+      <h2
+        ref={heading}
+        tabIndex={-1}
+        className={inline ? 'visually-hidden' : undefined}
+      >
         Invitaciones del servidor
       </h2>
-      <p>
-        Compartí un enlace para invitar a tu comunidad. Las invitaciones siguen
-        vigentes hasta vencer, agotar sus usos o ser revocadas.
-      </p>
-      {!denied && <InvitationCreation form={form} revoke={revoke} />}
       <InvitationList
         list={list}
         revoke={revoke}
         createdId={form.created?.invitation.id}
+        creation={!denied && <InvitationCreation form={form} revoke={revoke} />}
+        uncertain={form.error?.code === 'creation_uncertain'}
       />
-      <p className="servers-hint">
-        Podés administrar tus invitaciones; los dueños y administradores también
-        pueden administrar las de otros miembros.
-      </p>
     </div>
   );
 }
@@ -94,47 +106,111 @@ function InvitationCreation({
   form: CreateState;
   revoke: RevokeState;
 }) {
+  const [editing, setEditing] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const editor = useRef<HTMLElement>(null);
+  const visible = editing || Boolean(form.created);
+  const dismiss = () => {
+    setEditing(false);
+    requestAnimationFrame(() => trigger.current?.focus());
+  };
   return (
-    <section
-      className="invitation-create"
-      aria-labelledby="invitation-create-title"
-    >
-      <h3 id="invitation-create-title">Crear una invitación</h3>
-      {form.created ? (
-        <CreatedLink
-          result={form.created}
-          forget={form.forgetLink}
-          revoke={revoke}
-        />
-      ) : (
-        <form
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            void form.submit();
+    <>
+      {!visible && (
+        <button
+          ref={trigger}
+          type="button"
+          className="administration-add"
+          aria-label="Crear invitación"
+          aria-expanded={false}
+          aria-controls="invitation-create-editor"
+          disabled={revoke.busy || Boolean(revoke.pendingId)}
+          onClick={() => {
+            setEditing(true);
+            requestAnimationFrame(() =>
+              editor.current
+                ?.querySelector<HTMLElement>('select, input')
+                ?.focus(),
+            );
           }}
         >
-          <InvitationFields form={form} />
-          {form.error && (
-            <p className="servers-error" role="alert">
-              {form.error.message}
-            </p>
-          )}
-          {form.error?.code === 'creation_uncertain' && (
-            <UncertainCreation form={form} />
-          )}
-          <button
-            className="servers-primary"
-            disabled={
-              form.busy ||
-              (form.error?.code === 'creation_uncertain' && !form.acknowledged)
-            }
-          >
-            {form.busy ? 'Creando invitación…' : 'Crear invitación'}
-          </button>
-        </form>
+          <span aria-hidden="true">+</span>
+        </button>
       )}
-    </section>
+      <section
+        ref={editor}
+        id="invitation-create-editor"
+        className="invitation-create"
+        aria-labelledby="invitation-create-title"
+        hidden={!visible}
+      >
+        <h3 id="invitation-create-title">
+          {form.created ? 'Invitación creada' : 'Nueva invitación'}
+        </h3>
+        {form.created ? (
+          <CreatedLink
+            result={form.created}
+            forget={() => {
+              form.forgetLink();
+              dismiss();
+            }}
+            revoke={revoke}
+          />
+        ) : (
+          <InvitationCreateForm form={form} revoke={revoke} dismiss={dismiss} />
+        )}
+      </section>
+    </>
+  );
+}
+
+function InvitationCreateForm({
+  form,
+  revoke,
+  dismiss,
+}: {
+  form: CreateState;
+  revoke: RevokeState;
+  dismiss: () => void;
+}) {
+  return (
+    <form
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!revoke.busy && !revoke.pendingId) void form.submit();
+      }}
+    >
+      <InvitationFields form={form} />
+      {form.error && (
+        <p className="servers-error" role="alert">
+          {form.error.message}
+        </p>
+      )}
+      {form.error?.code === 'creation_uncertain' && (
+        <UncertainCreation form={form} />
+      )}
+      <div className="invitation-actions">
+        <button
+          type="button"
+          disabled={form.busy || revoke.busy || Boolean(revoke.pendingId)}
+          onClick={dismiss}
+        >
+          Cancelar
+        </button>
+        <button
+          className="servers-primary"
+          disabled={
+            form.busy ||
+            revoke.busy ||
+            Boolean(revoke.pendingId) ||
+            (form.error?.code === 'creation_uncertain' && !form.acknowledged)
+          }
+        >
+          {form.busy ? 'Creando…' : 'Crear invitación'}
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -150,7 +226,7 @@ function InvitationFields({ form }: { form: CreateState }) {
 function ExpiryField({ form }: { form: CreateState }) {
   return (
     <div>
-      <label htmlFor="invitation-expiry">La invitación vence después de</label>
+      <label htmlFor="invitation-expiry">Vencimiento</label>
       <select
         id="invitation-expiry"
         value={form.expiry}
@@ -181,20 +257,18 @@ function ExpiryField({ form }: { form: CreateState }) {
 function UsesField({ form }: { form: CreateState }) {
   return (
     <div>
-      <label htmlFor="invitation-uses">Límite de usos (opcional)</label>
+      <label htmlFor="invitation-uses">Límite de usos</label>
       <input
         id="invitation-uses"
         type="text"
         inputMode="numeric"
+        placeholder="Sin límite"
         value={form.maxUses}
         disabled={form.busy}
         aria-invalid={Boolean(form.usesError)}
-        aria-describedby="invitation-uses-hint invitation-uses-error"
+        aria-describedby="invitation-uses-error"
         onChange={(event) => form.setMaxUses(event.target.value)}
       />
-      <p id="invitation-uses-hint" className="servers-hint">
-        De 1 a 2147483647. Vacío: usos ilimitados.
-      </p>
       {form.usesError && (
         <p
           id="invitation-uses-error"
@@ -256,9 +330,6 @@ function CreatedLink({
   const { feedback, input, copy } = useInvitationClipboard(result.inviteUrl);
   return (
     <div className="invitation-created">
-      <p className="servers-success" role="status">
-        Invitación creada.
-      </p>
       <label htmlFor="invitation-link">Enlace de invitación</label>
       <input
         ref={input}
@@ -269,14 +340,13 @@ function CreatedLink({
         onFocus={(event) => event.target.select()}
       />
       <p id="invitation-link-hint">
-        Guardá este enlace ahora. Solo se muestra al crearlo; al cerrar,
-        recargar o salir de esta pantalla no podremos recuperarlo.
+        Guardá el enlace: solo se muestra una vez y no se recupera al recargar.
       </p>
       <InvitationMetadata invitation={result.invitation} />
       <div className="invitation-actions">
         <button onClick={() => void copy()}>Copiar enlace</button>
         <button onClick={forget} disabled={revoke.busy}>
-          Ya guardé el enlace; crear otra
+          Ya guardé el enlace
         </button>
       </div>
       <p role="status">{feedback}</p>
@@ -289,43 +359,64 @@ function InvitationList({
   list,
   revoke,
   createdId,
+  creation,
+  uncertain,
 }: {
   list: ReturnType<typeof useInvitationList>;
   revoke: RevokeState;
   createdId?: string;
+  creation: ReactNode;
+  uncertain: boolean;
 }) {
+  const [query, setQuery] = useState('');
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (revoke.confirmation) search.current?.focus();
+  }, [revoke.confirmation]);
+  const matches = list.invitations.filter(
+    (row) =>
+      row.id !== createdId &&
+      matchesAdministrationSearch(query, `Invitación ${row.id}`),
+  );
   return (
     <section
-      aria-labelledby="active-invitations-title"
-      className="invitation-list"
+      aria-label="Invitaciones activas"
+      className="invitation-list administration-directory"
     >
-      <InvitationListHeader list={list} revoke={revoke} />
-      <p className="servers-hint">
-        Esta lista muestra el estado de la última consulta. Los enlaces
-        completos no se vuelven a mostrar.
-      </p>
+      <input
+        ref={search}
+        className="administration-search"
+        type="search"
+        placeholder="Buscar invitación"
+        aria-label="Buscar invitación por identificador"
+        value={query}
+        disabled={Boolean(revoke.pendingId) || revoke.busy}
+        onChange={(event) => setQuery(event.target.value)}
+      />
       <InvitationListFeedback list={list} />
-      {createdId && (
-        <p className="servers-hint">
-          La invitación recién creada se muestra arriba, junto a su enlace.
-        </p>
+      {(list.error || uncertain || revoke.error) && (
+        <button onClick={list.refresh} disabled={list.loading || revoke.busy}>
+          Actualizar lista
+        </button>
+      )}
+      {query.trim() && !matches.length && !list.loading && (
+        <p role="status">Sin coincidencias en las invitaciones cargadas.</p>
       )}
       {revoke.confirmation && (
         <p className="servers-success" role="status">
           {revoke.confirmation}
         </p>
       )}
-      <ul>
-        {list.invitations
-          .filter((row) => row.id !== createdId)
-          .map((invitation) => (
-            <li key={invitation.id}>
-              <h4>Invitación {invitation.id.slice(0, 8)}</h4>
-              <InvitationMetadata invitation={invitation} />
-              <RevokeAction invitation={invitation} revoke={revoke} />
-            </li>
-          ))}
+      <ul className="administration-list">
+        {matches.map((invitation) => (
+          <InvitationRow
+            key={invitation.id}
+            invitation={invitation}
+            revoke={revoke}
+          />
+        ))}
       </ul>
+      {creation}
       {list.nextCursor && (
         <button onClick={list.loadMore} disabled={list.loading || revoke.busy}>
           Cargar más invitaciones
@@ -335,27 +426,26 @@ function InvitationList({
   );
 }
 
-/** Own the stable keyboard destination after a revoked row disappears. */
-function InvitationListHeader({
-  list,
+function InvitationRow({
+  invitation,
   revoke,
 }: {
-  list: ReturnType<typeof useInvitationList>;
+  invitation: Invitation;
   revoke: RevokeState;
 }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    if (revoke.confirmation) heading.current?.focus();
-  }, [revoke.confirmation]);
   return (
-    <div className="invitation-list-heading">
-      <h3 id="active-invitations-title" tabIndex={-1} ref={heading}>
-        Invitaciones activas
-      </h3>
-      <button onClick={list.refresh} disabled={list.loading || revoke.busy}>
-        Actualizar lista
-      </button>
-    </div>
+    <AdministrationItem
+      name={`Invitación ${invitation.id.slice(0, 8)}`}
+      icon={<span aria-hidden="true">↗</span>}
+      badge={`${invitation.useCount} / ${invitation.maxUses ?? '∞'} usos`}
+      locked={revoke.busy || Boolean(revoke.pendingId)}
+      forceOpen={revoke.pendingId === invitation.id}
+    >
+      <InvitationMetadata invitation={invitation} />
+      <div className="invitation-actions">
+        <RevokeAction invitation={invitation} revoke={revoke} />
+      </div>
+    </AdministrationItem>
   );
 }
 
@@ -436,10 +526,11 @@ function RevokeAction({
       <button
         ref={action}
         className="invitation-revoke"
-        disabled={revoke.busy}
+        aria-label={`Revocar invitación ${invitation.id.slice(0, 8)}`}
+        disabled={revoke.busy || Boolean(revoke.pendingId)}
         onClick={() => revoke.select(invitation.id)}
       >
-        Revocar invitación {invitation.id.slice(0, 8)}
+        Revocar invitación
       </button>
     );
   return <RevokeConfirmation invitation={invitation} revoke={revoke} />;

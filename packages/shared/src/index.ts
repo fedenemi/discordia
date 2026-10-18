@@ -77,6 +77,7 @@ export * from './notifications/notificationSession';
 export * from './notifications/useUnread';
 
 export { createGatewayChannelMessagesAdapter } from './messages/gatewayChannelMessagesAdapter';
+export * from './messages/useChannelAuthorNames';
 export * from './voice/voiceProtocol';
 export * from './voice/voicePresence';
 export * from './voice/gatewayVoicePresenceAdapter';

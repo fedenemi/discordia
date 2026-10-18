@@ -21,7 +21,7 @@ export function AuthScreen({ login, navigate }: AuthScreenProps) {
   }
 
   return (
-    <AuthCard subtitle="¡Qué bueno verte de nuevo!" title="DISCORDIA">
+    <AuthCard subtitle="¡Qué bueno verte de nuevo!" title="Tu gente te espera.">
       <form noValidate onSubmit={handleSubmit}>
         <AuthField
           autoComplete="email"

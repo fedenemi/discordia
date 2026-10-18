@@ -115,7 +115,7 @@ describe('Web voice controls', () => {
     expect(
       screen.queryByLabelText('Audio de otro participante'),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('Saliste de voz');
+    expect(screen.getByRole('button', { name: 'Unirme a voz' })).toBeEnabled();
     await act(async () => {
       runtime.attempts[0].options.onChange({
         status: 'joined',
@@ -144,7 +144,7 @@ describe('Web voice controls', () => {
     expect(runtime.attempts[0].leave).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
     unmount();
-    expect(runtime.attempts[1].close).toHaveBeenCalledOnce();
+    expect(runtime.attempts[1].leave).toHaveBeenCalledOnce();
   });
 });
 
@@ -166,7 +166,7 @@ it('renders local pending/failure separately from the roster and retains mute on
   };
   await act(async () => attempt.options.onChange(snapshot));
   expect(
-    screen.getByText('Participante 1 — Micrófono silenciado'),
+    screen.getByRole('img', { name: 'Micrófono silenciado' }),
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Silenciar micrófono' }));
   expect(attempt.setMuted).toHaveBeenCalledWith(true);
@@ -184,7 +184,7 @@ it('renders local pending/failure separately from the roster and retains mute on
     screen.getByRole('button', { name: 'Reactivar micrófono' }),
   ).toBeDisabled();
   expect(
-    screen.getByText('Micrófono silenciado. Avisando a los demás…'),
+    screen.getByRole('button', { name: 'Reactivar micrófono' }),
   ).toBeInTheDocument();
   await act(async () =>
     attempt.options.onChange({
@@ -262,7 +262,10 @@ it('offers local mute only for remote participants and reflects unmute', async (
     screen.queryByRole('button', { name: 'Silenciar para mí participante 1' }),
   ).toBeNull();
   fireEvent.click(
-    screen.getByRole('button', { name: 'Silenciar para mí participante 2' }),
+    screen.getByRole('button', { name: 'Opciones de audio de Participante 2' }),
+  );
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Silenciar para mí Participante 2' }),
   );
   expect(attempt.setParticipantMuted).toHaveBeenCalledWith('peer', true);
   await act(async () =>
@@ -272,7 +275,7 @@ it('offers local mute only for remote participants and reflects unmute', async (
     }),
   );
   const unmute = screen.getByRole('button', {
-    name: 'Volver a oír participante 2',
+    name: 'Volver a oír Participante 2',
   });
   expect(unmute).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(unmute);
@@ -310,7 +313,7 @@ describe('Web voice permission recovery', () => {
     expect(screen.getByRole('alert')).not.toHaveTextContent('mute');
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar voz' }));
     expect(runtime.attempts).toHaveLength(2);
-    expect(runtime.attempts[0].close).toHaveBeenCalledOnce();
+    expect(runtime.attempts[0].leave).toHaveBeenCalledOnce();
     expect(runtime.attempts[1].join).toHaveBeenCalledOnce();
   });
 

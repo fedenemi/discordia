@@ -1,0 +1,230 @@
+import { useState, type ReactNode } from 'react';
+import './management.css';
+
+export type ManagementSection =
+  'channels' | 'roles' | 'members' | 'invitations' | 'moderation';
+const sections = [
+  {
+    id: 'channels',
+    label: 'Canales',
+    hint: 'Secciones y canales',
+    description: 'Creá secciones y arrastrá los canales para organizarlos.',
+  },
+  {
+    id: 'roles',
+    label: 'Roles y permisos',
+    hint: 'Acceso y rol inicial',
+    description:
+      'Definí qué puede hacer cada rol y cuál reciben los nuevos miembros.',
+  },
+  {
+    id: 'members',
+    label: 'Miembros',
+    hint: 'Personas y roles asignados',
+    description:
+      'Encontrá a las personas de tu comunidad y administrá sus roles.',
+  },
+  {
+    id: 'invitations',
+    label: 'Invitaciones',
+    hint: 'Enlaces de acceso',
+    description:
+      'Invitá a nuevas personas y controlá los enlaces que siguen activos.',
+  },
+  {
+    id: 'moderation',
+    label: 'Moderación',
+    hint: 'Silenciamientos y baneos',
+    description:
+      'Cuidá las conversaciones y revisá las restricciones de la comunidad.',
+  },
+] as const;
+
+const navigationGroups = [
+  { label: 'Estructura del servidor', ids: ['channels', 'roles'] },
+  { label: 'Comunidad', ids: ['members', 'invitations', 'moderation'] },
+] as const;
+
+type Props = Record<ManagementSection, ReactNode> & {
+  serverName?: string;
+  active?: ManagementSection;
+  select: (section?: ManagementSection) => void;
+};
+
+/** Hide inactive presentation without retiring the existing hook owners.
+ * Sections mount on first use and stay mounted when switching or closing, so
+ * role drafts, captured deletion targets and uncertain operations are retained.
+ */
+export function ServerManagement(props: Props) {
+  const { active, select } = props;
+  const [visited, setVisited] = useState<ReadonlySet<ManagementSection>>(
+    () => new Set(),
+  );
+  if (active && !visited.has(active)) setVisited(new Set([...visited, active]));
+  return (
+    <section
+      className="management-workspace"
+      hidden={!active}
+      aria-label="Administración del servidor"
+    >
+      <ManagementHeading serverName={props.serverName} select={select} />
+      <div className="management-layout">
+        <ManagementNavigation active={active} select={select} />
+        <div className="management-panels">
+          {sections
+            .filter(({ id }) => visited.has(id))
+            .map((section) => (
+              <ManagementContent
+                key={section.id}
+                section={section}
+                active={active}
+              >
+                {props[section.id]}
+              </ManagementContent>
+            ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ManagementHeading({
+  serverName,
+  select,
+}: Pick<Props, 'serverName' | 'select'>) {
+  return (
+    <header className="management-heading">
+      <div>
+        <p className="servers-eyebrow">TU COMUNIDAD</p>
+        <h2>Administrar servidor</h2>
+        <p className="management-server-name">{serverName}</p>
+      </div>
+      <button
+        type="button"
+        className="management-back"
+        onClick={() => select()}
+      >
+        <span aria-hidden="true">←</span> Volver a los canales
+      </button>
+    </header>
+  );
+}
+
+function ManagementContent({
+  section,
+  active,
+  children,
+}: {
+  section: (typeof sections)[number];
+  active?: ManagementSection;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className="management-content"
+      hidden={active !== section.id}
+      aria-label={section.label}
+    >
+      <header className="management-section-heading">
+        <span className="management-section-icon" aria-hidden="true">
+          <ManagementIcon section={section.id} />
+        </span>
+        <div>
+          <h3>{section.label}</h3>
+          <p>{section.description}</p>
+        </div>
+      </header>
+      {children}
+    </div>
+  );
+}
+
+function ManagementNavigation({
+  active,
+  select,
+}: Pick<Props, 'active' | 'select'>) {
+  return (
+    <nav
+      className="management-navigation"
+      aria-label="Secciones de administración"
+    >
+      {navigationGroups.map((group) => (
+        <div className="management-navigation-group" key={group.label}>
+          <p>{group.label}</p>
+          {group.ids.map((id) => {
+            const section = sections.find((item) => item.id === id)!;
+            return (
+              <button
+                type="button"
+                key={id}
+                aria-label={section.label}
+                aria-current={active === id ? 'page' : undefined}
+                onClick={() => select(id)}
+              >
+                <ManagementIcon section={id} />
+                <span>
+                  <strong>{section.label}</strong>
+                  <small>{section.hint}</small>
+                </span>
+                <span
+                  className="management-navigation-arrow"
+                  aria-hidden="true"
+                >
+                  ›
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+function ManagementIcon({ section }: { section: ManagementSection }) {
+  const paths: Record<ManagementSection, string> = {
+    channels: 'M9 3 7 21M17 3l-2 18M4 8h17M3 16h17',
+    roles: 'M12 3 4 6v6c0 4 4 7 8 9 4-2 8-5 8-9V6l-8-3ZM9 12l2 2 4-4',
+    members:
+      'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM17 4a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-3.87',
+    invitations:
+      'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
+    moderation: 'M12 3 4 6v6c0 4 4 7 8 9 4-2 8-5 8-9V6l-8-3ZM12 8v5M12 16v.01',
+  };
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="22"
+      height="22"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d={paths[section]} />
+    </svg>
+  );
+}
+
+export function ManagementCard({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="management-card">
+      <header className="management-card-heading">
+        <h4>{title}</h4>
+        <p>{description}</p>
+      </header>
+      <div className="management-card-body">{children}</div>
+    </section>
+  );
+}

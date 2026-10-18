@@ -1,15 +1,15 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { ServerChannelContent } from './ServerChannelContent';
+import { ServerManagement, type ManagementSection } from './ServerManagement';
+import { ServerNavigationPanel } from './ServerNavigationPanel';
+import { ServerInitials } from './ServerInitials';
+import { useEffect, useRef, useState } from 'react';
 import {
-  validateServerIcon,
-  useCreateCategory,
-  useCreateServer,
   useServerList,
   useServerDetail,
+  useVoicePresence,
+  VOICE_WATCH_PAGE_SIZE,
   useServerUnreadSnapshots,
   type VoicePresenceAdapter,
-  serverInitials,
-  type ServerIconUpload,
-  type ServerDetail,
   type ServerChannel,
   type ServerSummary,
   type ServersAdapter,
@@ -24,14 +24,10 @@ import {
   type UnreadAdapter,
   type RefreshSessionHandler,
 } from '@discordia/shared';
-import { ChannelConversation } from '../messages/ChannelConversation';
-import { VoiceChannel } from '../voice/VoiceChannel';
-import { CreateChannelForm } from './CreateChannelForm';
+import { ChannelManagementBoard } from './ChannelManagementBoard';
 import { EditChannelForm } from './EditChannelForm';
 import { InvitationsPanel } from './InvitationsPanel';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
-import { ChannelGroups } from './ChannelGroups';
-import { DefaultRolePanel } from './DefaultRolePanel';
 import { RolesPanel } from './RolesPanel';
 import { MemberRolesEntry } from './MemberRolesEntry';
 import { ModerationPanel } from './ModerationPanel';
@@ -65,7 +61,7 @@ function ReadFeedback({
   );
 }
 
-function MarkAllRead({
+export function MarkAllRead({
   state,
   available,
 }: {
@@ -77,7 +73,7 @@ function MarkAllRead({
     <div className="servers-mark-all">
       <button
         type="button"
-        className="servers-primary"
+        className="servers-quiet"
         disabled={state.markingAll}
         onClick={() => void state.markAll()}
       >
@@ -93,135 +89,96 @@ function MarkAllRead({
   );
 }
 
+function CommunityWelcome({ create }: { create: () => void }) {
+  return (
+    <header className="community-welcome">
+      <div className="community-welcome-copy">
+        <h1 data-dashboard-heading tabIndex={-1}>
+          <span>Mis servidores</span>
+          <span aria-hidden="true">.</span>
+        </h1>
+        <button className="servers-primary" onClick={create}>
+          ＋ Crear servidor
+        </button>
+      </div>
+      <div className="community-art" aria-hidden="true">
+        <span className="community-art-orbit" />
+        <span className="community-art-bubble community-art-bubble--back">
+          <i />
+          <i />
+          <i />
+        </span>
+        <span className="community-art-bubble community-art-bubble--front">
+          <i />
+          <i />
+          <i />
+        </span>
+        <span className="community-art-spark">✳</span>
+        <span className="community-art-note">UN ESPACIO PARA CONECTAR</span>
+      </div>
+    </header>
+  );
+}
+
 export function ServerList({
-  adapter,
+  state,
+  unread,
   create,
   open,
   unreadAdapter,
-}: AdapterProps & {
+}: {
+  state: ReturnType<typeof useServerList>;
+  unread: ReturnType<typeof useServerUnreadSnapshots>;
   create: () => void;
   open: (id: string) => void;
   unreadAdapter?: UnreadAdapter;
 }) {
-  const state = useServerList(adapter);
-  const unread = useServerUnreadSnapshots(
-    state.data.map((server) => server.id),
-    unreadAdapter,
-  );
   return (
     <>
-      <header className="servers-heading">
-        <div>
-          <p className="servers-eyebrow">TU COMUNIDAD</p>
-          <h1>Mis servidores</h1>
-          <p>Un lugar para encontrarte con tu gente.</p>
-        </div>
-        <button className="servers-primary" onClick={create}>
-          ＋ Crear servidor
-        </button>
-      </header>
-      <ReadFeedback {...state} />
-      <MarkAllRead state={unread} available={Boolean(unreadAdapter?.markAll)} />
-      <UnreadFeedback
-        {...unread}
-        active={Boolean(unreadAdapter && state.data.length)}
-      />
-      {state.data?.length === 0 && !state.loading && (
-        <section className="servers-empty">
-          <span className="servers-empty-icon" aria-hidden="true">
-            ▦
-          </span>
-          <h2>Tu comunidad empieza acá</h2>
-          <p>
-            Todavía no tenés servidores. Creá el primero y dale un lugar a tus
-            conversaciones.
-          </p>
-          <button className="servers-primary" onClick={create}>
-            Crear mi primer servidor
-          </button>
-        </section>
-      )}
-      <div className="servers-grid">
-        {state.data?.map((server) => (
-          <ServerCard
-            key={server.id}
-            server={server}
-            open={open}
-            unread={unread.snapshots[server.id]}
-          />
-        ))}
-      </div>
-      {state.nextCursor && !state.loading && (
-        <button
-          className="servers-primary"
-          disabled={state.loadingMore}
-          onClick={() => void state.loadMore()}
-        >
-          {state.loadingMore ? 'Cargando…' : 'Cargar más servidores'}
-        </button>
-      )}
-    </>
-  );
-}
-
-export function CreateServer({
-  adapter,
-  cancel,
-  created,
-}: AdapterProps & {
-  cancel: () => void;
-  created: (server: ServerSummary) => void;
-}) {
-  const form = useCreateServer(created, adapter);
-  const [previewUrl, setPreviewUrl] = useState<string>();
-  useEffect(() => {
-    if (!form.icon || form.icon.kind !== 'web') {
-      setPreviewUrl(undefined);
-      return;
-    }
-    const url = URL.createObjectURL(form.icon.data);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [form.icon]);
-  return (
-    <section className="server-form-card">
-      <button className="servers-back" onClick={cancel} disabled={form.busy}>
-        ← Mis servidores
-      </button>
-      <p className="servers-eyebrow">UN NUEVO ESPACIO</p>
-      <h1>Crear servidor</h1>
-      <p>Reuní a tu comunidad. Empezá con un canal de texto y uno de voz.</p>
-      <form
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          void form.submit();
-        }}
-      >
-        <ServerNameField form={form} previewUrl={previewUrl} />
-        {form.error && (
-          <p className="servers-error" role="alert">
-            {form.error}
-          </p>
+      <CommunityWelcome create={create} />
+      <div className="dashboard-community-area">
+        <ReadFeedback {...state} />
+        <MarkAllRead
+          state={unread}
+          available={Boolean(unreadAdapter?.markAll)}
+        />
+        {state.data?.length === 0 && !state.loading && (
+          <section className="servers-empty">
+            <span className="servers-empty-icon" aria-hidden="true">
+              ▦
+            </span>
+            <h2>Tu comunidad empieza acá</h2>
+            <p>
+              Todavía no tenés servidores. Creá el primero y dale un lugar a tus
+              conversaciones.
+            </p>
+            <button className="servers-primary" onClick={create}>
+              Crear mi primer servidor
+            </button>
+          </section>
         )}
-        <div className="server-form-actions">
-          <button type="button" onClick={cancel} disabled={form.busy}>
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            className="servers-primary"
-            disabled={form.busy}
-          >
-            {form.busy
-              ? 'Creando…'
-              : form.uncertain
-                ? 'Reintentar creación'
-                : 'Crear servidor'}
-          </button>
+        <p className="community-section-label">TUS COMUNIDADES</p>
+        <div className="servers-grid">
+          {state.data?.map((server) => (
+            <ServerCard
+              key={server.id}
+              server={server}
+              open={open}
+              unread={unread.snapshots[server.id]}
+            />
+          ))}
         </div>
-      </form>
-    </section>
+        {state.nextCursor && !state.loading && (
+          <button
+            className="servers-primary"
+            disabled={state.loadingMore}
+            onClick={() => void state.loadMore()}
+          >
+            {state.loadingMore ? 'Cargando…' : 'Cargar más servidores'}
+          </button>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -233,14 +190,19 @@ export function ServerDetails({
   memberRolesAdapter,
   profileNamesReader,
   moderationAdapter,
-  back,
   openChannel,
   invitationsAdapter,
   unreadAdapter,
   voicePresenceAdapter,
   refreshSession,
+  selectedChannelId,
+  messagesAdapter,
+  ownAvatarUrl,
 }: AdapterProps & {
   id: string;
+  selectedChannelId?: string;
+  messagesAdapter?: ChannelMessagesWithHistoryAdapter;
+  ownAvatarUrl?: string | null;
   rolesAdapter: RolesAdapter & RoleMembersAdapter;
   roleMemberNamesReader?: ProfileNamesReader;
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
@@ -255,10 +217,35 @@ export function ServerDetails({
 }) {
   const active = useNavigationVisibility();
   const state = useServerDetail(id, adapter, { active });
+  const voiceChannelIds =
+    state.data?.channels
+      .filter((channel) => channel.kind === 'voice')
+      .map((channel) => channel.id) ?? [];
+  const voicePresence = useVoicePresence(
+    id,
+    voiceChannelIds,
+    state.error ? undefined : voicePresenceAdapter,
+    refreshSession,
+  );
+  const voiceChannelKey = voiceChannelIds.join(',');
+  useEffect(() => {
+    const index = voiceChannelKey.split(',').indexOf(selectedChannelId ?? '');
+    if (selectedChannelId && index >= 0)
+      voicePresence.setPage(Math.floor(index / VOICE_WATCH_PAGE_SIZE));
+  }, [selectedChannelId, voiceChannelKey, voicePresence.setPage]);
   const unread = useServerUnreadSnapshots([id], unreadAdapter);
-  const [creatingChannel, setCreatingChannel] = useState(false);
-  const [creatingCategory, setCreatingCategory] = useState(false);
-  const [showDefaultRole, setShowDefaultRole] = useState(false);
+  const [managementSection, setManagementSection] =
+    useState<ManagementSection>();
+  const managementEntry = useRef<HTMLButtonElement>(null);
+  const managementWorkspace = useRef<HTMLElement>(null);
+  function selectManagement(section?: ManagementSection) {
+    setManagementSection(section);
+    requestAnimationFrame(() => {
+      if (section) managementWorkspace.current?.focus();
+      else managementEntry.current?.focus();
+    });
+  }
+  useEffect(() => setManagementSection(undefined), [selectedChannelId]);
   const [confirmation, setConfirmation] = useState('');
   const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(
     null,
@@ -266,6 +253,7 @@ export function ServerDetails({
   const [editingChannel, setEditingChannel] = useState<ServerChannel | null>(
     null,
   );
+  const [editingOpen, setEditingOpen] = useState(false);
   const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
   useEffect(() => {
     if (
@@ -304,246 +292,206 @@ export function ServerDetails({
     }
   }, [deletingChannel, editingChannel, state.data, state.loading, state.error]);
   return (
-    <>
-      <button className="servers-back" onClick={back}>
-        ← Mis servidores
-      </button>
-      <ReadFeedback {...state} />
-      <MarkAllRead state={unread} available={Boolean(unreadAdapter?.markAll)} />
-      <UnreadFeedback
-        {...unread}
-        active={Boolean(unreadAdapter && state.data)}
-      />
+    <div
+      className={`server-workspace${!selectedChannelId ? ' server-workspace--overview' : ''}${managementSection ? ' server-workspace--management' : ''}`}
+    >
       {state.data && (
-        <section className="server-detail">
-          <header className="servers-heading">
-            <div>
-              <p className="servers-eyebrow">TU SERVIDOR</p>
-              <h1>{state.data.name}</h1>
-              <p>Estos son los canales de tu comunidad.</p>
-              {unread.snapshots[id]?.hasUnread && (
-                <span className="server-unread-badge">Actividad sin leer</span>
-              )}
-            </div>
-            <div className="server-detail-actions">
-              <span className="server-icon-preview" aria-hidden="true">
-                <ServerIconImage
-                  key={state.data.iconUrl ?? state.data.name}
-                  src={state.data.iconUrl}
-                  name={state.data.name}
-                />
-              </span>
-              <RolesPanel
-                serverId={state.data.id}
-                adapter={rolesAdapter}
-                namesReader={roleMemberNamesReader}
-              />
-              <MemberRolesEntry
-                serverId={state.data.id}
-                adapter={memberRolesAdapter}
-                profileNamesReader={profileNamesReader}
-              />
-              <button
-                className="servers-primary"
-                onClick={() => {
-                  setConfirmation('');
-                  setCreatingCategory(false);
-                  setCreatingChannel(true);
-                }}
-              >
-                ＋ Crear canal
-              </button>
-              {state.data.canDeleteChannels && (
-                <button
-                  className="servers-primary"
-                  onClick={() => {
-                    setConfirmation('');
-                    setCreatingChannel(false);
-                    setCreatingCategory(true);
-                  }}
-                >
-                  ＋ Crear categoría
-                </button>
-              )}
-              <button type="button" onClick={() => setShowDefaultRole(true)}>
-                Rol predeterminado
-              </button>
-            </div>
-          </header>
-          {moderationAdapter && (
-            <ModerationPanel
-              serverId={state.data.id}
-              adapter={moderationAdapter}
-              enabled={state.data.canBanMembers === true && !state.error}
-              refreshNavigation={state.retry}
-            />
-          )}
-          {showDefaultRole && (
-            <div className="default-role-panel-host">
-              <button type="button" onClick={() => setShowDefaultRole(false)}>
-                Cerrar rol predeterminado
-              </button>
-              <DefaultRolePanel
-                serverId={state.data.id}
-                adapter={rolesAdapter}
-              />
-            </div>
-          )}
-          {confirmation && (
-            <p className="servers-success" role="status">
-              {confirmation}
-            </p>
-          )}
-          {creatingChannel && (
-            <CreateChannelForm
-              serverId={state.data.id}
-              adapter={adapter}
-              cancel={() => setCreatingChannel(false)}
-              created={(channel) => {
-                setCreatingChannel(false);
-                setConfirmation(`Canal ${channel.name} creado.`);
-                state.retry();
-              }}
-            />
-          )}
-          {creatingCategory && (
-            <CreateCategoryForm
-              serverId={state.data.id}
-              adapter={adapter}
-              cancel={() => setCreatingCategory(false)}
-              created={(category) => {
-                setCreatingCategory(false);
-                setConfirmation(`Categoría ${category.name} creada.`);
-                state.retry();
-              }}
-            />
-          )}
-          {deletingChannel && (
-            <DeleteChannelConfirmation
-              key={deletingChannel.id}
-              serverId={state.data.id}
-              channel={deletingChannel}
-              adapter={adapter}
-              cancel={() => setDeletingChannel(null)}
-              refresh={state.retry}
-              deleted={() => {
-                setDeletedIds((ids) => [...ids, deletingChannel.id]);
-                setDeletingChannel(null);
-                setConfirmation(
-                  `Canal ${deletingChannel.name} retirado. Su historial se está borrando.`,
-                );
-                state.retry();
-              }}
-            />
-          )}
-          {editingChannel && (
-            <EditChannelForm
-              key={editingChannel.id}
-              serverId={state.data.id}
-              channel={editingChannel}
-              adapter={adapter}
-              cancel={() => setEditingChannel(null)}
-              updated={(channel) => {
-                setEditingChannel(null);
-                setConfirmation(`Canal ${channel.name} actualizado.`);
-                state.retry();
-              }}
-            />
-          )}
-          {invitationsAdapter && (
-            <InvitationsPanel
-              serverId={state.data.id}
-              adapter={invitationsAdapter}
-            />
-          )}
-          <ChannelGroups
-            disabled={state.stale}
-            voicePresenceAdapter={
-              state.error ? undefined : voicePresenceAdapter
-            }
-            refreshSession={refreshSession}
-            server={{
-              ...state.data,
-              channels: state.data.channels.filter(
-                (channel) => !deletedIds.includes(channel.id),
-              ),
-            }}
-            adapter={adapter}
-            openChannel={openChannel}
-            unread={unread.snapshots[id]}
-            moved={(channel) => {
-              setConfirmation(`Canal ${channel.name} movido.`);
-              state.retry();
-            }}
-            onDelete={(channel) => {
-              setConfirmation('');
-              setDeletingChannel(channel);
-            }}
-            onEdit={(channel) => {
-              setConfirmation('');
-              setEditingChannel(channel);
-            }}
-          />
-        </section>
-      )}
-    </>
-  );
-}
-
-export function ChannelRoute({
-  serverId,
-  channelId,
-  serversAdapter,
-  messagesAdapter,
-  unreadAdapter,
-  refreshSession,
-  back,
-}: {
-  serverId: string;
-  channelId: string;
-  serversAdapter: ServersAdapter;
-  messagesAdapter: ChannelMessagesWithHistoryAdapter;
-  unreadAdapter?: UnreadAdapter;
-  refreshSession: RefreshSessionHandler;
-  back: () => void;
-}) {
-  const active = useNavigationVisibility();
-  const state = useServerDetail(serverId, serversAdapter, { active });
-  const channel = state.data?.channels.find(({ id }) => id === channelId);
-  return (
-    <>
-      <ReadFeedback {...state} />
-      {state.data && channel?.kind === 'text' && (
-        <ChannelConversation
-          serverName={state.data.name}
-          serverId={serverId}
-          channelName={channel.name}
-          channelId={channelId}
-          adapter={messagesAdapter}
-          canManageMessages={state.data.canManageMessages === true}
-          refreshNavigation={state.retry}
-          unreadAdapter={unreadAdapter}
-          back={back}
-        />
-      )}
-      {state.data && !channel && (
-        <div className="servers-error" role="alert">
-          <p>Este canal no está disponible.</p>
-          <button onClick={back}>Volver al servidor</button>
-        </div>
-      )}
-      {state.data && channel?.kind === 'voice' && (
-        <VoiceChannel
-          entryDisabled={state.stale}
-          serverId={serverId}
-          channelId={channelId}
-          serverName={state.data.name}
-          channelName={channel.name}
+        <ServerNavigationPanel
+          server={state.data}
+          ownAvatarUrl={ownAvatarUrl}
+          adapter={adapter}
+          unread={unread.snapshots[id]}
+          selectedChannelId={selectedChannelId}
+          disabled={state.stale || state.loading}
+          refresh={state.retry}
+          openChannel={openChannel}
+          hidden={Boolean(managementSection)}
+          manage={() => selectManagement('channels')}
+          managementEntry={managementEntry}
+          voicePresenceAdapter={state.error ? undefined : voicePresenceAdapter}
+          voicePresence={voicePresence}
           refreshSession={refreshSession}
-          back={back}
         />
       )}
-    </>
+      <div className="server-workspace-content">
+        <ReadFeedback {...state} />
+        {state.data && !selectedChannelId && !managementSection && (
+          <section className="server-start server-welcome">
+            <p className="servers-eyebrow">TE DAMOS LA BIENVENIDA A</p>
+            <h1>{state.data.name}</h1>
+            <p>Tu comunidad te espera. Sumate a la conversación.</p>
+            <p className="server-start-hint">
+              Abrí un canal de texto para chatear o uno de voz para hablar con
+              otras personas desde la barra de canales.
+            </p>
+          </section>
+        )}
+        {state.data && (
+          <section
+            className="server-detail"
+            hidden={!managementSection}
+            ref={managementWorkspace}
+            tabIndex={-1}
+          >
+            <ServerManagement
+              serverName={state.data.name}
+              active={managementSection}
+              select={selectManagement}
+              channels={
+                <>
+                  {confirmation && (
+                    <p className="servers-success" role="status">
+                      {confirmation}
+                    </p>
+                  )}
+                  {deletingChannel && (
+                    <DeleteChannelConfirmation
+                      key={deletingChannel.id}
+                      serverId={state.data.id}
+                      channel={deletingChannel}
+                      adapter={adapter}
+                      cancel={() => setDeletingChannel(null)}
+                      refresh={state.retry}
+                      deleted={() => {
+                        setDeletedIds((ids) => [...ids, deletingChannel.id]);
+                        setDeletingChannel(null);
+                        setConfirmation(
+                          `Canal ${deletingChannel.name} retirado. Su historial se está borrando.`,
+                        );
+                        state.retry();
+                      }}
+                    />
+                  )}
+                  {editingChannel && (
+                    <EditChannelForm
+                      key={editingChannel.id}
+                      serverId={state.data.id}
+                      channel={editingChannel}
+                      adapter={adapter}
+                      open={editingOpen && managementSection === 'channels'}
+                      cancel={() => setEditingOpen(false)}
+                      onClosed={() => setEditingChannel(null)}
+                      updated={(channel) => {
+                        setEditingOpen(false);
+                        setConfirmation(`Canal ${channel.name} actualizado.`);
+                        state.retry();
+                      }}
+                    />
+                  )}
+                  <ChannelManagementBoard
+                    key={state.data.id}
+                    disabled={
+                      state.stale ||
+                      state.loading ||
+                      managementSection !== 'channels'
+                    }
+                    server={{
+                      ...state.data,
+                      channels: state.data.channels.filter(
+                        (channel) => !deletedIds.includes(channel.id),
+                      ),
+                    }}
+                    adapter={adapter}
+                    refresh={state.retry}
+                    openChannel={openChannel}
+                    unread={unread.snapshots[id]}
+                    created={(channel) => {
+                      setConfirmation(`Canal ${channel.name} creado.`);
+                      state.retry();
+                    }}
+                    categoryCreated={(category) => {
+                      setConfirmation(`Sección ${category.name} creada.`);
+                      state.retry();
+                    }}
+                    reordered={() => {
+                      setConfirmation('Orden de navegación actualizado.');
+                      state.retry();
+                    }}
+                    onDelete={(channel) => {
+                      setConfirmation('');
+                      setDeletingChannel(channel);
+                    }}
+                    onEdit={(channel) => {
+                      setConfirmation('');
+                      setEditingChannel(channel);
+                      setEditingOpen(true);
+                    }}
+                  />
+                </>
+              }
+              roles={
+                <RolesPanel
+                  inline
+                  active={managementSection === 'roles'}
+                  serverId={state.data.id}
+                  adapter={rolesAdapter}
+                  memberRolesAdapter={memberRolesAdapter}
+                  namesReader={roleMemberNamesReader}
+                  ownAvatarUrl={ownAvatarUrl}
+                />
+              }
+              members={
+                <MemberRolesEntry
+                  inline
+                  serverId={state.data.id}
+                  adapter={memberRolesAdapter}
+                  profileNamesReader={profileNamesReader}
+                  ownAvatarUrl={ownAvatarUrl}
+                />
+              }
+              invitations={
+                <>
+                  {invitationsAdapter && (
+                    <InvitationsPanel
+                      inline
+                      serverId={state.data.id}
+                      adapter={invitationsAdapter}
+                    />
+                  )}
+                </>
+              }
+              moderation={
+                <>
+                  {moderationAdapter && (
+                    <ModerationPanel
+                      inline
+                      active={managementSection === 'moderation'}
+                      onClose={() => selectManagement()}
+                      serverId={state.data.id}
+                      adapter={moderationAdapter}
+                      ownAvatarUrl={ownAvatarUrl}
+                      enabled={
+                        state.data.canBanMembers === true && !state.error
+                      }
+                      refreshNavigation={state.retry}
+                    />
+                  )}
+                  {!state.data.canBanMembers && (
+                    <p className="servers-hint">
+                      No tenés permiso para moderar miembros en este servidor.
+                    </p>
+                  )}
+                </>
+              }
+            />
+          </section>
+        )}
+        {selectedChannelId && messagesAdapter && (
+          <ServerChannelContent
+            serverId={id}
+            channelId={selectedChannelId}
+            state={state}
+            messagesAdapter={messagesAdapter}
+            ownAvatarUrl={ownAvatarUrl}
+            profileNamesReader={profileNamesReader}
+            voicePresence={voicePresence.channels[selectedChannelId]}
+            unreadAdapter={unreadAdapter}
+            refreshSession={refreshSession!}
+            hidden={Boolean(managementSection)}
+          />
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -557,8 +505,9 @@ function ServerCard({
   unread?: ServerUnreadSnapshot;
 }) {
   return (
-    <article className="server-card">
+    <article className="server-card" data-art={server.id.charCodeAt(0) % 3}>
       <div className="server-cover" aria-hidden="true">
+        <span className="server-cover-orbit" />
         <ServerIconImage
           key={server.iconUrl ?? server.name}
           src={server.iconUrl}
@@ -571,7 +520,6 @@ function ServerCard({
         {unread?.hasUnread && (
           <span className="server-unread-badge">Actividad sin leer</span>
         )}
-        <p>Tu espacio de texto y voz</p>
         <button
           onClick={() => open(server.id)}
           aria-label={`Abrir ${server.name}`}
@@ -583,104 +531,7 @@ function ServerCard({
   );
 }
 
-function ServerNameField({
-  form,
-  previewUrl,
-}: {
-  form: ReturnType<typeof useCreateServer>;
-  previewUrl?: string;
-}) {
-  const input = useRef<HTMLInputElement>(null);
-  function selectIcon(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = '';
-    if (!file) return;
-    const icon: ServerIconUpload = {
-      kind: 'web',
-      data: file,
-      fileName: file.name || 'server-icon',
-      mimeType: file.type,
-      size: file.size,
-    };
-    const validationError = validateServerIcon(icon);
-    if (validationError) {
-      form.rejectIconSelection(validationError);
-      return;
-    }
-    form.setIcon(icon);
-  }
-
-  return (
-    <>
-      {' '}
-      <div className="server-icon-preview" aria-hidden="true">
-        <ServerIconImage
-          key={previewUrl ?? form.name}
-          src={previewUrl}
-          name={form.name}
-        />
-      </div>
-      <input
-        id="server-icon-file"
-        ref={input}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        className="server-icon-file-input"
-        onChange={selectIcon}
-        disabled={form.busy || form.uncertain}
-      />
-      <label className="server-icon-file-label" htmlFor="server-icon-file">
-        Imagen del servidor
-      </label>
-      <div className="server-icon-actions">
-        <button
-          type="button"
-          onClick={() => input.current?.click()}
-          disabled={form.busy || form.uncertain}
-        >
-          Elegir imagen
-        </button>
-        {(form.icon || form.iconError) && (
-          <button
-            type="button"
-            onClick={() => {
-              form.setIcon(undefined);
-            }}
-            disabled={form.busy || form.uncertain}
-          >
-            {form.icon ? 'Quitar imagen' : 'Descartar selección'}
-          </button>
-        )}
-      </div>
-      <p className="servers-hint">Opcional. JPEG, PNG o WebP; hasta 5 MiB.</p>
-      {form.iconError && (
-        <p className="server-icon-error" role="alert">
-          {form.iconError}
-        </p>
-      )}
-      <label htmlFor="server-name">Nombre del servidor</label>
-      <input
-        id="server-name"
-        autoFocus
-        autoComplete="off"
-        placeholder="Por ejemplo, La Taberna de Rol"
-        value={form.name}
-        disabled={form.busy || form.uncertain}
-        aria-invalid={Boolean(form.nameError)}
-        aria-describedby="server-name-hint server-name-error"
-        onChange={(event) => form.setName(event.target.value)}
-      />
-      <p id="server-name-hint" className="servers-hint">
-        Hasta 100 caracteres.
-      </p>
-      <p id="server-name-error" className="servers-field-error" role="alert">
-        {form.nameError}
-      </p>{' '}
-    </>
-  );
-}
-
-function ServerIconImage({
+export function ServerIconImage({
   src,
   name,
   inCover = false,
@@ -709,123 +560,7 @@ function ServerIconImage({
           : 'server-icon-fallback'
       }
     >
-      {serverInitials(name) || 'DS'}
+      <ServerInitials name={name} />
     </span>
-  );
-}
-
-function CategoryNameField({
-  form,
-}: {
-  form: ReturnType<typeof useCreateCategory>;
-}) {
-  return (
-    <>
-      <label htmlFor="category-name">Nombre de la categoría</label>
-      <input
-        id="category-name"
-        autoFocus
-        autoComplete="off"
-        value={form.name}
-        disabled={form.busy}
-        aria-invalid={Boolean(form.nameError)}
-        aria-describedby="category-name-hint category-name-error"
-        onChange={(event) => form.setName(event.target.value)}
-      />
-      <p id="category-name-hint" className="servers-hint">
-        Hasta 100 caracteres.
-      </p>
-      <p id="category-name-error" className="servers-field-error" role="alert">
-        {form.nameError}
-      </p>
-    </>
-  );
-}
-
-type CreateCategoryFormProps = {
-  serverId: string;
-  adapter: ServersAdapter;
-  cancel: () => void;
-  created: (category: ServerDetail['categories'][number]) => void;
-};
-
-function CreateCategoryForm({
-  serverId,
-  adapter,
-  cancel,
-  created,
-}: CreateCategoryFormProps) {
-  const form = useCreateCategory(serverId, created, adapter);
-  return (
-    <section
-      className="channel-form-card"
-      aria-labelledby="create-category-title"
-    >
-      <div>
-        <p className="servers-eyebrow">NUEVA CATEGORÍA</p>
-        <h2 id="create-category-title">Crear una categoría</h2>
-        <p>Usala para agrupar canales relacionados dentro del servidor.</p>
-      </div>
-      <form
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          void form.submit();
-        }}
-      >
-        <CategoryNameField form={form} />
-        {form.error && (
-          <p className="servers-error" role="alert">
-            {form.error}
-          </p>
-        )}
-        <div className="server-form-actions">
-          <button type="button" onClick={cancel} disabled={form.busy}>
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            className="servers-primary"
-            disabled={form.busy}
-          >
-            {form.busy ? 'Creando categoría…' : 'Crear categoría'}
-          </button>
-        </div>
-      </form>
-    </section>
-  );
-}
-
-function UnreadFeedback({
-  loading,
-  error,
-  retry,
-  active,
-  health,
-}: {
-  loading: boolean;
-  error: string;
-  retry: () => void;
-  active: boolean;
-  health: ReturnType<typeof useServerUnreadSnapshots>['health'];
-}) {
-  if (!active) return null;
-  return (
-    <div className={`unread-feedback${error ? ' unread-feedback-error' : ''}`}>
-      {loading && <span role="status">Actualizando actividad sin leer…</span>}
-      {health === 'stale' && (
-        <span role="status">
-          La actividad sin leer está desactualizada. Los indicadores pueden
-          tardar en actualizarse.
-        </span>
-      )}
-      {health === 'recovering' && (
-        <span role="status">Recuperando la actividad sin leer…</span>
-      )}
-      {error && <span role="alert">{error}</span>}
-      <button onClick={retry} disabled={loading}>
-        {error ? 'Reintentar indicadores' : 'Actualizar indicadores'}
-      </button>
-    </div>
   );
 }

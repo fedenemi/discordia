@@ -53,7 +53,9 @@ describe('voice presence in Web channel navigation', () => {
       />,
     );
     await waitFor(() => expect(watches).toHaveLength(1));
-    expect(screen.getAllByText('Consultando participantes…')).toHaveLength(2);
+    expect(
+      screen.queryByRole('list', { name: 'Participantes en voz' }),
+    ).toBeNull();
     const participant = {
       participant_id: 'temporary',
       user_id: 'user',
@@ -68,7 +70,7 @@ describe('voice presence in Web channel navigation', () => {
     );
     expect(
       screen
-        .getByText('Bruno — Micrófono silenciado')
+        .getByRole('listitem', { name: 'Bruno, Micrófono silenciado' })
         .closest('.voice-presence')?.parentElement?.textContent,
     ).toContain('Sala uno');
     act(() => {
@@ -79,27 +81,28 @@ describe('voice presence in Web channel navigation', () => {
       });
     });
     expect(
-      screen.getByText('Sin participantes por ahora.'),
-    ).toBeInTheDocument();
-    expect(screen.getAllByText('Bruno — Micrófono silenciado')).toHaveLength(1);
+      screen.getAllByRole('list', { name: 'Participantes en voz' }),
+    ).toHaveLength(1);
+    expect(
+      screen.getAllByRole('listitem', { name: 'Bruno, Micrófono silenciado' }),
+    ).toHaveLength(1);
     expect(
       screen
-        .getByText('Bruno — Micrófono silenciado')
+        .getByRole('listitem', { name: 'Bruno, Micrófono silenciado' })
         .closest('.voice-presence')?.parentElement?.textContent,
     ).toContain('Sala dos');
     act(() =>
       watches[0].onChannel('two', { status: 'unavailable', participants: [] }),
     );
     expect(
-      screen.queryByText('Bruno — Micrófono silenciado'),
+      screen.queryByRole('listitem', { name: 'Bruno, Micrófono silenciado' }),
     ).not.toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Reintentar participantes' }),
-    );
-    expect(watches[0].signal.aborted).toBe(true);
-    expect(watches).toHaveLength(2);
+    expect(
+      screen.queryByRole('button', { name: 'Reintentar participantes' }),
+    ).toBeNull();
+    expect(watches).toHaveLength(1);
     view.unmount();
-    expect(watches[1].signal.aborted).toBe(true);
+    expect(watches[0].signal.aborted).toBe(true);
   });
 
   it('keeps text channels available while voice uses 50-channel groups', async () => {

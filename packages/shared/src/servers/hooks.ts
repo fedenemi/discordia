@@ -15,6 +15,7 @@ import {
 } from './useServerNavigation';
 import {
   createServerRequestId,
+  isNavigationOrderVersion,
   ServerError,
   serverErrorMessage,
   validateCategoryName,
@@ -26,6 +27,9 @@ import {
   type ServerCategory,
   type ServerChannel,
   type ServerIconUpload,
+  type ServerDetail,
+  type NavigationOrderMove,
+  type ReorderNavigationResult,
   type ServerPage,
   type ServerSummary,
   type ServersAdapter,
@@ -457,10 +461,16 @@ export function useCreateServer(
   };
 }
 
+/** Create directly in the selected category using the existing channel contract.
+ * Omitting categoryId retains General placement for existing callers. Creation
+ * includes placement in one request, so a failure cannot leave a newly created
+ * channel waiting for a second, separately authorized move.
+ */
 export function useCreateChannel(
   serverId: string,
   onCreated: (channel: ServerChannel) => void,
   adapter: ServersAdapter = mockServersAdapter,
+  categoryId?: string,
 ) {
   const [name, setName] = useState('');
   const [kind, setKind] = useState<ChannelKind>('text');
@@ -493,6 +503,7 @@ export function useCreateChannel(
         name,
         kind,
         topic,
+        ...(categoryId ? { categoryId } : {}),
       });
       if (mounted.current) onCreated(channel);
     } catch (failure) {
@@ -606,6 +617,70 @@ export function useMoveChannel(
   }
 
   return { error, busy, move };
+}
+
+/**
+ * Serialize one server-wide ordering command against the visible revision.
+ *
+ * The hook never changes the local collection. A successful acknowledgement is
+ * handed back to the platform, which must reload authoritative navigation before
+ * presenting the new order. Failed or uncertain writes retain the old snapshot
+ * and require an explicit refresh instead of guessing whether Servers committed.
+ */
+export function useReorderNavigation(
+  server: ServerDetail | undefined,
+  onCommitted: (result: ReorderNavigationResult) => void,
+  adapter: ServersAdapter = mockServersAdapter,
+) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const moving = useRef(false);
+  const mounted = useRef(true);
+  const serverId = useRef(server?.id);
+  const committed = useRef(onCommitted);
+  serverId.current = server?.id;
+  committed.current = onCommitted;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => setError(''), [server?.id]);
+
+  async function reorder(move: NavigationOrderMove) {
+    if (moving.current) return;
+    if (!server || !isNavigationOrderVersion(server.orderVersion)) {
+      setError('Actualizá la lista antes de cambiar el orden.');
+      return;
+    }
+    if (!Number.isInteger(move.position) || move.position < 0) {
+      setError('Esa posición ya no está disponible. Actualizá la lista.');
+      return;
+    }
+    const scope = server.id;
+    moving.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await adapter.reorderNavigation(scope, {
+        ...move,
+        orderVersion: server.orderVersion,
+      });
+      if (mounted.current && serverId.current === scope) {
+        committed.current(result);
+      }
+    } catch (failure) {
+      if (mounted.current && serverId.current === scope) {
+        setError(serverErrorMessage(failure));
+      }
+    } finally {
+      moving.current = false;
+      if (mounted.current && serverId.current === scope) setBusy(false);
+    }
+  }
+
+  return { error, busy, reorder, clearError: () => setError('') };
 }
 
 /** Requires a typed channel name before sending one destructive request.

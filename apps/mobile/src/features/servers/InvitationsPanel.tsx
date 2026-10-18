@@ -1,5 +1,6 @@
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, Share, Text, TextInput, View } from 'react-native';
+import { Share, Text, TextInput, View } from 'react-native';
 import {
   invitationExpiryOptions,
   useAuthSession,
@@ -12,6 +13,7 @@ import {
 } from '@discordia/shared';
 
 import { mobileInvitationsAdapter } from '../../core/mobileInvitationsAdapter';
+import { admin, AdminIconButton, AdminSearchSelect } from './AdministrationUI';
 import { ServerButton } from './ServerControls';
 import { styles } from './styles';
 
@@ -30,25 +32,19 @@ export function InvitationsPanel({
   adapter = mobileInvitationsAdapter,
 }: Props) {
   const { session } = useAuthSession();
-  const [open, setOpen] = useState(false);
   return (
-    <View accessibilityLabel="Administración de invitaciones" style={styles.invites}>
-      <ServerButton
-        title={open ? 'Cerrar invitaciones' : 'Administrar invitaciones'}
-        onPress={() => setOpen(value => !value)}
-      />
-      {open &&
-        (session ? (
-          <InvitationWorkspace
-            key={`${serverId}:${session.identity.userId}:${session.identity.sessionId}`}
-            serverId={serverId}
-            adapter={adapter}
-          />
-        ) : (
-          <Text accessibilityRole="alert" style={styles.error}>
-            La sesión terminó. Volvé a iniciar sesión.
-          </Text>
-        ))}
+    <View accessibilityLabel="Administración de invitaciones" style={admin.workspace}>
+      {session ? (
+        <InvitationWorkspace
+          key={`${serverId}:${session.identity.userId}:${session.identity.sessionId}`}
+          serverId={serverId}
+          adapter={adapter}
+        />
+      ) : (
+        <Text accessibilityRole="alert" style={styles.error}>
+          La sesión terminó. Volvé a iniciar sesión.
+        </Text>
+      )}
     </View>
   );
 }
@@ -73,26 +69,13 @@ function InvitationWorkspace({ serverId, adapter }: Required<Props>) {
   const denied =
     list.error?.code === 'unavailable' || list.error?.code === 'session_expired';
   return (
-    <View style={styles.invitationWorkspace}>
-      <View style={styles.formHeading}>
-        <Text accessibilityRole="header" style={styles.subtitle}>
-          Invitaciones del servidor
-        </Text>
-        <Text style={styles.text}>
-          Compartí un enlace que seguirá vigente hasta vencer, agotar sus usos o ser
-          revocado.
-        </Text>
-      </View>
+    <View style={admin.workspace}>
       {!denied && <InvitationCreation form={form} revoke={revoke} />}
       <InvitationList
         list={list}
         revoke={revoke}
         createdId={form.created?.invitation.id}
       />
-      <Text style={styles.hint}>
-        Podés administrar tus invitaciones; los dueños y administradores también pueden
-        administrar las de otros miembros.
-      </Text>
     </View>
   );
 }
@@ -104,14 +87,36 @@ function InvitationCreation({
   form: CreateState;
   revoke: RevokeState;
 }) {
-  if (form.created) {
-    return <CreatedLink result={form.created} forget={form.forgetLink} revoke={revoke} />;
-  }
+  const [editing, setEditing] = useState(false);
+  if (form.created)
+    return (
+      <View style={admin.card}>
+        <CreatedLink
+          result={form.created}
+          forget={() => {
+            form.forgetLink();
+            setEditing(false);
+          }}
+          revoke={revoke}
+        />
+      </View>
+    );
+  if (!editing && form.error?.code !== 'creation_uncertain')
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Crear invitación"
+        disabled={revoke.busy || Boolean(revoke.pendingId)}
+        onPress={() => setEditing(true)}
+        style={admin.dashed}>
+        <Text style={admin.plus}>+</Text>
+      </Pressable>
+    );
   const blocked = form.error?.code === 'creation_uncertain' && !form.acknowledged;
   return (
-    <View style={styles.invitationSection}>
+    <View style={admin.card}>
       <Text accessibilityRole="header" style={styles.invitationHeading}>
-        Crear una invitación
+        Nueva invitación
       </Text>
       <ExpiryField form={form} />
       <UsesField form={form} />
@@ -121,43 +126,44 @@ function InvitationCreation({
         </Text>
       )}
       {form.error?.code === 'creation_uncertain' && <UncertainCreation form={form} />}
-      <ServerButton
-        title={form.busy ? 'Creando invitación…' : 'Crear invitación'}
-        primary
-        disabled={form.busy || blocked}
-        onPress={() => void form.submit()}
-      />
+      <View style={admin.wrap}>
+        <ServerButton
+          title="Cancelar"
+          disabled={form.busy || form.error?.code === 'creation_uncertain'}
+          onPress={() => setEditing(false)}
+        />
+        <ServerButton
+          title={form.busy ? 'Creando invitación…' : 'Crear invitación'}
+          primary
+          disabled={form.busy || blocked || revoke.busy || Boolean(revoke.pendingId)}
+          onPress={() => void form.submit()}
+        />
+      </View>
     </View>
   );
 }
 
 function ExpiryField({ form }: { form: CreateState }) {
   return (
-    <View style={styles.invitationField}>
-      <Text style={styles.fieldLabel}>La invitación vence después de</Text>
-      <View style={styles.expiryOptions}>
-        {invitationExpiryOptions.map(option => {
-          const selected = form.expiry === option.value;
-          return (
-            <Pressable
-              key={option.value}
-              accessibilityRole="button"
-              accessibilityState={{ selected, disabled: form.busy }}
-              disabled={form.busy}
-              onPress={() => form.setExpiry(option.value)}
-              style={({ pressed }) => [
-                styles.expiryOption,
-                selected && styles.expiryOptionSelected,
-                form.busy && styles.disabled,
-                pressed && styles.pressed,
-              ]}>
-              <Text style={styles.expiryOptionText}>{option.label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
+    <View style={admin.workspace}>
+      <Text style={admin.muted}>Vencimiento</Text>
+      <AdminSearchSelect
+        label="Vencimiento de la invitación"
+        valueLabel={
+          invitationExpiryOptions.find(option => option.value === form.expiry)?.label
+        }
+        disabled={form.busy}
+        options={invitationExpiryOptions.map(option => ({
+          id: option.value,
+          label: option.label,
+        }))}
+        onSelect={value => {
+          const option = invitationExpiryOptions.find(item => item.value === value);
+          if (option) form.setExpiry(option.value);
+        }}
+      />
       {form.expiryError && (
-        <Text accessibilityRole="alert" style={styles.error}>
+        <Text accessibilityRole="alert" style={admin.error}>
           {form.expiryError}
         </Text>
       )}
@@ -183,7 +189,6 @@ function UsesField({ form }: { form: CreateState }) {
         placeholderTextColor="#A6A6B8"
         style={[styles.input, Boolean(form.usesError) && styles.invalid]}
       />
-      <Text style={styles.hint}>De 1 a 2147483647. Vacío: usos ilimitados.</Text>
       {form.usesError && (
         <Text accessibilityRole="alert" style={styles.error}>
           {form.usesError}
@@ -284,28 +289,32 @@ function InvitationList({
   revoke: RevokeState;
   createdId?: string;
 }) {
-  const rows = list.invitations.filter(row => row.id !== createdId);
+  const [query, setQuery] = useState('');
+  const rows = list.invitations.filter(
+    row =>
+      row.id !== createdId &&
+      (row.id === revoke.pendingId ||
+        row.id.toLocaleLowerCase('es').includes(query.toLocaleLowerCase('es'))),
+  );
   return (
-    <View style={styles.invitationSection}>
-      <Text accessibilityRole="header" style={styles.invitationHeading}>
-        Invitaciones activas
-      </Text>
-      <Text style={styles.hint}>
-        Esta lista muestra la última consulta. Los enlaces completos no vuelven a
-        mostrarse.
-      </Text>
+    <View style={admin.workspace}>
+      <TextInput
+        accessibilityLabel="Buscar invitación"
+        placeholder="Buscar invitación"
+        value={query}
+        onChangeText={setQuery}
+        editable={!revoke.busy && !revoke.pendingId}
+        placeholderTextColor="#A6A6B8"
+        style={admin.input}
+      />
       <InvitationListFeedback list={list} visibleRows={rows.length} />
       {revoke.confirmation ? (
-        <Text accessibilityRole="alert" style={styles.success}>
+        <Text accessibilityLiveRegion="polite" style={admin.muted}>
           {revoke.confirmation}
         </Text>
       ) : null}
       {rows.map(invitation => (
-        <View key={invitation.id} style={styles.invitationCard}>
-          <Text style={styles.fieldLabel}>Invitación {invitation.id.slice(0, 8)}</Text>
-          <InvitationMetadata invitation={invitation} />
-          <RevokeAction invitation={invitation} revoke={revoke} />
-        </View>
+        <InvitationRow key={invitation.id} invitation={invitation} revoke={revoke} />
       ))}
       <View style={styles.formActions}>
         <ServerButton
@@ -321,6 +330,45 @@ function InvitationList({
           />
         ) : null}
       </View>
+    </View>
+  );
+}
+
+function InvitationRow({
+  invitation,
+  revoke,
+}: {
+  invitation: Invitation;
+  revoke: RevokeState;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const pending = revoke.pendingId === invitation.id;
+  return (
+    <View style={admin.card}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Invitación ${invitation.id.slice(0, 8)}`}
+        accessibilityState={{
+          expanded: expanded || pending,
+          disabled: revoke.busy || Boolean(revoke.pendingId),
+        }}
+        disabled={revoke.busy || Boolean(revoke.pendingId)}
+        onPress={() => setExpanded(value => !value)}
+        style={[admin.row, { minHeight: 48 }]}>
+        <View style={admin.grow}>
+          <Text style={admin.body}>Invitación {invitation.id.slice(0, 8)}</Text>
+          <Text style={admin.muted}>
+            {invitation.useCount} / {invitation.maxUses ?? '∞'} usos
+          </Text>
+        </View>
+        <Text style={admin.muted}>{expanded || pending ? '⌃' : '⌄'}</Text>
+      </Pressable>
+      {(expanded || pending) && (
+        <View style={admin.divider}>
+          <InvitationMetadata invitation={invitation} />
+          <RevokeAction invitation={invitation} revoke={revoke} />
+        </View>
+      )}
     </View>
   );
 }
@@ -376,8 +424,9 @@ function RevokeAction({
   const pending = revoke.pendingId === invitation.id;
   if (!pending) {
     return (
-      <ServerButton
-        title={`Revocar invitación ${invitation.id.slice(0, 8)}`}
+      <AdminIconButton
+        icon="delete"
+        label={`Revocar invitación ${invitation.id.slice(0, 8)}`}
         disabled={revoke.busy}
         onPress={() => revoke.select(invitation.id)}
       />
@@ -397,9 +446,8 @@ function RevokeConfirmation({
     <View
       accessibilityLabel={`Revocar invitación ${invitation.id.slice(0, 8)}`}
       style={styles.revokeConfirmation}>
-      <Text style={styles.text}>
-        Este enlace dejará de permitir nuevos ingresos. Quienes ya se unieron permanecerán
-        en el servidor.
+      <Text style={admin.muted}>
+        El enlace dejará de permitir nuevos ingresos. Los miembros actuales permanecerán.
       </Text>
       {revoke.error ? (
         <Text accessibilityRole="alert" style={styles.error}>

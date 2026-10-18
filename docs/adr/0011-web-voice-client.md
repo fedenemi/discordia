@@ -16,9 +16,15 @@ description waits in that peer's queue, and repeated signal request IDs are igno
 for the current participation. A roster replaces the prior roster, including when
 cross-instance discovery is still catching up.
 
-Leaving the screen, socket closure, denied admission, lost room admission, or a
-failed peer connection closes every peer connection and stops local microphone
-tracks. Retry opens a new socket and negotiates again; old SDP and ICE are not
+The signed-in Web workspace owns one voice attempt and its playback independently
+of the selected channel screen. Browsing channels or servers and opening Profile
+preserve the call. Explicitly joining another voice channel retires the current
+attempt and stops its media before requesting capture/admission for the new one.
+Both sidebars show the current call with return and hang-up actions.
+
+Workspace/session teardown, explicit hang-up, socket closure, denied admission,
+lost room admission, or a failed peer connection closes every peer connection
+and stops local microphone tracks. Retry opens a new socket and negotiates again; old SDP and ICE are not
 replayed. Remote audio remains available through visible browser audio controls
 if autoplay is blocked.
 An ICE signal rejected because its target just left does not close the remaining

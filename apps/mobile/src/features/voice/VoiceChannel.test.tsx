@@ -5,6 +5,7 @@ import { VoiceChannel } from './VoiceChannel';
 import type { MobileVoiceSnapshot } from './mobileVoiceRoom';
 
 const runtime = vi.hoisted(() => ({
+  blurCallbacks: new Set<() => void>(),
   attempts: [] as {
     join: ReturnType<typeof vi.fn>;
     close: ReturnType<typeof vi.fn>;
@@ -23,6 +24,9 @@ const runtime = vi.hoisted(() => ({
   remove: vi.fn(),
 }));
 
+vi.mock('../../core/mobileVoicePresenceAdapter', () => ({
+  mobileVoicePresenceAdapter: undefined,
+}));
 vi.mock('./mobileVoiceRoom', () => ({
   MobileVoiceRoom: class {
     leave = vi.fn(() => {
@@ -72,12 +76,17 @@ vi.mock('expo-router', async () => {
     useFocusEffect: (callback: () => () => void) =>
       useEffect(() => {
         const cleanup = callback();
-        runtime.blur = cleanup;
-        return cleanup;
+        runtime.blurCallbacks.add(cleanup);
+        runtime.blur = () => runtime.blurCallbacks.forEach(callback => callback());
+        return () => {
+          runtime.blurCallbacks.delete(cleanup);
+          cleanup();
+        };
       }, [callback]),
   };
 });
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   function host(name: string) {
     return function Host({
       children,
@@ -87,6 +96,7 @@ vi.mock('react-native', () => {
     };
   }
   return {
+    ...nativePresentation,
     Text: host('Text'),
     View: host('View'),
     ScrollView: host('ScrollView'),
@@ -106,9 +116,13 @@ vi.mock('react-native', () => {
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: Root;
 function text(instance: TestInstance, value: string) {
-  return instance
-    .queryAll(node => node.type === 'Text')
-    .some(node => node.children.join('') === value);
+  return (
+    instance.props.accessibilityLabel === value ||
+    instance
+      .queryAll(node => node.type === 'Text')
+      .some(node => node.children.join('') === value) ||
+    instance.queryAll(node => node.props.accessibilityLabel === value).length > 0
+  );
 }
 function allText(instance: TestInstance) {
   return instance
@@ -120,7 +134,7 @@ async function press(label: string) {
   await act(async () => {
     const button = root.container
       .queryAll(node => node.type === 'Pressable')
-      .find(node => text(node, label));
+      .find(node => node.props.accessibilityLabel === label || text(node, label));
     if (!button) throw new Error(`Missing button: ${label}`);
     const action = button.props.onPress as () => void;
     action();
@@ -176,9 +190,7 @@ describe('Android voice screen', () => {
     await press('Salir de voz');
     expect(runtime.attempts[0].leave).toHaveBeenCalledOnce();
     expect(back).not.toHaveBeenCalled();
-    expect(
-      text(root.container, 'Saliste de voz. El micrófono y el audio están apagados.'),
-    ).toBe(true);
+    expect(text(root.container, 'Desconectado')).toBe(true);
     await act(async () => {
       runtime.attempts[0].options.onChange({
         status: 'joined',
@@ -209,7 +221,7 @@ describe('Android voice screen', () => {
       .queryAll(node => node.type === 'Pressable')
       .find(node => text(node, 'Conectando…'));
     expect(button?.props.disabled).toBe(true);
-    expect(text(root.container, 'Esperando autorización de la sala…')).toBe(true);
+    expect(text(root.container, 'Conectando…')).toBe(true);
   });
 
   it('renders admission and audio connections as different states', async () => {
@@ -224,8 +236,15 @@ describe('Android voice screen', () => {
         connectedPeers: 0,
       });
     });
-    expect(text(root.container, 'Participantes: 1')).toBe(true);
-    expect(text(root.container, 'Conexiones de audio: 0')).toBe(true);
+    expect(
+      root.container.queryAll(
+        node =>
+          node.type === 'View' &&
+          node.props.accessibilityLabel === 'Participantes de voz',
+      ),
+    ).toHaveLength(1);
+    expect(text(root.container, 'Participante 1')).toBe(true);
+    expect(text(root.container, 'Conexiones de audio: 0')).toBe(false);
     expect(text(root.container, 'Unirme a voz')).toBe(false);
   });
 
@@ -379,7 +398,7 @@ it('offers native mute, pending feedback, safe retry, and rejoin with the retain
     microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
   };
   await act(async () => attempt.options.onChange(snapshot));
-  expect(text(root.container, 'Participante 1 — Micrófono silenciado')).toBe(true);
+  expect(text(root.container, 'Micrófono silenciado')).toBe(true);
   await press('Silenciar micrófono');
   expect(attempt.setMuted).toHaveBeenCalledWith(true);
   await act(async () =>
@@ -392,7 +411,7 @@ it('offers native mute, pending feedback, safe retry, and rejoin with the retain
     .queryAll(node => node.type === 'Pressable')
     .find(node => text(node, 'Reactivar micrófono'));
   expect(toggle?.props.disabled).toBe(true);
-  expect(text(root.container, 'Micrófono silenciado. Avisando a los demás…')).toBe(true);
+  expect(toggle?.props.accessibilityLabel).toBe('Reactivar micrófono');
   await act(async () =>
     attempt.options.onChange({
       ...snapshot,
@@ -457,7 +476,8 @@ it('offers local mute only for remote native participants and permits unmute', a
   };
   await act(async () => attempt.options.onChange(snapshot));
   expect(text(root.container, 'Silenciar para mí participante 1')).toBe(false);
-  await press('Silenciar para mí participante 2');
+  await press('Audio de Participante 2');
+  await press('Silenciar para mí');
   expect(attempt.setParticipantMuted).toHaveBeenCalledWith('peer', true);
   await act(async () =>
     attempt.options.onChange({
@@ -465,7 +485,7 @@ it('offers local mute only for remote native participants and permits unmute', a
       locallyMutedParticipants: new Set(['peer']),
     }),
   );
-  await press('Volver a oír participante 2');
+  await press('Volver a oír');
   expect(attempt.setParticipantMuted).toHaveBeenCalledWith('peer', false);
   expect(attempt.setMuted).not.toHaveBeenCalled();
 });

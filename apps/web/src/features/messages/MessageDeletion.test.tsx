@@ -81,63 +81,49 @@ function show(test: ReturnType<typeof fixture>, moderator = false) {
 }
 function selectDelete(sequence = 1) {
   fireEvent.click(
-    screen.getByRole('button', { name: `Acciones del mensaje ${sequence}` }),
+    screen.getByRole('button', { name: `Eliminar mensaje ${sequence}` }),
   );
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Eliminar mensaje' }));
 }
 
 describe('Web message deletion controls', () => {
-  it('shows author actions and foreign deletion only with the moderation hint', async () => {
+  it('offers direct edit/delete controls only for the author or authorized moderator', async () => {
     const test = fixture();
     const view = show(test);
     await screen.findByText(own.content!);
     expect(
-      screen.queryByRole('button', { name: 'Acciones del mensaje 2' }),
+      screen.getByRole('button', { name: 'Editar mensaje 1' }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole('button', { name: 'Eliminar mensaje 1' }),
+    ).toBeEnabled();
+    expect(
+      screen.queryByRole('button', { name: 'Eliminar mensaje 2' }),
     ).toBeNull();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Acciones del mensaje 1' }),
-    );
-    expect(
-      screen.getByRole('menuitem', { name: 'Editar mensaje' }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('menuitem', { name: 'Eliminar mensaje' }),
-    ).toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     view.unmount();
     show(test, true);
     await screen.findByText(foreign.content!);
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Acciones del mensaje 2' }),
-    );
     expect(
-      screen.queryByRole('menuitem', { name: 'Editar mensaje' }),
+      screen.queryByRole('button', { name: 'Editar mensaje 2' }),
     ).toBeNull();
     expect(
-      screen.getByRole('menuitem', { name: 'Eliminar mensaje' }),
-    ).toBeInTheDocument();
+      screen.getByRole('button', { name: 'Eliminar mensaje 2' }),
+    ).toBeEnabled();
+    expect(test.remove).not.toHaveBeenCalled();
   });
-  it('supports menu keyboard navigation, Escape and outside dismissal', async () => {
+  it('labels the direct action group and retains confirmation before any delete', async () => {
     const test = fixture();
     show(test);
     await screen.findByText(own.content!);
-    const trigger = screen.getByRole('button', {
-      name: 'Acciones del mensaje 1',
+    const group = screen.getByRole('group', { name: 'Acciones del mensaje 1' });
+    expect(within(group).getAllByRole('button')).toHaveLength(2);
+    const action = within(group).getByRole('button', {
+      name: 'Eliminar mensaje 1',
     });
-    fireEvent.click(trigger);
-    expect(
-      screen.getByRole('menuitem', { name: 'Editar mensaje' }),
-    ).toHaveFocus();
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'ArrowDown' });
-    expect(
-      screen.getByRole('menuitem', { name: 'Eliminar mensaje' }),
-    ).toHaveFocus();
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-    expect(trigger).toHaveFocus();
-    expect(screen.queryByRole('menu')).toBeNull();
-    fireEvent.click(trigger);
-    fireEvent.pointerDown(document.body);
-    expect(screen.queryByRole('menu')).toBeNull();
+    action.focus();
+    fireEvent.click(action);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(action).toHaveFocus();
+    expect(test.remove).not.toHaveBeenCalled();
   });
   it('requires confirmation, traps focus, preserves drafts and focuses the next message after deletion', async () => {
     const test = fixture();
@@ -167,7 +153,7 @@ describe('Web message deletion controls', () => {
     expect(test.remove).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(
-      screen.getByRole('button', { name: 'Acciones del mensaje 1' }),
+      screen.getByRole('button', { name: 'Eliminar mensaje 1' }),
     ).toHaveFocus();
     selectDelete();
     dialog = screen.getByRole('dialog');
@@ -233,48 +219,38 @@ describe('Web message deletion controls', () => {
     expect(test.remove).toHaveBeenCalledTimes(2);
   });
   it.each([1, 2])(
-    'restores focus after remote deletion while message %i menu is open',
+    'restores focus after remote deletion while message %i action is focused',
     async (sequence) => {
       const test = fixture();
       show(test, true);
       await screen.findByText(own.content!);
-      fireEvent.click(
-        screen.getByRole('button', {
-          name: `Acciones del mensaje ${sequence}`,
-        }),
-      );
-      expect(screen.getByRole('menu').contains(document.activeElement)).toBe(
-        true,
-      );
+      screen
+        .getByRole('button', { name: `Eliminar mensaje ${sequence}` })
+        .focus();
       act(() => test.emit(tombstone(sequence === 1 ? own : foreign)));
       expect(screen.queryByRole('menu')).toBeNull();
       const target =
         sequence === 1
           ? screen.getByText(foreign.content!).closest('article')
           : screen.getByRole('textbox', { name: 'Mensaje para #general' });
-      expect(target).toHaveFocus();
+      await waitFor(() => expect(target).toHaveFocus());
       expect(test.remove).not.toHaveBeenCalled();
     },
   );
-  it('keeps editor focus when closing the actions menu to edit', async () => {
+  it('focuses the inline editor from the direct edit action', async () => {
     const test = fixture();
     show(test);
     await screen.findByText(own.content!);
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Acciones del mensaje 1' }),
-    );
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Editar mensaje' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Editar mensaje 1' }));
     expect(
       screen.getByRole('textbox', { name: 'Editar mensaje' }),
     ).toHaveFocus();
   });
-  it('does not restore an old menu focus into a reused conversation after navigation', async () => {
+  it('does not restore an old action focus into a reused conversation after navigation', async () => {
     const test = fixture();
     const view = show(test);
     await screen.findByText(own.content!);
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Acciones del mensaje 1' }),
-    );
+    screen.getByRole('button', { name: 'Eliminar mensaje 1' }).focus();
     view.rerender(
       <ChannelConversation
         serverName="Community"
@@ -310,10 +286,7 @@ describe('Web message deletion controls', () => {
     const test = fixture();
     show(test, true);
     await screen.findByText(own.content!);
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Acciones del mensaje 1' }),
-    );
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Editar mensaje' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Editar mensaje 1' }));
     act(() => test.emit(tombstone(own)));
     expect(
       screen.queryByRole('textbox', { name: 'Editar mensaje' }),
