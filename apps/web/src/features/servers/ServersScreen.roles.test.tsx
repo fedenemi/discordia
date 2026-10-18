@@ -1,3 +1,4 @@
+import { openServerManagement } from '../../test/serverManagement';
 import {
   cleanup,
   fireEvent,
@@ -81,6 +82,7 @@ describe('Web role wiring from the existing server-detail route', () => {
       />,
     );
     await screen.findByRole('heading', { name: 'Role community' });
+    openServerManagement('Roles y permisos');
     fireEvent.click(screen.getByRole('button', { name: 'Roles' }));
     const catalog = within(
       screen.getByRole('region', { name: 'Catálogo de roles' }),
@@ -104,6 +106,9 @@ describe('Web role wiring from the existing server-detail route', () => {
       screen.getByRole('heading', { name: 'Role community' }),
     ).toBeInTheDocument();
     expect(window.location.hash).toBe(`#server/${serverId}`);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Volver a los canales' }),
+    );
     fireEvent.click(
       screen.getByRole('button', { name: 'Abrir canal general' }),
     );
