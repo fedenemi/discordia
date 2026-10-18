@@ -139,6 +139,29 @@
   background: transparent;
   color: var(--color-muted);
 }
+.channel-board-order-actions {
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--color-input);
+}
+.servers-shell .channel-board-order-actions button {
+  width: 22px;
+  min-height: 26px;
+  border-radius: 6px;
+}
+.servers-shell .channel-board-order-actions button:hover:not(:disabled) {
+  color: var(--color-brand);
+  background: var(--color-brand-soft);
+}
+.servers-shell .channel-board-order-actions button:disabled {
+  opacity: 0.35;
+}
+.channel-section-heading h4 {
+  flex: 1;
+}
 .channel-board-actions > button:first-child {
   cursor: grab;
 }
