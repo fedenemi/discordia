@@ -42,9 +42,12 @@ describe('server rail presentation', () => {
     act(() => result.current.events.onPointerLeave(pointer(0, 0, 'mouse')));
     expect(result.current.expanded).toBe(false);
   });
-  it('compresses, collapses, then navigates once and suppresses stationary hover', () => {
+  it('navigates once after press feedback and collapses only when the selected server changes', () => {
     const action = vi.fn();
-    const { result } = renderHook(() => useServerRail(''));
+    const { result, rerender } = renderHook(
+      ({ route }) => useServerRail(route),
+      { initialProps: { route: '' } },
+    );
     act(() => result.current.events.onPointerEnter(pointer(0, 0, 'mouse')));
     act(() => {
       result.current.select('one', action);
@@ -52,17 +55,19 @@ describe('server rail presentation', () => {
     });
     expect(result.current.pressing).toBe('one');
     act(() => vi.advanceTimersByTime(119));
-    expect(result.current.expanded).toBe(true);
-    act(() => vi.advanceTimersByTime(1));
-    expect(result.current.expanded).toBe(false);
     expect(action).not.toHaveBeenCalled();
-    act(() => vi.advanceTimersByTime(180));
+    act(() => vi.advanceTimersByTime(1));
     expect(action).toHaveBeenCalledOnce();
+    expect(result.current.expanded).toBe(true);
+    rerender({ route: 'server/one' });
+    expect(result.current.expanded).toBe(false);
     act(() => result.current.events.onPointerEnter(pointer(0, 0, 'mouse')));
     expect(result.current.expanded).toBe(false);
     act(() => result.current.events.onPointerLeave(pointer(0, 0, 'mouse')));
     act(() => result.current.events.onPointerEnter(pointer(0, 0, 'mouse')));
     expect(result.current.expanded).toBe(true);
+    act(() => vi.runAllTimers());
+    expect(action).toHaveBeenCalledOnce();
   });
   it('allows direct taps without expanding first', () => {
     const action = vi.fn();
