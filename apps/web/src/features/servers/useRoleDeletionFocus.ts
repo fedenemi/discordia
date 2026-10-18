@@ -8,6 +8,7 @@ type Context = {
   open: boolean;
   catalog: ReturnType<typeof useRoleCatalog>;
   presentation: Presentation;
+  focusOnOpen?: boolean;
 };
 type FocusRequest = Readonly<
   { kind: 'role'; roleId: string } | { kind: 'catalog' }
@@ -15,21 +16,29 @@ type FocusRequest = Readonly<
 
 /** Restore a canceled row or the catalog only after reconciliation releases the lock.
  * The owner stays mounted across close/reopen; detached or disabled targets fall
- * back to refresh/close, including terminal session feedback.
+ * back to the catalog/close or the inline panel, including terminal session feedback.
+ * Inline administration keeps the host's section focus on entry; confirmation
+ * and reconciliation still move focus to their relevant controls.
  */
-export function useRoleDeletionFocus({ open, catalog, presentation }: Context) {
+export function useRoleDeletionFocus({
+  open,
+  catalog,
+  presentation,
+  focusOnOpen = true,
+}: Context) {
   const { deletion, intent: currentIntent } = presentation;
   const field = useRef<HTMLInputElement>(null);
   const confirmationField = useRef<HTMLInputElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
-  const refreshButton = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const catalogRef = useRef<HTMLElement>(null);
   const deleteActions = useRef(new Map<string, HTMLButtonElement>());
   const focusRequest = useRef<FocusRequest | undefined>(undefined);
   const deletionErrorCode = deletion.error?.code;
 
   useEffect(() => {
-    if (open) field.current?.focus();
-  }, [open]);
+    if (open && focusOnOpen) field.current?.focus();
+  }, [open, focusOnOpen]);
 
   useEffect(() => {
     if (open && currentIntent) confirmationField.current?.focus();
@@ -49,7 +58,8 @@ export function useRoleDeletionFocus({ open, catalog, presentation }: Context) {
     field,
     confirmationField,
     closeButton,
-    refreshButton,
+    panel,
+    catalog: catalogRef,
     deleteActions,
     focusRequest,
   };
@@ -62,7 +72,12 @@ function useRestoreRoleFocus(
   refs: ReturnType<typeof useRoleDeletionFocus>,
 ) {
   const { deletion, roles, intent: currentIntent } = presentation;
-  const { closeButton, refreshButton, deleteActions, focusRequest } = refs;
+  const {
+    closeButton,
+    catalog: catalogRef,
+    deleteActions,
+    focusRequest,
+  } = refs;
   useEffect(() => {
     if (!open || currentIntent || deletion.busy) return;
     const request = focusRequest.current;
@@ -70,12 +85,15 @@ function useRestoreRoleFocus(
     const target =
       request.kind === 'role'
         ? deleteActions.current.get(request.roleId)
-        : refreshButton.current;
-    const fallback = refreshButton.current ?? closeButton.current;
+        : catalogRef.current;
+    const fallback = catalogRef.current ?? closeButton.current;
     const focusTarget =
-      target?.isConnected && !target.disabled ? target : fallback;
-    if (focusTarget?.isConnected && !focusTarget.disabled) {
+      target?.isConnected && !target.matches(':disabled') ? target : fallback;
+    if (focusTarget?.isConnected && !focusTarget.matches(':disabled')) {
       focusTarget.focus();
+      focusRequest.current = undefined;
+    } else if (refs.panel.current?.isConnected) {
+      refs.panel.current.focus();
       focusRequest.current = undefined;
     }
   }, [
