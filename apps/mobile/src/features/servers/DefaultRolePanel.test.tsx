@@ -25,7 +25,8 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 vi.mock('../../core/config', () => ({
   loadMobileConfig: () => ({ apiBaseUrl: 'https://gateway.example.test' }),
 }));
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   function host(name: string) {
     return function Host({
       children,
@@ -35,6 +36,7 @@ vi.mock('react-native', () => {
     };
   }
   return {
+    ...nativePresentation,
     ActivityIndicator: host('ActivityIndicator'),
     Pressable: host('Pressable'),
     ScrollView: host('ScrollView'),
