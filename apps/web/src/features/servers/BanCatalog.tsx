@@ -1,20 +1,40 @@
-import { useEffect, useRef } from 'react';
 import { useServerModeration } from '@discordia/shared';
+import { useState } from 'react';
+import { useModerationConfirmationFocus } from './useModerationConfirmationFocus';
+import {
+  AdministrationItem,
+  matchesAdministrationSearch,
+} from './AdministrationItem';
+import { MessageAvatar } from '../messages/MessageAvatar';
 
 type State = ReturnType<typeof useServerModeration>;
 export function BanCatalog({ state }: { state: State }) {
+  const [query, setQuery] = useState('');
   const bans = state.bans;
   const locked =
+    Boolean(
+      state.revoke.selected || state.ban.selected || state.mute.selected,
+    ) ||
     state.revoke.busy ||
     state.revoke.uncertain ||
     state.ban.busy ||
-    state.ban.uncertain;
+    state.ban.uncertain ||
+    state.mute.busy ||
+    state.mute.uncertain;
   return (
-    <section aria-label="Baneos activos">
-      <h3>Baneos activos</h3>
+    <section aria-label="Baneos activos" className="administration-directory">
+      <input
+        type="search"
+        className="administration-search"
+        placeholder="Buscar baneo"
+        aria-label="Buscar baneo por miembro o motivo"
+        value={query}
+        disabled={locked}
+        onChange={(event) => setQuery(event.target.value)}
+      />
       <CatalogFeedback state={state} />
-      <CatalogControls state={state} />
-      <BanRows state={state} locked={locked} />
+      <CatalogControls state={state} locked={locked} />
+      <BanRows state={state} locked={locked} query={query} />
       {bans.nextCursor && (
         <button
           type="button"
@@ -24,19 +44,12 @@ export function BanCatalog({ state }: { state: State }) {
           Cargar más baneos
         </button>
       )}
-      {bans.loaded && (
-        <p>
-          {bans.nextCursor
-            ? 'Lista parcial; hay más baneos.'
-            : 'Fin de las páginas disponibles.'}
-        </p>
-      )}
       {state.revoke.notice && <p role="status">{state.revoke.notice}</p>}
     </section>
   );
 }
 
-/** Keep intent outside the native dialog. Return focus to the row, or refresh
+/** Keep intent in the existing hook. Return focus to the row, or refresh
  * when success removed it; Escape cancels only before an uncertain dispatch.
  */
 export function RevokeBanConfirmation({
@@ -49,15 +62,25 @@ export function RevokeBanConfirmation({
   closePanel: () => void;
 }) {
   const revoke = state.revoke;
-  const dialog = useRevocationDialog(open, revoke.selected);
+  const confirmation = useModerationConfirmationFocus(
+    open,
+    revoke.selected?.id,
+    'revoke',
+  );
   return (
-    <dialog
-      ref={dialog}
+    <section
+      ref={confirmation}
+      hidden={!open || !revoke.selected}
+      tabIndex={-1}
+      role="region"
+      aria-busy={revoke.busy}
       className="moderation-confirmation"
       aria-labelledby="revoke-ban-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!revoke.busy && !revoke.uncertain) revoke.cancel();
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !revoke.busy && !revoke.uncertain) {
+          event.preventDefault();
+          revoke.cancel();
+        }
       }}
     >
       <h2 id="revoke-ban-title">Confirmar revocación</h2>
@@ -82,7 +105,7 @@ export function RevokeBanConfirmation({
       {revoke.error && <p role="alert">{revoke.error}</p>}
       {revoke.busy && <p role="status">Revocando baneo…</p>}
       <RevocationActions state={state} closePanel={closePanel} />
-    </dialog>
+    </section>
   );
 }
 
@@ -110,22 +133,24 @@ function CatalogFeedback({ state }: { state: State }) {
   );
 }
 
-function CatalogControls({ state }: { state: State }) {
+function CatalogControls({ state, locked }: { state: State; locked: boolean }) {
   const bans = state.bans;
   return (
     <div className="moderation-actions">
-      <button
-        type="button"
-        data-ban-refresh
-        disabled={bans.loading || state.revoke.busy}
-        onClick={() => void bans.refresh()}
-      >
-        Actualizar baneos
-      </button>
+      {(bans.error || bans.stale) && (
+        <button
+          type="button"
+          data-ban-refresh
+          disabled={bans.loading || locked}
+          onClick={() => void bans.refresh()}
+        >
+          Actualizar baneos
+        </button>
+      )}
       {bans.namesError && (
         <button
           type="button"
-          disabled={bans.loading}
+          disabled={bans.loading || locked}
           onClick={() => void bans.retryNames()}
         >
           Reintentar nombres
@@ -135,70 +160,81 @@ function CatalogControls({ state }: { state: State }) {
   );
 }
 
-function BanRows({ state, locked }: { state: State; locked: boolean }) {
-  const bans = state.bans;
+function BanRows({
+  state,
+  locked,
+  query,
+}: {
+  state: State;
+  locked: boolean;
+  query: string;
+}) {
+  const matches = state.bans.bans.filter((ban) =>
+    matchesAdministrationSearch(
+      query,
+      ban.displayName ?? '',
+      ban.userId,
+      ban.reason ?? '',
+    ),
+  );
   return (
-    <ul className="moderation-members">
-      {bans.bans.map((ban) => (
-        <li key={ban.id}>
-          <div>
-            <strong>{ban.displayName ?? 'Nombre no encontrado'}</strong>
-            <small>{ban.userId}</small>
-            <p>Motivo: {ban.reason ?? 'Sin motivo registrado'}</p>
-            <small>
-              Fecha: {new Date(ban.createdAt).toLocaleString('es-AR')}
-            </small>
-          </div>
-          <button
-            type="button"
-            aria-label={`Revocar baneo de ${ban.displayName ?? ban.userId}`}
-            disabled={locked || bans.loading || bans.stale}
-            onClick={() => state.revoke.select(ban)}
-          >
-            Revocar
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      {query.trim() && !matches.length && !state.bans.loading && (
+        <p role="status">Sin coincidencias en los baneos cargados.</p>
+      )}
+      <ul className="moderation-members administration-list">
+        {matches.map((ban) => (
+          <BanRow key={ban.id} state={state} ban={ban} locked={locked} />
+        ))}
+      </ul>
+    </>
   );
 }
 
-function useRevocationDialog(
-  open: boolean,
-  selected: State['revoke']['selected'],
-) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const element = dialog.current;
-    const previous = document.activeElement;
-    if (open && selected && !element?.open) element?.showModal();
-    return () => {
-      if (!element?.open) return;
-      element.close();
-      if (
-        previous instanceof HTMLElement &&
-        previous.isConnected &&
-        !previous.matches(':disabled') &&
-        !previous.closest('[hidden]')
-      )
-        previous.focus();
-      else restoreCatalogFocus(element);
-    };
-  }, [open, selected]);
-  return dialog;
-}
-
-function restoreCatalogFocus(dialog: HTMLDialogElement) {
-  const panel = dialog.closest('.moderation-panel');
-  const target = panel?.hasAttribute('hidden')
-    ? document.querySelector<HTMLButtonElement>('.moderation-entry > button')
-    : (panel?.querySelector<HTMLButtonElement>(
-        '[data-ban-refresh]:not(:disabled)',
-      ) ??
-      panel?.querySelector<HTMLButtonElement>(
-        'button[aria-pressed="true"]:not(:disabled)',
-      ));
-  target?.focus();
+function BanRow({
+  state,
+  ban,
+  locked,
+}: {
+  state: State;
+  ban: State['bans']['bans'][number];
+  locked: boolean;
+}) {
+  return (
+    <AdministrationItem
+      name={ban.displayName ?? 'Nombre no encontrado'}
+      icon={<MessageAvatar />}
+      badge="Baneado"
+      locked={locked}
+      forceOpen={state.revoke.selected?.id === ban.id}
+    >
+      <dl className="moderation-metadata">
+        <div>
+          <dt>Cuenta</dt>
+          <dd>{ban.userId}</dd>
+        </div>
+        <div>
+          <dt>Motivo</dt>
+          <dd>{ban.reason ?? 'Sin motivo registrado'}</dd>
+        </div>
+        <div>
+          <dt>Fecha</dt>
+          <dd>{new Date(ban.createdAt).toLocaleString('es-AR')}</dd>
+        </div>
+      </dl>
+      <div className="moderation-actions">
+        <button
+          type="button"
+          data-moderation-revoke={ban.id}
+          aria-label={`Revocar baneo de ${ban.displayName ?? ban.userId}`}
+          disabled={locked || state.bans.loading || state.bans.stale}
+          onClick={() => state.revoke.select(ban)}
+        >
+          Revocar baneo
+        </button>
+      </div>
+    </AdministrationItem>
+  );
 }
 
 function RevocationActions({
