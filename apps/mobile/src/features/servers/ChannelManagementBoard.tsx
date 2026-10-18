@@ -8,6 +8,7 @@ import {
 } from '@discordia/shared';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { Sheet } from '../../components/ui/Sheet';
+import { Icon } from '../../components/ui/Icon';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
 import { admin, AdminIconButton, AdminSearchSelect } from './AdministrationUI';
 import { CreateChannelForm } from './CreateChannelForm';
@@ -251,8 +252,10 @@ function ChannelRow(props: Context & { channel: ServerChannel }) {
           disabled={locked}
           onPress={() => props.open(channel.id)}
           style={[admin.row, admin.grow, { minHeight: 48, minWidth: 100 }]}>
-          <Text style={admin.muted}>{channel.kind === 'text' ? '#' : '◖◗'}</Text>
-          <Text style={admin.body}>{channel.name}</Text>
+          <Icon name={channel.kind === 'text' ? 'channels' : 'headphones'} size={18} />
+          <Text numberOfLines={1} ellipsizeMode="tail" style={[admin.body, admin.grow]}>
+            {channel.name}
+          </Text>
         </Pressable>
         {server.canDeleteChannels && (
           <ChannelActions channel={channel} locked={locked} select={setAction} />
