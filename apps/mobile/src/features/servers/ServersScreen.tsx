@@ -1,6 +1,8 @@
+import { MobileBottomNavigation } from '../../components/ui/MobileBottomNavigation';
+import { usePortraitLayout } from '../../components/ui/usePortraitLayout';
 import { MotionView } from '../../components/ui/MotionView';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { BackHandler, Platform, Text, View } from 'react-native';
+import { BackHandler, Platform, Text, View, useWindowDimensions } from 'react-native';
 import { ServerRail } from './ServerRail';
 import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
 import { useServerRail } from './useServerRail';
@@ -53,6 +55,10 @@ export function ServersScreen({
   voicePresenceAdapter?: VoicePresenceAdapter;
 }) {
   const insets = useSafeAreaInsets();
+  const portrait = usePortraitLayout();
+  const railWidth = portrait ? 88 : 64;
+  const viewportWidth = useWindowDimensions().width;
+  const compact = !portrait && viewportWidth < 600;
   const { view, server, channel } = useLocalSearchParams<{
     view?: string;
     server?: string;
@@ -113,13 +119,15 @@ export function ServersScreen({
           collapsable={false}
           style={[
             railStyles.content,
+            { marginLeft: railWidth },
+            compact && { marginLeft: 0 },
             rail.expanded && Platform.OS === 'android' && Number(Platform.Version) >= 31
               ? { filter: [{ blur: 6 }] }
               : undefined,
           ]}
           pointerEvents={rail.expanded ? 'none' : 'auto'}
           importantForAccessibility={rail.expanded ? 'no-hide-descendants' : 'auto'}>
-          {!viewingChannel && (
+          {!portrait && !server && view !== 'create' && (
             <DashboardReveal stage={0} style={styles.header}>
               <View style={styles.identity}>
                 <Text style={styles.brand}>Discordia</Text>
@@ -142,8 +150,6 @@ export function ServersScreen({
                 unreadAdapter={unreadAdapter}
                 back={backToServer}
               />
-            ) : view === 'create' ? (
-              <CreateServer cancel={back} created={created} />
             ) : server ? (
               <ServerDetails
                 navigationExpanded={rail.expanded}
@@ -159,40 +165,57 @@ export function ServersScreen({
                 refreshSession={mobileGatewaySession.refresh}
               />
             ) : (
-              <View style={styles.content}>
-                <DashboardReveal stage={260} ordinaryEntrance>
-                  <Text accessibilityRole="header" style={styles.subtitle}>
-                    Empezá a conversar
-                  </Text>
-                </DashboardReveal>
-                <DashboardReveal stage={420} ordinaryEntrance>
-                  <Text style={styles.text}>
-                    Elegí un servidor en la barra lateral para empezar a chatear.
-                  </Text>
-                  <Text style={styles.hint}>
-                    Para crear uno, usá el botón + de la barra lateral.
-                  </Text>
-                </DashboardReveal>
+              <View style={portrait ? styles.portraitWelcome : styles.content}>
+                <View style={portrait && styles.portraitWelcomeCard}>
+                  <DashboardReveal stage={260} ordinaryEntrance>
+                    <Text accessibilityRole="header" style={styles.subtitle}>
+                      Empezá a conversar
+                    </Text>
+                  </DashboardReveal>
+                  <DashboardReveal stage={420} ordinaryEntrance>
+                    <Text style={styles.text}>
+                      Elegí un servidor para empezar a chatear.
+                    </Text>
+                    <Text style={styles.hint}>
+                      {portrait
+                        ? 'Usá + en la barra lateral para crear uno.'
+                        : 'Abrí Servidores y usá + para crear uno.'}
+                    </Text>
+                  </DashboardReveal>
+                </View>
               </View>
             )}
           </MotionView>
+          {compact && (
+            <MobileBottomNavigation
+              active="servers"
+              allowActivePress
+              navigate={destination =>
+                destination === 'servers' ? rail.expand() : profile()
+              }
+            />
+          )}
         </View>
-        <ServerRail
-          reader={profileReader}
-          rail={rail}
-          list={list}
-          unread={unread}
-          user={user}
-          selected={server}
-          open={id =>
-            router.replace({
-              pathname: '/home',
-              params: { server: id, view: undefined, channel: undefined },
-            })
-          }
-          create={create}
-          profile={profile}
-        />
+        {view === 'create' && <CreateServer cancel={back} created={created} />}
+        {(!compact || rail.expanded) && (
+          <ServerRail
+            railWidth={railWidth}
+            reader={profileReader}
+            rail={rail}
+            list={list}
+            unread={unread}
+            user={user}
+            selected={server}
+            open={id =>
+              router.replace({
+                pathname: '/home',
+                params: { server: id, view: undefined, channel: undefined },
+              })
+            }
+            create={create}
+            profile={profile}
+          />
+        )}
       </View>
     </SafeAreaView>
   );
