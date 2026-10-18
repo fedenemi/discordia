@@ -1,3 +1,5 @@
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+import { MotionModal as Modal } from '../../components/ui/MotionModal';
 import {
   getActiveSession,
   subscribeToSession,
@@ -22,15 +24,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-} from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
 import { ServerButton } from './ServerControls';
 import { rolesPanelStyles as styles } from './rolesPanel.styles';
 
