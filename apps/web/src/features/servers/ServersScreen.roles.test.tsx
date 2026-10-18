@@ -85,7 +85,6 @@ describe('Web role wiring from the existing server-detail route', () => {
     );
     await screen.findByRole('heading', { name: 'Role community' });
     openServerManagement('Roles y permisos');
-    fireEvent.click(screen.getByRole('button', { name: 'Roles' }));
     const catalog = within(
       screen.getByRole('region', { name: 'Catálogo de roles' }),
     );
@@ -103,9 +102,9 @@ describe('Web role wiring from the existing server-detail route', () => {
       expect.any(AbortSignal),
     );
     expect(screen.getByRole('button', { name: 'Crear rol' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar roles' }));
+    expect(screen.queryByRole('button', { name: 'Cerrar roles' })).toBeNull();
     expect(
-      screen.getByRole('heading', { name: 'Role community' }),
+      screen.getByRole('heading', { name: 'Administrar servidor' }),
     ).toBeInTheDocument();
     expect(window.location.hash).toBe(`#server/${serverId}`);
     fireEvent.click(
