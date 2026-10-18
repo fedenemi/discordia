@@ -1,4 +1,4 @@
-import { MotionModal as Modal } from '../../components/ui/MotionModal';
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { theme } from '../../components/ui/theme';
 import { useState } from 'react';
 import {
@@ -6,10 +6,11 @@ import {
   useServerModeration,
   type ModerationAdapter,
 } from '@discordia/shared';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { getMobileModerationAdapter } from '../../core/mobileModerationAdapter';
 import { ServerButton } from './ServerControls';
-import { BanCatalog, RevokeBanModal, useBanCatalogFocus } from './BanCatalog';
+import { admin, MemberAvatar } from './AdministrationUI';
+import { BanCatalog, useBanCatalogFocus } from './BanCatalog';
 
 type Props = {
   serverId: string;
@@ -20,123 +21,66 @@ type Props = {
 type State = ReturnType<typeof useServerModeration>;
 
 export function ModerationPanel(props: Props) {
-  const [opened, setOpened] = useState(false);
-  const [open, setOpen] = useState(false);
-  return (
-    <View>
-      {props.enabled && (
-        <ServerButton
-          title="Moderación"
-          onPress={() => {
-            setOpened(true);
-            setOpen(true);
-          }}
-        />
-      )}
-      {opened && (
-        <ModerationWorkspace {...props} open={open} close={() => setOpen(false)} />
-      )}
-    </View>
-  );
+  return <ModerationWorkspace {...props} />;
 }
 
-/** Preserve the shared owner when either modal closes; an uncertain dispatched
- * command remains frozen until reconciliation, exact retry, or login retirement.
+/** Keep the Shared command owner mounted across section and confirmation views.
+ * Inline confirmations never replace or retry an uncertain captured command.
  */
 function ModerationWorkspace({
-  open,
-  close,
   adapter = getMobileModerationAdapter(),
   ...props
-}: Props & { open: boolean; close: () => void }) {
+}: Props) {
   const [section, setSection] = useState<'members' | 'bans'>('members');
   const state = useServerModeration(
     props.serverId,
     adapter,
     props.enabled,
     props.refreshNavigation,
-    open && section === 'bans',
+    section === 'bans',
   );
-  const catalogVisible = open && section === 'bans' && state.available;
-  useBanCatalogFocus(catalogVisible && !state.revoke.selected, state.bans.refresh);
-  const visible = open && props.enabled;
-  return (
-    <>
-      <Modal
-        visible={
-          visible && !state.ban.selected && !state.revoke.selected && !state.mute.selected
-        }
-        animationType="slide"
-        onRequestClose={close}>
-        <RosterPanel
-          state={state}
-          close={close}
-          section={section}
-          setSection={setSection}
-        />
-      </Modal>
-      <RevokeBanModal
-        state={state}
-        visible={visible && state.available}
-        closePanel={close}
-      />
-      <MuteModal state={state} visible={visible && state.available} close={close} />
-      <Modal
-        visible={visible && state.available && Boolean(state.ban.selected)}
-        animationType="slide"
-        onRequestClose={() => {
-          if (!state.ban.busy) {
-            if (state.ban.uncertain) close();
-            else state.ban.cancel();
-          }
-        }}>
-        <BanConfirmation state={state} close={close} />
-      </Modal>
-    </>
+  useBanCatalogFocus(
+    section === 'bans' && state.available && !state.revoke.selected,
+    state.bans.refresh,
   );
+  return <RosterPanel state={state} section={section} setSection={setSection} />;
 }
 
 function RosterPanel({
   state,
-  close,
   section,
   setSection,
 }: {
   state: State;
-  close: () => void;
   section: 'members' | 'bans';
   setSection: (section: 'members' | 'bans') => void;
 }) {
   return (
-    <ScrollView contentContainerStyle={styles.panel}>
-      <Text accessibilityRole="header" style={styles.title}>
-        Moderación de miembros
-      </Text>
-      <ServerButton
-        title="Cerrar moderación"
-        onPress={close}
-        disabled={state.ban.busy || state.revoke.busy || state.mute.busy}
-      />
+    <View style={admin.workspace}>
       {!state.available ? (
         <Text accessibilityRole="alert" style={styles.error}>
           La moderación ya no está disponible. Actualizá el servidor.
         </Text>
       ) : (
-        <View style={styles.group}>
-          <ServerButton
-            title="Miembros"
-            disabled={Boolean(
-              state.ban.selected || state.revoke.selected || state.mute.selected,
-            )}
-            onPress={() => setSection('members')}
-          />
-          <ServerButton
-            title="Baneos activos"
-            disabled={Boolean(
-              state.ban.selected || state.revoke.selected || state.mute.selected,
-            )}
-            onPress={() => setSection('bans')}
-          />
+        <View style={admin.workspace}>
+          <View style={admin.wrap}>
+            <ServerButton
+              title="Miembros"
+              selected={section === 'members'}
+              disabled={Boolean(
+                state.ban.selected || state.revoke.selected || state.mute.selected,
+              )}
+              onPress={() => setSection('members')}
+            />
+            <ServerButton
+              title="Baneos activos"
+              selected={section === 'bans'}
+              disabled={Boolean(
+                state.ban.selected || state.revoke.selected || state.mute.selected,
+              )}
+              onPress={() => setSection('bans')}
+            />
+          </View>
           {section === 'members' ? (
             <ModerationMembers state={state} />
           ) : (
@@ -154,7 +98,7 @@ function RosterPanel({
           {state.mute.notice}
         </Text>
       )}
-    </ScrollView>
+    </View>
   );
 }
 
@@ -172,10 +116,6 @@ function RosterFeedback({ state }: { state: State }) {
   const members = state.members;
   return (
     <View style={styles.group}>
-      <Text style={styles.text}>
-        Elegí un miembro para aplicar o levantar un mute temporal, o banearlo. Los
-        permisos y la jerarquía determinan las acciones disponibles.
-      </Text>
       {members.loading && (
         <Text accessibilityLiveRegion="polite" style={styles.text}>
           Cargando miembros…
@@ -205,11 +145,13 @@ function RosterControls({ state }: { state: State }) {
   const locked = moderationLocked(state);
   return (
     <>
-      <ServerButton
-        title="Actualizar miembros"
-        disabled={members.loading || locked}
-        onPress={() => void members.refresh()}
-      />
+      {(members.error || members.stale) && (
+        <ServerButton
+          title="Reintentar miembros"
+          disabled={members.loading || locked}
+          onPress={() => void members.refresh()}
+        />
+      )}
       {members.namesError && (
         <ServerButton
           title="Reintentar nombres"
@@ -224,58 +166,125 @@ function RosterControls({ state }: { state: State }) {
           onPress={members.loadMore}
         />
       )}
-      {members.loaded && (
-        <Text style={styles.text}>
-          {members.nextCursor
-            ? 'Lista parcial; hay más miembros.'
-            : 'Fin de las páginas disponibles.'}
-        </Text>
-      )}
     </>
   );
 }
 
 function MemberRows({ state }: { state: State }) {
+  const [query, setQuery] = useState('');
   const members = state.members;
   const locked = moderationLocked(state);
+  const pending = Boolean(state.ban.selected || state.mute.selected);
+  const rows = members.members.filter(
+    member =>
+      (member.displayName ?? 'Nombre no disponible')
+        .toLocaleLowerCase('es')
+        .includes(query.toLocaleLowerCase('es')) ||
+      member.membershipId === state.mute.selected?.membershipId ||
+      member.userId === state.ban.selected?.userId,
+  );
   return (
-    <>
-      {members.members.map(member => (
-        <View key={member.membershipId} style={styles.member}>
-          <Text style={styles.name}>{member.displayName ?? 'Nombre no disponible'}</Text>
-          <Text selectable style={styles.identity}>
-            {member.userId}
-          </Text>
-          {member.currentMute && (
-            <Text style={styles.text}>
-              Mute vigente hasta{' '}
-              {new Date(member.currentMute.expiresAt).toLocaleString('es-AR')}
-            </Text>
-          )}
-          {member.userId !== getActiveSession()?.identity.userId && (
-            <View style={styles.group}>
-              <ServerButton
-                title={member.currentMute ? 'Levantar mute' : 'Aplicar mute'}
-                accessibilityLabel={`${member.currentMute ? 'Levantar mute de' : 'Aplicar mute a'} ${member.displayName ?? member.userId}`}
-                disabled={
-                  !member.displayName || locked || members.loading || members.stale
-                }
-                onPress={() => state.mute.select(member)}
-              />
-              <ServerButton
-                title="Banear"
-                accessibilityLabel={`Banear a ${member.displayName ?? member.userId}`}
-                destructive
-                disabled={
-                  !member.displayName || locked || members.loading || members.stale
-                }
-                onPress={() => state.ban.select(member)}
-              />
-            </View>
-          )}
-        </View>
+    <View style={admin.workspace}>
+      <TextInput
+        accessibilityLabel="Buscar miembro para moderar"
+        placeholder="Buscar miembro"
+        value={query}
+        onChangeText={setQuery}
+        editable={!pending && !locked}
+        style={admin.input}
+        placeholderTextColor="#A6A6B8"
+      />
+      {rows.map(member => (
+        <ModerationMemberCard
+          key={member.membershipId}
+          member={member}
+          state={state}
+          locked={locked || pending}
+        />
       ))}
-    </>
+      {members.loaded && !rows.length && (
+        <Text style={admin.muted}>
+          No hay miembros que coincidan en la lista cargada.
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function ModerationMemberCard({
+  member,
+  state,
+  locked,
+}: {
+  member: State['members']['members'][number];
+  state: State;
+  locked: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const muting = state.mute.selected?.membershipId === member.membershipId;
+  const banning = state.ban.selected?.userId === member.userId;
+  const open = expanded || muting || banning;
+  return (
+    <View style={admin.card}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={member.displayName ?? 'Nombre no disponible'}
+        accessibilityState={{ expanded: open, disabled: locked }}
+        disabled={locked}
+        onPress={() => setExpanded(value => !value)}
+        style={[admin.row, { minHeight: 48 }]}>
+        <MemberAvatar name={member.displayName ?? '?'} />
+        <Text style={[admin.body, admin.grow]}>
+          {member.displayName ?? 'Nombre no disponible'}
+        </Text>
+        <Text style={admin.muted}>{open ? '⌃' : '⌄'}</Text>
+      </Pressable>
+      {member.currentMute && (
+        <Text style={admin.badge}>
+          Silenciado hasta{' '}
+          {new Date(member.currentMute.expiresAt).toLocaleString('es-AR')}
+        </Text>
+      )}
+      {open && (
+        <View style={admin.divider}>
+          {member.userId !== getActiveSession()?.identity.userId && (
+            <ModerationMemberActions member={member} state={state} locked={locked} />
+          )}
+          {muting && <MuteConfirmation state={state} />}
+          {banning && <BanConfirmation state={state} />}
+        </View>
+      )}
+    </View>
+  );
+}
+
+function ModerationMemberActions({
+  member,
+  state,
+  locked,
+}: {
+  member: State['members']['members'][number];
+  state: State;
+  locked: boolean;
+}) {
+  const disabled =
+    !member.displayName || locked || state.members.loading || state.members.stale;
+  return (
+    <View style={admin.wrap}>
+      <ServerButton
+        title={member.currentMute ? 'Levantar mute' : 'Silenciar'}
+        accessibilityLabel={`${member.currentMute ? 'Levantar mute de' : 'Silenciar a'} ${member.displayName ?? ''}`}
+        disabled={disabled}
+        onPress={() => state.mute.select(member)}
+      />
+      <ServerButton
+        title="Banear"
+        destructive
+        accessibilityLabel={`Banear a ${member.displayName ?? ''}`}
+        disabled={disabled}
+        onPress={() => state.ban.select(member)}
+      />
+    </View>
   );
 }
 
@@ -290,117 +299,87 @@ function moderationLocked(state: State) {
   );
 }
 
-function MuteModal({
-  state,
-  visible,
-  close,
-}: {
-  state: State;
-  visible: boolean;
-  close: () => void;
-}) {
+function MuteConfirmation({ state }: { state: State }) {
   const mute = state.mute;
   const applying = mute.action === 'apply';
   return (
-    <Modal
-      visible={visible && Boolean(mute.selected)}
-      animationType="slide"
-      onRequestClose={() => {
-        if (!mute.busy) {
-          if (mute.uncertain) close();
-          else mute.cancel();
-        }
-      }}>
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.panel}>
-        <Text accessibilityRole="header" style={styles.title}>
-          {applying ? 'Aplicar mute temporal' : 'Levantar mute temporal'}
-        </Text>
-        <Text style={styles.name}>Miembro: {mute.selected?.displayName}</Text>
-        {applying ? (
-          <TextInput
-            accessibilityLabel="Duración del mute en minutos"
-            accessibilityHint="Ingresá una duración mayor que cero"
-            keyboardType="numeric"
-            value={mute.duration}
-            editable={!mute.busy && !mute.uncertain}
-            onChangeText={mute.setDuration}
-            style={styles.input}
-          />
-        ) : (
-          <Text style={styles.text}>
-            Vigente hasta{' '}
-            {mute.selected?.currentMute
-              ? new Date(mute.selected.currentMute.expiresAt).toLocaleString('es-AR')
-              : 'una fecha no disponible'}
-            .
-          </Text>
-        )}
-        {Boolean(mute.error) && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {mute.error}
-          </Text>
-        )}
-        {mute.busy && (
-          <Text accessibilityLiveRegion="polite" style={styles.text}>
-            Consultando la acción…
-          </Text>
-        )}
-        {!mute.uncertain && (
-          <ServerButton title="Cancelar" disabled={mute.busy} onPress={mute.cancel} />
-        )}
-        {applying && mute.uncertain && (
-          <ServerButton
-            title="Consultar estado"
-            disabled={mute.busy}
-            onPress={() => void mute.reconcile()}
-          />
-        )}
-        <ServerButton
-          title={
-            mute.busy
-              ? 'Esperando…'
-              : mute.uncertain
-                ? 'Reintentar la misma acción'
-                : applying
-                  ? 'Aplicar mute'
-                  : 'Levantar mute'
-          }
-          destructive={!applying}
-          disabled={mute.busy}
-          onPress={() => void mute.submit()}
+    <View style={admin.divider}>
+      <Text accessibilityRole="header" style={styles.title}>
+        {applying ? 'Aplicar mute temporal' : 'Levantar mute temporal'}
+      </Text>
+      <Text style={styles.name}>Miembro: {mute.selected?.displayName}</Text>
+      {applying ? (
+        <TextInput
+          accessibilityLabel="Duración del mute en minutos"
+          accessibilityHint="Ingresá una duración mayor que cero"
+          keyboardType="numeric"
+          value={mute.duration}
+          editable={!mute.busy && !mute.uncertain}
+          onChangeText={mute.setDuration}
+          style={styles.input}
         />
-        {mute.uncertain && (
-          <ServerButton
-            title="Cerrar y resolver después"
-            disabled={mute.busy}
-            onPress={close}
-          />
-        )}
-      </ScrollView>
-    </Modal>
+      ) : (
+        <Text style={styles.text}>
+          Vigente hasta{' '}
+          {mute.selected?.currentMute
+            ? new Date(mute.selected.currentMute.expiresAt).toLocaleString('es-AR')
+            : 'una fecha no disponible'}
+          .
+        </Text>
+      )}
+      {Boolean(mute.error) && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {mute.error}
+        </Text>
+      )}
+      {mute.busy && (
+        <Text accessibilityLiveRegion="polite" style={styles.text}>
+          Consultando la acción…
+        </Text>
+      )}
+      {!mute.uncertain && (
+        <ServerButton title="Cancelar" disabled={mute.busy} onPress={mute.cancel} />
+      )}
+      {applying && mute.uncertain && (
+        <ServerButton
+          title="Consultar estado"
+          disabled={mute.busy}
+          onPress={() => void mute.reconcile()}
+        />
+      )}
+      <ServerButton
+        title={
+          mute.busy
+            ? 'Esperando…'
+            : mute.uncertain
+              ? 'Reintentar la misma acción'
+              : applying
+                ? 'Aplicar mute'
+                : 'Levantar mute'
+        }
+        destructive={!applying}
+        disabled={mute.busy}
+        onPress={() => void mute.submit()}
+      />
+    </View>
   );
 }
 
-function BanConfirmation({ state, close }: { state: State; close: () => void }) {
+function BanConfirmation({ state }: { state: State }) {
   const ban = state.ban;
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.panel}>
+    <View style={admin.divider}>
       <Text accessibilityRole="header" style={styles.title}>
         Confirmar baneo
       </Text>
       <Text style={styles.name}>Vas a banear a {ban.selected?.displayName}.</Text>
-      <Text selectable style={styles.identity}>
-        {ban.selected?.userId}
-      </Text>
       <Text style={styles.text}>
         Perderá acceso al servidor y no podrá volver con invitaciones mientras el baneo
         esté activo. La acción afecta al usuario aunque salga y vuelva a unirse.
       </Text>
       <BanReason state={state} />
-      <BanActions state={state} close={close} />
-    </ScrollView>
+      <BanActions state={state} />
+    </View>
   );
 }
 
@@ -421,7 +400,6 @@ function BanReason({ state }: { state: State }) {
         editable={!ban.busy && !ban.uncertain}
         style={styles.input}
       />
-      <Text style={styles.text}>Hasta 500 caracteres.</Text>
       {Boolean(ban.error) && (
         <Text accessibilityRole="alert" style={styles.error}>
           {ban.error}
@@ -436,7 +414,7 @@ function BanReason({ state }: { state: State }) {
   );
 }
 
-function BanActions({ state, close }: { state: State; close: () => void }) {
+function BanActions({ state }: { state: State }) {
   const ban = state.ban;
   return (
     <>
@@ -462,13 +440,6 @@ function BanActions({ state, close }: { state: State; close: () => void }) {
         disabled={ban.busy}
         onPress={() => void ban.submit()}
       />
-      {ban.uncertain && (
-        <ServerButton
-          title="Cerrar y resolver después"
-          disabled={ban.busy}
-          onPress={close}
-        />
-      )}
     </>
   );
 }
@@ -480,10 +451,10 @@ const styles = StyleSheet.create({
     gap: 12,
     backgroundColor: theme.colors.surface,
   },
-  group: { gap: 12 },
-  title: { color: theme.colors.text, fontSize: 24, fontWeight: '700' },
-  name: { color: theme.colors.text, fontSize: 18, fontWeight: '600' },
-  text: { color: theme.colors.muted, fontSize: 16, lineHeight: 24 },
+  group: { gap: 8 },
+  title: { color: theme.colors.text, fontSize: 18, fontWeight: '700' },
+  name: { color: theme.colors.text, fontSize: 15, fontWeight: '600' },
+  text: { color: theme.colors.muted, fontSize: 14, lineHeight: 21 },
   identity: { color: theme.colors.muted, fontSize: 13 },
   error: { color: '#FFB5BE', fontSize: 16 },
   member: {
@@ -495,7 +466,7 @@ const styles = StyleSheet.create({
   input: {
     color: theme.colors.text,
     backgroundColor: theme.colors.surface,
-    minHeight: 100,
+    minHeight: 64,
     padding: 12,
     borderWidth: 1,
     borderColor: '#6E6B92',
