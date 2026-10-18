@@ -26,6 +26,7 @@ type Props = {
   open: (id: string) => void;
   create: () => void;
   profile: () => void;
+  railWidth?: number;
 };
 
 function Portrait({
@@ -91,7 +92,11 @@ function RailServers({
           accessibilityRole="button"
           accessibilityLabel={`Ir a ${server.name}${unread.snapshots[server.id]?.hasUnread ? ', mensajes sin leer' : ''}`}
           accessibilityState={{ selected: server.id === selected }}
-          style={[styles.row, server.id === selected && styles.selected]}
+          style={[
+            styles.row,
+            styles.serverCard,
+            server.id === selected && styles.selected,
+          ]}
           onPress={() => rail.select(server.id, () => open(server.id))}>
           <Portrait
             name={server.name}
@@ -130,7 +135,7 @@ function RailAccount({
   const { state, retry } = useOwnProfile(reader);
   useRefreshAfterFirstFocus(retry);
   const { fontScale = 1 } = useWindowDimensions();
-  const height = 96 * Math.max(1, fontScale);
+  const height = 56 * Math.max(1, fontScale);
   const name = state.status === 'ready' ? state.profile.displayName : user.displayName;
   const edit = () => {
     rail.close();
@@ -162,43 +167,64 @@ function RailAccount({
   );
 }
 
-function RailBackground({ expanded, width }: { expanded: boolean; width: number }) {
-  const slide = useRailTransform(expanded ? 0 : -(width - 64), 'translateX', 180);
+function RailBackground({
+  expanded,
+  width,
+  railWidth,
+}: {
+  expanded: boolean;
+  width: number;
+  railWidth: number;
+}) {
+  const slide = useRailTransform(expanded ? 0 : -(width - railWidth), 'translateX', 180);
   return (
     <View
       pointerEvents="none"
       importantForAccessibility="no-hide-descendants"
       style={styles.background}>
-      <Animated.View style={[styles.extension, { width: width - 64 }, slide]} />
-      <View style={styles.base} />
+      <Animated.View
+        style={[styles.extension, { left: railWidth, width: width - railWidth }, slide]}
+      />
+      <View
+        style={[styles.base, { width: railWidth, borderRightWidth: expanded ? 0 : 1 }]}
+      />
     </View>
   );
 }
 
 export function ServerRail(props: Props) {
-  const { rail } = props;
+  const { rail, railWidth = 64 } = props;
   const { width } = useWindowDimensions();
+  const expandedWidth = Math.min(344, width - 32);
   return (
     <>
       {rail.expanded && (
         <Pressable
           accessible={false}
           importantForAccessibility="no-hide-descendants"
-          style={styles.backdrop}
+          style={[styles.backdrop, { left: railWidth }]}
           onPress={rail.close}
         />
       )}
       <View
         pointerEvents="box-none"
-        style={[styles.panel, { width: Math.min(280, width - 32) }]}
+        style={[styles.panel, { width: expandedWidth }]}
         accessibilityViewIsModal={rail.expanded}
         {...rail.panHandlers}>
-        <RailBackground expanded={rail.expanded} width={Math.min(280, width - 32)} />
+        <RailBackground
+          expanded={rail.expanded}
+          width={expandedWidth}
+          railWidth={railWidth}
+        />
         <DashboardReveal
           stage={0}
           style={[
             styles.container,
-            { width: rail.expanded ? Math.min(280, width - 32) : 64 },
+            {
+              width: rail.expanded ? expandedWidth : railWidth,
+              paddingLeft: (railWidth - 48) / 2,
+              paddingRight: rail.expanded ? 12 : (railWidth - 48) / 2,
+            },
           ]}>
           <Pressable
             accessibilityRole="button"
