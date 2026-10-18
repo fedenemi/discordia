@@ -1,0 +1,510 @@
+.servers-shell:has(.server-rail) {
+  --rail-width: 96px;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.server-rail {
+  position: relative;
+  width: var(--rail-width);
+  border: 0;
+  background: #21182f;
+  z-index: 51;
+}
+/* The panel's far border is clipped while collapsed. Draw the rail boundary
+   on its reserved column so it stays visible beside the channel navigation. */
+.server-rail::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 2;
+  width: 2px;
+  background: linear-gradient(180deg, #a18acf99, #6c5488, #8673b180);
+  box-shadow: 4px 0 12px #05061155;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+.server-rail[data-expanded='true']::after {
+  opacity: 0;
+}
+.servers-shell .rail-panel {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(344px, calc(100vw - 32px));
+  height: 100dvh;
+  padding: 8px calc((var(--rail-width) - 48px) / 2);
+  padding-right: calc((var(--rail-width) - 64px) / 2);
+  gap: 8px;
+  overflow: visible;
+  clip-path: inset(0 calc(100% - var(--rail-width)) 0 0);
+  transition: clip-path 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  border-right: 1px solid #6f588c;
+  background: linear-gradient(180deg, #302342, #21182f 55%, #17111f);
+  touch-action: pan-y;
+}
+.server-rail[data-expanded='true'] .rail-panel {
+  clip-path: inset(-32px);
+  box-shadow: 12px 0 36px #0005;
+}
+.rail-backdrop {
+  position: fixed;
+  inset: 0 0 0 var(--rail-width);
+  z-index: 50;
+  background: #07081255;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.servers-shell .rail-panel button {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  width: 48px;
+  min-height: 48px;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  transform: none;
+}
+.servers-shell .rail-panel button[hidden] {
+  display: none;
+}
+.servers-shell .rail-panel button:focus-visible {
+  outline: none;
+}
+.rail-panel button:focus-visible > :first-child {
+  outline: 3px solid var(--color-brand);
+  outline-offset: -3px;
+  border-radius: 12px;
+}
+.rail-portrait,
+.rail-panel button > span:first-child,
+.rail-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  min-height: 48px;
+  flex-shrink: 0;
+  font-size: 18px;
+  font-weight: 750;
+  border-radius: 14px;
+}
+.rail-portrait {
+  height: 48px;
+  overflow: hidden;
+  background: var(--color-brand-soft);
+  transition: transform 120ms ease;
+}
+.rail-portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.rail-panel .rail-label {
+  min-width: 0;
+  width: auto;
+  flex: 1;
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  display: none;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+.server-rail[data-expanded='true'] .rail-label {
+  display: block;
+  opacity: 1;
+}
+.rail-panel button[aria-current='page'] .rail-portrait {
+  box-shadow: inset 0 0 0 2px var(--color-brand);
+}
+.rail-panel .rail-home {
+  background: var(--color-action);
+}
+.rail-search {
+  position: relative;
+  flex-shrink: 0;
+  min-height: 48px;
+  width: 100%;
+}
+.rail-search-symbol {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  color: #c9c4ff;
+  pointer-events: none;
+}
+.rail-search input {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px 10px 48px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-input);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 14px;
+}
+.rail-search input::placeholder {
+  color: var(--color-muted);
+}
+.rail-search:focus-within {
+  border-radius: 12px;
+  outline: 3px solid var(--color-brand);
+  outline-offset: -3px;
+}
+.rail-search input:focus-visible {
+  outline: none;
+}
+.rail-panel .rail-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  flex: 1;
+  gap: 8px;
+}
+.rail-list p {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rail-panel .rail-feedback {
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+}
+.rail-panel .rail-feedback > .rail-label {
+  flex-shrink: 0;
+}
+.rail-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex-shrink: 0;
+  padding-bottom: 16px;
+}
+.rail-divider {
+  display: block;
+  width: 64px;
+  height: 1px;
+  margin-left: -8px;
+  flex-shrink: 0;
+  background: var(--color-border);
+}
+.server-rail[data-expanded='true'] .rail-divider {
+  width: calc(100% + 8px);
+}
+.rail-call-divider:not(:has(+ .voice-connection--rail)) {
+  display: none;
+}
+.servers-shell .rail-panel .rail-footer > .rail-card-button,
+.rail-panel .rail-footer .rail-card-button > .rail-card-surface {
+  min-height: 56px;
+}
+.rail-account {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 44px 44px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 56px;
+  padding: 4px 0;
+}
+.rail-account::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 -8px;
+  z-index: -1;
+  width: 64px;
+  border: 1px solid #aaa1ff26;
+  border-radius: 14px;
+  background: linear-gradient(125deg, #30304b, #202235);
+}
+.server-rail[data-expanded='true'] .rail-account::before {
+  width: calc(100% + 8px);
+}
+.rail-user-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  color: #c9c4ff;
+}
+.rail-account-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  visibility: hidden;
+  font-size: 14px;
+  font-weight: 600;
+}
+.server-rail[data-expanded='true'] .rail-account-name {
+  visibility: visible;
+}
+.rail-logout-error {
+  grid-column: 1 / -1;
+  margin: 4px 0;
+  color: var(--color-danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rail-unread {
+  position: absolute;
+  top: 2px;
+  left: 38px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--color-surface);
+  border-radius: 50%;
+  background: #b9b6ff;
+}
+@media (hover: hover) and (pointer: fine) {
+  .rail-panel button:hover .rail-portrait {
+    transform: scale(1.05);
+  }
+}
+.rail-panel button[data-pressing='true'] .rail-portrait {
+  transform: scale(0.92);
+}
+@media (max-width: 1099px) {
+  .servers-shell:has(.server-rail) {
+    --rail-width: 88px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .servers-shell .rail-panel,
+  .rail-panel .rail-label,
+  .rail-portrait {
+    transition: none;
+  }
+  .rail-panel button:is(:hover, [data-pressing='true']) .rail-portrait {
+    transform: none;
+  }
+}
+
+.server-rail[data-expanded='true'] .rail-panel button {
+  width: 100%;
+}
+.rail-panel .rail-list,
+.rail-panel .rail-footer {
+  width: 48px;
+}
+.servers-shell .rail-panel .rail-footer {
+  width: 100%;
+}
+.server-rail[data-expanded='true'] :is(.rail-list, .rail-footer) {
+  width: 100%;
+}
+
+.servers-shell .rail-account > button.rail-edit {
+  z-index: 1;
+  justify-content: center;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  color: var(--color-brand);
+}
+.servers-shell .rail-panel .rail-account .rail-edit:is(:hover, :active) {
+  background: transparent;
+  transform: none;
+}
+.servers-shell .rail-panel .rail-account .rail-edit:focus-visible {
+  outline: 3px solid var(--color-brand);
+  outline-offset: -3px;
+}
+
+/* Keep real overflow room inside the scrollport for tilted edges and shadows.
+   Negative horizontal margins preserve the stationary icon and hit positions;
+   only the expanded panel permits that presentation outside its own border. */
+.servers-shell .rail-panel .rail-list {
+  width: calc(100% + 64px);
+  margin: 0 -32px;
+  padding: 24px 32px;
+  gap: 12px;
+}
+.servers-shell .rail-panel .rail-card-button {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 64px;
+  background: transparent;
+  transform: none;
+}
+.servers-shell .rail-panel .rail-card-button:is(:hover, :active) {
+  z-index: 1;
+  background: transparent;
+  transform: none;
+}
+.rail-panel .rail-card-button > .rail-card-surface {
+  --card-background: linear-gradient(125deg, #30304b, #202235);
+  --card-shadow:
+    inset 0 0 0 1px #aaa1ff26, inset 0 1px #ffffff0d, 0 3px 8px #06071433;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding-right: 12px;
+  border-radius: 16px;
+  transform-origin: 24px center;
+  transition: transform 160ms var(--ease-out);
+  pointer-events: none;
+}
+.rail-card-surface::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 -8px;
+  z-index: -1;
+  width: 64px;
+  border-radius: inherit;
+  background: var(--card-background);
+  box-shadow: var(--card-shadow);
+  transition: box-shadow 160ms var(--ease-out);
+}
+.server-rail[data-expanded='true'] .rail-card-surface {
+  transform-origin: center;
+}
+.server-rail[data-expanded='true'] .rail-card-surface::before {
+  width: calc(100% + 8px);
+}
+.rail-panel .rail-card-surface > .rail-label {
+  display: block;
+  visibility: hidden;
+}
+.rail-list .rail-card-surface > .rail-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.server-rail[data-expanded='true'] .rail-card-surface > .rail-label {
+  visibility: visible;
+}
+.rail-card-button[aria-current='page'] .rail-card-surface {
+  --card-shadow:
+    inset 0 0 0 1px #aaa1ff99, inset 0 1px #ffffff1a, 0 3px 12px #07081255;
+}
+.rail-card-button:focus-visible .rail-card-surface {
+  outline: 3px solid var(--color-brand);
+  outline-offset: -3px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .servers-shell .rail-panel .rail-account .rail-edit:hover {
+    color: #f0edff;
+    background: linear-gradient(125deg, #454064, #33304e);
+    box-shadow:
+      inset 0 0 0 1px #bdb5ff99,
+      inset 0 1px #ffffff26,
+      0 3px 8px #06071433;
+  }
+  .servers-shell .rail-panel .rail-account .rail-sign-out:hover {
+    color: #ff6b7d;
+  }
+  .rail-panel .rail-footer > .rail-card-button:hover .rail-card-surface {
+    --card-background: linear-gradient(125deg, #454064, #33304e);
+    --card-shadow:
+      inset 0 0 0 1px #bdb5ff99, inset 0 1px #ffffff26, 0 3px 8px #06071433;
+  }
+  .rail-footer > .rail-card-button:hover .rail-user-icon {
+    color: #f0edff;
+  }
+  .rail-list .rail-card-button:hover .rail-card-surface {
+    transform: perspective(850px) translateY(-6px) translateZ(24px)
+      rotateX(var(--card-tilt-x, 0deg)) rotateY(var(--card-tilt-y, 0deg))
+      scale(1.025);
+    --card-background:
+      radial-gradient(
+        circle at var(--card-light-x, 50%) var(--card-light-y, 50%),
+        #aaa1ff55,
+        transparent 75%
+      ),
+      linear-gradient(125deg, #3c375d, #292940);
+    --card-shadow:
+      inset 0 0 0 1px #bdb5ffb3, inset 0 1px #ffffff40, 0 14px 24px #050611bb;
+  }
+  .rail-list .rail-card-button:hover .rail-portrait {
+    transform: scale(1.05);
+  }
+}
+.rail-card-button[data-pressing='true'] .rail-card-surface,
+.rail-list .rail-card-button:active .rail-card-surface {
+  transform: perspective(650px) scale(0.98);
+}
+.rail-card-button[data-pressing='true'] .rail-portrait {
+  transform: scale(0.92);
+}
+.rail-panel .rail-footer .rail-card-button .rail-portrait {
+  transform: none;
+}
+.servers-shell dialog.server-context-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(272px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid #777199;
+  border-radius: 14px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: 0 16px 48px #05061199;
+}
+.server-context-menu::backdrop {
+  background: transparent;
+}
+.server-context-menu p {
+  margin: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.server-context-name {
+  color: var(--color-muted);
+  font-weight: 600;
+}
+.server-context-menu [role='menu'] {
+  display: grid;
+  gap: 4px;
+}
+.servers-shell .rail-panel .server-context-menu button {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: transparent;
+  transform: none;
+}
+.servers-shell
+  .rail-panel
+  .server-context-menu
+  button:not(:disabled):is(:hover, :focus-visible) {
+  outline: 2px solid var(--color-brand);
+  outline-offset: -2px;
+  background: var(--color-brand-soft);
+}
+.server-context-menu [role='alert'] {
+  color: var(--color-danger);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail-card-button .rail-card-surface,
+  .rail-card-button .rail-portrait {
+    transform: none !important;
+    transition: none;
+  }
+}
