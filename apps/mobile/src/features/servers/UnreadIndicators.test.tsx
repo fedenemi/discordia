@@ -90,6 +90,7 @@ vi.mock('react-native', () => {
     );
   }
   return {
+    BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
     ActivityIndicator: host('ActivityIndicator'),
     FlatList,
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
@@ -502,7 +503,7 @@ describe('Mobile unread indicators', () => {
       secondServer.id,
       expect.any(AbortSignal),
     );
-    expect(text(view.container, 'Abrir El Refugio')).toBeDefined();
+    expect(button(view.container, 'Abrir El Refugio, actividad sin leer')).toBeDefined();
     expect(
       view.container.queryAll(
         node =>
@@ -514,7 +515,7 @@ describe('Mobile unread indicators', () => {
     await act(async () => view.unmount());
   });
 
-  it('preserves successful server badges during partial failure and retries without blocking navigation', async () => {
+  it('preserves successful server badges during partial failure without manual reads', async () => {
     adapters.servers.list.mockResolvedValue({
       servers: [firstServer, secondServer],
       nextCursor: null,
@@ -536,13 +537,16 @@ describe('Mobile unread indicators', () => {
     expect(button(view.container, 'Abrir La Taberna, actividad sin leer')).toBeDefined();
     expect(button(view.container, 'Abrir El Refugio')).toBeDefined();
 
-    await settle(() => button(view.container, 'Reintentar indicadores').props.onPress());
-
-    expect(readServer).toHaveBeenCalledTimes(4);
     expect(
-      text(view.container, 'La actividad sin leer no está disponible por el momento.'),
-    ).toBeUndefined();
-    expect(text(view.container, 'Actividad sin leer')).toBeDefined();
+      view.container.queryAll(
+        node =>
+          node.type === 'Pressable' &&
+          /Reintentar indicadores|Actualizar actividad/.test(
+            String(node.props.accessibilityLabel),
+          ),
+      ),
+    ).toHaveLength(0);
+    expect(readServer).toHaveBeenCalledTimes(2);
 
     await act(async () => view.unmount());
   });
@@ -598,7 +602,7 @@ describe('Mobile unread indicators', () => {
     await act(async () => view.unmount());
   });
 
-  it('offers manual refresh independently from the server list request', async () => {
+  it('does not expose manual notification refresh or repeat settled reads', async () => {
     let request = 0;
     const readServer: UnreadAdapter['readServer'] = vi.fn(async id => {
       request += 1;
@@ -607,12 +611,18 @@ describe('Mobile unread indicators', () => {
     const view = await renderList({ readServer });
 
     expect(text(view.container, 'Actividad sin leer')).toBeUndefined();
-    expect(button(view.container, 'Actualizar actividad sin leer')).toBeDefined();
-    await settle(() => button(view.container, 'Actualizar indicadores').props.onPress());
-
-    expect(readServer).toHaveBeenCalledTimes(2);
+    expect(
+      view.container.queryAll(
+        node =>
+          node.type === 'Pressable' &&
+          /Actualizar actividad|Actualizar indicadores/.test(
+            String(node.props.accessibilityLabel),
+          ),
+      ),
+    ).toHaveLength(0);
+    await settle();
+    expect(readServer).toHaveBeenCalledTimes(1);
     expect(adapters.servers.list).toHaveBeenCalledTimes(1);
-    expect(text(view.container, 'Actividad sin leer')).toBeDefined();
 
     await act(async () => view.unmount());
   });
