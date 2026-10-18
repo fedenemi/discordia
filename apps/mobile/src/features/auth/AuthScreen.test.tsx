@@ -42,7 +42,8 @@ vi.mock('expo-router', () => ({
   ),
 }));
 
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   function host(name: string) {
     return function Host({
       children,
@@ -52,6 +53,7 @@ vi.mock('react-native', () => {
     };
   }
   return {
+    ...nativePresentation,
     Keyboard: { dismiss: vi.fn() },
     AccessibilityInfo: {
       addEventListener: vi.fn((event: string, handler: (enabled: boolean) => void) => {
