@@ -23,6 +23,7 @@ import {
 } from '@discordia/shared';
 
 import { App } from './App';
+import { RegistrationEnergyProvider } from './features/auth/RegistrationEnergy';
 import { consumeInvitationToken } from './features/auth/routing';
 import { loadWebConfig } from './core/config';
 import { createWebProfileUpdater } from './core/webProfileUpdater';
@@ -105,27 +106,29 @@ async function start(rootElement: HTMLElement) {
         liveAdapter={webUnreadLiveAdapter}
       >
         <WebUnreadLifecycle />
-        <App
-          login={login}
-          register={register}
-          logout={logout}
-          refreshSession={refreshSession}
-          recoveryAdapter={gatewayPasswordRecovery}
-          profileReader={gatewayProfileReader}
-          profileUpdater={gatewayProfileUpdater}
-          serversAdapter={gatewayServersAdapter}
-          rolesAdapter={gatewayRolesAdapter}
-          roleMemberNamesReader={gatewayProfileNamesReader}
-          memberRolesAdapter={gatewayRolesAdapter}
-          profileNamesReader={gatewayProfileNamesReader}
-          moderationAdapter={gatewayModerationAdapter}
-          messagesAdapter={webChannelMessagesAdapter}
-          voicePresenceAdapter={webVoicePresenceAdapter}
-          invitationsAdapter={gatewayInvitationsAdapter}
-          unreadAdapter={gatewayUnreadAdapter}
-          redeemInvitation={redeemInvitation}
-          initialInviteToken={initialInviteToken}
-        />
+        <RegistrationEnergyProvider>
+          <App
+            login={login}
+            register={register}
+            logout={logout}
+            refreshSession={refreshSession}
+            recoveryAdapter={gatewayPasswordRecovery}
+            profileReader={gatewayProfileReader}
+            profileUpdater={gatewayProfileUpdater}
+            serversAdapter={gatewayServersAdapter}
+            rolesAdapter={gatewayRolesAdapter}
+            roleMemberNamesReader={gatewayProfileNamesReader}
+            memberRolesAdapter={gatewayRolesAdapter}
+            profileNamesReader={gatewayProfileNamesReader}
+            moderationAdapter={gatewayModerationAdapter}
+            messagesAdapter={webChannelMessagesAdapter}
+            voicePresenceAdapter={webVoicePresenceAdapter}
+            invitationsAdapter={gatewayInvitationsAdapter}
+            unreadAdapter={gatewayUnreadAdapter}
+            redeemInvitation={redeemInvitation}
+            initialInviteToken={initialInviteToken}
+          />
+        </RegistrationEnergyProvider>
       </NotificationSessionProvider>
     </StrictMode>,
   );
