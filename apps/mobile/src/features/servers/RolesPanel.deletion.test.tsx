@@ -264,9 +264,7 @@ describe('Android role deletion acceptance with real Shared hooks', () => {
     expect(field.props.maxLength).toBeUndefined();
     const confirm = control(dialog, 'Confirmar eliminación');
     expect(confirm.props.accessibilityRole).toBe('button');
-    expect(confirm.props.style({ pressed: false })).toContainEqual(
-      serverStyles.destructive,
-    );
+    expect(confirm.props.style[0]).toContainEqual(serverStyles.destructive);
     expect(confirm.props.disabled).toBe(true);
     expect(confirm.props.accessibilityState).toMatchObject({ disabled: true });
     for (const text of dialog.queryAll(node => node.type === 'Text'))
