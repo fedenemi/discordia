@@ -87,6 +87,16 @@ inaccessible servers, and denied permission share a 404, so the message intentio
 says that invitations are unavailable or the caller lacks permission. It does not
 claim which hidden fact caused the rejection.
 
+The Web administration presentation uses the destination heading followed by
+searchable, expandable invitation cards. Search filters loaded invitation
+identifiers only; expanded details show expiry, uses and inline revocation.
+A dashed plus opens the compact creation form at the end of the list. Dismissing
+creation retains its draft, and the one-time link stays visible until explicitly
+forgotten or revoked. Read recovery and uncertain creation expose a metadata
+refresh; continuation remains explicit. Metadata still represents the last read,
+and search neither includes nor persists the bearer link. The shared hooks keep
+their existing authorization, validation and command semantics.
+
 ### Store a hash, reveal a link once
 
 Servers generates 32 random bytes and stores only their SHA-256 hash. The creation
