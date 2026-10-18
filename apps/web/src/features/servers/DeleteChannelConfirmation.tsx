@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import {
   useDeleteChannel,
   type ServerChannel,
@@ -22,32 +23,37 @@ export function DeleteChannelConfirmation({
   refresh,
 }: Props) {
   const form = useDeleteChannel(serverId, channel, deleted, adapter);
+  const fieldId = useId();
   const title =
     channel.kind === 'text'
       ? `¿Eliminar #${channel.name}?`
       : `¿Eliminar el canal de voz ${channel.name}?`;
   return (
     <section
-      className="server-delete-confirmation"
-      role="dialog"
-      aria-labelledby="delete-channel-title"
+      className="server-delete-confirmation channel-action-card"
+      role="region"
+      aria-labelledby={`${fieldId}-title`}
     >
-      <h2 id="delete-channel-title">{title}</h2>
-      <p>
-        El canal dejará de aparecer enseguida. Su historial se borrará en
-        segundo plano y no se podrá recuperar.
-      </p>
+      <header className="management-card-heading">
+        <p className="servers-eyebrow">ELIMINAR CANAL</p>
+        <h2 id={`${fieldId}-title`}>{title}</h2>
+        <p>
+          El canal dejará de aparecer enseguida. Su historial se borrará en
+          segundo plano y no se podrá recuperar.
+        </p>
+      </header>
       <form
+        className="management-card-body"
         onSubmit={(event) => {
           event.preventDefault();
           void form.submit();
         }}
       >
-        <label htmlFor="delete-channel-name">
+        <label htmlFor={`${fieldId}-name`}>
           Escribí <strong>{channel.name}</strong> para confirmar
         </label>
         <input
-          id="delete-channel-name"
+          id={`${fieldId}-name`}
           autoFocus
           autoComplete="off"
           value={form.confirmation}
