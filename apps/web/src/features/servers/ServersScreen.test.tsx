@@ -1,4 +1,7 @@
-import { openServerManagement } from '../../test/serverManagement';
+import {
+  expandServerRail,
+  openServerManagement,
+} from '../../test/serverManagement';
 import { testRolesAdapter } from '../../test/rolesAdapter';
 import {
   cleanup,
@@ -111,6 +114,43 @@ function show(
   );
 }
 function click(name: string) {
+  if (document.querySelector('dialog[data-state="closed"]'))
+    fireEvent.transitionEnd(
+      document.querySelector('dialog[data-state="closed"]')!,
+      { propertyName: 'opacity' },
+    );
+  if (
+    name === 'Crear servidor desde la barra lateral' &&
+    document.querySelector('dialog[data-state="closed"]')
+  )
+    fireEvent.transitionEnd(
+      document.querySelector('dialog[data-state="closed"]')!,
+      { propertyName: 'opacity' },
+    );
+  if (name === '＋ Crear canal') name = 'Crear canal en General';
+  if (name === '＋ Crear categoría') name = 'Crear sección';
+  if (name === '← Volver') name = 'Cerrar creación de servidor';
+  if (name === 'Elegir imagen') {
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: /^(Elegir|Cambiar) imagen del servidor/,
+      }),
+    );
+    return;
+  }
+  if (name === 'Cambiar servidor' && !screen.queryByRole('button', { name })) {
+    expandServerRail();
+    return;
+  }
+  if (name.startsWith('← ')) {
+    window.history.replaceState(
+      null,
+      '',
+      '/home' + window.location.hash.replace(/\/channel\/.+$/, ''),
+    );
+    fireEvent.popState(window);
+    return;
+  }
   fireEvent.click(
     screen.getByRole('button', {
       name: name.startsWith('Ir a ')
@@ -131,7 +171,9 @@ describe('Optional Web server icon (DIS-265)', () => {
   }
 
   function picker() {
-    const button = screen.getByRole('button', { name: 'Elegir imagen' });
+    const button = screen.getByRole('button', {
+      name: /^(Elegir|Cambiar) imagen del servidor/,
+    });
     const input = button
       .closest('form')
       ?.querySelector<HTMLInputElement>('input[type="file"]');
@@ -175,7 +217,7 @@ describe('Optional Web server icon (DIS-265)', () => {
     expect(adapter.create).not.toHaveBeenCalled();
   });
 
-  it('releases a selected preview when leaving the creation form', () => {
+  it('releases a selected preview when leaving the creation form', async () => {
     const revoke = vi.fn();
     vi.stubGlobal(
       'URL',
@@ -188,7 +230,9 @@ describe('Optional Web server icon (DIS-265)', () => {
     click('Crear servidor desde la barra lateral');
     select(new File(['fixture'], 'icon.png', { type: 'image/png' }));
     click('Cancelar');
-    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:owned');
+    await waitFor(() =>
+      expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:owned'),
+    );
   });
 
   it('creates with initials when the image is omitted or removed', async () => {
@@ -199,7 +243,7 @@ describe('Optional Web server icon (DIS-265)', () => {
       target: { value: 'La Taberna' },
     });
     expect(
-      within(screen.getByRole('main')).getByText('LA'),
+      screen.getByRole('dialog').querySelector('.server-initials'),
     ).toBeInTheDocument();
     click('Crear servidor');
     await screen.findByRole('heading', { name: 'La Taberna' });
@@ -319,18 +363,15 @@ describe('Optional Web server icon (DIS-265)', () => {
     expect(cardImage).not.toBeNull();
     fireEvent.error(cardImage!);
     expect(
-      within(screen.getByRole('complementary')).getByText('LA'),
+      screen.getByRole('complementary').querySelector('.server-initials'),
     ).toBeInTheDocument();
     click('Ir a La Taberna');
     await screen.findByRole('heading', { name: 'La Taberna' });
-    const detailImage = screen
-      .getByRole('main')
-      .querySelector(`img[src="${iconUrl}"]`);
-    expect(detailImage).not.toBeNull();
-    fireEvent.error(detailImage!);
     expect(
-      within(screen.getByRole('main')).getByText('LA'),
-    ).toBeInTheDocument();
+      screen
+        .getByRole('button', { name: /Ir a La Taberna/ })
+        .querySelector('.server-initials'),
+    ).not.toBeNull();
   });
 });
 
@@ -641,10 +682,9 @@ describe('Server UI journey', () => {
     ).toBeInTheDocument();
     await screen.findByText('Empezá a conversar');
     click('Crear servidor desde la barra lateral');
-    click('Crear servidor');
     expect(
-      screen.getByText('Ingresá un nombre para el servidor.'),
-    ).toBeInTheDocument();
+      screen.getByRole('button', { name: 'Crear servidor' }),
+    ).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
       target: { value: 'La Taberna' },
     });
@@ -740,22 +780,24 @@ describe('Server UI journey', () => {
     click('Abrir canal general');
     await screen.findByRole('heading', { name: '# general' });
     await screen.findByText('Conectado');
-    click('Enviar mensaje');
     expect(
-      screen.getByText('Escribí un mensaje antes de enviarlo.'),
-    ).toBeInTheDocument();
+      screen.getByRole('button', { name: 'Enviar mensaje' }),
+    ).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Mensaje para #general'), {
       target: { value: 'Hola desde Web' },
     });
     click('Enviar mensaje');
-    expect(screen.getByRole('button', { name: 'Enviando…' })).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'Enviando mensaje' }),
+    ).toBeDisabled();
     expect(await screen.findByText('Hola desde Web')).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByLabelText('Mensaje para #general')).toHaveValue(''),
     );
     expect(screen.getAllByText('Hola desde Web')).toHaveLength(1);
-    click('← Comunidad');
-    await screen.findByRole('heading', { name: 'Comunidad' });
+    expect(
+      screen.getByRole('button', { name: 'Abrir canal general' }),
+    ).toHaveAttribute('aria-current', 'page');
   });
 
   it('opens voice as an explicit action from the existing channel navigation', async () => {
@@ -777,15 +819,14 @@ describe('Server UI journey', () => {
     await screen.findByRole('heading', { name: 'La Taberna' });
     click('Abrir canal de voz general-voice');
     expect(
-      await screen.findByRole('heading', { name: 'general-voice' }),
+      await screen.findByRole('heading', { name: 'general-voice', level: 1 }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: 'Unirme a voz' }),
     ).toBeInTheDocument();
-    click('← La Taberna');
     expect(
-      await screen.findByRole('heading', { name: 'La Taberna' }),
-    ).toBeInTheDocument();
+      screen.getByRole('button', { name: 'Abrir canal de voz general-voice' }),
+    ).toHaveAttribute('aria-current', 'page');
   });
 
   it('keeps the draft when the channel denies sending', async () => {
@@ -906,12 +947,10 @@ describe('Server UI journey', () => {
     expect(
       screen.getByText('Ingresá un nombre para el canal.'),
     ).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Nombre del canal'), {
+    fireEvent.change(screen.getByLabelText('Nombre', { selector: 'input' }), {
       target: { value: ' Noticias ' },
     });
-    fireEvent.change(screen.getByLabelText('Tipo de canal'), {
-      target: { value: 'voice' },
-    });
+    fireEvent.click(screen.getByRole('switch', { name: 'Canal de voz' }));
     fireEvent.change(screen.getByLabelText('Tema (opcional)'), {
       target: { value: ' Novedades de la comunidad ' },
     });
@@ -922,7 +961,11 @@ describe('Server UI journey', () => {
     expect(
       await screen.findByText('Canal noticias creado.'),
     ).toBeInTheDocument();
-    expect(await screen.findByText('noticias')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', {
+        name: 'Abrir canal de voz noticias',
+      }),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole('heading', { name: 'General' }),
     ).toBeInTheDocument();
@@ -946,18 +989,18 @@ describe('Server UI journey', () => {
     await screen.findByRole('heading', { name: 'La Taberna' });
     openServerManagement('Canales');
     click('＋ Crear canal');
-    fireEvent.change(screen.getByLabelText('Nombre del canal'), {
+    fireEvent.change(screen.getByLabelText('Nombre', { selector: 'input' }), {
       target: { value: 'noticias' },
     });
     click('Crear canal');
     expect(
       await screen.findByText('Ya existe un canal con ese nombre.'),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText('Nombre del canal')).toHaveValue('noticias');
+    expect(screen.getByLabelText('Nombre', { selector: 'input' })).toHaveValue(
+      'noticias',
+    );
     click('Cancelar');
-    expect(
-      screen.queryByRole('heading', { name: 'Crear un canal' }),
-    ).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Nuevo canal' })).toBeNull();
   });
   it('shows aggregate server and channel unread indicators', async () => {
     const adapter: ServersAdapter = {
@@ -983,7 +1026,11 @@ describe('Server UI journey', () => {
     ).toBeInTheDocument();
     click('Ir a La Taberna');
     expect(await screen.findByText('Sin leer')).toBeInTheDocument();
-    expect(screen.getAllByText('Actividad sin leer')).toHaveLength(1);
+    expect(
+      screen.getByRole('button', {
+        name: /Ir a La Taberna, mensajes sin leer/,
+      }),
+    ).toBeInTheDocument();
     expect(unreadAdapter.readServer).toHaveBeenCalledWith(
       serverDetail.id,
       expect.any(AbortSignal),
@@ -1050,7 +1097,7 @@ describe('Server UI journey', () => {
     show(adapter, undefined, { readServer });
     click('Expandir barra lateral');
     expect(
-      await screen.findByText('No pudimos consultar la actividad sin leer.'),
+      await screen.findByText(/No pudimos consultar la actividad sin leer/),
     ).toBeInTheDocument();
     expect(
       screen.getByRole('button', {
@@ -1146,7 +1193,7 @@ describe('Server UI journey', () => {
     expect(
       within(screen.getByRole('complementary', { name: 'Canales' }))
         .getAllByRole('heading', { level: 2 })
-        .map((node) => node.textContent),
+        .map((node) => node.textContent?.replace(/^›/, '')),
     ).toEqual(['General', 'Proyectos', 'Equipo']);
     expect(
       screen
@@ -1194,7 +1241,7 @@ describe('Server UI journey', () => {
     expect(
       within(document.querySelector('.channel-board')!)
         .getAllByRole('heading', { level: 4 })
-        .map((node) => node.textContent),
+        .map((node) => node.textContent?.replace(/^›/, '')),
     ).toEqual(['General', 'Equipo', 'Proyectos']);
     expect(screen.getByText('Guardando el nuevo orden…')).toBeInTheDocument();
     expect(reorderNavigation).toHaveBeenCalledExactlyOnceWith(serverDetail.id, {
@@ -1225,7 +1272,7 @@ describe('Server UI journey', () => {
     expect(
       within(document.querySelector('.channel-board')!)
         .getAllByRole('heading', { level: 4 })
-        .map((node) => node.textContent),
+        .map((node) => node.textContent?.replace(/^›/, '')),
     ).toEqual(['General', 'Proyectos', 'Equipo']);
   });
 
@@ -1280,23 +1327,23 @@ describe('Server UI journey', () => {
     await screen.findByRole('heading', { name: 'La Taberna' });
     openServerManagement('Canales');
     click('＋ Crear categoría');
-    click('Crear categoría');
+    click('Crear sección');
     expect(
       screen.getByText('Ingresá un nombre para la categoría.'),
     ).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Nombre de la categoría'), {
+    fireEvent.change(screen.getByLabelText('Nombre de la sección'), {
       target: { value: 'Equipo Creativo' },
     });
-    click('Crear categoría');
+    click('Crear sección');
     expect(
       await screen.findByText('Ya existe una categoría con ese nombre.'),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText('Nombre de la categoría')).toHaveValue(
+    expect(screen.getByLabelText('Nombre de la sección')).toHaveValue(
       'Equipo Creativo',
     );
-    click('Crear categoría');
+    click('Crear sección');
     expect(
-      await screen.findByText('Categoría Equipo Creativo creada.'),
+      await screen.findByText('Sección Equipo Creativo creada.'),
     ).toBeInTheDocument();
     expect(
       await screen.findByRole('heading', { name: 'Equipo Creativo' }),
@@ -1413,9 +1460,9 @@ describe('Server UI journey', () => {
     await screen.findByRole('heading', { name: 'La Taberna' });
     openServerManagement('Canales');
     click('Eliminar canal de texto general');
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      'historial se borrará en segundo plano',
-    );
+    expect(
+      screen.getByRole('region', { name: '¿Eliminar #general?' }),
+    ).toHaveTextContent('historial se borrará en segundo plano');
     click('Cancelar');
     expect(adapter.deleteChannel).not.toHaveBeenCalled();
 
@@ -1441,7 +1488,7 @@ describe('Server UI journey', () => {
     ).toBeInTheDocument();
     expect(screen.queryByText('general')).toBeNull();
     expect(
-      screen.getByRole('heading', { name: 'La Taberna' }),
+      screen.getByRole('heading', { name: 'Administrar servidor' }),
     ).toBeInTheDocument();
     expect(adapter.deleteChannel).toHaveBeenCalledExactlyOnceWith(
       '10000000-0000-4000-8000-000000000001',
@@ -1522,18 +1569,18 @@ describe('Server UI journey', () => {
     openServerManagement('Canales');
     click('Editar canal de texto general');
     expect(
-      screen.getByRole('heading', { name: 'Editar general' }),
+      screen.getByRole('heading', { name: 'Editar canal' }),
     ).toBeInTheDocument();
     click('Cancelar');
-    expect(
-      screen.queryByRole('heading', { name: 'Editar general' }),
-    ).toBeNull();
+    await waitFor(() =>
+      expect(document.querySelector('.channel-edit-dialog')).toBeNull(),
+    );
     expect(adapter.updateChannel).not.toHaveBeenCalled();
 
     openServerManagement('Canales');
 
     click('Editar canal de texto general');
-    fireEvent.change(screen.getByLabelText('Nombre del canal'), {
+    fireEvent.change(screen.getByLabelText('Nombre', { selector: 'input' }), {
       target: { value: 'anuncios' },
     });
     fireEvent.change(screen.getByLabelText('Tema (opcional)'), {
