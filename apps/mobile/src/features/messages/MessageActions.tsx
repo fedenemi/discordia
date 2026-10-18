@@ -1,8 +1,9 @@
-import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
-import { MotionModal as Modal } from '../../components/ui/MotionModal';
-import { theme } from '../../components/ui/theme';
 import { StyleSheet, Text, View } from 'react-native';
 import { type ChannelMessage, useChannelMessages } from '@discordia/shared';
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+import { Sheet } from '../../components/ui/Sheet';
+import { Icon, IconButton } from '../../components/ui/Icon';
+import { theme } from '../../components/ui/theme';
 import { ServerButton } from '../servers/ServerControls';
 
 type Conversation = ReturnType<typeof useChannelMessages>;
@@ -17,23 +18,18 @@ export function MessageActions({
   const editable = message.own && conversation.canEdit;
   const removable =
     (message.own || conversation.canManageMessages) && conversation.canDelete;
-  if (!editable && !removable) return null;
+  if (conversation.editing || (!editable && !removable)) return null;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Acciones del mensaje ${message.sequence}`}
-      accessibilityHint="Abrir opciones de edición y eliminación"
-      accessibilityState={{
-        disabled:
-          conversation.sending || Boolean(conversation.editing || conversation.deleting),
-      }}
-      disabled={
-        conversation.sending || Boolean(conversation.editing || conversation.deleting)
-      }
-      onPress={() => conversation.openMessageActions(message)}
-      style={styles.trigger}>
-      <Text style={styles.dots}>⋯</Text>
-    </Pressable>
+    <View style={styles.trigger}>
+      <IconButton
+        icon="more"
+        label={`Acciones del mensaje ${message.sequence}`}
+        disabled={
+          conversation.sending || Boolean(conversation.editing || conversation.deleting)
+        }
+        onPress={() => conversation.openMessageActions(message)}
+      />
+    </View>
   );
 }
 
@@ -43,92 +39,103 @@ function MessageOptions({ conversation }: { conversation: Conversation }) {
   );
   if (!message) return null;
   return (
-    <Modal
-      transparent
-      animationType="fade"
-      visible
-      onRequestClose={conversation.closeMessageActions}>
-      <View style={styles.backdrop}>
-        <View accessibilityViewIsModal style={styles.panel}>
-          <Text accessibilityRole="header" style={styles.heading}>
-            Acciones del mensaje
-          </Text>
-          {message.own && conversation.canEdit && (
-            <ServerButton
-              title="Editar mensaje"
-              onPress={() => conversation.startEdit(message)}
-            />
-          )}
-          {(message.own || conversation.canManageMessages) && conversation.canDelete && (
-            <ServerButton
-              title="Eliminar mensaje"
-              onPress={() => conversation.startDelete(message)}
-            />
-          )}
-          <ServerButton title="Cancelar" onPress={conversation.closeMessageActions} />
-        </View>
-      </View>
-    </Modal>
+    <Sheet title="Mensaje" close={conversation.closeMessageActions}>
+      <Text numberOfLines={3} style={styles.preview}>
+        {message.content}
+      </Text>
+      {message.own && conversation.canEdit && (
+        <MenuItem
+          icon="edit"
+          label="Editar mensaje"
+          onPress={() => conversation.startEdit(message)}
+        />
+      )}
+      {(message.own || conversation.canManageMessages) && conversation.canDelete && (
+        <MenuItem
+          icon="trash"
+          danger
+          label="Eliminar mensaje"
+          onPress={() => conversation.startDelete(message)}
+        />
+      )}
+    </Sheet>
   );
 }
 
-/** Native modal/back handling presents the shared confirmation and never dismisses a pending delete. */
+function MenuItem({
+  icon,
+  label,
+  danger,
+  onPress,
+}: {
+  icon: 'edit' | 'trash';
+  label: string;
+  danger?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={styles.item}>
+      <Icon name={icon} color={danger ? theme.colors.danger : theme.colors.text} />
+      <Text style={[styles.itemText, danger && { color: theme.colors.danger }]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** Dismissal always passes through Shared, which fences pending deletion. */
 export function MessageDialogs({ conversation }: { conversation: Conversation }) {
   const selected = conversation.deleting;
   if (!selected) return <MessageOptions conversation={conversation} />;
   return (
-    <Modal
-      transparent
-      animationType="fade"
-      visible
-      onRequestClose={conversation.cancelDelete}>
-      <View style={styles.backdrop}>
-        <View accessibilityViewIsModal style={styles.panel}>
-          <Text accessibilityRole="header" style={styles.heading}>
-            ¿Eliminar este mensaje?
-          </Text>
-          <Text style={styles.copy}>
-            Se eliminará para todos y no se podrá recuperar.
-          </Text>
-          {Boolean(selected.error) && (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {selected.error}
-            </Text>
-          )}
-          <ServerButton
-            title="Cancelar"
-            disabled={selected.pending}
-            onPress={conversation.cancelDelete}
-          />
-          <ServerButton
-            title={selected.pending ? 'Eliminando…' : 'Eliminar'}
-            disabled={!conversation.canConfirmDelete}
-            onPress={() => void conversation.confirmDelete()}
-          />
-        </View>
+    <Sheet
+      title="Eliminar mensaje"
+      close={conversation.cancelDelete}
+      locked={selected.pending}>
+      <Text style={styles.copy}>Se eliminará para todos y no se podrá recuperar.</Text>
+      {Boolean(selected.error) && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {selected.error}
+        </Text>
+      )}
+      <View style={styles.actions}>
+        <ServerButton
+          title="Cancelar"
+          disabled={selected.pending}
+          onPress={conversation.cancelDelete}
+        />
+        <ServerButton
+          title={selected.pending ? 'Eliminando…' : 'Eliminar'}
+          destructive
+          disabled={!conversation.canConfirmDelete}
+          onPress={() => void conversation.confirmDelete()}
+        />
       </View>
-    </Modal>
+    </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
-  trigger: {
-    minWidth: 48,
-    minHeight: 48,
+  trigger: { position: 'absolute', right: -8, top: 0 },
+  preview: {
+    color: theme.colors.muted,
+    fontSize: 14,
+    lineHeight: 21,
+    borderLeftWidth: 2,
+    borderColor: theme.colors.border,
+    paddingLeft: 12,
+  },
+  item: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'flex-start',
-    marginLeft: 4,
+    gap: 12,
+    minHeight: 48,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: theme.colors.raised,
   },
-  dots: { fontSize: 26, color: '#E9E7F1' },
-  backdrop: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: 24,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-  },
-  panel: { backgroundColor: '#202032', borderRadius: 16, padding: 24, gap: 12 },
-  heading: { color: theme.colors.text, fontSize: 20, fontWeight: '700' },
-  copy: { color: '#C8C8D8', fontSize: 16 },
-  error: { color: '#FFB1B9', fontSize: 16 },
+  itemText: { color: theme.colors.text, fontSize: 15, fontWeight: '600' },
+  copy: { color: theme.colors.muted, fontSize: 15, lineHeight: 22 },
+  error: { color: theme.colors.danger, fontSize: 14 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
 });
