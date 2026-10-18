@@ -1,5 +1,7 @@
+import { MotionView } from '../../components/ui/MotionView';
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   PROFILE_DESCRIPTION_MAX_LENGTH,
@@ -21,6 +23,7 @@ import {
 import { profileStyles as styles } from './styles';
 
 type Props = Readonly<{
+  initialEditing?: boolean;
   back: () => void;
   logout: () => void;
   logoutBusy: boolean;
@@ -201,13 +204,15 @@ function ProfileDetails({
   profile,
   updater,
   pickAvatar,
+  initialEditing = false,
 }: {
+  initialEditing?: boolean;
   profile: OwnProfile;
   updater?: ProfileUpdater;
   pickAvatar?: () => Promise<ProfileAvatarUpload | undefined>;
 }) {
   const [visibleProfile, setVisibleProfile] = useState(profile);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(initialEditing);
   const [notice, setNotice] = useState('');
   const previousProfile = useRef(profile);
 
@@ -287,7 +292,8 @@ function ProfileContent({
   reader,
   updater,
   pickAvatar,
-}: Pick<Props, 'reader' | 'updater' | 'pickAvatar'>) {
+  initialEditing,
+}: Pick<Props, 'reader' | 'updater' | 'pickAvatar' | 'initialEditing'>) {
   const { state, retry } = useOwnProfile(reader);
   if (state.status === 'loading') {
     return (
@@ -308,11 +314,17 @@ function ProfileContent({
     );
   }
   return (
-    <ProfileDetails profile={state.profile} updater={updater} pickAvatar={pickAvatar} />
+    <ProfileDetails
+      profile={state.profile}
+      updater={updater}
+      pickAvatar={pickAvatar}
+      initialEditing={initialEditing}
+    />
   );
 }
 
 export function ProfileScreen({
+  initialEditing,
   back,
   logout,
   logoutBusy,
@@ -327,15 +339,20 @@ export function ProfileScreen({
         <View style={styles.header}>
           <Text style={styles.brand}>Discordia / Perfil</Text>
         </View>
-        <View style={styles.card}>
+        <MotionView style={styles.card}>
           <View style={styles.cover}>
             <Text style={styles.eyebrow}>TU CUENTA</Text>
             <Text accessibilityRole="header" style={styles.title}>
               Mi perfil
             </Text>
           </View>
-          <ProfileContent reader={reader} updater={updater} pickAvatar={pickAvatar} />
-        </View>
+          <ProfileContent
+            reader={reader}
+            updater={updater}
+            pickAvatar={pickAvatar}
+            initialEditing={initialEditing}
+          />
+        </MotionView>
         <View style={styles.footer}>
           {Boolean(logoutError) && (
             <Text accessibilityRole="alert" style={styles.error}>
