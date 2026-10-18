@@ -1,5 +1,9 @@
 import { MotionView } from '../../components/ui/MotionView';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+import { Avatar } from '../../components/ui/Avatar';
+import { ChannelHeader } from '../../components/ui/ChannelHeader';
+import { Icon } from '../../components/ui/Icon';
+import { getMobileProfileNamesReader } from '../../core/mobileProfileNamesReader';
 import { MessageEditor } from './MessageEditor';
 import { MessageActions, MessageDialogs } from './MessageActions';
 import * as Crypto from 'expo-crypto';
@@ -15,6 +19,8 @@ import {
 import {
   CHANNEL_MESSAGE_MAX_LENGTH,
   useChannelMessages,
+  useChannelAuthorNames,
+  useAuthSession,
   type ChannelMessagesAdapter,
   type ChannelConnectionStatus,
   type UnreadAdapter,
@@ -63,6 +69,7 @@ export function ChannelConversation({
   topInset = 0,
 }: Props) {
   const messagesScroll = useRef<ScrollView>(null);
+  const { user } = useAuthSession();
   const conversation = useChannelMessages(
     serverId,
     channelId,
@@ -70,6 +77,13 @@ export function ChannelConversation({
     Crypto.randomUUID,
     { canManageMessages, refreshNavigation },
   );
+  const authorNames = useChannelAuthorNames(
+    serverId,
+    channelId,
+    conversation.messages,
+    getMobileProfileNamesReader(),
+  );
+  const overLimit = [...conversation.draft].length > CHANNEL_MESSAGE_MAX_LENGTH;
   const read = useViewedReadProgress({
     serverId,
     channelId,
@@ -89,35 +103,13 @@ export function ChannelConversation({
       keyboardVerticalOffset={
         Platform.OS === 'android' ? topInset - androidKeyboardGap : 0
       }>
-      <View
-        accessibilityLabel={`Canal #${channelName}`}
-        style={styles.messageCompactHeader}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Volver a ${serverName}`}
-          accessibilityHint="Volver a los canales del servidor"
-          onPress={back}
-          style={({ pressed }) => [styles.messageCompactBack, pressed && styles.pressed]}>
-          <Text accessibilityElementsHidden style={styles.messageCompactBackIcon}>
-            ‹
-          </Text>
-        </Pressable>
-        <Text
-          accessibilityRole="header"
-          numberOfLines={1}
-          style={styles.messageCompactTitle}>
-          # {channelName}
-        </Text>
-        <Text
-          accessibilityLiveRegion="polite"
-          style={[
-            styles.messageStatus,
-            conversation.status === 'connected' && styles.messageStatusConnected,
-            conversation.status === 'error' && styles.messageStatusError,
-          ]}>
-          {statusText[conversation.status]}
-        </Text>
-      </View>
+      <ChannelHeader
+        name={channelName}
+        server={serverName}
+        status={statusText[conversation.status]}
+        connected={conversation.status === 'connected'}
+        back={back}
+      />
       <ScrollView
         ref={messagesScroll}
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
@@ -202,34 +194,45 @@ export function ChannelConversation({
               </Text>
             </View>
           ) : (
-            conversation.messages.map(message => (
-              <MotionView
-                distance={0}
-                key={message.id}
-                onLayout={event => {
-                  read.onMessageLayout(message.sequence, event);
-                  keyboard.onMessageLayout(message.id, event);
-                }}
-                style={[styles.message, message.own && styles.messageOwn]}>
-                <View style={styles.messageAvatar} accessible={false}>
-                  <Text style={styles.messageAvatarText}>
-                    {message.own ? 'VO' : 'MI'}
-                  </Text>
-                </View>
-                <View style={styles.messageCopy}>
-                  <Text style={styles.messageAuthor}>
-                    {message.own ? 'Vos' : 'Miembro'}
-                  </Text>
-                  {conversation.editing?.messageId === message.id ? (
-                    <MessageEditor conversation={conversation} />
-                  ) : (
-                    <Text style={styles.messageContent}>{message.content}</Text>
-                  )}
-                  {message.editedAt && <Text style={styles.hint}>editado</Text>}
-                </View>
-                <MessageActions message={message} conversation={conversation} />
-              </MotionView>
-            ))
+            conversation.messages.map((message, index) => {
+              const continued =
+                index > 0 &&
+                conversation.messages[index - 1].authorId === message.authorId;
+              const author = message.own
+                ? (user?.displayName ?? 'Vos')
+                : (authorNames.get(message.authorId) ?? 'Miembro');
+              const editing = conversation.editing?.messageId === message.id;
+              return (
+                <MotionView
+                  distance={0}
+                  key={message.id}
+                  onLayout={event => {
+                    read.onMessageLayout(message.sequence, event);
+                    keyboard.onMessageLayout(message.id, event);
+                  }}
+                  style={[
+                    styles.message,
+                    continued && { paddingTop: 2 },
+                    editing && { backgroundColor: '#282945' },
+                  ]}>
+                  <View style={{ width: 32 }}>{!continued && <Avatar size={32} />}</View>
+                  <Pressable
+                    style={styles.messageCopy}
+                    accessibilityLabel={continued ? author : undefined}
+                    onLongPress={() => conversation.openMessageActions(message)}
+                    delayLongPress={350}>
+                    {!continued && <Text style={styles.messageAuthor}>{author}</Text>}
+                    {editing ? (
+                      <MessageEditor conversation={conversation} />
+                    ) : (
+                      <Text style={styles.messageContent}>{message.content}</Text>
+                    )}
+                    {message.editedAt && <Text style={styles.hint}>editado</Text>}
+                  </Pressable>
+                  <MessageActions message={message} conversation={conversation} />
+                </MotionView>
+              );
+            })
           )}
         </View>
       </ScrollView>
@@ -246,6 +249,7 @@ export function ChannelConversation({
             accessibilityLabel={`Mensaje para #${channelName}`}
             accessibilityHint={`Hasta ${CHANNEL_MESSAGE_MAX_LENGTH} caracteres`}
             multiline
+            readOnly={conversation.sending}
             editable={
               !conversation.forbidden &&
               !conversation.editing?.saving &&
@@ -258,7 +262,7 @@ export function ChannelConversation({
             style={[
               styles.input,
               styles.messageInput,
-              Boolean(conversation.draftError) && styles.invalid,
+              (overLimit || Boolean(conversation.draftError)) && styles.invalid,
             ]}
           />
           <Pressable
@@ -267,6 +271,8 @@ export function ChannelConversation({
             accessibilityHint={`Enviar a #${channelName}`}
             accessibilityState={{
               disabled:
+                overLimit ||
+                !conversation.draft.trim() ||
                 conversation.sending ||
                 conversation.editing?.saving ||
                 conversation.deleting?.pending ||
@@ -275,6 +281,8 @@ export function ChannelConversation({
               busy: conversation.sending,
             }}
             disabled={
+              overLimit ||
+              !conversation.draft.trim() ||
               conversation.sending ||
               conversation.editing?.saving ||
               conversation.deleting?.pending ||
@@ -286,7 +294,9 @@ export function ChannelConversation({
             }}
             style={({ pressed }) => [
               styles.messageSend,
-              (conversation.sending ||
+              (overLimit ||
+                !conversation.draft.trim() ||
+                conversation.sending ||
                 conversation.editing?.saving ||
                 conversation.deleting?.pending ||
                 conversation.forbidden ||
@@ -294,14 +304,14 @@ export function ChannelConversation({
                 styles.disabled,
               pressed && styles.pressed,
             ]}>
-            <Text accessibilityElementsHidden style={styles.messageSendIcon}>
-              ➤
-            </Text>
+            <Icon name="send" color="#FFFFFF" size={20} />
           </Pressable>
         </View>
-        {Boolean(conversation.draftError) && (
+        {(overLimit || Boolean(conversation.draftError)) && (
           <Text accessibilityRole="alert" style={styles.error}>
-            {conversation.draftError}
+            {overLimit
+              ? `Hasta ${CHANNEL_MESSAGE_MAX_LENGTH} caracteres.`
+              : conversation.draftError}
           </Text>
         )}
       </View>
