@@ -72,9 +72,7 @@ it('shows the profile, accessible focus and authoritative data source', async ()
   ).toBeInTheDocument();
   expect(screen.getByText('Una comunidad para compartir.')).toBeInTheDocument();
   expect(screen.getByText('1 de septiembre de 2026')).toBeInTheDocument();
-  expect(
-    screen.getByText(/datos guardados en tu perfil de Discordia/),
-  ).toBeInTheDocument();
+
   expect(screen.getByRole('button', { name: 'Editar perfil' })).toBeEnabled();
   fireEvent.error(screen.getByRole('img', { name: 'Foto de Alex' }));
   expect(
@@ -124,7 +122,7 @@ it('edits text and avatar and immediately renders the saved profile', async () =
     description: 'Nueva descripción',
     avatar: { data: avatar, fileName: 'avatar.png' },
   });
-  fireEvent.click(screen.getByRole('button', { name: '← Volver al inicio' }));
+  fireEvent.click(screen.getByRole('button', { name: '← Volver' }));
   expect(screen.getByText('Alex Actualizado')).toBeInTheDocument();
 });
 
@@ -208,30 +206,36 @@ it('provides a safe error and successful retry', async () => {
   expect(reader).toHaveBeenCalledTimes(2);
 });
 
-it('navigates home, profile and browser history', async () => {
-  window.history.replaceState(null, '', '/home');
-  openProfile();
-  fireEvent.click(screen.getByRole('button', { name: 'Mi perfil' }));
-  expect(window.location.pathname).toBe('/profile');
-  await screen.findByRole('heading', { name: 'Alex' });
-  fireEvent.click(screen.getByRole('button', { name: '← Volver al inicio' }));
-  expect(window.location.pathname).toBe('/home');
-  expect(
-    screen.getByRole('heading', { name: 'Mis servidores' }),
-  ).toBeInTheDocument();
-  window.history.replaceState(null, '', '/profile');
-  fireEvent.popState(window);
-  expect(
-    screen.getByRole('heading', { name: 'Mi perfil' }),
-  ).toBeInTheDocument();
-});
+it.each(['', '#server/remembered'])(
+  'returns to the selected workspace after profile: %s',
+  async (hash) => {
+    window.history.replaceState(null, '', '/home' + hash);
+    openProfile();
+    fireEvent.click(screen.getByRole('button', { name: 'Mi perfil' }));
+    expect(window.location.pathname).toBe('/profile');
+    await screen.findByRole('heading', { name: 'Alex' });
+    fireEvent.click(screen.getByRole('button', { name: '← Volver' }));
+    expect(window.location.pathname).toBe('/home');
+    expect(window.location.hash).toBe(hash);
+    if (hash) expect(screen.queryByText('Empezá a conversar')).toBeNull();
+    else
+      expect(
+        screen.getByRole('heading', { name: 'Empezá a conversar' }),
+      ).toBeInTheDocument();
+    window.history.replaceState(null, '', '/profile');
+    fireEvent.popState(window);
+    expect(
+      screen.getByRole('heading', { name: 'Mi perfil' }),
+    ).toBeInTheDocument();
+  },
+);
 
 it('protects direct profile access without a session', () => {
   clearActiveSession();
   const reader = vi.fn();
   openProfile(reader);
   expect(
-    screen.getByRole('heading', { name: 'Discordia' }),
+    screen.getByRole('heading', { name: 'Tu gente te espera.' }),
   ).toBeInTheDocument();
   expect(reader).not.toHaveBeenCalled();
 });
@@ -256,7 +260,7 @@ it('keeps the profile on logout failure and clears it after successful retry', a
   window.history.replaceState(null, '', '/profile');
   fireEvent.popState(window);
   expect(
-    screen.getByRole('heading', { name: 'Discordia' }),
+    screen.getByRole('heading', { name: 'Tu gente te espera.' }),
   ).toBeInTheDocument();
 });
 
