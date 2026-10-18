@@ -13,7 +13,8 @@ import { InvitationsPanel } from './InvitationsPanel';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   function host(name: string) {
     return function Host({
       children,
@@ -23,6 +24,7 @@ vi.mock('react-native', () => {
     };
   }
   return {
+    ...nativePresentation,
     Pressable: host('Pressable'),
     Text: host('Text'),
     TextInput: host('TextInput'),
@@ -76,7 +78,7 @@ function text(root: TestInstance, value: string) {
 function press(root: TestInstance, label: string) {
   const target = root
     .queryAll(node => typeof node.props.onPress === 'function')
-    .find(node => text(node, label));
+    .find(node => node.props.accessibilityLabel === label || text(node, label));
   const onPress: unknown = target?.props.onPress;
   if (typeof onPress !== 'function') throw new Error(`Button not found: ${label}`);
   onPress();
@@ -113,10 +115,10 @@ describe('Mobile invitation management', () => {
       view.render(<InvitationsPanel serverId="server-1" adapter={adapter} />);
     });
 
-    await settle(() => press(view.container, 'Administrar invitaciones'));
     expect(adapter.list).toHaveBeenCalledWith('server-1', null, expect.any(AbortSignal));
     expect(text(view.container, 'Invitación 11111111')).toBeDefined();
 
+    await settle(() => press(view.container, 'Invitación 11111111'));
     await settle(() => press(view.container, 'Revocar invitación 11111111'));
     await settle(() => press(view.container, 'Confirmar revocación'));
     expect(adapter.revoke).toHaveBeenCalledTimes(1);
@@ -152,7 +154,7 @@ describe('Mobile invitation management', () => {
       view.render(<InvitationsPanel serverId="server-1" adapter={adapter} />);
     });
 
-    await settle(() => press(view.container, 'Administrar invitaciones'));
+    await settle(() => press(view.container, 'Crear invitación'));
     await settle(() => press(view.container, 'Crear invitación'));
 
     expect(adapter.create).toHaveBeenCalledOnce();
@@ -200,8 +202,6 @@ describe('Mobile invitation management', () => {
     await act(async () => {
       view.render(<InvitationsPanel serverId="server-1" adapter={adapter} />);
     });
-
-    await settle(() => press(view.container, 'Administrar invitaciones'));
 
     expect(
       text(
