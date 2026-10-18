@@ -52,7 +52,7 @@ function useConfirmationFocus(
     return () => {
       if (background) background.inert = wasInert;
       document.body.style.overflow = overflow;
-      restoreMessageFocus(selected.messageId, sequence.current);
+      restoreMessageFocus(selected.messageId, sequence.current, 'delete');
     };
   }, [selected.messageId]);
   useEffect(() => {
