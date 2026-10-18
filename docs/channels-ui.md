@@ -14,7 +14,8 @@ The implementation follows the merged DIS-121 Servers contract:
 - `name`: required, normalized to lowercase, at most 100 Unicode code points;
 - `kind`: `text` or `voice`;
 - `topic`: optional, at most 1024 Unicode code points;
-- `category_id`: optional and sent as `null` by the current Web UI;
+- `category_id`: optional; Web sends the selected section's category, or `null`
+  when creating in General;
 - successful creation returns `201` with channel detail;
 - missing or inaccessible server/category returns `404`, duplicate name returns
   `409`, and invalid input returns `422`.
@@ -59,10 +60,26 @@ stale or forged client cannot grant that permission.
   validation and safe remote errors.
 - A successful request closes the form, announces the created channel and
   reloads server navigation so the new channel appears in its group.
-- The screen renders General first, then every category in the order supplied
-  by Servers. Administrators can create a category and choose a channel's
-  placement from the inline selector; other members do not see those controls.
+- Administration renders General first, then every category in Servers order,
+  using compact responsive columns whose cards stack independently without
+  shared row heights. A dashed plus creates a section, and
+  each section's plus creates a channel directly in that category. Existing
+  permission hints still control section creation and channel management.
+- Administrators move channels by dragging between section cards, or through
+  the grip button's keyboard/touch placement picker. Both use the existing move
+  hook with the observed version, serialize board moves, retain errors in the
+  source row and refresh navigation after acknowledgement. Pencil and trash
+  icons open the existing inline edit and deletion cards.
 - Text messaging and voice calls are separate issues.
+
+The Web channel sidebar also exposes these existing operations through contextual
+menus on channels, section headers and the sidebar background. Right-click or
+Menu/Shift+F10 opens creation, channel editing and deletion actions. Creation and
+editing reuse native workspace dialogs; deletion retains inline exact-name consent.
+Left-button dragging moves channels between sections through the same shared
+versioned move interaction, with a menu picker for keyboard use. These controls
+refresh the existing navigation snapshot without replacing the active conversation,
+voice call, or presence owner. No new endpoint or permission is introduced.
 
 ## Mobile behavior
 
