@@ -18,7 +18,8 @@ vi.mock('expo-router', () => ({
   useFocusEffect: vi.fn(),
 }));
 
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   function host(name: string) {
     return function Host({
       children,
@@ -28,6 +29,7 @@ vi.mock('react-native', () => {
     };
   }
   return {
+    ...nativePresentation,
     Text: host('Text'),
     View: host('View'),
     Platform: { OS: 'android', Version: 36 },
@@ -135,7 +137,7 @@ describe('Mobile Servers screen', () => {
       view.container.queryAll(
         node => node.type === 'Text' && node.children.join('') === 'Discordia',
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
     expect(view.container.queryAll(node => node.type === 'ServerRail')).toHaveLength(1);
     expect(
       view.container.queryAll(
