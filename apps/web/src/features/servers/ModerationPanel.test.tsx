@@ -90,7 +90,7 @@ describe('Web moderation panel', () => {
     expect(screen.getByText(/no podrá volver con invitaciones/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
     expect(adapter.ban).not.toHaveBeenCalled();
-    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
   it('submits the optional reason and removes an acknowledged ban from the roster', async () => {
     const adapter = adapterFixture();
@@ -268,7 +268,7 @@ describe('Web active bans', () => {
     expect(
       screen.queryByRole('button', { name: /^Revocar baneo de/ }),
     ).toBeNull();
-    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
   it('shows an empty catalog and refreshes it on focus without dispatching writes', async () => {
     const adapter = adapterFixture();
