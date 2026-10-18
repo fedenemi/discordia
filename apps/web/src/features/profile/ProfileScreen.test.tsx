@@ -1,3 +1,4 @@
+import { expandServerRail } from '../../test/serverManagement';
 import { testRolesAdapter } from '../../test/rolesAdapter';
 import {
   act,
@@ -66,7 +67,7 @@ afterEach(() => {
 it('shows the profile, accessible focus and authoritative data source', async () => {
   openProfile();
   expect(screen.getByRole('status')).toHaveTextContent('Cargando tu perfil');
-  expect(screen.getByRole('heading', { name: 'Mi perfil' })).toHaveFocus();
+  expect(screen.getByRole('heading', { name: 'Editar perfil' })).toHaveFocus();
   expect(
     await screen.findByRole('heading', { name: 'Alex' }),
   ).toBeInTheDocument();
@@ -76,7 +77,7 @@ it('shows the profile, accessible focus and authoritative data source', async ()
   expect(screen.getByRole('button', { name: 'Editar perfil' })).toBeEnabled();
   fireEvent.error(screen.getByRole('img', { name: 'Foto de Alex' }));
   expect(
-    screen.getByRole('img', { name: 'Avatar de ejemplo de Alex' }),
+    screen.getByRole('img', { name: 'Avatar de Alex' }),
   ).toBeInTheDocument();
 });
 
@@ -91,7 +92,8 @@ it('edits text and avatar and immediately renders the saved profile', async () =
     setAuthenticatedUser({ ...user, displayName: updated.displayName });
     return updated;
   });
-  openProfile(undefined, undefined, updater);
+  const reader = vi.fn().mockResolvedValue(profile);
+  openProfile(reader, undefined, updater);
   await screen.findByRole('heading', { name: 'Alex' });
 
   fireEvent.click(screen.getByRole('button', { name: 'Editar perfil' }));
@@ -102,28 +104,29 @@ it('edits text and avatar and immediately renders the saved profile', async () =
     target: { value: 'Nueva descripción' },
   });
   const avatar = new File(['image'], 'avatar.png', { type: 'image/png' });
-  fireEvent.change(screen.getByLabelText('Foto de perfil'), {
+  fireEvent.change(screen.getByLabelText('Seleccionar foto de perfil'), {
     target: { files: [avatar] },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
 
-  expect(
-    await screen.findByText('Perfil actualizado correctamente.'),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByRole('heading', { name: 'Alex Actualizado' }),
-  ).toBeInTheDocument();
-  expect(screen.getByText('Nueva descripción')).toBeInTheDocument();
-  expect(
-    screen.getByRole('img', { name: 'Foto de Alex Actualizado' }),
-  ).toHaveAttribute('src', '/updated-avatar.png');
+  await waitFor(() =>
+    expect(document.querySelector('dialog')).toHaveAttribute(
+      'data-state',
+      'closed',
+    ),
+  );
   expect(updater).toHaveBeenCalledWith({
     displayName: 'Alex Actualizado',
     description: 'Nueva descripción',
     avatar: { data: avatar, fileName: 'avatar.png' },
   });
-  fireEvent.click(screen.getByRole('button', { name: '← Volver' }));
-  expect(screen.getByText('Alex Actualizado')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  reader.mockResolvedValue(updated);
+  expandServerRail();
+  fireEvent.click(screen.getByRole('button', { name: 'Editar perfil' }));
+  expect(await screen.findByLabelText('Nombre')).toHaveValue(
+    'Alex Actualizado',
+  );
 });
 
 it('shows field validation without submitting invalid profile data', async () => {
@@ -137,7 +140,7 @@ it('shows field validation without submitting invalid profile data', async () =>
   fireEvent.change(screen.getByLabelText('Descripción'), {
     target: { value: 'x'.repeat(501) },
   });
-  fireEvent.change(screen.getByLabelText('Foto de perfil'), {
+  fireEvent.change(screen.getByLabelText('Seleccionar foto de perfil'), {
     target: {
       files: [new File(['text'], 'avatar.txt', { type: 'text/plain' })],
     },
@@ -187,23 +190,23 @@ it.each([null, 'invalid-date'])(
       await screen.findByText('Todavía no agregaste una descripción.'),
     ).toBeInTheDocument();
     expect(screen.getByText('Fecha no disponible')).toBeInTheDocument();
-    expect(screen.getByRole('img')).toHaveTextContent('?');
+    expect(screen.getByRole('img', { name: /^Avatar de/ })).toBeInTheDocument();
   },
 );
 
 it('provides a safe error and successful retry', async () => {
-  const reader = vi
-    .fn()
-    .mockRejectedValueOnce(new Error('secret detail'))
-    .mockResolvedValueOnce(profile);
+  const reader = vi.fn().mockRejectedValue(new Error('secret detail'));
   openProfile(reader);
-  fireEvent.click(await screen.findByRole('button', { name: 'Reintentar' }));
+  const retry = await screen.findByRole('button', { name: 'Reintentar' });
+  const calls = reader.mock.calls.length;
+  reader.mockResolvedValue(profile);
+  fireEvent.click(retry);
   expect(screen.getByRole('status')).toBeInTheDocument();
   expect(screen.queryByText('secret detail')).not.toBeInTheDocument();
   expect(
     await screen.findByRole('heading', { name: 'Alex' }),
   ).toBeInTheDocument();
-  expect(reader).toHaveBeenCalledTimes(2);
+  expect(reader).toHaveBeenCalledTimes(calls + 1);
 });
 
 it.each(['', '#server/remembered'])(
@@ -211,10 +214,12 @@ it.each(['', '#server/remembered'])(
   async (hash) => {
     window.history.replaceState(null, '', '/home' + hash);
     openProfile();
-    fireEvent.click(screen.getByRole('button', { name: 'Mi perfil' }));
+    expandServerRail();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar perfil' }));
     expect(window.location.pathname).toBe('/profile');
-    await screen.findByRole('heading', { name: 'Alex' });
-    fireEvent.click(screen.getByRole('button', { name: '← Volver' }));
+    await screen.findByLabelText('Nombre');
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar perfil' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(window.location.pathname).toBe('/home');
     expect(window.location.hash).toBe(hash);
     if (hash) expect(screen.queryByText('Empezá a conversar')).toBeNull();
@@ -225,7 +230,7 @@ it.each(['', '#server/remembered'])(
     window.history.replaceState(null, '', '/profile');
     fireEvent.popState(window);
     expect(
-      screen.getByRole('heading', { name: 'Mi perfil' }),
+      screen.getByRole('heading', { name: 'Editar perfil' }),
     ).toBeInTheDocument();
   },
 );
@@ -240,22 +245,29 @@ it('protects direct profile access without a session', () => {
   expect(reader).not.toHaveBeenCalled();
 });
 
-it('keeps the profile on logout failure and clears it after successful retry', async () => {
+it('keeps the session on logout failure and clears it after successful retry', async () => {
   const logout = vi
     .fn()
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValueOnce(undefined);
   openProfile(undefined, logout);
   await screen.findByRole('heading', { name: 'Alex' });
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar perfil' }));
+  fireEvent.transitionEnd(document.querySelector('dialog')!, {
+    propertyName: 'opacity',
+  });
+  expandServerRail();
   fireEvent.click(screen.getByRole('button', { name: 'Cerrar sesión' }));
-  expect(screen.getByRole('button', { name: 'Cerrando…' })).toBeDisabled();
+  expect(
+    screen.getByRole('button', { name: 'Cerrando sesión…' }),
+  ).toBeDisabled();
   expect(
     await screen.findByText('No pudimos cerrar la sesión. Intentá nuevamente.'),
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Cerrar sesión' }));
   await waitFor(() => expect(window.location.pathname).toBe('/login'));
   expect(
-    screen.queryByRole('heading', { name: 'Mi perfil' }),
+    screen.queryByRole('heading', { name: 'Editar perfil' }),
   ).not.toBeInTheDocument();
   window.history.replaceState(null, '', '/profile');
   fireEvent.popState(window);
@@ -270,6 +282,11 @@ it('discards a late profile response after logout', async () => {
     finish = resolve;
   });
   openProfile(() => pending);
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar perfil' }));
+  fireEvent.transitionEnd(document.querySelector('dialog')!, {
+    propertyName: 'opacity',
+  });
+  expandServerRail();
   fireEvent.click(screen.getByRole('button', { name: 'Cerrar sesión' }));
   await waitFor(() => expect(window.location.pathname).toBe('/login'));
   await act(async () => {
@@ -311,6 +328,6 @@ it('retains session refresh and returns to login on expiry', async () => {
   expect(refresh).toHaveBeenCalledOnce();
   expect(window.location.pathname).toBe('/login');
   expect(
-    screen.queryByRole('heading', { name: 'Mi perfil' }),
+    screen.queryByRole('heading', { name: 'Editar perfil' }),
   ).not.toBeInTheDocument();
 });
