@@ -1,5 +1,15 @@
 import { vi } from 'vitest';
 
+vi.mock('react-native', async () => ({
+  ...(await import('./nativePresentation')).nativePresentation,
+}));
+
+vi.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: 'SafeAreaView',
+  SafeAreaProvider: 'SafeAreaProvider',
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+
 // The native UI thread is unavailable in node. Feature tests keep real component
 // ownership and RN host mocks; focused motion tests supply an observable driver.
 vi.mock('react-native-reanimated', async () => {
