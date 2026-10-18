@@ -146,6 +146,11 @@ inaccessible history or a deleted-only unread tail can leave unread state; the
 action reports incomplete work for an explicit retry rather than clearing badges
 optimistically. The workspace owns cancellation and pending/error feedback beyond
 the menu's lifetime. No new backend endpoint or Shared contract is introduced.
+The rail retains the existing account-wide mark-all command as a compact footer
+action when its adapter supports it. This is distinct from each server's context
+menu command. Partial failures stay visible without clearing badges locally.
+Unread freshness is a quiet, noninteractive indicator with accessible error or
+recovery text, including while collapsed; it never requests a snapshot.
 
 Selection compresses the portrait to 0.92 for 120 ms, then opens the server
 overview once. A changed server identity collapses the panel over 180 ms while
@@ -242,8 +247,12 @@ keeps the original type. Vertical touch scrolling remains available. Pending
 creation disables the switch, and reduced motion removes its transitions.
 Channel rows use pencil/trash icons, truncated names and compact spacing. Authorized
 members can drag rows between sections, including back to General. Highlighted
-drop targets use the same versioned move hook as the grip button's keyboard/touch
-placement picker. Moves are serialized across the board; a failed move keeps its
+drop targets and the grip button's keyboard/touch placement picker share the
+server-wide navigation-order owner. Compact paired chevrons order categories and
+channels beside the existing pencil/trash controls, using matching borders,
+violet hover/focus and disabled states. Each command captures the observed order
+revision; moving between sections appends in the selected destination. Moves are
+serialized across the board; a failed move keeps its
 source grouping and error, with no automatic retry. Only acknowledged navigation
 refreshes change grouping. Section and placement controls retain existing access
 hints; Servers still authorizes every request.
@@ -420,6 +429,9 @@ edge with its own muted surface and shadow, without reserving a message column
 or changing text flow. Edit is shown only for editable own messages; deletion
 keeps the existing ownership/moderation admission and confirmation. Dismissal
 restores the corresponding action when available, otherwise the next row or composer.
+Remote deletion of a focused action uses that same fallback after layout settles.
+It checks the retained stream's server/channel identity so navigation cannot
+pull focus into a different conversation.
 Editing replaces the message text with a plain-text editable surface in place,
 without a textarea, visible label or action buttons. The row has a violet
 highlight. Enter saves through the existing edit owner, Escape cancels, and
