@@ -34,6 +34,7 @@ export function ServerButton({
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
+        selected && styles.selectedButton,
         primary && styles.primary,
         destructive && styles.destructive,
         disabled && styles.disabled,
