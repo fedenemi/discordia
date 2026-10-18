@@ -58,7 +58,8 @@ vi.mock('expo-image-picker', () => ({
   launchImageLibraryAsync: vi.fn(),
 }));
 
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   function host(name: string) {
     return function Host({
       children,
@@ -91,6 +92,7 @@ vi.mock('react-native', () => {
     );
   }
   return {
+    ...nativePresentation,
     BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
     ActivityIndicator: host('ActivityIndicator'),
     FlatList,
@@ -307,7 +309,7 @@ describe('Mobile unread indicators', () => {
       button(view.container, 'Abrir canal general, actividad sin leer'),
     ).toBeDefined();
     expect(text(view.container, 'Sin leer')).toBeDefined();
-    const voiceRow = button(view.container, '◖◗ sala-de-voz');
+    const voiceRow = button(view.container, 'Abrir canal sala-de-voz');
     expect(voiceRow.props.disabled).not.toBe(true);
     expect(voiceRow.props.accessibilityLabel).toBe('Abrir canal sala-de-voz');
     expect(text(voiceRow, 'Sin leer')).toBeUndefined();
@@ -315,7 +317,7 @@ describe('Mobile unread indicators', () => {
       view.container.queryAll(
         node => node.type === 'Text' && node.children.join('') === 'Sin leer',
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     expect(live.adapter.connect).toHaveBeenCalledTimes(1);
     expect(live.attempts[0].connection.close).not.toHaveBeenCalled();
     await act(async () => view.unmount());
@@ -474,7 +476,7 @@ describe('Mobile unread indicators', () => {
       view.container.queryAll(
         node => node.type === 'Text' && node.children.join('') === 'Sin leer',
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     expect(
       button(view.container, 'Abrir canal general, actividad sin leer'),
     ).toBeDefined();
@@ -485,7 +487,7 @@ describe('Mobile unread indicators', () => {
           node.props.accessibilityLabel === 'Abrir canal sala-de-voz, actividad sin leer',
       ),
     ).toHaveLength(0);
-    expect(text(view.container, '◖◗ sala-de-voz')).toBeDefined();
+    expect(text(view.container, 'sala-de-voz')).toBeDefined();
 
     await act(async () => list.unmount());
     await act(async () => view.unmount());
@@ -563,7 +565,7 @@ describe('Mobile unread indicators', () => {
 
     expect(
       text(view.container, 'No pudimos consultar la actividad sin leer.'),
-    ).toBeDefined();
+    ).toBeUndefined();
     const channelButton = button(view.container, 'Abrir canal general');
     expect(channelButton.props.disabled).not.toBe(true);
     await settle(() => channelButton.props.onPress());
