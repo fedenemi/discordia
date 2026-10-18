@@ -1,8 +1,8 @@
-import { MotionModal as Modal } from '../../components/ui/MotionModal';
-import { useCallback, useEffect, useRef } from 'react';
-import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useServerModeration, type NamedServerBan } from '@discordia/shared';
+import { admin, MemberAvatar } from './AdministrationUI';
 import { ServerButton } from './ServerControls';
 
 type State = ReturnType<typeof useServerModeration>;
@@ -39,19 +39,28 @@ export function useBanCatalogFocus(visible: boolean, refresh: () => Promise<void
 }
 
 export function BanCatalog({ state }: { state: State }) {
+  const [query, setQuery] = useState('');
   const bans = state.bans;
   const locked = state.revoke.busy || state.revoke.uncertain;
   return (
     <View style={styles.row}>
-      <Text accessibilityRole="header" style={styles.title}>
-        Baneos activos
-      </Text>
-      <CatalogFeedback state={state} />
-      <ServerButton
-        title="Actualizar baneos"
-        disabled={bans.loading || state.revoke.busy}
-        onPress={() => void bans.refresh()}
+      <TextInput
+        accessibilityLabel="Buscar baneo"
+        placeholder="Buscar baneo"
+        value={query}
+        onChangeText={setQuery}
+        editable={!locked && !state.revoke.selected}
+        style={admin.input}
+        placeholderTextColor="#A6A6B8"
       />
+      <CatalogFeedback state={state} />
+      {(bans.error || bans.stale) && (
+        <ServerButton
+          title="Reintentar baneos"
+          disabled={bans.loading || locked}
+          onPress={() => void bans.refresh()}
+        />
+      )}
       {bans.namesError && (
         <ServerButton
           title="Reintentar nombres"
@@ -59,17 +68,29 @@ export function BanCatalog({ state }: { state: State }) {
           onPress={() => void bans.retryNames()}
         />
       )}
-      {bans.bans.map(ban => (
-        <View key={ban.id} style={styles.row}>
-          <BanIdentity ban={ban} />
-          <ServerButton
-            title="Revocar"
-            accessibilityLabel={`Revocar baneo de ${ban.displayName ?? ban.userId}`}
-            disabled={locked || bans.loading || bans.stale}
-            onPress={() => state.revoke.select(ban)}
-          />
-        </View>
-      ))}
+      {bans.bans
+        .filter(
+          ban =>
+            ban.id === state.revoke.selected?.id ||
+            `${ban.displayName ?? ''} ${ban.reason ?? ''} ${ban.userId}`
+              .toLocaleLowerCase('es')
+              .includes(query.toLocaleLowerCase('es')),
+        )
+        .map(ban => (
+          <View key={ban.id} style={admin.card}>
+            <BanIdentity ban={ban} />
+            {state.revoke.selected?.id === ban.id ? (
+              <RevokeBanConfirmation state={state} />
+            ) : (
+              <ServerButton
+                title="Revocar"
+                accessibilityLabel={`Revocar baneo de ${ban.displayName ?? ban.userId}`}
+                disabled={locked || bans.loading || bans.stale}
+                onPress={() => state.revoke.select(ban)}
+              />
+            )}
+          </View>
+        ))}
       <CatalogPaging state={state} locked={locked} />
       {Boolean(state.revoke.notice) && (
         <Text accessibilityLiveRegion="polite" style={styles.text}>
@@ -82,11 +103,18 @@ export function BanCatalog({ state }: { state: State }) {
 
 function BanIdentity({ ban }: { ban: NamedServerBan }) {
   return (
-    <View style={styles.row}>
-      <Text style={styles.title}>{ban.displayName ?? 'Nombre no encontrado'}</Text>
-      <Text selectable style={styles.text}>
-        {ban.userId}
-      </Text>
+    <View style={admin.workspace}>
+      <View style={admin.row}>
+        <MemberAvatar name={ban.displayName ?? '?'} />
+        <Text style={[admin.body, admin.grow]}>
+          {ban.displayName ?? 'Nombre no encontrado'}
+        </Text>
+      </View>
+      {!ban.displayName && (
+        <Text selectable style={admin.muted}>
+          {ban.userId}
+        </Text>
+      )}
       <Text style={styles.text}>Motivo: {ban.reason ?? 'Sin motivo registrado'}</Text>
       <Text style={styles.text}>
         Fecha: {new Date(ban.createdAt).toLocaleString('es-AR')}
@@ -95,51 +123,33 @@ function BanIdentity({ ban }: { ban: NamedServerBan }) {
   );
 }
 
-/** Back cancels before dispatch; an uncertain write can only collapse its view.
- * Shared remains mounted and retains the exact ban ID for explicit retry.
+/** Keep the captured ban inside its catalog card. Shared retains an uncertain
+ * command and its exact ban ID until reconciliation or an explicit retry.
  */
-export function RevokeBanModal({
-  state,
-  visible,
-  closePanel,
-}: {
-  state: State;
-  visible: boolean;
-  closePanel: () => void;
-}) {
+export function RevokeBanConfirmation({ state }: { state: State }) {
   const revoke = state.revoke;
-  const back = () => {
-    if (revoke.busy) return;
-    if (revoke.uncertain) closePanel();
-    else revoke.cancel();
-  };
   return (
-    <Modal
-      visible={visible && Boolean(revoke.selected)}
-      animationType="slide"
-      onRequestClose={back}>
-      <ScrollView contentContainerStyle={styles.panel}>
-        <Text accessibilityRole="header" style={styles.title}>
-          Confirmar revocación
+    <View style={admin.divider}>
+      <Text accessibilityRole="header" style={styles.title}>
+        Confirmar revocación
+      </Text>
+      {revoke.selected && <BanIdentity ban={revoke.selected} />}
+      <Text style={styles.text}>
+        Podrá volver con una invitación válida. No se reincorporará automáticamente al
+        servidor.
+      </Text>
+      {Boolean(revoke.error) && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {revoke.error}
         </Text>
-        {revoke.selected && <BanIdentity ban={revoke.selected} />}
-        <Text style={styles.text}>
-          Podrá volver con una invitación válida. No se reincorporará automáticamente al
-          servidor.
+      )}
+      {revoke.busy && (
+        <Text accessibilityLiveRegion="polite" style={styles.text}>
+          Revocando baneo…
         </Text>
-        {Boolean(revoke.error) && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {revoke.error}
-          </Text>
-        )}
-        {revoke.busy && (
-          <Text accessibilityLiveRegion="polite" style={styles.text}>
-            Revocando baneo…
-          </Text>
-        )}
-        <RevocationActions state={state} closePanel={closePanel} />
-      </ScrollView>
-    </Modal>
+      )}
+      <RevocationActions state={state} />
+    </View>
   );
 }
 
@@ -175,13 +185,7 @@ function CatalogFeedback({ state }: { state: State }) {
   );
 }
 
-function RevocationActions({
-  state,
-  closePanel,
-}: {
-  state: State;
-  closePanel: () => void;
-}) {
+function RevocationActions({ state }: { state: State }) {
   const revoke = state.revoke;
   return (
     <View style={styles.row}>
@@ -199,13 +203,6 @@ function RevocationActions({
         disabled={revoke.busy}
         onPress={() => void revoke.submit()}
       />
-      {revoke.uncertain && (
-        <ServerButton
-          title="Cerrar y resolver después"
-          disabled={revoke.busy}
-          onPress={closePanel}
-        />
-      )}
     </View>
   );
 }
@@ -220,13 +217,6 @@ function CatalogPaging({ state, locked }: { state: State; locked: boolean }) {
           disabled={bans.loading || locked || bans.stale}
           onPress={bans.loadMore}
         />
-      )}
-      {bans.loaded && (
-        <Text style={styles.text}>
-          {bans.nextCursor
-            ? 'Lista parcial; hay más baneos.'
-            : 'Fin de las páginas disponibles.'}
-        </Text>
       )}
     </View>
   );
