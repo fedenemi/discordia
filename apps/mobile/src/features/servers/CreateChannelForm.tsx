@@ -1,153 +1,84 @@
-import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+import { useEffect } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import {
   useCreateChannel,
-  type ChannelKind,
   type ServerChannel,
   type ServersAdapter,
 } from '@discordia/shared';
 import { ServerButton } from './ServerControls';
-import { styles } from './styles';
+import { ChannelTypeSwitch } from './ChannelTypeSwitch';
+import { admin } from './AdministrationUI';
 
-type Props = Readonly<{
+type Props = {
   serverId: string;
   adapter: ServersAdapter;
+  categoryId?: string;
   cancel: () => void;
   created: (channel: ServerChannel) => void;
-}>;
+  onBusyChange?: (busy: boolean) => void;
+};
 
-export function CreateChannelForm({ serverId, adapter, cancel, created }: Props) {
-  const form = useCreateChannel(serverId, created, adapter);
+export function CreateChannelForm({
+  serverId,
+  adapter,
+  categoryId,
+  cancel,
+  created,
+  onBusyChange,
+}: Props) {
+  const form = useCreateChannel(serverId, created, adapter, categoryId);
+  useEffect(() => {
+    onBusyChange?.(form.busy);
+  }, [form.busy, onBusyChange]);
   return (
-    <View style={styles.channelForm}>
-      <View style={styles.formHeading}>
-        <Text style={styles.eyebrow}>NUEVO CANAL</Text>
-        <Text accessibilityRole="header" style={styles.subtitle}>
-          Crear un canal
-        </Text>
-        <Text style={styles.text}>
-          Elegí un canal de texto para conversar o uno de voz para encontrarse.
-        </Text>
-      </View>
-
-      <Text nativeID="channel-name-label" style={styles.fieldLabel}>
-        Nombre del canal
+    <View style={admin.divider}>
+      <Text accessibilityRole="header" style={admin.title}>
+        Nuevo canal
       </Text>
       <TextInput
         accessibilityLabel="Nombre del canal"
-        accessibilityLabelledBy="channel-name-label"
-        accessibilityHint="Hasta 100 caracteres; se guardará en minúsculas"
+        placeholder="Nombre"
+        autoFocus
         autoCapitalize="none"
         autoCorrect={false}
         value={form.name}
         onChangeText={form.setName}
         editable={!form.busy}
-        placeholder="Por ejemplo, noticias"
         placeholderTextColor="#A6A6B8"
-        style={[styles.input, Boolean(form.nameError) && styles.invalid]}
-        returnKeyType="next"
+        style={admin.input}
       />
-      <Text style={styles.hint}>Hasta 100 caracteres. Se guardará en minúsculas.</Text>
+      <ChannelTypeSwitch value={form.kind} onChange={form.setKind} disabled={form.busy} />
       {Boolean(form.nameError) && (
-        <Text accessibilityRole="alert" style={styles.error}>
+        <Text accessibilityRole="alert" style={admin.error}>
           {form.nameError}
         </Text>
       )}
-
-      <Text style={styles.fieldLabel}>Tipo de canal</Text>
-      <View style={styles.kindRow}>
-        <ChannelKindButton
-          kind="text"
-          selected={form.kind === 'text'}
-          disabled={form.busy}
-          onPress={() => form.setKind('text')}
-        />
-        <ChannelKindButton
-          kind="voice"
-          selected={form.kind === 'voice'}
-          disabled={form.busy}
-          onPress={() => form.setKind('voice')}
-        />
-      </View>
-
-      <Text nativeID="channel-topic-label" style={styles.fieldLabel}>
-        Tema (opcional)
-      </Text>
       <TextInput
         accessibilityLabel="Tema del canal"
-        accessibilityLabelledBy="channel-topic-label"
-        accessibilityHint="Hasta 1024 caracteres"
+        placeholder="Tema (opcional)"
+        multiline
+        numberOfLines={2}
         value={form.topic}
         onChangeText={form.setTopic}
         editable={!form.busy}
-        multiline
-        numberOfLines={4}
-        placeholder="Contá para qué se usa este canal"
         placeholderTextColor="#A6A6B8"
-        style={[
-          styles.input,
-          styles.textarea,
-          Boolean(form.topicError) && styles.invalid,
-        ]}
+        style={[admin.input, { minHeight: 64 }]}
         textAlignVertical="top"
       />
-      <Text style={styles.hint}>Hasta 1024 caracteres.</Text>
-      {Boolean(form.topicError) && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {form.topicError}
+      {Boolean(form.topicError || form.error) && (
+        <Text accessibilityRole="alert" style={admin.error}>
+          {form.topicError || form.error}
         </Text>
       )}
-
-      {Boolean(form.error) && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {form.error}
-        </Text>
-      )}
-      <View style={styles.formActions}>
+      <View style={admin.wrap}>
         <ServerButton title="Cancelar" disabled={form.busy} onPress={cancel} />
         <ServerButton
-          title={form.busy ? 'Creando canal…' : 'Crear canal'}
+          title={form.busy ? 'Creando…' : 'Crear canal'}
           primary
           disabled={form.busy}
           onPress={() => void form.submit()}
         />
       </View>
     </View>
-  );
-}
-
-function ChannelKindButton({
-  kind,
-  selected,
-  disabled,
-  onPress,
-}: {
-  kind: ChannelKind;
-  selected: boolean;
-  disabled: boolean;
-  onPress: () => void;
-}) {
-  const title = kind === 'text' ? 'Texto' : 'Voz';
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Canal de ${title.toLowerCase()}`}
-      accessibilityState={{ selected, disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.kindOption,
-        selected && styles.kindOptionSelected,
-        disabled && styles.disabled,
-        pressed && styles.pressed,
-      ]}>
-      <Text style={styles.kindIcon}>{kind === 'text' ? '#' : '◖◗'}</Text>
-      <View style={styles.kindCopy}>
-        <Text style={styles.kindTitle}>{title}</Text>
-        <Text style={styles.hint}>
-          {kind === 'text' ? 'Mensajes y archivos' : 'Conversaciones en vivo'}
-        </Text>
-      </View>
-    </Pressable>
   );
 }
