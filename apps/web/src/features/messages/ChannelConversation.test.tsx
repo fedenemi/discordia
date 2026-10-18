@@ -95,6 +95,9 @@ describe('channel conversation', () => {
     });
 
     expect(screen.getByRole('status')).toHaveTextContent('Conectado');
+    fireEvent.change(screen.getByLabelText('Mensaje para #general'), {
+      target: { value: 'Draft' },
+    });
     expect(
       screen.getByRole('button', { name: 'Enviar mensaje' }),
     ).toBeEnabled();
@@ -208,9 +211,9 @@ describe('channel conversation', () => {
       ['a'.repeat(2001), 'El mensaje puede tener hasta 2000 caracteres.'],
     ]) {
       fireEvent.change(draft, { target: { value } });
-      fireEvent.click(screen.getByRole('button', { name: 'Enviar mensaje' }));
+      fireEvent.submit(draft.closest('form')!);
       expect(screen.getByText(feedback)).toBeInTheDocument();
-      expect(draft).toHaveValue(value);
+      expect(draft).toHaveValue(value.replace(/[\r\n]/g, ''));
     }
     expect(send).not.toHaveBeenCalled();
   });
@@ -234,8 +237,10 @@ describe('channel conversation', () => {
     fireEvent.change(draft, { target: { value: 'Mensaje confirmado' } });
     fireEvent.click(screen.getByRole('button', { name: 'Enviar mensaje' }));
 
-    expect(screen.getByRole('button', { name: 'Enviando…' })).toBeDisabled();
-    expect(draft).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'Enviando mensaje' }),
+    ).toBeDisabled();
+    expect(draft).toHaveAttribute('readonly');
     fireEvent.submit(draft.closest('form')!);
     expect(send).toHaveBeenCalledOnce();
     await act(async () => {
@@ -272,7 +277,7 @@ describe('channel conversation', () => {
     const draft = screen.getByLabelText('Mensaje para #general');
     fireEvent.change(draft, { target: { value: 'Reintentar tras el cierre' } });
     fireEvent.click(screen.getByRole('button', { name: 'Enviar mensaje' }));
-    expect(draft).toBeDisabled();
+    expect(draft).toHaveAttribute('readonly');
 
     act(() => listeners[0].onStatus('closed'));
     expect(draft).toBeEnabled();
@@ -445,30 +450,26 @@ describe('Web message editing', () => {
     show(test.adapter);
     await screen.findByText('Original');
     expect(
-      screen.getAllByRole('button', { name: /Acciones del mensaje/ }),
+      screen.getAllByRole('group', { name: /Acciones del mensaje/ }),
     ).toHaveLength(1);
     const composer = screen.getByLabelText('Mensaje para #general');
     fireEvent.change(composer, { target: { value: 'New draft' } });
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Acciones del mensaje 1' }),
-    );
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Editar mensaje' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Editar mensaje 1' }));
     const editor = screen.getByRole('textbox', { name: 'Editar mensaje' });
     expect(editor).toHaveFocus();
-    fireEvent.change(editor, { target: { value: 'Discard' } });
+    fireEvent.input(editor, { target: { innerText: 'Discard' } });
     fireEvent.keyDown(editor, { key: 'Escape' });
     expect(test.edit).not.toHaveBeenCalled();
     expect(
-      screen.getByRole('button', { name: 'Acciones del mensaje 1' }),
+      screen.getByRole('button', { name: 'Editar mensaje 1' }),
     ).toHaveFocus();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Acciones del mensaje 1' }),
-    );
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Editar mensaje' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Editar mensaje' }), {
-      target: { value: 'Corrected' },
+    fireEvent.click(screen.getByRole('button', { name: 'Editar mensaje 1' }));
+    fireEvent.input(screen.getByRole('textbox', { name: 'Editar mensaje' }), {
+      target: { innerText: 'Corrected' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Editar mensaje' }), {
+      key: 'Enter',
+    });
     await screen.findByText('Corrected');
     expect(screen.getByText('editado')).toBeInTheDocument();
     expect(composer).toHaveValue('New draft');
@@ -486,26 +487,29 @@ describe('Web message editing', () => {
     const test = editingAdapter();
     show(test.adapter);
     await screen.findByText('Original');
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Acciones del mensaje 1' }),
-    );
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Editar mensaje' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Editar mensaje 1' }));
     const editor = screen.getByRole('textbox', { name: 'Editar mensaje' });
-    fireEvent.change(editor, { target: { value: ' ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    fireEvent.input(editor, { target: { innerText: ' ' } });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Editar mensaje' }), {
+      key: 'Enter',
+    });
     expect(
       screen.getByText('Escribí un mensaje antes de enviarlo.'),
     ).toBeInTheDocument();
     test.edit.mockRejectedValueOnce(new ChannelMessagesError('', 'not_found'));
-    fireEvent.change(editor, { target: { value: 'Keep draft' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    fireEvent.input(editor, { target: { innerText: 'Keep draft' } });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Editar mensaje' }), {
+      key: 'Enter',
+    });
     await screen.findByText('Este mensaje ya no está disponible para editar.');
-    expect(editor).toHaveValue('Keep draft');
+    expect(editor.innerText).toBe('Keep draft');
     const pending = deferred<Awaited<ReturnType<typeof test.edit>>>();
     test.edit.mockReturnValueOnce(pending.promise);
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
-    expect(screen.getByRole('button', { name: 'Guardando…' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Editar mensaje' }), {
+      key: 'Enter',
+    });
+    expect(editor).toHaveAttribute('aria-busy', 'true');
+    expect(editor).toHaveAttribute('contenteditable', 'false');
     expect(
       screen.getByRole('button', { name: 'Enviar mensaje' }),
     ).toBeDisabled();
