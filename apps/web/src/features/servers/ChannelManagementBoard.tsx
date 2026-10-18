@@ -123,7 +123,7 @@ function ChannelSection(
                 });
               }}
             >
-              ↑
+              <NavigationOrderIcon direction="up" />
             </button>
             <button
               type="button"
@@ -142,7 +142,7 @@ function ChannelSection(
                 });
               }}
             >
-              ↓
+              <NavigationOrderIcon direction="down" />
             </button>
           </div>
         )}
@@ -330,7 +330,11 @@ function ChannelRowActions({
 }) {
   return (
     <div className="channel-board-actions">
-      <div className="channel-board-order-actions">
+      <div
+        className="channel-board-order-actions"
+        role="group"
+        aria-label={`Orden del canal ${channel.name}`}
+      >
         <button
           type="button"
           title="Mover canal hacia arriba"
@@ -345,7 +349,7 @@ function ChannelRowActions({
             })
           }
         >
-          ↑
+          <NavigationOrderIcon direction="up" />
         </button>
         <button
           type="button"
@@ -361,7 +365,7 @@ function ChannelRowActions({
             })
           }
         >
-          ↓
+          <NavigationOrderIcon direction="down" />
         </button>
       </div>
       <button
@@ -451,6 +455,27 @@ function ChannelIcon({ kind }: { kind: 'edit' | 'delete' | 'move' | 'voice' }) {
       focusable="false"
     >
       <path d={paths[kind]} />
+    </svg>
+  );
+}
+
+/** Match the existing pencil/trash controls while retaining named keyboard
+ * ordering actions alongside dragging. Only the shared reorder owner mutates.
+ */
+function NavigationOrderIcon({ direction }: { direction: 'up' | 'down' }) {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={direction === 'up' ? 'm6 14 6-6 6 6' : 'm6 10 6 6 6-6'} />
     </svg>
   );
 }
