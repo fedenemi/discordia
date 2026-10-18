@@ -14,7 +14,7 @@ export const theme = {
     brand: '#7D84FF',
     action: '#5B63F6',
     actionHover: '#6B72FF',
-    brandSoft: '#282945',
+    brandSoft: '#262842',
     lounge: '#1B1C35',
     accentBorder: '#43456C',
     danger: '#FFB0BD',
