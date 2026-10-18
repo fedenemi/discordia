@@ -1,4 +1,10 @@
-import { Stack } from 'expo-router';
+import { MotionPreference } from '../components/ui/motion';
+import { MotionStack } from '../components/ui/MotionStack';
+import {
+  RegistrationEnergyProvider,
+  useRegistrationDashboardReveal,
+} from '../features/auth/RegistrationEnergy';
+import { usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
@@ -37,14 +43,28 @@ export default function RootLayout() {
   }
 
   return (
-    <NotificationSessionProvider
-      adapter={mobileUnreadAdapter}
-      liveAdapter={mobileUnreadLiveAdapter}>
-      <MobileUnreadLifecycle />
-      <Stack screenOptions={{ headerShown: false }} />
-      <StatusBar style="light" />
-    </NotificationSessionProvider>
+    <MotionPreference>
+      <NotificationSessionProvider
+        adapter={mobileUnreadAdapter}
+        liveAdapter={mobileUnreadLiveAdapter}>
+        <MobileUnreadLifecycle />
+        <RegistrationEnergyProvider>
+          <RegistrationNavigation />
+        </RegistrationEnergyProvider>
+        <StatusBar style="light" />
+      </NotificationSessionProvider>
+    </MotionPreference>
   );
+}
+
+/** Retire the one-time dashboard choreography when another route takes over. */
+function RegistrationNavigation() {
+  const path = usePathname();
+  const { phase, cancel } = useRegistrationDashboardReveal();
+  useEffect(() => {
+    if (phase !== 'idle' && path !== '/register' && path !== '/home') cancel();
+  }, [path, phase, cancel]);
+  return <MotionStack />;
 }
 
 const styles = StyleSheet.create({
