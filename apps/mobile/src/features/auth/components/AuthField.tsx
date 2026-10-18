@@ -26,6 +26,7 @@ export function AuthField({
   textContentType,
   value,
 }: AuthFieldProps) {
+  const [focused, setFocused] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
   const isPassword = secureTextEntry === true;
 
@@ -43,8 +44,12 @@ export function AuthField({
           onChangeText={onChangeText}
           secureTextEntry={isPassword && !passwordVisible}
           selectionColor="#7D84FF"
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           style={[
             styles.input,
+            focused && styles.inputFocused,
+            disabled && { opacity: 0.6 },
             isPassword ? styles.passwordInput : undefined,
             error ? styles.inputError : undefined,
           ]}
@@ -76,25 +81,26 @@ export function AuthField({
 
 const styles = StyleSheet.create({
   field: {
-    marginBottom: 20,
+    marginBottom: 14,
   },
   label: {
-    marginBottom: 9,
+    marginBottom: 6,
     color: theme.colors.text,
     fontSize: 13,
     fontWeight: '600',
   },
   input: {
-    minHeight: 52,
-    paddingHorizontal: 16,
+    minHeight: 48,
+    paddingHorizontal: 12,
     paddingVertical: 12,
     borderWidth: 1,
     borderColor: theme.colors.border,
     borderRadius: theme.radius.control,
     color: theme.colors.text,
     backgroundColor: theme.colors.input,
-    fontSize: 17,
+    fontSize: 16,
   },
+  inputFocused: { borderColor: theme.colors.brand },
   inputError: {
     borderColor: '#F06D76',
   },
