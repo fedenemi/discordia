@@ -1,4 +1,5 @@
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+import { ActivityIndicator, Text, View } from 'react-native';
 import { styles } from './styles';
 
 export function ServerButton({
@@ -8,6 +9,7 @@ export function ServerButton({
   primary = false,
   destructive = false,
   selected,
+  expanded,
   accessibilityLabel,
 }: {
   title: string;
@@ -16,6 +18,7 @@ export function ServerButton({
   primary?: boolean;
   destructive?: boolean;
   selected?: boolean;
+  expanded?: boolean;
   accessibilityLabel?: string;
 }) {
   return (
@@ -25,6 +28,7 @@ export function ServerButton({
       accessibilityState={{
         disabled,
         ...(selected === undefined ? {} : { selected }),
+        ...(expanded === undefined ? {} : { expanded }),
       }}
       disabled={disabled}
       onPress={onPress}
