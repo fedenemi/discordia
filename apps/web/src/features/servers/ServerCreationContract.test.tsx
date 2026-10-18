@@ -88,7 +88,7 @@ it('navigates after a bootstrap acknowledgement and retries failed navigation wi
   await screen.findByText('No pudimos comunicarnos con el servidor.');
   expect(window.location.hash).toBe(`#server/${server.id}`);
   expect(screen.queryByText(/reintentar la misma creación/)).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Reintentar' }));
   await waitFor(() => expect(detailReads).toBe(2));
   await screen.findByRole('heading', { name: server.name });
   expect(screen.getByText('general')).toBeInTheDocument();
