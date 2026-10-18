@@ -1,0 +1,274 @@
+.channel-board {
+  width: 100%;
+  column-width: 250px;
+  column-gap: 14px;
+  min-width: 0;
+}
+.channel-board > * {
+  /* Keep each card whole while columns stack without shared row heights. */
+  break-inside: avoid;
+  margin: 0 0 14px;
+}
+.channel-section-card {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  /* Opening a form must not change the card's intrinsic column width. */
+  contain: inline-size;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--color-surface);
+  transition:
+    border-color 160ms var(--ease-out),
+    background 160ms var(--ease-out);
+}
+.channel-section-card.is-drop-target {
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
+  outline: 2px dashed var(--color-brand);
+  outline-offset: 3px;
+}
+.channel-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 12px;
+}
+.channel-section-heading h4 {
+  min-width: 0;
+  margin: 0;
+  color: var(--color-text);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.channel-section-heading > span {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 7px;
+  color: var(--color-muted);
+  background: var(--color-raised);
+  font-size: 10px;
+}
+.channel-section-list {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.channel-board-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-raised);
+}
+.channel-board-row[draggable='true'] {
+  cursor: grab;
+}
+.channel-board-row.is-dragging {
+  opacity: 0.45;
+}
+.servers-shell .channel-board-open {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 36px;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.channel-board-open strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+}
+.channel-board-kind {
+  display: grid;
+  place-items: center;
+  flex: 0 0 16px;
+  color: var(--color-muted);
+  font-size: 17px;
+}
+.channel-board-unread {
+  flex: 0 0 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--color-brand);
+}
+.channel-board-actions,
+.channel-board-order-actions {
+  display: flex;
+  gap: 2px;
+}
+.servers-shell .channel-board-actions button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-muted);
+}
+.servers-shell .channel-board-order-actions button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-muted);
+}
+.channel-board-order-actions {
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--color-input);
+}
+.servers-shell .channel-board-order-actions button {
+  width: 22px;
+  min-height: 26px;
+  border-radius: 6px;
+}
+.servers-shell .channel-board-order-actions button:hover:not(:disabled) {
+  color: var(--color-brand);
+  background: var(--color-brand-soft);
+}
+.servers-shell .channel-board-order-actions button:disabled {
+  opacity: 0.35;
+}
+.channel-section-heading h4 {
+  flex: 1;
+}
+.channel-board-actions > button:first-child {
+  cursor: grab;
+}
+.servers-shell .channel-board-actions .channel-board-delete {
+  color: var(--color-danger);
+}
+.channel-board-move-picker {
+  display: grid;
+  flex-basis: 100%;
+  min-width: 0;
+  gap: 6px;
+  padding: 6px;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+.channel-board-move-picker select {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.servers-shell .channel-add-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px;
+  gap: 2px;
+  border: 1px dashed var(--color-border);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+.channel-add-plus {
+  font-size: 25px;
+  font-weight: 300;
+  line-height: 1;
+}
+.servers-shell .channel-add-section {
+  min-height: 144px;
+  border-radius: 16px;
+}
+.channel-add-section .channel-add-plus {
+  font-size: 32px;
+}
+.servers-shell .channel-add-card:hover:not(:disabled) {
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
+  color: var(--color-text);
+}
+.management-workspace .channel-section-card .channel-form-card {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--color-input);
+}
+.channel-section-card .channel-form-card h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.channel-section-card .channel-form-card p,
+.channel-section-card .channel-form-card label {
+  font-size: 12px;
+  line-height: 1.5;
+}
+.channel-section-card .channel-form-card input,
+.channel-section-card .channel-form-card select {
+  min-height: 40px;
+  padding: 8px;
+}
+.channel-section-card .server-form-actions {
+  gap: 6px;
+  margin-top: 16px;
+}
+.channel-section-card .server-form-actions button {
+  min-height: 36px;
+  padding: 8px 10px;
+  font-size: 11px;
+}
+.channel-board-feedback {
+  flex-basis: 100%;
+  margin: 6px;
+  font-size: 12px;
+}
+.servers-shell .channel-board-feedback button {
+  display: block;
+  margin-top: 8px;
+  padding: 6px 8px;
+  font-size: 11px;
+}
+@media (pointer: coarse) {
+  .servers-shell .channel-board-actions button,
+  .servers-shell .channel-board-order-actions button {
+    width: 36px;
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .channel-section-card {
+    transition: none;
+  }
+}

@@ -1,8 +1,20 @@
+import { MotionView } from '../../components/ui/MotionView';
+import { Avatar } from '../../components/ui/Avatar';
+import { Icon, IconButton } from '../../components/ui/Icon';
+import { ChannelHeader } from '../../components/ui/ChannelHeader';
+import { Sheet } from '../../components/ui/Sheet';
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+import { voiceStyles as call } from './voice.styles';
+import { mobileVoicePresenceAdapter } from '../../core/mobileVoicePresenceAdapter';
+import { useVoicePresenceVisibility } from '../servers/useVoicePresenceVisibility';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { AppState, ScrollView, Text, View } from 'react-native';
 import {
   getActiveSession,
+  useAuthSession,
+  useVoicePresence,
+  type NamedVoiceParticipant,
   voiceMicrophoneFeedback,
   voiceParticipantMicrophoneLabel,
 } from '@discordia/shared';
@@ -20,12 +32,12 @@ const initial: MobileVoiceSnapshot = {
   microphone: { muted: false, trackAvailable: false, announcement: 'idle' },
 };
 const labels = {
-  idle: 'Todavía no entraste a la sala.',
-  microphone: 'Preparando el micrófono…',
-  connecting: 'Esperando autorización de la sala…',
-  joined: 'En la sala. El audio se conecta con cada participante.',
-  left: 'Saliste de voz. El micrófono y el audio están apagados.',
-  error: 'La llamada se interrumpió.',
+  idle: 'Voz',
+  microphone: 'Micrófono…',
+  connecting: 'Conectando…',
+  joined: 'Conectado',
+  left: 'Desconectado',
+  error: 'Sin conexión',
 };
 
 /** A route may stay mounted while covered; native audio follows visibility. */
@@ -118,124 +130,212 @@ type VoiceChannelProps = {
   entryDisabled?: boolean;
 };
 
-function MicrophoneControls({
-  snapshot,
-  setMuted,
-}: {
-  snapshot: MobileVoiceSnapshot;
-  setMuted: (value: boolean) => void;
-}) {
-  return (
-    <>
-      <ServerButton
-        primary
-        disabled={
-          snapshot.microphone.announcement === 'pending' && snapshot.microphone.muted
-        }
-        title={snapshot.microphone.muted ? 'Reactivar micrófono' : 'Silenciar micrófono'}
-        onPress={() => setMuted(!snapshot.microphone.muted)}
-      />
-      <Text accessibilityLiveRegion="polite" style={styles.text}>
-        {voiceMicrophoneFeedback(snapshot.microphone)}
-      </Text>
-      {snapshot.microphone.announcement === 'error' && (
-        <ServerButton
-          title="Reintentar aviso"
-          onPress={() => setMuted(snapshot.microphone.muted)}
-        />
-      )}
-    </>
-  );
-}
-
 export function VoiceChannel(props: VoiceChannelProps) {
   const { serverId, channelId, channelName, back } = props;
-  const { snapshot, join, close, leave, setMuted, setParticipantMuted } = useVoiceAttempt(
+  const controls = useVoiceAttempt(serverId, channelId);
+  const { snapshot, join, close } = controls;
+  const visible = useVoicePresenceVisibility(Boolean(mobileVoicePresenceAdapter));
+  const presence = useVoicePresence(
     serverId,
-    channelId,
+    [channelId],
+    mobileVoicePresenceAdapter,
+    mobileGatewaySession.refresh,
+    visible,
   );
+  const preview = presence.channels[channelId]?.participants ?? [];
   const busy = snapshot.status === 'microphone' || snapshot.status === 'connecting';
   const joined = snapshot.status === 'joined';
-
   return (
-    <ScrollView contentContainerStyle={styles.content}>
-      <Text style={styles.eyebrow}>CANAL DE VOZ</Text>
-      <Text accessibilityRole="header" style={styles.title}>
-        {channelName}
-      </Text>
-      <Text accessibilityLiveRegion="polite" style={styles.text}>
-        {labels[snapshot.status]}
-      </Text>
-      {snapshot.error && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {snapshot.error}
-        </Text>
-      )}
-      {!joined && (
-        <ServerButton
-          primary
-          disabled={busy || props.entryDisabled}
-          title={busy ? 'Conectando…' : 'Unirme a voz'}
-          onPress={join}
-        />
-      )}
-      {joined && (
-        <>
-          <MicrophoneControls snapshot={snapshot} setMuted={setMuted} />
-          <VoiceParticipants
-            snapshot={snapshot}
-            setParticipantMuted={setParticipantMuted}
-          />
-        </>
-      )}
-      {(busy || joined) && (
-        <ServerButton title={busy ? 'Cancelar unión' : 'Salir de voz'} onPress={leave} />
-      )}
-      <Text style={styles.hint}>
-        Salir de esta pantalla o dejar la app en segundo plano corta la llamada.
-      </Text>
-      <ServerButton
-        title="Volver al servidor"
-        onPress={() => {
+    <View style={call.screen}>
+      <ChannelHeader
+        name={channelName}
+        voice
+        status={labels[snapshot.status]}
+        connected={joined}
+        back={() => {
           close();
           back();
         }}
       />
-    </ScrollView>
+      <ScrollView contentContainerStyle={call.stage}>
+        {snapshot.error && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {snapshot.error}
+          </Text>
+        )}
+        {joined || preview.length ? (
+          <VoiceParticipants
+            snapshot={snapshot}
+            preview={preview}
+            setParticipantMuted={controls.setParticipantMuted}
+          />
+        ) : (
+          <VoiceWelcome channelName={channelName} />
+        )}
+        {!joined && (
+          <ServerButton
+            primary
+            disabled={busy || props.entryDisabled}
+            title={busy ? 'Conectando…' : 'Unirme a voz'}
+            onPress={join}
+          />
+        )}
+        {snapshot.microphone.announcement === 'error' && (
+          <View style={call.feedback}>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {voiceMicrophoneFeedback(snapshot.microphone)}
+            </Text>
+            <ServerButton
+              title="Reintentar aviso"
+              onPress={() => controls.setMuted(snapshot.microphone.muted)}
+            />
+          </View>
+        )}
+      </ScrollView>
+      <View style={call.footer}>
+        {(busy || joined) && <CallControls controls={controls} busy={busy} />}
+        <Text style={call.hint}>
+          La llamada termina al salir de esta pantalla o dejar la app en segundo plano.
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+function VoiceWelcome({ channelName }: { channelName: string }) {
+  return (
+    <View style={call.welcome}>
+      <View style={call.orbit}>
+        <View style={call.portrait}>
+          <Icon name="headphones" size={42} color="#B5B9FF" />
+        </View>
+      </View>
+      <Text accessibilityRole="header" style={call.welcomeTitle}>
+        {channelName}
+      </Text>
+      <Text style={call.copy}>Un lugar para hablar con tu comunidad.</Text>
+    </View>
+  );
+}
+
+function CallControls({
+  controls,
+  busy,
+}: {
+  controls: ReturnType<typeof useVoiceAttempt>;
+  busy: boolean;
+}) {
+  const { snapshot, setMuted, leave } = controls;
+  return (
+    <View style={call.controls}>
+      {!busy && (
+        <View style={[call.control, snapshot.microphone.muted && call.muted]}>
+          <IconButton
+            icon="microphone"
+            muted={snapshot.microphone.muted}
+            selected={snapshot.microphone.muted}
+            label={
+              snapshot.microphone.muted ? 'Reactivar micrófono' : 'Silenciar micrófono'
+            }
+            disabled={
+              snapshot.microphone.announcement === 'pending' && snapshot.microphone.muted
+            }
+            onPress={() => setMuted(!snapshot.microphone.muted)}
+          />
+        </View>
+      )}
+      <View style={call.hangup}>
+        <IconButton
+          icon="hangup"
+          label={busy ? 'Cancelar unión' : 'Salir de voz'}
+          onPress={leave}
+        />
+      </View>
+    </View>
   );
 }
 
 function VoiceParticipants({
   snapshot,
+  preview,
   setParticipantMuted,
 }: {
   snapshot: MobileVoiceSnapshot;
+  preview: readonly NamedVoiceParticipant[];
   setParticipantMuted: (id: string, muted: boolean) => void;
 }) {
-  const userId = getActiveSession()?.identity.userId;
+  const { user } = useAuthSession();
+  const [selected, select] = useState<string>();
+  const joined = snapshot.status === 'joined';
+  const participants = joined ? snapshot.participants : preview;
+  const name = (id: string, index: number) =>
+    id === getActiveSession()?.identity.userId
+      ? (user?.displayName ?? 'Tu cuenta')
+      : (preview.find(item => item.user_id === id)?.displayName ??
+        `Participante ${index + 1}`);
+  const target = participants.find(item => item.participant_id === selected);
   return (
-    <View style={styles.cardBody}>
-      <Text style={styles.subtitle}>Participantes: {snapshot.participants.length}</Text>
-      <Text style={styles.hint}>Conexiones de audio: {snapshot.connectedPeers}</Text>
-      {snapshot.participants.map((participant, index) => (
-        <View key={participant.participant_id}>
-          <Text style={styles.text}>
-            {participant.user_id === userId ? 'Tu cuenta' : `Participante ${index + 1}`} —{' '}
-            {voiceParticipantMicrophoneLabel(participant)}
-          </Text>
-          {participant.participant_id !== snapshot.participantId && (
-            <ServerButton
-              title={`${snapshot.locallyMutedParticipants.has(participant.participant_id) ? 'Volver a oír' : 'Silenciar para mí'} participante ${index + 1}`}
-              onPress={() =>
-                setParticipantMuted(
-                  participant.participant_id,
-                  !snapshot.locallyMutedParticipants.has(participant.participant_id),
-                )
-              }
-            />
+    <>
+      <View style={call.grid} accessibilityLabel="Participantes de voz">
+        {participants.map((participant, index) => {
+          const label = name(participant.user_id, index);
+          const muted = snapshot.locallyMutedParticipants.has(participant.participant_id);
+          const own = participant.participant_id === snapshot.participantId;
+          return (
+            <MotionView key={participant.participant_id} style={call.tile}>
+              <Avatar size={56} />
+              <View style={call.tileFooter}>
+                <Text numberOfLines={1} style={call.name}>
+                  {label}
+                </Text>
+                {(muted || participant.muted) && (
+                  <View
+                    accessibilityLabel={
+                      muted
+                        ? 'Silenciado para vos'
+                        : voiceParticipantMicrophoneLabel(participant)
+                    }>
+                    <Icon name={muted ? 'headphones' : 'microphone'} muted size={16} />
+                  </View>
+                )}
+              </View>
+              {joined && !own && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Audio de ${label}`}
+                  style={call.overflow}
+                  onPress={() => select(participant.participant_id)}>
+                  <Icon name="more" />
+                </Pressable>
+              )}
+            </MotionView>
+          );
+        })}
+      </View>
+      {target && (
+        <Sheet
+          title={name(
+            target.user_id,
+            participants.findIndex(item => item.participant_id === target.participant_id),
           )}
-        </View>
-      ))}
-    </View>
+          close={() => select(undefined)}>
+          <ServerButton
+            title={
+              snapshot.locallyMutedParticipants.has(target.participant_id)
+                ? 'Volver a oír'
+                : 'Silenciar para mí'
+            }
+            selected={snapshot.locallyMutedParticipants.has(target.participant_id)}
+            onPress={() =>
+              setParticipantMuted(
+                target.participant_id,
+                !snapshot.locallyMutedParticipants.has(target.participant_id),
+              )
+            }
+          />
+          <Text style={call.hint}>Solo cambia el audio en tu dispositivo.</Text>
+        </Sheet>
+      )}
+    </>
   );
 }

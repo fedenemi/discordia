@@ -6,6 +6,19 @@ selection, validation, command serialization, and recovery. Servers remains the
 authority for permissions, target membership, and hierarchy. This guide is the
 maintained client contract and acceptance record.
 
+### Web administration presentation (DIS-291)
+
+The Web administration destination uses the shared section heading, compact
+Members/Active bans tabs and searchable expandable cards. Search filters only
+loaded names, account IDs and ban reasons, without additional requests. Avatar
+and name share one header line; expanded details retain the account ID, current
+mute or ban audit and available actions. Routine refresh and page-completion copy
+are omitted; explicit paging and contextual stale/error/name recovery remain.
+Ban, mute and revocation confirmations stay inline in the destination, with the
+existing serialized command hooks, identity details, focus restoration and
+uncertainty recovery. Search and card toggles are disabled during selected intent.
+The historical verification records below describe their recorded source versions.
+
 ## Gateway contracts
 
 The existing public Gateway origin and active access token are sufficient. No

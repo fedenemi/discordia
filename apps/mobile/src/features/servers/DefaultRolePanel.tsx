@@ -1,6 +1,8 @@
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+import { theme } from '../../components/ui/theme';
 import type React from 'react';
 import { useDefaultRole, type RolesAdapter, type ServerRole } from '@discordia/shared';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { mobileRolesAdapter } from '../../core/mobileRolesAdapter';
 import { ServerButton } from './ServerControls';
 
@@ -14,18 +16,18 @@ const panelStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#3F3D5C',
     borderRadius: 16,
-    backgroundColor: '#1B1B29',
+    backgroundColor: theme.colors.surface,
   },
-  title: { color: '#F5F5FA', fontSize: 21, fontWeight: '700' },
-  text: { color: '#BABACC', fontSize: 16, lineHeight: 24 },
-  label: { color: '#F5F5FA', fontSize: 16, fontWeight: '700' },
+  title: { color: theme.colors.text, fontSize: 21, fontWeight: '700' },
+  text: { color: theme.colors.muted, fontSize: 16, lineHeight: 24 },
+  label: { color: theme.colors.text, fontSize: 16, fontWeight: '700' },
   feedback: { gap: 10 },
   error: {
     color: '#FFB5BE',
     fontSize: 15,
     lineHeight: 23,
     padding: 12,
-    borderRadius: 10,
+    borderRadius: theme.radius.control,
     backgroundColor: '#39232D',
   },
   choices: { gap: 8 },
@@ -35,12 +37,12 @@ const panelStyles = StyleSheet.create({
     alignItems: 'center',
     padding: 12,
     borderWidth: 1,
-    borderColor: '#4A4960',
+    borderColor: theme.colors.border,
     borderRadius: 12,
-    backgroundColor: '#151521',
+    backgroundColor: theme.colors.surface,
   },
-  choiceSelected: { borderColor: '#ABA8FF', backgroundColor: '#292640' },
-  choiceText: { color: '#F5F5FA', fontSize: 16, lineHeight: 24 },
+  choiceSelected: { borderColor: '#ABA8FF', backgroundColor: theme.colors.brandSoft },
+  choiceText: { color: theme.colors.text, fontSize: 16, lineHeight: 24 },
   pressed: { opacity: 0.8 },
   disabled: { opacity: 0.55 },
   actions: { gap: 10 },

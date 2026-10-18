@@ -1,176 +1,177 @@
-import { act, createElement, type PropsWithChildren } from 'react';
+import { act } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearActiveSession, setActiveSession } from '@discordia/shared';
-import { MemberRolesPanel } from './MemberRolesPanel';
-import {
-  memberRolesPanelContract,
-  type MemberRolesPanelView,
-} from '../../../../../scripts/memberRolesPanel.contract';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { clearActiveSession, setActiveSession, RoleError } from '@discordia/shared';
 import {
   panelFixture,
   firstMember,
+  secondMember,
+  role,
+  secondRole,
   serverId,
   session,
-  type PanelFixture,
+  deferred,
+  assignmentPage,
 } from '../../../../../scripts/memberRolesPanel.fixtures';
+import { MemberRolesPanel } from './MemberRolesPanel';
 
+vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: {} }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-vi.mock('react-native', () => {
-  function host(name: string) {
-    return function Host({
-      children,
-      ...props
-    }: PropsWithChildren<Record<string, unknown>>) {
-      return createElement(name, props, children);
-    };
-  }
-  return {
-    ActivityIndicator: host('ActivityIndicator'),
-    Pressable: host('Pressable'),
-    ScrollView: host('ScrollView'),
-    Text: host('Text'),
-    View: host('View'),
-    Modal: host('Modal'),
-    KeyboardAvoidingView: host('KeyboardAvoidingView'),
-    Platform: { OS: 'android' },
-    AccessibilityInfo: {
-      announceForAccessibility: vi.fn(),
-      setAccessibilityFocus: vi.fn(),
-    },
-    BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
-    StyleSheet: { create: (styles: unknown) => styles },
-  };
-});
 const roots: Root[] = [];
-const texts = (root: TestInstance) => root.queryAll(node => node.type === 'Text');
-function text(root: TestInstance): string {
-  return root.children
-    .map(child => (typeof child === 'string' ? child : text(child)))
-    .join(' ');
-}
-function target(root: TestInstance, role: string, pattern: RegExp) {
-  const found = root
-    .queryAll(node => node.type === 'Pressable')
-    .find(
-      node =>
-        node.props.accessibilityRole === role &&
-        pattern.test(String(node.props.accessibilityLabel ?? text(node))),
-    );
-  if (!found) throw new Error(`Accessible ${role} missing: ${pattern}`);
-  return found;
-}
-const disabled = (node: TestInstance) =>
-  Boolean(node.props.disabled || node.props.accessibilityState?.disabled);
-async function press(node: TestInstance) {
-  await act(async () => {
-    if (!disabled(node)) node.props.onPress();
-  });
-}
-async function show(
-  fixture: PanelFixture,
-  scopeId = serverId,
-): Promise<MemberRolesPanelView> {
-  const view = createRoot({ textComponentTypes: ['Text'] });
-  roots.push(view);
-  await act(async () =>
-    view.render(<MemberRolesPanel {...fixture} serverId={scopeId} />),
-  );
-  const root = view.container;
-  const button = (label: string) => target(root, 'button', new RegExp(`^${label}$`));
-  const member = (id: string) => target(root, 'radio', new RegExp(id));
-  const role = (position: number) =>
-    target(root, 'radio', new RegExp(`posición ${position}(?:\\D|$)`, 'i'));
-  return {
-    text: () => text(root),
-    group: label => {
-      const group = root
-        .queryAll(node => node.type === 'View')
-        .find(node => node.props.accessibilityLabel === label);
-      if (!group) throw new Error(`Named group missing: ${label}`);
-      return text(group);
-    },
-    statuses: () =>
-      texts(root)
-        .filter(
-          node =>
-            node.props.accessibilityLiveRegion === 'polite' &&
-            node.props.accessibilityRole !== 'alert',
-        )
-        .map(text)
-        .join('\n'),
-    errors: () =>
-      texts(root)
-        .filter(node => node.props.accessibilityRole === 'alert')
-        .map(text)
-        .join('\n'),
-    chooseMember: id => press(member(id)),
-    chooseRole: position => press(role(position)),
-    press: label => press(button(label)),
-    pressTwice: async label => {
-      const callback = button(label).props.onPress;
-      await act(async () => {
-        callback();
-        callback();
-      });
-    },
-    disabled: label => disabled(button(label)),
-    memberDisabled: id => disabled(member(id)),
-    roleDisabled: position => disabled(role(position)),
-    back: async () => {
-      const modal = root.queryAll(node => node.type === 'Modal')[0];
-      if (!modal?.props.onRequestClose)
-        throw new Error('Native modal back handler missing');
-      await act(async () => modal.props.onRequestClose());
-    },
-    update: async (next, nextId) => {
-      await act(async () =>
-        view.render(<MemberRolesPanel {...next} serverId={nextId} />),
-      );
-    },
-    unmount: async () => {
-      await act(async () => view.unmount());
-      roots.splice(roots.indexOf(view), 1);
-    },
-  };
-}
 beforeEach(() => setActiveSession(session));
 afterEach(async () => {
   await act(async () => {
-    roots.splice(0).forEach(view => view.unmount());
+    roots.splice(0).forEach(root => root.unmount());
     clearActiveSession();
   });
 });
-memberRolesPanelContract('Android', show);
-
-describe('DIS-184 native accessibility and back', () => {
-  it('uses a native modal, scrollable content, scalable text and 48-point touch targets', async () => {
-    const view = await show(panelFixture());
-    const root = roots[0].container;
-    expect(root.queryAll(node => node.type === 'Modal')).toHaveLength(1);
-    expect(root.queryAll(node => node.type === 'ScrollView').length).toBeGreaterThan(0);
-    expect(texts(root).every(node => node.props.allowFontScaling !== false)).toBe(true);
-    for (const node of root.queryAll(node => node.type === 'Pressable')) {
-      const style =
-        typeof node.props.style === 'function'
-          ? node.props.style({ pressed: false })
-          : node.props.style;
-      expect(
-        Object.assign({}, ...[style].flat(Infinity).filter(Boolean)).minHeight,
-      ).toBeGreaterThanOrEqual(48);
-      expect(node.props.accessibilityState).toBeDefined();
-    }
-    await view.chooseMember(firstMember.membershipId);
-    expect(
-      target(root, 'radio', new RegExp(firstMember.membershipId)).props
-        .accessibilityState,
-    ).toMatchObject({ checked: true });
+const text = (node: TestInstance): string =>
+  node.children.map(child => (typeof child === 'string' ? child : text(child))).join(' ');
+const nodes = (root: TestInstance, type: string) =>
+  root.queryAll(node => node.type === type);
+const input = (root: TestInstance, label: string) =>
+  nodes(root, 'TextInput').find(node => node.props.accessibilityLabel === label)!;
+async function click(root: TestInstance, label: string) {
+  const node = nodes(root, 'Pressable').find(
+    node => (node.props.accessibilityLabel ?? text(node)) === label,
+  );
+  if (!node) throw new Error(`Missing action: ${label}`);
+  await act(async () => {
+    if (!node.props.disabled) node.props.onPress();
   });
-
-  it('handles native back as close when no mutation is pending', async () => {
+}
+async function show(fixture = panelFixture()) {
+  const view = createRoot({ textComponentTypes: ['Text'] });
+  roots.push(view);
+  await act(async () =>
+    view.render(<MemberRolesPanel {...fixture} serverId={serverId} />),
+  );
+  return { root: view.container, view, fixture };
+}
+async function expand(root: TestInstance, index = 0) {
+  const node = nodes(root, 'Pressable').filter(
+    node => node.props.accessibilityState?.expanded !== undefined,
+  )[index];
+  await act(async () => node.props.onPress());
+}
+it('shows a searchable inline roster with compact identities and no account IDs', async () => {
+  const { root, fixture } = await show();
+  expect(nodes(root, 'Modal')).toHaveLength(0);
+  expect(input(root, 'Buscar miembros')).toBeDefined();
+  expect(text(root)).not.toContain(firstMember.userId);
+  expect(fixture.adapter.readMemberRoles).not.toHaveBeenCalled();
+});
+it('expands the exact membership incarnation despite duplicate display names', async () => {
+  const { root, fixture } = await show();
+  await expand(root, 1);
+  expect(vi.mocked(fixture.adapter.readMemberRoles).mock.calls[0][1]).toBe(
+    secondMember.membershipId,
+  );
+  expect(text(root)).toContain('Permisos efectivos');
+});
+it('filters only the loaded roster by name without issuing another read', async () => {
+  const fixture = panelFixture();
+  fixture.profileNamesReader.mockResolvedValue(
+    new Map([
+      [firstMember.userId, 'Alex'],
+      [secondMember.userId, 'Blair'],
+    ]),
+  );
+  const { root } = await show(fixture);
+  await act(async () => input(root, 'Buscar miembros').props.onChangeText('BLA'));
+  expect(text(root)).toContain('Blair');
+  expect(text(root)).not.toContain('Alex');
+  expect(fixture.adapter.listMembers).toHaveBeenCalledTimes(1);
+});
+it('assigns a searched role directly to the expanded membership', async () => {
+  const { root, fixture } = await show();
+  await expand(root);
+  await act(async () => input(root, 'Elegí un rol').props.onFocus());
+  await click(root, secondRole.name);
+  expect(fixture.adapter.assignRole).toHaveBeenCalledWith(
+    serverId,
+    firstMember.membershipId,
+    secondRole.id,
+    expect.any(AbortSignal),
+  );
+});
+it('removes an assigned role using the captured membership and role IDs', async () => {
+  const { root, fixture } = await show();
+  await expand(root);
+  await click(root, `Quitar rol ${role.name}`);
+  expect(fixture.adapter.removeRole).toHaveBeenCalledWith(
+    serverId,
+    firstMember.membershipId,
+    role.id,
+    expect.any(AbortSignal),
+  );
+});
+it('presents Servers effective permissions rather than deriving them from role names', async () => {
+  const fixture = panelFixture();
+  vi.mocked(fixture.adapter.readMemberRoles).mockResolvedValue({
+    ...assignmentPage,
+    permissionPresentation: {
+      ...assignmentPage.permissionPresentation!,
+      isOwner: true,
+      isAdministrator: false,
+    },
+  });
+  const { root } = await show(fixture);
+  await expand(root);
+  expect(text(root)).toContain('Permisos efectivos');
+  expect(text(root)).toMatch(/propietario/i);
+});
+it('keeps a missing-name member visible and prevents role assignment', async () => {
+  const fixture = panelFixture();
+  fixture.profileNamesReader.mockResolvedValue(new Map());
+  const { root } = await show(fixture);
+  await expand(root);
+  expect(input(root, 'Elegí un rol').props.editable).toBe(false);
+  expect(fixture.adapter.assignRole).not.toHaveBeenCalled();
+});
+it('locks role actions while an assignment request is pending', async () => {
+  const fixture = panelFixture();
+  const pending = deferred<Awaited<ReturnType<typeof fixture.adapter.assignRole>>>();
+  vi.mocked(fixture.adapter.assignRole).mockReturnValueOnce(pending.promise);
+  const { root } = await show(fixture);
+  await expand(root);
+  await act(async () => input(root, 'Elegí un rol').props.onFocus());
+  await click(root, secondRole.name);
+  expect(input(root, 'Elegí un rol').props.editable).toBe(false);
+  expect(
+    nodes(root, 'Pressable').find(
+      node => node.props.accessibilityLabel === `Quitar rol ${role.name}`,
+    )!.props.disabled,
+  ).toBe(true);
+});
+it.each(['forbidden', 'unavailable', 'session_expired'] as const)(
+  'does not expose protected assignments after a %s read',
+  async code => {
     const fixture = panelFixture();
-    const view = await show(fixture);
-    await view.back();
-    expect(fixture.onClose).toHaveBeenCalledTimes(1);
-  });
+    vi.mocked(fixture.adapter.readMemberRoles).mockRejectedValue(new RoleError(code));
+    const { root } = await show(fixture);
+    await expand(root);
+    expect(text(root)).toContain(new RoleError(code).message);
+    expect(fixture.adapter.assignRole).not.toHaveBeenCalled();
+  },
+);
+it('retires a selected membership read when the server changes', async () => {
+  const fixture = panelFixture();
+  const pending = deferred<typeof assignmentPage>();
+  vi.mocked(fixture.adapter.readMemberRoles).mockReturnValueOnce(pending.promise);
+  const { root, view } = await show(fixture);
+  await expand(root);
+  const signal = vi.mocked(fixture.adapter.readMemberRoles).mock.calls[0][3];
+  await act(async () =>
+    view.render(
+      <MemberRolesPanel {...fixture} serverId="99999999-9999-4999-8999-999999999999" />,
+    ),
+  );
+  expect(signal.aborted).toBe(true);
+  await act(async () => pending.resolve(assignmentPage));
+  expect(
+    nodes(root, 'TextInput').some(
+      node => node.props.accessibilityLabel === 'Elegí un rol',
+    ),
+  ).toBe(false);
 });

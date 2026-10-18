@@ -8,12 +8,38 @@ display names.
 The Web and Android server-detail views expose a **Roles** action that opens a
 role catalog, permission editor, create form, selected role-member list, and
 exact-name confirmation for deleting a non-default role.
+Web administration groups the catalog into expandable role cards. Each opened
+card appears directly in the Roles and permissions destination, without enclosing
+section cards or repeated catalog headings. The destination retains the same
+title, icon and description style as Channels. The list ends with its dashed creation item;
+routine completion/help text is omitted while loading and recovery remain visible.
+Each opened
+card contains that role's named member list and grouped permission checkboxes,
+including save, explicit discard, paging and read-recovery controls. One role
+is expanded at a time so the retained editor keeps its existing draft and
+mutation locks. A dirty draft must be saved or discarded before changing roles
+or collapsing the card. Permissions belong to the role rather than individual members.
+Each Web role card also offers **Añadir miembro** inside its member column.
+The inline picker discovers named current membership incarnations through the
+existing member-management adapter and shared hooks. It requires a resolved name
+and a fresh, complete assignment observation, disables already-assigned pairs,
+and retains explicit paging and read-only recovery. A confirmed addition refreshes
+the role's displayed members; uncertain writes are never repeated automatically.
+The picker owner survives card collapse and administration section changes,
+while changed server, adapter, reader or logical login retires its state.
 The panels use the shared role hooks and combined `RolesAdapter`/
 `RoleMembersAdapter`; both call the public Gateway, while Servers remains
 authoritative for role data, assignments, and every authorization decision.
 This UI supports catalog and read-only member reads, role creation, deletion,
-and permission editing. Default selection, member assignment, and
-reordering remain separate capabilities.
+and permission editing. Web places default selection inside each expanded role
+with **Establecer como predeterminado**, replacing the separate welcome-role
+section. The catalog and default setting share one `useDefaultRole` owner and
+bounded pages. The action uses a currently loaded candidate, preserves the
+existing selection lock and uncertainty handling, and refreshes default badges
+through the follow-up read. Dirty permission drafts or pending role writes block
+selection. It affects future joins, without reassigning existing members.
+Android retains its separate default-role panel. The existing member-first
+assignment screen remains available, and reordering remains a separate capability.
 
 DIS-184 adds a separate **Roles de miembros** action to server detail on Web
 and Android. Administrators select a current member by display name, inspect
@@ -21,9 +47,19 @@ their assigned roles and Servers' permission presentation, then explicitly
 assign or remove one role. Names come from Users' existing `ProfileNamesReader`
 boundary; membership IDs remain the assignment identity. See the
 [DIS-184 implementation and verification handoff](dis184-test-handoff.md).
-Web's `MemberRolesEntry` owns opening the member modal and returning focus on
-dismissal. The panel still owns its scoped roster, names and assignment reads;
-server detail supplies the stable adapters and profile-name reader.
+Web administration now presents Members as a searchable directory matching the
+role cards. Each avatar/name card expands to show assigned roles with **Quitar**,
+an **Añadir rol** picker, and Servers' effective-permission eligibility, explicit
+grants, owner/admin flags and mute restrictions. Cards stack their two columns
+on narrow screens. Search filters loaded observations; roster, role and
+assignment pagination remain explicit. Missing names and read failures retain
+contextual recovery controls. Pending assignments disable search and member
+switching, while filtering/collapse preserves the retained hook owner.
+The standalone member entry still owns modal dismissal and focus return.
+Both presentations reuse the same scoped roster, names and assignment reads;
+server detail supplies the stable adapters and profile-name reader. The shared
+presentation guard also serves role-first assignment, and effective permissions
+are displayed from Servers without calculating access from role metadata.
 
 For the shared data, validation, and HTTP contract, see the
 [shared role guide](roles-shared.md). Servers owns the canonical
@@ -105,8 +141,10 @@ to the entry action when the panel closes.
 ## Catalog presentation
 
 The shared hook requests one page of up to 50 roles at a time. Use **Cargar más
-roles** to request one continuation page and **Actualizar roles** to start
-again at the first page.
+roles** to request one continuation page. Web's catalog has no manual refresh
+button; reload the page to read it again or recover from stale data. Mutation
+acknowledgements retain their existing follow-up reads. Android retains its
+catalog refresh action.
 Rows use the service order: ascending hierarchy position, then role UUID. Names
 are labels, not identity, because equal names are allowed. The UI reports
 whether the loaded catalog is partial or complete and distinguishes loading,
@@ -124,19 +162,25 @@ transient read error keeps authorized rows available with its error state.
 
 ## Named member view
 
-Each catalog row has a **Ver miembros** action associated with its role UUID,
+On Android, each catalog row has a **Ver miembros** action associated with its role UUID,
 including when two roles have the same name. Selecting it opens the **Miembros
 del rol** region headed **Miembros de {role name}**. Each membership row keeps
 the membership and account IDs, shows the Users display name as its primary
 label, and shows **ID de cuenta: {userId}** below it. Missing profiles or failed
 name lookups show **Nombre no disponible** while preserving the assignment.
+On Web, opening the role card places members and permissions in two columns,
+stacking on narrow cards. Each member row shows an avatar and display name,
+without account IDs, **Actualizar miembros** or **Reintentar nombres** buttons.
+The existing name lookup has no avatar field: the current user's photo uses the
+already loaded own profile, and other members use the existing fallback icon.
+**Cargar más miembros** remains available for paginated assignments.
 
 The shared hook reads assignment pages from Servers first. It requests names
 only for distinct account IDs in successful authorized pages; names remain an
-independent Users read and do not grant access. **Actualizar miembros** refreshes
+independent Users read and do not grant access. On Android, **Actualizar miembros** refreshes
 the first page and replaces the name observations after that page succeeds.
 **Cargar más miembros** requests one page, and newly observed accounts are
-looked up once automatically. **Reintentar nombres** can retry failed lookups
+looked up once automatically. Android's **Reintentar nombres** can retry failed lookups
 and missing profiles without rereading assignments or repeating successful
 lookups. Name errors do not mask member results. A transient assignment refresh
 failure leaves the previous named rows visible as stale; forbidden, unavailable,
@@ -173,8 +217,12 @@ authoritative role returned by Servers. A synchronous submit lock makes
 same-turn or while-pending presses send only one POST. A definitive rejection
 keeps the draft for correction or retry. The successful response and a later
 catalog refresh are separate outcomes: refresh errors do not make the POST
-retryable. A successful create stays locked until **Crear otro rol** explicitly
-resets the form. The UI displays only safe `RoleError.message` feedback, never
+retryable. A successful create stays locked until **Crear otro rol** on Android
+or another explicit plus click on Web resets the form. Web opens the compact
+role-name field from a dashed item in the role list and returns to that item on
+success. Enter submits the form, and Escape dismisses it, retaining the draft.
+The field has no trailing plus or create/cancel buttons; pending writes block dismissal.
+The UI displays only safe `RoleError.message` feedback, never
 raw upstream details.
 
 Servers creates new roles with the contract's baseline grants, version 1,
@@ -195,8 +243,8 @@ uncertainty. The explicit acknowledgement is required before another attempt.
 The close action is disabled while a create is pending. Closing after an
 uncertain result does not reset it. Cancellation can stop local waiting but
 cannot roll back a role Servers may already have committed. A confirmed create
-remains locked until the explicit **Crear otro rol** action, even when refresh
-fails.
+remains locked until the explicit **Crear otro rol** action on Android or a new
+plus click on Web, even when the follow-up read fails.
 
 On a session-expired, forbidden catalog read, or unavailable-server outcome,
 the panel clears its visible catalog and acknowledged create row. A forbidden
@@ -303,12 +351,18 @@ the own-administrator safeguard on every request. Reuse the
 
 The test contract requires named row actions with role name and hierarchy
 position, ten Spanish-labelled checkboxes for explicit grants, **Guardar
-permisos**, and **Usar permisos guardados**. Saved metadata is exposed in a
-region labelled **Permisos guardados** (a native accessibility-labelled View
-on Android), including the returned grants and version. A polite status
-announcement confirms the acknowledged save independently of a later catalog
-refresh error. A dirty selection
+permisos**, and Android's **Usar permisos guardados**. Web keeps only discard and
+save controls and directs fresh-review recovery to a page reload. Android exposes saved metadata in a
+region labelled **Permisos guardados**, including the returned grants and version.
+Web replaces that saved-metadata box with a polite bottom notification that
+disappears after 3.5 seconds and does not replay when reopening a role card.
+Web's save button is disabled for an unchanged draft, including after a save or
+after reverting the checkboxes to their baseline. Success feedback depends on
+the acknowledgement rather than a later catalog read. A dirty selection
 requires an explicit **Descartar cambios** action before changing roles.
+On Web, discard restores the editor's current baseline without collapsing the
+role or clearing member selection. The shared draft reset preserves outstanding
+revision/recovery fences; it neither saves nor performs a server read.
 Other feedback wording can vary; safe errors come from Shared.
 
 The executable suites live in `RolesPanel.permissions.test.tsx` in each

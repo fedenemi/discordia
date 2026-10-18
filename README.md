@@ -193,7 +193,9 @@ errors, recovery, accessible controls, and runtime acceptance.
 Web voice channels offer an explicit join. The browser uses its in-memory
 access token for Gateway `/ws`, waits for Communications room admission, and
 exchanges WebRTC audio directly with other peers. It closes peer connections and
-microphone tracks on navigation, denial, or disconnection. The initial peer
+microphone tracks on explicit hang-up, joining another voice channel, workspace/session
+departure, denial, or disconnection. Channel/server navigation retains the active
+call, shown in both sidebars. The initial peer
 configuration has no STUN/TURN server. A local check with two separate Chrome
 processes and synthetic microphones confirmed bidirectional audio packets and
 track cleanup on navigation; listening with real devices remains to be checked.
@@ -244,7 +246,7 @@ baseline follows matching `notification.ready.v1`, and a change during a snapsho
 gets one serialized follow-up. Transient failures keep the last snapshot visible as
 stale. Confirmed denial or uncertain provider authorization hides the affected badges.
 Loading, stale, recovery, and error feedback stays separate from server navigation,
-with retry or focus recovery and no timer-driven unread GET loop.
+with automatic focus/reconnect recovery and no timer-driven unread GET loop.
 
 A recovery control is ACKed as received, then reconciled through snapshots for its
 selected scopes; the ACK does not mean those reads are complete. A new recovery control

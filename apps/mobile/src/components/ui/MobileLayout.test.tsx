@@ -17,7 +17,8 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const keyboardListeners = vi.hoisted(() => new Map<string, () => void>());
 const scrollToKeyboard = vi.hoisted(() => vi.fn());
 
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   function host(name: string) {
     return function Host({
       children,
@@ -36,6 +37,7 @@ vi.mock('react-native', () => {
     return createElement('ScrollView', props, children);
   });
   return {
+    ...nativePresentation,
     Keyboard: {
       addListener: vi.fn((event: string, listener: () => void) => {
         keyboardListeners.set(event, listener);

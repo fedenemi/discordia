@@ -5,11 +5,9 @@ import {
   ServerError,
   clearActiveSession,
   setActiveSession,
-  type RolePage,
   type ServerDetail,
 } from '@discordia/shared';
 import {
-  deferred,
   defaultRole,
   role,
   session,
@@ -65,7 +63,8 @@ vi.mock('expo-image-picker', () => ({
   requestMediaLibraryPermissionsAsync: vi.fn(),
   launchImageLibraryAsync: vi.fn(),
 }));
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   function host(name: string) {
     return function Host({
       children,
@@ -75,6 +74,8 @@ vi.mock('react-native', () => {
     };
   }
   return {
+    ...nativePresentation,
+    BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
     ActivityIndicator: host('ActivityIndicator'),
     Image: host('Image'),
     FlatList: host('FlatList'),
@@ -135,6 +136,12 @@ async function press(root: TestInstance, title: string) {
   });
 }
 
+async function manage(root: TestInstance, section: string) {
+  if (!button(root, 'Administrar servidor').props.accessibilityState.expanded)
+    await press(root, 'Administrar servidor');
+  await press(root, section);
+}
+
 async function enterName(root: TestInstance, name: string) {
   await act(async () => {
     const input = root
@@ -163,7 +170,7 @@ async function enterCategoryName(root: TestInstance, name: string) {
   await act(async () => {
     const input = root
       .queryAll(node => node.type === 'TextInput')
-      .find(node => node.props.accessibilityLabel === 'Nombre de la categoría');
+      .find(node => node.props.accessibilityLabel === 'Nombre de la sección');
     if (!input) throw new Error('Category field not found');
     input.props.onChangeText(name);
   });
@@ -174,6 +181,7 @@ async function render() {
   await act(async () =>
     view.render(<ServerDetails id="server-1" back={vi.fn()} openChannel={vi.fn()} />),
   );
+  await manage(view.container, 'Canales');
   return view;
 }
 
@@ -183,6 +191,7 @@ beforeEach(() => {
     roles: [{ ...defaultRole, serverId: detail.id }],
     nextCursor: null,
   });
+  rolesAdapter.listMembers.mockResolvedValue({ members: [], nextCursor: null });
   rolesAdapter.create.mockReset();
   rolesAdapter.selectDefault.mockReset();
   rolesAdapter.replacePermissions.mockReset();
@@ -225,7 +234,7 @@ describe('Mobile server details, categories, and channel administration', () => 
     await act(async () =>
       view.render(<ServerDetails id={detail.id} back={back} openChannel={vi.fn()} />),
     );
-    await press(view.container, 'Roles');
+    await manage(view.container, 'Roles y permisos');
     expect(findText(view.container, role.name)).toBeDefined();
     expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
       detail.id,
@@ -233,9 +242,8 @@ describe('Mobile server details, categories, and channel administration', () => 
       expect.any(AbortSignal),
     );
     expect(button(view.container, 'Crear rol').props.disabled).not.toBe(true);
-    await press(view.container, 'Cerrar roles');
-    await press(view.container, 'Volver a mis servidores');
-    expect(back).toHaveBeenCalledOnce();
+    await press(view.container, 'Volver a los canales');
+    expect(back).not.toHaveBeenCalled();
     expect(rolesAdapter.create).not.toHaveBeenCalled();
     await act(async () => view.unmount());
   });
@@ -310,20 +318,20 @@ describe('Mobile server details, categories, and channel administration', () => 
     adapter.open.mockResolvedValue({ ...detail, canDeleteChannels: false });
     const view = await render();
     expect(findText(view.container, 'General')).toBeDefined();
-    expect(findText(view.container, '# general')).toBeDefined();
+    expect(findText(view.container, 'general')).toBeDefined();
     expect(
       view.container.queryAll(
         node =>
           node.type === 'Pressable' &&
-          node.props.accessibilityLabel === 'Eliminar canal de texto general',
+          node.props.accessibilityLabel === 'Eliminar canal general',
       ),
     ).toHaveLength(0);
     expect(
       view.container.queryAll(
         node =>
           node.type === 'Pressable' &&
-          (node.props.accessibilityLabel === 'Crear categoría' ||
-            node.props.accessibilityLabel === 'Reordenar canal de texto general'),
+          (node.props.accessibilityLabel === 'Crear sección' ||
+            node.props.accessibilityLabel === 'Mover canal general'),
       ),
     ).toHaveLength(0);
     await act(async () => view.unmount());
@@ -368,12 +376,12 @@ describe('Mobile server details, categories, and channel administration', () => 
       .map(node => node.children.join(''));
     const orderedLabels = [
       'General',
-      '# Sala general',
+      'Sala general',
       'Proyectos',
-      '# Entrega',
-      '◖◗ Diseño',
+      'Entrega',
+      'Diseño',
       'Equipo',
-      '# Coordinación',
+      'Coordinación',
     ];
     for (const label of orderedLabels) expect(labels).toContain(label);
     for (let index = 1; index < orderedLabels.length; index += 1) {
@@ -407,13 +415,14 @@ describe('Mobile server details, categories, and channel administration', () => 
         }),
     );
     const view = await render();
+    await manage(view.container, 'Canales');
 
-    await press(view.container, 'Mover categoría Equipo hacia abajo');
+    await press(view.container, 'Bajar sección Equipo');
     const before = view.container
       .queryAll(node => node.type === 'Text')
       .map(node => node.children.join(''));
     expect(before.indexOf('Equipo')).toBeLessThan(before.indexOf('Proyectos'));
-    expect(findText(view.container, 'Guardando el nuevo orden…')).toBeDefined();
+    expect(findText(view.container, 'Guardando orden…')).toBeDefined();
     expect(adapter.reorderNavigation).toHaveBeenCalledExactlyOnceWith(detail.id, {
       resourceType: 'category',
       resourceId: 'category-1',
@@ -463,7 +472,8 @@ describe('Mobile server details, categories, and channel administration', () => 
       ),
     );
     const view = await render();
-    await press(view.container, 'Mover categoría Equipo hacia abajo');
+    await manage(view.container, 'Canales');
+    await press(view.container, 'Bajar sección Equipo');
 
     const error = findText(
       view.container,
@@ -488,16 +498,17 @@ describe('Mobile server details, categories, and channel administration', () => 
       return category;
     });
     const view = await render();
-    await press(view.container, 'Crear categoría');
+    await manage(view.container, 'Canales');
+    await press(view.container, 'Crear sección');
     await enterCategoryName(view.container, 'Equipo Creativo');
-    await press(view.container, 'Confirmar creación de categoría');
+    await press(view.container, 'Crear sección');
     expect(adapter.createCategory).toHaveBeenCalledExactlyOnceWith(
       detail.id,
       'Equipo Creativo',
     );
     expect(adapter.open).toHaveBeenCalledTimes(2);
     expect(findText(view.container, 'Equipo Creativo')).toBeDefined();
-    expect(findText(view.container, 'Categoría Equipo Creativo creada.')).toBeDefined();
+    expect(findText(view.container, 'Categoría Equipo Creativo creada.')).toBeUndefined();
     await act(async () => view.unmount());
   });
 
@@ -533,8 +544,18 @@ describe('Mobile server details, categories, and channel administration', () => 
       };
     });
     const view = await render();
-    await press(view.container, 'Reordenar canal de texto general');
-    await press(view.container, 'Mover a Equipo al final');
+    await manage(view.container, 'Canales');
+    await press(view.container, 'Mover canal general');
+    await act(async () =>
+      view.container
+        .queryAll(
+          node =>
+            node.type === 'TextInput' &&
+            node.props.accessibilityLabel === 'Mover a una sección',
+        )[0]
+        .props.onFocus(),
+    );
+    await press(view.container, 'Equipo');
     expect(adapter.reorderNavigation).toHaveBeenLastCalledWith(detail.id, {
       resourceType: 'channel',
       resourceId: channel.id,
@@ -544,11 +565,20 @@ describe('Mobile server details, categories, and channel administration', () => 
     });
     expect(adapter.open).toHaveBeenCalledTimes(2);
     expect(
-      findText(findText(view.container, category.name)!.parent!.parent!, '# general'),
+      findText(findText(view.container, category.name)!.parent!.parent!, 'general'),
     ).toBeDefined();
 
-    await press(view.container, 'Reordenar canal de texto general');
-    await press(view.container, 'Mover a General al final');
+    await press(view.container, 'Mover canal general');
+    await act(async () =>
+      view.container
+        .queryAll(
+          node =>
+            node.type === 'TextInput' &&
+            node.props.accessibilityLabel === 'Mover a una sección',
+        )[0]
+        .props.onFocus(),
+    );
+    await press(view.container, 'General');
     expect(adapter.reorderNavigation).toHaveBeenLastCalledWith(detail.id, {
       resourceType: 'channel',
       resourceId: channel.id,
@@ -558,7 +588,7 @@ describe('Mobile server details, categories, and channel administration', () => 
     });
     expect(adapter.open).toHaveBeenCalledTimes(3);
     expect(
-      findText(findText(view.container, 'General')!.parent!.parent!, '# general'),
+      findText(findText(view.container, 'General')!.parent!.parent!, 'general'),
     ).toBeDefined();
     await act(async () => view.unmount());
   });
@@ -572,13 +602,10 @@ describe('Mobile server details, categories, and channel administration', () => 
         }),
     );
     const view = await render();
-    await press(view.container, 'Eliminar canal de texto general');
-    expect(view.container.queryAll(node => node.type === 'Modal')).toHaveLength(1);
-    await press(view.container, 'Eliminar canal');
+    await press(view.container, 'Eliminar canal general');
+    expect(view.container.queryAll(node => node.type === 'Modal')).toHaveLength(0);
+    expect(button(view.container, 'Eliminar canal').props.disabled).toBe(true);
     expect(adapter.deleteChannel).not.toHaveBeenCalled();
-    expect(
-      findText(view.container, 'Escribí el nombre exacto del canal para confirmar.'),
-    ).toBeDefined();
     await enterName(view.container, 'general');
     await press(view.container, 'Eliminar canal');
     expect(adapter.deleteChannel).toHaveBeenCalledExactlyOnceWith(
@@ -588,10 +615,10 @@ describe('Mobile server details, categories, and channel administration', () => 
     );
     expect(button(view.container, 'Eliminando canal…').props.disabled).toBe(true);
     await act(async () => finish());
-    expect(findText(view.container, '# general')).toBeUndefined();
+    expect(findText(view.container, 'general')).toBeUndefined();
     expect(
       findText(view.container, 'Canal general retirado. Su historial se está borrando.'),
-    ).toBeDefined();
+    ).toBeUndefined();
     expect(findText(view.container, 'Community')).toBeDefined();
     expect(adapter.open).toHaveBeenCalledTimes(2);
     await act(async () => view.unmount());
@@ -602,16 +629,16 @@ describe('Mobile server details, categories, and channel administration', () => 
       new ServerError('Ya no tenés permiso para eliminar canales acá.'),
     );
     const view = await render();
-    await press(view.container, 'Eliminar canal de texto general');
+    await press(view.container, 'Eliminar canal general');
     await press(view.container, 'Cancelar');
     expect(adapter.deleteChannel).not.toHaveBeenCalled();
-    await press(view.container, 'Eliminar canal de texto general');
+    await press(view.container, 'Eliminar canal general');
     await enterName(view.container, 'general');
     await press(view.container, 'Eliminar canal');
     expect(
       findText(view.container, 'Ya no tenés permiso para eliminar canales acá.'),
     ).toBeDefined();
-    expect(findText(view.container, '# general')).toBeDefined();
+    expect(findText(view.container, 'general')).toBeDefined();
     await act(async () => view.unmount());
   });
 
@@ -622,28 +649,28 @@ describe('Mobile server details, categories, and channel administration', () => 
       ),
     );
     const view = await render();
-    await press(view.container, 'Eliminar canal de texto general');
+    await press(view.container, 'Eliminar canal general');
     await enterName(view.container, 'general');
     await press(view.container, 'Eliminar canal');
     adapter.open.mockResolvedValue({ ...detail, channels: [] });
     await press(view.container, 'Actualizar canales');
     expect(adapter.deleteChannel).toHaveBeenCalledTimes(1);
-    expect(findText(view.container, '# general')).toBeUndefined();
+    expect(findText(view.container, 'general')).toBeUndefined();
     expect(view.container.queryAll(node => node.type === 'Modal')).toHaveLength(0);
     await act(async () => view.unmount());
   });
 
   it('closes a pending confirmation when fresh navigation removes permission', async () => {
     const view = await render();
-    await press(view.container, 'Eliminar canal de texto general');
+    await press(view.container, 'Eliminar canal general');
     adapter.open.mockResolvedValue({ ...detail, canDeleteChannels: false });
-    await press(view.container, 'Actualizar canales');
+    await act(async () => navigationState.last?.retry());
     expect(view.container.queryAll(node => node.type === 'Modal')).toHaveLength(0);
     expect(
       view.container.queryAll(
         node =>
           node.type === 'Pressable' &&
-          node.props.accessibilityLabel === 'Eliminar canal de texto general',
+          node.props.accessibilityLabel === 'Eliminar canal general',
       ),
     ).toHaveLength(0);
     expect(adapter.deleteChannel).not.toHaveBeenCalled();
@@ -652,13 +679,13 @@ describe('Mobile server details, categories, and channel administration', () => 
 
   it('edits a channel and refreshes server details', async () => {
     const view = await render();
-    await press(view.container, 'Editar canal de texto general');
-    expect(findText(view.container, 'Editar general')).toBeDefined();
+    await press(view.container, 'Editar canal general');
+    expect(findText(view.container, 'Editar canal')).toBeDefined();
     await press(view.container, 'Cancelar');
-    expect(findText(view.container, 'Editar general')).toBeUndefined();
+    expect(findText(view.container, 'Editar canal')).toBeUndefined();
     expect(adapter.updateChannel).not.toHaveBeenCalled();
 
-    await press(view.container, 'Editar canal de texto general');
+    await press(view.container, 'Editar canal general');
     await enterEditField(view.container, 'Nombre del canal', 'anuncios');
     await enterEditField(view.container, 'Tema del canal', 'Nuevos avisos');
     const updatedChannel = {
@@ -675,46 +702,32 @@ describe('Mobile server details, categories, and channel administration', () => 
       topic: 'Nuevos avisos',
       version: 1,
     });
-    expect(findText(view.container, 'Canal anuncios actualizado.')).toBeDefined();
+    expect(findText(view.container, 'anuncios')).toBeDefined();
     await act(async () => view.unmount());
   });
 });
 
-describe('Android default-role setting navigation (DIS-188)', () => {
-  it('offers the setting without channel-management authority, uses the configured adapter, and retires reads on close/back', async () => {
+describe('Android default role inside the expanded role', () => {
+  it('offers a versioned default-role choice without channel management authority', async () => {
     adapter.open.mockResolvedValue({ ...detail, canDeleteChannels: false });
-    const pending = deferred<RolePage>();
-    rolesAdapter.list.mockReturnValueOnce(pending.promise);
-    const back = vi.fn();
+    rolesAdapter.list.mockResolvedValue({
+      roles: [{ ...role, serverId: detail.id }],
+      nextCursor: null,
+    });
+    rolesAdapter.selectDefault.mockResolvedValue({
+      ...role,
+      serverId: detail.id,
+      isDefault: true,
+    });
     const view = createRoot({ textComponentTypes: ['Text'] });
     await act(async () =>
-      view.render(<ServerDetails id={detail.id} back={back} openChannel={vi.fn()} />),
+      view.render(<ServerDetails id={detail.id} back={vi.fn()} openChannel={vi.fn()} />),
     );
-    try {
-      await press(view.container, 'Rol predeterminado');
-      expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
-        detail.id,
-        null,
-        expect.any(AbortSignal),
-      );
-      await press(view.container, 'Cerrar rol predeterminado');
-      expect(rolesAdapter.list.mock.calls[0][2].aborted).toBe(true);
-      expect(
-        view.container.queryAll(node => node.props.accessibilityRole === 'radio'),
-      ).toHaveLength(0);
-      await press(view.container, 'Rol predeterminado');
-      expect(rolesAdapter.list).toHaveBeenCalledTimes(2);
-      await act(async () => pending.resolve({ roles: [], nextCursor: null }));
-      expect(
-        view.container
-          .queryAll(node => node.type === 'Text')
-          .some(node => node.children.join('').includes('Rol predeterminado actual:')),
-      ).toBe(true);
-      await press(view.container, 'Volver a mis servidores');
-      expect(back).toHaveBeenCalledOnce();
-      expect(rolesAdapter.selectDefault).not.toHaveBeenCalled();
-    } finally {
-      await act(async () => view.unmount());
-    }
+    await manage(view.container, 'Roles y permisos');
+    await press(view.container, role.name);
+    await press(view.container, 'Establecer como predeterminado');
+    expect(rolesAdapter.selectDefault).toHaveBeenCalledTimes(1);
+    expect(rolesAdapter.list).toHaveBeenCalledTimes(2);
+    await act(async () => view.unmount());
   });
 });

@@ -60,6 +60,10 @@ async function show(adapter = api()) {
       screen.queryByText('Cargando invitaciones…'),
     ).not.toBeInTheDocument(),
   );
+  const create = screen.queryByRole('button', { name: 'Crear invitación' });
+  if (create) fireEvent.click(create);
+  for (const row of screen.queryAllByRole('button', { name: /^Invitación / }))
+    fireEvent.click(row);
   return view;
 }
 beforeEach(() => {
@@ -112,7 +116,7 @@ describe('Web invitation management', () => {
     expect(Date.parse(defaultInput.expiresAt!)).toBeGreaterThan(
       Date.now() + 6 * 24 * 60 * 60 * 1_000,
     );
-    expect(screen.getByText(/Guardá este enlace ahora/)).toBeInTheDocument();
+    expect(screen.getByText(/Guardá el enlace/)).toBeInTheDocument();
     click('Copiar enlace');
     await screen.findByText(/Enlace copiado/);
     expect(writeText).toHaveBeenCalledWith(created.inviteUrl);
@@ -134,7 +138,9 @@ describe('Web invitation management', () => {
     await screen.findByText(/Invitación revocada/);
     await waitFor(() =>
       expect(
-        screen.getByRole('heading', { name: 'Invitaciones activas' }),
+        screen.getByRole('searchbox', {
+          name: 'Buscar invitación por identificador',
+        }),
       ).toHaveFocus(),
     );
     expect(
@@ -153,25 +159,23 @@ describe('Web invitation management', () => {
       new InvitationError('invalid_input'),
     );
     await show(adapter);
-    fireEvent.change(screen.getByLabelText('Límite de usos (opcional)'), {
+    fireEvent.change(screen.getByLabelText('Límite de usos'), {
       target: { value: '0' },
     });
     click('Crear invitación');
     expect(screen.getByText(/número entero/)).toBeInTheDocument();
     expect(adapter.create).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText('Límite de usos (opcional)'), {
+    fireEvent.change(screen.getByLabelText('Límite de usos'), {
       target: { value: '3' },
     });
-    fireEvent.change(screen.getByLabelText('La invitación vence después de'), {
+    fireEvent.change(screen.getByLabelText('Vencimiento'), {
       target: { value: '1h' },
     });
     const submittedAt = Date.now();
     click('Crear invitación');
     await screen.findByText(/El vencimiento debe seguir siendo futuro/);
-    expect(screen.getByLabelText('Límite de usos (opcional)')).toHaveValue('3');
-    expect(screen.getByLabelText('La invitación vence después de')).toHaveValue(
-      '1h',
-    );
+    expect(screen.getByLabelText('Límite de usos')).toHaveValue('3');
+    expect(screen.getByLabelText('Vencimiento')).toHaveValue('1h');
     const input = vi.mocked(adapter.create).mock.calls[0][1];
     expect(input.maxUses).toBe(3);
     expect(Date.parse(input.expiresAt!)).toBeGreaterThanOrEqual(
@@ -182,7 +186,7 @@ describe('Web invitation management', () => {
     );
     click('Crear invitación');
     await screen.findByLabelText('Enlace de invitación');
-    click('Ya guardé el enlace; crear otra');
+    click('Ya guardé el enlace');
     expect(
       screen.queryByLabelText('Enlace de invitación'),
     ).not.toBeInTheDocument();
@@ -190,7 +194,7 @@ describe('Web invitation management', () => {
   it('creates an invitation that never expires when selected', async () => {
     const adapter = api();
     await show(adapter);
-    fireEvent.change(screen.getByLabelText('La invitación vence después de'), {
+    fireEvent.change(screen.getByLabelText('Vencimiento'), {
       target: { value: 'never' },
     });
     click('Crear invitación');
@@ -252,16 +256,19 @@ describe('Web invitation management', () => {
     );
     await show(adapter);
     click('Cargar más invitaciones');
-    await screen.findByRole('heading', { name: 'Invitación 87654321' });
+    await screen.findByRole('button', { name: /^Invitación 87654321/ });
     expect(
       screen.queryByLabelText('Enlace de invitación'),
     ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: /^Invitación 87654321/ }),
+    );
     expect(screen.getByText('1 / 2')).toBeInTheDocument();
     click('Revocar invitación 87654321');
     click('Confirmar revocación');
     await screen.findByText(/No pudimos confirmar la operación/);
     expect(
-      screen.getByRole('heading', { name: 'Invitación 87654321' }),
+      screen.getByRole('button', { name: /^Invitación 87654321/ }),
     ).toBeInTheDocument();
     click('Confirmar revocación');
     await screen.findByText(/Invitación revocada/);
@@ -293,7 +300,7 @@ describe('Web invitation management', () => {
       created.inviteUrl,
     );
     expect(
-      screen.queryByRole('heading', { name: 'Invitación 87654321' }),
+      screen.queryByRole('button', { name: /^Invitación 87654321/ }),
     ).not.toBeInTheDocument();
   });
   it.each(['unavailable', 'session_expired', 'service_unavailable'] as const)(
@@ -320,7 +327,7 @@ describe('Web invitation management', () => {
     });
     click('Cerrar invitaciones');
     click('Administrar invitaciones');
-    await screen.findByRole('heading', { name: 'Invitación 12345678' });
+    await screen.findByRole('button', { name: /^Invitación 12345678/ });
     expect(
       screen.queryByLabelText('Enlace de invitación'),
     ).not.toBeInTheDocument();
@@ -354,9 +361,7 @@ describe('Web invitation management', () => {
     );
     await show(adapter);
     click('Crear invitación');
-    expect(
-      screen.getByRole('button', { name: 'Creando invitación…' }),
-    ).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Creando…' })).toBeDisabled();
     act(() => clearActiveSession());
     await act(async () => finish(created));
     expect(

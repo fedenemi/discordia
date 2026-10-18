@@ -1,8 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+  type ReactNode,
+} from 'react';
 import {
   PROFILE_AVATAR_TYPES,
   PROFILE_DESCRIPTION_MAX_LENGTH,
   PROFILE_NAME_MAX_LENGTH,
+  createProfileUpdate,
   useProfileEditor,
   useOwnProfile,
   type OwnProfile,
@@ -10,15 +18,18 @@ import {
   type ProfileUpdater,
 } from '@discordia/shared';
 import './profile.css';
+import { AccountIcon } from '../../components/ui/AccountIcon';
+import { useWorkspaceDialog } from '../../components/ui/useWorkspaceDialog';
 
 type ProfileScreenProps = Readonly<{
+  open: boolean;
+  initialEditing?: boolean;
   onBack: () => void;
-  onLogout: () => void;
-  logoutBusy: boolean;
-  logoutError: string;
   reader?: ProfileReader;
   updater?: ProfileUpdater;
 }>;
+
+type ProfileEditor = ReturnType<typeof useProfileEditor>;
 
 function ProfileAvatar({ profile }: { profile: OwnProfile }) {
   const [failedUrl, setFailedUrl] = useState<string>();
@@ -36,10 +47,130 @@ function ProfileAvatar({ profile }: { profile: OwnProfile }) {
     <span
       className="profile-avatar profile-avatar--fallback"
       role="img"
-      aria-label={`Avatar de ejemplo de ${profile.displayName}`}
+      aria-label={`Avatar de ${profile.displayName}`}
     >
-      {profile.displayName.trim().slice(0, 2).toLocaleUpperCase('es-AR') || '?'}
+      <AccountIcon size={48} />
     </span>
+  );
+}
+
+function ProfileAvatarButton({
+  profile,
+  onClick,
+  disabled,
+  describedBy,
+  invalid,
+}: {
+  profile: OwnProfile;
+  onClick: () => void;
+  disabled?: boolean;
+  describedBy?: string;
+  invalid?: boolean;
+}) {
+  return (
+    <button
+      className="profile-avatar-button"
+      type="button"
+      aria-label="Cambiar foto de perfil"
+      aria-describedby={describedBy}
+      aria-invalid={invalid}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <ProfileAvatar profile={profile} />
+      <span className="profile-avatar-pencil" aria-hidden="true">
+        <svg
+          width="28"
+          height="28"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="m16 4 4 4-11 11-5 1 1-5L16 4Z" />
+          <path d="m14 6 4 4" />
+        </svg>
+      </span>
+    </button>
+  );
+}
+
+/** Preview the current local selection without uploading it before Save.
+ * Release each object URL on replacement, cancellation, save, or modal dismissal. */
+function useAvatarPreview(avatar: ProfileEditor['values']['avatar']) {
+  const image = avatar && 'data' in avatar ? avatar.data : undefined;
+  const [preview, setPreview] = useState<string>();
+  useEffect(() => {
+    if (!image) {
+      setPreview(undefined);
+      return;
+    }
+    const url = URL.createObjectURL(image);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [image]);
+  return preview;
+}
+
+function ProfileAvatarPicker({
+  profile,
+  editor,
+  autoPick,
+}: {
+  profile: OwnProfile;
+  editor: ProfileEditor;
+  autoPick: boolean;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const picked = useRef(false);
+  const preview = useAvatarPreview(editor.values.avatar);
+  const error = editor.errors.avatar;
+  useLayoutEffect(() => {
+    if (!autoPick || picked.current) return;
+    picked.current = true;
+    input.current?.click();
+  }, [autoPick]);
+  return (
+    <div className="profile-avatar-editor">
+      <ProfileAvatarButton
+        profile={preview ? { ...profile, avatarUrl: preview } : profile}
+        onClick={() => input.current?.click()}
+        disabled={editor.busy}
+        describedBy={error ? 'profile-avatar-error' : undefined}
+        invalid={Boolean(error)}
+      />
+      <input
+        ref={input}
+        type="file"
+        hidden
+        disabled={editor.busy}
+        aria-label="Seleccionar foto de perfil"
+        accept={PROFILE_AVATAR_TYPES.join(',')}
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          if (file)
+            editor.setField('avatar', { data: file, fileName: file.name });
+          event.currentTarget.value = '';
+        }}
+      />
+    </div>
+  );
+}
+
+function ProfileIdentity({
+  profile,
+  children,
+}: {
+  profile: OwnProfile;
+  children: ReactNode;
+}) {
+  return (
+    <section className="profile-identity" aria-label="Identidad">
+      {children}
+      <h2>{profile.displayName}</h2>
+    </section>
   );
 }
 
@@ -55,25 +186,26 @@ function registrationDate(value: string | null): string {
 }
 
 function ProfileEditForm({
-  profile,
-  updater,
+  editor,
   onCancel,
-  onUpdated,
+  avatar,
+  hasChanges,
 }: {
-  profile: OwnProfile;
-  updater: ProfileUpdater;
+  editor: ProfileEditor;
   onCancel: () => void;
-  onUpdated: (profile: OwnProfile) => void;
+  avatar: ReactNode;
+  hasChanges: boolean;
 }) {
-  const editor = useProfileEditor(profile, updater, onUpdated);
   return (
     <form
       className="profile-form"
       onSubmit={(event) => {
         event.preventDefault();
+        if (!hasChanges || editor.busy) return;
         void editor.submit();
       }}
     >
+      <div className="profile-form-avatar">{avatar}</div>
       <div className="profile-field">
         <label htmlFor="profile-name">Nombre</label>
         <input
@@ -94,7 +226,16 @@ function ProfileEditForm({
           </p>
         )}
       </div>
-      <div className="profile-field">
+      {editor.errors.avatar && (
+        <p
+          id="profile-avatar-error"
+          className="profile-field-error profile-avatar-error"
+          role="alert"
+        >
+          {editor.errors.avatar}
+        </p>
+      )}
+      <div className="profile-field profile-field--description">
         <label htmlFor="profile-description">Descripción</label>
         <textarea
           id="profile-description"
@@ -117,33 +258,6 @@ function ProfileEditForm({
           </p>
         )}
       </div>
-      <div className="profile-field">
-        <label htmlFor="profile-avatar">Foto de perfil</label>
-        <input
-          id="profile-avatar"
-          type="file"
-          accept={PROFILE_AVATAR_TYPES.join(',')}
-          aria-invalid={Boolean(editor.errors.avatar)}
-          aria-describedby={`profile-avatar-help${
-            editor.errors.avatar ? ' profile-avatar-error' : ''
-          }`}
-          onChange={(event) => {
-            const file = event.currentTarget.files?.[0];
-            editor.setField(
-              'avatar',
-              file ? { data: file, fileName: file.name } : undefined,
-            );
-          }}
-        />
-        <p id="profile-avatar-help" className="profile-field-help">
-          JPG, PNG o WebP de hasta 5 MB.
-        </p>
-        {editor.errors.avatar && (
-          <p className="profile-field-error" id="profile-avatar-error">
-            {editor.errors.avatar}
-          </p>
-        )}
-      </div>
       {editor.formError && (
         <p className="profile-form-error" role="alert">
           {editor.formError}
@@ -158,7 +272,10 @@ function ProfileEditForm({
         >
           Cancelar
         </button>
-        <button className="primary-button" disabled={editor.busy}>
+        <button
+          className="primary-button"
+          disabled={editor.busy || !hasChanges}
+        >
           {editor.busy ? 'Guardando…' : 'Guardar cambios'}
         </button>
       </div>
@@ -166,16 +283,57 @@ function ProfileEditForm({
   );
 }
 
+function ProfileEditingDetails({
+  profile,
+  updater,
+  autoPick,
+  onCancel,
+  onUpdated,
+}: {
+  profile: OwnProfile;
+  updater: ProfileUpdater;
+  autoPick: boolean;
+  onCancel: () => void;
+  onUpdated: (profile: OwnProfile) => void;
+}) {
+  const editor = useProfileEditor(profile, updater, onUpdated);
+  const hasChanges =
+    Object.keys(createProfileUpdate(profile, editor.values)).length > 0;
+  return (
+    <section
+      className="profile-information"
+      aria-label="Información del perfil"
+    >
+      <ProfileEditForm
+        editor={editor}
+        onCancel={onCancel}
+        hasChanges={hasChanges}
+        avatar={
+          <ProfileAvatarPicker
+            profile={profile}
+            editor={editor}
+            autoPick={autoPick}
+          />
+        }
+      />
+    </section>
+  );
+}
+
 function ProfileDetails({
   profile,
   updater,
+  initialEditing = false,
+  onBack,
 }: {
+  initialEditing?: boolean;
   profile: OwnProfile;
   updater?: ProfileUpdater;
+  onBack: () => void;
 }) {
   const [visibleProfile, setVisibleProfile] = useState(profile);
-  const [editing, setEditing] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [editing, setEditing] = useState(initialEditing);
+  const [pickAvatar, setPickAvatar] = useState(false);
   const previousProfile = useRef(profile);
 
   useEffect(() => {
@@ -183,71 +341,65 @@ function ProfileDetails({
     previousProfile.current = profile;
     setVisibleProfile(profile);
     setEditing(false);
-    setNotice('');
+    setPickAvatar(false);
   }, [profile]);
 
-  function updated(next: OwnProfile) {
-    setVisibleProfile(next);
-    setEditing(false);
-    setNotice('Perfil actualizado correctamente.');
+  if (editing && updater) {
+    return (
+      <ProfileEditingDetails
+        profile={visibleProfile}
+        updater={updater}
+        autoPick={pickAvatar}
+        onCancel={onBack}
+        onUpdated={onBack}
+      />
+    );
   }
 
   return (
     <div className="profile-details">
-      <section className="profile-identity" aria-label="Identidad">
-        <ProfileAvatar profile={visibleProfile} />
-        <h2>{visibleProfile.displayName}</h2>
-        <p className="profile-caption">Tu espacio en Discordia</p>
-      </section>
+      <ProfileIdentity profile={visibleProfile}>
+        <ProfileAvatarButton
+          profile={visibleProfile}
+          disabled={!updater}
+          onClick={() => {
+            setPickAvatar(true);
+            setEditing(true);
+          }}
+        />
+      </ProfileIdentity>
       <section
         className="profile-information"
         aria-label="Información del perfil"
       >
         <h2>Acerca de mí</h2>
-        {editing && updater ? (
-          <ProfileEditForm
-            profile={visibleProfile}
-            updater={updater}
-            onCancel={() => setEditing(false)}
-            onUpdated={updated}
-          />
-        ) : (
-          <>
-            <p className="profile-description">
-              {visibleProfile.description?.trim() ||
-                'Todavía no agregaste una descripción.'}
+        <p className="profile-description">
+          {visibleProfile.description?.trim() ||
+            'Todavía no agregaste una descripción.'}
+        </p>
+        <dl>
+          <div>
+            <dt>Miembro desde</dt>
+            <dd>{registrationDate(visibleProfile.registeredAt)}</dd>
+          </div>
+        </dl>
+        <div className="profile-edit">
+          <button
+            className="primary-button"
+            disabled={!updater}
+            aria-describedby={!updater ? 'profile-edit-note' : undefined}
+            onClick={() => {
+              setEditing(true);
+            }}
+          >
+            Editar perfil
+          </button>
+          {!updater && (
+            <p id="profile-edit-note">
+              La edición no está disponible en este entorno.
             </p>
-            <dl>
-              <div>
-                <dt>Miembro desde</dt>
-                <dd>{registrationDate(visibleProfile.registeredAt)}</dd>
-              </div>
-            </dl>
-            <div className="profile-edit">
-              <button
-                className="primary-button"
-                disabled={!updater}
-                aria-describedby={!updater ? 'profile-edit-note' : undefined}
-                onClick={() => {
-                  setNotice('');
-                  setEditing(true);
-                }}
-              >
-                Editar perfil
-              </button>
-              {!updater && (
-                <p id="profile-edit-note">
-                  La edición no está disponible en este entorno.
-                </p>
-              )}
-            </div>
-            {notice && (
-              <p className="profile-success" role="status">
-                {notice}
-              </p>
-            )}
-          </>
-        )}
+          )}
+        </div>
       </section>
     </div>
   );
@@ -256,7 +408,12 @@ function ProfileDetails({
 function ProfileContent({
   reader,
   updater,
-}: Pick<ProfileScreenProps, 'reader' | 'updater'>) {
+  initialEditing,
+  onBack,
+}: Pick<
+  ProfileScreenProps,
+  'reader' | 'updater' | 'initialEditing' | 'onBack'
+>) {
   const { state, retry } = useOwnProfile(reader);
   if (state.status === 'loading') {
     return (
@@ -275,62 +432,92 @@ function ProfileContent({
       </div>
     );
   }
-  return <ProfileDetails profile={state.profile} updater={updater} />;
+  return (
+    <ProfileDetails
+      profile={state.profile}
+      updater={updater}
+      initialEditing={initialEditing}
+      onBack={onBack}
+    />
+  );
 }
 
-function ProfileFooter({
-  onLogout,
-  logoutBusy,
-  logoutError,
-}: Pick<ProfileScreenProps, 'onLogout' | 'logoutBusy' | 'logoutError'>) {
+function ProfileCloseButton({ close }: { close: () => void }) {
   return (
-    <footer className="profile-footer">
-      <p role="alert">{logoutError}</p>
-      <button
-        className="secondary-button"
-        disabled={logoutBusy}
-        onClick={onLogout}
+    <button
+      className="profile-close"
+      type="button"
+      aria-label="Cerrar perfil"
+      onClick={close}
+    >
+      <svg
+        width="24"
+        height="24"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        aria-hidden="true"
       >
-        {logoutBusy ? 'Cerrando…' : 'Cerrar sesión'}
-      </button>
-    </footer>
+        <path d="m6 6 12 12M18 6 6 18" />
+      </svg>
+    </button>
+  );
+}
+
+function ProfileCard({
+  heading,
+  ...props
+}: ProfileScreenProps & { heading: RefObject<HTMLHeadingElement | null> }) {
+  return (
+    <section
+      className="profile-card"
+      aria-labelledby="profile-title"
+      inert={!props.open}
+    >
+      <div className="profile-cover">
+        <ProfileCloseButton close={props.onBack} />
+        <h1 id="profile-title" ref={heading} tabIndex={-1}>
+          Editar perfil
+        </h1>
+      </div>
+      <div className="profile-body">
+        <ProfileContent {...props} />
+      </div>
+    </section>
   );
 }
 
 export function ProfileScreen(props: ProfileScreenProps) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    heading.current?.focus();
-  }, []);
+  const { dialog, heading, backdropPress, present } = useWorkspaceDialog(
+    props.open,
+  );
+  const dismiss = () => {
+    if (props.open) props.onBack();
+  };
   return (
-    <main className="profile-screen">
-      <header className="profile-header">
-        <button className="secondary-button" onClick={props.onBack}>
-          ← Volver al inicio
-        </button>
-        <span className="profile-wordmark">
-          Discordia<span aria-hidden="true"> / </span>Perfil
-        </span>
-      </header>
-      <section className="profile-card" aria-labelledby="profile-title">
-        <div className="profile-cover">
-          <p className="eyebrow">Tu cuenta</p>
-          <h1 id="profile-title" ref={heading} tabIndex={-1}>
-            Mi perfil
-          </h1>
-        </div>
-        <div className="profile-body">
-          <p className="profile-demo">
-            Esta vista muestra los datos guardados en tu perfil de Discordia.
-          </p>
-          <ProfileContent reader={props.reader} updater={props.updater} />
-          <ProfileFooter
-            onLogout={props.onLogout}
-            logoutBusy={props.logoutBusy}
-            logoutError={props.logoutError}
-          />
-        </div>
-      </section>
-    </main>
+    <dialog
+      ref={dialog}
+      className="profile-dialog workspace-dialog"
+      data-state={props.open ? 'open' : 'closed'}
+      aria-labelledby="profile-title"
+      onCancel={(event) => {
+        // File-picker cancellation bubbles too; only the dialog's own cancel
+        // request should dismiss the profile and discard its draft.
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        dismiss();
+      }}
+      onPointerDown={(event) => {
+        backdropPress.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        if (backdropPress.current && event.target === event.currentTarget)
+          dismiss();
+      }}
+    >
+      {present && <ProfileCard {...props} onBack={dismiss} heading={heading} />}
+    </dialog>
   );
 }

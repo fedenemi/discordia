@@ -44,7 +44,7 @@ async function open(adapter = adapterFixture()) {
     />,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Moderación' }));
-  await screen.findByText('Alex');
+  fireEvent.click(await screen.findByRole('button', { name: /^Alex/ }));
   return { ...view, adapter };
 }
 const select = () =>
@@ -56,7 +56,7 @@ describe('Web moderation panel', () => {
       screen.getByRole('button', { name: 'Aplicar mute a Alex' }),
     );
     expect(
-      screen.getByRole('dialog', { name: 'Aplicar mute temporal' }),
+      screen.getByRole('region', { name: 'Aplicar mute temporal' }),
     ).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Duración del mute en minutos'), {
       target: { value: '30' },
@@ -85,12 +85,18 @@ describe('Web moderation panel', () => {
     const { adapter } = await open();
     select();
     expect(
-      screen.getByRole('dialog', { name: 'Confirmar baneo' }),
+      screen.getByRole('region', { name: 'Confirmar baneo' }),
     ).toBeTruthy();
     expect(screen.getByText(/no podrá volver con invitaciones/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
     expect(adapter.ban).not.toHaveBeenCalled();
-    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('region', {
+          name: /Confirmar baneo|Confirmar revocación|Aplicar mute temporal/,
+        }),
+      ).toBeNull(),
+    );
   });
   it('submits the optional reason and removes an acknowledged ban from the roster', async () => {
     const adapter = adapterFixture();
@@ -151,6 +157,9 @@ describe('Web moderation panel', () => {
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Moderación' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: /^Nombre no disponible/ }),
+    );
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /^Banear a / })).toHaveProperty(
         'disabled',
@@ -168,6 +177,7 @@ describe('Web active bans', () => {
     await open(adapter);
     expect(adapter.listBans).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Baneos activos' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Alex/ }));
     await screen.findByRole('button', { name: 'Revocar baneo de Alex' });
     await waitFor(() =>
       expect(
@@ -183,14 +193,14 @@ describe('Web active bans', () => {
     });
     action.focus();
     fireEvent.click(action);
-    const dialog = screen.getByRole('dialog', { name: 'Confirmar revocación' });
+    const dialog = screen.getByRole('region', { name: 'Confirmar revocación' });
     const readsBeforeFocus = vi.mocked(adapter.listBans).mock.calls.length;
     fireEvent(window, new Event('focus'));
     expect(adapter.listBans).toHaveBeenCalledTimes(readsBeforeFocus);
     expect(
       screen.getByText(/No se reincorporará automáticamente/),
     ).toBeTruthy();
-    fireEvent(dialog, new Event('cancel', { bubbles: true, cancelable: true }));
+    fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(adapter.revokeBan).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(action);
   });
@@ -239,6 +249,9 @@ describe('Web active bans', () => {
     await open(adapter);
     vi.mocked(adapter.names).mockResolvedValue(new Map());
     fireEvent.click(screen.getByRole('button', { name: 'Baneos activos' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: /^Nombre no encontrado/ }),
+    );
     await screen.findByRole('button', { name: /^Revocar baneo de [0-9]/ });
     await waitFor(() =>
       expect(
@@ -249,11 +262,11 @@ describe('Web active bans', () => {
       screen.getByRole('button', { name: /^Revocar baneo de [0-9]/ }),
     );
     expect(
-      screen.getByRole('dialog', { name: 'Confirmar revocación' }).textContent,
+      screen.getByRole('region', { name: 'Confirmar revocación' }).textContent,
     ).toContain('Nombre no encontrado');
-    expect(screen.getByRole('dialog').textContent).toContain(
-      '22222222-2222-4222-8222-222222222222',
-    );
+    expect(
+      screen.getByRole('region', { name: 'Confirmar revocación' }).textContent,
+    ).toContain('22222222-2222-4222-8222-222222222222');
   });
   it('clears protected content when revocation loses authority', async () => {
     const adapter = await catalog();
@@ -268,7 +281,13 @@ describe('Web active bans', () => {
     expect(
       screen.queryByRole('button', { name: /^Revocar baneo de/ }),
     ).toBeNull();
-    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('region', {
+          name: /Confirmar baneo|Confirmar revocación|Aplicar mute temporal/,
+        }),
+      ).toBeNull(),
+    );
   });
   it('shows an empty catalog and refreshes it on focus without dispatching writes', async () => {
     const adapter = adapterFixture();
