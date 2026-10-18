@@ -41,7 +41,8 @@ vi.mock('../../components/ui/KeyboardAwareScrollView', () => ({
   KeyboardAwareScrollView: ({ children }: PropsWithChildren) =>
     createElement('ScrollView', {}, children),
 }));
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   function host(name: string) {
     return function Host({
       children,
@@ -51,6 +52,7 @@ vi.mock('react-native', () => {
     };
   }
   return {
+    ...nativePresentation,
     ActivityIndicator: host('ActivityIndicator'),
     Image: host('Image'),
     Pressable: host('Pressable'),
@@ -103,7 +105,12 @@ function text(root: TestInstance, value: string) {
 async function press(title: string) {
   const button = view.container
     .queryAll(node => node.type === 'Pressable')
-    .find(node => node.props.accessibilityLabel === title || text(node, title));
+    .find(
+      node =>
+        node.props.accessibilityLabel ===
+          (title === 'Elegir imagen' ? 'Elegir imagen del servidor' : title) ||
+        text(node, title),
+    );
   if (!button) throw new Error(`Missing button: ${title}`);
   await act(async () => button.props.onPress());
 }
