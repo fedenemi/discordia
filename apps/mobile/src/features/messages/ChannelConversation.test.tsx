@@ -34,7 +34,8 @@ vi.mock('expo-crypto', () => ({
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   function ScrollHost({
     children,
     ref,
@@ -52,6 +53,7 @@ vi.mock('react-native', () => {
     };
   }
   return {
+    ...nativePresentation,
     ActivityIndicator: host('ActivityIndicator'),
     AppState: {
       currentState: 'active',
@@ -232,7 +234,7 @@ describe('Mobile channel conversation', () => {
     });
 
     expect(text(view.container, 'Charlas sin tema fijo')).toBeUndefined();
-    expect(text(view.container, '# random')).toBeDefined();
+    expect(text(view.container, 'random')).toBeDefined();
     expect(
       text(view.container, 'Conversá con las personas de Comunidad.'),
     ).toBeUndefined();
@@ -688,7 +690,7 @@ describe('Android message editing controls', () => {
       await settle(() => vi.runOnlyPendingTimers());
       expect(scrollTo).toHaveBeenLastCalledWith({ y: 628, animated: false });
       expect(scrollToEnd).not.toHaveBeenCalled();
-      await settle(() => press(view.container, 'Cancelar'));
+      await settle(() => press(view.container, 'Cancelar edición'));
       await settle(() => keyboardListeners.get('keyboardDidShow')!());
       await settle(() => vi.runOnlyPendingTimers());
       expect(scrollToEnd).toHaveBeenCalledOnce();
@@ -766,21 +768,21 @@ describe('Android message editing controls', () => {
       await settle(() => press(view.container, 'Editar mensaje'));
       expect(editorInput().props.value).toBe('Original');
       await settle(() => editorInput().props.onChangeText('Discard'));
-      await settle(() => press(view.container, 'Cancelar'));
+      await settle(() => press(view.container, 'Cancelar edición'));
       expect(edit).not.toHaveBeenCalled();
       await settle(() => press(view.container, 'Acciones del mensaje 1'));
       await settle(() => press(view.container, 'Editar mensaje'));
       await settle(() => editorInput().props.onChangeText(' '));
-      await settle(() => press(view.container, 'Guardar'));
+      await settle(() => press(view.container, 'Guardar mensaje'));
       expect(text(view.container, 'Escribí un mensaje antes de enviarlo.')).toBeDefined();
       edit.mockRejectedValueOnce(new ChannelMessagesError('', 'not_found'));
       await settle(() => editorInput().props.onChangeText('Keep draft'));
-      await settle(() => press(view.container, 'Guardar'));
+      await settle(() => press(view.container, 'Guardar mensaje'));
       expect(editorInput().props.value).toBe('Keep draft');
       expect(
         text(view.container, 'Este mensaje ya no está disponible para editar.'),
       ).toBeDefined();
-      await settle(() => press(view.container, 'Guardar'));
+      await settle(() => press(view.container, 'Guardar mensaje'));
       expect(text(view.container, 'Keep draft')).toBeDefined();
       expect(text(view.container, 'editado')).toBeDefined();
       expect(input(view.container).props.value).toBe('New draft');
