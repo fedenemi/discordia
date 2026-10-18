@@ -32,7 +32,7 @@ export const rolesPanelStyles = StyleSheet.create({
   title: { color: '#F1F1F8', fontSize: 22, fontWeight: '700', flexShrink: 1 },
   section: { gap: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#414159' },
   subtitle: { color: '#F1F1F8', fontSize: 18, fontWeight: '700' },
-  text: { color: theme.colors.muted, fontSize: 16, lineHeight: 24 },
+  text: { color: theme.colors.muted, fontSize: 14, lineHeight: 21 },
   hint: { color: '#C4C4D3', fontSize: 15, lineHeight: 22 },
   input: {
     minHeight: 48,
@@ -67,8 +67,8 @@ export const rolesPanelStyles = StyleSheet.create({
   roleLabel: { flex: 1, flexShrink: 1, gap: 2 },
   selectedMarker: { color: '#C9C7FF', fontSize: 14, lineHeight: 20, fontWeight: '700' },
   permissionEditor: {
-    gap: 8,
-    padding: 12,
+    gap: 6,
+    padding: 10,
     borderWidth: 1,
     borderColor: '#414159',
     borderRadius: theme.radius.control,
@@ -80,15 +80,13 @@ export const rolesPanelStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    padding: 8,
-    borderWidth: 1,
-    borderColor: '#39394D',
-    borderRadius: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 0,
   },
   permissionLabel: {
     color: '#F1F1F8',
-    fontSize: 16,
-    lineHeight: 24,
+    fontSize: 14,
+    lineHeight: 21,
     flexShrink: 1,
   },
   saved: {
@@ -124,7 +122,7 @@ export const rolesPanelStyles = StyleSheet.create({
     borderTopColor: '#414159',
   },
   confirmationActions: { gap: 10 },
-  actions: { gap: 10 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   loading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   acknowledgement: {
     minHeight: 44,
