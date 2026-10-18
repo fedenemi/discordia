@@ -9,6 +9,79 @@ import './default-role-panel.css';
 type Props = Readonly<{ serverId: string; adapter: RolesAdapter }>;
 type RoleSetting = ReturnType<typeof useDefaultRole>;
 
+/** One explicit click selects the captured role and submits through the existing
+ * synchronous hook lock. Only loaded candidates can be sent; default markers
+ * come from the hook's follow-up reads, and uncertain writes require a reload.
+ */
+export function DefaultRoleOption({
+  state,
+  role,
+  disabled,
+}: {
+  state: RoleSetting;
+  role: ServerRole;
+  disabled: boolean;
+}) {
+  const available = state.roles.some((candidate) => candidate.id === role.id);
+  const selected = state.selectedRoleId === role.id;
+  const blocked =
+    disabled ||
+    state.busy ||
+    state.loading ||
+    state.loadingMore ||
+    state.uncertain ||
+    Boolean(state.catalogError || state.refreshError) ||
+    !available;
+  if (role.isDefault) return null;
+  return (
+    <div className="roles-panel__default-option">
+      <button
+        type="button"
+        className="roles-panel__secondary"
+        disabled={blocked}
+        title={
+          available
+            ? 'Asignar este rol a nuevos miembros'
+            : 'Cargá las páginas restantes del catálogo para usar este rol'
+        }
+        onClick={() => {
+          if (blocked) return;
+          state.setSelectedRoleId(role.id);
+          void state.submit();
+        }}
+      >
+        {state.busy && selected
+          ? 'Guardando…'
+          : 'Establecer como predeterminado'}
+      </button>
+      {selected && <DefaultRoleOptionFeedback state={state} />}
+    </div>
+  );
+}
+
+function DefaultRoleOptionFeedback({ state }: { state: RoleSetting }) {
+  return (
+    <>
+      {state.selectionError && (
+        <p className="roles-panel__error" role="alert">
+          {state.selectionError}
+        </p>
+      )}
+      {state.error && (
+        <p className="roles-panel__error" role="alert">
+          {state.error.message}
+        </p>
+      )}
+      {state.uncertain && (
+        <p className="roles-panel__status" role="status">
+          El cambio puede haberse aplicado. Recargá la página antes de
+          intentarlo de nuevo.
+        </p>
+      )}
+    </>
+  );
+}
+
 function roleLabel(role: ServerRole): string {
   return role.name + ' (posición ' + role.hierarchyPosition + ')';
 }
