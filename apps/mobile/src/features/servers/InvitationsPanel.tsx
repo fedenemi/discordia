@@ -1,5 +1,6 @@
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, Share, Text, TextInput, View } from 'react-native';
+import { Share, Text, TextInput, View } from 'react-native';
 import {
   invitationExpiryOptions,
   useAuthSession,
