@@ -191,6 +191,16 @@
   flex-shrink: 0;
   padding-bottom: 16px;
 }
+.rail-unread-health {
+  align-self: center;
+  color: var(--color-muted);
+  font-size: 16px;
+  line-height: 1;
+}
+.server-rail[data-expanded='true'] .rail-unread-health {
+  align-self: flex-start;
+  margin-left: 22px;
+}
 .rail-divider {
   display: block;
   width: 64px;
