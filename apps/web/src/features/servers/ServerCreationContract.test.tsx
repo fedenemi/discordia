@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   clearActiveSession,
@@ -36,12 +42,15 @@ afterEach(() => {
 });
 
 it('navigates after a bootstrap acknowledgement and retries failed navigation with GET only', async () => {
+  let detailReads = 0;
   const fetch = vi
     .fn<typeof globalThis.fetch>()
-    .mockResolvedValueOnce(json({ server, channels }, 201))
-    .mockRejectedValueOnce(new TypeError('private transport detail'))
-    .mockResolvedValueOnce(
-      json({
+    .mockImplementation(async (url, init) => {
+      if (init?.method === 'POST') return json({ server, channels }, 201);
+      if (!String(url).endsWith(`/servers/${server.id}`))
+        return json({ servers: [server], next_cursor: null });
+      if (++detailReads === 1) throw new TypeError('private transport detail');
+      return json({
         server,
         categories: [],
         channels: channels.map((channel) => ({
@@ -50,8 +59,8 @@ it('navigates after a bootstrap acknowledgement and retries failed navigation wi
           topic: '',
           version: 3,
         })),
-      }),
-    );
+      });
+    });
   const adapter = createGatewayServersAdapter({
     apiBaseUrl: 'https://gateway.example.test',
     fetch,
@@ -78,12 +87,12 @@ it('navigates after a bootstrap acknowledgement and retries failed navigation wi
   expect(window.location.hash).toBe(`#server/${server.id}`);
   expect(screen.queryByText(/reintentar la misma creación/)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+  await waitFor(() => expect(detailReads).toBe(2));
   await screen.findByRole('heading', { name: server.name });
   expect(screen.getByText('general')).toBeInTheDocument();
   expect(screen.getByText('general-voice')).toBeInTheDocument();
-  expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual([
-    'POST',
-    'GET',
-    'GET',
-  ]);
+  expect(
+    fetch.mock.calls.filter(([, init]) => init?.method === 'POST'),
+  ).toHaveLength(1);
+  expect(detailReads).toBe(2);
 });
