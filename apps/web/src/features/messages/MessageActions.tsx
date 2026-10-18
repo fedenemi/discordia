@@ -1,4 +1,5 @@
 import { type ChannelMessage, useChannelMessages } from '@discordia/shared';
+import { useLayoutEffect, useRef } from 'react';
 
 type Props = {
   message: ChannelMessage;
@@ -78,6 +79,7 @@ function MessageActionButton({
  * owners. Deletion still requires its confirmation; this toolbar never sends it.
  */
 export function MessageActions({ message, conversation }: Props) {
+  const toolbar = useMessageActionFocus(message);
   const canEdit = message.own && conversation.canEdit;
   const canDelete =
     (message.own || conversation.canManageMessages) && conversation.canDelete;
@@ -87,6 +89,7 @@ export function MessageActions({ message, conversation }: Props) {
   if (!canEdit && !canDelete) return null;
   return (
     <div
+      ref={toolbar}
       id={`message-actions-${message.id}`}
       className="message-actions"
       role="group"
@@ -110,4 +113,28 @@ export function MessageActions({ message, conversation }: Props) {
       )}
     </div>
   );
+}
+
+/** Direct toolbar actions can disappear after a remote deletion. Preserve the
+ * keyboard destination only in this same conversation; channel navigation must
+ * not pull focus back to an old message after reusing the stream container.
+ */
+function useMessageActionFocus(message: ChannelMessage) {
+  const toolbar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = toolbar.current;
+    const owner = element?.closest<HTMLElement>('.messages-view');
+    return () => {
+      if (!element?.contains(document.activeElement)) return;
+      requestAnimationFrame(() => {
+        if (
+          owner?.isConnected &&
+          owner.dataset.serverId === message.serverId &&
+          owner.dataset.channelId === message.channelId
+        )
+          restoreMessageFocus(message.id, message.sequence, 'delete');
+      });
+    };
+  }, [message.id, message.serverId, message.channelId, message.sequence]);
+  return toolbar;
 }
