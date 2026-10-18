@@ -1,5 +1,6 @@
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { Text, View } from 'react-native';
+import { admin } from './AdministrationUI';
 import {
   type RolePermission,
   type RolePermissionEditorCatalog,
@@ -159,37 +160,30 @@ export function PermissionEditorPanel({ editor }: { editor: Editor }) {
   const role = editor.selected;
   if (!role) return null;
   return (
-    <View accessibilityLabel={`Permisos de ${role.name}`} style={styles.permissionEditor}>
-      <Text accessibilityRole="header" style={styles.subtitle} allowFontScaling>
-        Permisos de {role.name}
-      </Text>
-      <Text style={styles.hint} allowFontScaling>
-        Posición jerárquica: {role.hierarchyPosition}
-      </Text>
-      <Text style={styles.hint} allowFontScaling>
-        Son concesiones explícitas del rol. El servidor vuelve a comprobar cada cambio.
+    <View accessibilityLabel={`Permisos de ${role.name}`} style={admin.workspace}>
+      <Text accessibilityRole="header" style={admin.title}>
+        Permisos
       </Text>
       {editor.discardRequested && editor.dirty && (
-        <View style={styles.discard}>
-          <RoleFeedback message="Descartá los cambios antes de elegir otro rol." status />
-          <ServerButton title="Descartar cambios" onPress={editor.discard} />
-        </View>
+        <RoleFeedback message="Descartá los cambios antes de elegir otro rol." status />
       )}
       <PermissionChoices editor={editor} />
       <EditorFeedback editor={editor} />
-      {editor.saved && <SavedPermissions role={editor.saved} />}
-      <ServerButton
-        title="Usar permisos guardados"
-        disabled={editor.rebaseDisabled}
-        onPress={editor.useSaved}
-      />
-      <ServerButton
-        title={editor.edit.busy ? 'Guardando permisos…' : 'Guardar permisos'}
-        accessibilityLabel={editor.edit.busy ? 'Guardando permisos…' : 'Guardar permisos'}
-        primary
-        disabled={editor.submitDisabled}
-        onPress={() => void editor.edit.submit()}
-      />
+      <View style={admin.wrap}>
+        <ServerButton
+          title="Descartar cambios"
+          disabled={!editor.dirty || editor.busy}
+          onPress={editor.discardChanges}
+        />
+        <ServerButton
+          title={editor.edit.busy ? 'Guardando…' : 'Guardar permisos'}
+          primary
+          disabled={editor.submitDisabled || !editor.dirty}
+          onPress={() => {
+            if (editor.dirty) void editor.edit.submit();
+          }}
+        />
+      </View>
     </View>
   );
 }
@@ -276,25 +270,6 @@ function EditorFeedback({ editor }: { editor: Editor }) {
         <RoleFeedback message="El rol ya no está disponible en el catálogo." />
       )}
     </>
-  );
-}
-
-function SavedPermissions({ role }: { role: ServerRole }) {
-  const description = role.permissions.length
-    ? role.permissions.map(permission => permissionLabels[permission]).join(', ')
-    : 'Sin permisos explícitos.';
-  return (
-    <View accessibilityLabel="Permisos guardados" style={styles.saved}>
-      <Text accessibilityLiveRegion="polite" style={styles.status} allowFontScaling>
-        Permisos guardados correctamente. Versión {role.version}.
-      </Text>
-      <Text accessibilityRole="header" style={styles.subtitle} allowFontScaling>
-        Permisos guardados · versión {role.version}
-      </Text>
-      <Text style={styles.text} allowFontScaling>
-        {description}
-      </Text>
-    </View>
   );
 }
 
