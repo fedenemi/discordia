@@ -1,4 +1,7 @@
-import { openServerManagement } from './test/serverManagement';
+import {
+  expandServerRail,
+  openServerManagement,
+} from './test/serverManagement';
 import { testRolesAdapter } from './test/rolesAdapter';
 import {
   act,
@@ -301,11 +304,8 @@ describe('Web authentication journey', () => {
       await screen.findByRole('heading', { name: 'Empezá a conversar' }),
     ).toBeInTheDocument();
     expect(window.location.pathname).toBe('/home');
-    click('Expandir barra lateral');
-    expect(
-      screen.queryByRole('button', { name: 'Cerrar sesión' }),
-    ).not.toBeInTheDocument();
-    click('Mi perfil');
+    expect(screen.queryByRole('button', { name: 'Cerrar sesión' })).toBeNull();
+    expandServerRail();
     click('Cerrar sesión');
     await waitFor(() => expect(logout).toHaveBeenCalledOnce());
     expect(
@@ -368,7 +368,7 @@ describe('Web authentication journey', () => {
       await screen.findByRole('heading', { name: 'Empezá a conversar' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: 'Mi perfil' }),
+      screen.getByRole('button', { name: 'Expandir barra lateral' }),
     ).toBeInTheDocument();
   });
 
@@ -717,14 +717,16 @@ describe('Web default-role App composition (DIS-188)', () => {
     );
     await screen.findByRole('heading', { name: 'Role setting server' });
     openServerManagement('Roles y permisos');
-    click('Rol predeterminado');
-    await screen.findByText(/Rol predeterminado actual:/);
+    await screen.findByRole('button', { name: /^Miembros y permisos/ });
+    expect(screen.getByText('Rol por defecto')).toBeInTheDocument();
     expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
       serverId,
       null,
       expect.any(AbortSignal),
     );
-    click('Cerrar rol predeterminado');
-    expect(screen.queryByRole('combobox')).toBeNull();
+    click('Volver a los canales');
+    expect(
+      screen.queryByRole('region', { name: 'Catálogo de roles' }),
+    ).toBeNull();
   });
 });
