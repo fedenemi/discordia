@@ -63,12 +63,17 @@ async def get_profile_names(
 
     Gateway verifies the current session and replaces public identity headers;
     the ingress middleware protects that trust on public backend deployments.
-    Names are visible across accounts; this route does not reveal presence or
-    grant channel access. Unknown IDs are omitted and responses are not cached.
+    Names and avatar references are visible across accounts, even without shared
+    membership. This route does not reveal presence or grant channel access.
+    Unknown IDs are omitted and responses are not cached. The nullable avatar is
+    additive: existing clients may continue consuming only user_id and name.
     """
     response.headers["Cache-Control"] = "no-store"
     names = await service.get_profile_names(body.user_ids)
-    return [ProfileNameResponse(user_id=target_id, name=name) for target_id, name in names.items()]
+    return [
+        ProfileNameResponse(user_id=target_id, name=profile.name, avatar=profile.avatar)
+        for target_id, profile in names.items()
+    ]
 
 
 @router.get(
