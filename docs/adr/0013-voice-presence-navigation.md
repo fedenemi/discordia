@@ -12,11 +12,14 @@ and HTTP session lifecycle. Access-token renewal keeps the login identity;
 changing that identity disposes the watch and its pending requests.
 
 Consume Communications' complete `voice_presence` replacements. Resolve Users
-names by `user_id` in deduplicated batches of at most 50, while retaining each
+profile summaries by `user_id` in deduplicated batches of at most 50, while retaining each
 `participant_id` as a distinct connection. Missing profiles get a neutral label;
-name lookup failures retain anonymous participants with separate retry feedback.
-Identical roster renewals do not repeat HTTP lookups. Names live only in this
-watch; roster changes, manual retry and reconnection read current names again.
+profile lookup failures retain anonymous participants with separate retry feedback.
+Identical roster renewals do not repeat HTTP lookups. Summaries live only in this
+watch; new roster accounts resolve unchecked IDs, and unused identities are removed.
+Manual retry and reconnection read current metadata again. Web also refreshes
+profiles on focus, channel re-entry and own-profile save through the metadata-only
+watch handle, retaining the existing socket. See the [freshness contract](../voice-presence.md#profile-summaries-and-web-freshness).
 
 Cancel name reads on roster replacement or withdrawal and fence late completions
 by attempt and roster. Clear presence on disconnect, withdrawn access, logout,
@@ -39,7 +42,10 @@ Joining by name would conflate mutable, non-unique labels; joining by participan
 ID would request profiles for temporary connections. Stable user IDs resolve
 names correctly without copying profile ownership into presence.
 
-The backend contracts, dependencies, configuration and migrations are unchanged.
+The Communications observer/media wire contracts, dependencies, configuration
+and migrations are unchanged.
+Users adds a nullable `avatar` to its existing lookup; name-only clients remain
+compatible and Android presentation remains unchanged.
 Rolling back the client removes these lists; existing chat and voice remain usable.
 Backend permission and distribution choices remain in
 [Communications ADR 0004](../../../discordia-communications/docs/adr/0004-authorized-voice-observers.md)
