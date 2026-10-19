@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { getSessionState, subscribeToSession } from '../auth/activeSession';
+import { subscribeToProfileRefresh } from '../profile/profileRefresh';
 import type { RefreshSessionHandler } from '../auth/gatewayLogin';
 import {
   VOICE_WATCH_PAGE_SIZE,
@@ -98,6 +99,10 @@ function observePage(
   let timer: ReturnType<typeof setTimeout>;
   let failures = 0;
   let channels: Record<string, VoiceChannelPresence> = {};
+  let metadata: void | Readonly<{ refreshProfiles(force?: boolean): void }>;
+  const unsubscribe = subscribeToProfileRefresh((force) =>
+    metadata?.refreshProfiles(force),
+  );
   const publish = () => update({ owner, channels: { ...channels } });
   const connect = () => {
     if (disposed) return;
@@ -105,7 +110,7 @@ function observePage(
     attempt = controller;
     channels = emptyChannels(channelIds, 'loading');
     publish();
-    adapter.watch({
+    metadata = adapter.watch({
       serverId,
       channelIds,
       refreshSession,
@@ -128,6 +133,7 @@ function observePage(
   connect();
   return () => {
     disposed = true;
+    unsubscribe();
     attempt?.abort();
     clearTimeout(timer);
   };
