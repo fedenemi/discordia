@@ -1,4 +1,5 @@
 import { DashboardReveal } from './DashboardReveal';
+import { LeaveServer } from './LeaveServer';
 import { ServerManagement, type ManagementSection } from './ServerManagement';
 import { useState } from 'react';
 import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
@@ -251,6 +252,7 @@ export function CreateServer({
 }
 
 type ServerDetailsProps = {
+  departed?: () => void;
   id: string;
   navigationExpanded?: boolean;
   back: () => void;
@@ -308,6 +310,13 @@ export function ServerDetails(props: ServerDetailsProps) {
                 unread={unread}
                 select={select}
               />
+              {mobileServersAdapter.membership && props.departed && (
+                <LeaveServer
+                  server={state.data}
+                  adapter={mobileServersAdapter.membership}
+                  departed={props.departed}
+                />
+              )}
               <ServerChannelNavigation
                 server={state.data}
                 stale={state.stale}

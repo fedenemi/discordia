@@ -15,6 +15,8 @@ export * from './servers/servers';
 export * from './servers/mockServersAdapter';
 export * from './servers/gatewayServersAdapter';
 export * from './servers/hooks';
+export * from './servers/membership';
+export * from './servers/useServerDeparture';
 export * from './servers/navigationLive';
 export type { NavigationLiveOptions } from './servers/useServerNavigation';
 export * from './profile/profile';

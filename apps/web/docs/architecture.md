@@ -56,3 +56,10 @@ session state live in `packages/shared` at the repository root. Platform feature
 folders contain screens and presentation components. Route files compose those
 screens and provide platform navigation. Read the root README for current demo
 limitations and commands.
+
+## Salida de una comunidad
+
+La confirmación comparte transporte y estado con el otro cliente. La limpieza
+respeta los dueños actuales de navegación, notificaciones y voz; véanse el
+[flujo del cliente](../../../docs/server-departure.md) y el
+[ADR de confirmación](../../../docs/adr/0017-server-departure-confirmation.md).

@@ -17,6 +17,8 @@ import {
 } from './servers';
 import type { NavigationLiveAdapter } from './navigationLive';
 
+import { createGatewayMembershipAdapter } from './membership';
+
 const SERVERS_PATH = '/api/v1/servers';
 const DELETE_TIMEOUT_MS = 15_000;
 
@@ -638,6 +640,7 @@ export function createGatewayServersAdapter({
   }
 
   return {
+    membership: createGatewayMembershipAdapter(serversUrl, authorizedFetch),
     navigationLive,
     async list(cursor = null) {
       const url = cursor

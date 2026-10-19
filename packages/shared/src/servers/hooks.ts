@@ -45,6 +45,7 @@ type ServerListState = Readonly<{
   error: string;
 }>;
 type ServerListAction =
+  | { type: 'remove'; id: string }
   | { type: 'begin' | 'moreBegin' }
   | { type: 'replace' | 'append'; page: ServerPage }
   | { type: 'failed' | 'moreFailed'; error: string };
@@ -86,6 +87,14 @@ function reduceServerList(
   action: ServerListAction,
 ): ServerListState {
   switch (action.type) {
+    case 'remove':
+      return {
+        ...state,
+        data: state.data.filter((item) => item.id !== action.id),
+        nextCursor: null,
+        loading: false,
+        loadingMore: false,
+      };
     case 'begin':
       return { ...state, loading: true, loadingMore: false, error: '' };
     case 'moreBegin':
@@ -156,6 +165,17 @@ export function useServerList(adapter: ServersAdapter = mockServersAdapter) {
 
   return {
     ...state,
+    /** Retire pending pages before removing an acknowledged departure. The fresh
+     * first page repairs cursors anchored to the deleted membership, and may
+     * legitimately show a later rejoin; old in-flight pages cannot resurrect it.
+     */
+    remove: useCallback((id: string) => {
+      generation.current += 1;
+      moreRequest.current += 1;
+      morePending.current = false;
+      dispatch({ type: 'remove', id });
+      setAttempt((value) => value + 1);
+    }, []),
     retry: useCallback(() => setAttempt((value) => value + 1), []),
     loadMore,
   };

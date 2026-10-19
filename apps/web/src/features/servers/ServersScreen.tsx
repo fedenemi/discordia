@@ -1,11 +1,12 @@
 import { ServerRail } from './ServerRail';
-import { VoiceSessionProvider } from '../voice/VoiceSession';
+import { VoiceSessionProvider, useVoiceSession } from '../voice/VoiceSession';
 import { useServerRail } from './useServerRail';
 import { useEffect, useRef, useState } from 'react';
 import {
   useServerList,
   useOwnProfile,
   useServerUnreadSnapshots,
+  useOptionalNotificationSession,
   type ProfileReader,
   type AuthenticatedUser,
   type ServersAdapter,
@@ -36,7 +37,7 @@ type Props = Readonly<{
   profileReader?: ProfileReader;
   profile: () => void;
   initialServerId?: string;
-  rememberServer?: (id: string) => void;
+  rememberServer?: (id?: string) => void;
   logout: () => void;
   logoutBusy: boolean;
   logoutError: string;
@@ -61,10 +62,11 @@ type Props = Readonly<{
  */
 function useServerNavigation(
   initialServerId?: string,
-  rememberServer?: (id: string) => void,
+  rememberServer?: (id?: string) => void,
 ) {
   const lastServer = useRef(initialServerId);
   const lastChannels = useRef(new Map<string, string>());
+  const departedServers = useRef(new Set<string>());
   const [creating, setCreating] = useState(
     () =>
       window.location.pathname === '/home' &&
@@ -80,6 +82,7 @@ function useServerNavigation(
   function resolve(next: string) {
     if (!next && lastServer.current) next = `server/${lastServer.current}`;
     const id = next.match(/^server\/([^/]+)/)?.[1];
+    if (id && departedServers.current.has(id)) return '';
     if (id) {
       lastServer.current = id;
       rememberServer?.(id);
@@ -99,8 +102,8 @@ function useServerNavigation(
       setCreating(creating);
       if (creating) return;
       const next = resolve(window.location.hash.slice(1));
-      if (window.location.hash.slice(1) !== next && next)
-        window.history.replaceState(null, '', `/home#${next}`);
+      if (window.location.hash.slice(1) !== next)
+        window.history.replaceState(null, '', `/home${next ? `#${next}` : ''}`);
       setPage(next);
     };
     update();
@@ -112,6 +115,8 @@ function useServerNavigation(
     };
   }, []);
   function navigate(next: string, replace = false) {
+    const selected = next.match(/^server\/([^/]+)/)?.[1];
+    if (selected) departedServers.current.delete(selected);
     next = resolve(next);
     // Replace the introduction when entering its first channel; previous bare
     // server entries are also resolved above when reached through browser Back.
@@ -124,7 +129,16 @@ function useServerNavigation(
     setCreating(next === 'create');
     if (next !== 'create') setPage(next);
   }
-  return { page, navigate, creating };
+  function forget(id: string) {
+    departedServers.current.add(id);
+    lastChannels.current.delete(id);
+    if (lastServer.current === id) {
+      lastServer.current = undefined;
+      rememberServer?.(undefined);
+    }
+    navigate('', true);
+  }
+  return { page, navigate, creating, forget };
 }
 
 export function ServersScreen(props: Props) {
@@ -186,6 +200,16 @@ function ServersWorkspace({
     if (creating) setCreationPresent(true);
   }, [creating]);
   const list = useServerList(adapter);
+  const notifications = useOptionalNotificationSession();
+  const voice = useVoiceSession();
+  const [departureNotice, setDepartureNotice] = useState('');
+  function departed(id: string) {
+    list.remove(id);
+    notifications?.removeScopes([id]);
+    if (voice?.target?.serverId === id) voice.leave();
+    navigation.forget(id);
+    setDepartureNotice('Ya no formás parte de este servidor.');
+  }
   const ownProfile = useOwnProfile(profileReader);
   const unread = useServerUnreadSnapshots(
     list.data.map((server) => server.id),
@@ -235,8 +259,14 @@ function ServersWorkspace({
           tabIndex={-1}
           inert={rail.expanded}
         >
+          {departureNotice && (
+            <p role="status" className="servers-feedback">
+              {departureNotice}
+            </p>
+          )}
           {page.startsWith('server/') ? (
             <ServerDetails
+              departed={() => departed(page.split('/')[1])}
               key={page.split('/')[1]}
               id={page.split('/')[1]}
               selectedChannelId={channelMatch?.[2]}

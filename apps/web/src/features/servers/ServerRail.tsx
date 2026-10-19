@@ -26,7 +26,7 @@ import './server-rail.css';
 
 type Props = {
   rail: ReturnType<typeof useServerRail>;
-  list: ReturnType<typeof useServerList>;
+  list: Omit<ReturnType<typeof useServerList>, 'remove'>;
   unread: ReturnType<typeof useServerUnreadSnapshots>;
   user: AuthenticatedUser;
   reader?: ProfileReader;
