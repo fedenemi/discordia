@@ -9,9 +9,10 @@ or either platform UI are implemented. Existing creation behavior remains in
 [DIS-300](https://linear.app/discordia-is2/issue/DIS-300) owns endpoint paths,
 the full HTTP request/response/error envelopes, name validation, settings-read
 authorization, capability hints, and member refresh/focus behavior. Its separately
-delivered `docs/adr/0010-server-settings-contract.md` and this profile must agree
-before dependent implementation starts. Integration review of both local contracts
-remains required; this document does not complete that issue.
+delivered [HTTP/live contract](../adr/0010-server-settings-contract.md) and this
+profile must be reviewed together and agree before dependent implementation
+starts. DIS-300 remains the policy and live-contract authority; this document
+does not implement that boundary.
 No new route, permission, broker event, entitlement, or retention service is
 introduced by this contract.
 
