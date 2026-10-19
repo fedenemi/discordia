@@ -8,6 +8,7 @@ expected validation and identity failures. Other routes retain FastAPI's
 existing exception behavior.
 Ban and ownership-transfer routes use that same policy, including malformed IDs,
 strict bodies, and trusted identity failures.
+Self-membership reads and departures also keep identity and validation failures private.
 """
 
 from fastapi import FastAPI, Request
@@ -50,6 +51,7 @@ def _is_administrative_path(request: Request) -> bool:
         or (len(segments) == 7 and segments[5] == "bans")
         or (len(segments) == 8 and segments[5] == "bans" and segments[7] == "current")
         or (len(segments) in {6, 7} and segments[5] == "ownership-transfers")
+        or (len(segments) in {6, 7} and segments[5] == "membership")
         or (len(segments) == 6 and segments[5] in {"roles", "default-role"})
         or (len(segments) == 6 and segments[5] == "members")
         or (len(segments) == 7 and segments[5] == "roles")
