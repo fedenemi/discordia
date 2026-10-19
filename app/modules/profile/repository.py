@@ -7,6 +7,7 @@ from sqlalchemy import select
 from app.db.session import SessionFactory
 from app.modules.identity.models import Profile, User
 from app.modules.profile.contracts import ProfileRecord as ProfileRecord
+from app.modules.profile.contracts import ProfileSummary
 
 
 class ProfileRepository:
@@ -16,20 +17,23 @@ class ProfileRepository:
         """Keep the session factory without owning its lifecycle."""
         self._session_factory = session_factory
 
-    async def find_names(self, user_ids: list[UUID]) -> dict[UUID, str]:
-        """Read current names in one query without loading private account fields.
+    async def find_names(self, user_ids: list[UUID]) -> dict[UUID, ProfileSummary]:
+        """Read current identity summaries without loading private account fields.
 
         The service bounds and deduplicates IDs before this operation. PostgreSQL
         supplies one statement snapshot; closing the operation-scoped session
-        leaves detached pairs, with no promise of freshness after the read.
+        leaves detached summaries, with no promise of freshness after the read.
         Missing profiles are omitted, and no channel authorization is inferred.
         """
-        statement = select(Profile.user_id, Profile.display_name).where(
+        statement = select(Profile.user_id, Profile.display_name, Profile.avatar_url).where(
             Profile.user_id.in_(user_ids)
         )
         async with self._session_factory() as session:
             rows = (await session.execute(statement)).all()
-        return {row.user_id: row.display_name for row in rows}
+        return {
+            row.user_id: ProfileSummary(row.user_id, row.display_name, row.avatar_url)
+            for row in rows
+        }
 
     async def find_by_user_id(self, user_id: UUID) -> ProfileRecord | None:
         """Return the profile and registration date for one user."""

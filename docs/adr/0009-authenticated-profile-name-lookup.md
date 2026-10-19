@@ -7,18 +7,20 @@
 
 Any user with a currently valid session may resolve explicit user IDs to current
 display names, even without a shared channel. Gateway validates the session;
-Users returns only `user_id` and `name`. Communications and Servers separately
+Users returns only `user_id`, `name`, and nullable `avatar`. Avatar references
+share the same authenticated cross-account visibility, explicitly approved even
+without shared membership. Descriptions, email and registration data remain excluded. Communications and Servers separately
 authorize voice presence using `view_channels`.
 
 `POST /api/v1/users/profile-names` accepts 1–50 IDs before deduplication, returns
-known names once in requested order, and omits unknown IDs. A single bounded
+known profile summaries once in requested order, and omits unknown IDs. A single bounded
 profile query avoids one request/query per participant. Responses use `no-store`;
-names remain owned by Users and are never copied into a presence projection.
+names and avatar references remain owned by Users and are never copied into a presence projection.
 
 ## Alternative and consequence
 
-Restricting names to shared channels would require a new authorization contract
-with Servers. That restriction is not selected: names are visible to authenticated
+Restricting names or avatars to shared channels would require a new authorization contract
+with Servers. That restriction is not selected: names and avatar references are visible to authenticated
 accounts, while email and other profile fields remain private to this operation.
 The batch limit bounds each query, not repeated lookups or proof of participation.
 There is no name search. Display names are mutable and need not be unique; clients
@@ -26,3 +28,17 @@ join results by `user_id`, never by name, session ID or temporary participant ID
 
 HTTP supplies the immediate result. RabbitMQ continues to coordinate transient
 presence across Communications instances; it has no role in this profile read.
+
+## Compatibility and freshness
+
+The route and request bounds are unchanged. `avatar` is additive and nullable;
+existing name-only clients ignore it. Deploy Users before clients that use photos.
+The projection reads current committed references in one operation-scoped query.
+It does not check image-origin availability or promise live profile notifications.
+Clients render a user-outline fallback on missing profiles, null URLs or image
+failure. Web retains summaries only in its channel/login or observer-attempt scope
+and refreshes represented IDs on focus, view re-entry, reconnect and own-profile
+save, without polling or rebuilding media. A successful omitted/null result clears
+old metadata; transient read failure may retain the last successful snapshot.
+Rolling back Users restores name-only responses; new clients treat absent avatar
+fields as null. No migration, new configuration or storage behavior is introduced.

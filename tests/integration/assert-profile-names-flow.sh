@@ -21,7 +21,12 @@ services:
     ports: !reset []
   rabbitmq-test:
     ports: !reset []
+  users-migrations-test:
+    build:
+      context: "$repo"
   users:
+    build:
+      context: "$repo"
     ports: !reset []
   gateway:
     ports: !reset []

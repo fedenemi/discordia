@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.factory import create_app
+from app.modules.profile.contracts import ProfileSummary
 from app.modules.profile.router import get_profile_service
 from app.modules.profile.service import ProfileService, ProfileValidationError
 
@@ -15,7 +16,13 @@ class NameRepository:
 
     async def find_names(self, user_ids):
         self.queries.append(user_ids)
-        return {key: value for key, value in self.names.items() if key in user_ids}
+        return {
+            key: ProfileSummary(
+                key, value, None if value == "Ana" else "https://images.test/bruno.png"
+            )
+            for key, value in self.names.items()
+            if key in user_ids
+        }
 
 
 def name_client(settings, names):
@@ -37,8 +44,8 @@ def test_names_minimize_data_preserve_order_and_omit_unknowns(settings):
         )
     assert response.status_code == 200
     assert response.json() == [
-        {"user_id": str(first), "name": "Ana"},
-        {"user_id": str(second), "name": "Bruno"},
+        {"user_id": str(first), "name": "Ana", "avatar": None},
+        {"user_id": str(second), "name": "Bruno", "avatar": "https://images.test/bruno.png"},
     ]
     assert response.headers["cache-control"] == "no-store"
     assert repository.queries == [[first, unknown, second]]
@@ -109,4 +116,4 @@ def test_openapi_documents_bounded_minimal_contract(settings):
     assert request["properties"]["user_ids"]["maxItems"] == 50
     assert request["additionalProperties"] is False
     result = schema["components"]["schemas"]["ProfileNameResponse"]
-    assert set(result["properties"]) == {"user_id", "name"}
+    assert set(result["properties"]) == {"user_id", "name", "avatar"}

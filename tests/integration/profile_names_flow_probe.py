@@ -40,7 +40,7 @@ async def verify_names(client, account, participant):
     assert user_id != participant["participant_id"]
     body = {"user_ids": [user_id, str(uuid4()), user_id]}
     response = await request(client, "POST", path, account, body)
-    assert response.json() == [{"user_id": user_id, "name": "Ana"}]
+    assert response.json() == [{"user_id": user_id, "name": "Ana", "avatar": None}]
     assert response.headers["cache-control"] == "no-store"
     stage = "authenticated name visibility without shared membership"
     outsider = (
@@ -58,7 +58,7 @@ async def verify_names(client, account, participant):
         )
     ).json()
     response = await request(client, "POST", path, outsider, body)
-    assert response.json() == [{"user_id": user_id, "name": "Ana"}]
+    assert response.json() == [{"user_id": user_id, "name": "Ana", "avatar": None}]
     stage = "current renamed profile"
     renamed = await client.patch(
         BASE + "/api/v1/users/me/profile",
@@ -67,7 +67,7 @@ async def verify_names(client, account, participant):
     )
     assert renamed.status_code == 200
     response = await request(client, "POST", path, account, body)
-    assert response.json() == [{"user_id": user_id, "name": "Ana actualizada"}]
+    assert response.json() == [{"user_id": user_id, "name": "Ana actualizada", "avatar": None}]
     stage = "bounds and authentication"
     await request(client, "POST", path, account, {"user_ids": [user_id] * 51}, 422)
     await request(client, "POST", path, payload=body, expected=401)
