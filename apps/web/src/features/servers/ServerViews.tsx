@@ -17,6 +17,8 @@ import {
   type RolesAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
+  type ProfileSummariesReader,
+  refreshProfileSummaries,
   type ModerationAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
@@ -189,6 +191,7 @@ export function ServerDetails({
   roleMemberNamesReader,
   memberRolesAdapter,
   profileNamesReader,
+  profileSummariesReader,
   moderationAdapter,
   openChannel,
   invitationsAdapter,
@@ -207,6 +210,7 @@ export function ServerDetails({
   roleMemberNamesReader?: ProfileNamesReader;
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
+  profileSummariesReader?: ProfileSummariesReader;
   moderationAdapter?: ModerationAdapter;
   back: () => void;
   openChannel: (channelId: string) => void;
@@ -227,6 +231,15 @@ export function ServerDetails({
     state.error ? undefined : voicePresenceAdapter,
     refreshSession,
   );
+  useEffect(() => {
+    if (
+      state.data?.channels.some(
+        (channel) =>
+          channel.id === selectedChannelId && channel.kind === 'voice',
+      )
+    )
+      refreshProfileSummaries();
+  }, [selectedChannelId, state.data?.channels]);
   const voiceChannelKey = voiceChannelIds.join(',');
   useEffect(() => {
     const index = voiceChannelKey.split(',').indexOf(selectedChannelId ?? '');
@@ -484,6 +497,7 @@ export function ServerDetails({
             messagesAdapter={messagesAdapter}
             ownAvatarUrl={ownAvatarUrl}
             profileNamesReader={profileNamesReader}
+            profileSummariesReader={profileSummariesReader}
             voicePresence={voicePresence.channels[selectedChannelId]}
             unreadAdapter={unreadAdapter}
             refreshSession={refreshSession!}

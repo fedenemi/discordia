@@ -27,7 +27,7 @@ starting the replacement; viewing another channel alone never switches calls.
 Session/workspace teardown and controller failure retain media cleanup.
 The server workspace also owns the existing paginated voice-presence hook and
 passes its results to navigation and the selected voice screen. Pre-join large
-participant cards reuse that authorized observer and its name lookup, without
+participant cards reuse that authorized observer and its profile-summary lookup, without
 another watch or media attempt. Opening a selected voice channel selects its
 observer page; manual page navigation remains available afterward.
 

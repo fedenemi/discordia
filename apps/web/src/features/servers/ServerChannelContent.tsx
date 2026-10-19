@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react';
+import { refreshProfileSummaries } from '@discordia/shared';
 import type {
   useServerDetail,
   ChannelMessagesWithHistoryAdapter,
@@ -5,6 +7,7 @@ import type {
   RefreshSessionHandler,
   VoiceChannelPresence,
   ProfileNamesReader,
+  ProfileSummariesReader,
 } from '@discordia/shared';
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { VoiceChannel } from '../voice/VoiceChannel';
@@ -16,6 +19,7 @@ type Props = {
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   ownAvatarUrl?: string | null;
   profileNamesReader?: ProfileNamesReader;
+  profileSummariesReader?: ProfileSummariesReader;
   voicePresence?: VoiceChannelPresence;
   unreadAdapter?: UnreadAdapter;
   refreshSession: RefreshSessionHandler;
@@ -35,11 +39,17 @@ export function ServerChannelContent(props: Props) {
     messagesAdapter,
     ownAvatarUrl,
     profileNamesReader,
+    profileSummariesReader,
     voicePresence,
     unreadAdapter,
     refreshSession,
     hidden,
   } = props;
+  const previouslyHidden = useRef(hidden);
+  useEffect(() => {
+    if (previouslyHidden.current && !hidden) refreshProfileSummaries();
+    previouslyHidden.current = hidden;
+  }, [hidden]);
   const server = state.data;
   if (!server) return null;
   const channel = server.channels.find((item) => item.id === channelId);
@@ -77,6 +87,7 @@ export function ServerChannelContent(props: Props) {
         adapter={messagesAdapter}
         ownAvatarUrl={ownAvatarUrl}
         profileNamesReader={profileNamesReader}
+        profileSummariesReader={profileSummariesReader}
         canManageMessages={server.canManageMessages === true}
         refreshNavigation={state.retry}
         unreadAdapter={unreadAdapter}

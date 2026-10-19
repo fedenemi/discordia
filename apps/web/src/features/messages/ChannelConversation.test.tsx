@@ -9,6 +9,8 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ChannelMessagesError,
+  setActiveSession,
+  clearActiveSession,
   type ChannelMessage,
   type ChannelMessagesWithHistoryAdapter,
   type ChannelMessagesListener,
@@ -522,4 +524,84 @@ describe('Web message editing', () => {
       });
     });
   });
+});
+
+it('refreshes represented author photos on reconnect while retaining the draft', async () => {
+  setActiveSession({
+    accessToken: 'test',
+    tokenType: 'Bearer',
+    accessTokenExpiresAt: '2099-01-01T00:00:00Z',
+    sessionExpiresAt: '2099-01-08T00:00:00Z',
+    identity: { userId: 'author-1', sessionId: 'login', isStaff: false },
+  });
+  const listeners: ChannelMessagesListener[] = [];
+  const reader = vi
+    .fn()
+    .mockResolvedValue(
+      new Map([
+        [
+          'author-1',
+          { displayName: 'Ana', avatarUrl: 'https://images.test/old.png' },
+        ],
+      ]),
+    );
+  const adapter: ChannelMessagesWithHistoryAdapter = {
+    loadHistory: vi
+      .fn()
+      .mockResolvedValue({ messages: [confirmed('History')] }),
+    connect: vi.fn(async (_context, listener) => {
+      listeners.push(listener);
+      listener.onStatus('connected');
+      return { send: vi.fn(), close: vi.fn() };
+    }),
+  };
+  try {
+    const view = render(
+      <ChannelConversation
+        serverName="Community"
+        {...context}
+        channelName="general"
+        adapter={adapter}
+        profileSummariesReader={reader}
+      />,
+    );
+    await waitFor(() =>
+      expect(
+        view.container
+          .querySelector('.message-avatar img')
+          ?.getAttribute('src'),
+      ).toBe('https://images.test/old.png'),
+    );
+    expect(reader).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText('Mensaje para #general'), {
+      target: { value: 'Retained draft' },
+    });
+    reader.mockResolvedValue(
+      new Map([
+        [
+          'author-1',
+          { displayName: 'Ana', avatarUrl: 'https://images.test/new.png' },
+        ],
+      ]),
+    );
+    act(() => listeners[0].onStatus('closed'));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Reintentar conexión' }),
+    );
+    await waitFor(() =>
+      expect(
+        view.container
+          .querySelector('.message-avatar img')
+          ?.getAttribute('src'),
+      ).toBe('https://images.test/new.png'),
+    );
+    expect(screen.getByLabelText('Mensaje para #general')).toHaveValue(
+      'Retained draft',
+    );
+    expect(adapter.connect).toHaveBeenCalledTimes(2);
+    expect(reader).toHaveBeenCalledTimes(2);
+  } finally {
+    cleanup();
+    clearActiveSession();
+  }
 });

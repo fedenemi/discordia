@@ -19,7 +19,11 @@ function harness() {
   const calls: VoicePresenceWatch[] = [];
   return {
     calls,
-    adapter: { watch: vi.fn((input: VoicePresenceWatch) => calls.push(input)) },
+    adapter: {
+      watch: vi.fn((input: VoicePresenceWatch) => {
+        calls.push(input);
+      }),
+    },
   };
 }
 const participant = {

@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { MessageEditor } from './MessageEditor';
 import { MessageAvatar } from './MessageAvatar';
 import { EditingMessageNotice } from './EditingMessageNotice';
@@ -8,8 +8,11 @@ import {
   CHANNEL_MESSAGE_MAX_LENGTH,
   useChannelMessages,
   useChannelAuthorNames,
+  useChannelAuthorSummaries,
+  refreshProfileSummaries,
   type ChannelMessagesWithHistoryAdapter,
   type ProfileNamesReader,
+  type ProfileSummariesReader,
   type UnreadAdapter,
 } from '@discordia/shared';
 import { useViewedReadProgress } from './useViewedReadProgress';
@@ -23,6 +26,7 @@ type Props = Readonly<{
   adapter: ChannelMessagesWithHistoryAdapter;
   ownAvatarUrl?: string | null;
   profileNamesReader?: ProfileNamesReader;
+  profileSummariesReader?: ProfileSummariesReader;
   unreadAdapter?: UnreadAdapter;
   canManageMessages?: boolean;
   refreshNavigation?: () => void;
@@ -44,6 +48,7 @@ export function ChannelConversation({
   adapter,
   ownAvatarUrl,
   profileNamesReader,
+  profileSummariesReader,
   unreadAdapter,
   canManageMessages = false,
   refreshNavigation,
@@ -56,6 +61,12 @@ export function ChannelConversation({
     undefined,
     { canManageMessages, refreshNavigation },
   );
+  const previouslyConnected = useRef(false);
+  useEffect(() => {
+    if (conversation.status !== 'connected') return;
+    if (previouslyConnected.current) refreshProfileSummaries();
+    previouslyConnected.current = true;
+  }, [conversation.status]);
   const viewed = useViewedReadProgress({
     serverId,
     channelId,
@@ -67,8 +78,15 @@ export function ChannelConversation({
     serverId,
     channelId,
     conversation.messages,
-    profileNamesReader,
+    profileSummariesReader ? undefined : profileNamesReader,
   );
+  const authorProfiles = useChannelAuthorSummaries(
+    serverId,
+    channelId,
+    conversation.messages,
+    profileSummariesReader,
+  );
+  const ownFallback = profileSummariesReader ? null : ownAvatarUrl;
   const overLimit = [...conversation.draft].length > CHANNEL_MESSAGE_MAX_LENGTH;
   const composer = useRef<HTMLInputElement>(null);
 
@@ -189,7 +207,10 @@ export function ChannelConversation({
                 >
                   {!continuation && (
                     <MessageAvatar
-                      src={message.own ? ownAvatarUrl : undefined}
+                      src={
+                        authorProfiles.get(message.authorId)?.avatarUrl ??
+                        (message.own ? ownFallback : null)
+                      }
                     />
                   )}
                   <div className="message-body">
@@ -198,7 +219,9 @@ export function ChannelConversation({
                     >
                       {message.own
                         ? 'Vos'
-                        : (authorNames.get(message.authorId) ?? 'Miembro')}
+                        : (authorProfiles.get(message.authorId)?.displayName ??
+                          authorNames.get(message.authorId) ??
+                          'Miembro')}
                     </strong>
                     {conversation.editing?.messageId === message.id ? (
                       <MessageEditor conversation={conversation} />

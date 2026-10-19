@@ -28,7 +28,9 @@ describe('voice presence in Web channel navigation', () => {
   it('shows names beneath their channel, replaces lists on switch, and cleans up on exit', async () => {
     const watches: VoicePresenceWatch[] = [];
     const presence = {
-      watch: vi.fn((input: VoicePresenceWatch) => watches.push(input)),
+      watch: vi.fn((input: VoicePresenceWatch) => {
+        watches.push(input);
+      }),
     };
     const server = {
       id: 'server',

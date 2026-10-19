@@ -13,6 +13,8 @@ import {
   type RolesAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
+  type ProfileSummariesReader,
+  refreshProfileSummaries,
   type ModerationAdapter,
   type InvitationsAdapter,
   type UnreadAdapter,
@@ -43,6 +45,7 @@ type Props = Readonly<{
   roleMemberNamesReader?: ProfileNamesReader;
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
+  profileSummariesReader?: ProfileSummariesReader;
   moderationAdapter?: ModerationAdapter;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
@@ -125,6 +128,17 @@ function useServerNavigation(
 }
 
 export function ServersScreen(props: Props) {
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible') refreshProfileSummaries();
+    };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
   const navigation = useServerNavigation(
     props.initialServerId,
     props.rememberServer,
@@ -156,6 +170,7 @@ function ServersWorkspace({
   roleMemberNamesReader,
   memberRolesAdapter,
   profileNamesReader,
+  profileSummariesReader,
   moderationAdapter,
   messagesAdapter,
   invitationsAdapter,
@@ -236,6 +251,7 @@ function ServersWorkspace({
               roleMemberNamesReader={roleMemberNamesReader}
               memberRolesAdapter={memberRolesAdapter}
               profileNamesReader={profileNamesReader}
+              profileSummariesReader={profileSummariesReader}
               moderationAdapter={moderationAdapter}
               back={rail.expand}
               openChannel={(channelId) =>

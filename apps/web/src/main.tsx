@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import {
   clearActiveSession,
   createGatewayProfileNamesReader,
+  createGatewayProfileSummariesReader,
   createGatewayRolesAdapter,
   createGatewayModerationAdapter,
   createGatewayLogin,
@@ -56,6 +57,8 @@ const webChannelMessagesAdapter = createWebChannelMessagesAdapter(apiBaseUrl);
 const webVoicePresenceAdapter = createWebVoicePresenceAdapter(apiBaseUrl);
 const gatewayServersAdapter = createWebServersAdapter(apiBaseUrl);
 const gatewayRolesAdapter = createGatewayRolesAdapter({ apiBaseUrl });
+const gatewayProfileSummariesReader =
+  createGatewayProfileSummariesReader(apiBaseUrl);
 const gatewayProfileNamesReader = createGatewayProfileNamesReader(apiBaseUrl);
 const gatewayModerationAdapter = createGatewayModerationAdapter({ apiBaseUrl });
 const gatewayProfileReader = createGatewayProfileReader(apiBaseUrl);
@@ -120,6 +123,7 @@ async function start(rootElement: HTMLElement) {
             roleMemberNamesReader={gatewayProfileNamesReader}
             memberRolesAdapter={gatewayRolesAdapter}
             profileNamesReader={gatewayProfileNamesReader}
+            profileSummariesReader={gatewayProfileSummariesReader}
             moderationAdapter={gatewayModerationAdapter}
             messagesAdapter={webChannelMessagesAdapter}
             voicePresenceAdapter={webVoicePresenceAdapter}
