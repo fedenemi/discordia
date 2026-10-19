@@ -1,4 +1,10 @@
-import { useRef, useState, type KeyboardEvent, type Ref } from 'react';
+import {
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type Ref,
+  type ReactNode,
+} from 'react';
 import type {
   ServerDetail,
   ServersAdapter,
@@ -17,6 +23,7 @@ import { VoiceConnectionIndicator } from '../voice/VoiceConnectionIndicator';
  * and the selected voice channel's pre-join participant preview.
  */
 type Props = {
+  departure?: ReactNode;
   server: ServerDetail;
   ownAvatarUrl?: string | null;
   adapter: ServersAdapter;
@@ -34,6 +41,7 @@ type Props = {
 };
 
 export function ServerNavigationPanel({
+  departure,
   server,
   ownAvatarUrl,
   adapter,
@@ -83,6 +91,7 @@ export function ServerNavigationPanel({
         >
           Administrar servidor
         </button>
+        {departure}
       </ResponsiveNavigation>
       <SidebarResizeHandle width={width} onResize={setWidth} />
     </div>

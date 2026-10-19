@@ -64,7 +64,8 @@ vi.mock('../../core/mobileServersAdapter', () => ({
 vi.mock('./ServerViews', () => ({
   ChannelRoute: () => createElement('ChannelRoute'),
   CreateServer: (props: Record<string, unknown>) => createElement('CreateServer', props),
-  ServerDetails: () => createElement('ServerDetails'),
+  ServerDetails: (props: Record<string, unknown>) =>
+    createElement('ServerDetails', props),
   ServerList: () => createElement('ServerList'),
 }));
 vi.mock('./styles', () => ({
@@ -150,4 +151,15 @@ describe('Mobile Servers screen', () => {
     expect(view.container.queryAll(node => node.type === 'ServerList')).toHaveLength(0);
     await act(async () => view.unmount());
   });
+});
+
+it('clears the departed server route and refreshes the membership-backed rail', async () => {
+  const view = await render({ server: 'departed-server' });
+  const details = view.container.queryAll(node => node.type === 'ServerDetails')[0];
+  await act(async () => details.props.departed());
+  expect(router.replace).toHaveBeenCalledExactlyOnceWith({
+    pathname: '/home',
+    params: { server: undefined, channel: undefined, view: undefined },
+  });
+  await act(async () => view.unmount());
 });

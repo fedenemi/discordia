@@ -12,6 +12,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
   useServerList,
   useServerUnreadSnapshots,
+  useOptionalNotificationSession,
   type ProfileReader,
   type AuthenticatedUser,
   type ChannelMessagesAdapter,
@@ -70,6 +71,16 @@ export function ServersScreen({
   }>();
   const viewingChannel = Boolean(server && channel);
   const list = useServerList(mobileServersAdapter);
+  const notifications = useOptionalNotificationSession();
+  const departed = () => {
+    if (!server) return;
+    list.remove(server);
+    notifications?.removeScopes([server]);
+    router.replace({
+      pathname: '/home',
+      params: { server: undefined, channel: undefined, view: undefined },
+    });
+  };
   useRefreshAfterFirstFocus(list.retry);
   const unread = useServerUnreadSnapshots(
     list.data.map(item => item.id),
@@ -156,6 +167,7 @@ export function ServersScreen({
               />
             ) : server ? (
               <ServerDetails
+                departed={departed}
                 navigationExpanded={rail.expanded}
                 key={server}
                 id={server}

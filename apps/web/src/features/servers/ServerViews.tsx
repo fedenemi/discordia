@@ -1,4 +1,5 @@
 import { ServerChannelContent } from './ServerChannelContent';
+import { LeaveServer } from './LeaveServer';
 import { ServerManagement, type ManagementSection } from './ServerManagement';
 import { ServerNavigationPanel } from './ServerNavigationPanel';
 import { ServerInitials } from './ServerInitials';
@@ -187,6 +188,7 @@ export function ServerList({
 }
 
 export function ServerDetails({
+  departed,
   id,
   adapter,
   rolesAdapter,
@@ -205,6 +207,7 @@ export function ServerDetails({
   ownAvatarUrl,
   ownershipTransfersAdapter,
 }: AdapterProps & {
+  departed?: () => void;
   id: string;
   selectedChannelId?: string;
   messagesAdapter?: ChannelMessagesWithHistoryAdapter;
@@ -316,6 +319,15 @@ export function ServerDetails({
     >
       {state.data && (
         <ServerNavigationPanel
+          departure={
+            adapter.membership && departed ? (
+              <LeaveServer
+                server={state.data}
+                adapter={adapter.membership}
+                departed={departed}
+              />
+            ) : undefined
+          }
           server={state.data}
           ownAvatarUrl={ownAvatarUrl}
           adapter={adapter}
