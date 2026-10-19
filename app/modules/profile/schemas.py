@@ -20,6 +20,7 @@ class ProfileNameResponse(BaseModel):
 
     user_id: UUID
     name: str
+    avatar: str | None
 
 
 class ProfileResponse(BaseModel):
