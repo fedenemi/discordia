@@ -3,7 +3,7 @@
 from uuid import UUID
 
 from app.integrations.object_storage.ports import AvatarStorage
-from app.modules.profile.contracts import ProfileRecord, ProfileRepository
+from app.modules.profile.contracts import ProfileRecord, ProfileRepository, ProfileSummary
 
 MAX_NAME_LENGTH = 100
 MAX_DESCRIPTION_LENGTH = 500
@@ -26,13 +26,15 @@ class ProfileService:
         self._repository = repository
         self._avatar_storage = avatar_storage
 
-    async def get_profile_names(self, user_ids: list[UUID]) -> dict[UUID, str]:
-        """Resolve names visible to any Gateway-authenticated account.
+    async def get_profile_names(self, user_ids: list[UUID]) -> dict[UUID, ProfileSummary]:
+        """Resolve names and avatars visible to any Gateway-authenticated account.
 
         This is identity lookup, not channel access: Servers/Communications own
         presence visibility. Bound the submitted count before deduplication so
         repeated IDs cannot bypass the request limit. Preserve first-requested
-        order, omit absent profiles, and return only the current name projection.
+        order and omit absent profiles. Avatar references share name visibility,
+        including without shared membership; private profile fields stay excluded.
+        Reads reflect one committed snapshot, not a promise of future freshness.
         """
         if not 1 <= len(user_ids) <= MAX_PROFILE_NAME_IDS:
             raise ProfileValidationError("Request between 1 and 50 user IDs.")
