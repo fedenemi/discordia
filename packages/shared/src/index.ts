@@ -83,6 +83,7 @@ export * from './voice/voicePresence';
 export * from './voice/gatewayVoicePresenceAdapter';
 export * from './voice/useVoicePresence';
 export * from './profile/gatewayProfileNames';
+export * from './profile/profileRefresh';
 export * from './moderation/moderation';
 export * from './moderation/gatewayModerationAdapter';
 export * from './moderation/useServerModeration';
