@@ -18,6 +18,18 @@ response states explicitly.
 Web voice uses authenticated Gateway `/ws` for admission and WebRTC signaling.
 Media flows between client peers; Communications does not relay it. See the
 [Web voice decision](../../../docs/adr/0011-web-voice-client.md).
+`VoiceSessionProvider` belongs to the signed-in server workspace and owns one
+voice attempt plus its playback elements across channel/server navigation.
+Channel screens only present that attempt. Both sidebars consume the same
+current-call context and can return to it or hang up. Explicitly joining a
+different voice channel retires the prior attempt and stops its media before
+starting the replacement; viewing another channel alone never switches calls.
+Session/workspace teardown and controller failure retain media cleanup.
+The server workspace also owns the existing paginated voice-presence hook and
+passes its results to navigation and the selected voice screen. Pre-join large
+participant cards reuse that authorized observer and its profile-summary lookup, without
+another watch or media attempt. Opening a selected voice channel selects its
+observer page; manual page navigation remains available afterward.
 
 La navegación observa participantes sin entrar a la llamada. El socket, los
 nombres y su limpieza se explican en el [flujo compartido](../../../docs/voice-presence.md).

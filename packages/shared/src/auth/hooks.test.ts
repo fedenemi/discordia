@@ -153,6 +153,44 @@ describe('shared authentication forms', () => {
     expect(onSuccess).toHaveBeenCalledOnce();
   });
 
+  it('locks unchanged failed registration attempts and ignores edits while submitting', async () => {
+    let reject!: (error: Error) => void;
+    const register = vi.fn().mockImplementation(
+      () =>
+        new Promise((_resolve, fail) => {
+          reject = fail;
+        }),
+    );
+    const { result } = renderHook(() => useRegisterForm(register, vi.fn()));
+    expect(result.current.progress).toBe(0);
+    act(() => {
+      result.current.setField('username', 'New Person');
+      result.current.setField('email', user.email);
+      result.current.setField('password', 'Password1');
+      result.current.setField('confirmation', 'Password1');
+    });
+    expect(result.current.ready).toBe(true);
+    expect(result.current.progress).toBe(1);
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.submit();
+    });
+    act(() => result.current.setField('username', 'Ignored pending edit'));
+    await act(async () => {
+      await result.current.submit();
+      reject(new Error('offline'));
+      await pending;
+    });
+    expect(result.current.values.username).toBe('New Person');
+    expect(result.current.retryBlocked).toBe(true);
+    await act(() => result.current.submit());
+    expect(register).toHaveBeenCalledOnce();
+    act(() => result.current.setField('username', 'New Person'));
+    expect(result.current.retryBlocked).toBe(true);
+    act(() => result.current.setField('username', 'Edited Person'));
+    expect(result.current.retryBlocked).toBe(false);
+  });
+
   it('validates recovery, handles errors, and completes only after success', async () => {
     const service = adapter();
     vi.mocked(service.requestPasswordRecovery).mockRejectedValueOnce(

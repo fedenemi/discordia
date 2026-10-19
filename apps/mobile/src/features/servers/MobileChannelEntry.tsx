@@ -1,9 +1,11 @@
-import { Pressable, Text, View } from 'react-native';
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+import { Text, View } from 'react-native';
 import {
   useVoicePresence,
   type ServerChannel,
   type VoicePresenceAdapter,
 } from '@discordia/shared';
+import { Icon } from '../../components/ui/Icon';
 import { ServerButton } from './ServerControls';
 import { VoicePresenceList } from './VoicePresenceList';
 import { styles } from './styles';
@@ -13,6 +15,7 @@ export function MobileChannelEntry({
   channel,
   unread,
   canManageChannels,
+  managementDisabled,
   openChannel,
   edit,
   move,
@@ -24,6 +27,7 @@ export function MobileChannelEntry({
   channel: ServerChannel;
   unread: boolean;
   canManageChannels: boolean;
+  managementDisabled: boolean;
   openChannel: (channelId: string) => void;
   edit: () => void;
   move: () => void;
@@ -45,32 +49,31 @@ export function MobileChannelEntry({
           }`}
           onPress={() => openChannel(channel.id)}
           style={({ pressed }) => [styles.channelButton, pressed && styles.pressed]}>
-          <Text style={[styles.channelText, styles.channelName]}>
-            {kind === 'text' ? '#' : '◖◗'} {channel.name}
-          </Text>
+          <Icon name={kind === 'text' ? 'channels' : 'headphones'} size={19} />
+          <Text style={[styles.channelText, styles.channelName]}>{channel.name}</Text>
           {kind === 'text' && unread ? (
             <UnreadBadge label="Sin leer" accessible={false} />
           ) : null}
-          <Text style={styles.channelArrow} accessibilityElementsHidden>
-            →
-          </Text>
         </Pressable>
         {canManageChannels && (
           <>
             <ServerButton
               title="Editar"
               accessibilityLabel={`Editar canal de ${kindLabel} ${channel.name}`}
+              disabled={managementDisabled}
               onPress={edit}
             />
             <ServerButton
-              title="Mover"
-              accessibilityLabel={`Mover canal de ${kindLabel} ${channel.name}`}
+              title="Reordenar"
+              accessibilityLabel={`Reordenar canal de ${kindLabel} ${channel.name}`}
+              disabled={managementDisabled}
               onPress={move}
             />
             <ServerButton
               title="Eliminar"
               accessibilityLabel={`Eliminar canal de ${kindLabel} ${channel.name}`}
               destructive
+              disabled={managementDisabled}
               onPress={remove}
             />
           </>

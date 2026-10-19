@@ -1,3 +1,4 @@
+import { theme } from '../../components/ui/theme';
 import { StyleSheet } from 'react-native';
 
 export const rolesPanelStyles = StyleSheet.create({
@@ -18,7 +19,7 @@ export const rolesPanelStyles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: '#191922',
   },
-  scrollContent: { padding: 20, paddingBottom: 28, gap: 16 },
+  scrollContent: { padding: 16, paddingBottom: 16, gap: 12 },
   heading: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -29,9 +30,9 @@ export const rolesPanelStyles = StyleSheet.create({
   // squeezing the member-panel title into a column only a few letters wide.
   memberHeading: { flexWrap: 'wrap' },
   title: { color: '#F1F1F8', fontSize: 22, fontWeight: '700', flexShrink: 1 },
-  section: { gap: 12, paddingTop: 18, borderTopWidth: 1, borderTopColor: '#414159' },
+  section: { gap: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#414159' },
   subtitle: { color: '#F1F1F8', fontSize: 18, fontWeight: '700' },
-  text: { color: '#BABACC', fontSize: 16, lineHeight: 24 },
+  text: { color: theme.colors.muted, fontSize: 14, lineHeight: 21 },
   hint: { color: '#C4C4D3', fontSize: 15, lineHeight: 22 },
   input: {
     minHeight: 48,
@@ -45,7 +46,7 @@ export const rolesPanelStyles = StyleSheet.create({
   },
   error: { color: '#FFB1B9', fontSize: 15, lineHeight: 23 },
   status: { color: '#C4C4D3', fontSize: 15, lineHeight: 23 },
-  empty: { color: '#BABACC', fontSize: 16, lineHeight: 24 },
+  empty: { color: theme.colors.muted, fontSize: 16, lineHeight: 24 },
   roleList: { gap: 8 },
   roleRow: {
     flexDirection: 'row',
@@ -66,11 +67,11 @@ export const rolesPanelStyles = StyleSheet.create({
   roleLabel: { flex: 1, flexShrink: 1, gap: 2 },
   selectedMarker: { color: '#C9C7FF', fontSize: 14, lineHeight: 20, fontWeight: '700' },
   permissionEditor: {
-    gap: 12,
-    padding: 16,
+    gap: 6,
+    padding: 10,
     borderWidth: 1,
     borderColor: '#414159',
-    borderRadius: 10,
+    borderRadius: theme.radius.control,
     backgroundColor: '#20202B',
   },
   permissions: { gap: 8 },
@@ -79,15 +80,13 @@ export const rolesPanelStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    padding: 8,
-    borderWidth: 1,
-    borderColor: '#39394D',
-    borderRadius: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 0,
   },
   permissionLabel: {
     color: '#F1F1F8',
-    fontSize: 16,
-    lineHeight: 24,
+    fontSize: 14,
+    lineHeight: 21,
     flexShrink: 1,
   },
   saved: {
@@ -123,7 +122,7 @@ export const rolesPanelStyles = StyleSheet.create({
     borderTopColor: '#414159',
   },
   confirmationActions: { gap: 10 },
-  actions: { gap: 10 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   loading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   acknowledgement: {
     minHeight: 44,
@@ -159,7 +158,7 @@ export const rolesPanelStyles = StyleSheet.create({
     paddingVertical: 8,
     borderWidth: 1,
     borderColor: '#39394D',
-    borderRadius: 10,
+    borderRadius: theme.radius.control,
     backgroundColor: '#20202B',
   },
   choiceText: { color: '#F1F1F8', fontSize: 16, lineHeight: 24 },

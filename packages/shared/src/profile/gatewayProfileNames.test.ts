@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearActiveSession, setActiveSession } from '../auth/activeSession';
-import { createGatewayProfileNamesReader } from './gatewayProfileNames';
+import {
+  createGatewayProfileNamesReader,
+  createGatewayProfileSummariesReader,
+} from './gatewayProfileNames';
 
 const id = (index: number) =>
   `10000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
@@ -121,5 +124,67 @@ describe('bounded profile-name lookup', () => {
     const rejected = expect(result).rejects.toThrow('Cancelled');
     await vi.advanceTimersByTimeAsync(10_000);
     await rejected;
+  });
+});
+
+describe('profile summaries', () => {
+  it('reads avatars and tolerates an older backend without the additive field', async () => {
+    const fetcher = vi.fn().mockResolvedValue(
+      response([
+        { user_id: id(1), name: 'Ana', avatar: 'https://images.test/ana.png' },
+        { user_id: id(2), name: 'Bruno' },
+      ]),
+    );
+    const profiles = await createGatewayProfileSummariesReader(
+      'https://gateway.test',
+      fetcher,
+    )([id(1), id(2)], new AbortController().signal);
+    expect(profiles.get(id(1))).toEqual({
+      displayName: 'Ana',
+      avatarUrl: 'https://images.test/ana.png',
+    });
+    expect(profiles.get(id(2))?.avatarUrl).toBeNull();
+  });
+  it('rejects malformed avatar fields', async () => {
+    const reader = createGatewayProfileSummariesReader(
+      'https://gateway.test',
+      vi
+        .fn()
+        .mockResolvedValue(
+          response([{ user_id: id(1), name: 'Ana', avatar: 12 }]),
+        ),
+    );
+    await expect(
+      reader([id(1)], new AbortController().signal),
+    ).rejects.toThrow();
+  });
+  it('fences replacement logins between batches without requesting as the next user', async () => {
+    const fetcher = vi.fn().mockImplementation(async () => {
+      setActiveSession({
+        ...session,
+        identity: { ...session.identity, sessionId: id(99) },
+      });
+      return response([]);
+    });
+    await expect(
+      createGatewayProfileSummariesReader('https://gateway.test', fetcher)(
+        Array.from({ length: 51 }, (_, i) => id(i)),
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow('Session unavailable');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it('permits token rotation within the same login across batches', async () => {
+    const fetcher = vi.fn().mockImplementation(async () => {
+      setActiveSession({ ...session, accessToken: 'renewed-token' });
+      return response([]);
+    });
+    await createGatewayProfileSummariesReader('https://gateway.test', fetcher)(
+      Array.from({ length: 51 }, (_, i) => id(i)),
+      new AbortController().signal,
+    );
+    expect(fetcher.mock.calls[1][1].headers.Authorization).toBe(
+      'Bearer renewed-token',
+    );
   });
 });

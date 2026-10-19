@@ -1,0 +1,211 @@
+:root {
+  --motion-feedback: 160ms;
+  --motion-enter: 300ms;
+  --motion-drawer: 320ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Explicit properties keep resizing, text flow and scroll geometry immediate. */
+button,
+a,
+input,
+textarea,
+select,
+summary {
+  transition:
+    color var(--motion-feedback) var(--ease-out),
+    background-color var(--motion-feedback) var(--ease-out),
+    border-color var(--motion-feedback) var(--ease-out),
+    box-shadow var(--motion-feedback) var(--ease-out),
+    opacity var(--motion-feedback) var(--ease-out),
+    transform var(--motion-feedback) var(--ease-out);
+}
+
+button:active:not(:disabled),
+a:active {
+  transform: scale(0.975);
+}
+
+.auth-card,
+.profile-card,
+.community-welcome,
+.server-card,
+.server-overview-card,
+.management-heading,
+.management-content:not([hidden]),
+.server-form-card,
+.channel-form-card,
+.roles-panel__form,
+.profile-edit,
+.voice-view,
+.voice-view li,
+.message-confirmation,
+.message-actions-menu,
+[role='dialog']:not(.navigation-drawer) {
+  animation: surface-arrive var(--motion-enter) var(--ease-out) backwards;
+}
+
+.servers-grid > .server-card:nth-child(2) {
+  animation-delay: 35ms;
+}
+.servers-grid > .server-card:nth-child(3) {
+  animation-delay: 70ms;
+}
+.servers-grid > .server-card:nth-child(4) {
+  animation-delay: 105ms;
+}
+
+.messages-view,
+.message,
+.servers-error,
+.servers-success,
+.auth-feedback,
+[role='status'],
+[role='alert'] {
+  animation: fade-arrive 220ms var(--ease-out) backwards;
+}
+
+.server-card,
+.voice-view li,
+.message {
+  transition:
+    background-color var(--motion-feedback) var(--ease-out),
+    border-color var(--motion-feedback) var(--ease-out),
+    box-shadow var(--motion-enter) var(--ease-out),
+    transform var(--motion-enter) var(--ease-out);
+}
+
+.community-art-bubble,
+.community-art-orbit,
+.server-cover-orbit,
+.server-card-body button > span,
+.server-panel-initial {
+  transition: transform var(--motion-drawer) var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button:hover:not(:disabled),
+  a:hover {
+    transform: translateY(-1px);
+  }
+  .server-card:hover,
+  .server-card:focus-within {
+    transform: translateY(-4px);
+    box-shadow: 0 14px 32px rgb(5 5 18 / 28%);
+  }
+  .server-card:hover .server-cover-orbit,
+  .server-card:focus-within .server-cover-orbit {
+    transform: translateX(8px);
+  }
+  .server-card-body button:hover > span {
+    transform: translateX(4px);
+  }
+  .community-welcome:hover .community-art-bubble--front {
+    transform: translateY(-5px) rotate(-3deg);
+  }
+  .community-welcome:hover .community-art-bubble--back {
+    transform: translateY(3px) rotate(3deg);
+  }
+  .servers-sidebar nav button:hover:not(:disabled) {
+    transform: translateX(3px);
+  }
+}
+
+button:active:not(:disabled),
+a:active {
+  transform: scale(0.975);
+}
+
+.servers-sidebar:not(.navigation-drawer),
+.server-channel-panel:not(.navigation-drawer) {
+  animation: navigation-arrive var(--motion-enter) var(--ease-out) backwards;
+}
+@keyframes navigation-arrive {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Native dialog still owns focus, Escape and immediate semantic dismissal. */
+dialog.navigation-drawer {
+  opacity: 0;
+  transform: translateX(-100%);
+  pointer-events: none;
+  transition:
+    opacity var(--motion-drawer) var(--ease-out),
+    transform var(--motion-drawer) var(--ease-out),
+    display var(--motion-drawer) allow-discrete,
+    overlay var(--motion-drawer) allow-discrete;
+}
+dialog.navigation-drawer[open] {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+dialog.navigation-drawer::backdrop {
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    opacity var(--motion-drawer) var(--ease-in-out),
+    display var(--motion-drawer) allow-discrete,
+    overlay var(--motion-drawer) allow-discrete;
+}
+dialog.navigation-drawer[open]::backdrop {
+  pointer-events: auto;
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.navigation-drawer[open] {
+    opacity: 0;
+    transform: translateX(-100%);
+  }
+  dialog.navigation-drawer[open]::backdrop {
+    pointer-events: auto;
+    opacity: 0;
+  }
+}
+
+@keyframes surface-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes fade-arrive {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Do not leave invisible, translated or delayed content under reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  button,
+  a,
+  .server-card,
+  .community-art-bubble,
+  .server-cover-orbit,
+  .server-card-body button > span {
+    transform: none !important;
+  }
+}

@@ -1,7 +1,8 @@
 import { getActiveSession } from '../auth/activeSession';
 import {
-  createGatewayProfileNamesReader,
-  type ProfileNamesReader,
+  createGatewayProfileSummariesReader,
+  type ProfileSummariesReader,
+  type ProfileSummary,
 } from '../profile/gatewayProfileNames';
 import {
   parseVoiceEvent,
@@ -15,18 +16,15 @@ type WatchedChannel = {
   admitted: boolean;
   withdrawn: boolean;
   roster?: readonly VoiceParticipant[];
-  lookup?: AbortController;
-  names?: ReadonlyMap<string, string>;
   namesError?: boolean;
-  namesResolved?: boolean;
 };
 
 /**
  * One navigation-owned socket observes up to 50 channels without joining voice.
- * Communications owns each roster and Servers its visibility. Names are read from
+ * Communications owns each roster and Servers its visibility. Profiles are read from
  * Users only after authorized presence. A withdrawal cancels its pending read;
  * an obsolete HTTP completion cannot restore a hidden participant. Identical broker
- * snapshots keep resolved names; microphone-only changes reuse the names and
+ * snapshots keep resolved summaries; microphone-only changes reuse the names and
  * pending lookup because user identity has not changed.
  */
 class VoicePresenceAttempt {
@@ -35,12 +33,17 @@ class VoicePresenceAttempt {
   private timer?: ReturnType<typeof setTimeout>;
   private connected = false;
   private readonly channels = new Map<string, WatchedChannel>();
+  private lookup?: AbortController;
+  private queued = false;
+  private refreshing = false;
+  private readonly profiles = new Map<string, ProfileSummary>();
+  private readonly checked = new Set<string>();
   private readonly identity = getActiveSession()?.identity;
 
   constructor(
     private readonly url: string,
     private readonly openSocket: (url: string, token: string) => WebSocket,
-    private readonly names: ProfileNamesReader,
+    private readonly names: ProfileSummariesReader,
     createId: () => string,
     private readonly input: VoicePresenceWatch,
   ) {
@@ -146,7 +149,7 @@ class VoicePresenceAttempt {
   }
 
   private withdraw(channelId: string, channel: WatchedChannel): void {
-    channel.lookup?.abort();
+    this.lookup?.abort();
     channel.roster = undefined;
     channel.withdrawn = true;
     channel.admitted = false;
@@ -155,6 +158,7 @@ class VoicePresenceAttempt {
       participants: [],
     });
     this.checkReady();
+    this.scheduleProfiles();
   }
 
   private checkReady(): void {
@@ -175,64 +179,92 @@ class VoicePresenceAttempt {
     channel.admitted = true;
     this.checkReady();
     const next = event.participants;
-    if (channel.roster && sameRoster(channel.roster, next)) {
-      const previous = new Map(
-        channel.roster.map((p) => [p.participant_id, p.muted]),
-      );
-      if (next.every((p) => previous.get(p.participant_id) === p.muted)) return;
-      channel.roster = next;
-      this.input.onChannel(event.channel_id, {
-        status: channel.namesResolved ? 'ready' : 'loading',
-        participants: namedRoster(next, channel.names),
-        ...(channel.namesResolved ? { namesError: channel.namesError } : {}),
-      });
-      return;
-    }
-    channel.lookup?.abort();
+    const changed = !channel.roster || !sameRoster(channel.roster, next);
     channel.roster = next;
-    channel.names = undefined;
-    channel.namesError = undefined;
-    channel.namesResolved = false;
-    channel.lookup = new AbortController();
-    this.input.onChannel(event.channel_id, {
-      status: next.length ? 'loading' : 'ready',
-      participants: namedRoster(next),
-    });
-    if (next.length)
-      void this.resolveNames(event.channel_id, channel, next, channel.lookup);
+    if (!next.length) channel.namesError = undefined;
+    this.publishChannel(event.channel_id, channel);
+    if (changed) this.scheduleProfiles();
   }
 
-  private async resolveNames(
-    channelId: string,
-    channel: WatchedChannel,
-    roster: readonly VoiceParticipant[],
+  private publishChannel(id: string, channel: WatchedChannel): void {
+    if (!channel.roster || channel.withdrawn) return;
+    this.input.onChannel(id, {
+      status:
+        channel.roster.every((p) => this.checked.has(p.user_id)) ||
+        channel.namesError
+          ? 'ready'
+          : 'loading',
+      participants: namedRoster(channel.roster, this.profiles),
+      namesError: channel.namesError,
+    });
+  }
+
+  /** Refresh only HTTP metadata; do not reconnect the authorized observer or media.
+   * Results are shared across current rosters, keyed by account, not participation.
+   * Clearing checked entries also retries missing profiles; successful omission
+   * removes old metadata while transport failure retains the previous snapshot.
+   */
+  refreshProfiles = (force = false): void => {
+    if (this.refreshing && !force) return;
+    this.refreshing = true;
+    this.checked.clear();
+    this.scheduleProfiles();
+  };
+
+  private scheduleProfiles(): void {
+    this.lookup?.abort();
+    if (this.queued || !this.current()) return;
+    this.queued = true;
+    queueMicrotask(() => {
+      this.queued = false;
+      if (!this.current()) return;
+      const ids = [
+        ...new Set(
+          [...this.channels.values()].flatMap(
+            (c) => c.roster?.map((p) => p.user_id) ?? [],
+          ),
+        ),
+      ];
+      for (const id of this.checked)
+        if (!ids.includes(id)) this.checked.delete(id);
+      for (const id of this.profiles.keys())
+        if (!ids.includes(id)) this.profiles.delete(id);
+      const missing = ids.filter((id) => !this.checked.has(id));
+      if (!missing.length) {
+        this.refreshing = false;
+        return;
+      }
+      const lookup = new AbortController();
+      this.lookup = lookup;
+      void this.resolveProfiles(missing, lookup);
+    });
+  }
+
+  private async resolveProfiles(
+    ids: string[],
     lookup: AbortController,
   ): Promise<void> {
-    let names: ReadonlyMap<string, string> | undefined;
-    let namesError = false;
+    let profiles: ReadonlyMap<string, ProfileSummary> | undefined;
     try {
-      names = await this.names(
-        roster.map((p) => p.user_id),
-        lookup.signal,
-      );
+      profiles = await this.names(ids, lookup.signal);
     } catch {
-      namesError = true;
+      /* Enrichment failure cannot withdraw authorized voice presence. */
     }
-    if (
-      !this.current() ||
-      lookup.signal.aborted ||
-      !channel.roster ||
-      !sameRoster(channel.roster, roster)
-    )
-      return;
-    channel.names = names;
-    channel.namesError = namesError;
-    channel.namesResolved = true;
-    this.input.onChannel(channelId, {
-      status: 'ready',
-      participants: namedRoster(channel.roster, names),
-      namesError,
-    });
+    if (!this.current() || lookup.signal.aborted) return;
+    this.refreshing = false;
+    if (profiles)
+      for (const id of ids) {
+        this.checked.add(id);
+        const profile = profiles.get(id);
+        if (profile) this.profiles.set(id, profile);
+        else this.profiles.delete(id);
+      }
+    for (const [id, channel] of this.channels) {
+      channel.namesError =
+        !profiles &&
+        Boolean(channel.roster?.some((person) => ids.includes(person.user_id)));
+      this.publishChannel(id, channel);
+    }
   }
 
   /** Abort lookup first, then remove listeners before closing our socket. */
@@ -240,7 +272,9 @@ class VoicePresenceAttempt {
     this.active = false;
     clearTimeout(this.timer);
     this.input.signal.removeEventListener('abort', this.stop);
-    for (const channel of this.channels.values()) channel.lookup?.abort();
+    this.lookup?.abort();
+    this.profiles.clear();
+    this.checked.clear();
     this.socket?.removeEventListener('message', this.message);
     this.socket?.removeEventListener('error', this.fail);
     this.socket?.removeEventListener('close', this.fail);
@@ -271,11 +305,13 @@ function sameRoster(
 
 function namedRoster(
   roster: readonly VoiceParticipant[],
-  names?: ReadonlyMap<string, string>,
+  names?: ReadonlyMap<string, ProfileSummary>,
 ) {
   return roster.map((p) => ({
     ...p,
-    displayName: names?.get(p.user_id) ?? 'Participante sin nombre',
+    displayName:
+      names?.get(p.user_id)?.displayName ?? 'Participante sin nombre',
+    avatarUrl: names?.get(p.user_id)?.avatarUrl ?? null,
   }));
 }
 
@@ -287,7 +323,7 @@ export function createGatewayVoicePresenceAdapter(
 ): VoicePresenceAdapter {
   const url = new URL('/ws', apiBaseUrl);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  const names = createGatewayProfileNamesReader(apiBaseUrl);
+  const names = createGatewayProfileSummariesReader(apiBaseUrl);
   return {
     watch(input) {
       if (input.signal.aborted || !input.channelIds.length) return;
@@ -301,6 +337,7 @@ export function createGatewayVoicePresenceAdapter(
         input,
       );
       void attempt.start();
+      return { refreshProfiles: attempt.refreshProfiles };
     },
   };
 }

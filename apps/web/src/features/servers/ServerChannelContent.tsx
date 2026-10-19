@@ -1,0 +1,97 @@
+import { useEffect, useRef } from 'react';
+import { refreshProfileSummaries } from '@discordia/shared';
+import type {
+  useServerDetail,
+  ChannelMessagesWithHistoryAdapter,
+  UnreadAdapter,
+  RefreshSessionHandler,
+  VoiceChannelPresence,
+  ProfileNamesReader,
+  ProfileSummariesReader,
+} from '@discordia/shared';
+import { ChannelConversation } from '../messages/ChannelConversation';
+import { VoiceChannel } from '../voice/VoiceChannel';
+
+type Props = {
+  serverId: string;
+  channelId: string;
+  state: ReturnType<typeof useServerDetail>;
+  messagesAdapter: ChannelMessagesWithHistoryAdapter;
+  ownAvatarUrl?: string | null;
+  profileNamesReader?: ProfileNamesReader;
+  profileSummariesReader?: ProfileSummariesReader;
+  voicePresence?: VoiceChannelPresence;
+  unreadAdapter?: UnreadAdapter;
+  refreshSession: RefreshSessionHandler;
+  hidden?: boolean;
+};
+
+/** Reuse the workspace's authorized snapshot instead of opening a second watch.
+ * Channel identity keys retire the previous message/presentation owner. The
+ * workspace voice session retains its socket and media independently of this
+ * route, so browsing another channel does not end an admitted call.
+ */
+export function ServerChannelContent(props: Props) {
+  const {
+    serverId,
+    channelId,
+    state,
+    messagesAdapter,
+    ownAvatarUrl,
+    profileNamesReader,
+    profileSummariesReader,
+    voicePresence,
+    unreadAdapter,
+    refreshSession,
+    hidden,
+  } = props;
+  const previouslyHidden = useRef(hidden);
+  useEffect(() => {
+    if (previouslyHidden.current && !hidden) refreshProfileSummaries();
+    previouslyHidden.current = hidden;
+  }, [hidden]);
+  const server = state.data;
+  if (!server) return null;
+  const channel = server.channels.find((item) => item.id === channelId);
+  if (!channel)
+    return (
+      <div className="servers-error" role="alert" hidden={hidden}>
+        <p>Este canal no está disponible.</p>
+        <p>Elegí otro canal en la barra de canales.</p>
+      </div>
+    );
+  if (channel.kind === 'voice')
+    return (
+      <div hidden={hidden} className="server-channel-content">
+        <VoiceChannel
+          key={channelId}
+          entryDisabled={state.stale}
+          serverId={serverId}
+          channelId={channelId}
+          serverName={server.name}
+          channelName={channel.name}
+          refreshSession={refreshSession}
+          presence={voicePresence}
+          ownAvatarUrl={ownAvatarUrl}
+        />
+      </div>
+    );
+  return (
+    <div hidden={hidden} className="server-channel-content">
+      <ChannelConversation
+        key={channelId}
+        serverName={server.name}
+        serverId={serverId}
+        channelName={channel.name}
+        channelId={channelId}
+        adapter={messagesAdapter}
+        ownAvatarUrl={ownAvatarUrl}
+        profileNamesReader={profileNamesReader}
+        profileSummariesReader={profileSummariesReader}
+        canManageMessages={server.canManageMessages === true}
+        refreshNavigation={state.retry}
+        unreadAdapter={unreadAdapter}
+      />
+    </div>
+  );
+}

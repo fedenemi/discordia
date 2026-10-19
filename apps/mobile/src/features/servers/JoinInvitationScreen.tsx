@@ -1,3 +1,4 @@
+import { theme } from '../../components/ui/theme';
 import { useEffect, useRef, useState } from 'react';
 import { Text, View, StyleSheet } from 'react-native';
 import { InvitationJoinError, type InvitationRedemption } from '@discordia/shared';
@@ -114,6 +115,11 @@ function ConfirmInvitation(props: Props & { token: string; loginKey: string }) {
 }
 
 const styles = StyleSheet.create({
-  explanation: { color: '#A3A3B2', fontSize: 15, marginBottom: 20, textAlign: 'center' },
-  links: { alignItems: 'center', gap: 18, marginTop: 24 },
+  explanation: {
+    color: theme.colors.muted,
+    fontSize: 14,
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  links: { alignItems: 'center', gap: 8, marginTop: 16 },
 });

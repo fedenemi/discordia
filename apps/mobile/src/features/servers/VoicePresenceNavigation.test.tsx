@@ -37,7 +37,8 @@ vi.mock('expo-image-picker', () => ({
 vi.mock('expo-router', () => ({
   useFocusEffect: (effect: () => void | (() => void)) => useEffect(effect, [effect]),
 }));
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   const host = (name: string) => {
     function NativeHost({
       children,
@@ -49,6 +50,8 @@ vi.mock('react-native', () => {
     return NativeHost;
   };
   return {
+    ...nativePresentation,
+    BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
     ActivityIndicator: host('ActivityIndicator'),
     Image: host('Image'),
     FlatList: host('FlatList'),
@@ -78,6 +81,8 @@ beforeEach(() => {
     id: 'server',
     name: 'Comunidad',
     ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    categories: [],
+    orderVersion: '1',
     channels: [{ id: 'voice', name: 'Sala', kind: 'voice' }],
   });
 });
@@ -89,7 +94,11 @@ afterEach(() => {
 describe('voice presence in Android navigation', () => {
   it('updates names without joining and discards presence on background, access loss, and exit', async () => {
     const calls: VoicePresenceWatch[] = [];
-    const presence = { watch: vi.fn((input: VoicePresenceWatch) => calls.push(input)) };
+    const presence = {
+      watch: vi.fn((input: VoicePresenceWatch) => {
+        calls.push(input);
+      }),
+    };
     const view = createRoot({ textComponentTypes: ['Text'] });
     await act(async () =>
       view.render(
@@ -112,7 +121,7 @@ describe('voice presence in Android navigation', () => {
     await act(async () =>
       calls[0].onChannel('voice', { status: 'ready', participants: [participant] }),
     );
-    expect(text(view.container, 'Bruno — Micrófono silenciado')).toHaveLength(1);
+    expect(text(view.container, 'Bruno')).toHaveLength(1);
     await act(async () =>
       calls[0].onChannel('voice', { status: 'ready', participants: [] }),
     );
@@ -122,7 +131,7 @@ describe('voice presence in Android navigation', () => {
     await act(async () =>
       calls[0].onChannel('voice', { status: 'ready', participants: [participant] }),
     );
-    expect(text(view.container, 'Bruno — Micrófono silenciado')).toHaveLength(0);
+    expect(text(view.container, 'Bruno')).toHaveLength(0);
     await act(async () => lifecycle.change?.('active'));
     expect(calls).toHaveLength(2);
     await act(async () =>
@@ -131,7 +140,7 @@ describe('voice presence in Android navigation', () => {
     await act(async () =>
       calls[1].onChannel('voice', { status: 'unavailable', participants: [] }),
     );
-    expect(text(view.container, 'Bruno — Micrófono silenciado')).toHaveLength(0);
+    expect(text(view.container, 'Bruno')).toHaveLength(0);
     const button = view.container.queryAll(
       node =>
         node.type === 'Pressable' && text(node, 'Reintentar participantes').length > 0,

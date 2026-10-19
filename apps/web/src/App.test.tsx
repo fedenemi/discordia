@@ -1,3 +1,7 @@
+import {
+  expandServerRail,
+  openServerManagement,
+} from './test/serverManagement';
 import { testRolesAdapter } from './test/rolesAdapter';
 import {
   act,
@@ -98,21 +102,29 @@ describe('Web authentication journey', () => {
       .fn()
       .mockResolvedValue({ serverId, joined: true });
     const serversAdapter: ServersAdapter = {
-      list: vi.fn(),
+      list: vi.fn().mockResolvedValue({ servers: [], nextCursor: null }),
       create: vi.fn(),
       createCategory: vi.fn(),
       createChannel: vi.fn(),
       updateChannel: vi.fn(),
       moveChannel: vi.fn(),
+      reorderNavigation: vi.fn(),
       deleteChannel: vi.fn(),
       open: vi.fn().mockResolvedValue({
         id: serverId,
         name: 'La Taberna',
         ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        orderVersion: '1',
         canDeleteChannels: false,
         categories: [],
         channels: [
-          { id: 'channel-1', name: 'general', kind: 'text', version: 1 },
+          {
+            id: 'channel-1',
+            name: 'general',
+            kind: 'text',
+            position: 0,
+            version: 1,
+          },
         ],
       }),
     };
@@ -216,7 +228,7 @@ describe('Web authentication journey', () => {
     click('Cancelar');
     expect(window.location.pathname).toBe('/home');
     expect(
-      screen.getByRole('heading', { name: 'Mis servidores' }),
+      screen.getByRole('heading', { name: 'Empezá a conversar' }),
     ).toBeInTheDocument();
   });
 
@@ -284,19 +296,21 @@ describe('Web authentication journey', () => {
       />,
     );
     expect(
-      screen.getByRole('heading', { name: 'Discordia' }),
+      screen.getByRole('heading', { name: 'Tu gente te espera.' }),
     ).toBeInTheDocument();
     enterLoginCredentials();
     click('Iniciar sesión');
     expect(screen.getByRole('button', { name: 'Ingresando…' })).toBeDisabled();
     expect(
-      await screen.findByRole('heading', { name: 'Mis servidores' }),
+      await screen.findByRole('heading', { name: 'Empezá a conversar' }),
     ).toBeInTheDocument();
     expect(window.location.pathname).toBe('/home');
+    expect(screen.queryByRole('button', { name: 'Cerrar sesión' })).toBeNull();
+    expandServerRail();
     click('Cerrar sesión');
     await waitFor(() => expect(logout).toHaveBeenCalledOnce());
     expect(
-      screen.getByRole('heading', { name: 'Discordia' }),
+      screen.getByRole('heading', { name: 'Tu gente te espera.' }),
     ).toBeInTheDocument();
     expect(window.location.pathname).toBe('/login');
     fireEvent.popState(window, {});
@@ -340,9 +354,7 @@ describe('Web authentication journey', () => {
     renderApp();
     click('Registrarse');
     click('Crear cuenta');
-    expect(
-      screen.getByText('Ingresá un nombre de usuario.'),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Crear cuenta' })).toBeDisabled();
     fill('Nombre de usuario', 'Nueva persona');
     fill('Correo electrónico', 'new@example.test');
     fill('Contraseña', 'Password1');
@@ -354,9 +366,11 @@ describe('Web authentication journey', () => {
     fill('Confirmar contraseña', 'Password1');
     click('Crear cuenta');
     expect(
-      await screen.findByRole('heading', { name: 'Mis servidores' }),
+      await screen.findByRole('heading', { name: 'Empezá a conversar' }),
     ).toBeInTheDocument();
-    expect(screen.getByText('new@example.test')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Expandir barra lateral' }),
+    ).toBeInTheDocument();
   });
 
   it('uses the server adapter provided by the composition root', async () => {
@@ -377,6 +391,7 @@ describe('Web authentication journey', () => {
       createChannel: vi.fn(),
       updateChannel: vi.fn(),
       moveChannel: vi.fn(),
+      reorderNavigation: vi.fn(),
       deleteChannel: vi.fn(),
     };
     render(
@@ -395,7 +410,9 @@ describe('Web authentication journey', () => {
     enterLoginCredentials();
     click('Iniciar sesión');
 
-    expect(await screen.findByText('Servidor integrado')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Ir a Servidor integrado' }),
+    ).toBeInTheDocument();
     expect(serversAdapter.list).toHaveBeenCalledOnce();
   });
 
@@ -414,15 +431,22 @@ describe('Web authentication journey', () => {
     window.history.replaceState(null, '', '/home#server/server-1');
     let finish!: () => void;
     const serversAdapter: ServersAdapter = {
-      list: vi.fn(),
+      list: vi.fn().mockResolvedValue({ servers: [], nextCursor: null }),
       open: vi.fn().mockResolvedValue({
         id: 'server-1',
         name: 'La Taberna',
         ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        orderVersion: '1',
         canDeleteChannels: true,
         categories: [],
         channels: [
-          { id: 'channel-1', name: 'general', kind: 'text', version: 1 },
+          {
+            id: 'channel-1',
+            name: 'general',
+            kind: 'text',
+            position: 0,
+            version: 1,
+          },
         ],
       }),
       create: vi.fn(),
@@ -430,6 +454,7 @@ describe('Web authentication journey', () => {
       createChannel: vi.fn(),
       updateChannel: vi.fn(),
       moveChannel: vi.fn(),
+      reorderNavigation: vi.fn(),
       deleteChannel: vi.fn().mockImplementation(
         () =>
           new Promise<void>((resolve) => {
@@ -450,6 +475,7 @@ describe('Web authentication journey', () => {
       />,
     );
     await screen.findByRole('heading', { name: 'La Taberna' });
+    openServerManagement('Canales');
     click('Eliminar canal de texto general');
     fireEvent.change(screen.getByLabelText('Escribí general para confirmar'), {
       target: { value: 'general' },
@@ -481,7 +507,7 @@ describe('Web authentication journey', () => {
     ).toBeInTheDocument();
     click('Iniciá sesión');
     expect(
-      screen.getByRole('heading', { name: 'Discordia' }),
+      screen.getByRole('heading', { name: 'Tu gente te espera.' }),
     ).toBeInTheDocument();
   });
 
@@ -543,7 +569,7 @@ describe('Web authentication journey', () => {
     });
     click('Iniciar sesión');
     expect(
-      screen.getByRole('heading', { name: 'Discordia' }),
+      screen.getByRole('heading', { name: 'Tu gente te espera.' }),
     ).toBeInTheDocument();
   });
 
@@ -607,7 +633,7 @@ describe('Web authentication journey', () => {
     click('¿Olvidé mi contraseña?');
     click('Volver al inicio de sesión');
     expect(
-      screen.getByRole('heading', { name: 'Discordia' }),
+      screen.getByRole('heading', { name: 'Tu gente te espera.' }),
     ).toBeInTheDocument();
     click('¿Olvidé mi contraseña?');
     fill('Correo electrónico', 'user@example.test');
@@ -615,7 +641,7 @@ describe('Web authentication journey', () => {
     await screen.findByText(/Si existe una cuenta asociada/);
     click('Volver al inicio de sesión');
     expect(
-      screen.getByRole('heading', { name: 'Discordia' }),
+      screen.getByRole('heading', { name: 'Tu gente te espera.' }),
     ).toBeInTheDocument();
   });
 
@@ -635,7 +661,7 @@ describe('Web authentication journey', () => {
         />,
       );
       expect(
-        screen.getByRole('heading', { name: 'Discordia' }),
+        screen.getByRole('heading', { name: 'Tu gente te espera.' }),
       ).toBeInTheDocument();
       expect(
         screen.queryByRole('button', { name: 'Cerrar sesión' }),
@@ -680,6 +706,7 @@ describe('Web default-role App composition (DIS-188)', () => {
         id: serverId,
         name: 'Role setting server',
         ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        orderVersion: '1',
         canDeleteChannels: false,
         categories: [],
         channels: [],
@@ -698,14 +725,17 @@ describe('Web default-role App composition (DIS-188)', () => {
       />,
     );
     await screen.findByRole('heading', { name: 'Role setting server' });
-    click('Rol predeterminado');
-    await screen.findByText(/Rol predeterminado actual:/);
+    openServerManagement('Roles y permisos');
+    await screen.findByRole('button', { name: /^Miembros y permisos/ });
+    expect(screen.getByText('Rol por defecto')).toBeInTheDocument();
     expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
       serverId,
       null,
       expect.any(AbortSignal),
     );
-    click('Cerrar rol predeterminado');
-    expect(screen.queryByRole('combobox')).toBeNull();
+    click('Volver a los canales');
+    expect(
+      screen.queryByRole('region', { name: 'Catálogo de roles' }),
+    ).toBeNull();
   });
 });

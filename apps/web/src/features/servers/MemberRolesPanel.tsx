@@ -26,12 +26,16 @@ import {
   type ReactNode,
 } from 'react';
 import './roles.css';
+import { MemberDirectory } from './MemberDirectory';
+import { canChangeMemberRole } from './memberRolePresentation';
 
 export type MemberRolesPanelProps = Readonly<{
   serverId: string;
   adapter: RolesAdapter & MemberRolesAdapter;
   profileNamesReader: ProfileNamesReader;
   onClose: () => void;
+  inline?: boolean;
+  ownAvatarUrl?: string | null;
 }>;
 
 const getSessionKey = () => {
@@ -113,6 +117,7 @@ function useMemberRolesWorkspaceState(props: MemberRolesPanelProps) {
     canChange,
     close,
     selectMember: selection.selectMember,
+    clearMember: () => selection.selectMember(null),
     selectRole: selection.selectRole,
   };
 }
@@ -134,7 +139,7 @@ function useMemberRoleSelection(
     names.names.has(selectedMembershipId)
       ? selectedMembershipId
       : null;
-  const selectMember = useCallback((id: string) => {
+  const selectMember = useCallback((id: string | null) => {
     setSelectedMembershipId(id);
     setRoleId(null);
   }, []);
@@ -147,30 +152,14 @@ function useMemberRoleSelection(
   };
 }
 
-function canChangeMemberRole(
-  assignments: AssignmentState,
-  membershipId: string | null,
-  name: MemberRoleName | undefined,
-  role: ServerRole | undefined,
-): boolean {
-  return Boolean(
-    name?.status === 'resolved' &&
-    role &&
-    assignments.membershipId === membershipId &&
-    assignments.loaded &&
-    assignments.complete &&
-    !assignments.stale &&
-    !assignments.busy &&
-    !assignments.error &&
-    !assignments.refreshError,
-  );
-}
-
 /** Compose the independently observed role, roster, and assignment sections. */
 function MemberRolesWorkspace(props: MemberRolesPanelProps): ReactElement {
   const model = useMemberRolesWorkspaceState(props);
+  if (props.inline)
+    return <MemberDirectory model={model} ownAvatarUrl={props.ownAvatarUrl} />;
   return (
-    <MemberRolesDialog
+    <MemberRolesSurface
+      inline={props.inline}
       closeDisabled={model.assignments.busy}
       onClose={model.close}
     >
@@ -207,19 +196,44 @@ function MemberRolesWorkspace(props: MemberRolesPanelProps): ReactElement {
         presentation={model.assignments.permissionPresentation}
       />
       <NameReadState names={model.names} />
-    </MemberRolesDialog>
+    </MemberRolesSurface>
   );
+}
+
+export type MemberRolesWorkspaceModel = ReturnType<
+  typeof useMemberRolesWorkspaceState
+>;
+
+type MemberRolesSurfaceProps = {
+  closeDisabled: boolean;
+  onClose: () => void;
+  children: ReactElement[];
+  inline?: boolean;
+};
+
+function MemberRolesSurface({
+  inline,
+  children,
+  ...props
+}: MemberRolesSurfaceProps) {
+  if (inline)
+    return (
+      <div
+        className="member-roles-inline"
+        role="region"
+        aria-label="Roles de miembros"
+      >
+        {children}
+      </div>
+    );
+  return <MemberRolesDialog {...props}>{children}</MemberRolesDialog>;
 }
 
 function MemberRolesDialog({
   closeDisabled,
   onClose,
   children,
-}: {
-  closeDisabled: boolean;
-  onClose: () => void;
-  children: ReactElement[];
-}): ReactElement {
+}: MemberRolesSurfaceProps): ReactElement {
   const dialog = useRef<HTMLElement>(null);
   useEffect(() => dialog.current?.focus(), []);
   return (

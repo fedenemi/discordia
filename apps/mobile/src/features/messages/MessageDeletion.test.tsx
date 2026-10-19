@@ -12,7 +12,8 @@ import { ChannelConversation } from './ChannelConversation';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 vi.mock('expo-crypto', () => ({ randomUUID: vi.fn(() => 'client') }));
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   function host(name: string) {
     return function Host({
       children,
@@ -22,6 +23,7 @@ vi.mock('react-native', () => {
     };
   }
   return {
+    ...nativePresentation,
     ActivityIndicator: host('ActivityIndicator'),
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
     Modal: host('Modal'),
@@ -132,9 +134,11 @@ describe('Android native message deletion controls', () => {
     const test = await fixture();
     expect(() => button(test.view.container, 'Acciones del mensaje 2')).toThrow();
     const trigger = button(test.view.container, 'Acciones del mensaje 1');
-    expect(trigger.props.style).toMatchObject({ minWidth: 44, minHeight: 44 });
+    expect(trigger.props.style.flat()).toContainEqual(
+      expect.objectContaining({ minWidth: 48, minHeight: 48 }),
+    );
     await selectDelete(test.view);
-    expect(text(test.view.container, '¿Eliminar este mensaje?')).toBeDefined();
+    expect(text(test.view.container, 'Eliminar mensaje')).toBeDefined();
     expect(
       text(test.view.container, 'Se eliminará para todos y no se podrá recuperar.'),
     ).toBeDefined();
@@ -177,7 +181,7 @@ describe('Android native message deletion controls', () => {
     expect(button(test.view.container, 'Cancelar').props.disabled).toBe(true);
     const modal = test.view.container.queryAll(node => node.type === 'Modal')[0];
     await settle(() => modal.props.onRequestClose());
-    expect(text(test.view.container, '¿Eliminar este mensaje?')).toBeDefined();
+    expect(text(test.view.container, 'Eliminar mensaje')).toBeDefined();
     await settle(() => button(test.view.container, 'Eliminando…').props.onPress());
     expect(test.remove).toHaveBeenCalledOnce();
     expect(text(test.view.container, own.content!)).toBeDefined();
@@ -209,7 +213,7 @@ describe('Android native message deletion controls', () => {
     const test = await fixture();
     await selectDelete(test.view);
     await settle(() => test.emit(tombstone(own)));
-    expect(text(test.view.container, '¿Eliminar este mensaje?')).toBeUndefined();
+    expect(text(test.view.container, 'Eliminar mensaje')).toBeUndefined();
     expect(text(test.view.container, 'El mensaje fue eliminado.')).toBeDefined();
     expect(test.remove).not.toHaveBeenCalled();
   });

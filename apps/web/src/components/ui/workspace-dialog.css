@@ -1,0 +1,86 @@
+.workspace-dialog {
+  width: min(480px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100% - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  color: var(--color-text);
+  box-shadow: 0 32px 100px #08071280;
+  overscroll-behavior: contain;
+  opacity: 0;
+  filter: blur(12px);
+  transition:
+    opacity 140ms ease-out,
+    filter 140ms ease-out;
+}
+.workspace-dialog[open][data-state='open'] {
+  opacity: 1;
+  filter: blur(0);
+  transition-duration: 180ms;
+  transition-timing-function: ease-out;
+}
+.workspace-dialog::backdrop {
+  background: #08071280;
+  opacity: 0;
+  transition: opacity 140ms ease-out;
+}
+.workspace-dialog[data-state='open']::backdrop {
+  opacity: 1;
+  transition-duration: 180ms;
+  transition-timing-function: ease-in;
+}
+/* Blur both painted workspace surfaces, including the fixed sidebar panel.
+   Filtering the shell itself would change the sidebar's fixed positioning. */
+.servers-shell:has(~ .workspace-dialog) .rail-panel,
+.servers-shell:has(~ .workspace-dialog) > .servers-content {
+  filter: none;
+  transition: filter 140ms ease-out;
+}
+.servers-shell:has(~ .workspace-dialog) .rail-panel {
+  transition:
+    filter 140ms ease-out,
+    clip-path 180ms var(--ease-out);
+}
+.servers-shell:has(~ .workspace-dialog[open][data-state='open']) .rail-panel,
+.servers-shell:has(~ .workspace-dialog[open][data-state='open'])
+  > .servers-content {
+  filter: blur(8px);
+  transition-duration: 180ms;
+  transition-timing-function: ease-in, var(--ease-out);
+}
+@starting-style {
+  .workspace-dialog[open][data-state='open'] {
+    opacity: 0;
+    filter: blur(12px);
+  }
+  .workspace-dialog[data-state='open']::backdrop {
+    opacity: 0;
+  }
+  .servers-shell:has(~ .workspace-dialog[open][data-state='open']) .rail-panel,
+  .servers-shell:has(~ .workspace-dialog[open][data-state='open'])
+    > .servers-content {
+    filter: blur(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-dialog {
+    filter: none;
+    transition: none;
+  }
+  .workspace-dialog::backdrop,
+  .servers-shell .rail-panel,
+  .servers-shell > .servers-content {
+    transition: none;
+  }
+}
+@media (max-width: 600px) {
+  .workspace-dialog {
+    width: min(480px, calc(100% - 24px));
+    max-height: calc(100% - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+}

@@ -1,0 +1,453 @@
+import { useId, useRef, useState, type RefObject } from 'react';
+import {
+  useAuthSession,
+  type MemberPermissionPresentation,
+  type RolePermission,
+  type ServerMemberRef,
+} from '@discordia/shared';
+import type { MemberRolesWorkspaceModel } from './MemberRolesPanel';
+import { canChangeMemberRole } from './memberRolePresentation';
+import { MessageAvatar } from '../messages/MessageAvatar';
+import { SearchableSelect } from '../../components/ui/SearchableSelect';
+import { RoleMessage } from './RoleMessage';
+import './member-directory.css';
+
+type Model = MemberRolesWorkspaceModel;
+type DirectoryProps = { model: Model; ownAvatarUrl?: string | null };
+const searchName = (value: string) =>
+  value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('es');
+
+/** Search only loaded, authorized membership observations. Expanded content uses
+ * the retained panel owner, so filtering or collapsing does not retire mutation
+ * recovery. Selecting another incarnation still follows the existing shared hooks.
+ */
+export function MemberDirectory({ model, ownAvatarUrl }: DirectoryProps) {
+  const [query, setQuery] = useState('');
+  const { session } = useAuthSession();
+  const matches = model.displayedMembers.filter((member) => {
+    const name = model.names.names.get(member.membershipId);
+    return (
+      !query.trim() ||
+      (name?.status === 'resolved' &&
+        searchName(name.displayName).includes(searchName(query.trim())))
+    );
+  });
+  return (
+    <section className="member-directory" aria-label="Lista de miembros">
+      <input
+        type="search"
+        className="member-directory-search"
+        placeholder="Buscar miembro"
+        aria-label="Buscar miembro"
+        value={query}
+        disabled={model.assignments.busy}
+        onChange={(event) => setQuery(event.currentTarget.value)}
+      />
+      <DirectoryFeedback model={model} empty={!matches.length} />
+      <ul className="roles-panel__list roles-panel__accordion member-directory-list">
+        {matches.map((member) => (
+          <MemberCard
+            key={member.membershipId}
+            model={model}
+            member={member}
+            avatar={
+              member.userId === session?.identity.userId
+                ? ownAvatarUrl
+                : undefined
+            }
+          />
+        ))}
+      </ul>
+      {model.roster.hasMore && (
+        <button
+          type="button"
+          disabled={model.assignments.busy || model.roster.loadingMore}
+          onClick={() => void model.roster.loadMore()}
+        >
+          {model.roster.loadingMore ? 'Cargando…' : 'Cargar más miembros'}
+        </button>
+      )}
+    </section>
+  );
+}
+
+function DirectoryFeedback({ model, empty }: { model: Model; empty: boolean }) {
+  return (
+    <>
+      {(model.roster.loading || model.names.loading) && (
+        <RoleMessage message="Cargando miembros…" kind="status" />
+      )}
+      {model.roster.stale && (
+        <RoleMessage
+          message="La lista de miembros está desactualizada."
+          kind="status"
+        />
+      )}
+      {model.roster.error && (
+        <>
+          <RoleMessage message={model.roster.error.message} />
+          <button
+            type="button"
+            disabled={model.assignments.busy || model.roster.loading}
+            onClick={() => void model.roster.refresh()}
+          >
+            Reintentar lista
+          </button>
+        </>
+      )}
+      {empty &&
+        model.roster.loaded &&
+        !model.names.loading &&
+        !model.roster.loading &&
+        !model.roster.error && (
+          <RoleMessage
+            message="Sin coincidencias en los miembros cargados."
+            kind="status"
+          />
+        )}
+    </>
+  );
+}
+
+function MemberCard({
+  model,
+  member,
+  avatar,
+}: {
+  model: Model;
+  member: ServerMemberRef;
+  avatar?: string | null;
+}) {
+  const name = model.names.names.get(member.membershipId);
+  const expanded = model.selectedMembershipId === member.membershipId;
+  const panelId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <li className="roles-panel__role-row">
+      <MemberCardHeading
+        model={model}
+        member={member}
+        avatar={avatar}
+        trigger={trigger}
+        expanded={expanded}
+        panelId={panelId}
+      />
+      {(name?.status === 'failed' || name?.status === 'missing') && (
+        <button
+          className="member-directory-retry"
+          type="button"
+          disabled={model.assignments.busy || model.names.loading}
+          onClick={() => void model.names.retry(member.membershipId)}
+        >
+          Reintentar nombre
+        </button>
+      )}
+      {expanded && (
+        <div
+          id={panelId}
+          className="roles-panel__role-content member-directory-content"
+        >
+          <MemberRoleDetails model={model} trigger={trigger} />
+          <EffectivePermissions state={model.assignments} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+type CardHeadingProps = {
+  model: Model;
+  member: ServerMemberRef;
+  avatar?: string | null;
+  trigger: RefObject<HTMLButtonElement | null>;
+  expanded: boolean;
+  panelId: string;
+};
+function MemberCardHeading(props: CardHeadingProps) {
+  const { model, member, expanded } = props;
+  const name = model.names.names.get(member.membershipId);
+  const displayName =
+    name?.status === 'resolved'
+      ? name.displayName
+      : name?.status === 'loading'
+        ? 'Cargando nombre…'
+        : 'Nombre no disponible';
+  return (
+    <button
+      ref={props.trigger}
+      type="button"
+      className="roles-panel__role-toggle"
+      title={displayName}
+      aria-expanded={expanded}
+      aria-controls={expanded ? props.panelId : undefined}
+      disabled={model.assignments.busy || name?.status !== 'resolved'}
+      onClick={() =>
+        expanded ? model.clearMember() : model.selectMember(member.membershipId)
+      }
+    >
+      <span className="roles-panel__role-copy">
+        <MessageAvatar src={props.avatar} />
+        <span className="roles-panel__role-name">{displayName}</span>
+      </span>
+      <svg
+        className="roles-panel__role-chevron"
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+    </button>
+  );
+}
+
+type DetailsProps = {
+  model: Model;
+  trigger: RefObject<HTMLButtonElement | null>;
+};
+function MemberRoleDetails({ model, trigger }: DetailsProps) {
+  return (
+    <section className="member-directory-roles" aria-label="Roles del miembro">
+      <h4>Roles</h4>
+      <AssignmentReadFeedback model={model} />
+      <ul className="member-directory-assigned">
+        {model.assignments.assignedRoleIds.map((id) => (
+          <AssignedRole key={id} model={model} id={id} trigger={trigger} />
+        ))}
+      </ul>
+      {model.assignments.loaded &&
+        model.assignments.complete &&
+        !model.assignments.assignedRoleIds.length && (
+          <p className="roles-panel__hint">Sin roles asignados.</p>
+        )}
+      <AddMemberRole model={model} />
+      {model.catalog.error && (
+        <RoleMessage message={model.catalog.error.message} />
+      )}
+      {model.catalog.hasMore && (
+        <button
+          type="button"
+          disabled={model.assignments.busy || model.catalog.loadingMore}
+          onClick={() => void model.catalog.loadMore()}
+        >
+          Cargar más roles
+        </button>
+      )}
+    </section>
+  );
+}
+
+function canEdit(model: Model, role: Model['selectedRole']) {
+  return (
+    canChangeMemberRole(
+      model.assignments,
+      model.selectedMembershipId,
+      model.selectedName,
+      role,
+    ) &&
+    !model.catalog.loading &&
+    !model.catalog.loadingMore &&
+    !model.roster.stale &&
+    !model.roster.error &&
+    !model.roster.loading &&
+    !model.roster.loadingMore
+  );
+}
+
+function AssignedRole({ model, id, trigger }: DetailsProps & { id: string }) {
+  const role = model.catalog.roles.find((item) => item.id === id);
+  return (
+    <li>
+      <span>{role?.name ?? 'Rol sin cargar'}</span>
+      <button
+        type="button"
+        className="roles-panel__secondary"
+        aria-label={`Quitar rol ${role?.name ?? 'sin cargar'}`}
+        disabled={!canEdit(model, role)}
+        onClick={async () => {
+          if (!canEdit(model, role)) return;
+          await model.assignments.removeRole(id);
+          requestAnimationFrame(() => trigger.current?.focus());
+        }}
+      >
+        Quitar
+      </button>
+    </li>
+  );
+}
+
+function AddMemberRole({ model }: { model: Model }) {
+  const roles = model.catalog.roles.filter(
+    (role) => !model.assignments.assignedRoleIds.includes(role.id),
+  );
+  const candidate = roles.find((role) => role.id === model.selectedRoleId);
+  return (
+    <div className="member-directory-add-role">
+      <SearchableSelect
+        items={roles.map((role) => ({ id: role.id, label: role.name }))}
+        selectedId={candidate?.id ?? null}
+        onSelect={model.selectRole}
+        placeholder="Buscar rol"
+        label="Buscar rol para añadir al miembro"
+        disabled={model.assignments.busy || model.catalog.loading}
+        loading={model.catalog.loading}
+        emptyMessage="Sin coincidencias en los roles cargados."
+      />
+      <button
+        type="button"
+        className="servers-primary"
+        disabled={!canEdit(model, candidate)}
+        onClick={() => {
+          if (candidate && canEdit(model, candidate))
+            void model.assignments.assignRole(candidate.id);
+        }}
+      >
+        {model.assignments.busy ? 'Guardando…' : 'Añadir rol'}
+      </button>
+    </div>
+  );
+}
+
+function AssignmentReadFeedback({ model }: { model: Model }) {
+  const state = model.assignments;
+  const error = state.error ?? state.refreshError ?? state.mutationError;
+  return (
+    <>
+      {state.loading && (
+        <RoleMessage message="Cargando asignaciones…" kind="status" />
+      )}
+      {state.stale && (
+        <RoleMessage
+          message="Las asignaciones necesitan actualizarse."
+          kind="status"
+        />
+      )}
+      {state.uncertain && (
+        <RoleMessage
+          message="El cambio puede haberse aplicado. Revisá las asignaciones antes de intentarlo de nuevo."
+          kind="status"
+        />
+      )}
+      {error && <RoleMessage message={error.message} />}
+      {state.hasMore && (
+        <button
+          type="button"
+          disabled={state.busy || state.loadingMore}
+          onClick={() => void state.loadMore()}
+        >
+          Cargar más asignaciones
+        </button>
+      )}
+      {(error || state.stale || state.uncertain) && (
+        <button
+          type="button"
+          disabled={state.busy || state.loading}
+          onClick={() => void state.refresh()}
+        >
+          Revisar asignaciones
+        </button>
+      )}
+    </>
+  );
+}
+
+const permissionLabels: Record<RolePermission, string> = {
+  administrator: 'Administración',
+  ban_members: 'Banear miembros',
+  connect_voice: 'Conectar a voz',
+  create_invites: 'Crear invitaciones',
+  manage_channels: 'Administrar canales',
+  manage_messages: 'Administrar mensajes',
+  manage_roles: 'Administrar roles',
+  send_messages: 'Enviar mensajes',
+  speak: 'Hablar en voz',
+  view_channels: 'Ver canales',
+};
+
+/** Display Servers' evaluated eligibility and restrictions directly. Role grants
+ * are separate observations and are never combined locally to infer access.
+ */
+function EffectivePermissions({ state }: { state: Model['assignments'] }) {
+  const presentation = state.permissionPresentation;
+  return (
+    <section
+      className="member-directory-permissions"
+      aria-label="Permisos efectivos"
+    >
+      <h4>Permisos efectivos</h4>
+      {presentation ? (
+        <>
+          {state.stale && (
+            <RoleMessage message="Permisos desactualizados." kind="status" />
+          )}
+          <div className="member-directory-badges">
+            {presentation.isOwner && <span>Propietario</span>}
+            {presentation.isAdministrator && <span>Administrador</span>}
+          </div>
+          <PermissionEligibility presentation={presentation} />
+          <details>
+            <summary>Concesiones explícitas</summary>
+            {presentation.explicitGrants.length ? (
+              <ul>
+                {presentation.explicitGrants.map((permission) => (
+                  <li key={permission}>{permissionLabels[permission]}</li>
+                ))}
+              </ul>
+            ) : (
+              <p>Ninguna.</p>
+            )}
+          </details>
+          {presentation.muteExpiresAt && (
+            <p className="roles-panel__hint">
+              Silencio hasta{' '}
+              {new Date(presentation.muteExpiresAt).toLocaleString('es-AR')}.
+            </p>
+          )}
+        </>
+      ) : (
+        <RoleMessage
+          message={
+            state.loading
+              ? 'Cargando permisos…'
+              : 'Los permisos aún no están disponibles.'
+          }
+          kind="status"
+        />
+      )}
+    </section>
+  );
+}
+
+function PermissionEligibility({
+  presentation,
+}: {
+  presentation: MemberPermissionPresentation;
+}) {
+  return (
+    <ul className="member-directory-eligibility">
+      {Object.entries(presentation.eligibility).map(([key, eligible]) => (
+        <li key={key}>
+          <span>{permissionLabels[key as RolePermission]}</span>
+          <span
+            className="member-directory-permission-state"
+            data-enabled={eligible}
+          >
+            {eligible ? 'Habilitado' : 'No habilitado'}
+          </span>
+          {presentation.restrictedPermissions.includes(
+            key as 'send_messages' | 'speak',
+          ) && <small>Restringido por silencio</small>}
+        </li>
+      ))}
+    </ul>
+  );
+}

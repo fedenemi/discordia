@@ -1,10 +1,18 @@
+import { useEffect, useRef } from 'react';
 import { MessageEditor } from './MessageEditor';
+import { MessageAvatar } from './MessageAvatar';
+import { EditingMessageNotice } from './EditingMessageNotice';
 import { MessageActions } from './MessageActions';
 import { DeleteMessageConfirmation } from './DeleteMessageConfirmation';
 import {
   CHANNEL_MESSAGE_MAX_LENGTH,
   useChannelMessages,
+  useChannelAuthorNames,
+  useChannelAuthorSummaries,
+  refreshProfileSummaries,
   type ChannelMessagesWithHistoryAdapter,
+  type ProfileNamesReader,
+  type ProfileSummariesReader,
   type UnreadAdapter,
 } from '@discordia/shared';
 import { useViewedReadProgress } from './useViewedReadProgress';
@@ -16,10 +24,13 @@ type Props = Readonly<{
   channelName: string;
   channelId: string;
   adapter: ChannelMessagesWithHistoryAdapter;
+  ownAvatarUrl?: string | null;
+  profileNamesReader?: ProfileNamesReader;
+  profileSummariesReader?: ProfileSummariesReader;
   unreadAdapter?: UnreadAdapter;
   canManageMessages?: boolean;
   refreshNavigation?: () => void;
-  back: () => void;
+  back?: () => void;
 }>;
 
 const statusText = {
@@ -35,6 +46,9 @@ export function ChannelConversation({
   channelName,
   channelId,
   adapter,
+  ownAvatarUrl,
+  profileNamesReader,
+  profileSummariesReader,
   unreadAdapter,
   canManageMessages = false,
   refreshNavigation,
@@ -47,6 +61,12 @@ export function ChannelConversation({
     undefined,
     { canManageMessages, refreshNavigation },
   );
+  const previouslyConnected = useRef(false);
+  useEffect(() => {
+    if (conversation.status !== 'connected') return;
+    if (previouslyConnected.current) refreshProfileSummaries();
+    previouslyConnected.current = true;
+  }, [conversation.status]);
   const viewed = useViewedReadProgress({
     serverId,
     channelId,
@@ -54,22 +74,46 @@ export function ChannelConversation({
     contiguousSequence: conversation.contiguousSequence,
     adapter: unreadAdapter,
   });
-  const remaining = CHANNEL_MESSAGE_MAX_LENGTH - [...conversation.draft].length;
+  const authorNames = useChannelAuthorNames(
+    serverId,
+    channelId,
+    conversation.messages,
+    profileSummariesReader ? undefined : profileNamesReader,
+  );
+  const authorProfiles = useChannelAuthorSummaries(
+    serverId,
+    channelId,
+    conversation.messages,
+    profileSummariesReader,
+  );
+  const ownFallback = profileSummariesReader ? null : ownAvatarUrl;
+  const overLimit = [...conversation.draft].length > CHANNEL_MESSAGE_MAX_LENGTH;
+  const composer = useRef<HTMLInputElement>(null);
 
   return (
     <section
       className="messages-view"
       data-server-id={serverId}
       data-channel-id={channelId}
+      onKeyDown={(event) => {
+        if (
+          event.key === 'Escape' &&
+          !event.nativeEvent.isComposing &&
+          conversation.editing
+        ) {
+          event.preventDefault();
+          conversation.cancelEdit();
+        }
+      }}
     >
-      <button className="servers-back" onClick={back}>
-        ← {serverName}
-      </button>
       <header className="messages-heading">
+        {back && (
+          <button className="servers-back" onClick={back}>
+            ← {serverName}
+          </button>
+        )}
         <div>
-          <p className="servers-eyebrow">CANAL DE TEXTO</p>
           <h1># {channelName}</h1>
-          <p>Conversá con las personas de {serverName}.</p>
         </div>
         <span
           className={`messages-status messages-status--${conversation.status}`}
@@ -79,94 +123,131 @@ export function ChannelConversation({
         </span>
       </header>
 
-      {conversation.error && (
-        <div className="servers-error messages-error" role="alert">
-          <p>{conversation.error}</p>
-          {(conversation.status === 'error' ||
-            conversation.status === 'closed' ||
-            conversation.forbidden) && (
-            <button type="button" onClick={conversation.retry}>
-              Reintentar conexión
+      <div className="messages-feedback">
+        {conversation.error && (
+          <div className="servers-error messages-error" role="alert">
+            <p>{conversation.error}</p>
+            {(conversation.status === 'error' ||
+              conversation.status === 'closed' ||
+              conversation.forbidden) && (
+              <button type="button" onClick={conversation.retry}>
+                Reintentar conexión
+              </button>
+            )}
+          </div>
+        )}
+
+        {conversation.historyError && (
+          <div className="servers-error messages-error" role="alert">
+            <p>{conversation.historyError}</p>
+            <button type="button" onClick={conversation.retryHistory}>
+              Reintentar historial
+            </button>
+          </div>
+        )}
+
+        {viewed.error && (
+          <div className="servers-error messages-error" role="alert">
+            <p>No pudimos marcar este canal como leído. {viewed.error}</p>
+            <button type="button" onClick={viewed.retry}>
+              Reintentar lectura
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="messages-scroll-area">
+        <div
+          ref={viewed.listRef}
+          className="messages-list"
+          aria-label={`Mensajes de ${channelName}`}
+        >
+          {conversation.hasPrevious && (
+            <button
+              type="button"
+              className="messages-load-previous"
+              disabled={
+                conversation.loadingHistory ||
+                conversation.status !== 'connected'
+              }
+              onClick={() => void conversation.loadPrevious()}
+            >
+              {conversation.loadingHistory
+                ? 'Cargando mensajes anteriores…'
+                : 'Cargar mensajes anteriores'}
             </button>
           )}
+          {!conversation.historyReady && conversation.messages.length === 0 ? (
+            conversation.loadingHistory ? (
+              <p className="messages-history-status" role="status">
+                Cargando historial…
+              </p>
+            ) : null
+          ) : conversation.messages.length === 0 ? (
+            <div className="messages-empty">
+              <span aria-hidden="true">#</span>
+              <h2>Este canal recién empieza</h2>
+              <p>Mandá el primer mensaje y abrí la conversación.</p>
+            </div>
+          ) : (
+            conversation.messages.map((message, index) => {
+              const continuation =
+                conversation.messages[index - 1]?.authorId === message.authorId;
+              return (
+                <article
+                  className={`message${message.own ? ' message--own' : ''}${continuation ? ' message--continuation' : ''}${conversation.editing?.messageId === message.id ? ' message--editing' : ''}`}
+                  id={`message-${message.id}`}
+                  key={message.id}
+                  data-sequence={message.sequence}
+                  data-group-end={
+                    conversation.messages[index + 1]?.authorId !==
+                    message.authorId
+                  }
+                  tabIndex={-1}
+                >
+                  {!continuation && (
+                    <MessageAvatar
+                      src={
+                        authorProfiles.get(message.authorId)?.avatarUrl ??
+                        (message.own ? ownFallback : null)
+                      }
+                    />
+                  )}
+                  <div className="message-body">
+                    <strong
+                      className={continuation ? 'visually-hidden' : undefined}
+                    >
+                      {message.own
+                        ? 'Vos'
+                        : (authorProfiles.get(message.authorId)?.displayName ??
+                          authorNames.get(message.authorId) ??
+                          'Miembro')}
+                    </strong>
+                    {conversation.editing?.messageId === message.id ? (
+                      <MessageEditor conversation={conversation} />
+                    ) : (
+                      <p>{message.content}</p>
+                    )}
+                    {message.editedAt && (
+                      <span className="message-edited">editado</span>
+                    )}
+                  </div>
+                  {!conversation.editing && (
+                    <MessageActions
+                      message={message}
+                      conversation={conversation}
+                    />
+                  )}
+                </article>
+              );
+            })
+          )}
         </div>
-      )}
-
-      {conversation.historyError && (
-        <div className="servers-error messages-error" role="alert">
-          <p>{conversation.historyError}</p>
-          <button type="button" onClick={conversation.retryHistory}>
-            Reintentar historial
-          </button>
-        </div>
-      )}
-
-      {viewed.error && (
-        <div className="servers-error messages-error" role="alert">
-          <p>No pudimos marcar este canal como leído. {viewed.error}</p>
-          <button type="button" onClick={viewed.retry}>
-            Reintentar lectura
-          </button>
-        </div>
-      )}
-
-      <div
-        ref={viewed.listRef}
-        className="messages-list"
-        aria-label={`Mensajes de ${channelName}`}
-      >
-        {conversation.hasPrevious && (
-          <button
-            type="button"
-            className="messages-load-previous"
-            disabled={
-              conversation.loadingHistory || conversation.status !== 'connected'
-            }
-            onClick={() => void conversation.loadPrevious()}
-          >
-            {conversation.loadingHistory
-              ? 'Cargando mensajes anteriores…'
-              : 'Cargar mensajes anteriores'}
-          </button>
-        )}
-        {!conversation.historyReady && conversation.messages.length === 0 ? (
-          conversation.loadingHistory ? (
-            <p className="messages-history-status" role="status">
-              Cargando historial…
-            </p>
-          ) : null
-        ) : conversation.messages.length === 0 ? (
-          <div className="messages-empty">
-            <span aria-hidden="true">#</span>
-            <h2>Este canal recién empieza</h2>
-            <p>Mandá el primer mensaje y abrí la conversación.</p>
-          </div>
-        ) : (
-          conversation.messages.map((message) => (
-            <article
-              className={message.own ? 'message message--own' : 'message'}
-              key={message.id}
-              data-sequence={message.sequence}
-              tabIndex={-1}
-            >
-              <div className="message-avatar" aria-hidden="true">
-                {message.own ? 'VO' : 'MI'}
-              </div>
-              <div className="message-body">
-                <strong>{message.own ? 'Vos' : 'Miembro'}</strong>
-                {conversation.editing?.messageId === message.id ? (
-                  <MessageEditor conversation={conversation} />
-                ) : (
-                  <p>{message.content}</p>
-                )}
-                {message.editedAt && (
-                  <span className="message-edited">editado</span>
-                )}
-              </div>
-              <MessageActions message={message} conversation={conversation} />
-            </article>
-          ))
-        )}
+        <EditingMessageNotice
+          listRef={viewed.listRef}
+          messageId={conversation.editing?.messageId}
+          messageCount={conversation.messages.length}
+        />
       </div>
 
       {(conversation.messageFeedback || conversation.editFeedback) && (
@@ -182,57 +263,76 @@ export function ChannelConversation({
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
+          composer.current?.focus({ preventScroll: true });
           void conversation.send();
         }}
       >
-        <label htmlFor="channel-message">Mensaje para #{channelName}</label>
-        <textarea
-          id="channel-message"
-          rows={3}
-          placeholder={`Escribí en #${channelName}`}
-          value={conversation.draft}
-          disabled={
-            conversation.sending ||
-            conversation.editing?.saving ||
-            conversation.deleting?.pending
-          }
-          aria-invalid={Boolean(conversation.draftError)}
-          aria-describedby="channel-message-error channel-message-count"
-          onChange={(event) => conversation.setDraft(event.target.value)}
-        />
-        <div className="message-composer-footer">
-          <div>
-            <p
-              id="channel-message-error"
-              className="servers-field-error"
-              role="alert"
-            >
-              {conversation.draftError}
-            </p>
-            <span
-              id="channel-message-count"
-              className={
-                remaining < 0
-                  ? 'message-count message-count--over'
-                  : 'message-count'
-              }
-            >
-              {Math.max(0, remaining)} caracteres disponibles
-            </span>
-          </div>
+        <label className="visually-hidden" htmlFor="channel-message">
+          Mensaje para #{channelName}
+        </label>
+        <div className="message-input-bar">
+          <input
+            ref={composer}
+            type="text"
+            id="channel-message"
+            placeholder={`Escribí en #${channelName}`}
+            value={conversation.draft}
+            readOnly={conversation.sending}
+            aria-busy={conversation.sending}
+            disabled={
+              conversation.editing?.saving || conversation.deleting?.pending
+            }
+            aria-invalid={overLimit || Boolean(conversation.draftError)}
+            aria-describedby="channel-message-error"
+            onChange={(event) => conversation.setDraft(event.target.value)}
+          />
           <button
             type="submit"
-            className="servers-primary"
+            className="message-send"
+            aria-label={
+              conversation.sending ? 'Enviando mensaje' : 'Enviar mensaje'
+            }
+            title="Enviar mensaje"
+            aria-busy={conversation.sending}
             disabled={
+              !conversation.draft.trim() ||
+              overLimit ||
               conversation.sending ||
               conversation.editing?.saving ||
               conversation.deleting?.pending ||
               conversation.status !== 'connected'
             }
           >
-            {conversation.sending ? 'Enviando…' : 'Enviar mensaje'}
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m22 2-7 20-4-9-9-4 20-7Z" />
+              <path d="M22 2 11 13" />
+            </svg>
           </button>
         </div>
+        <p
+          id="channel-message-error"
+          className={
+            conversation.draftError
+              ? 'servers-field-error message-composer-error'
+              : 'visually-hidden'
+          }
+          role="alert"
+        >
+          {conversation.draftError ||
+            (overLimit
+              ? `El mensaje no puede superar los ${CHANNEL_MESSAGE_MAX_LENGTH} caracteres.`
+              : '')}
+        </p>
       </form>
     </section>
   );

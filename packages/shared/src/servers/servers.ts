@@ -16,6 +16,7 @@ export type ChannelKind = 'text' | 'voice';
 export type ServerCategory = Readonly<{
   id: string;
   name: string;
+  position: number;
 }>;
 export type ServerChannel = Readonly<{
   id: string;
@@ -23,10 +24,12 @@ export type ServerChannel = Readonly<{
   kind: ChannelKind;
   topic?: string;
   categoryId?: string;
+  position: number;
   version: number;
 }>;
 export type ServerDetail = ServerSummary &
   Readonly<{
+    orderVersion: string;
     categories: readonly ServerCategory[];
     channels: readonly ServerChannel[];
     /** A current UI hint; Servers rechecks permission when deletion is requested. */
@@ -94,6 +97,30 @@ export type UpdateChannelInput = Readonly<{
   version: number;
 }>;
 
+export type NavigationOrderMove =
+  | Readonly<{
+      resourceType: 'category';
+      resourceId: string;
+      position: number;
+    }>
+  | Readonly<{
+      resourceType: 'channel';
+      resourceId: string;
+      categoryId: string | null;
+      position: number;
+    }>;
+
+export type ReorderNavigationInput = NavigationOrderMove &
+  Readonly<{ orderVersion: string }>;
+
+export type ReorderNavigationResult = Readonly<{
+  resourceType: 'category' | 'channel';
+  resourceId: string;
+  categoryId: string | null;
+  position: number;
+  orderVersion: string;
+}>;
+
 export type ServersAdapter = Readonly<{
   navigationLive?: NavigationLiveAdapter;
   list(cursor?: string | null): Promise<ServerPage>;
@@ -116,12 +143,23 @@ export type ServersAdapter = Readonly<{
     categoryId: string | null,
     version: number,
   ): Promise<ServerChannel>;
+  reorderNavigation(
+    serverId: string,
+    input: ReorderNavigationInput,
+  ): Promise<ReorderNavigationResult>;
   deleteChannel(
     serverId: string,
     channelId: string,
     confirmName: string,
   ): Promise<void>;
 }>;
+
+const MAX_SIGNED_BIGINT = 9_223_372_036_854_775_807n;
+
+/** Keep the Servers ordering token exact instead of coercing it to a JS number. */
+export function isNavigationOrderVersion(value: string): boolean {
+  return /^[1-9][0-9]{0,18}$/.test(value) && BigInt(value) <= MAX_SIGNED_BIGINT;
+}
 
 export class ServerError extends Error {
   constructor(

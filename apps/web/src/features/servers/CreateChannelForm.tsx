@@ -1,13 +1,19 @@
+import { useEffect, useId } from 'react';
 import {
   useCreateChannel,
   type ServerChannel,
   type ServersAdapter,
 } from '@discordia/shared';
+import './channel-form-compact.css';
+import { ChannelTypeSwitch } from './ChannelTypeSwitch';
 
 type Props = Readonly<{
   serverId: string;
   adapter: ServersAdapter;
-  cancel: () => void;
+  cancel?: () => void;
+  autoFocus?: boolean;
+  categoryId?: string;
+  onBusyChange?: (busy: boolean) => void;
   created: (channel: ServerChannel) => void;
 }>;
 
@@ -16,20 +22,21 @@ export function CreateChannelForm({
   adapter,
   cancel,
   created,
+  autoFocus = true,
+  categoryId,
+  onBusyChange,
 }: Props) {
-  const form = useCreateChannel(serverId, created, adapter);
+  const form = useCreateChannel(serverId, created, adapter, categoryId);
+  const fieldId = useId();
+  useEffect(() => {
+    onBusyChange?.(form.busy);
+  }, [form.busy, onBusyChange]);
   return (
     <section
-      className="channel-form-card"
-      aria-labelledby="create-channel-title"
+      className="channel-form-card channel-form-compact"
+      aria-labelledby={`${fieldId}-title`}
     >
-      <div>
-        <p className="servers-eyebrow">NUEVO CANAL</p>
-        <h2 id="create-channel-title">Crear un canal</h2>
-        <p>
-          Elegí un canal de texto para conversar o uno de voz para encontrarse.
-        </p>
-      </div>
+      <h2 id={`${fieldId}-title`}>Nuevo canal</h2>
       <form
         noValidate
         onSubmit={(event) => {
@@ -37,59 +44,63 @@ export function CreateChannelForm({
           void form.submit();
         }}
       >
-        <label htmlFor="channel-name">Nombre del canal</label>
-        <input
-          id="channel-name"
-          autoFocus
-          autoComplete="off"
-          placeholder="Por ejemplo, noticias"
-          value={form.name}
-          disabled={form.busy}
-          aria-invalid={Boolean(form.nameError)}
-          aria-describedby="channel-name-hint channel-name-error"
-          onChange={(event) => form.setName(event.target.value)}
-        />
-        <p id="channel-name-hint" className="servers-hint">
-          Hasta 100 caracteres. Se guardará en minúsculas.
-        </p>
-        <p id="channel-name-error" className="servers-field-error" role="alert">
-          {form.nameError}
-        </p>
+        <div className="channel-form-row">
+          <div className="channel-form-field">
+            <label htmlFor={`${fieldId}-name`}>Nombre</label>
+            <input
+              id={`${fieldId}-name`}
+              autoFocus={autoFocus}
+              autoComplete="off"
+              value={form.name}
+              disabled={form.busy}
+              aria-invalid={Boolean(form.nameError)}
+              aria-describedby={
+                form.nameError ? `${fieldId}-name-error` : undefined
+              }
+              onChange={(event) => form.setName(event.target.value)}
+            />
+            {form.nameError && (
+              <p
+                id={`${fieldId}-name-error`}
+                className="servers-field-error"
+                role="alert"
+              >
+                {form.nameError}
+              </p>
+            )}
+          </div>
+          <div className="channel-form-field">
+            <label htmlFor={`${fieldId}-kind`}>Tipo</label>
+            <ChannelTypeSwitch
+              id={`${fieldId}-kind`}
+              value={form.kind}
+              disabled={form.busy}
+              onChange={form.setKind}
+            />
+          </div>
+        </div>
 
-        <label htmlFor="channel-kind">Tipo de canal</label>
-        <select
-          id="channel-kind"
-          value={form.kind}
-          disabled={form.busy}
-          onChange={(event) =>
-            form.setKind(event.target.value === 'voice' ? 'voice' : 'text')
-          }
-        >
-          <option value="text">Texto</option>
-          <option value="voice">Voz</option>
-        </select>
-
-        <label htmlFor="channel-topic">Tema (opcional)</label>
+        <label htmlFor={`${fieldId}-topic`}>Tema (opcional)</label>
         <textarea
-          id="channel-topic"
-          rows={3}
-          placeholder="Contá para qué se usa este canal"
+          id={`${fieldId}-topic`}
+          rows={2}
           value={form.topic}
           disabled={form.busy}
           aria-invalid={Boolean(form.topicError)}
-          aria-describedby="channel-topic-hint channel-topic-error"
+          aria-describedby={
+            form.topicError ? `${fieldId}-topic-error` : undefined
+          }
           onChange={(event) => form.setTopic(event.target.value)}
         />
-        <p id="channel-topic-hint" className="servers-hint">
-          Hasta 1024 caracteres.
-        </p>
-        <p
-          id="channel-topic-error"
-          className="servers-field-error"
-          role="alert"
-        >
-          {form.topicError}
-        </p>
+        {form.topicError && (
+          <p
+            id={`${fieldId}-topic-error`}
+            className="servers-field-error"
+            role="alert"
+          >
+            {form.topicError}
+          </p>
+        )}
 
         {form.error && (
           <p className="servers-error" role="alert">
@@ -97,9 +108,11 @@ export function CreateChannelForm({
           </p>
         )}
         <div className="server-form-actions">
-          <button type="button" onClick={cancel} disabled={form.busy}>
-            Cancelar
-          </button>
+          {cancel && (
+            <button type="button" onClick={cancel} disabled={form.busy}>
+              Cancelar
+            </button>
+          )}
           <button
             type="submit"
             className="servers-primary"

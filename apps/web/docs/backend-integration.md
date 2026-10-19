@@ -355,8 +355,10 @@ that every denial is a mute.
 
 Voice uses the browser handshake now. A person explicitly joins from the voice
 screen; Communications checks Servers' `connect_voice` decision, then WebRTC
-carries audio between peers. Web closes peer connections and local tracks on
-navigation, disconnection, or failed admission. The initial local configuration
+carries audio between peers. The signed-in Web workspace retains one call across
+channel/server navigation. Joining another voice channel first releases the old
+attempt. Web closes peer connections and local tracks on explicit hang-up,
+workspace/session departure, disconnection, or failed admission. The initial local configuration
 has no STUN/TURN server. Two local Chrome processes with synthetic microphones
 exchanged audio packets in both directions; leaving closed the peer connection
 and ended the local track. This does not prove audible playback on physical
@@ -415,7 +417,7 @@ error feedback. Chat activity never computes or clears unread state.
 
 Reads have four-second deadlines and up to three ordinary retries after 250 ms,
 1 s, and 4 s. A recovery pass reads each selected scope once; a failed pass
-waits for another recovery signal or an explicit retry. Reads are serialized per
+waits for another recovery signal or automatic lifecycle recovery. Reads are serialized per
 server and capped at eight concurrent unread GETs. The live adapter caps a
 session at 500 server scopes and pages commands at 100 IDs; excess scope
 admission reports an update error. Malformed controls fail safely. Control
@@ -444,7 +446,7 @@ healthy heartbeat. Healthy idle heartbeats cause no unread GET.
 If live readiness is unavailable, Web makes at most one fallback snapshot read
 per represented scope and reports degraded freshness. It does not poll. After
 bounded retries, an existing snapshot remains available as stale; a scope
-without a snapshot shows an error. Manual retry is available. Confirmed denial or
+without a snapshot shows an error. There is no user-facing unread refresh or retry control. Confirmed denial or
 `provider_unavailable` hides the affected scope until it can be authorized and
 reconciled. A focus event can retry degraded state without replacing a healthy
 feed. After access-token renewal, a replacement connection obtains readiness
@@ -591,3 +593,24 @@ later-page recovery after both real conflicts, fresh consent after controlled
 uncertainty, and terminal feedback across closing and reopening. The report
 distinguishes these observations from injected failures and other platforms'
 evidence limits. The existing catalog/create suite is unchanged.
+
+## Authenticated member identities
+
+Chat author identities and voice cards/sidebar rows consume the additive
+`POST /api/v1/users/profile-names` summary through Gateway. The response is a list
+of `{user_id, name, avatar}`, with a nullable avatar URL; an older backend omitting
+`avatar` remains usable with the user-outline fallback. Users permits any current
+session to resolve explicit IDs, even without a shared community. This lookup
+neither discovers presence nor grants channel access, and returns no private
+profile fields. The shared name-only reader remains available for existing clients.
+
+Chat deduplicates authors, including self, and retains known/missing results only
+for represented messages in the channel/login scope. Voice uses the existing
+observer's batch lookup and maps joined participants by `user_id`, never temporary
+`participant_id`. Both refresh on browser focus, view re-entry, reconnect and own
+profile save. Metadata refresh changes neither message socket/unread ownership nor
+voice attempts, peers, tracks or controls. No polling or second voice watch is added.
+Cancellation and login/roster fences reject obsolete responses. Successful absent
+profiles/null avatars clear prior values; failed reads retain prior successful
+metadata. Images that fail to load render the default user outline, without initials
+or broken-image placeholders. Deploy compatible Users before the Web client.

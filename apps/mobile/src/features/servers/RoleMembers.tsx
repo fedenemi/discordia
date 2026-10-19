@@ -1,11 +1,11 @@
 import type { useNamedRoleMembers } from '@discordia/shared';
 import { Text, View } from 'react-native';
+import { admin, MemberAvatar } from './AdministrationUI';
 import { ServerButton } from './ServerControls';
 import { rolesPanelStyles as styles } from './rolesPanel.styles';
 
 export function RoleMembers({
   state,
-  roleName,
   disabled,
 }: {
   state: ReturnType<typeof useNamedRoleMembers>;
@@ -19,17 +19,17 @@ export function RoleMembers({
       accessibilityState={{ busy }}
       style={styles.section}>
       <Text accessibilityRole="header" style={styles.subtitle}>
-        Miembros de {roleName}
+        Miembros
       </Text>
       <RoleMemberFeedback state={state} />
       {state.members.length > 0 && (
         <View style={styles.memberList}>
           {state.members.map(member => (
-            <View key={member.membershipId} style={styles.memberRow}>
+            <View key={member.membershipId} style={admin.row}>
+              <MemberAvatar name={member.displayName ?? '?'} />
               <Text style={styles.memberName}>
                 {member.displayName ?? 'Nombre no disponible'}
               </Text>
-              <Text style={styles.text}>ID de cuenta: {member.userId}</Text>
             </View>
           ))}
         </View>
@@ -44,15 +44,9 @@ function RoleMemberFeedback({
 }: {
   state: ReturnType<typeof useNamedRoleMembers>;
 }) {
-  const listingStatus = state.loaded
-    ? state.error?.code === 'invalid_cursor' || state.hasMore
-      ? 'Lista parcial de miembros.'
-      : 'Lista completa de miembros.'
-    : undefined;
   return (
     <>
       {state.loading && <RoleFeedback message="Cargando miembros…" status />}
-      {listingStatus && <RoleFeedback message={listingStatus} status />}
       {state.stale && <RoleFeedback message="Miembros desactualizados." status />}
       {state.error && <RoleFeedback message={state.error.message} />}
       {state.namesLoading && <RoleFeedback message="Cargando nombres…" status />}
@@ -73,11 +67,6 @@ function RoleMemberActions({
 }) {
   return (
     <View style={styles.actions}>
-      <ServerButton
-        title="Actualizar miembros"
-        disabled={disabled || state.loading || state.loadingMore}
-        onPress={() => state.refresh()}
-      />
       {state.hasMore && (
         <ServerButton
           title={state.loadingMore ? 'Cargando más miembros…' : 'Cargar más miembros'}
@@ -85,7 +74,7 @@ function RoleMemberActions({
           onPress={() => state.loadMore()}
         />
       )}
-      {state.loaded && state.members.length > 0 && (
+      {state.namesError && (
         <ServerButton
           title="Reintentar nombres"
           disabled={disabled || state.namesLoading}

@@ -1,71 +1,89 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { restoreMessageFocus } from './MessageActions';
 import { useChannelMessages } from '@discordia/shared';
 
 type Props = { conversation: ReturnType<typeof useChannelMessages> };
 
-function EditActions({ conversation }: Props) {
-  return (
-    <div className="message-edit-actions">
-      <button type="submit" disabled={!conversation.canSaveEdit}>
-        {conversation.editing?.saving ? 'Guardando…' : 'Guardar'}
-      </button>
-      <button
-        type="button"
-        disabled={conversation.editing?.saving}
-        onClick={conversation.cancelEdit}
-      >
-        Cancelar
-      </button>
-    </div>
-  );
-}
-
-export function MessageEditor({ conversation }: Props) {
+/** Seed plain text once and let the browser own the caret. Shared keeps each
+ * input in the existing edit draft, but React must not replace editable children
+ * on every keystroke. Closing still restores the original message action.
+ */
+function useInlineEditorFocus(conversation: Props['conversation']) {
   const edit = conversation.editing!;
+  const editor = useRef<HTMLDivElement>(null);
+  const initialDraft = useRef(edit.draft);
   const sequence = useRef(
     conversation.messages.find((message) => message.id === edit.messageId)
       ?.sequence ?? 0,
   );
+  useLayoutEffect(() => {
+    const field = editor.current;
+    if (!field) return;
+    field.textContent = initialDraft.current;
+    field.focus();
+    const range = document.createRange();
+    range.selectNodeContents(field);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }, [edit.messageId]);
   useEffect(
-    () => () => {
-      restoreMessageFocus(edit.messageId, sequence.current);
-    },
+    () => () => restoreMessageFocus(edit.messageId, sequence.current),
     [edit.messageId],
   );
+  return editor;
+}
+
+function handleEditKey(
+  event: KeyboardEvent<HTMLDivElement>,
+  conversation: Props['conversation'],
+) {
+  if (event.nativeEvent.isComposing) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    conversation.cancelEdit();
+  } else if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (conversation.canSaveEdit) void conversation.saveEdit();
+  }
+}
+
+export function MessageEditor({ conversation }: Props) {
+  const edit = conversation.editing!;
+  const editor = useInlineEditorFocus(conversation);
   return (
-    <form
-      className="message-editor"
-      noValidate
-      onSubmit={(event) => {
-        event.preventDefault();
-        void conversation.saveEdit();
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          conversation.cancelEdit();
-        }
-      }}
-    >
-      <label htmlFor={`edit-input-${edit.messageId}`}>Editar mensaje</label>
-      <textarea
+    <div className="message-editor">
+      <div
+        ref={editor}
         id={`edit-input-${edit.messageId}`}
-        autoFocus
-        rows={3}
-        value={edit.draft}
-        disabled={edit.saving}
+        className="message-editable"
+        contentEditable={edit.saving ? false : 'plaintext-only'}
+        suppressContentEditableWarning
+        role="textbox"
+        tabIndex={0}
+        aria-label="Editar mensaje"
+        aria-multiline="true"
+        aria-keyshortcuts="Enter Escape Shift+Enter"
+        aria-busy={edit.saving}
+        aria-disabled={edit.saving}
         aria-invalid={Boolean(edit.error)}
-        aria-describedby={`edit-error-${edit.messageId}`}
-        onChange={(event) => conversation.setEditDraft(event.target.value)}
+        aria-describedby={`edit-hint-${edit.messageId} edit-error-${edit.messageId}`}
+        onInput={(event) =>
+          conversation.setEditDraft(event.currentTarget.innerText)
+        }
+        onKeyDown={(event) => handleEditKey(event, conversation)}
       />
-      <p
-        id={`edit-error-${edit.messageId}`}
-        role={edit.error ? 'alert' : undefined}
-      >
-        {edit.error}
-      </p>
-      <EditActions conversation={conversation} />
-    </form>
+      <span id={`edit-hint-${edit.messageId}`} className="visually-hidden">
+        Enter para guardar, Escape para cancelar. Shift+Enter agrega una línea.
+      </span>
+      {edit.error && (
+        <p id={`edit-error-${edit.messageId}`} role="alert">
+          {edit.error}
+        </p>
+      )}
+    </div>
   );
 }

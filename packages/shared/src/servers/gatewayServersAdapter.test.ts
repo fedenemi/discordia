@@ -3,6 +3,7 @@ import { createGatewayServersAdapter } from './gatewayServersAdapter';
 import { ServerError } from './servers';
 
 const navigationFixture = {
+  order_version: '7',
   server: {
     id: '11111111-1111-4111-8111-111111111111',
     name: 'La Taberna',
@@ -19,6 +20,7 @@ const navigationFixture = {
       kind: 'text',
       topic: 'Charlas generales',
       category_id: null,
+      position: 0,
       version: 1,
       created_at: '2026-09-18T18:00:00Z',
     },
@@ -28,6 +30,7 @@ const navigationFixture = {
       name: 'general-voice',
       kind: 'voice',
       category_id: null,
+      position: 1,
       version: 1,
       created_at: '2026-09-18T18:00:00Z',
     },
@@ -59,6 +62,7 @@ const detail = {
   id: creationResponse.server.id,
   name: 'La Taberna',
   ownerMembershipId: creationResponse.server.owner_membership_id,
+  orderVersion: '7',
   categories: [],
   channels: [
     {
@@ -66,12 +70,14 @@ const detail = {
       name: 'general',
       kind: 'text',
       topic: 'Charlas generales',
+      position: 0,
       version: 1,
     },
     {
       id: navigationFixture.channels[1].id,
       name: 'general-voice',
       kind: 'voice',
+      position: 1,
       version: 1,
     },
   ],
@@ -247,12 +253,14 @@ const createdChannelResponse = {
   name: 'noticias',
   kind: 'text',
   topic: 'Novedades del servidor',
+  position: 0,
   version: 1,
   created_at: '2026-09-18T19:00:00Z',
 };
 
 const createdCategoryResponse = {
   ...categories[0],
+  order_version: '8',
   created_at: '2026-09-18T19:30:00Z',
 };
 
@@ -346,6 +354,9 @@ describe('Gateway Servers adapter', () => {
   it.each([
     { category_id: undefined },
     { category_id: 7 },
+    { position: undefined },
+    { position: -1 },
+    { position: 0.5 },
     { version: undefined },
     { version: 0 },
     { version: 1.5 },
@@ -360,6 +371,20 @@ describe('Gateway Servers adapter', () => {
     );
     await expect(adapter.open(detail.id)).rejects.toBeInstanceOf(ServerError);
   });
+
+  it.each([undefined, '', '0', '-1', '1.5', 7])(
+    'keeps the navigation order revision strict for %j',
+    async (orderVersion) => {
+      const { adapter } = setup(
+        jsonResponse({
+          ...navigationFixture,
+          order_version: orderVersion,
+          categories: [],
+        }),
+      );
+      await expect(adapter.open(detail.id)).rejects.toBeInstanceOf(ServerError);
+    },
+  );
 
   it('creates a server through the Gateway', async () => {
     const { adapter, fetch } = setup();
@@ -428,10 +453,11 @@ describe('Gateway Servers adapter', () => {
 
   it('opens a server through its protected navigation route', async () => {
     const navigationResponse = {
+      order_version: navigationFixture.order_version,
       server: creationResponse.server,
       categories,
       channels: [
-        navigationFixture.channels[1],
+        { ...navigationFixture.channels[1], position: 0 },
         {
           ...navigationFixture.channels[0],
           category_id: categories[1].id,
@@ -444,9 +470,13 @@ describe('Gateway Servers adapter', () => {
 
     await expect(adapter.open(creationResponse.server.id)).resolves.toEqual({
       ...detail,
-      categories: categories.map(({ id, name }) => ({ id, name })),
+      categories: categories.map(({ id, name, position }) => ({
+        id,
+        name,
+        position,
+      })),
       channels: [
-        detail.channels[1],
+        { ...detail.channels[1], position: 0 },
         {
           ...detail.channels[0],
           categoryId: categories[1].id,
@@ -481,6 +511,7 @@ describe('Gateway Servers adapter', () => {
       name: 'noticias',
       kind: 'text',
       topic: 'Novedades del servidor',
+      position: 0,
       version: 1,
     });
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
@@ -509,6 +540,7 @@ describe('Gateway Servers adapter', () => {
       id: channelId,
       name: 'anuncios',
       topic: 'Solo anuncios',
+      position: 0,
       version: 2,
     };
     const { adapter, fetch } = setup(jsonResponse(updatedResponse));
@@ -523,6 +555,7 @@ describe('Gateway Servers adapter', () => {
       name: 'anuncios',
       kind: 'text',
       topic: 'Solo anuncios',
+      position: 0,
       version: 2,
     });
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
@@ -550,7 +583,7 @@ describe('Gateway Servers adapter', () => {
 
     await expect(
       adapter.createCategory(creationResponse.server.id, ' Equipo '),
-    ).resolves.toEqual({ id: categories[0].id, name: 'Equipo' });
+    ).resolves.toEqual({ id: categories[0].id, name: 'Equipo', position: 0 });
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       `https://gateway.example.test/api/v1/servers/${creationResponse.server.id}/categories`,
       {
@@ -624,6 +657,149 @@ describe('Gateway Servers adapter', () => {
         body: JSON.stringify({ category_id: null, version: 2 }),
       }),
     );
+  });
+
+  it('reorders categories and channels with the exact observed revision contract', async () => {
+    const categoryResult = {
+      resource_type: 'category',
+      resource_id: categories[1].id,
+      category_id: null,
+      position: 0,
+      order_version: '8',
+    };
+    const channelResult = {
+      resource_type: 'channel',
+      resource_id: navigationFixture.channels[0].id,
+      category_id: categories[0].id,
+      position: 1,
+      order_version: '9',
+    };
+    const { adapter, fetch } = setup(jsonResponse(categoryResult));
+    fetch.mockResolvedValueOnce(jsonResponse(categoryResult));
+    fetch.mockResolvedValueOnce(jsonResponse(channelResult));
+
+    await expect(
+      adapter.reorderNavigation(detail.id, {
+        resourceType: 'category',
+        resourceId: categories[1].id,
+        position: 0,
+        orderVersion: '7',
+      }),
+    ).resolves.toEqual({
+      resourceType: 'category',
+      resourceId: categories[1].id,
+      categoryId: null,
+      position: 0,
+      orderVersion: '8',
+    });
+    await expect(
+      adapter.reorderNavigation(detail.id, {
+        resourceType: 'channel',
+        resourceId: navigationFixture.channels[0].id,
+        categoryId: categories[0].id,
+        position: 1,
+        orderVersion: '8',
+      }),
+    ).resolves.toEqual({
+      resourceType: 'channel',
+      resourceId: navigationFixture.channels[0].id,
+      categoryId: categories[0].id,
+      position: 1,
+      orderVersion: '9',
+    });
+
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      `https://gateway.example.test/api/v1/servers/${detail.id}/navigation-order`,
+      {
+        method: 'PATCH',
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer access-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          resource_type: 'category',
+          resource_id: categories[1].id,
+          position: 0,
+          order_version: '7',
+        }),
+      },
+    );
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      `https://gateway.example.test/api/v1/servers/${detail.id}/navigation-order`,
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({
+          resource_type: 'channel',
+          resource_id: navigationFixture.channels[0].id,
+          category_id: categories[0].id,
+          position: 1,
+          order_version: '8',
+        }),
+      }),
+    );
+  });
+
+  it.each([
+    [401, 'sesión'],
+    [403, 'permiso'],
+    [404, 'disponible'],
+    [409, 'otro dispositivo'],
+    [422, 'posición'],
+    [500, 'confirmar'],
+  ])(
+    'maps navigation ordering status %i to a safe message',
+    async (status, message) => {
+      const { adapter } = setup(jsonResponse({}, status));
+      await expect(
+        adapter.reorderNavigation(detail.id, {
+          resourceType: 'channel',
+          resourceId: navigationFixture.channels[0].id,
+          categoryId: null,
+          position: 0,
+          orderVersion: '7',
+        }),
+      ).rejects.toThrow(message);
+    },
+  );
+
+  it('does not retry uncertain ordering and rejects a mismatched acknowledgment', async () => {
+    const offline = setup();
+    offline.fetch.mockRejectedValueOnce(
+      new TypeError('private network detail'),
+    );
+    const uncertain = await offline.adapter
+      .reorderNavigation(detail.id, {
+        resourceType: 'category',
+        resourceId: categories[0].id,
+        position: 1,
+        orderVersion: '7',
+      })
+      .catch((error) => error);
+    expect(uncertain).toBeInstanceOf(ServerError);
+    expect(uncertain.outcomeUncertain).toBe(true);
+    expect(offline.fetch).toHaveBeenCalledTimes(1);
+
+    const mismatched = setup(
+      jsonResponse({
+        resource_type: 'category',
+        resource_id: categories[1].id,
+        category_id: null,
+        position: 0,
+        order_version: '8',
+      }),
+    );
+    await expect(
+      mismatched.adapter.reorderNavigation(detail.id, {
+        resourceType: 'category',
+        resourceId: categories[0].id,
+        position: 0,
+        orderVersion: '7',
+      }),
+    ).rejects.toMatchObject({ outcomeUncertain: true });
+    expect(mismatched.fetch).toHaveBeenCalledTimes(1);
   });
 
   it.each([

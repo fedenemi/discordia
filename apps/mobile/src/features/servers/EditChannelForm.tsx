@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import {
   useUpdateChannel,
@@ -5,85 +6,66 @@ import {
   type ServersAdapter,
 } from '@discordia/shared';
 import { ServerButton } from './ServerControls';
-import { styles } from './styles';
+import { admin } from './AdministrationUI';
 
-type Props = Readonly<{
+type Props = {
   serverId: string;
   channel: ServerChannel;
   adapter: ServersAdapter;
   cancel: () => void;
   updated: (channel: ServerChannel) => void;
-}>;
+  onBusyChange?: (busy: boolean) => void;
+};
 
-export function EditChannelForm({ serverId, channel, adapter, cancel, updated }: Props) {
+export function EditChannelForm({
+  serverId,
+  channel,
+  adapter,
+  cancel,
+  updated,
+  onBusyChange,
+}: Props) {
   const form = useUpdateChannel(serverId, channel, updated, adapter);
+  useEffect(() => {
+    onBusyChange?.(form.busy);
+  }, [form.busy, onBusyChange]);
   return (
-    <View style={styles.channelForm}>
-      <View style={styles.formHeading}>
-        <Text style={styles.eyebrow}>EDITAR CANAL</Text>
-        <Text accessibilityRole="header" style={styles.subtitle}>
-          Editar {channel.name}
-        </Text>
-        <Text style={styles.text}>Modificá el nombre o el tema de este canal.</Text>
-      </View>
-
-      <Text nativeID="edit-channel-name-label" style={styles.fieldLabel}>
-        Nombre del canal
-      </Text>
+    <View style={admin.workspace}>
       <TextInput
         accessibilityLabel="Nombre del canal"
-        accessibilityLabelledBy="edit-channel-name-label"
-        accessibilityHint="Hasta 100 caracteres; se guardará en minúsculas"
+        placeholder="Nombre"
         autoCapitalize="none"
         autoCorrect={false}
         value={form.name}
         onChangeText={form.setName}
         editable={!form.busy}
         placeholderTextColor="#A6A6B8"
-        style={[styles.input, Boolean(form.nameError) && styles.invalid]}
-        returnKeyType="next"
+        style={admin.input}
       />
-      <Text style={styles.hint}>Hasta 100 caracteres. Se guardará en minúsculas.</Text>
+      <Text style={admin.badge}>{channel.kind === 'text' ? '# Texto' : '◖◗ Voz'}</Text>
       {Boolean(form.nameError) && (
-        <Text accessibilityRole="alert" style={styles.error}>
+        <Text accessibilityRole="alert" style={admin.error}>
           {form.nameError}
         </Text>
       )}
-
-      <Text nativeID="edit-channel-topic-label" style={styles.fieldLabel}>
-        Tema (opcional)
-      </Text>
       <TextInput
         accessibilityLabel="Tema del canal"
-        accessibilityLabelledBy="edit-channel-topic-label"
-        accessibilityHint="Hasta 1024 caracteres"
+        placeholder="Tema (opcional)"
+        multiline
+        numberOfLines={2}
         value={form.topic}
         onChangeText={form.setTopic}
         editable={!form.busy}
-        multiline
-        numberOfLines={4}
-        placeholder="Contá para qué se usa este canal"
         placeholderTextColor="#A6A6B8"
-        style={[
-          styles.input,
-          styles.textarea,
-          Boolean(form.topicError) && styles.invalid,
-        ]}
+        style={[admin.input, { minHeight: 64 }]}
         textAlignVertical="top"
       />
-      <Text style={styles.hint}>Hasta 1024 caracteres.</Text>
-      {Boolean(form.topicError) && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {form.topicError}
+      {Boolean(form.topicError || form.error) && (
+        <Text accessibilityRole="alert" style={admin.error}>
+          {form.topicError || form.error}
         </Text>
       )}
-
-      {Boolean(form.error) && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {form.error}
-        </Text>
-      )}
-      <View style={styles.formActions}>
+      <View style={admin.wrap}>
         <ServerButton title="Cancelar" disabled={form.busy} onPress={cancel} />
         <ServerButton
           title={form.busy ? 'Guardando…' : 'Guardar cambios'}

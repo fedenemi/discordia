@@ -1,16 +1,12 @@
+import { MotionPressable as Pressable } from '../../../components/ui/MotionPressable';
+import { theme } from '../../../components/ui/theme';
 import { useState } from 'react';
-import {
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-  type TextInputProps,
-} from 'react-native';
+import { StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 
 type AuthFieldProps = Readonly<{
   autoComplete?: TextInputProps['autoComplete'];
   error?: string;
+  disabled?: boolean;
   keyboardType?: TextInputProps['keyboardType'];
   label: string;
   onChangeText: (value: string) => void;
@@ -22,6 +18,7 @@ type AuthFieldProps = Readonly<{
 export function AuthField({
   autoComplete,
   error,
+  disabled,
   keyboardType,
   label,
   onChangeText,
@@ -29,6 +26,7 @@ export function AuthField({
   textContentType,
   value,
 }: AuthFieldProps) {
+  const [focused, setFocused] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
   const isPassword = secureTextEntry === true;
 
@@ -41,12 +39,17 @@ export function AuthField({
           autoCapitalize="none"
           autoComplete={autoComplete}
           autoCorrect={false}
+          editable={!disabled}
           keyboardType={keyboardType}
           onChangeText={onChangeText}
           secureTextEntry={isPassword && !passwordVisible}
           selectionColor="#7D84FF"
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           style={[
             styles.input,
+            focused && styles.inputFocused,
+            disabled && { opacity: 0.6 },
             isPassword ? styles.passwordInput : undefined,
             error ? styles.inputError : undefined,
           ]}
@@ -57,6 +60,7 @@ export function AuthField({
           <Pressable
             accessibilityLabel={passwordVisible ? `Ocultar ${label}` : `Mostrar ${label}`}
             accessibilityRole="button"
+            disabled={disabled}
             hitSlop={8}
             onPress={() => setPasswordVisible(visible => !visible)}
             style={styles.visibilityButton}>
@@ -77,26 +81,26 @@ export function AuthField({
 
 const styles = StyleSheet.create({
   field: {
-    marginBottom: 20,
+    marginBottom: 14,
   },
   label: {
-    marginBottom: 9,
-    color: '#B3B3C0',
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
+    marginBottom: 6,
+    color: theme.colors.text,
+    fontSize: 13,
+    fontWeight: '600',
   },
   input: {
-    minHeight: 60,
-    paddingHorizontal: 16,
+    minHeight: 48,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
     borderWidth: 1,
-    borderColor: '#303145',
-    borderRadius: 10,
-    color: '#F8F8FC',
-    backgroundColor: '#151522',
-    fontSize: 17,
+    borderColor: theme.colors.border,
+    borderRadius: theme.radius.control,
+    color: theme.colors.text,
+    backgroundColor: theme.colors.input,
+    fontSize: 16,
   },
+  inputFocused: { borderColor: theme.colors.brand },
   inputError: {
     borderColor: '#F06D76',
   },

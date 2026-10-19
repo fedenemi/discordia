@@ -11,6 +11,19 @@ the choice before playback, and peer removal or call cleanup forgets it.
 
 See [ADR 0016](adr/0016-local-participant-audio.md) for the lifetime and alternatives.
 
+Web large participant cards expose their icon-only speaker control and 0–100%
+received-volume slider in a right-click menu. Focused cards support Menu/Shift+F10;
+an overflow button also opens it for keyboard and touch users. The native dialog
+contains focus without closing on volume changes and restores its trigger when
+dismissed. The workspace keeps levels by temporary remote
+participant ID and applies them to the corresponding playback element before
+new streams play, without reconnecting peers or publishing a command. Navigating
+away from the call screen retains the level; roster removal, call replacement,
+failure or departure clears it. The slider changes neither outgoing capture nor
+other participants. Local participant mute and silence-everyone continue to
+override playback. At 0%, the speaker control shows muted; unmuting at that level
+restores 100%. No backend contract, storage, dependency or configuration changes.
+
 ## Verification
 
 Controller tests exercise three participants: one receiver is disabled while the

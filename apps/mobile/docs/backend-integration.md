@@ -486,7 +486,7 @@ Mention-specific indicators remain outside DIS-142.
 
 Reads have four-second deadlines and up to three ordinary retries after 250 ms,
 1 s, and 4 s. A recovery pass reads each selected scope once; a failed pass
-waits for another recovery signal or an explicit retry. Reads are serialized
+waits for another recovery signal or automatic lifecycle recovery. Reads are serialized
 per server and capped at eight concurrent GETs. The feed supports at most 500
 active server scopes, with commands paged at 100 IDs; excess scope admission
 reports an update error. Malformed controls fail safely. Frames over 8 KiB and
@@ -498,10 +498,10 @@ least 30 s between attempts.
 If live readiness is unavailable, the provider makes at most one fallback
 snapshot read per represented scope and marks the feed stale. It does not poll.
 After bounded retries, an existing snapshot remains available as stale; a scope
-without one shows an error. Manual retry is available. Confirmed denial or
+without one shows an error. There is no user-facing unread refresh or retry control. Confirmed denial or
 `provider_unavailable` hides the affected badge until it can be authorized and
 reconciled. Accessible loading, stale, recovery, and error feedback is separate
-from Servers loading, and retry stays available without blocking navigation.
+from Servers loading, and status feedback does not block navigation.
 When Android leaves the foreground, the lifecycle adapter suspends the shared
 owner, closing sockets and canceling active reads and timers. Returning to the
 foreground reopens the feed with the current session and resubscribes retained

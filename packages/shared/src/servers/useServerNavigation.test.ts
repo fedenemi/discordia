@@ -11,8 +11,11 @@ const populated: ServerDetail = {
   id: 'server',
   name: 'Community',
   ownerMembershipId: '00000000-0000-4000-8000-000000000001',
+  orderVersion: '1',
   categories: [],
-  channels: [{ id: 'text', name: 'general', kind: 'text', version: 1 }],
+  channels: [
+    { id: 'text', name: 'general', kind: 'text', position: 0, version: 1 },
+  ],
 };
 const empty = { ...populated, channels: [] };
 beforeEach(() => {

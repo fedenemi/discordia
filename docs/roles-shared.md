@@ -778,11 +778,15 @@ presentation only and never sends another mutation.
 onUpdated?: (role: ServerRole) => void | Promise<void>)` initializes a draft
 from the supplied catalog role and returns `permissions`, `dirty`, `permissionsError`,
 `versionError`, `busy`, `updated`, `error`, `refreshError`, `requiresReload`,
-`setPermissions`, `submit`, and `resetFromRole`. One submit sends the complete
+`setPermissions`, `discardChanges`, `submit`, and `resetFromRole`. One submit sends the complete
 set with the observed role version, including when the set is unchanged. A
 synchronous lock ignores repeated submits while the operation is active. On a
 confirmed `200`, `updated` becomes the authoritative role before `onUpdated` is
 called once; a callback failure does not undo the change or send another PUT.
+`discardChanges()` restores only the draft to the edit hook's current baseline,
+without clearing outstanding version/recovery fences. The editor wrapper exposes
+the same action while retaining selection and clearing its discard prompt;
+its existing `discard()` action still clears selection.
 
 Use `onUpdated` to request a catalog refresh. The catalog reports a failed read
 through `catalog.error`; `refresh()` resolves when its read fails, so promise

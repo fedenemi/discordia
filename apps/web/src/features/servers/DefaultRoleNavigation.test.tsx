@@ -1,3 +1,4 @@
+import { openServerManagement } from '../../test/serverManagement';
 import {
   act,
   cleanup,
@@ -13,8 +14,8 @@ import {
   mockServersAdapter,
   mockChannelMessagesAdapter,
   type ServersAdapter,
-  type RoleMembersAdapter,
   type RolesAdapter,
+  type RoleMembersAdapter,
   type RolePage,
   type ServerDetail,
 } from '@discordia/shared';
@@ -31,6 +32,7 @@ const serverDetail: ServerDetail = {
   id: defaultRole.serverId,
   name: 'La Taberna',
   ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  orderVersion: '1',
   canDeleteChannels: false,
   categories: [],
   channels: [],
@@ -62,75 +64,72 @@ function show(
     />,
   );
 }
-function click(name: string) {
-  fireEvent.click(screen.getByRole('button', { name }));
-}
-describe('Web default-role setting navigation (DIS-188)', () => {
-  it('offers the setting without channel-management authority, forwards the supplied adapter and retires reads on close/back', async () => {
+describe('Web default-role navigation', () => {
+  it('loads the inline role catalog without channel-management authority and retains it across section switches', async () => {
     setActiveSession(session);
-    const detail = { ...serverDetail, canDeleteChannels: false };
     const adapter = {
       ...mockServersAdapter,
-      list: vi.fn().mockResolvedValue({ servers: [detail], nextCursor: null }),
-      open: vi.fn().mockResolvedValue(detail),
+      open: vi.fn().mockResolvedValue(serverDetail),
     };
-    const pending = deferred<RolePage>();
-    const rolesAdapter: RolesAdapter & RoleMembersAdapter = {
+    window.history.replaceState(null, '', '/home#server/' + serverDetail.id);
+    const rolesAdapter = {
+      ...testRolesAdapter,
       list: vi
         .fn()
-        .mockReturnValueOnce(pending.promise)
-        .mockResolvedValue({
-          roles: [{ ...defaultRole, serverId: detail.id }],
-          nextCursor: null,
-        }),
-      create: vi.fn(),
-      replacePermissions: vi.fn<RolesAdapter['replacePermissions']>(),
-      selectDefault: vi.fn(),
-      delete: vi.fn<RolesAdapter['delete']>().mockResolvedValue(undefined),
-      listMembers: vi
-        .fn<RoleMembersAdapter['listMembers']>()
-        .mockResolvedValue({ members: [], nextCursor: null }),
+        .mockResolvedValue({ roles: [defaultRole], nextCursor: null }),
     };
     show(adapter, rolesAdapter);
-    await screen.findByRole('button', { name: 'Abrir La Taberna' });
-    click('Abrir La Taberna');
     await screen.findByRole('heading', { name: 'La Taberna' });
-    click('Rol predeterminado');
+    expect(rolesAdapter.list).not.toHaveBeenCalled();
+    openServerManagement('Roles y permisos');
+    expect(await screen.findByText('Rol por defecto')).toBeInTheDocument();
     expect(rolesAdapter.list).toHaveBeenCalledExactlyOnceWith(
-      detail.id,
+      serverDetail.id,
       null,
       expect.any(AbortSignal),
     );
-    click('Cerrar rol predeterminado');
-    expect(vi.mocked(rolesAdapter.list).mock.calls[0][2].aborted).toBe(true);
+    fireEvent.click(
+      screen.getByRole('button', { name: /^Miembros y permisos/ }),
+    );
     expect(
-      screen.queryByRole('combobox', { name: 'Rol para futuros ingresos' }),
+      screen.queryByRole('button', { name: 'Establecer como predeterminado' }),
     ).toBeNull();
-    click('Rol predeterminado');
-    await screen.findByText(/Rol predeterminado actual:/);
-    await act(async () => pending.resolve({ roles: [], nextCursor: null }));
-    expect(
-      screen.queryByText(/No hay roles en las páginas cargadas/),
-    ).toBeNull();
-    expect(rolesAdapter.list).toHaveBeenCalledTimes(2);
-    click('← Mis servidores');
-    await screen.findByRole('heading', { name: 'Mis servidores' });
-    expect(screen.queryByRole('combobox')).toBeNull();
-    expect(rolesAdapter.selectDefault).not.toHaveBeenCalled();
+    openServerManagement('Canales');
+    openServerManagement('Roles y permisos');
+    expect(rolesAdapter.list).toHaveBeenCalledTimes(1);
   });
-
-  it('uses the required roles adapter for the server detail panels', async () => {
+  it('retires an in-flight catalog read when leaving the server workspace', async () => {
+    setActiveSession(session);
     window.history.replaceState(null, '', '/home#server/' + serverDetail.id);
-    show(
-      {
-        ...mockServersAdapter,
-        open: vi.fn().mockResolvedValue(serverDetail),
-      },
-      testRolesAdapter,
+    const pending = deferred<RolePage>();
+    const rolesAdapter = {
+      ...testRolesAdapter,
+      list: vi.fn().mockReturnValue(pending.promise),
+    };
+    const view = render(
+      <ServersScreen
+        user={user}
+        profile={vi.fn()}
+        logout={vi.fn()}
+        logoutBusy={false}
+        logoutError=""
+        refreshSession={vi.fn()}
+        adapter={{
+          ...mockServersAdapter,
+          open: vi.fn().mockResolvedValue(serverDetail),
+        }}
+        messagesAdapter={mockChannelMessagesAdapter}
+        rolesAdapter={rolesAdapter}
+      />,
     );
     await screen.findByRole('heading', { name: 'La Taberna' });
-    expect(
-      screen.getByRole('button', { name: 'Rol predeterminado' }),
-    ).toBeInTheDocument();
+    openServerManagement('Roles y permisos');
+    const signal = rolesAdapter.list.mock.calls[0][2];
+    view.unmount();
+    expect(signal.aborted).toBe(true);
+    await act(async () =>
+      pending.resolve({ roles: [defaultRole], nextCursor: null }),
+    );
+    expect(screen.queryByText('Rol por defecto')).toBeNull();
   });
 });

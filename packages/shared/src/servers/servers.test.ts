@@ -14,6 +14,7 @@ import {
   useDeleteChannel,
   useCreateServer,
   useMoveChannel,
+  useReorderNavigation,
   useServerDetail,
   useServerList,
   useUpdateChannel,
@@ -37,14 +38,22 @@ const fixture: ServerDetail = {
   id: 'server-1',
   name: 'La Taberna',
   ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-  categories: [{ id: 'category-1', name: 'Equipo' }],
+  orderVersion: '7',
+  categories: [{ id: 'category-1', name: 'Equipo', position: 0 }],
   channels: [
-    { id: 'text-1', name: 'general', kind: 'text', version: 1 },
+    {
+      id: 'text-1',
+      name: 'general',
+      kind: 'text',
+      position: 0,
+      version: 1,
+    },
     {
       id: 'voice-1',
       name: 'reuniones',
       kind: 'voice',
       categoryId: 'category-1',
+      position: 0,
       version: 3,
     },
   ],
@@ -57,6 +66,13 @@ const adapter = (): ServersAdapter => ({
   createChannel: vi.fn().mockResolvedValue(fixture.channels[0]),
   updateChannel: vi.fn().mockResolvedValue(fixture.channels[0]),
   moveChannel: vi.fn().mockResolvedValue(fixture.channels[0]),
+  reorderNavigation: vi.fn().mockResolvedValue({
+    resourceType: 'channel',
+    resourceId: fixture.channels[0].id,
+    categoryId: null,
+    position: 0,
+    orderVersion: '8',
+  }),
   deleteChannel: vi.fn().mockResolvedValue(undefined),
 });
 beforeEach(() => {
@@ -295,6 +311,81 @@ describe('Server fixtures and validation', () => {
       categoryId: equipo.id,
       version: inGeneral.version + 1,
     });
+  });
+
+  it('persists dense category and channel positions in the ordering fixture', async () => {
+    const created = await mockServersAdapter.create({
+      name: 'Comunidad ordenada',
+      requestId: crypto.randomUUID(),
+    });
+    const equipo = await mockServersAdapter.createCategory(
+      created.id,
+      'Equipo',
+    );
+    const proyectos = await mockServersAdapter.createCategory(
+      created.id,
+      'Proyectos',
+    );
+
+    let navigation = await mockServersAdapter.open(created.id);
+    expect(
+      navigation.categories.map(({ name, position }) => [name, position]),
+    ).toEqual([
+      ['Equipo', 0],
+      ['Proyectos', 1],
+    ]);
+    const categoryOrder = await mockServersAdapter.reorderNavigation(
+      created.id,
+      {
+        resourceType: 'category',
+        resourceId: proyectos.id,
+        position: 0,
+        orderVersion: navigation.orderVersion,
+      },
+    );
+    expect(categoryOrder.orderVersion).not.toBe(navigation.orderVersion);
+    navigation = await mockServersAdapter.open(created.id);
+    expect(
+      navigation.categories.map(({ name, position }) => [name, position]),
+    ).toEqual([
+      ['Proyectos', 0],
+      ['Equipo', 1],
+    ]);
+
+    const voice = navigation.channels.find(
+      (channel) => channel.name === 'general-voice',
+    );
+    expect(voice).toBeDefined();
+    if (!voice) throw new Error('Expected the fixture voice channel');
+    const channelOrder = await mockServersAdapter.reorderNavigation(
+      created.id,
+      {
+        resourceType: 'channel',
+        resourceId: voice.id,
+        categoryId: equipo.id,
+        position: 0,
+        orderVersion: navigation.orderVersion,
+      },
+    );
+    navigation = await mockServersAdapter.open(created.id);
+    expect(
+      navigation.channels
+        .filter((channel) => channel.categoryId === equipo.id)
+        .map(({ name, position }) => [name, position]),
+    ).toEqual([['general-voice', 0]]);
+    expect(
+      navigation.channels.find((channel) => channel.id === voice.id)?.version,
+    ).toBe(voice.version + 1);
+    await expect(
+      mockServersAdapter.reorderNavigation(created.id, {
+        resourceType: 'channel',
+        resourceId: voice.id,
+        categoryId: equipo.id,
+        position: 0,
+        orderVersion: categoryOrder.orderVersion,
+      }),
+    ).rejects.toThrow('otro dispositivo');
+    expect(channelOrder.orderVersion).toBe(navigation.orderVersion);
   });
 });
 
@@ -1089,11 +1180,85 @@ describe('Shared server screen behavior', () => {
         id: fixture.channels[1].id,
         name: fixture.channels[1].name,
         kind: fixture.channels[1].kind,
+        position: fixture.channels[1].position,
         version: 4,
       });
       await pending;
     });
     expect(moved).toHaveBeenCalledOnce();
+  });
+  it('reorders with the observed server revision and reloads only after acknowledgment', async () => {
+    const service = adapter();
+    const committed = vi.fn();
+    let complete!: (
+      result: Awaited<ReturnType<ServersAdapter['reorderNavigation']>>,
+    ) => void;
+    vi.mocked(service.reorderNavigation).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const reorder = renderHook(() =>
+      useReorderNavigation(fixture, committed, service),
+    );
+    let pending!: Promise<void>;
+    act(() => {
+      pending = reorder.result.current.reorder({
+        resourceType: 'channel',
+        resourceId: 'voice-1',
+        categoryId: null,
+        position: 1,
+      });
+      void reorder.result.current.reorder({
+        resourceType: 'channel',
+        resourceId: 'voice-1',
+        categoryId: null,
+        position: 1,
+      });
+    });
+    expect(service.reorderNavigation).toHaveBeenCalledExactlyOnceWith(
+      'server-1',
+      {
+        resourceType: 'channel',
+        resourceId: 'voice-1',
+        categoryId: null,
+        position: 1,
+        orderVersion: '7',
+      },
+    );
+    expect(committed).not.toHaveBeenCalled();
+    await act(async () => {
+      complete({
+        resourceType: 'channel',
+        resourceId: 'voice-1',
+        categoryId: null,
+        position: 1,
+        orderVersion: '8',
+      });
+      await pending;
+    });
+    expect(committed).toHaveBeenCalledOnce();
+    expect(reorder.result.current.busy).toBe(false);
+  });
+  it('keeps the current navigation when reordering is rejected', async () => {
+    const service = adapter();
+    const committed = vi.fn();
+    vi.mocked(service.reorderNavigation).mockRejectedValueOnce(
+      new ServerError('El orden cambió. Actualizá e intentá de nuevo.'),
+    );
+    const reorder = renderHook(() =>
+      useReorderNavigation(fixture, committed, service),
+    );
+    await act(async () =>
+      reorder.result.current.reorder({
+        resourceType: 'category',
+        resourceId: 'category-1',
+        position: 0,
+      }),
+    );
+    expect(committed).not.toHaveBeenCalled();
+    expect(reorder.result.current.error).toContain('El orden cambió');
   });
   it('requires the typed name and sends only one deletion while pending', async () => {
     const service = adapter();

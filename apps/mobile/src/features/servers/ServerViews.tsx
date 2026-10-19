@@ -1,25 +1,24 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useFocusEffect } from 'expo-router';
+import { DashboardReveal } from './DashboardReveal';
+import { ServerManagement, type ManagementSection } from './ServerManagement';
+import { useRef, useState } from 'react';
+import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
 import { randomUUID } from 'expo-crypto';
 import {
   ActivityIndicator,
   AccessibilityInfo,
+  findNodeHandle,
   FlatList,
   Image,
-  Pressable,
   ScrollView,
   Text,
   TextInput,
   View,
-  findNodeHandle,
   type StyleProp,
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
 import {
-  useCreateCategory,
   useCreateServer,
-  useMoveChannel,
   useServerList,
   useServerDetail,
   useServerUnreadSnapshots,
@@ -32,7 +31,6 @@ import {
   type ProfileNamesReader,
   serverInitials,
   type ChannelMessagesAdapter,
-  type ServerChannel,
   type ServerDetail,
   type ServerSummary,
   type ServerUnreadSnapshot,
@@ -46,11 +44,12 @@ import { useVoicePresenceVisibility } from './useVoicePresenceVisibility';
 import { useMobileServerIconPicker } from '../../core/mobileServerIconPicker';
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { VoiceChannel } from '../voice/VoiceChannel';
-import { CreateChannelForm } from './CreateChannelForm';
-import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
-import { EditChannelForm } from './EditChannelForm';
+import { admin } from './AdministrationUI';
+import { Icon, IconButton } from '../../components/ui/Icon';
+import { Sheet } from '../../components/ui/Sheet';
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+import { ChannelManagementBoard } from './ChannelManagementBoard';
 import { InvitationsPanel } from './InvitationsPanel';
-import { DefaultRolePanel } from './DefaultRolePanel';
 import { RolesPanel } from './RolesPanel';
 import { MemberRolesPanel } from './MemberRolesPanel';
 import { ModerationPanel } from './ModerationPanel';
@@ -60,21 +59,66 @@ import { mobileRolesAdapter } from '../../core/mobileRolesAdapter';
 import { getMobileProfileNamesReader } from '../../core/mobileProfileNamesReader';
 import { OwnershipTransferPanel } from './OwnershipTransferPanel';
 
-export function ServerList({
-  create,
-  open,
-  unreadAdapter,
-}: {
+function CommunityWelcome({ create }: { create: () => void }) {
+  return (
+    <DashboardReveal stage={120} ordinaryEntrance style={styles.communityWelcome}>
+      <DashboardReveal
+        stage={120}
+        pointerEvents="none"
+        importantForAccessibility="no-hide-descendants"
+        style={styles.welcomeArt}>
+        <View style={styles.welcomeOrbit} />
+        <View style={styles.welcomeBubble} />
+      </DashboardReveal>
+      <DashboardReveal stage={260} style={styles.welcomeHeading}>
+        <Text accessibilityRole="header" style={styles.welcomeTitle}>
+          Mis servidores
+        </Text>
+      </DashboardReveal>
+      <DashboardReveal stage={420}>
+        <ServerButton title="Crear servidor" primary onPress={create} />
+      </DashboardReveal>
+    </DashboardReveal>
+  );
+}
+
+type ServerListProps = {
   create: () => void;
   open: (id: string) => void;
   unreadAdapter?: UnreadAdapter;
-}) {
+};
+
+export function ServerList(
+  props: ServerListProps & {
+    state?: ReturnType<typeof useServerList>;
+    unread?: ReturnType<typeof useServerUnreadSnapshots>;
+  },
+) {
+  if (props.state && props.unread)
+    return <ServerListContent {...props} state={props.state} unread={props.unread} />;
+  return <StandaloneServerList {...props} />;
+}
+
+function StandaloneServerList(props: ServerListProps) {
   const state = useServerList(mobileServersAdapter);
   const unread = useServerUnreadSnapshots(
     state.data.map(server => server.id),
-    unreadAdapter,
+    props.unreadAdapter,
   );
   useRefreshAfterFirstFocus(state.retry);
+  return <ServerListContent {...props} state={state} unread={unread} />;
+}
+
+function ServerListContent({
+  create,
+  open,
+  unreadAdapter,
+  state,
+  unread,
+}: ServerListProps & {
+  state: ReturnType<typeof useServerList>;
+  unread: ReturnType<typeof useServerUnreadSnapshots>;
+}) {
   return (
     <FlatList
       contentContainerStyle={styles.content}
@@ -82,25 +126,22 @@ export function ServerList({
       keyExtractor={item => item.id}
       ListHeaderComponent={
         <View style={{ gap: 16 }}>
-          <Text style={styles.eyebrow}>TU COMUNIDAD</Text>
-          <Text accessibilityRole="header" style={styles.title}>
-            Mis servidores
-          </Text>
-          <Text style={styles.text}>Un lugar para encontrarte con tu gente.</Text>
-          <ServerButton title="Crear servidor" primary onPress={create} />
-          <ReadFeedback {...state} />
-          <UnreadFeedback
-            {...unread}
-            active={Boolean(unreadAdapter && state.data.length)}
-          />
-          {Boolean(unreadAdapter?.markAll) && Boolean(state.data.length) && (
-            <MarkAllRead {...unread} />
-          )}
+          <CommunityWelcome create={create} />
+          <DashboardReveal stage={420}>
+            <ReadFeedback {...state} />
+            <UnreadFeedback
+              {...unread}
+              active={Boolean(unreadAdapter && state.data.length)}
+            />
+            {Boolean(unreadAdapter?.markAll) && Boolean(state.data.length) && (
+              <MarkAllRead {...unread} />
+            )}
+          </DashboardReveal>
         </View>
       }
       ListEmptyComponent={
         !state.loading && !state.error ? (
-          <View style={styles.empty}>
+          <DashboardReveal stage={420} style={styles.empty}>
             <Text accessibilityRole="header" style={styles.subtitle}>
               Tu comunidad empieza acá
             </Text>
@@ -108,7 +149,7 @@ export function ServerList({
               Todavía no tenés servidores. Creá el primero y dale un lugar a tus
               conversaciones.
             </Text>
-          </View>
+          </DashboardReveal>
         ) : null
       }
       renderItem={({ item }) => (
@@ -138,52 +179,64 @@ export function CreateServer({
   const picker = useMobileServerIconPicker(form);
 
   return (
-    <KeyboardAwareScrollView contentContainerStyle={styles.content}>
-      <ServerButton
-        title="Volver a mis servidores"
-        onPress={cancel}
-        disabled={form.busy}
-      />
-      <Text style={styles.eyebrow}>UN NUEVO ESPACIO</Text>
-      <Text accessibilityRole="header" style={styles.title}>
-        Crear servidor
-      </Text>
-      <Text style={styles.text}>Empezá con un canal de texto y uno de voz.</Text>
-      <View style={styles.form}>
-        <ServerIcon
-          key={form.icon?.kind === 'native' ? form.icon.uri : 'server-preview'}
-          name={form.name}
-          uri={form.icon?.kind === 'native' ? form.icon.uri : undefined}
-          containerStyle={styles.preview}
-          textStyle={styles.initials}
-        />
-        <Text style={styles.hint}>Opcional. JPEG, PNG o WebP; hasta 5 MiB.</Text>
-        <ServerButton
-          title="Elegir imagen"
+    <Sheet title="Crear servidor" close={cancel} locked={form.busy || picker.choosing}>
+      <View style={admin.row}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Elegir imagen del servidor"
           disabled={form.busy || form.uncertain || picker.choosing}
-          onPress={() => void picker.choose()}
-        />
-        {(form.icon || form.iconError) && (
-          <ServerButton
-            title={form.icon ? 'Quitar imagen' : 'Descartar selección'}
-            disabled={form.busy || form.uncertain || picker.choosing}
-            onPress={() => {
-              form.setIcon(undefined);
-              picker.clearError();
-            }}
+          onPress={() => void picker.choose()}>
+          <ServerIcon
+            key={form.icon?.kind === 'native' ? form.icon.uri : 'server-preview'}
+            name={form.name}
+            uri={form.icon?.kind === 'native' ? form.icon.uri : undefined}
+            containerStyle={styles.preview}
+            textStyle={styles.initials}
           />
-        )}
-        {Boolean(picker.error || form.iconError) && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {picker.error || form.iconError}
-          </Text>
-        )}
-        <ServerNameField form={form} />
-        {Boolean(form.error) && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {form.error}
-          </Text>
-        )}
+          <View
+            style={{
+              position: 'absolute',
+              right: -2,
+              bottom: -2,
+              backgroundColor: '#282945',
+              borderRadius: 12,
+              padding: 4,
+            }}>
+            <Icon name="edit" size={18} />
+          </View>
+        </Pressable>
+        <View style={admin.grow}>
+          <Text style={styles.text}>Un espacio para tu comunidad.</Text>
+          <Text style={styles.hint}>JPEG, PNG o WebP · Hasta 5 MiB</Text>
+        </View>
+      </View>
+      {(form.icon || form.iconError) && (
+        <ServerButton
+          title={form.icon ? 'Quitar imagen' : 'Descartar selección'}
+          disabled={form.busy || form.uncertain || picker.choosing}
+          onPress={() => {
+            form.setIcon(undefined);
+            picker.clearError();
+          }}
+        />
+      )}
+      {Boolean(picker.error || form.iconError) && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {picker.error || form.iconError}
+        </Text>
+      )}
+      <ServerNameField form={form} />
+      {Boolean(form.error) && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {form.error}
+        </Text>
+      )}
+      <View style={styles.formActions}>
+        <ServerButton
+          title="Cancelar"
+          disabled={form.busy || picker.choosing}
+          onPress={cancel}
+        />
         <ServerButton
           title={
             form.busy
@@ -196,25 +249,14 @@ export function CreateServer({
           disabled={form.busy || picker.choosing}
           onPress={() => void form.submit()}
         />
-        <ServerButton title="Cancelar" disabled={form.busy} onPress={cancel} />
       </View>
-    </KeyboardAwareScrollView>
+    </Sheet>
   );
 }
 
-export function ServerDetails({
-  id,
-  back,
-  openChannel,
-  rolesAdapter = mobileRolesAdapter,
-  memberRolesAdapter = mobileRolesAdapter,
-  profileNamesReader,
-  ownershipTransfersAdapter,
-  unreadAdapter,
-  voicePresenceAdapter,
-  refreshSession,
-}: {
+type ServerDetailsProps = {
   id: string;
+  navigationExpanded?: boolean;
   back: () => void;
   openChannel: (channelId: string) => void;
   rolesAdapter?: RolesAdapter & RoleMembersAdapter;
@@ -224,454 +266,271 @@ export function ServerDetails({
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession?: RefreshSessionHandler;
-}) {
+};
+
+function useServerDetailsWorkspace(props: ServerDetailsProps) {
   const navigationVisible = useVoicePresenceVisibility(
     Boolean(mobileServersAdapter.navigationLive),
   );
-  const state = useServerDetail(id, mobileServersAdapter, { active: navigationVisible });
-  const unread = useServerUnreadSnapshots([id], unreadAdapter);
-  const [creatingChannel, setCreatingChannel] = useState(false);
-  const [creatingCategory, setCreatingCategory] = useState(false);
-  const [showDefaultRole, setShowDefaultRole] = useState(false);
-  const [showMemberRoles, setShowMemberRoles] = useState(false);
-  const [showOwnershipTransfer, setShowOwnershipTransfer] = useState(false);
-  const memberRolesEntry = useRef<View>(null);
-  const ownershipTransferEntry = useRef<View>(null);
-  const restoreMemberRolesFocus = useRef(false);
-  const [confirmation, setConfirmation] = useState('');
-  const [deletingChannel, setDeletingChannel] = useState<ServerChannel | null>(null);
-  const [editingChannel, setEditingChannel] = useState<ServerChannel | null>(null);
-  const [movingChannel, setMovingChannel] = useState<ServerChannel | null>(null);
+  const state = useServerDetail(props.id, mobileServersAdapter, {
+    active: navigationVisible,
+  });
+  const unread = useServerUnreadSnapshots([props.id], props.unreadAdapter);
+  const [section, select] = useState<ManagementSection>();
   const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
-  const [observedNavigation, setObservedNavigation] = useState<ServerDetail>();
-  if (state.data && !state.loading && !state.error && observedNavigation !== state.data) {
-    setObservedNavigation(state.data);
-    const includes = (channel: ServerChannel | null) =>
-      !channel || state.data?.channels.some(item => item.id === channel.id);
-    if (!includes(editingChannel)) setEditingChannel(null);
-    if (!includes(deletingChannel)) setDeletingChannel(null);
-    if (!includes(movingChannel)) setMovingChannel(null);
-  }
-  useEffect(() => {
-    if (!showMemberRoles && restoreMemberRolesFocus.current) {
-      restoreMemberRolesFocus.current = false;
-      const handle = findNodeHandle(memberRolesEntry.current);
-      if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
-    }
-  }, [showMemberRoles]);
-  function closeMemberRoles() {
-    restoreMemberRolesFocus.current = true;
-    setShowMemberRoles(false);
-  }
-  function closeOwnershipTransfer() {
-    setShowOwnershipTransfer(false);
-    const handle = findNodeHandle(ownershipTransferEntry.current);
-    if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
-  }
-  const visible = useVoicePresenceVisibility(Boolean(voicePresenceAdapter));
+  const visible = useVoicePresenceVisibility(Boolean(props.voicePresenceAdapter));
   const presence = useVoicePresence(
-    id,
+    props.id,
     state.data && !state.error
       ? state.data.channels
           .filter(channel => channel.kind === 'voice' && !deletedIds.includes(channel.id))
           .map(channel => channel.id)
       : [],
-    voicePresenceAdapter,
-    refreshSession,
+    props.voicePresenceAdapter,
+    props.refreshSession,
     visible,
   );
   useRefreshAfterFirstFocus(state.retry);
+  return { state, unread, section, select, deletedIds, setDeletedIds, presence };
+}
+
+export function ServerDetails(props: ServerDetailsProps) {
+  const model = useServerDetailsWorkspace(props);
+  const { state, unread, section, select, deletedIds, presence } = model;
+  const [showOwnershipTransfer, setShowOwnershipTransfer] = useState(false);
+  const ownershipEntry = useRef<View>(null);
+  function closeOwnershipTransfer() {
+    setShowOwnershipTransfer(false);
+    const handle = findNodeHandle(ownershipEntry.current);
+    if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
+  }
   return (
-    <KeyboardAwareScrollView contentContainerStyle={styles.content}>
-      <ServerButton title="Volver a mis servidores" onPress={back} />
+    <View style={{ flex: 1 }}>
       <ReadFeedback {...state} />
-      <UnreadFeedback {...unread} active={Boolean(unreadAdapter && state.data)} />
-      {Boolean(unreadAdapter?.markAll) && Boolean(state.data) && (
-        <MarkAllRead {...unread} />
-      )}
-      {state.data && (
+      {state.data && props.ownershipTransfersAdapter && (
         <>
-          <ServerIcon
-            key={state.data.iconUrl ?? state.data.name}
-            name={state.data.name}
-            uri={state.data.iconUrl}
-            containerStyle={styles.detailIcon}
-            textStyle={styles.detailIconText}
-          />
-          <Text style={styles.eyebrow}>TU SERVIDOR</Text>
-          <Text accessibilityRole="header" style={styles.title}>
-            {state.data.name}
-          </Text>
-          <Text style={styles.text}>Estos son los canales de tu comunidad.</Text>
-          <View accessibilityRole="summary" style={styles.invitationSection}>
-            <Text style={styles.fieldLabel}>Propietario actual</Text>
-            <Text selectable style={styles.text}>
-              {state.data.ownerMembershipId}
-            </Text>
-          </View>
-          <ServerButton
-            title="Rol predeterminado"
-            onPress={() => setShowDefaultRole(true)}
-          />
-          {showDefaultRole && (
-            <View style={{ gap: 12 }}>
-              <ServerButton
-                title="Cerrar rol predeterminado"
-                onPress={() => setShowDefaultRole(false)}
-              />
-              <DefaultRolePanel serverId={state.data.id} adapter={rolesAdapter} />
-            </View>
-          )}
-          {unread.snapshots[id]?.hasUnread ? (
-            <UnreadBadge
-              label="Actividad sin leer"
-              accessibilityLabel={`Actividad sin leer en ${state.data.name}`}
-            />
-          ) : null}
-          <RolesPanel serverId={state.data.id} adapter={rolesAdapter} />
           <Pressable
-            ref={memberRolesEntry}
+            ref={ownershipEntry}
             accessibilityRole="button"
-            accessibilityLabel="Roles de miembros"
-            accessibilityState={{ expanded: showMemberRoles }}
-            onPress={() => setShowMemberRoles(true)}
-            style={({ pressed }) => [
-              styles.button,
-              styles.primary,
-              pressed && styles.pressed,
-            ]}>
-            <Text style={styles.buttonText}>Roles de miembros</Text>
+            accessibilityLabel="Transferir propiedad"
+            onPress={() => setShowOwnershipTransfer(true)}
+            style={styles.button}>
+            <Text style={styles.buttonText}>Transferir propiedad</Text>
           </Pressable>
-          {showMemberRoles && (
-            <MemberRolesPanel
-              serverId={state.data.id}
-              adapter={memberRolesAdapter}
-              profileNamesReader={profileNamesReader ?? getMobileProfileNamesReader()}
-              onClose={closeMemberRoles}
-            />
-          )}
-          {ownershipTransfersAdapter && (
-            <Pressable
-              ref={ownershipTransferEntry}
-              accessibilityRole="button"
-              accessibilityLabel="Transferir propiedad"
-              onPress={() => setShowOwnershipTransfer(true)}
-              style={({ pressed }) => [styles.button, pressed && styles.pressed]}>
-              <Text style={styles.buttonText}>Transferir propiedad</Text>
-            </Pressable>
-          )}
-          {showOwnershipTransfer && ownershipTransfersAdapter && (
+          {showOwnershipTransfer && (
             <OwnershipTransferPanel
               serverId={state.data.id}
               ownerMembershipId={state.data.ownerMembershipId}
-              adapter={ownershipTransfersAdapter}
-              membersAdapter={memberRolesAdapter}
-              profileNamesReader={profileNamesReader ?? getMobileProfileNamesReader()}
+              adapter={props.ownershipTransfersAdapter}
+              membersAdapter={props.memberRolesAdapter ?? mobileRolesAdapter}
+              profileNamesReader={
+                props.profileNamesReader ?? getMobileProfileNamesReader()
+              }
               refreshServer={async () => state.retry()}
               onClose={closeOwnershipTransfer}
             />
           )}
-          <ModerationPanel
-            serverId={state.data.id}
-            enabled={state.data.canBanMembers === true && !state.error}
-            refreshNavigation={state.retry}
-          />
-          <InvitationsPanel serverId={state.data.id} />
-          <ServerButton
-            title="Crear canal"
-            primary
-            onPress={() => {
-              setConfirmation('');
-              setCreatingCategory(false);
-              setCreatingChannel(true);
-            }}
-          />
-          {state.data.canDeleteChannels && (
-            <ServerButton
-              title="Crear categoría"
-              primary
-              accessibilityLabel="Crear categoría"
-              onPress={() => {
-                setConfirmation('');
-                setCreatingChannel(false);
-                setCreatingCategory(true);
-              }}
-            />
-          )}
-          {Boolean(confirmation) && (
-            <Text accessibilityRole="alert" style={styles.success}>
-              {confirmation}
-            </Text>
-          )}
-          {creatingChannel && (
-            <CreateChannelForm
-              serverId={state.data.id}
-              adapter={mobileServersAdapter}
-              cancel={() => setCreatingChannel(false)}
-              created={channel => {
-                setCreatingChannel(false);
-                setConfirmation(`Canal ${channel.name} creado.`);
-                state.retry();
-              }}
-            />
-          )}
-          {creatingCategory && (
-            <CreateCategoryForm
-              serverId={state.data.id}
-              cancel={() => setCreatingCategory(false)}
-              created={category => {
-                setCreatingCategory(false);
-                setConfirmation(`Categoría ${category.name} creada.`);
-                state.retry();
-              }}
-            />
-          )}
-          {deletingChannel && (
-            <DeleteChannelConfirmation
-              key={deletingChannel.id}
-              serverId={state.data.id}
-              channel={deletingChannel}
-              adapter={mobileServersAdapter}
-              cancel={() => setDeletingChannel(null)}
-              refresh={() => {
-                setDeletingChannel(null);
-                state.retry();
-              }}
-              deleted={() => {
-                setDeletedIds(ids => [...ids, deletingChannel.id]);
-                setDeletingChannel(null);
-                setConfirmation(
-                  `Canal ${deletingChannel.name} retirado. Su historial se está borrando.`,
-                );
-                state.retry();
-              }}
-            />
-          )}
-          {editingChannel && (
-            <EditChannelForm
-              key={editingChannel.id}
-              serverId={state.data.id}
-              channel={editingChannel}
-              adapter={mobileServersAdapter}
-              cancel={() => setEditingChannel(null)}
-              updated={channel => {
-                setEditingChannel(null);
-                setConfirmation(`Canal ${channel.name} actualizado.`);
-                state.retry();
-              }}
-            />
-          )}
-          {movingChannel && (
-            <MoveChannelPanel
-              serverId={state.data.id}
-              channel={movingChannel}
-              categories={state.data.categories ?? []}
-              cancel={() => setMovingChannel(null)}
-              moved={channel => {
-                setMovingChannel(null);
-                setConfirmation(`Canal ${channel.name} movido.`);
-                state.retry();
-              }}
-            />
-          )}
-          {presence.pageCount > 1 && (
-            <View>
-              <ServerButton
-                title="Canales de voz anteriores"
-                disabled={presence.page === 0}
-                onPress={() => presence.setPage(presence.page - 1)}
-              />
-              <Text style={styles.hint}>
-                Grupo {presence.page + 1} de {presence.pageCount}
-              </Text>
-              <ServerButton
-                title="Canales de voz siguientes"
-                disabled={presence.page + 1 === presence.pageCount}
-                onPress={() => presence.setPage(presence.page + 1)}
-              />
-            </View>
-          )}
-          {!state.data.channels.length && !state.data.categories.length && (
-            <Text accessibilityLiveRegion="polite" style={styles.text}>
-              No hay canales disponibles.
-            </Text>
-          )}
-          {(state.data.channels.length || state.data.categories.length
-            ? [{ id: null, name: 'General' }, ...(state.data.categories ?? [])]
-            : []
-          ).map(category => (
-            <View key={category.id ?? 'general'} style={styles.channelGroup}>
-              <Text accessibilityRole="header" style={styles.eyebrow}>
-                {category.name}
-              </Text>
-              {state.data?.channels
-                .filter(
-                  channel =>
-                    (channel.categoryId ?? null) === category.id &&
-                    !deletedIds.includes(channel.id) &&
-                    (channel.kind !== 'voice' ||
-                      presence.visibleIds.includes(channel.id)),
-                )
-                .map(channel => (
-                  <MobileChannelEntry
-                    disabled={state.stale}
-                    key={channel.id}
-                    channel={channel}
-                    unread={Boolean(
-                      channel.kind === 'text' &&
-                      unread.snapshots[id]?.unreadChannelIds.includes(channel.id),
-                    )}
-                    canManageChannels={Boolean(state.data?.canDeleteChannels)}
-                    openChannel={openChannel}
-                    edit={() => {
-                      setConfirmation('');
-                      setEditingChannel(channel);
-                    }}
-                    move={() => {
-                      setConfirmation('');
-                      setMovingChannel(channel);
-                    }}
-                    remove={() => {
-                      setConfirmation('');
-                      setDeletingChannel(channel);
-                    }}
-                    presence={presence}
-                    voicePresenceAdapter={voicePresenceAdapter}
-                  />
-                ))}
-            </View>
-          ))}
         </>
       )}
-    </KeyboardAwareScrollView>
-  );
-}
-
-function CategoryNameField({ form }: { form: ReturnType<typeof useCreateCategory> }) {
-  return (
-    <>
-      <Text nativeID="category-name-label" style={styles.fieldLabel}>
-        Nombre de la categoría
-      </Text>
-      <TextInput
-        accessibilityLabel="Nombre de la categoría"
-        accessibilityLabelledBy="category-name-label"
-        accessibilityHint="Hasta 100 caracteres"
-        value={form.name}
-        onChangeText={form.setName}
-        editable={!form.busy}
-        placeholder="Por ejemplo, Equipo"
-        placeholderTextColor="#A6A6B8"
-        style={[styles.input, Boolean(form.nameError) && styles.invalid]}
-      />
-      <Text style={styles.hint}>Hasta 100 caracteres.</Text>
-      {Boolean(form.nameError) && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {form.nameError}
-        </Text>
+      {state.data && (
+        <>
+          <View
+            style={[{ flex: 1 }, section && { display: 'none' }]}
+            importantForAccessibility={section ? 'no-hide-descendants' : 'auto'}>
+            <KeyboardAwareScrollView
+              contentContainerStyle={[styles.content, { padding: 12 }]}>
+              <ServerDetailHeading
+                {...props}
+                server={state.data}
+                unread={unread}
+                select={select}
+              />
+              <ServerChannelNavigation
+                server={state.data}
+                stale={state.stale}
+                deletedIds={deletedIds}
+                presence={presence}
+                unread={unread.snapshots[props.id]}
+                open={props.openChannel}
+                voicePresenceAdapter={props.voicePresenceAdapter}
+              />
+            </KeyboardAwareScrollView>
+          </View>
+          <ServerAdministration {...props} model={model} server={state.data} />
+        </>
       )}
-    </>
+    </View>
   );
 }
 
-function CreateCategoryForm({
-  serverId,
-  cancel,
-  created,
-}: {
-  serverId: string;
-  cancel: () => void;
-  created: (category: ServerDetail['categories'][number]) => void;
+function ServerAdministration({
+  model,
+  server,
+  ...props
+}: ServerDetailsProps & {
+  model: ReturnType<typeof useServerDetailsWorkspace>;
+  server: ServerDetail;
 }) {
-  const form = useCreateCategory(serverId, created, mobileServersAdapter);
+  const { state, section, select, deletedIds, setDeletedIds } = model;
   return (
-    <View style={styles.channelForm}>
-      <Text style={styles.eyebrow}>NUEVA CATEGORÍA</Text>
-      <Text accessibilityRole="header" style={styles.subtitle}>
-        Crear una categoría
-      </Text>
-      <CategoryNameField form={form} />
-      {Boolean(form.error) && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {form.error}
-        </Text>
-      )}
-      <View style={styles.formActions}>
-        <ServerButton title="Cancelar" disabled={form.busy} onPress={cancel} />
-        <ServerButton
-          title={form.busy ? 'Creando categoría…' : 'Confirmar creación de categoría'}
-          primary
-          disabled={form.busy}
-          onPress={() => void form.submit()}
+    <ServerManagement
+      serverName={server.name}
+      backEnabled={!props.navigationExpanded}
+      active={section}
+      select={select}
+      channels={
+        <ChannelManagementBoard
+          server={{
+            ...server,
+            channels: server.channels.filter(channel => !deletedIds.includes(channel.id)),
+          }}
+          stale={state.stale}
+          refresh={state.retry}
+          open={props.openChannel}
+          deleted={id => setDeletedIds(ids => [...ids, id])}
         />
+      }
+      roles={
+        <RolesPanel
+          serverId={props.id}
+          adapter={props.rolesAdapter ?? mobileRolesAdapter}
+          assignmentsAdapter={props.memberRolesAdapter ?? mobileRolesAdapter}
+          namesReader={props.profileNamesReader ?? getMobileProfileNamesReader()}
+        />
+      }
+      members={
+        <MemberRolesPanel
+          serverId={props.id}
+          adapter={props.memberRolesAdapter ?? mobileRolesAdapter}
+          profileNamesReader={props.profileNamesReader ?? getMobileProfileNamesReader()}
+          onClose={() => select(undefined)}
+        />
+      }
+      invitations={<InvitationsPanel serverId={props.id} />}
+      moderation={
+        <ModerationPanel
+          serverId={props.id}
+          enabled={server.canBanMembers === true && !state.error}
+          refreshNavigation={state.retry}
+        />
+      }
+    />
+  );
+}
+
+function ServerDetailHeading({
+  server,
+  unread,
+  select,
+}: ServerDetailsProps & {
+  server: ServerDetail;
+  unread: ReturnType<typeof useServerUnreadSnapshots>;
+  select: (section: ManagementSection) => void;
+}) {
+  return (
+    <View
+      style={[
+        styles.detailHeader,
+        { paddingBottom: 12, borderBottomWidth: 1, borderColor: '#2C3044' },
+      ]}>
+      <ServerIcon
+        key={server.iconUrl ?? server.name}
+        name={server.name}
+        uri={server.iconUrl}
+        containerStyle={styles.detailIcon}
+        textStyle={styles.detailIconText}
+      />
+      <View style={styles.detailIdentity}>
+        <Text accessibilityRole="header" style={admin.title}>
+          {server.name}
+        </Text>
+        <Text style={styles.hint}>Canales del servidor</Text>
+        <Text style={styles.hint}>Propietario actual: {server.ownerMembershipId}</Text>
+        {unread.snapshots[server.id]?.hasUnread && (
+          <UnreadBadge
+            label="Sin leer"
+            accessibilityLabel={`Actividad sin leer en ${server.name}`}
+          />
+        )}
       </View>
-    </View>
-  );
-}
-
-function MoveDestinationControls({
-  categories,
-  placement,
-  cancel,
-}: {
-  categories: ServerDetail['categories'];
-  placement: ReturnType<typeof useMoveChannel>;
-  cancel: () => void;
-}) {
-  return (
-    <View style={styles.formActions}>
-      <ServerButton
-        title="Mover a General"
-        disabled={placement.busy}
-        onPress={() => void placement.move(null)}
+      <IconButton
+        icon="settings"
+        label="Administrar servidor"
+        onPress={() => select('channels')}
       />
-      {categories.map(category => (
-        <ServerButton
-          key={category.id}
-          title={`Mover a ${category.name}`}
-          primary
-          disabled={placement.busy}
-          onPress={() => void placement.move(category.id)}
-        />
-      ))}
-      <ServerButton title="Cancelar" disabled={placement.busy} onPress={cancel} />
     </View>
   );
 }
 
-function MoveChannelPanel({
-  serverId,
-  channel,
-  categories,
-  cancel,
-  moved,
+function ServerChannelNavigation({
+  server,
+  stale,
+  deletedIds,
+  presence,
+  unread,
+  open,
+  voicePresenceAdapter,
 }: {
-  serverId: string;
-  channel: ServerChannel;
-  categories: ServerDetail['categories'];
-  cancel: () => void;
-  moved: (channel: ServerChannel) => void;
+  server: ServerDetail;
+  stale: boolean;
+  deletedIds: readonly string[];
+  presence: ReturnType<typeof useVoicePresence>;
+  unread?: ServerUnreadSnapshot;
+  open: (id: string) => void;
+  voicePresenceAdapter?: VoicePresenceAdapter;
 }) {
-  const placement = useMoveChannel(serverId, channel, moved, mobileServersAdapter);
   return (
-    <View style={styles.channelForm}>
-      <Text style={styles.eyebrow}>ORGANIZAR CANAL</Text>
-      <Text accessibilityRole="header" style={styles.subtitle}>
-        Mover {channel.name}
-      </Text>
-      <Text style={styles.text}>
-        Elegí General para dejar el canal fuera de una categoría.
-      </Text>
-      {Boolean(placement.error) && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {placement.error}
-        </Text>
+    <View style={admin.workspace}>
+      {presence.pageCount > 1 && (
+        <View style={admin.wrap}>
+          <ServerButton
+            title="Voz anterior"
+            disabled={presence.page === 0}
+            onPress={() => presence.setPage(presence.page - 1)}
+          />
+          <ServerButton
+            title="Voz siguiente"
+            disabled={presence.page + 1 === presence.pageCount}
+            onPress={() => presence.setPage(presence.page + 1)}
+          />
+        </View>
       )}
-      <MoveDestinationControls
-        categories={categories}
-        placement={placement}
-        cancel={cancel}
-      />
+      {!server.channels.length && !server.categories.length && (
+        <Text style={styles.text}>No hay canales disponibles.</Text>
+      )}
+      {[{ id: null, name: 'General' }, ...server.categories].map(category => (
+        <View key={category.id ?? 'general'} style={styles.channelGroup}>
+          <Text accessibilityRole="header" style={styles.eyebrow}>
+            {category.name}
+          </Text>
+          {server.channels
+            .filter(
+              channel =>
+                (channel.categoryId ?? null) === category.id &&
+                !deletedIds.includes(channel.id) &&
+                (channel.kind !== 'voice' || presence.visibleIds.includes(channel.id)),
+            )
+            .map(channel => (
+              <MobileChannelEntry
+                key={channel.id}
+                channel={channel}
+                disabled={stale}
+                unread={Boolean(
+                  channel.kind === 'text' &&
+                  unread?.unreadChannelIds.includes(channel.id),
+                )}
+                canManageChannels={false}
+                managementDisabled={stale}
+                openChannel={open}
+                edit={() => undefined}
+                move={() => undefined}
+                remove={() => undefined}
+                presence={presence}
+                voicePresenceAdapter={voicePresenceAdapter}
+              />
+            ))}
+        </View>
+      ))}
     </View>
   );
 }
@@ -679,12 +538,14 @@ function MoveChannelPanel({
 export function ChannelRoute({
   serverId,
   channelId,
+  topInset,
   messagesAdapter,
   unreadAdapter,
   back,
 }: {
   serverId: string;
   channelId: string;
+  topInset?: number;
   messagesAdapter: ChannelMessagesAdapter;
   unreadAdapter?: UnreadAdapter;
   back: () => void;
@@ -714,6 +575,7 @@ export function ChannelRoute({
       <>
         <ReadFeedback {...state} />
         <ChannelConversation
+          topInset={topInset}
           serverName={state.data.name}
           serverId={serverId}
           channelName={channel.name}
@@ -754,14 +616,21 @@ function ServerCard({
   unread?: ServerUnreadSnapshot;
 }) {
   return (
-    <View style={styles.card}>
-      <ServerIcon
-        key={server.iconUrl ?? server.name}
-        name={server.name}
-        uri={server.iconUrl}
-        containerStyle={styles.cover}
-        textStyle={styles.initials}
-      />
+    <DashboardReveal stage={420} ordinaryEntrance style={styles.card}>
+      <View style={styles.cover}>
+        <View
+          pointerEvents="none"
+          importantForAccessibility="no-hide-descendants"
+          style={styles.coverOrbit}
+        />
+        <ServerIcon
+          key={server.iconUrl ?? server.name}
+          name={server.name}
+          uri={server.iconUrl}
+          containerStyle={styles.communityIcon}
+          textStyle={styles.initials}
+        />
+      </View>
       <View style={styles.cardBody}>
         <Text accessibilityRole="header" style={styles.subtitle}>
           {server.name}
@@ -772,40 +641,30 @@ function ServerCard({
             accessibilityLabel={`Actividad sin leer en ${server.name}`}
           />
         ) : null}
-        <Text style={styles.hint}>Tu espacio de texto y voz</Text>
         <ServerButton
-          title={`Abrir ${server.name}`}
+          title="Abrir servidor"
           accessibilityLabel={`Abrir ${server.name}${
             unread?.hasUnread ? ', actividad sin leer' : ''
           }`}
           onPress={() => open(server.id)}
         />
       </View>
-    </View>
+    </DashboardReveal>
   );
 }
 
 type UnreadFeedbackProps = Readonly<{
   loading: boolean;
   error: string;
-  retry: () => void;
   active: boolean;
   health: ReturnType<typeof useServerUnreadSnapshots>['health'];
 }>;
 
-function UnreadFeedback({ loading, error, retry, active, health }: UnreadFeedbackProps) {
-  if (!active) return null;
+function UnreadFeedback({ loading, error, active, health }: UnreadFeedbackProps) {
+  if (!active || (health === 'live' && !error)) return null;
   return (
     <View style={[styles.unreadFeedback, Boolean(error) && styles.errorBox]}>
       <UnreadFeedbackStatus loading={loading} error={error} health={health} />
-      <ServerButton
-        title={unreadRefreshTitle(error, loading)}
-        accessibilityLabel={
-          error ? 'Reintentar actividad sin leer' : 'Actualizar actividad sin leer'
-        }
-        disabled={loading}
-        onPress={retry}
-      />
     </View>
   );
 }
@@ -817,7 +676,7 @@ function UnreadFeedbackStatus({
 }: Pick<UnreadFeedbackProps, 'loading' | 'error' | 'health'>) {
   return (
     <>
-      {loading && (
+      {loading && health === 'loading' && (
         <View accessibilityLiveRegion="polite" style={styles.unreadFeedback}>
           <ActivityIndicator color="#ABA8FF" />
           <Text style={styles.text}>Actualizando actividad sin leer…</Text>
@@ -843,12 +702,6 @@ function UnreadFeedbackStatus({
   );
 }
 
-function unreadRefreshTitle(error: string, loading: boolean) {
-  if (error) return 'Reintentar indicadores';
-  if (loading) return 'Actualizando indicadores…';
-  return 'Actualizar indicadores';
-}
-
 function MarkAllRead({
   markingAll,
   markAllError,
@@ -870,21 +723,6 @@ function MarkAllRead({
         </Text>
       )}
     </View>
-  );
-}
-
-/**
- * The shared server hooks fetch on mount. Ignore the route's first focus event
- * so it does not duplicate that read, then refresh after server navigation
- * returns to the foreground.
- */
-function useRefreshAfterFirstFocus(refresh: () => void) {
-  const focusedOnce = useRef(false);
-  useFocusEffect(
-    useCallback(() => {
-      if (focusedOnce.current) refresh();
-      else focusedOnce.current = true;
-    }, [refresh]),
   );
 }
 

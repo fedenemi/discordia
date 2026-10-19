@@ -1,3 +1,7 @@
+import {
+  expandServerRail,
+  openServerManagement,
+} from '../../test/serverManagement';
 import { testRolesAdapter } from '../../test/rolesAdapter';
 import {
   cleanup,
@@ -36,6 +40,7 @@ const serverDetail: ServerDetail = {
   id: '10000000-0000-4000-8000-000000000001',
   name: 'La Taberna',
   ownerMembershipId: '12000000-0000-4000-8000-000000000001',
+  orderVersion: '1',
   canDeleteChannels: true,
   categories: [],
   channels: [
@@ -43,12 +48,14 @@ const serverDetail: ServerDetail = {
       id: '11000000-0000-4000-8000-000000000001',
       name: 'general',
       kind: 'text' as const,
+      position: 0,
       version: 1,
     },
     {
       id: '11000000-0000-4000-8000-000000000003',
       name: 'general-voice',
       kind: 'voice' as const,
+      position: 1,
       version: 1,
     },
   ],
@@ -108,7 +115,50 @@ function show(
   );
 }
 function click(name: string) {
-  fireEvent.click(screen.getByRole('button', { name }));
+  if (document.querySelector('dialog[data-state="closed"]'))
+    fireEvent.transitionEnd(
+      document.querySelector('dialog[data-state="closed"]')!,
+      { propertyName: 'opacity' },
+    );
+  if (
+    name === 'Crear servidor desde la barra lateral' &&
+    document.querySelector('dialog[data-state="closed"]')
+  )
+    fireEvent.transitionEnd(
+      document.querySelector('dialog[data-state="closed"]')!,
+      { propertyName: 'opacity' },
+    );
+  if (name === '＋ Crear canal') name = 'Crear canal en General';
+  if (name === '＋ Crear categoría') name = 'Crear sección';
+  if (name === '← Volver') name = 'Cerrar creación de servidor';
+  if (name === 'Elegir imagen') {
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: /^(Elegir|Cambiar) imagen del servidor/,
+      }),
+    );
+    return;
+  }
+  if (name === 'Cambiar servidor' && !screen.queryByRole('button', { name })) {
+    expandServerRail();
+    return;
+  }
+  if (name.startsWith('← ')) {
+    window.history.replaceState(
+      null,
+      '',
+      '/home' + window.location.hash.replace(/\/channel\/.+$/, ''),
+    );
+    fireEvent.popState(window);
+    return;
+  }
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: name.startsWith('Ir a ')
+        ? new RegExp(`^${name}(?:, mensajes sin leer)?$`)
+        : name,
+    }),
+  );
 }
 
 describe('Optional Web server icon (DIS-265)', () => {
@@ -122,7 +172,9 @@ describe('Optional Web server icon (DIS-265)', () => {
   }
 
   function picker() {
-    const button = screen.getByRole('button', { name: 'Elegir imagen' });
+    const button = screen.getByRole('button', {
+      name: /^(Elegir|Cambiar) imagen del servidor/,
+    });
     const input = button
       .closest('form')
       ?.querySelector<HTMLInputElement>('input[type="file"]');
@@ -150,7 +202,7 @@ describe('Optional Web server icon (DIS-265)', () => {
     );
     const adapter = service();
     show(adapter);
-    click('＋ Crear servidor');
+    click('Crear servidor desde la barra lateral');
     expect(picker().type).toBe('file');
     select(new File(['first'], 'first.png', { type: 'image/png' }));
     expect(document.querySelector('img[src="blob:first"]')).not.toBeNull();
@@ -166,7 +218,7 @@ describe('Optional Web server icon (DIS-265)', () => {
     expect(adapter.create).not.toHaveBeenCalled();
   });
 
-  it('releases a selected preview when leaving the creation form', () => {
+  it('releases a selected preview when leaving the creation form', async () => {
     const revoke = vi.fn();
     vi.stubGlobal(
       'URL',
@@ -176,20 +228,24 @@ describe('Optional Web server icon (DIS-265)', () => {
       },
     );
     show(service());
-    click('＋ Crear servidor');
+    click('Crear servidor desde la barra lateral');
     select(new File(['fixture'], 'icon.png', { type: 'image/png' }));
     click('Cancelar');
-    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:owned');
+    await waitFor(() =>
+      expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:owned'),
+    );
   });
 
   it('creates with initials when the image is omitted or removed', async () => {
     const adapter = service();
     show(adapter);
-    click('＋ Crear servidor');
+    click('Crear servidor desde la barra lateral');
     fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
       target: { value: 'La Taberna' },
     });
-    expect(screen.getByText('LA')).toBeInTheDocument();
+    expect(
+      screen.getByRole('dialog').querySelector('.server-initials'),
+    ).toBeInTheDocument();
     click('Crear servidor');
     await screen.findByRole('heading', { name: 'La Taberna' });
     expect(adapter.create).toHaveBeenCalledWith(
@@ -215,7 +271,7 @@ describe('Optional Web server icon (DIS-265)', () => {
       );
       const adapter = service();
       show(adapter);
-      click('＋ Crear servidor');
+      click('Crear servidor desde la barra lateral');
       select(file);
       fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
         target: { value: 'La Taberna' },
@@ -247,7 +303,7 @@ describe('Optional Web server icon (DIS-265)', () => {
     );
     const adapter = service();
     show(adapter);
-    click('＋ Crear servidor');
+    click('Crear servidor desde la barra lateral');
     fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
       target: { value: 'La Taberna' },
     });
@@ -274,7 +330,7 @@ describe('Optional Web server icon (DIS-265)', () => {
     const adapter = service();
     adapter.create.mockRejectedValueOnce(new Error('private-provider-secret'));
     show(adapter);
-    click('＋ Crear servidor');
+    click('Crear servidor desde la barra lateral');
     fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
       target: { value: 'La Taberna' },
     });
@@ -299,17 +355,24 @@ describe('Optional Web server icon (DIS-265)', () => {
     });
     adapter.open.mockResolvedValue({ ...serverDetail, iconUrl });
     show(adapter);
-    await screen.findByRole('button', { name: 'Abrir La Taberna' });
-    const cardImage = document.querySelector(`img[src="${iconUrl}"]`);
+    await screen.findByRole('button', {
+      name: /^Ir a La Taberna(?:, mensajes sin leer)?$/,
+    });
+    const cardImage = screen
+      .getByRole('complementary')
+      .querySelector(`img[src="${iconUrl}"]`);
     expect(cardImage).not.toBeNull();
     fireEvent.error(cardImage!);
-    expect(screen.getByText('LA')).toBeInTheDocument();
-    click('Abrir La Taberna');
+    expect(
+      screen.getByRole('complementary').querySelector('.server-initials'),
+    ).toBeInTheDocument();
+    click('Ir a La Taberna');
     await screen.findByRole('heading', { name: 'La Taberna' });
-    const detailImage = document.querySelector(`img[src="${iconUrl}"]`);
-    expect(detailImage).not.toBeNull();
-    fireEvent.error(detailImage!);
-    expect(screen.getByText('LA')).toBeInTheDocument();
+    expect(
+      screen
+        .getByRole('button', { name: /Ir a La Taberna/ })
+        .querySelector('.server-initials'),
+    ).not.toBeNull();
   });
 });
 
@@ -341,7 +404,7 @@ describe('Server UI journey', () => {
           : [],
     }));
     show(adapter, undefined, { readServer }, live.adapter);
-    await screen.findByRole('button', { name: 'Abrir Otra comunidad' });
+    await screen.findByRole('button', { name: 'Ir a Otra comunidad' });
     await waitForScopes(live, [
       serverDetail.id,
       '10000000-0000-4000-8000-000000000002',
@@ -356,7 +419,11 @@ describe('Server UI journey', () => {
     await act(async () =>
       live.invalidate('1', '10000000-0000-4000-8000-000000000002'),
     );
-    expect(await screen.findByText('Actividad sin leer')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', {
+        name: /^Ir a .*, mensajes sin leer$/,
+      }),
+    ).toBeInTheDocument();
     expect(readServer).toHaveBeenCalledTimes(3);
     expect(adapter.list).toHaveBeenCalledTimes(1);
     expect(live.adapter.connect).toHaveBeenCalledTimes(1);
@@ -373,6 +440,8 @@ describe('Server UI journey', () => {
           id: '11000000-0000-4000-8000-000000000002',
           name: 'noticias',
           kind: 'text' as const,
+          position: 2,
+          version: 1,
         },
       ],
     };
@@ -393,17 +462,26 @@ describe('Server UI journey', () => {
         : [],
     }));
     show(adapter, undefined, { readServer }, live.adapter);
-    await screen.findByRole('button', { name: 'Abrir La Taberna' });
+    await screen.findByRole('button', {
+      name: /^Ir a La Taberna(?:, mensajes sin leer)?$/,
+    });
     await waitForScopes(live, [serverDetail.id]);
     await act(async () => {
       live.ready();
       live.heartbeat();
     });
     await waitFor(() => expect(readServer).toHaveBeenCalledTimes(1));
-    click('Abrir La Taberna');
+    click('Ir a La Taberna');
     await screen.findByRole('heading', { name: 'La Taberna' });
     click('Abrir canal general');
     await screen.findByRole('heading', { name: '# general' });
+    expect(
+      screen.getByRole('button', { name: 'Abrir canal general' }),
+    ).toHaveAttribute('aria-current', 'page');
+    expect(
+      screen.getByRole('button', { name: 'Abrir canal noticias' }),
+    ).toBeEnabled();
+    expect(adapter.open).toHaveBeenCalledTimes(1);
     unread = true;
     await act(async () => live.invalidate('1', serverDetail.id));
     await waitFor(() => expect(readServer).toHaveBeenCalledTimes(2));
@@ -417,7 +495,9 @@ describe('Server UI journey', () => {
     expect(
       screen.getByRole('button', { name: 'Abrir canal de voz general-voice' }),
     ).toBeEnabled();
-    expect(screen.getByText('Actividad sin leer')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /^Ir a .*, mensajes sin leer$/ }),
+    ).toBeInTheDocument();
     expect(live.adapter.connect).toHaveBeenCalledTimes(1);
     expect(live.attempts[0].connection.close).not.toHaveBeenCalled();
   });
@@ -454,14 +534,16 @@ describe('Server UI journey', () => {
           : [],
     }));
     show(adapter, undefined, { readServer }, live.adapter);
-    await screen.findByRole('button', { name: 'Abrir La Taberna' });
+    await screen.findByRole('button', {
+      name: /^Ir a La Taberna(?:, mensajes sin leer)?$/,
+    });
     await waitForScopes(live, [serverDetail.id]);
     await act(async () => {
       live.ready();
       live.heartbeat();
     });
-    click('Cargar más servidores');
-    await screen.findByRole('button', { name: 'Abrir Otra comunidad' });
+    click('Cargar más servidores en la barra lateral');
+    await screen.findByRole('button', { name: 'Ir a Otra comunidad' });
     await waitForScopes(live, [
       serverDetail.id,
       '10000000-0000-4000-8000-000000000002',
@@ -469,7 +551,11 @@ describe('Server UI journey', () => {
     await act(async () => live.ready());
     firstUnread = true;
     await act(async () => live.invalidate('1', serverDetail.id));
-    expect(await screen.findByText('Actividad sin leer')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', {
+        name: /^Ir a .*, mensajes sin leer$/,
+      }),
+    ).toBeInTheDocument();
     expect(live.adapter.connect).toHaveBeenCalledTimes(1);
   });
 
@@ -492,13 +578,16 @@ describe('Server UI journey', () => {
       })
       .mockRejectedValue(new UnreadError('service_unavailable'));
     show(adapter, undefined, { readServer }, live.adapter);
-    await screen.findByRole('button', { name: 'Abrir La Taberna' });
+    await screen.findByRole('button', {
+      name: /^Ir a La Taberna(?:, mensajes sin leer)?$/,
+    });
     await waitForScopes(live, [serverDetail.id]);
     await act(async () => {
       live.ready();
       live.heartbeat();
     });
-    await screen.findByText('Actividad sin leer');
+    await screen.findByRole('button', { name: /^Ir a .*, mensajes sin leer$/ });
+    click('Expandir barra lateral');
     await act(async () => live.recover('1'));
     await waitFor(() =>
       expect(
@@ -507,9 +596,11 @@ describe('Server UI journey', () => {
           .some((node) => /desactualiz|recuper/i.test(node.textContent ?? '')),
       ).toBe(true),
     );
-    expect(screen.getByText('Actividad sin leer')).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: /Abrir La Taberna/ }),
+      screen.getByRole('button', { name: /^Ir a .*, mensajes sin leer$/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Ir a La Taberna/ }),
     ).toBeEnabled();
     await act(async () =>
       live.emit({
@@ -520,9 +611,11 @@ describe('Server UI journey', () => {
       }),
     );
     await waitFor(() =>
-      expect(screen.queryByText('Actividad sin leer')).toBeNull(),
+      expect(
+        screen.queryByRole('button', { name: /^Ir a .*, mensajes sin leer$/ }),
+      ).toBeNull(),
     );
-    click('Abrir La Taberna');
+    click('Ir a La Taberna');
     expect(
       await screen.findByRole('heading', { name: 'La Taberna' }),
     ).toBeInTheDocument();
@@ -558,33 +651,43 @@ describe('Server UI journey', () => {
       throw new UnreadError('service_unavailable');
     });
     show(adapter, undefined, { readServer, markAll }, live.adapter);
-    await screen.findByRole('button', { name: 'Abrir La Taberna' });
+    await screen.findByRole('button', {
+      name: /^Ir a La Taberna(?:, mensajes sin leer)?$/,
+    });
     await waitForScopes(live, [serverDetail.id]);
     await act(async () => {
       live.ready();
       live.heartbeat();
     });
-    await screen.findByText('Actividad sin leer');
+    await screen.findByRole('button', { name: /^Ir a .*, mensajes sin leer$/ });
+    click('Expandir barra lateral');
     click('Marcar todo como leído');
     await screen.findByText(/No pudimos terminar de marcar todo/);
     await waitFor(() =>
-      expect(screen.queryByText('Actividad sin leer')).toBeNull(),
+      expect(
+        screen.queryByRole('button', { name: /^Ir a .*, mensajes sin leer$/ }),
+      ).toBeNull(),
     );
     await act(async () => live.invalidate('1', serverDetail.id));
-    expect(await screen.findByText('Actividad sin leer')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', {
+        name: /^Ir a .*, mensajes sin leer$/,
+      }),
+    ).toBeInTheDocument();
     expect(
       screen.getByText(/No pudimos terminar de marcar todo/),
     ).toBeInTheDocument();
   });
   it('creates from an empty list, opens default channels and navigates back', async () => {
     show();
-    expect(screen.getByRole('status')).toBeInTheDocument();
-    await screen.findByText('Tu comunidad empieza acá');
-    click('Crear mi primer servidor');
-    click('Crear servidor');
     expect(
-      screen.getByText('Ingresá un nombre para el servidor.'),
+      within(screen.getByRole('complementary')).getByRole('status'),
     ).toBeInTheDocument();
+    await screen.findByText('Empezá a conversar');
+    click('Crear servidor desde la barra lateral');
+    expect(
+      screen.getByRole('button', { name: 'Crear servidor' }),
+    ).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
       target: { value: 'La Taberna' },
     });
@@ -596,25 +699,32 @@ describe('Server UI journey', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('general')).toBeInTheDocument();
     expect(screen.getByText('general-voice')).toBeInTheDocument();
-    click('← Mis servidores');
+    click('Cambiar servidor');
     click(
       await screen
-        .findByRole('button', { name: 'Abrir La Taberna' })
+        .findByRole('button', {
+          name: /^Ir a La Taberna(?:, mensajes sin leer)?$/,
+        })
         .then((button) => button.getAttribute('aria-label')!),
     );
     await screen.findByRole('heading', { name: 'La Taberna' });
     window.history.replaceState(null, '', '/home');
     fireEvent.popState(window);
-    await screen.findByRole('heading', { name: 'Mis servidores' });
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    expect(screen.queryByText('Empezá a conversar')).toBeNull();
+    click('Crear servidor desde la barra lateral');
+    click('Cancelar');
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    expect(screen.queryByText('Empezá a conversar')).toBeNull();
   });
   it('allows canceling creation without adding a server', async () => {
     show();
-    click('＋ Crear servidor');
+    click('Crear servidor desde la barra lateral');
     click('Cancelar');
-    await screen.findByText('Tu comunidad empieza acá');
-    click('＋ Crear servidor');
-    click('← Mis servidores');
-    await screen.findByRole('heading', { name: 'Mis servidores' });
+    await screen.findByText('Empezá a conversar');
+    click('Crear servidor desde la barra lateral');
+    click('← Volver');
+    await screen.findByRole('heading', { name: 'Empezá a conversar' });
   });
   it('retains the name after a failed create and allows a successful retry', async () => {
     const adapter = {
@@ -625,7 +735,7 @@ describe('Server UI journey', () => {
         .mockImplementation(mockServersAdapter.create),
     };
     show(adapter);
-    click('＋ Crear servidor');
+    click('Crear servidor desde la barra lateral');
     fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
       target: { value: 'Comunidad' },
     });
@@ -648,24 +758,23 @@ describe('Server UI journey', () => {
     show(adapter);
     click(
       await screen
-        .findByRole('button', { name: 'Reintentar' })
-        .then((button) => button.textContent!),
+        .findByRole('button', { name: 'Reintentar cargar servidores' })
+        .then((button) => button.getAttribute('aria-label')!),
     );
-    await screen.findByText('Tu comunidad empieza acá');
+    await screen.findByText('Empezá a conversar');
     window.history.pushState(null, '', '/home#server/missing');
     fireEvent.popState(window);
     await screen.findByText('Este servidor no está disponible.');
-    click('← Mis servidores');
-    await waitFor(() =>
-      expect(
-        screen.getByRole('heading', { name: 'Mis servidores' }),
-      ).toBeInTheDocument(),
-    );
+    click('Cambiar servidor');
+    expect(
+      screen.getByRole('button', { name: 'Contraer barra lateral' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Empezá a conversar')).toBeNull();
   });
   it('opens a text channel, validates the composer and sends one message', async () => {
     show();
-    await screen.findByText('Tu comunidad empieza acá');
-    click('Crear mi primer servidor');
+    await screen.findByText('Empezá a conversar');
+    click('Crear servidor desde la barra lateral');
     fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
       target: { value: 'Comunidad' },
     });
@@ -674,22 +783,24 @@ describe('Server UI journey', () => {
     click('Abrir canal general');
     await screen.findByRole('heading', { name: '# general' });
     await screen.findByText('Conectado');
-    click('Enviar mensaje');
     expect(
-      screen.getByText('Escribí un mensaje antes de enviarlo.'),
-    ).toBeInTheDocument();
+      screen.getByRole('button', { name: 'Enviar mensaje' }),
+    ).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Mensaje para #general'), {
       target: { value: 'Hola desde Web' },
     });
     click('Enviar mensaje');
-    expect(screen.getByRole('button', { name: 'Enviando…' })).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'Enviando mensaje' }),
+    ).toBeDisabled();
     expect(await screen.findByText('Hola desde Web')).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByLabelText('Mensaje para #general')).toHaveValue(''),
     );
     expect(screen.getAllByText('Hola desde Web')).toHaveLength(1);
-    click('← Comunidad');
-    await screen.findByRole('heading', { name: 'Comunidad' });
+    expect(
+      screen.getByRole('button', { name: 'Abrir canal general' }),
+    ).toHaveAttribute('aria-current', 'page');
   });
 
   it('opens voice as an explicit action from the existing channel navigation', async () => {
@@ -703,21 +814,22 @@ describe('Server UI journey', () => {
     show(adapter);
     click(
       await screen
-        .findByRole('button', { name: 'Abrir La Taberna' })
+        .findByRole('button', {
+          name: /^Ir a La Taberna(?:, mensajes sin leer)?$/,
+        })
         .then((button) => button.getAttribute('aria-label')!),
     );
     await screen.findByRole('heading', { name: 'La Taberna' });
     click('Abrir canal de voz general-voice');
     expect(
-      await screen.findByRole('heading', { name: 'general-voice' }),
+      await screen.findByRole('heading', { name: 'general-voice', level: 1 }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: 'Unirme a voz' }),
     ).toBeInTheDocument();
-    click('← La Taberna');
     expect(
-      await screen.findByRole('heading', { name: 'La Taberna' }),
-    ).toBeInTheDocument();
+      screen.getByRole('button', { name: 'Abrir canal de voz general-voice' }),
+    ).toHaveAttribute('aria-current', 'page');
   });
 
   it('keeps the draft when the channel denies sending', async () => {
@@ -725,12 +837,14 @@ describe('Server UI journey', () => {
       id: '10000000-0000-4000-8000-000000000001',
       name: 'Servidor',
       ownerMembershipId: '12000000-0000-4000-8000-000000000001',
+      orderVersion: '1',
       categories: [],
       channels: [
         {
           id: '11000000-0000-4000-8000-000000000001',
           name: 'general',
           kind: 'text' as const,
+          position: 0,
           version: 1,
         },
       ],
@@ -746,6 +860,7 @@ describe('Server UI journey', () => {
       createChannel: vi.fn(),
       updateChannel: vi.fn(),
       moveChannel: vi.fn(),
+      reorderNavigation: vi.fn(),
       deleteChannel: vi.fn().mockResolvedValue(undefined),
     };
     const messagesAdapter: ChannelMessagesWithHistoryAdapter = {
@@ -768,7 +883,7 @@ describe('Server UI journey', () => {
     show(serversAdapter, messagesAdapter);
     click(
       await screen
-        .findByRole('button', { name: 'Abrir Servidor' })
+        .findByRole('button', { name: 'Ir a Servidor' })
         .then((button) => button.getAttribute('aria-label')!),
     );
     await screen.findByRole('heading', { name: 'Servidor' });
@@ -813,34 +928,38 @@ describe('Server UI journey', () => {
         }),
     };
     show(adapter);
-    await screen.findByRole('button', { name: 'Abrir La Taberna' });
-    click('Cargar más servidores');
-    await screen.findByRole('button', { name: 'Abrir Otra comunidad' });
+    await screen.findByRole('button', {
+      name: /^Ir a La Taberna(?:, mensajes sin leer)?$/,
+    });
+    click('Cargar más servidores en la barra lateral');
+    await screen.findByRole('button', { name: 'Ir a Otra comunidad' });
     expect(
-      screen.queryByRole('button', { name: 'Cargar más servidores' }),
+      screen.queryByRole('button', {
+        name: 'Cargar más servidores en la barra lateral',
+      }),
     ).toBeNull();
   });
   it('creates text or voice channels and refreshes the visible list', async () => {
     show();
-    await screen.findByText('Tu comunidad empieza acá');
-    click('＋ Crear servidor');
+    await screen.findByText('Empezá a conversar');
+    click('Crear servidor desde la barra lateral');
     fireEvent.change(screen.getByLabelText('Nombre del servidor'), {
       target: { value: 'La Taberna' },
     });
     click('Crear servidor');
     await screen.findByRole('heading', { name: 'La Taberna' });
 
+    openServerManagement('Canales');
+
     click('＋ Crear canal');
     click('Crear canal');
     expect(
       screen.getByText('Ingresá un nombre para el canal.'),
     ).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Nombre del canal'), {
+    fireEvent.change(screen.getByLabelText('Nombre', { selector: 'input' }), {
       target: { value: ' Noticias ' },
     });
-    fireEvent.change(screen.getByLabelText('Tipo de canal'), {
-      target: { value: 'voice' },
-    });
+    fireEvent.click(screen.getByRole('switch', { name: 'Canal de voz' }));
     fireEvent.change(screen.getByLabelText('Tema (opcional)'), {
       target: { value: ' Novedades de la comunidad ' },
     });
@@ -851,7 +970,11 @@ describe('Server UI journey', () => {
     expect(
       await screen.findByText('Canal noticias creado.'),
     ).toBeInTheDocument();
-    expect(await screen.findByText('noticias')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', {
+        name: 'Abrir canal de voz noticias',
+      }),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole('heading', { name: 'General' }),
     ).toBeInTheDocument();
@@ -873,19 +996,20 @@ describe('Server UI journey', () => {
     );
     show(adapter);
     await screen.findByRole('heading', { name: 'La Taberna' });
+    openServerManagement('Canales');
     click('＋ Crear canal');
-    fireEvent.change(screen.getByLabelText('Nombre del canal'), {
+    fireEvent.change(screen.getByLabelText('Nombre', { selector: 'input' }), {
       target: { value: 'noticias' },
     });
     click('Crear canal');
     expect(
       await screen.findByText('Ya existe un canal con ese nombre.'),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText('Nombre del canal')).toHaveValue('noticias');
+    expect(screen.getByLabelText('Nombre', { selector: 'input' })).toHaveValue(
+      'noticias',
+    );
     click('Cancelar');
-    expect(
-      screen.queryByRole('heading', { name: 'Crear un canal' }),
-    ).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Nuevo canal' })).toBeNull();
   });
   it('shows aggregate server and channel unread indicators', async () => {
     const adapter: ServersAdapter = {
@@ -910,17 +1034,25 @@ describe('Server UI journey', () => {
       })),
     };
     show(adapter, undefined, unreadAdapter);
-    expect(await screen.findByText('Actividad sin leer')).toBeInTheDocument();
-    click('Abrir La Taberna');
+    expect(
+      await screen.findByRole('button', {
+        name: /^Ir a .*, mensajes sin leer$/,
+      }),
+    ).toBeInTheDocument();
+    click('Ir a La Taberna');
     expect(await screen.findByText('Sin leer')).toBeInTheDocument();
-    expect(screen.getAllByText('Actividad sin leer')).toHaveLength(1);
+    expect(
+      screen.getByRole('button', {
+        name: /Ir a La Taberna, mensajes sin leer/,
+      }),
+    ).toBeInTheDocument();
     expect(unreadAdapter.readServer).toHaveBeenCalledWith(
       serverDetail.id,
       expect.any(AbortSignal),
     );
   });
 
-  it('updates indicators while the server list remains open', async () => {
+  it('updates indicators from backend events without manual polling', async () => {
     const adapter: ServersAdapter = {
       ...mockServersAdapter,
       list: vi.fn().mockResolvedValue({
@@ -946,19 +1078,28 @@ describe('Server UI journey', () => {
         hasUnread: true,
         unreadChannelIds: ['11000000-0000-4000-8000-000000000001'],
       });
-    show(adapter, undefined, { readServer });
+    setActiveSession(session);
+    const live = liveHarness();
+    show(adapter, undefined, { readServer }, live.adapter);
+    await waitForScopes(live, [serverDetail.id]);
+    await act(async () => {
+      live.ready();
+      live.heartbeat();
+    });
     await waitFor(() => expect(readServer).toHaveBeenCalledTimes(1));
-    await waitFor(() =>
-      expect(
-        screen.getByRole('button', { name: 'Actualizar indicadores' }),
-      ).toBeEnabled(),
-    );
-    click('Actualizar indicadores');
-    expect(await screen.findByText('Actividad sin leer')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Actualizar indicadores/ }),
+    ).toBeNull();
+    await act(async () => live.invalidate('1', serverDetail.id));
+    expect(
+      await screen.findByRole('button', {
+        name: /^Ir a .*, mensajes sin leer$/,
+      }),
+    ).toBeInTheDocument();
     expect(readServer).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps server navigation available when unread state fails and retries', async () => {
+  it('keeps server navigation available when unread state fails without manual reads', async () => {
     const adapter: ServersAdapter = {
       ...mockServersAdapter,
       list: vi.fn().mockResolvedValue({
@@ -981,19 +1122,19 @@ describe('Server UI journey', () => {
         unreadChannelIds: [],
       });
     show(adapter, undefined, { readServer });
+    click('Expandir barra lateral');
     expect(
-      await screen.findByText('No pudimos consultar la actividad sin leer.'),
+      await screen.findByText(/No pudimos consultar la actividad sin leer/),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: 'Abrir La Taberna' }),
+      screen.getByRole('button', {
+        name: /^Ir a La Taberna(?:, mensajes sin leer)?$/,
+      }),
     ).toBeEnabled();
-    click('Reintentar indicadores');
-    await waitFor(() => expect(readServer).toHaveBeenCalledTimes(2));
-    await waitFor(() =>
-      expect(
-        screen.queryByText('No pudimos consultar la actividad sin leer.'),
-      ).toBeNull(),
-    );
+    expect(
+      screen.queryByRole('button', { name: /Reintentar indicadores/ }),
+    ).toBeNull();
+    expect(readServer).toHaveBeenCalledTimes(1);
   });
 
   it('shows deletion only when Servers grants the current capability', async () => {
@@ -1020,20 +1161,26 @@ describe('Server UI journey', () => {
       screen.queryByRole('button', { name: '＋ Crear categoría' }),
     ).toBeNull();
     expect(screen.queryByLabelText('Categoría de general')).toBeNull();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Mover canal general hacia abajo',
+      }),
+    ).toBeNull();
   });
 
   it('renders General first and preserves category and channel order from Servers', async () => {
     const ordered = {
       ...serverDetail,
       categories: [
-        { id: 'category-2', name: 'Proyectos' },
-        { id: 'category-1', name: 'Equipo' },
+        { id: 'category-2', name: 'Proyectos', position: 0 },
+        { id: 'category-1', name: 'Equipo', position: 1 },
       ],
       channels: [
         {
           id: 'general-voice',
           name: 'Sala general',
           kind: 'voice' as const,
+          position: 0,
           version: 1,
         },
         {
@@ -1041,6 +1188,7 @@ describe('Server UI journey', () => {
           name: 'Entrega',
           kind: 'text' as const,
           categoryId: 'category-2',
+          position: 0,
           version: 2,
         },
         {
@@ -1048,6 +1196,7 @@ describe('Server UI journey', () => {
           name: 'Diseño',
           kind: 'voice' as const,
           categoryId: 'category-2',
+          position: 1,
           version: 4,
         },
         {
@@ -1055,6 +1204,7 @@ describe('Server UI journey', () => {
           name: 'Coordinación',
           kind: 'text' as const,
           categoryId: 'category-1',
+          position: 0,
           version: 3,
         },
       ],
@@ -1068,9 +1218,9 @@ describe('Server UI journey', () => {
     await screen.findByRole('heading', { name: 'La Taberna' });
 
     expect(
-      screen
+      within(screen.getByRole('complementary', { name: 'Canales' }))
         .getAllByRole('heading', { level: 2 })
-        .map((node) => node.textContent),
+        .map((node) => node.textContent?.replace(/^›/, '')),
     ).toEqual(['General', 'Proyectos', 'Equipo']);
     expect(
       screen
@@ -1085,6 +1235,103 @@ describe('Server UI journey', () => {
     ]);
   });
 
+  it('keeps the visible order until Servers acknowledges it and then reloads categories', async () => {
+    let current: ServerDetail = {
+      ...serverDetail,
+      categories: [
+        { id: 'category-1', name: 'Equipo', position: 0 },
+        { id: 'category-2', name: 'Proyectos', position: 1 },
+      ],
+    };
+    let acknowledge!: (
+      result: Awaited<ReturnType<ServersAdapter['reorderNavigation']>>,
+    ) => void;
+    const reorderNavigation = vi
+      .fn<ServersAdapter['reorderNavigation']>()
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            acknowledge = resolve;
+          }),
+      );
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi.fn(async () => current),
+      reorderNavigation,
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    openServerManagement('Canales');
+
+    click('Mover categoría Equipo hacia abajo');
+    expect(
+      within(document.querySelector('.channel-board')!)
+        .getAllByRole('heading', { level: 4 })
+        .map((node) => node.textContent?.replace(/^›/, '')),
+    ).toEqual(['General', 'Equipo', 'Proyectos']);
+    expect(screen.getByText('Guardando el nuevo orden…')).toBeInTheDocument();
+    expect(reorderNavigation).toHaveBeenCalledExactlyOnceWith(serverDetail.id, {
+      resourceType: 'category',
+      resourceId: 'category-1',
+      position: 1,
+      orderVersion: '1',
+    });
+
+    current = {
+      ...current,
+      orderVersion: '2',
+      categories: [
+        { id: 'category-2', name: 'Proyectos', position: 0 },
+        { id: 'category-1', name: 'Equipo', position: 1 },
+      ],
+    };
+    await act(async () =>
+      acknowledge({
+        resourceType: 'category',
+        resourceId: 'category-1',
+        categoryId: null,
+        position: 1,
+        orderVersion: '2',
+      }),
+    );
+    await waitFor(() => expect(adapter.open).toHaveBeenCalledTimes(2));
+    expect(
+      within(document.querySelector('.channel-board')!)
+        .getAllByRole('heading', { level: 4 })
+        .map((node) => node.textContent?.replace(/^›/, '')),
+    ).toEqual(['General', 'Proyectos', 'Equipo']);
+  });
+
+  it('retains the rendered channel order and explains a rejected reorder', async () => {
+    const adapter: ServersAdapter = {
+      ...mockServersAdapter,
+      open: vi.fn().mockResolvedValue(serverDetail),
+      reorderNavigation: vi
+        .fn<ServersAdapter['reorderNavigation']>()
+        .mockRejectedValue(
+          new ServerError(
+            'El orden cambió en otro dispositivo. Actualizá la lista antes de intentar de nuevo.',
+          ),
+        ),
+    };
+    window.history.replaceState(null, '', '/home#server/server-1');
+    show(adapter);
+    await screen.findByRole('heading', { name: 'La Taberna' });
+    openServerManagement('Canales');
+    click('Mover canal general hacia abajo');
+    expect(
+      await screen.findByText(/El orden cambió en otro dispositivo/),
+    ).toHaveAttribute('role', 'alert');
+    expect(adapter.open).toHaveBeenCalledTimes(1);
+    expect(
+      within(document.querySelector('.channel-board')!)
+        .getAllByRole('button')
+        .map((node) => node.getAttribute('aria-label'))
+        .filter((label) => label?.startsWith('Abrir canal')),
+    ).toEqual(['Abrir canal general', 'Abrir canal de voz general-voice']);
+  });
+
   it('retains category input after failure and refreshes after creation', async () => {
     let current = serverDetail;
     const createCategory = vi
@@ -1093,7 +1340,7 @@ describe('Server UI journey', () => {
         new ServerError('Ya existe una categoría con ese nombre.'),
       )
       .mockImplementation(async (_serverId, name) => {
-        const category = { id: 'category-1', name: name.trim() };
+        const category = { id: 'category-1', name: name.trim(), position: 0 };
         current = { ...current, categories: [category] };
         return category;
       });
@@ -1105,24 +1352,25 @@ describe('Server UI journey', () => {
     window.history.replaceState(null, '', '/home#server/server-1');
     show(adapter);
     await screen.findByRole('heading', { name: 'La Taberna' });
+    openServerManagement('Canales');
     click('＋ Crear categoría');
-    click('Crear categoría');
+    click('Crear sección');
     expect(
       screen.getByText('Ingresá un nombre para la categoría.'),
     ).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Nombre de la categoría'), {
+    fireEvent.change(screen.getByLabelText('Nombre de la sección'), {
       target: { value: 'Equipo Creativo' },
     });
-    click('Crear categoría');
+    click('Crear sección');
     expect(
       await screen.findByText('Ya existe una categoría con ese nombre.'),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText('Nombre de la categoría')).toHaveValue(
+    expect(screen.getByLabelText('Nombre de la sección')).toHaveValue(
       'Equipo Creativo',
     );
-    click('Crear categoría');
+    click('Crear sección');
     expect(
-      await screen.findByText('Categoría Equipo Creativo creada.'),
+      await screen.findByText('Sección Equipo Creativo creada.'),
     ).toBeInTheDocument();
     expect(
       await screen.findByRole('heading', { name: 'Equipo Creativo' }),
@@ -1131,79 +1379,90 @@ describe('Server UI journey', () => {
     expect(adapter.open).toHaveBeenCalledTimes(2);
   });
 
-  it('moves a channel to a category and back to General using refreshed versions', async () => {
-    const category = { id: 'category-1', name: 'Equipo' };
+  it('moves a channel to a category and back to General using refreshed order revisions', async () => {
+    const category = { id: 'category-1', name: 'Equipo', position: 0 };
     let current: ServerDetail = {
       ...serverDetail,
       categories: [category],
       channels: [{ ...serverDetail.channels[0], version: 1 }],
     };
-    const moveChannel = vi
-      .fn<ServersAdapter['moveChannel']>()
-      .mockImplementation(async (_serverId, channelId, categoryId, version) => {
+    const reorderNavigation = vi
+      .fn<ServersAdapter['reorderNavigation']>()
+      .mockImplementation(async (_serverId, input) => {
         const previous = current.channels.find(
-          (channel) => channel.id === channelId,
+          (channel) => channel.id === input.resourceId,
         )!;
+        if (input.resourceType !== 'channel') {
+          throw new Error('Expected a channel ordering command');
+        }
+        const orderVersion = (BigInt(current.orderVersion) + 1n).toString();
         const moved = {
           id: previous.id,
           name: previous.name,
           kind: previous.kind,
           ...(previous.topic ? { topic: previous.topic } : {}),
-          ...(categoryId ? { categoryId } : {}),
-          version: version + 1,
+          ...(input.categoryId ? { categoryId: input.categoryId } : {}),
+          position: input.position,
+          version: previous.version + 1,
         };
-        current = { ...current, channels: [moved] };
-        return moved;
+        current = { ...current, orderVersion, channels: [moved] };
+        return {
+          resourceType: 'channel',
+          resourceId: moved.id,
+          categoryId: input.categoryId,
+          position: input.position,
+          orderVersion,
+        };
       });
     const adapter: ServersAdapter = {
       ...mockServersAdapter,
       open: vi.fn(async () => current),
-      moveChannel,
+      reorderNavigation,
     };
     window.history.replaceState(null, '', '/home#server/server-1');
     show(adapter);
     await screen.findByRole('heading', { name: 'La Taberna' });
 
+    openServerManagement('Canales');
+    const board = within(document.querySelector('.channel-board')!);
+    click('Mover canal general');
     fireEvent.change(screen.getByLabelText('Categoría de general'), {
       target: { value: category.id },
     });
     await waitFor(() =>
-      expect(moveChannel).toHaveBeenLastCalledWith(
-        serverDetail.id,
-        serverDetail.channels[0].id,
-        category.id,
-        1,
-      ),
+      expect(reorderNavigation).toHaveBeenLastCalledWith(serverDetail.id, {
+        resourceType: 'channel',
+        resourceId: serverDetail.channels[0].id,
+        categoryId: category.id,
+        position: 0,
+        orderVersion: '1',
+      }),
     );
     await waitFor(() => expect(adapter.open).toHaveBeenCalledTimes(2));
-    expect(screen.getByLabelText('Categoría de general')).toHaveValue(
-      category.id,
-    );
     expect(
       within(
-        screen
-          .getByRole('heading', { name: category.name })
-          .closest('section')!,
+        board.getByRole('heading', { name: category.name }).closest('section')!,
       ).getByText('general'),
     ).toBeInTheDocument();
 
+    click('Mover canal general');
     fireEvent.change(screen.getByLabelText('Categoría de general'), {
       target: { value: '' },
     });
     await waitFor(() =>
-      expect(moveChannel).toHaveBeenLastCalledWith(
-        serverDetail.id,
-        serverDetail.channels[0].id,
-        null,
-        2,
-      ),
+      expect(reorderNavigation).toHaveBeenLastCalledWith(serverDetail.id, {
+        resourceType: 'channel',
+        resourceId: serverDetail.channels[0].id,
+        categoryId: null,
+        position: 0,
+        orderVersion: '2',
+      }),
     );
     await waitFor(() => expect(adapter.open).toHaveBeenCalledTimes(3));
-    expect(screen.getByLabelText('Categoría de general')).toHaveValue('');
     expect(
       within(
-        screen.getByRole('heading', { name: 'General' }).closest('section')!,
-      ).getByText('general'),
+        board.getByRole('heading', { name: 'General' }).closest('section')!,
+      ).getByRole('button', { name: 'Abrir canal general' }),
     ).toBeInTheDocument();
   });
   it('requires explicit confirmation and removes an accepted deletion from navigation', async () => {
@@ -1226,12 +1485,15 @@ describe('Server UI journey', () => {
     );
     show(adapter);
     await screen.findByRole('heading', { name: 'La Taberna' });
+    openServerManagement('Canales');
     click('Eliminar canal de texto general');
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      'historial se borrará en segundo plano',
-    );
+    expect(
+      screen.getByRole('region', { name: '¿Eliminar #general?' }),
+    ).toHaveTextContent('historial se borrará en segundo plano');
     click('Cancelar');
     expect(adapter.deleteChannel).not.toHaveBeenCalled();
+
+    openServerManagement('Canales');
 
     click('Eliminar canal de texto general');
     click('Eliminar canal');
@@ -1253,7 +1515,7 @@ describe('Server UI journey', () => {
     ).toBeInTheDocument();
     expect(screen.queryByText('general')).toBeNull();
     expect(
-      screen.getByRole('heading', { name: 'La Taberna' }),
+      screen.getByRole('heading', { name: 'Administrar servidor' }),
     ).toBeInTheDocument();
     expect(adapter.deleteChannel).toHaveBeenCalledExactlyOnceWith(
       '10000000-0000-4000-8000-000000000001',
@@ -1281,6 +1543,7 @@ describe('Server UI journey', () => {
     );
     show(adapter);
     await screen.findByRole('heading', { name: 'La Taberna' });
+    openServerManagement('Canales');
     click('Eliminar canal de texto general');
     fireEvent.change(screen.getByLabelText('Escribí general para confirmar'), {
       target: { value: 'general' },
@@ -1330,18 +1593,21 @@ describe('Server UI journey', () => {
     window.history.replaceState(null, '', `/home#server/${serverDetail.id}`);
     show(adapter);
     await screen.findByRole('heading', { name: 'La Taberna' });
+    openServerManagement('Canales');
     click('Editar canal de texto general');
     expect(
-      screen.getByRole('heading', { name: 'Editar general' }),
+      screen.getByRole('heading', { name: 'Editar canal' }),
     ).toBeInTheDocument();
     click('Cancelar');
-    expect(
-      screen.queryByRole('heading', { name: 'Editar general' }),
-    ).toBeNull();
+    await waitFor(() =>
+      expect(document.querySelector('.channel-edit-dialog')).toBeNull(),
+    );
     expect(adapter.updateChannel).not.toHaveBeenCalled();
 
+    openServerManagement('Canales');
+
     click('Editar canal de texto general');
-    fireEvent.change(screen.getByLabelText('Nombre del canal'), {
+    fireEvent.change(screen.getByLabelText('Nombre', { selector: 'input' }), {
       target: { value: 'anuncios' },
     });
     fireEvent.change(screen.getByLabelText('Tema (opcional)'), {
@@ -1361,4 +1627,46 @@ describe('Server UI journey', () => {
       },
     );
   });
+});
+
+it('shares the list with a persistent rail and retains dashboard content while expanded', async () => {
+  const adapter = {
+    ...mockServersAdapter,
+    list: vi
+      .fn()
+      .mockResolvedValue({ servers: [serverDetail], nextCursor: null }),
+  };
+  show(adapter);
+  const entry = await screen.findByRole('button', {
+    name: /^Ir a La Taberna(?:, mensajes sin leer)?$/,
+  });
+  const rail = screen.getByRole('complementary', {
+    name: 'Navegación principal',
+  });
+  const create = within(rail).getByRole('button', {
+    name: 'Crear servidor desde la barra lateral',
+  });
+  expect(create.closest('nav')).toBeNull();
+  fireEvent.click(
+    within(rail).getByRole('button', { name: 'Expandir barra lateral' }),
+  );
+  expect(document.querySelector('main')).toHaveAttribute('inert');
+  expect(
+    within(rail).getByRole('button', { name: 'Editar perfil' }),
+  ).toBeVisible();
+  fireEvent.keyDown(
+    within(rail).getByRole('button', { name: 'Contraer barra lateral' }),
+    { key: 'Escape' },
+  );
+  expect(document.querySelector('main')).not.toHaveAttribute('inert');
+  expect(
+    screen.getByRole('button', {
+      name: /^Ir a La Taberna(?:, mensajes sin leer)?$/,
+    }),
+  ).toBe(entry);
+  expect(adapter.list).toHaveBeenCalledOnce();
+  fireEvent.click(create);
+  expect(
+    screen.getByRole('heading', { name: 'Crear servidor' }),
+  ).toBeInTheDocument();
 });

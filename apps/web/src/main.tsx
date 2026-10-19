@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import {
   clearActiveSession,
   createGatewayProfileNamesReader,
+  createGatewayProfileSummariesReader,
   createGatewayRolesAdapter,
   createGatewayModerationAdapter,
   createGatewayLogin,
@@ -23,6 +24,7 @@ import {
 } from '@discordia/shared';
 
 import { App } from './App';
+import { RegistrationEnergyProvider } from './features/auth/RegistrationEnergy';
 import { consumeInvitationToken } from './features/auth/routing';
 import { loadWebConfig } from './core/config';
 import { createWebProfileUpdater } from './core/webProfileUpdater';
@@ -58,6 +60,8 @@ const gatewayServersAdapter = createWebServersAdapter(apiBaseUrl);
 const gatewayOwnershipTransfersAdapter =
   createWebOwnershipTransfersAdapter(apiBaseUrl);
 const gatewayRolesAdapter = createGatewayRolesAdapter({ apiBaseUrl });
+const gatewayProfileSummariesReader =
+  createGatewayProfileSummariesReader(apiBaseUrl);
 const gatewayProfileNamesReader = createGatewayProfileNamesReader(apiBaseUrl);
 const gatewayModerationAdapter = createGatewayModerationAdapter({ apiBaseUrl });
 const gatewayProfileReader = createGatewayProfileReader(apiBaseUrl);
@@ -108,28 +112,31 @@ async function start(rootElement: HTMLElement) {
         liveAdapter={webUnreadLiveAdapter}
       >
         <WebUnreadLifecycle />
-        <App
-          login={login}
-          register={register}
-          logout={logout}
-          refreshSession={refreshSession}
-          recoveryAdapter={gatewayPasswordRecovery}
-          profileReader={gatewayProfileReader}
-          profileUpdater={gatewayProfileUpdater}
-          serversAdapter={gatewayServersAdapter}
-          rolesAdapter={gatewayRolesAdapter}
-          roleMemberNamesReader={gatewayProfileNamesReader}
-          memberRolesAdapter={gatewayRolesAdapter}
-          profileNamesReader={gatewayProfileNamesReader}
-          moderationAdapter={gatewayModerationAdapter}
-          messagesAdapter={webChannelMessagesAdapter}
-          voicePresenceAdapter={webVoicePresenceAdapter}
-          invitationsAdapter={gatewayInvitationsAdapter}
-          unreadAdapter={gatewayUnreadAdapter}
-          redeemInvitation={redeemInvitation}
-          ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
-          initialInviteToken={initialInviteToken}
-        />
+        <RegistrationEnergyProvider>
+          <App
+            login={login}
+            register={register}
+            logout={logout}
+            refreshSession={refreshSession}
+            recoveryAdapter={gatewayPasswordRecovery}
+            profileReader={gatewayProfileReader}
+            profileUpdater={gatewayProfileUpdater}
+            serversAdapter={gatewayServersAdapter}
+            rolesAdapter={gatewayRolesAdapter}
+            roleMemberNamesReader={gatewayProfileNamesReader}
+            memberRolesAdapter={gatewayRolesAdapter}
+            profileNamesReader={gatewayProfileNamesReader}
+            profileSummariesReader={gatewayProfileSummariesReader}
+            moderationAdapter={gatewayModerationAdapter}
+            messagesAdapter={webChannelMessagesAdapter}
+            voicePresenceAdapter={webVoicePresenceAdapter}
+            invitationsAdapter={gatewayInvitationsAdapter}
+            unreadAdapter={gatewayUnreadAdapter}
+            ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
+            redeemInvitation={redeemInvitation}
+            initialInviteToken={initialInviteToken}
+          />
+        </RegistrationEnergyProvider>
       </NotificationSessionProvider>
     </StrictMode>,
   );

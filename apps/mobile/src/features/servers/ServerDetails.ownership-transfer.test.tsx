@@ -45,7 +45,8 @@ vi.mock('expo-image-picker', () => ({
   requestMediaLibraryPermissionsAsync: vi.fn(),
   launchImageLibraryAsync: vi.fn(),
 }));
-vi.mock('react-native', () => {
+vi.mock('react-native', async () => {
+  const { nativePresentation } = await import('../../../tests/nativePresentation');
   function host(name: string) {
     return function Host({
       children,
@@ -55,6 +56,7 @@ vi.mock('react-native', () => {
     };
   }
   return {
+    ...nativePresentation,
     ActivityIndicator: host('ActivityIndicator'),
     FlatList: host('FlatList'),
     Image: host('Image'),
@@ -81,6 +83,7 @@ const detail = (ownerMembership: string): ServerDetail => ({
   id: serverId,
   name: 'Ownership community',
   ownerMembershipId: ownerMembership,
+  orderVersion: '1',
   categories: [],
   channels: [],
 });

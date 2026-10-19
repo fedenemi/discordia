@@ -1,11 +1,20 @@
+import { ServerRail } from './ServerRail';
+import { VoiceSessionProvider } from '../voice/VoiceSession';
+import { useServerRail } from './useServerRail';
 import { useEffect, useRef, useState } from 'react';
 import {
+  useServerList,
+  useOwnProfile,
+  useServerUnreadSnapshots,
+  type ProfileReader,
   type AuthenticatedUser,
   type ServersAdapter,
   type RoleMembersAdapter,
   type RolesAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
+  type ProfileSummariesReader,
+  refreshProfileSummaries,
   type ModerationAdapter,
   type InvitationsAdapter,
   type UnreadAdapter,
@@ -15,17 +24,20 @@ import {
   type VoicePresenceAdapter,
   type OwnershipTransfersAdapter,
 } from '@discordia/shared';
-import {
-  ServerList,
-  ServerDetails,
-  CreateServer,
-  ChannelRoute,
-} from './ServerViews';
+import { ServerDetails } from './ServerViews';
+import { CreateServer } from './CreateServer';
 import './servers.css';
+import './workspace.css';
+import './community-lounge.css';
+import { useRegistrationDashboardReveal } from '../auth/RegistrationEnergy';
+import './dashboard-reveal.css';
 
 type Props = Readonly<{
   user: AuthenticatedUser;
+  profileReader?: ProfileReader;
   profile: () => void;
+  initialServerId?: string;
+  rememberServer?: (id: string) => void;
   logout: () => void;
   logoutBusy: boolean;
   logoutError: string;
@@ -34,6 +46,7 @@ type Props = Readonly<{
   roleMemberNamesReader?: ProfileNamesReader;
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
+  profileSummariesReader?: ProfileSummariesReader;
   moderationAdapter?: ModerationAdapter;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
@@ -43,10 +56,56 @@ type Props = Readonly<{
   ownershipTransfersAdapter?: OwnershipTransfersAdapter;
 }>;
 
-function useServerNavigation() {
-  const [page, setPage] = useState(() => window.location.hash.slice(1));
+/** Welcome screens only introduce selection during the current login. Remember
+ * each server's channel so rail selection and old history entries cannot return
+ * to its introduction. Profile and creation overlay this owner without replacing
+ * its active conversation or draft; only real workspace navigation changes page.
+ */
+function useServerNavigation(
+  initialServerId?: string,
+  rememberServer?: (id: string) => void,
+) {
+  const lastServer = useRef(initialServerId);
+  const lastChannels = useRef(new Map<string, string>());
+  const [creating, setCreating] = useState(
+    () =>
+      window.location.pathname === '/home' &&
+      window.location.hash === '#create',
+  );
+  const [page, setPage] = useState(
+    () =>
+      (window.location.pathname === '/home' &&
+      window.location.hash !== '#create'
+        ? window.location.hash.slice(1)
+        : '') || (initialServerId ? `server/${initialServerId}` : ''),
+  );
+  function resolve(next: string) {
+    if (!next && lastServer.current) next = `server/${lastServer.current}`;
+    const id = next.match(/^server\/([^/]+)/)?.[1];
+    if (id) {
+      lastServer.current = id;
+      rememberServer?.(id);
+      const channel = next.match(/^server\/[^/]+\/channel\/([^/]+)$/)?.[1];
+      if (channel) lastChannels.current.set(id, channel);
+      else if (next === `server/${id}` && lastChannels.current.has(id))
+        return `server/${id}/channel/${lastChannels.current.get(id)}`;
+    }
+    return next;
+  }
   useEffect(() => {
-    const update = () => setPage(window.location.hash.slice(1));
+    const update = () => {
+      // Profile is a modal route over this mounted workspace. Its fragment must
+      // not replace the active conversation, draft, or server navigation owner.
+      if (window.location.pathname !== '/home') return;
+      const creating = window.location.hash === '#create';
+      setCreating(creating);
+      if (creating) return;
+      const next = resolve(window.location.hash.slice(1));
+      if (window.location.hash.slice(1) !== next && next)
+        window.history.replaceState(null, '', `/home#${next}`);
+      setPage(next);
+    };
+    update();
     window.addEventListener('popstate', update);
     window.addEventListener('hashchange', update);
     return () => {
@@ -55,27 +114,65 @@ function useServerNavigation() {
     };
   }, []);
   function navigate(next: string, replace = false) {
+    next = resolve(next);
+    // Replace the introduction when entering its first channel; previous bare
+    // server entries are also resolved above when reached through browser Back.
+    if (next.startsWith(`${page}/channel/`)) replace = true;
     window.history[replace ? 'replaceState' : 'pushState'](
       null,
       '',
       `/home${next ? `#${next}` : ''}`,
     );
-    setPage(next);
+    setCreating(next === 'create');
+    if (next !== 'create') setPage(next);
   }
-  return { page, navigate };
+  return { page, navigate, creating };
 }
 
-export function ServersScreen({
+export function ServersScreen(props: Props) {
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible') refreshProfileSummaries();
+    };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
+  const navigation = useServerNavigation(
+    props.initialServerId,
+    props.rememberServer,
+  );
+  return (
+    <VoiceSessionProvider
+      refreshSession={props.refreshSession}
+      openChannel={(target) =>
+        navigation.navigate(
+          `server/${target.serverId}/channel/${target.channelId}`,
+        )
+      }
+    >
+      <ServersWorkspace {...props} navigation={navigation} />
+    </VoiceSessionProvider>
+  );
+}
+
+function ServersWorkspace({
   user,
+  profileReader,
   profile,
   logout,
   logoutBusy,
   logoutError,
+  navigation,
   adapter = mockServersAdapter,
   rolesAdapter,
   roleMemberNamesReader,
   memberRolesAdapter,
   profileNamesReader,
+  profileSummariesReader,
   moderationAdapter,
   messagesAdapter,
   invitationsAdapter,
@@ -83,109 +180,119 @@ export function ServersScreen({
   voicePresenceAdapter,
   refreshSession,
   ownershipTransfersAdapter,
-}: Props) {
-  const { page, navigate } = useServerNavigation();
-  const content = useRef<HTMLElement>(null);
+}: Props & { navigation: ReturnType<typeof useServerNavigation> }) {
+  const { page, navigate, creating } = navigation;
+  // Keep the creation owner alive until the shared dialog finishes its exit.
+  // Reopening during that exit retains the current draft and interrupts dismissal.
+  const [creationPresent, setCreationPresent] = useState(creating);
   useEffect(() => {
+    if (creating) setCreationPresent(true);
+  }, [creating]);
+  const list = useServerList(adapter);
+  const ownProfile = useOwnProfile(profileReader);
+  const unread = useServerUnreadSnapshots(
+    list.data.map((server) => server.id),
+    unreadAdapter,
+  );
+  const rail = useServerRail(page);
+  const { phase, cancel } = useRegistrationDashboardReveal();
+  useEffect(() => {
+    if (page) cancel();
+  }, [page, cancel]);
+  const content = useRef<HTMLElement>(null);
+  const focusedPage = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (rail.expanded || focusedPage.current === page) return;
     content.current?.focus();
-  }, [page]);
+    focusedPage.current = page;
+  }, [page, rail.expanded]);
   const channelMatch = page.match(/^server\/([^/]+)\/channel\/([^/]+)$/);
   return (
-    <div className="servers-shell">
-      <ServerSidebar
-        user={user}
-        logout={logout}
-        logoutBusy={logoutBusy}
-        logoutError={logoutError}
-        home={() => navigate('')}
-        profile={profile}
-      />
-      <main className="servers-content" ref={content} tabIndex={-1}>
-        {channelMatch ? (
-          <ChannelRoute
-            key={page}
-            serverId={channelMatch[1]}
-            channelId={channelMatch[2]}
-            serversAdapter={adapter}
-            messagesAdapter={messagesAdapter}
-            unreadAdapter={unreadAdapter}
-            refreshSession={refreshSession}
-            back={() => navigate(`server/${channelMatch[1]}`)}
-          />
-        ) : page === 'create' ? (
-          <CreateServer
-            adapter={adapter}
-            cancel={() => navigate('')}
-            created={(server) => navigate(`server/${server.id}`, true)}
-          />
-        ) : page.startsWith('server/') ? (
-          <ServerDetails
-            key={page}
-            id={page.slice(7)}
-            adapter={adapter}
-            rolesAdapter={rolesAdapter}
-            roleMemberNamesReader={roleMemberNamesReader}
-            memberRolesAdapter={memberRolesAdapter}
-            profileNamesReader={profileNamesReader}
-            moderationAdapter={moderationAdapter}
-            back={() => navigate('')}
-            openChannel={(channelId) =>
-              navigate(`${page}/channel/${channelId}`)
-            }
-            invitationsAdapter={invitationsAdapter}
-            unreadAdapter={unreadAdapter}
-            voicePresenceAdapter={voicePresenceAdapter}
-            refreshSession={refreshSession}
-            ownershipTransfersAdapter={ownershipTransfersAdapter}
-          />
-        ) : (
-          <ServerList
-            adapter={adapter}
-            create={() => navigate('create')}
-            open={(id) => navigate(`server/${id}`)}
-            unreadAdapter={unreadAdapter}
-          />
-        )}
-      </main>
-    </div>
-  );
-}
-
-function ServerSidebar({
-  user,
-  logout,
-  logoutBusy,
-  logoutError,
-  home,
-  profile,
-}: Pick<Props, 'user' | 'logout' | 'logoutBusy' | 'logoutError' | 'profile'> & {
-  home: () => void;
-}) {
-  return (
-    <aside className="servers-sidebar">
-      <div className="servers-brand">
-        <span aria-hidden="true">D</span> Discordia
-      </div>
-      <nav aria-label="Navegación principal">
-        <button
-          className="servers-nav-active"
-          onClick={home}
-          aria-current="page"
+    <>
+      <div
+        className="servers-shell"
+        data-dashboard-reveal={!page && phase !== 'idle' ? phase : undefined}
+      >
+        <ServerRail
+          rail={rail}
+          list={list}
+          unread={unread}
+          user={user}
+          reader={profileReader}
+          selected={page.startsWith('server/') ? page.split('/')[1] : undefined}
+          create={() => {
+            rail.close();
+            navigate('create');
+          }}
+          open={(id) => navigate(`server/${id}`)}
+          profile={profile}
+          logout={logout}
+          logoutBusy={logoutBusy}
+          logoutError={logoutError}
+          unreadAdapter={unreadAdapter}
+          messagesAdapter={messagesAdapter}
+        />
+        <main
+          className="servers-content"
+          ref={content}
+          tabIndex={-1}
+          inert={rail.expanded}
         >
-          ▦ Mis servidores
-        </button>
-        <button onClick={profile}>
-          <span aria-hidden="true">☺</span> Mi perfil
-        </button>
-      </nav>
-      <div className="servers-account">
-        <strong>{user.displayName}</strong>
-        <span>{user.email}</span>
-        <button disabled={logoutBusy} onClick={logout}>
-          {logoutBusy ? 'Cerrando…' : 'Cerrar sesión'}
-        </button>
-        <p role="alert">{logoutError}</p>
+          {page.startsWith('server/') ? (
+            <ServerDetails
+              key={page.split('/')[1]}
+              id={page.split('/')[1]}
+              selectedChannelId={channelMatch?.[2]}
+              messagesAdapter={messagesAdapter}
+              ownAvatarUrl={
+                ownProfile.state.status === 'ready'
+                  ? ownProfile.state.profile.avatarUrl
+                  : undefined
+              }
+              adapter={adapter}
+              rolesAdapter={rolesAdapter}
+              roleMemberNamesReader={roleMemberNamesReader}
+              memberRolesAdapter={memberRolesAdapter}
+              profileNamesReader={profileNamesReader}
+              profileSummariesReader={profileSummariesReader}
+              moderationAdapter={moderationAdapter}
+              back={rail.expand}
+              openChannel={(channelId) =>
+                navigate(`server/${page.split('/')[1]}/channel/${channelId}`)
+              }
+              invitationsAdapter={invitationsAdapter}
+              unreadAdapter={unreadAdapter}
+              voicePresenceAdapter={voicePresenceAdapter}
+              refreshSession={refreshSession}
+              ownershipTransfersAdapter={ownershipTransfersAdapter}
+            />
+          ) : (
+            <section className="server-start">
+              <h1 data-dashboard-heading tabIndex={-1}>
+                Empezá a conversar
+              </h1>
+              <p>
+                Elegí un servidor en la barra lateral para empezar a chatear.
+              </p>
+              <p className="server-start-hint">
+                Para crear uno, usá el botón + de la barra lateral.
+              </p>
+            </section>
+          )}
+        </main>
       </div>
-    </aside>
+      {(creating || creationPresent) && (
+        <CreateServer
+          open={creating}
+          onClosed={() => setCreationPresent(false)}
+          adapter={adapter}
+          cancel={() => navigate(page, true)}
+          created={(server) => {
+            list.retry();
+            navigate(`server/${server.id}`, true);
+          }}
+        />
+      )}
+    </>
   );
 }

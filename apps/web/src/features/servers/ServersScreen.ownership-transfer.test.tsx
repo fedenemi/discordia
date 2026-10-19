@@ -33,6 +33,7 @@ const detail = (owner: string): ServerDetail => ({
   id: serverId,
   name: 'Ownership community',
   ownerMembershipId: owner,
+  orderVersion: '1',
   canDeleteChannels: false,
   categories: [],
   channels: [],

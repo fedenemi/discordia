@@ -162,16 +162,16 @@ function PasswordResetForm({
 const styles = StyleSheet.create({
   centerLink: {
     alignSelf: 'center',
-    marginTop: 24,
+    marginTop: 16,
   },
   retryLink: {
     alignSelf: 'center',
     marginBottom: 18,
   },
   intro: {
-    marginBottom: 22,
-    color: '#B4B4C0',
-    fontSize: 16,
-    lineHeight: 24,
+    marginBottom: 12,
+    color: '#A9AEC4',
+    fontSize: 14,
+    lineHeight: 21,
   },
 });

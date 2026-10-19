@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   RecoveryScreen,
   ResetPasswordScreen,
 } from './features/auth/PasswordRecoveryScreen';
 import {
   useAuthSession,
+  refreshProfileSummaries,
   type PasswordRecoveryAdapter,
   type RecoveryCredentials,
   type LoginHandler,
@@ -18,6 +19,7 @@ import {
   type RolesAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
+  type ProfileSummariesReader,
   type ModerationAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
@@ -41,6 +43,7 @@ import {
   JoinInvitationScreen,
 } from './features/servers/JoinInvitationScreen';
 import './styles.css';
+import { useRegistrationDashboardReveal } from './features/auth/RegistrationEnergy';
 
 type AppProps = Readonly<{
   login: LoginHandler;
@@ -56,6 +59,7 @@ type AppProps = Readonly<{
   /** Stable current-member Gateway adapter; the name reader uses the same origin. */
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
+  profileSummariesReader?: ProfileSummariesReader;
   moderationAdapter?: ModerationAdapter;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
@@ -87,7 +91,19 @@ function useNavigation() {
     );
     setRoute('/home');
   }
-  return { route, navigate, openServer };
+  function openProfile() {
+    window.history.pushState(
+      { profileOverlay: true },
+      '',
+      '/profile#edit-profile',
+    );
+    setRoute('/profile');
+  }
+  function closeProfile() {
+    if (window.history.state?.profileOverlay) window.history.back();
+    else navigate('/home', true);
+  }
+  return { route, navigate, openServer, openProfile, closeProfile };
 }
 
 function useSessionLifecycle(
@@ -150,6 +166,7 @@ export function App({
   roleMemberNamesReader,
   memberRolesAdapter,
   profileNamesReader,
+  profileSummariesReader,
   moderationAdapter,
   messagesAdapter,
   invitationsAdapter,
@@ -159,7 +176,23 @@ export function App({
   initialInviteToken,
   ownershipTransfersAdapter,
 }: AppProps) {
-  const { route, navigate, openServer } = useNavigation();
+  const summaryUpdater = useMemo<ProfileUpdater | undefined>(
+    () =>
+      profileUpdater &&
+      (async (input) => {
+        const profile = await profileUpdater(input);
+        refreshProfileSummaries(true);
+        return profile;
+      }),
+    [profileUpdater],
+  );
+  const { route, navigate, openServer, openProfile, closeProfile } =
+    useNavigation();
+  const { phase, cancel } = useRegistrationDashboardReveal();
+  useEffect(() => {
+    if (phase !== 'idle' && route !== '/register' && route !== '/home')
+      cancel();
+  }, [route, phase, cancel]);
   const [inviteToken, setInviteToken] = useState(
     () => initialInviteToken ?? consumeInvitationToken(),
   );
@@ -168,6 +201,24 @@ export function App({
     consumeRecoveryCredentials(),
   );
   const auth = useSessionLifecycle(logout, refreshSession, navigate);
+  // The rail stays mounted under Profile, so refresh its cached account label
+  // when saving a new name updates the existing session presentation identity.
+  const displayName = auth.user?.displayName;
+  const workspaceProfileReader = useMemo<ProfileReader | undefined>(
+    () =>
+      profileReader &&
+      ((user) =>
+        profileReader({
+          ...user,
+          displayName: displayName ?? user.displayName,
+        })),
+    [profileReader, displayName],
+  );
+  // Keep only presentation navigation across Profile; a different login must
+  // never inherit another session's selected community.
+  const workspace = useRef<{ session?: string; server?: string }>({});
+  if (workspace.current.session !== auth.sessionKey)
+    workspace.current = { session: auth.sessionKey };
   const availableInvite =
     inviteToken &&
     (inviteSession.current === undefined ||
@@ -235,40 +286,44 @@ export function App({
       </main>
     );
   }
-  if (route === '/profile' && auth.user) {
+  if ((route === '/home' || route === '/profile') && auth.user) {
     return (
-      <ProfileScreen
-        onBack={() => navigate('/home')}
-        onLogout={() => void auth.logOut()}
-        logoutBusy={auth.busy}
-        logoutError={auth.error}
-        reader={profileReader}
-        updater={profileUpdater}
-      />
-    );
-  }
-  if (route === '/home' && auth.user) {
-    return (
-      <ServersScreen
-        key={auth.sessionKey}
-        user={auth.user}
-        refreshSession={refreshSession}
-        profile={() => navigate('/profile')}
-        logout={() => void auth.logOut()}
-        logoutBusy={auth.busy}
-        logoutError={auth.error}
-        adapter={serversAdapter}
-        rolesAdapter={rolesAdapter}
-        roleMemberNamesReader={roleMemberNamesReader}
-        memberRolesAdapter={memberRolesAdapter}
-        profileNamesReader={profileNamesReader}
-        moderationAdapter={moderationAdapter}
-        messagesAdapter={messagesAdapter}
-        invitationsAdapter={invitationsAdapter}
-        unreadAdapter={unreadAdapter}
-        voicePresenceAdapter={voicePresenceAdapter}
-        ownershipTransfersAdapter={ownershipTransfersAdapter}
-      />
+      <>
+        <ServersScreen
+          key={auth.sessionKey}
+          user={auth.user}
+          initialServerId={workspace.current.server}
+          rememberServer={(id) => {
+            workspace.current.server = id;
+          }}
+          refreshSession={refreshSession}
+          profile={openProfile}
+          profileReader={workspaceProfileReader}
+          logout={() => void auth.logOut()}
+          logoutBusy={auth.busy}
+          logoutError={auth.error}
+          adapter={serversAdapter}
+          rolesAdapter={rolesAdapter}
+          roleMemberNamesReader={roleMemberNamesReader}
+          memberRolesAdapter={memberRolesAdapter}
+          profileNamesReader={profileNamesReader}
+          profileSummariesReader={profileSummariesReader}
+          moderationAdapter={moderationAdapter}
+          messagesAdapter={messagesAdapter}
+          invitationsAdapter={invitationsAdapter}
+          unreadAdapter={unreadAdapter}
+          voicePresenceAdapter={voicePresenceAdapter}
+          ownershipTransfersAdapter={ownershipTransfersAdapter}
+        />
+        <ProfileScreen
+          key={auth.sessionKey}
+          open={route === '/profile'}
+          onBack={closeProfile}
+          initialEditing={window.location.hash === '#edit-profile'}
+          reader={profileReader}
+          updater={summaryUpdater}
+        />
+      </>
     );
   }
   const authRoute = route === '/home' || route === '/invite' ? '/login' : route;
@@ -276,7 +331,13 @@ export function App({
     navigate(next === '/home' && availableInvite ? '/invite' : next, replace);
   let screen = <AuthScreen login={login} navigate={authNavigate} />;
   if (authRoute === '/register') {
-    screen = <RegisterScreen navigate={authNavigate} register={register} />;
+    screen = (
+      <RegisterScreen
+        navigate={authNavigate}
+        register={register}
+        dashboardDestination={!availableInvite}
+      />
+    );
   }
   if (authRoute === '/recover') {
     screen = <RecoveryScreen adapter={recoveryAdapter} navigate={navigate} />;

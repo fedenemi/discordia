@@ -8,7 +8,7 @@
 }
 
 .invite-card p {
-  color: #c9c9d5;
+  color: var(--color-muted);
   line-height: 1.5;
 }
 
@@ -27,8 +27,8 @@
   min-height: 44px;
   padding: 10px 16px;
   border: 1px solid #7278d8;
-  border-radius: 8px;
-  background: #585fed;
+  border-radius: var(--radius-control);
+  background: var(--color-action);
   color: white;
   cursor: pointer;
 }

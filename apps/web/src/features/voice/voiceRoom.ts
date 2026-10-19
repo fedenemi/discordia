@@ -7,6 +7,7 @@ import {
   type VoiceParticipant,
   type VoiceSignal,
 } from '@discordia/shared';
+import { VoiceActivity } from './VoiceActivity';
 
 export type VoiceRoomSnapshot = Readonly<{
   status: 'idle' | 'microphone' | 'connecting' | 'joined' | 'left' | 'error';
@@ -14,6 +15,7 @@ export type VoiceRoomSnapshot = Readonly<{
   participantId?: string;
   locallyMutedParticipants: ReadonlySet<string>;
   remoteStreams: ReadonlyMap<string, MediaStream>;
+  speakingParticipants?: ReadonlySet<string>;
   connectedPeers: number;
   microphone: VoiceMicrophoneSnapshot;
   error?: string;
@@ -76,6 +78,7 @@ function leaveError(reason: string): string {
  * peer audio, so every exit path must also close peers and stop microphone tracks.
  */
 export class WebVoiceRoom {
+  private readonly activity = new VoiceActivity(() => this.emit());
   private readonly microphoneState: VoiceMicrophone;
   private socket?: WebSocket;
   private microphone?: MediaStream;
@@ -141,6 +144,7 @@ export class WebVoiceRoom {
       return;
     }
     this.update('microphone');
+    this.activity.start();
     try {
       const microphone = await navigator.mediaDevices.getUserMedia({
         audio: true,
@@ -236,6 +240,8 @@ export class WebVoiceRoom {
       this.microphoneState.admitted(event.participant);
       this.participantId = event.participant.participant_id;
       this.participants = [event.participant];
+      if (this.microphone)
+        this.activity.add(this.participantId, this.microphone);
       clearTimeout(this.timeout);
       this.update('joined');
 
@@ -351,6 +357,7 @@ export class WebVoiceRoom {
       for (const audio of stream.getAudioTracks())
         audio.enabled = !this.locallyMutedParticipants.has(id);
       this.remoteStreams.set(id, stream);
+      this.activity.add(id, stream);
       this.emit();
     };
     connection.onconnectionstatechange = () => {
@@ -442,6 +449,7 @@ export class WebVoiceRoom {
   }
 
   private removePeer(id: string): void {
+    this.activity.remove(id);
     const peer = this.peers.get(id);
     this.peers.delete(id);
     this.locallyMutedParticipants.delete(id);
@@ -461,6 +469,7 @@ export class WebVoiceRoom {
       participantId: this.participantId,
       locallyMutedParticipants: new Set(this.locallyMutedParticipants),
       remoteStreams: new Map(this.remoteStreams),
+      speakingParticipants: this.activity.participants,
       connectedPeers: [...this.peers.values()].filter(
         ({ connection }) => connection.connectionState === 'connected',
       ).length,
@@ -501,6 +510,7 @@ export class WebVoiceRoom {
 
   private stop(): void {
     this.active = false;
+    this.activity.stop();
     this.microphoneState.close();
     clearTimeout(this.timeout);
     this.microphone?.getTracks().forEach((track) => track.stop());

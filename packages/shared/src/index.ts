@@ -80,11 +80,13 @@ export * from './notifications/notificationSession';
 export * from './notifications/useUnread';
 
 export { createGatewayChannelMessagesAdapter } from './messages/gatewayChannelMessagesAdapter';
+export * from './messages/useChannelAuthorNames';
 export * from './voice/voiceProtocol';
 export * from './voice/voicePresence';
 export * from './voice/gatewayVoicePresenceAdapter';
 export * from './voice/useVoicePresence';
 export * from './profile/gatewayProfileNames';
+export * from './profile/profileRefresh';
 export * from './moderation/moderation';
 export * from './moderation/gatewayModerationAdapter';
 export * from './moderation/useServerModeration';

@@ -1,3 +1,4 @@
+import { theme } from '../../../components/ui/theme';
 import { StyleSheet, View } from 'react-native';
 
 export function BrandMark() {
@@ -15,22 +16,22 @@ export function BrandMark() {
 
 const styles = StyleSheet.create({
   brandMark: {
-    width: 64,
-    height: 64,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 18,
-    backgroundColor: '#5B63F6',
-    shadowColor: '#5B63F6',
+    borderRadius: 14,
+    backgroundColor: theme.colors.action,
+    shadowColor: theme.colors.action,
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.28,
     shadowRadius: 16,
-    elevation: 8,
+    elevation: 2,
   },
   brandBubble: {
-    width: 31,
-    height: 25,
-    borderWidth: 3,
+    width: 25,
+    height: 20,
+    borderWidth: 2,
     borderColor: '#FFFFFF',
     borderRadius: 6,
   },

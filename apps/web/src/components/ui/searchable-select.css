@@ -1,0 +1,100 @@
+.searchable-select {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+}
+.searchable-select-control {
+  position: relative;
+}
+.searchable-select-control::after {
+  position: absolute;
+  top: 18px;
+  right: 14px;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--color-muted);
+  border-bottom: 1.5px solid var(--color-muted);
+  transform: rotate(45deg);
+  content: '';
+  pointer-events: none;
+}
+.searchable-select input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 34px 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-input);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+}
+.searchable-select input::-webkit-search-cancel-button {
+  margin-right: 12px;
+}
+.searchable-select input:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+.searchable-select-popup {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% + 6px);
+  inset-inline: 0;
+  padding: 6px;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface);
+  box-shadow: 0 12px 32px #00000045;
+}
+.searchable-select-popup ul {
+  max-height: 220px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  scrollbar-width: thin;
+}
+.searchable-select-popup li {
+  margin: 0;
+  padding: 0;
+}
+.searchable-select .searchable-select-popup button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+}
+.searchable-select-popup button > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.searchable-select
+  .searchable-select-popup
+  button:is(:hover, [data-active='true'], [aria-selected='true']) {
+  background: var(--color-brand-soft);
+}
+.searchable-select-popup button > span:last-child {
+  flex-shrink: 0;
+  color: var(--color-brand);
+}
+.searchable-select-popup p {
+  margin: 0;
+  padding: 10px;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
