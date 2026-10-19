@@ -39,7 +39,7 @@ the voice channel is named `general-voice`.
 ## Optional server icons (DIS-265)
 
 Future settings editing follows the Servers-owned
-[server settings media contract v1](../../discordia-servers/docs/contracts/server-settings-media-v1.md).
+[server settings media contract v1](https://github.com/discordia-is2/discordia-servers/blob/6a6a98d30592e89cbca3854a51643e0fe937b568/docs/contracts/server-settings-media-v1.md).
 It defines keep/replace/remove inputs, lossless settings revisions, atomic saves,
 and adjustable banner cropping on both Web and Android. This is an approved
 contract, not implemented settings UI: DIS-300 must adopt its media semantics;
