@@ -30,6 +30,7 @@ import { loadWebConfig } from './core/config';
 import { createWebProfileUpdater } from './core/webProfileUpdater';
 import { createWebSessionIdentityResolver } from './core/webSessionIdentity';
 import { createWebServersAdapter } from './core/webServersAdapter';
+import { createWebOwnershipTransfersAdapter } from './core/webOwnershipTransfersAdapter';
 import { createWebChannelMessagesAdapter } from './core/webChannelMessagesAdapter';
 import { createWebVoicePresenceAdapter } from './core/webVoicePresenceAdapter';
 import { createWebUnreadLiveAdapter } from './core/webUnreadLiveAdapter';
@@ -56,6 +57,8 @@ const gatewayRefreshSession = createGatewayRefresh(apiBaseUrl);
 const webChannelMessagesAdapter = createWebChannelMessagesAdapter(apiBaseUrl);
 const webVoicePresenceAdapter = createWebVoicePresenceAdapter(apiBaseUrl);
 const gatewayServersAdapter = createWebServersAdapter(apiBaseUrl);
+const gatewayOwnershipTransfersAdapter =
+  createWebOwnershipTransfersAdapter(apiBaseUrl);
 const gatewayRolesAdapter = createGatewayRolesAdapter({ apiBaseUrl });
 const gatewayProfileSummariesReader =
   createGatewayProfileSummariesReader(apiBaseUrl);
@@ -129,6 +132,7 @@ async function start(rootElement: HTMLElement) {
             voicePresenceAdapter={webVoicePresenceAdapter}
             invitationsAdapter={gatewayInvitationsAdapter}
             unreadAdapter={gatewayUnreadAdapter}
+            ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
             redeemInvitation={redeemInvitation}
             initialInviteToken={initialInviteToken}
           />

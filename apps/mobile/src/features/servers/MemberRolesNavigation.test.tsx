@@ -100,6 +100,7 @@ vi.mock('react-native', async () => {
 const detail: ServerDetail = {
   id: serverId,
   name: 'Test community',
+  ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   orderVersion: '1',
   canDeleteChannels: false,
   categories: [],

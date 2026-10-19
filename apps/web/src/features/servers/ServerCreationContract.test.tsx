@@ -20,6 +20,7 @@ const server = {
   id: '11111111-1111-4111-8111-111111111111',
   name: 'Community',
   icon_url: null,
+  owner_membership_id: '22222222-2222-4222-8222-222222222222',
 };
 const channels = ['text', 'voice'].map((kind, index) => ({
   id: `channel-${index}`,

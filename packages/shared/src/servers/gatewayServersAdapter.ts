@@ -19,6 +19,9 @@ import type { NavigationLiveAdapter } from './navigationLive';
 
 import { createGatewayMembershipAdapter } from './membership';
 
+const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 const SERVERS_PATH = '/api/v1/servers';
 const DELETE_TIMEOUT_MS = 15_000;
 
@@ -309,6 +312,8 @@ function parseDetailWithCategories(
   if (
     typeof server.id !== 'string' ||
     typeof server.name !== 'string' ||
+    typeof server.owner_membership_id !== 'string' ||
+    !UUID.test(server.owner_membership_id) ||
     (server.icon_url !== null &&
       server.icon_url !== undefined &&
       typeof server.icon_url !== 'string') ||
@@ -326,6 +331,7 @@ function parseDetailWithCategories(
   return {
     id: server.id,
     name: server.name,
+    ownerMembershipId: server.owner_membership_id,
     ...(typeof server.icon_url === 'string'
       ? { iconUrl: server.icon_url }
       : {}),
@@ -365,6 +371,8 @@ function parseCreatedServer(value: unknown): ServerSummary {
     typeof server.id !== 'string' ||
     !server.id ||
     typeof server.name !== 'string' ||
+    typeof server.owner_membership_id !== 'string' ||
+    !UUID.test(server.owner_membership_id) ||
     (server.icon_url !== null &&
       server.icon_url !== undefined &&
       typeof server.icon_url !== 'string')
@@ -374,6 +382,7 @@ function parseCreatedServer(value: unknown): ServerSummary {
   return {
     id: server.id,
     name: server.name,
+    ownerMembershipId: server.owner_membership_id,
     ...(typeof server.icon_url === 'string'
       ? { iconUrl: server.icon_url }
       : {}),
@@ -422,6 +431,8 @@ function parseServerPage(value: unknown): ServerPage {
         !isRecord(entry) ||
         typeof entry.id !== 'string' ||
         typeof entry.name !== 'string' ||
+        typeof entry.owner_membership_id !== 'string' ||
+        !UUID.test(entry.owner_membership_id) ||
         (entry.icon_url !== null && typeof entry.icon_url !== 'string')
       ) {
         throw unexpectedResponse();
@@ -429,6 +440,7 @@ function parseServerPage(value: unknown): ServerPage {
       return {
         id: entry.id,
         name: entry.name,
+        ownerMembershipId: entry.owner_membership_id,
         ...(typeof entry.icon_url === 'string'
           ? { iconUrl: entry.icon_url }
           : {}),

@@ -80,6 +80,7 @@ beforeEach(() => {
   servers.open.mockResolvedValue({
     id: 'server',
     name: 'Comunidad',
+    ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     categories: [],
     orderVersion: '1',
     channels: [{ id: 'voice', name: 'Sala', kind: 'voice' }],

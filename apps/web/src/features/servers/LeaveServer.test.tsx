@@ -17,7 +17,11 @@ import {
 } from '../../../../../packages/shared/src/notifications/unreadLive.test-support';
 import { LeaveServer } from './LeaveServer';
 
-const server = { id: 'server', name: 'La Taberna' };
+const server = {
+  id: 'server',
+  name: 'La Taberna',
+  ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+};
 const member = {
   serverId: server.id,
   membershipId: 'confirmed-incarnation',

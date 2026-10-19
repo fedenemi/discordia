@@ -26,6 +26,7 @@ import {
   type ServerUnreadSnapshot,
   type UnreadAdapter,
   type RefreshSessionHandler,
+  type OwnershipTransfersAdapter,
 } from '@discordia/shared';
 import { ChannelManagementBoard } from './ChannelManagementBoard';
 import { EditChannelForm } from './EditChannelForm';
@@ -35,6 +36,7 @@ import { RolesPanel } from './RolesPanel';
 import { MemberRolesEntry } from './MemberRolesEntry';
 import { ModerationPanel } from './ModerationPanel';
 import { useNavigationVisibility } from '../../core/useNavigationVisibility';
+import { OwnershipTransferPanel } from './OwnershipTransferPanel';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -203,6 +205,7 @@ export function ServerDetails({
   selectedChannelId,
   messagesAdapter,
   ownAvatarUrl,
+  ownershipTransfersAdapter,
 }: AdapterProps & {
   departed?: () => void;
   id: string;
@@ -221,6 +224,7 @@ export function ServerDetails({
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession?: RefreshSessionHandler;
+  ownershipTransfersAdapter?: OwnershipTransfersAdapter;
 }) {
   const active = useNavigationVisibility();
   const state = useServerDetail(id, adapter, { active });
@@ -253,6 +257,8 @@ export function ServerDetails({
   const [managementSection, setManagementSection] =
     useState<ManagementSection>();
   const managementEntry = useRef<HTMLButtonElement>(null);
+  const ownershipEntry = useRef<HTMLButtonElement>(null);
+  const [showOwnershipTransfer, setShowOwnershipTransfer] = useState(false);
   const managementWorkspace = useRef<HTMLElement>(null);
   function selectManagement(section?: ManagementSection) {
     setManagementSection(section);
@@ -340,10 +346,42 @@ export function ServerDetails({
       )}
       <div className="server-workspace-content">
         <ReadFeedback {...state} />
+        {state.data &&
+          ownershipTransfersAdapter &&
+          memberRolesAdapter &&
+          profileNamesReader && (
+            <button
+              ref={ownershipEntry}
+              type="button"
+              className="servers-quiet"
+              onClick={() => setShowOwnershipTransfer(true)}
+            >
+              Transferir propiedad
+            </button>
+          )}
+        {state.data &&
+          showOwnershipTransfer &&
+          ownershipTransfersAdapter &&
+          memberRolesAdapter &&
+          profileNamesReader && (
+            <OwnershipTransferPanel
+              serverId={state.data.id}
+              ownerMembershipId={state.data.ownerMembershipId}
+              adapter={ownershipTransfersAdapter}
+              membersAdapter={memberRolesAdapter}
+              profileNamesReader={profileNamesReader}
+              refreshServer={async () => state.retry()}
+              onClose={() => {
+                setShowOwnershipTransfer(false);
+                queueMicrotask(() => ownershipEntry.current?.focus());
+              }}
+            />
+          )}
         {state.data && !selectedChannelId && !managementSection && (
           <section className="server-start server-welcome">
             <p className="servers-eyebrow">TE DAMOS LA BIENVENIDA A</p>
             <h1>{state.data.name}</h1>
+            <p>Propietario actual: {state.data.ownerMembershipId}</p>
             <p>Tu comunidad te espera. Sumate a la conversación.</p>
             <p className="server-start-hint">
               Abrí un canal de texto para chatear o uno de voz para hablar con

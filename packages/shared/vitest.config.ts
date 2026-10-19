@@ -8,6 +8,7 @@ export default defineConfig({
       'src/roles/gatewayRolesAdapter.gateway.test.ts',
       'src/roles/gatewayRoleMembersAdapter.gateway.test.ts',
       'src/roles/useNamedRoleMembers.gateway.test.ts',
+      'src/ownershipTransfers/gatewayOwnershipTransfersAdapter.gateway.test.ts',
     ],
     coverage: {
       provider: 'v8',
@@ -17,6 +18,7 @@ export default defineConfig({
         'src/roles/testFixtures.ts',
         'src/roles/namedRoleMembers.testFixtures.ts',
         'src/moderation/testFixtures.ts',
+        'src/ownershipTransfers/testFixtures.ts',
       ],
       thresholds: { statements: 70, branches: 70, functions: 70, lines: 70 },
     },
