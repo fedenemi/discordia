@@ -16,7 +16,7 @@ Chat and voice controls are not implemented in this slice.
 
 ## Future server settings
 
-The canonical [server settings v1 contract](../../discordia-servers/docs/adr/0010-server-settings-contract.md)
+The canonical [server settings v1 contract](https://github.com/discordia-is2/discordia-servers/blob/69e54925231b339e8b7938fe107244703cf1df08/docs/adr/0010-server-settings-contract.md)
 defines the pending settings capability for DIS-36. This documentation does not
 add settings types, adapters, hooks, socket controls or UI. DIS-307 owns Shared
 implementation; DIS-308 owns Web and Android presentation. The related DIS-301
@@ -70,6 +70,14 @@ at most 100 Unicode code points). The initial text channel is named `general` an
 the voice channel is named `general-voice`.
 
 ## Optional server icons (DIS-265)
+
+Future settings editing follows the Servers-owned
+[server settings media contract v1](https://github.com/discordia-is2/discordia-servers/blob/69e54925231b339e8b7938fe107244703cf1df08/docs/contracts/server-settings-media-v1.md).
+It defines keep/replace/remove inputs, lossless settings revisions, atomic saves,
+and adjustable banner cropping on both Web and Android. This is an approved
+contract, not implemented settings UI: DIS-300 defines the coordinated HTTP/live contract;
+DIS-307 owns Shared integration and DIS-308 owns both platform interfaces and
+safe cropping. The existing creation behavior below remains unchanged.
 
 The protected `POST /api/v1/servers` route keeps its existing JSON request
 format and behavior for clients that create a server without a file. A selected
