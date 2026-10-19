@@ -3,6 +3,12 @@
 Status: accepted. Servers owns icon validation, storage selection, and the
 persisted server icon reference.
 
+Editing existing server imagery is specified separately by the
+[server settings media contract v1](../contracts/server-settings-media-v1.md).
+That approved contract defines future banner/revision fields and atomic
+keep/replace/remove behavior; it does not change the implemented creation flow
+or mean the dependent settings implementations are available.
+
 ## Context
 
 Server creation already writes a nullable `icon_url` with the server bootstrap.
