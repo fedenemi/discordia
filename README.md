@@ -922,6 +922,27 @@ ephemeral databases and dynamically allocated ports, and stops its own container
 afterward. Session credentials stay out of output. The Backoffice screen is delivered
 separately by DIS-242; Web and Android do not consume this administrative endpoint.
 
+### Owner server deletion contract (awaiting implementation)
+
+The [agreed owner API v1](docs/adr/0008-server-deletion-events.md#agreed-owner-api-v1--awaiting-dis-310)
+defines owner `POST /api/v1/servers/{server_id}/deletion` and read-only recovery
+`GET` on that path. These routes await DIS-310; they are not available yet. Only
+current ownership of an active, unsuspended server authorizes a new owner command,
+with name confirmation and ownership rechecked under the server mutation lock.
+Administrators and role managers cannot substitute their grants for ownership.
+The existing staff DELETE is unchanged.
+
+The new operation responses use a decimal-string `access_version`; the existing
+staff response and event fields remain numeric. After membership cleanup, only
+the recorded requester or current staff may recover status. Exact owner-command
+replay requires the requester and retained-name confirmation. An accepted
+operation establishes local terminal deletion; only both correlated consumer
+receipts establish completed remote purge. The contract includes actor matrices,
+errors, races, lost-response recovery, compatibility and forward-only rollback.
+No new configuration variable, dependency or migration is required. DIS-303 owns
+the shared App confirmation and cleanup lifecycle; this documentation does not
+implement its types, state or UI.
+
 ### Administrative server deletion
 
 Global staff permanently deletes a server with
