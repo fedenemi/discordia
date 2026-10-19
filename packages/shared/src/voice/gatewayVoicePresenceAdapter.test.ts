@@ -50,7 +50,10 @@ function watch(channelIds = [id(3), id(4)]) {
   const onChannel = vi.fn<(id: string, value: VoiceChannelPresence) => void>();
   const onDisconnected = vi.fn();
   const refreshSession = vi.fn().mockResolvedValue(undefined);
-  createGatewayVoicePresenceAdapter('https://gateway.test', open).watch({
+  const metadata = createGatewayVoicePresenceAdapter(
+    'https://gateway.test',
+    open,
+  ).watch({
     serverId: id(5),
     channelIds,
     signal: controller.signal,
@@ -90,6 +93,7 @@ function watch(channelIds = [id(3), id(4)]) {
     onDisconnected,
     refreshSession,
     roster,
+    metadata,
   };
 }
 const flush = async () => {
@@ -113,7 +117,12 @@ describe('Gateway voice observation', () => {
       status: 'ready',
       namesError: false,
       participants: [
-        { participant_id: id(6), user_id: id(1), displayName: 'Ana' },
+        {
+          participant_id: id(6),
+          user_id: id(1),
+          displayName: 'Ana',
+          avatarUrl: null,
+        },
       ],
     });
     expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({
@@ -155,6 +164,7 @@ describe('Gateway voice observation', () => {
     );
     const view = watch();
     view.roster();
+    await flush();
     const signal = fetcher.mock.calls[0][1].signal;
     view.socket.emit({
       type: 'voice_unwatched',
@@ -216,9 +226,12 @@ describe('Gateway voice observation', () => {
   it('times out missing admission and reports safe name failures', async () => {
     fetcher.mockResolvedValue(new Response('{}', { status: 503 }));
     const view = watch();
+    view.roster(id(4), []);
     view.roster();
     await flush();
-    expect(view.onChannel.mock.calls.at(-1)?.[1].namesError).toBe(true);
+    const states = new Map(view.onChannel.mock.calls);
+    expect(states.get(id(3))?.namesError).toBe(true);
+    expect(states.get(id(4))?.namesError).toBe(false);
     vi.useFakeTimers();
     const stalled = watch();
     await vi.advanceTimersByTimeAsync(10_000);
@@ -270,6 +283,7 @@ it('updates microphone state without reloading names, even during the name looku
   expect(view.onChannel.mock.calls.at(-1)?.[1].participants[0].muted).toBe(
     true,
   );
+  await flush();
   expect(fetcher).toHaveBeenCalledTimes(1);
   resolve(new Response(JSON.stringify([{ user_id: id(1), name: 'Ana' }])));
   await flush();
@@ -287,4 +301,93 @@ it('updates microphone state without reloading names, even during the name looku
     participants: [{ displayName: 'Ana', muted: false }],
   });
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('shares summary batches across watched channels and refreshes without another watch', async () => {
+  fetcher.mockImplementation(
+    async () =>
+      new Response(
+        JSON.stringify([
+          {
+            user_id: id(1),
+            name: 'Ana',
+            avatar: 'https://images.test/ana.png',
+          },
+        ]),
+      ),
+  );
+  const view = watch();
+  view.roster(id(3));
+  view.roster(id(4), [{ participant_id: id(7), user_id: id(1) }]);
+  await flush();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(view.onChannel.mock.calls.at(-1)?.[1].participants[0].avatarUrl).toBe(
+    'https://images.test/ana.png',
+  );
+  fetcher.mockImplementation(
+    async () =>
+      new Response(
+        JSON.stringify([{ user_id: id(1), name: 'Renamed', avatar: null }]),
+      ),
+  );
+  view.metadata?.refreshProfiles();
+  view.metadata?.refreshProfiles();
+  await flush();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(view.open).toHaveBeenCalledTimes(1);
+  expect(view.socket.sent).toHaveLength(2);
+  expect(view.onChannel.mock.calls.at(-1)?.[1].participants[0]).toMatchObject({
+    displayName: 'Renamed',
+    avatarUrl: null,
+  });
+  fetcher.mockImplementation(async () => new Response('[]'));
+  view.metadata?.refreshProfiles();
+  await flush();
+  expect(view.onChannel.mock.calls.at(-1)?.[1].participants[0]).toMatchObject({
+    displayName: 'Participante sin nombre',
+    avatarUrl: null,
+  });
+});
+
+it('coalesces an in-flight voice refresh and lets a committed edit supersede its response', async () => {
+  fetcher.mockImplementation(
+    async () =>
+      new Response(
+        JSON.stringify([{ user_id: id(1), name: 'Ana', avatar: null }]),
+      ),
+  );
+  const view = watch();
+  view.roster();
+  await flush();
+  let obsolete!: (response: Response) => void;
+  fetcher.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        obsolete = resolve;
+      }),
+  );
+  view.metadata?.refreshProfiles();
+  await flush();
+  view.metadata?.refreshProfiles();
+  await flush();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  fetcher.mockImplementationOnce(
+    async () =>
+      new Response(
+        JSON.stringify([{ user_id: id(1), name: 'Saved', avatar: null }]),
+      ),
+  );
+  view.metadata?.refreshProfiles(true);
+  await flush();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  obsolete(
+    new Response(
+      JSON.stringify([{ user_id: id(1), name: 'Stale', avatar: null }]),
+    ),
+  );
+  await flush();
+  expect(
+    view.onChannel.mock.calls.at(-1)?.[1].participants[0].displayName,
+  ).toBe('Saved');
+  expect(view.open).toHaveBeenCalledTimes(1);
 });
