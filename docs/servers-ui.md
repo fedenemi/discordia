@@ -14,6 +14,39 @@ an image cannot load. The complete DIS-23 criteria remain broader than server
 creation and are not satisfied by this feature alone.
 Chat and voice controls are not implemented in this slice.
 
+## Future server settings
+
+The canonical [server settings v1 contract](../../discordia-servers/docs/adr/0010-server-settings-contract.md)
+defines the pending settings capability for DIS-36. This documentation does not
+add settings types, adapters, hooks, socket controls or UI. DIS-307 owns Shared
+implementation; DIS-308 owns Web and Android presentation. The related DIS-301
+media/data contract supplies image validation, cropping and storage details.
+
+Both platforms will use protected Gateway settings GET/PATCH with current
+owner/explicit-administrator authorization. Shared maps strict name and
+keep/replace/remove operations to JSON or existing platform multipart adapters;
+native file URIs never become JSON image references. Keep `settingsVersion` as
+a canonical decimal string and treat `canManageServerSettings` as a UI hint.
+An absent hint is false, and an absent revision never becomes an invented edit
+baseline. Existing creation acknowledgements still require a separate detail read.
+
+One session-scoped Shared coordinator will reconcile all rendered list/sidebar
+entries and the selected server, including unopened visible servers, through
+the new membership-authorized settings feed. It uses current HTTP detail data,
+lossless revisions and bounded/coalesced reads; it is independent of unread and
+the existing single-server channel-navigation watch. Communications delivery is
+required follow-up work, with no implementation issue yet assigned.
+
+Acknowledged saves update matching visible metadata immediately. A failed later
+refresh retries reads only. An uncertain save reconciles with reads without an
+automatic PATCH retry. A live update preserves a dirty form and its captured
+revision, flags conflict and requires explicit reload before saving. Foreground,
+focus, reconnect and renewed-session baselines recover visible scopes; account
+replacement retires old callbacks and protected state. Runtime acceptance must
+exercise Web and installed Android clients across two Communications instances,
+including a change to an unopened sidebar entry. The canonical contract owns
+wire examples, scope bounds, denial behavior, sequencing and the evidence matrix.
+
 ## Integration boundary
 
 DIS-118 owns creation, owner access and default channels; DIS-149 owns
