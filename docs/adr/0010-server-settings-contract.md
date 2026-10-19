@@ -28,8 +28,8 @@ continues to govern channel visibility and its separate watch.
 The sibling [media/data contract](../contracts/server-settings-media-v1.md),
 owned by DIS-301, defines stored banner data, decoded media validation, image
 input/cropping, provider bounds, schema/readiness and migration rollback. That
-file is delivered separately and may not exist in this branch until DIS-301 is
-integrated. Both contracts must agree before dependent implementation begins.
+profile and this HTTP/live contract must be reviewed together and agree before
+dependent implementation begins.
 This document owns endpoint paths, HTTP envelopes/actions, authorization, names
 and live consistency; the sibling must not define a second settings transport.
 
@@ -199,9 +199,10 @@ For replacement saves:
 5. Persist all requested name/icon/banner changes, one revision increment and
    one settings outbox intent in that transaction. Return only after commit.
 
-A concurrent deletion cannot be undone by late upload completion. Revocation or
-ownership loss ordered first causes the final check to fail; a save ordered
-first commits before that change. A second upload or commit failure rolls back
+A concurrent deletion cannot be undone by late upload completion. Loss of settings
+authority ordered first causes the final check to fail; a former owner who still
+independently holds `administrator` remains authorized. A save ordered first
+commits before that change. A second upload or commit failure rolls back
 every settings reference and the name. Uploaded objects can remain unreferenced,
 including after a stale final check; no automatic compensation, overwrite,
 provider purge or orphan-cleanup project is introduced.
