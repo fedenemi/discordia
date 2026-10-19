@@ -1,0 +1,177 @@
+/// <reference types="node" />
+// This harness models browser cookie/origin transport, while all server decisions
+// run in real Kong, Users and PostgreSQL. Browser UI is checked separately.
+import { execFileSync } from 'node:child_process';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { browserSessionSupport } from '../../test/session';
+
+const realFetch = globalThis.fetch;
+const base = process.env.VITE_API_BASE_URL;
+const run = process.env.RUN_GATEWAY_INTEGRATION === '1';
+let cookie = '';
+let origin = 'http://localhost:5173';
+let session: typeof import('./session');
+let client: typeof import('../api/client');
+
+function database(sql: string) {
+  return execFileSync(
+    'docker',
+    [
+      'exec',
+      process.env.DISCORDIA_TEST_DB_CONTAINER!,
+      'psql',
+      '--username',
+      'discordia_users_test_admin',
+      '--dbname',
+      'discordia_users_test',
+      '--tuples-only',
+      '--no-align',
+      '--command',
+      sql,
+    ],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  ).trim();
+}
+
+// Do not log requests, cookies or bodies: they contain real disposable credentials.
+async function browserFetch(input: RequestInfo | URL, options: RequestInit = {}) {
+  const headers = new Headers(options.headers);
+  headers.set('Origin', origin);
+  if (options.credentials === 'include' && cookie) headers.set('Cookie', cookie);
+  const response = await realFetch(input, { ...options, headers });
+  const setCookie = response.headers.get('set-cookie');
+  if (options.credentials === 'include' && setCookie) cookie = setCookie.split(';')[0]!;
+  return response;
+}
+
+describe.skipIf(!run)('real Gateway session flow', () => {
+  beforeEach(async () => {
+    vi.resetModules();
+    browserSessionSupport();
+    cookie = '';
+    origin = 'http://localhost:5173';
+    vi.stubGlobal('fetch', browserFetch);
+    database(
+      "UPDATE users SET status='active', is_staff=true WHERE email='staff@example.test'",
+    );
+    session = await import('./session');
+    client = await import('../api/client');
+  });
+  afterEach(() => {
+    database("UPDATE users SET is_staff=true WHERE email='staff@example.test'");
+    vi.unstubAllGlobals();
+  });
+
+  it('logs in staff, forwards trusted identity, rotates the cookie, restores and revokes', async () => {
+    const store = session.sessionStore;
+    await store.signIn('staff@example.test', 'backoffice test password');
+    expect(store.getSnapshot().status).toBe('authenticated');
+    const token = store.requireAccessToken();
+    const oldCookie = cookie;
+    const identity = (await client.apiRequest('/v1/servers/test', {
+      headers: { 'X-Discordia-Is-Staff': 'false' },
+    })) as Record<string, unknown>;
+    expect(identity.is_staff).toBe('true');
+    expect(identity.authorization_present).toBe(false);
+    await store.renew();
+    expect(cookie !== oldCookie).toBe(true);
+    const reloadedTab = new session.SessionStore();
+    await reloadedTab.start();
+    expect(reloadedTab.getSnapshot().status).toBe('authenticated');
+    await reloadedTab.signOut();
+    expect(reloadedTab.getSnapshot().status).toBe('anonymous');
+    const rejected = await realFetch(`${base}/v1/servers/test`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(rejected.status).toBe(401);
+  });
+
+  it('renews after Gateway rejects a genuinely expired signed access token', async () => {
+    const store = session.sessionStore;
+    await store.signIn('staff@example.test', 'backoffice test password');
+    const current = store.getSnapshot().session!;
+    const signer = `import sys,time,jwt
+now=int(time.time())
+with open('/run/secrets/users_auth_private_key') as source: key=source.read()
+claims={'iss':'discordia-users','aud':'discordia-api','sub':sys.argv[1],'sid':sys.argv[2],'sv':1,'iat':now-600,'nbf':now-600,'exp':now-60}
+print(jwt.encode(claims,key,algorithm='RS256',headers={'kid':'discordia-local-1'}))`;
+    // Controlled expired browser state; private key bytes never leave Users.
+    current.accessToken = execFileSync(
+      'docker',
+      [
+        'exec',
+        process.env.DISCORDIA_TEST_USERS_CONTAINER!,
+        'python',
+        '-c',
+        signer,
+        current.userId,
+        current.sessionId,
+      ],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    ).trim();
+    const expired = current.accessToken;
+    const identity = (await client.apiRequest('/v1/servers/test')) as Record<
+      string,
+      unknown
+    >;
+    expect(identity.is_staff).toBe('true');
+    expect(store.getSnapshot().session!.accessToken !== expired).toBe(true);
+  });
+
+  it('denies and revokes non-staff without trusting a forged staff header', async () => {
+    await session.sessionStore.signIn('member@example.test', 'backoffice test password');
+    expect(session.sessionStore.getSnapshot()).toMatchObject({
+      status: 'denied',
+      session: null,
+    });
+    expect(
+      database(
+        "SELECT count(*) FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.email='member@example.test' AND s.revoked_at IS NULL",
+      ),
+    ).toBe('0');
+  });
+
+  it('rejects bad credentials without establishing a session', async () => {
+    await session.sessionStore.signIn('staff@example.test', 'wrong password');
+    expect(session.sessionStore.getSnapshot()).toMatchObject({
+      status: 'anonymous',
+      error: 'invalid_credentials',
+    });
+  });
+
+  it('ends a session when its absolute database expiry has passed', async () => {
+    await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+    const id = session.sessionStore.getSnapshot().session!.sessionId;
+    database(
+      `UPDATE sessions SET expires_at=now()-interval '1 second', created_at=now()-interval '7 days' WHERE id='${id}'`,
+    );
+    await session.sessionStore.renew();
+    expect(session.sessionStore.getSnapshot()).toMatchObject({
+      status: 'anonymous',
+      session: null,
+    });
+  });
+
+  it('handles a real disallowed-origin 403 without treating it as invalid credentials', async () => {
+    await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+    origin = 'http://untrusted.example';
+    await session.sessionStore.renew();
+    expect(session.sessionStore.getSnapshot()).toMatchObject({
+      status: 'unavailable',
+      error: 'untrusted_origin',
+    });
+    expect(session.sessionStore.getSnapshot().session !== null).toBe(true);
+  });
+
+  it('renews and rechecks staff identity when staff access is removed', async () => {
+    await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+    database("UPDATE users SET is_staff=false WHERE email='staff@example.test'");
+    await session.sessionStore.renew();
+    expect(session.sessionStore.getSnapshot()).toMatchObject({
+      status: 'denied',
+      session: null,
+    });
+  });
+});
