@@ -7,24 +7,34 @@ export type ProfileNamesReader = (
   signal: AbortSignal,
 ) => Promise<ReadonlyMap<string, string>>;
 
+export type ProfileSummary = Readonly<{
+  displayName: string;
+  avatarUrl: string | null;
+}>;
+export type ProfileSummariesReader = (
+  userIds: readonly string[],
+  signal: AbortSignal,
+) => Promise<ReadonlyMap<string, ProfileSummary>>;
+
 function parseNames(value: unknown, requested: readonly string[]) {
   if (!Array.isArray(value) || value.length > requested.length)
     throw new Error('Invalid profile names response');
-  const names = new Map<string, string>();
+  const names = new Map<string, ProfileSummary>();
   for (const item of value) {
     if (!item || typeof item !== 'object')
       throw new Error('Invalid profile name');
-    const { user_id: userId, name } = item;
+    const { user_id: userId, name, avatar } = item;
     if (
       typeof userId !== 'string' ||
       !requested.includes(userId) ||
       names.has(userId) ||
       typeof name !== 'string' ||
       !name.trim() ||
-      name.length > 100
+      name.length > 100 ||
+      (avatar !== undefined && avatar !== null && typeof avatar !== 'string')
     )
       throw new Error('Invalid profile name');
-    names.set(userId, name);
+    names.set(userId, { displayName: name, avatarUrl: avatar ?? null });
   }
   return names;
 }
@@ -71,11 +81,44 @@ export function createGatewayProfileNamesReader(
   apiBaseUrl: string,
   fetchImplementation: typeof fetch = globalThis.fetch,
 ): ProfileNamesReader {
+  const summaries = createGatewayProfileSummariesReader(
+    apiBaseUrl,
+    fetchImplementation,
+  );
+  return async (ids, signal) =>
+    new Map(
+      [...(await summaries(ids, signal))].map(([id, profile]) => [
+        id,
+        profile.displayName,
+      ]),
+    );
+}
+
+/** Read additive identity fields; old name-only deployments have no avatar.
+ * Capture the login, not its rotating token, across all batches and completions.
+ * A replacement login cannot receive results requested by its predecessor.
+ */
+export function createGatewayProfileSummariesReader(
+  apiBaseUrl: string,
+  fetchImplementation: typeof fetch = globalThis.fetch,
+): ProfileSummariesReader {
   return async (userIds, signal) => {
+    const identity = getActiveSession()?.identity;
+    const current = () => {
+      const next = getActiveSession()?.identity;
+      if (
+        signal.aborted ||
+        !identity ||
+        identity.userId !== next?.userId ||
+        identity.sessionId !== next?.sessionId
+      )
+        throw new Error('Session unavailable');
+    };
     const ids = [...new Set(userIds)];
     if (ids.some((id) => !uuid.test(id))) throw new Error('Invalid user ID');
-    const names = new Map<string, string>();
+    const names = new Map<string, ProfileSummary>();
     for (let index = 0; index < ids.length; index += 50) {
+      current();
       const batch = ids.slice(index, index + 50);
       const result = await readBatch(
         `${apiBaseUrl.replace(/\/$/, '')}/api/v1/users/profile-names`,
@@ -83,6 +126,7 @@ export function createGatewayProfileNamesReader(
         signal,
         fetchImplementation,
       );
+      current();
       for (const [id, name] of result) names.set(id, name);
     }
     return names;
