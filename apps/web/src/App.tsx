@@ -5,6 +5,7 @@ import {
 } from './features/auth/PasswordRecoveryScreen';
 import {
   useAuthSession,
+  refreshProfileSummaries,
   type PasswordRecoveryAdapter,
   type RecoveryCredentials,
   type LoginHandler,
@@ -18,6 +19,7 @@ import {
   type RolesAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
+  type ProfileSummariesReader,
   type ModerationAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
@@ -56,6 +58,7 @@ type AppProps = Readonly<{
   /** Stable current-member Gateway adapter; the name reader uses the same origin. */
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
+  profileSummariesReader?: ProfileSummariesReader;
   moderationAdapter?: ModerationAdapter;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
@@ -161,6 +164,7 @@ export function App({
   roleMemberNamesReader,
   memberRolesAdapter,
   profileNamesReader,
+  profileSummariesReader,
   moderationAdapter,
   messagesAdapter,
   invitationsAdapter,
@@ -169,6 +173,16 @@ export function App({
   redeemInvitation,
   initialInviteToken,
 }: AppProps) {
+  const summaryUpdater = useMemo<ProfileUpdater | undefined>(
+    () =>
+      profileUpdater &&
+      (async (input) => {
+        const profile = await profileUpdater(input);
+        refreshProfileSummaries(true);
+        return profile;
+      }),
+    [profileUpdater],
+  );
   const { route, navigate, openServer, openProfile, closeProfile } =
     useNavigation();
   const { phase, cancel } = useRegistrationDashboardReveal();
@@ -290,6 +304,7 @@ export function App({
           roleMemberNamesReader={roleMemberNamesReader}
           memberRolesAdapter={memberRolesAdapter}
           profileNamesReader={profileNamesReader}
+          profileSummariesReader={profileSummariesReader}
           moderationAdapter={moderationAdapter}
           messagesAdapter={messagesAdapter}
           invitationsAdapter={invitationsAdapter}
@@ -302,7 +317,7 @@ export function App({
           onBack={closeProfile}
           initialEditing={window.location.hash === '#edit-profile'}
           reader={profileReader}
-          updater={profileUpdater}
+          updater={summaryUpdater}
         />
       </>
     );
