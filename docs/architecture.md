@@ -262,6 +262,13 @@ membership and grants when the request is handled.
 
 ## Server creation and icon storage
 
+The [server settings v1 contract](adr/0010-server-settings-contract.md) defines
+the future settings policy, HTTP and multi-server live metadata boundary. It
+reuses this storage ownership and the server mutation fence, with an independent
+settings revision. Settings endpoints, outbox production and Communications/App
+consumers are not implemented by that documentation decision. The contract is
+the canonical save-to-refresh sequence and names each implementation owner.
+
 `POST /api/v1/servers` accepts the existing JSON body and an optional multipart
 form containing `name`, `request_id`, and an icon file. The multipart form
 cannot supply an `icon_url`. The router validates the image before storage;
