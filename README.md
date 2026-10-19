@@ -2,9 +2,8 @@
 
 Internal web dashboard for administering the Discordia platform.
 
-The foundation uses **React 19**, **TypeScript 6**, **Vite 8**, and **React Router**. This initial
-setup includes structure, quality tools, and a neutral screen; it does not yet implement
-authentication, user or server management, investigations, or real metrics.
+The foundation uses **React 19**, **TypeScript 6**, **Vite 8**, and **React Router**. It implements staff login, protected routes, session restoration/renewal and logout.
+User/server administration, investigations, metrics and deployment remain separate work.
 
 ## Requirements
 
@@ -76,21 +75,67 @@ The responsibilities and rules for extending these folders are detailed in
 
 ```text
 VITE_API_BASE_URL=/api
-VITE_API_PROXY_TARGET=
+VITE_API_PROXY_TARGET=http://127.0.0.1:18006
 ```
 
 - `VITE_API_BASE_URL` is the path used by the browser.
-- `VITE_API_PROXY_TARGET` enables the local `/api` proxy to `discordia-gateway` once it is set to
-  a URL.
+- `VITE_API_PROXY_TARGET` is the local Gateway origin used by Vite’s `/api` proxy.
+  The example targets `http://127.0.0.1:18006`. Production builds do not use this proxy.
+- For a separate HTTPS Gateway, set `VITE_API_BASE_URL=https://<gateway-host>/api`.
+  Gateway must allow the exact Backoffice origin in CORS; Users must allow it for cookie mutations.
 
 `VITE_*` variables are included in the browser. They must never contain secrets, tokens, or
 passwords.
 
-## Initial setup status
+## Session setup
 
-- The application opens a Discordia Backoffice base screen.
-- The router is ready, but only the `/` route exists.
-- No administrative login or protected routes are implemented.
-- There are no HTTP calls or mocked business data.
-- There is no deployment configuration until the team chooses a destination for the backoffice.
-- No Bazaar-specific assets or features were copied.
+Open **http://localhost:5173** for Backoffice. Vite keeps port 5173 fixed so its
+origin cannot silently drift. In Infra's ignored `.env`, add that exact origin to
+`USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS`, preserving existing Web origins:
+
+```text
+USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS=["http://127.0.0.1:18008","http://localhost:5173"]
+```
+
+Recreate Users through the normal local Compose workflow after changing its
+configuration. Gateway's maintained local CORS list already permits port 5173.
+An allowed CORS origin does not replace Users' separate cookie-origin check.
+Use an existing staff account; ordinary registration deliberately creates non-staff.
+Backoffice does not grant roles or provide a staff-bootstrap endpoint.
+
+Use Web at `http://127.0.0.1:18008` and Backoffice at `http://localhost:5173` to keep
+local refresh cookies on different hosts. Cookies ignore ports, while Web Locks
+coordinate only same-origin tabs. Opening both applications under the same host
+can replace or revoke their shared cookie session. HTTPS deployments need their
+own verified origin, Secure/Partitioned cookie and browser-compatibility setup.
+The browser must support Web Locks and storage; credentials are never stored in
+localStorage. Reload recovers the in-memory access token through the HttpOnly cookie.
+
+## Real Gateway integration
+
+With Docker, Node 22, npm dependencies and sibling Users, Gateway and Infra checkouts:
+
+```bash
+npm run test:integration
+```
+
+This builds an isolated PostgreSQL/Users/Kong stack with temporary signing keys and
+staff/non-staff test accounts. It exercises the real session store/client with a
+cookie/origin transport harness; it is not a browser/CORS test. The runner cleans
+only its own disposable containers and volumes. Default fixture ports are 55523,
+18120 and 18126; override with `BACKOFFICE_TEST_DB_PORT`, `BACKOFFICE_TEST_USERS_PORT`
+and `BACKOFFICE_TEST_GATEWAY_PORT` if occupied. No production credentials are used.
+
+For manual browser verification against that same disposable fixture:
+
+```bash
+BACKOFFICE_TEST_REVIEW=1 npm run test:integration
+```
+
+After tests pass, open `http://localhost:5173`, sign in as `staff@example.test` or
+`member@example.test` with the test-only password `backoffice test password`, and
+check reload, protected routes and logout. Press Enter in the runner terminal to
+stop Vite and remove the fixture. This does not create a production staff account.
+
+Client decisions and consumed contract: [Architecture](docs/architecture.md) and
+[ADR 0001](docs/adr/0001-browser-staff-session.md).

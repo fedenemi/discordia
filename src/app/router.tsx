@@ -1,11 +1,17 @@
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 
-import { InitializationPage } from '../pages/InitializationPage';
+import { SessionGate } from '../features/auth/SessionGate';
+import { AdministrationPage } from '../pages/AdministrationPage';
+import { LoginPage } from '../pages/LoginPage';
 
 const router = createBrowserRouter([
   {
-    path: '/',
-    element: <InitializationPage />,
+    path: '/login',
+    element: <LoginPage />,
+  },
+  {
+    element: <SessionGate />,
+    children: [{ path: '/', element: <AdministrationPage /> }],
   },
 ]);
 
