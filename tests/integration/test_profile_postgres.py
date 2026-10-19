@@ -3,12 +3,13 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.core.factory import create_app
 from app.integrations.object_storage.ports import AvatarStorage, AvatarUploadError, UploadedAvatar
 from app.modules.identity.models import Profile, User
+from app.modules.profile.contracts import ProfileSummary
 from app.modules.profile.repository import ProfileRepository
 from app.modules.profile.service import ProfileService
 from tests.conftest import IntegrationDatabase
@@ -321,11 +322,30 @@ async def test_name_lookup_returns_current_minimal_profiles(runtime_engine):
     service = _profile_service(runtime_engine)
     try:
         assert await service.get_profile_names([second, unknown, first, second]) == {
-            second: "Other",
-            first: "Original",
+            second: ProfileSummary(
+                second, "Other", "https://res.cloudinary.com/demo/image/upload/avatars/original.png"
+            ),
+            first: ProfileSummary(
+                first,
+                "Original",
+                "https://res.cloudinary.com/demo/image/upload/avatars/original.png",
+            ),
         }
         await service.edit_my_profile(first, name="Renamed", description=None, avatar_bytes=None)
-        assert await service.get_profile_names([first]) == {first: "Renamed"}
+        assert await service.get_profile_names([first]) == {
+            first: ProfileSummary(
+                first,
+                "Renamed",
+                "https://res.cloudinary.com/demo/image/upload/avatars/original.png",
+            )
+        }
+        await service.edit_my_profile(first, name=None, description=None, avatar_bytes=b"fixture")
+        assert (await service.get_profile_names([first]))[first].avatar.endswith(f"/{first}.png")
+        async with runtime_engine.begin() as connection:
+            await connection.execute(
+                update(Profile).where(Profile.user_id == first).values(avatar_url=None)
+            )
+        assert (await service.get_profile_names([first]))[first].avatar is None
         assert await service.get_profile_names([unknown]) == {}
     finally:
         await _cleanup_user_and_profile(runtime_engine, first)

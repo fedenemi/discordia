@@ -11,6 +11,15 @@ from uuid import UUID
 
 
 @dataclass(frozen=True)
+class ProfileSummary:
+    """Public-to-authenticated-accounts identity without private profile fields."""
+
+    user_id: UUID
+    name: str
+    avatar: str | None
+
+
+@dataclass(frozen=True)
 class ProfileRecord:
     """A profile snapshot safe to return after its database session closes."""
 
@@ -26,8 +35,8 @@ class ProfileRepository(Protocol):
 
     async def find_by_user_id(self, user_id: UUID) -> ProfileRecord | None: ...
 
-    async def find_names(self, user_ids: list[UUID]) -> dict[UUID, str]:
-        """Read only ID/name pairs for a bounded set, omitting absent profiles."""
+    async def find_names(self, user_ids: list[UUID]) -> dict[UUID, ProfileSummary]:
+        """Read bounded ID/name/avatar summaries, omitting absent profiles."""
         ...
 
     async def update(

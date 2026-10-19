@@ -242,10 +242,10 @@ presence. It does not audit every column, constraint, index or grant.
 
 `POST /api/v1/users/profile-names` reuses the profile module and trusted Gateway
 identity dependency. Any authenticated account may resolve 1–50 explicit IDs to
-current display names; channel authorization remains outside this operation.
+current display names and nullable avatar references; channel authorization remains outside this operation.
 The service bounds input before deduplication and restores first-requested order.
-The repository selects only profile IDs/names in one query; unknown profiles are
-omitted. Responses are non-cacheable, with no copied names or new projection.
+The repository selects only profile IDs, names and avatar references in one query; unknown profiles are
+omitted. Responses are non-cacheable, with no copied identity data or new persisted projection.
 See [ADR 0009](adr/0009-authenticated-profile-name-lookup.md) for the visibility tradeoff.
 
 `profile/router.py` consumes the Gateway-verified user header, never the stripped
