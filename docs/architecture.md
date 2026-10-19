@@ -1011,3 +1011,47 @@ membership, default role, use count, access version, and a membership-change
 outbox row together. The community outbox worker publishes that committed event
 through RabbitMQ for Notifications; broker delivery is not part of the HTTP join
 decision. See the [redemption decision](adr/0003-invitation-redemption.md).
+
+## Voluntary membership departure
+
+`community/membership_router.py` exposes the current user's minimal membership
+snapshot and an exact-incarnation departure command. `community/memberships.py`
+owns the self-only and owner rules; `community/membership_repository.py` owns the
+shared server lock and persistence. Suspended members may leave. A retry against
+an old membership ID cannot remove a later rejoin. The existing ownership helper
+cancels a pending transfer targeting the departing incarnation; role assignments
+and mutes cascade without deleting invitations or message history.
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Gateway
+    participant Servers
+    participant DB as Servers PostgreSQL
+    participant Worker as Existing outbox worker
+    participant Broker as RabbitMQ
+    participant Consumers as Communications instances / Notifications
+    Client->>Gateway: Read own membership; DELETE exact membership ID
+    Gateway->>Servers: Current authenticated user
+    Servers->>DB: Lock server, recheck own incarnation and owner
+    alt Current owner's own target
+        Servers-->>Client: 409 without mutation
+    else Current non-owner's own target
+        Servers->>DB: Cancel target proposal, remove membership, version + outbox
+        DB-->>Servers: Commit
+        Servers-->>Client: 204
+        Worker->>DB: Claim committed membership event
+        Worker->>Broker: servers.membership_changed.v1, present=false
+        Broker->>Consumers: Independent durable deliveries
+        Note over Client,Consumers: 204 does not prove socket eviction or read cleanup
+    else Unknown or obsolete target
+        Servers-->>Client: 204 without mutation
+    end
+```
+
+Communications currently closes all user sockets, including other communities;
+Users login sessions remain valid. Notifications deactivates the removed scope
+and deletes its reads. Socket eviction depends on event delivery, and outgoing
+chat delivery can continue during that delay. The [departure decision](adr/0009-voluntary-membership-departure.md)
+records the API, retry, concurrency and rollout limits. No new schema or setting
+is needed; the existing publisher and consumer contracts are reused.

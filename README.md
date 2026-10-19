@@ -1193,6 +1193,33 @@ and removes only its own runtime. Failure diagnostics are retained privately.
 The same runner verifies revocation without access effects, invitation rejoin,
 fresh WebSocket subscription, and Notifications' new membership projection.
 
+## Leave a server
+
+Read `GET /api/v1/servers/{server_id}/membership` through Gateway to obtain your
+current `server_id`, `membership_id` and `is_owner`. Confirm departure in the client,
+then call `DELETE /api/v1/servers/{server_id}/membership/{membership_id}` without
+a body. The identity always comes from Gateway. The read is a snapshot, not a
+permission or ownership reservation.
+
+Departure returns empty `204` after commit, including unknown, foreign or obsolete
+targets. It never removes another user's membership. Retrying the same URL cannot
+remove a new membership obtained by rejoining. A current owner receives `409` with
+`Transfer ownership or delete the server before leaving`; a pending transfer is
+insufficient. The minimal self-read returns `404` if no membership is available.
+Both operations permit suspended members to resolve departure, but never modify
+a terminal server. All success and expected errors are non-cacheable.
+
+The transaction removes membership, its roles and mutes, cancels its pending
+ownership proposal, and commits the versioned membership-removal event. Invitations
+and message history are retained. Existing consumers apply socket eviction and read
+cleanup asynchronously; `204` does not prove either completed. Communications
+currently closes all sockets of that user, including other servers, without closing
+their login session. Chat delivery can continue while the event is delayed.
+
+See the [departure ADR](docs/adr/0009-voluntary-membership-departure.md). Web/Android
+confirmation and navigation cleanup remain client work. This API adds no dependency,
+migration or environment variable.
+
 ## Tests
 
 ```bash
