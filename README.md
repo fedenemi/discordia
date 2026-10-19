@@ -3,7 +3,8 @@
 Internal web dashboard for administering the Discordia platform.
 
 The foundation uses **React 19**, **TypeScript 6**, **Vite 8**, and **React Router**. It implements staff login, protected routes, session restoration/renewal and logout.
-User/server administration, investigations, metrics and deployment remain separate work.
+Staff can suspend an account by UUID with explicit confirmation. User discovery,
+reactivation, server administration, investigations, metrics and deployment remain separate work.
 
 ## Requirements
 
@@ -126,6 +127,18 @@ only its own disposable containers and volumes. Default fixture ports are 55523,
 18120 and 18126; override with `BACKOFFICE_TEST_DB_PORT`, `BACKOFFICE_TEST_USERS_PORT`
 and `BACKOFFICE_TEST_GATEWAY_PORT` if occupied. No production credentials are used.
 
+The Users source must include its administrative suspension endpoint. To use a
+separate checkout without switching the active sibling branch:
+
+```bash
+npm run test:integration -- /absolute/path/to/users-checkout
+```
+
+The fixture builds Users and its migrations from that same source. Suspension checks
+cover staff authorization, forged headers, repeated commands, audit/outbox intent,
+and rejection of previous access/refresh credentials and future login. The publisher
+is disabled here: this fixture verifies synchronous blocking, not socket eviction.
+
 For manual browser verification against that same disposable fixture:
 
 ```bash
@@ -139,3 +152,4 @@ stop Vite and remove the fixture. This does not create a production staff accoun
 
 Client decisions and consumed contract: [Architecture](docs/architecture.md) and
 [ADR 0001](docs/adr/0001-browser-staff-session.md).
+Suspension selection, confirmation and uncertain outcomes: [ADR 0002](docs/adr/0002-confirmed-user-suspension.md).

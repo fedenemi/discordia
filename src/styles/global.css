@@ -216,6 +216,35 @@ h2 {
   font-size: 13px;
   line-height: 1.6;
 }
+.suspension-form,
+.suspension-step {
+  max-width: 520px;
+  margin-top: 20px;
+}
+.suspension-form p {
+  margin-top: 0;
+}
+.suspension-step h3 {
+  font-size: 14px;
+  font-weight: 500;
+}
+.suspension-step code {
+  color: #ededed;
+  overflow-wrap: anywhere;
+}
+.suspension-step > button,
+.suspension-actions {
+  margin-top: 20px;
+}
+.suspension-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.admin-tools .error-message {
+  color: #e7aeae;
+}
 
 @media (max-width: 640px) {
   .backoffice-header {

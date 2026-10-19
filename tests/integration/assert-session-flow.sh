@@ -19,11 +19,20 @@ export USERS_DATABASE_PORT=${BACKOFFICE_TEST_DB_PORT:-55523}
 export USERS_TEST_HOST_PORT=${BACKOFFICE_TEST_USERS_PORT:-18120}
 export GATEWAY_TEST_HOST_PORT=${BACKOFFICE_TEST_GATEWAY_PORT:-18126}
 export USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS='["http://localhost:5173"]'
+# An optional source checkout lets callers test an unmerged backend prerequisite
+# without switching or modifying the sibling repository's active branch.
+export BACKOFFICE_TEST_USERS_CONTEXT
+BACKOFFICE_TEST_USERS_CONTEXT=$(realpath "${1:-$repo_directory/../discordia-users}")
 cat > "$fixture_directory/compose.yaml" <<'YAML'
 services:
   users:
+    build:
+      context: ${BACKOFFICE_TEST_USERS_CONTEXT:?Users source directory required}
     environment:
       SESSION_REVOCATION_PUBLISHER_ENABLED: "false"
+  users-migrations:
+    build:
+      context: ${BACKOFFICE_TEST_USERS_CONTEXT:?Users source directory required}
 YAML
 compose=(docker compose --project-name "$project" --env-file "$infra_directory/.env.test.example"
   -f "$infra_directory/compose.test.yaml" -f "$fixture_directory/compose.yaml")
@@ -40,6 +49,7 @@ for suffix, email, staff in [('1', 'staff@example.test', 'true'), ('2', 'member@
 PY
 export DISCORDIA_TEST_USERS_CONTAINER=$("${compose[@]}" ps -q users)
 export DISCORDIA_TEST_DB_CONTAINER=$("${compose[@]}" ps -q users-db-test)
+export DISCORDIA_TEST_GATEWAY_CONTAINER=$("${compose[@]}" ps -q gateway)
 export VITE_API_BASE_URL="http://127.0.0.1:$GATEWAY_TEST_HOST_PORT/api"
 cd "$repo_directory"
 RUN_GATEWAY_INTEGRATION=1 npx vitest run src/lib/auth/session.integration.test.ts --testTimeout 20000
