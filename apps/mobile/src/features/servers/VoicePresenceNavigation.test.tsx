@@ -93,7 +93,11 @@ afterEach(() => {
 describe('voice presence in Android navigation', () => {
   it('updates names without joining and discards presence on background, access loss, and exit', async () => {
     const calls: VoicePresenceWatch[] = [];
-    const presence = { watch: vi.fn((input: VoicePresenceWatch) => calls.push(input)) };
+    const presence = {
+      watch: vi.fn((input: VoicePresenceWatch) => {
+        calls.push(input);
+      }),
+    };
     const view = createRoot({ textComponentTypes: ['Text'] });
     await act(async () =>
       view.render(
