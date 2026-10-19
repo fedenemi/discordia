@@ -5,6 +5,11 @@ Owns Discordia community servers, membership, channels, roles, and permissions.
 See [Architecture](docs/architecture.md) before adding modules or cross-service
 contracts.
 
+The accepted [server settings v1 contract](docs/adr/0010-server-settings-contract.md)
+defines the future owner/admin settings API, atomic saves, independent revisions
+and live metadata refresh. Its endpoints, event and socket controls are pending
+implementation; current creation and navigation contracts below remain available.
+
 ## Requirements
 
 - Python 3.13
