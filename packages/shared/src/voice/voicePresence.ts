@@ -3,7 +3,7 @@ import type { VoiceParticipant } from './voiceProtocol';
 
 export const VOICE_WATCH_PAGE_SIZE = 50;
 export type NamedVoiceParticipant = VoiceParticipant &
-  Readonly<{ displayName: string }>;
+  Readonly<{ displayName: string; avatarUrl?: string | null }>;
 export type VoiceChannelPresence = Readonly<{
   status: 'loading' | 'ready' | 'unavailable' | 'error';
   participants: readonly NamedVoiceParticipant[];
@@ -18,7 +18,9 @@ export type VoicePresenceWatch = Readonly<{
   onDisconnected: () => void;
 }>;
 export type VoicePresenceAdapter = Readonly<{
-  watch(input: VoicePresenceWatch): void;
+  watch(
+    input: VoicePresenceWatch,
+  ): void | Readonly<{ refreshProfiles(force?: boolean): void }>;
 }>;
 
 /** Keep presentation feedback identical in Web and Android. Empty is eventual presence. */
