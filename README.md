@@ -254,16 +254,18 @@ and the Backoffice confirmation UI remain separate capabilities.
 
 Authenticated `POST /api/v1/users/profile-names` accepts `{"user_ids": ["<UUID>"]}`
 with 1–50 entries, including duplicates. It returns a JSON list of only
-`{"user_id": "<UUID>", "name": "<current name>"}` pairs, once per known ID in
+`{"user_id": "<UUID>", "name": "<current name>", "avatar": null}` summaries, once per known ID in
 first-requested order. Unknown IDs are omitted; all unknown returns `[]`.
 Invalid/empty/oversized batches and extra fields receive a safe 422 response.
 Responses use `Cache-Control: no-store`.
 
-Names are visible to any account with a currently valid Gateway-authenticated
+Names and nullable avatar URLs are visible to any account with a currently valid Gateway-authenticated
 session, including accounts without a shared channel. This route does not reveal
 voice presence or grant channel access; Communications/Servers own those checks.
 Use user IDs from authorized presence, not temporary participant or session IDs.
-There is no name search or full public-profile endpoint. See
+The additive `avatar` field is the current stored image URL or `null`; existing
+name-only clients may ignore it. No image bytes, descriptions, emails or registration
+dates are returned. There is no name search or full public-profile endpoint. See
 [ADR 0009](docs/adr/0009-authenticated-profile-name-lookup.md).
 
 From this repository, `bash tests/integration/assert-profile-names-flow.sh`
