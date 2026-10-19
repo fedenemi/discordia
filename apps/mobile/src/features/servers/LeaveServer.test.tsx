@@ -6,7 +6,11 @@ import { session } from '../../../../../packages/shared/src/roles/testFixtures';
 import { LeaveServer } from './LeaveServer';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-const server = { id: 'server', name: 'La Taberna' };
+const server = {
+  id: 'server',
+  name: 'La Taberna',
+  ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+};
 const member = {
   serverId: server.id,
   membershipId: 'confirmed-incarnation',
