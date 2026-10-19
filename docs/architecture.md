@@ -19,7 +19,9 @@ administrative operation must authorize it against current trusted staff identit
 - `src/components/ui`: shared Backoffice chrome, including the header reused by
   login, session feedback and administration. Its monochrome styles are independent
   of the public clients. The sidebar currently links only to the implemented overview.
-- `src/features/users`, `servers`, `investigations`, `metrics`: reserved boundaries;
+- `src/features/users`: UUID selection, explicit suspension confirmation and the
+  Users command adapter. It reuses the authenticated client without owning auth.
+- `src/features/servers`, `investigations`, `metrics`: reserved boundaries;
   create only files needed by their approved features.
 
 ## Session flow
@@ -75,8 +77,24 @@ The browser never calls Users' internal validation route.
 | 503, network/timeout, malformed successful response | Report failure; preserve existing credentials; no mutation replay |
 | Failed logout                                       | Report unconfirmed revocation and allow retry                     |
 
-No administrative endpoint is implemented here. Future features must use `apiRequest`,
-validate their own response contracts and handle permission errors in their UI.
+## User suspension
+
+Administration accepts a complete UUID and reviews the fixed target before sending
+the bodyless `POST /api/v1/users/admin/{id}/suspensions` through `apiRequest`.
+Users authorizes staff and atomically owns suspension, audit, session revocations
+and outbox events. The empty `204` confirms suspension, including an already-suspended
+target. The UI reports that command result; it does not poll for later state changes.
+
+Cancel sends nothing, pending submission disables both actions, and unmount aborts
+client work without claiming to undo a server commit. Safe 401/403/404/422/503 errors
+never display upstream bodies. An uncertain network or malformed-response outcome
+requires deliberate reconfirmation. Session renewal/rejection remains shared policy.
+
+New protected requests fail synchronously through Users/Gateway. Existing socket
+eviction follows the backend's asynchronous revocation events; the UI does not wait
+for or promise immediate socket closure. See [ADR 0002](adr/0002-confirmed-user-suspension.md).
+The separate user directory will provide account discovery; this action currently
+requires an externally obtained UUID. No user listing or reactivation is implemented.
 
 ## Configuration and verification
 

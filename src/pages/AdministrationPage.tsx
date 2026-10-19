@@ -5,6 +5,7 @@ import { BackofficeHeader } from '../components/ui/BackofficeHeader';
 import { sessionMessage } from '../features/auth/messages';
 import { useSession } from '../features/auth/useSession';
 import { sessionStore } from '../lib/auth/session';
+import { UserSuspension } from '../features/users/UserSuspension';
 
 export function AdministrationPage() {
   const state = useSession();
@@ -45,10 +46,7 @@ export function AdministrationPage() {
         )}
         <h1>Administration</h1>
         <p className="description">Platform management</p>
-        <section className="admin-tools" aria-labelledby="tools-title">
-          <h2 id="tools-title">Administrative tools</h2>
-          <p>User and server management is not available yet.</p>
-        </section>
+        <UserSuspension />
       </main>
     </div>
   );

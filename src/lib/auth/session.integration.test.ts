@@ -3,7 +3,7 @@
 // run in real Kong, Users and PostgreSQL. Browser UI is checked separately.
 import { execFileSync } from 'node:child_process';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { browserSessionSupport } from '../../test/session';
 
@@ -56,6 +56,7 @@ describe.skipIf(!run)('real Gateway session flow', () => {
     database(
       "UPDATE users SET status='active', is_staff=true WHERE email='staff@example.test'",
     );
+    database("UPDATE users SET status='active' WHERE email='member@example.test'");
     session = await import('./session');
     client = await import('../api/client');
   });
@@ -174,4 +175,113 @@ print(jwt.encode(claims,key,algorithm='RS256',headers={'kid':'discordia-local-1'
       session: null,
     });
   });
+
+  describe('account suspension', () => {
+    beforeAll(async () => {
+      // Start this group's real login budget fresh. Restart only this disposable
+      // fixture's Gateway; never relax the production rate-limit configuration.
+      execFileSync('docker', ['restart', process.env.DISCORDIA_TEST_GATEWAY_CONTAINER!], {
+        stdio: 'pipe',
+      });
+      await vi.waitFor(
+        async () => {
+          const ready = await realFetch(`${base!.replace(/\/api$/, '')}/readyz`);
+          expect(ready.status).toBe(200);
+        },
+        { timeout: 10_000, interval: 200 },
+      );
+    });
+
+    it('suspends through the feature client and blocks issued credentials and future login', async () => {
+      const { suspendUser } = await import('../../features/users/suspension');
+      await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+      const first = await memberSession();
+      const second = await memberSession();
+      const targetId = '00000000-0000-4000-8000-000000000002';
+
+      await suspendUser(targetId);
+      expect(database(`SELECT status FROM users WHERE id='${targetId}'`)).toBe(
+        'suspended',
+      );
+      expect(
+        database(
+          `SELECT count(*) FROM sessions WHERE user_id='${targetId}' AND revoked_at IS NULL`,
+        ),
+      ).toBe('0');
+      const auditCount = database(
+        `SELECT count(*) FROM account_actions WHERE user_id='${targetId}' AND action='suspended'`,
+      );
+      const eventCount = database(
+        `SELECT count(*) FROM identity_outbox WHERE user_id='${targetId}' AND event_type='users.session_revoked.v1'`,
+      );
+      expect(Number(auditCount)).toBeGreaterThan(0);
+      expect(Number(eventCount)).toBeGreaterThanOrEqual(2);
+      await suspendUser(targetId);
+      expect(
+        database(
+          `SELECT count(*) FROM account_actions WHERE user_id='${targetId}' AND action='suspended'`,
+        ),
+      ).toBe(auditCount);
+      expect(
+        database(
+          `SELECT count(*) FROM identity_outbox WHERE user_id='${targetId}' AND event_type='users.session_revoked.v1'`,
+        ),
+      ).toBe(eventCount);
+
+      for (const credentials of [first, second]) {
+        const protectedResponse = await realFetch(`${base}/v1/users/me/profile`, {
+          headers: { Authorization: `Bearer ${credentials.access_token}` },
+        });
+        expect(protectedResponse.status).toBe(401);
+        const refreshResponse = await realFetch(`${base}/v1/users/sessions/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: credentials.refresh_token }),
+        });
+        expect(refreshResponse.status).toBe(401);
+      }
+      const loginResponse = await realFetch(`${base}/v1/users/sessions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'member@example.test',
+          password: 'backoffice test password',
+          refresh_token_delivery: 'body',
+        }),
+      });
+      expect(loginResponse.status).toBe(401);
+    });
+
+    it('rejects non-staff suspension despite a forged staff header and leaves the target active', async () => {
+      const member = await memberSession();
+      const response = await realFetch(
+        `${base}/v1/users/admin/00000000-0000-4000-8000-000000000001/suspensions`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${member.access_token}`,
+            'X-Discordia-Is-Staff': 'true',
+          },
+        },
+      );
+      expect(response.status).toBe(403);
+      expect(database("SELECT status FROM users WHERE email='staff@example.test'")).toBe(
+        'active',
+      );
+    });
+  });
 });
+
+async function memberSession(): Promise<{ access_token: string; refresh_token: string }> {
+  const response = await realFetch(`${base}/v1/users/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: 'member@example.test',
+      password: 'backoffice test password',
+      refresh_token_delivery: 'body',
+    }),
+  });
+  expect(response.status).toBe(201);
+  return response.json();
+}
