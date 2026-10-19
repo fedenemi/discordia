@@ -38,6 +38,14 @@ the voice channel is named `general-voice`.
 
 ## Optional server icons (DIS-265)
 
+Future settings editing follows the Servers-owned
+[server settings media contract v1](../../discordia-servers/docs/contracts/server-settings-media-v1.md).
+It defines keep/replace/remove inputs, lossless settings revisions, atomic saves,
+and adjustable banner cropping on both Web and Android. This is an approved
+contract, not implemented settings UI: DIS-300 must adopt its media semantics;
+DIS-307 owns Shared integration and DIS-308 owns both platform interfaces and
+safe cropping. The existing creation behavior below remains unchanged.
+
 The protected `POST /api/v1/servers` route keeps its existing JSON request
 format and behavior for clients that create a server without a file. A selected
 icon uses `multipart/form-data` with `name`, `request_id`, and the optional
