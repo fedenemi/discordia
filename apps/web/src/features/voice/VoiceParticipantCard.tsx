@@ -91,10 +91,9 @@ function ParticipantOptionsButton({
 
 export function VoiceParticipantCard({
   person,
-  index,
   state,
   displayName,
-  ownAvatarUrl,
+  avatarUrl,
   style,
 }: {
   person: VoiceParticipant;
@@ -102,13 +101,14 @@ export function VoiceParticipantCard({
   state: VoiceRoomSnapshot;
   displayName?: string;
   ownAvatarUrl?: string | null;
+  avatarUrl?: string | null;
   style?: CSSProperties;
 }) {
   const call = useVoiceSession();
   const self = person.participant_id === state.participantId;
   const canControl = state.status === 'joined' && !self;
   const menu = useParticipantMenuTrigger(canControl);
-  const label = displayName ?? (self ? 'Vos' : `Participante ${index + 1}`);
+  const label = displayName ?? 'Participante sin nombre';
   return (
     <li
       className={`voice-participant${self ? ' voice-participant--self' : ''}`}
@@ -125,10 +125,11 @@ export function VoiceParticipantCard({
           Boolean(state.speakingParticipants?.has(person.participant_id)) &&
           !(self ? state.microphone.muted : person.muted)
         }
-        src={self ? ownAvatarUrl : undefined}
+        src={avatarUrl}
       />
       <strong className="voice-participant-name" title={label}>
         {label}
+        {self && <span className="voice-participant-self-label"> · Vos</span>}
       </strong>
       {canControl && <ParticipantOptionsButton name={label} open={menu.open} />}
       {canControl && menu.target && (

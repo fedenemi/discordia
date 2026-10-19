@@ -54,10 +54,7 @@ function VoiceParticipants({
 }: ParticipantProps) {
   const grid = useParticipantGrid(state.participants.length);
   const names = new Map(
-    presence?.participants.map((person) => [
-      person.participant_id,
-      person.displayName,
-    ]),
+    presence?.participants.map((person) => [person.user_id, person]),
   );
   return (
     <div className="voice-participants" ref={grid.container}>
@@ -77,7 +74,8 @@ function VoiceParticipants({
               key={person.participant_id}
               person={person}
               index={index}
-              displayName={names.get(person.participant_id)}
+              displayName={names.get(person.user_id)?.displayName}
+              avatarUrl={names.get(person.user_id)?.avatarUrl}
               state={state}
               ownAvatarUrl={ownAvatarUrl}
               style={start ? { gridColumn: `${start} / span 2` } : undefined}

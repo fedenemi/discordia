@@ -1,10 +1,13 @@
 import { DashboardReveal } from './DashboardReveal';
+import { LeaveServer } from './LeaveServer';
 import { ServerManagement, type ManagementSection } from './ServerManagement';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
 import { randomUUID } from 'expo-crypto';
 import {
   ActivityIndicator,
+  AccessibilityInfo,
+  findNodeHandle,
   FlatList,
   Image,
   ScrollView,
@@ -33,6 +36,7 @@ import {
   type ServerSummary,
   type ServerUnreadSnapshot,
   type UnreadAdapter,
+  type OwnershipTransfersAdapter,
 } from '@discordia/shared';
 import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScrollView';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
@@ -54,6 +58,7 @@ import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
 import { mobileRolesAdapter } from '../../core/mobileRolesAdapter';
 import { getMobileProfileNamesReader } from '../../core/mobileProfileNamesReader';
+import { OwnershipTransferPanel } from './OwnershipTransferPanel';
 
 function CommunityWelcome({ create }: { create: () => void }) {
   return (
@@ -251,6 +256,7 @@ export function CreateServer({
 }
 
 type ServerDetailsProps = {
+  departed?: () => void;
   id: string;
   navigationExpanded?: boolean;
   back: () => void;
@@ -258,6 +264,7 @@ type ServerDetailsProps = {
   rolesAdapter?: RolesAdapter & RoleMembersAdapter;
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
+  ownershipTransfersAdapter?: OwnershipTransfersAdapter;
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession?: RefreshSessionHandler;
@@ -292,9 +299,41 @@ function useServerDetailsWorkspace(props: ServerDetailsProps) {
 export function ServerDetails(props: ServerDetailsProps) {
   const model = useServerDetailsWorkspace(props);
   const { state, unread, section, select, deletedIds, presence } = model;
+  const [showOwnershipTransfer, setShowOwnershipTransfer] = useState(false);
+  const ownershipEntry = useRef<View>(null);
+  function closeOwnershipTransfer() {
+    setShowOwnershipTransfer(false);
+    const handle = findNodeHandle(ownershipEntry.current);
+    if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
+  }
   return (
     <View style={{ flex: 1 }}>
       <ReadFeedback {...state} />
+      {state.data && props.ownershipTransfersAdapter && (
+        <>
+          <Pressable
+            ref={ownershipEntry}
+            accessibilityRole="button"
+            accessibilityLabel="Transferir propiedad"
+            onPress={() => setShowOwnershipTransfer(true)}
+            style={styles.button}>
+            <Text style={styles.buttonText}>Transferir propiedad</Text>
+          </Pressable>
+          {showOwnershipTransfer && (
+            <OwnershipTransferPanel
+              serverId={state.data.id}
+              ownerMembershipId={state.data.ownerMembershipId}
+              adapter={props.ownershipTransfersAdapter}
+              membersAdapter={props.memberRolesAdapter ?? mobileRolesAdapter}
+              profileNamesReader={
+                props.profileNamesReader ?? getMobileProfileNamesReader()
+              }
+              refreshServer={async () => state.retry()}
+              onClose={closeOwnershipTransfer}
+            />
+          )}
+        </>
+      )}
       {state.data && (
         <>
           <View
@@ -308,6 +347,13 @@ export function ServerDetails(props: ServerDetailsProps) {
                 unread={unread}
                 select={select}
               />
+              {mobileServersAdapter.membership && props.departed && (
+                <LeaveServer
+                  server={state.data}
+                  adapter={mobileServersAdapter.membership}
+                  departed={props.departed}
+                />
+              )}
               <ServerChannelNavigation
                 server={state.data}
                 stale={state.stale}
@@ -408,6 +454,7 @@ function ServerDetailHeading({
           {server.name}
         </Text>
         <Text style={styles.hint}>Canales del servidor</Text>
+        <Text style={styles.hint}>Propietario actual: {server.ownerMembershipId}</Text>
         {unread.snapshots[server.id]?.hasUnread && (
           <UnreadBadge
             label="Sin leer"

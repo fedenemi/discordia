@@ -1,9 +1,12 @@
 import type { NavigationLiveAdapter } from './navigationLive';
+import type { MembershipAdapter } from './membership';
 
 /** Screen-facing server data. Gateway transport remains a separate integration. */
 export type ServerSummary = Readonly<{
   id: string;
   name: string;
+  /** Current membership incarnation authorized by Servers as the owner. */
+  ownerMembershipId: string;
   iconUrl?: string;
 }>;
 export type ServerPage = Readonly<{
@@ -120,6 +123,7 @@ export type ReorderNavigationResult = Readonly<{
 }>;
 
 export type ServersAdapter = Readonly<{
+  membership?: MembershipAdapter;
   navigationLive?: NavigationLiveAdapter;
   list(cursor?: string | null): Promise<ServerPage>;
   open(id: string): Promise<ServerDetail>;

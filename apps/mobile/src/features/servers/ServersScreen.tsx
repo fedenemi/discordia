@@ -12,6 +12,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
   useServerList,
   useServerUnreadSnapshots,
+  useOptionalNotificationSession,
   type ProfileReader,
   type AuthenticatedUser,
   type ChannelMessagesAdapter,
@@ -22,11 +23,13 @@ import {
   type RoleMembersAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
+  type OwnershipTransfersAdapter,
 } from '@discordia/shared';
 import { mobileChannelMessagesAdapter } from '../../core/mobileChannelMessagesAdapter';
 import { mobileUnreadAdapter } from '../../core/mobileUnreadAdapter';
 import { mobileVoicePresenceAdapter } from '../../core/mobileVoicePresenceAdapter';
 import { mobileGatewaySession } from '../../core/mobileGatewaySession';
+import { mobileOwnershipTransfersAdapter } from '../../core/mobileOwnershipTransfersAdapter';
 import { ChannelRoute, CreateServer, ServerDetails } from './ServerViews';
 import { styles } from './styles';
 import { useCallback, useEffect } from 'react';
@@ -43,6 +46,7 @@ export function ServersScreen({
   messagesAdapter = mobileChannelMessagesAdapter,
   unreadAdapter = mobileUnreadAdapter,
   voicePresenceAdapter = mobileVoicePresenceAdapter,
+  ownershipTransfersAdapter = mobileOwnershipTransfersAdapter,
 }: {
   user: AuthenticatedUser;
   profileReader?: ProfileReader;
@@ -53,6 +57,7 @@ export function ServersScreen({
   messagesAdapter?: ChannelMessagesAdapter;
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
+  ownershipTransfersAdapter?: OwnershipTransfersAdapter;
 }) {
   const insets = useSafeAreaInsets();
   const portrait = usePortraitLayout();
@@ -66,6 +71,16 @@ export function ServersScreen({
   }>();
   const viewingChannel = Boolean(server && channel);
   const list = useServerList(mobileServersAdapter);
+  const notifications = useOptionalNotificationSession();
+  const departed = () => {
+    if (!server) return;
+    list.remove(server);
+    notifications?.removeScopes([server]);
+    router.replace({
+      pathname: '/home',
+      params: { server: undefined, channel: undefined, view: undefined },
+    });
+  };
   useRefreshAfterFirstFocus(list.retry);
   const unread = useServerUnreadSnapshots(
     list.data.map(item => item.id),
@@ -152,6 +167,7 @@ export function ServersScreen({
               />
             ) : server ? (
               <ServerDetails
+                departed={departed}
                 navigationExpanded={rail.expanded}
                 key={server}
                 id={server}
@@ -163,6 +179,7 @@ export function ServersScreen({
                 unreadAdapter={unreadAdapter}
                 voicePresenceAdapter={voicePresenceAdapter}
                 refreshSession={mobileGatewaySession.refresh}
+                ownershipTransfersAdapter={ownershipTransfersAdapter}
               />
             ) : (
               <View style={portrait ? styles.portraitWelcome : styles.content}>

@@ -418,10 +418,9 @@ Hover, focus and editing highlights retain 12 px corners at the outer top/bottom
 of an uninterrupted author group, and use 3 px corners along its inner edges.
 The existing small gaps between individual rows remain visible.
 Chat avatar fallbacks use the existing user-outline icon instead of initials.
-Own messages use the signed-in profile's avatar URL when available; missing or
-failed images use that fallback. Other authors currently use the fallback because
-the existing Users batch lookup exposes names only, not avatar URLs. A workspace
-profile read supplies the own avatar once, rather than fetching for every message.
+All authors use authenticated profile summaries keyed by author ID; missing or
+failed images use that fallback. Distinct authors share bounded lookup results
+within the active channel and login, without one request per message.
 With a fine pointer, a horizontal pencil and red trash toolbar appears only on
 its row's hover or keyboard focus. Touch keeps these controls visible so actions
 remain reachable without hovering. The toolbar floats over the row's upper-right

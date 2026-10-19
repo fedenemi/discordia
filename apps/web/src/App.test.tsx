@@ -113,6 +113,7 @@ describe('Web authentication journey', () => {
       open: vi.fn().mockResolvedValue({
         id: serverId,
         name: 'La Taberna',
+        ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
         orderVersion: '1',
         canDeleteChannels: false,
         categories: [],
@@ -375,7 +376,13 @@ describe('Web authentication journey', () => {
   it('uses the server adapter provided by the composition root', async () => {
     const serversAdapter: ServersAdapter = {
       list: vi.fn().mockResolvedValue({
-        servers: [{ id: 'server-from-gateway', name: 'Servidor integrado' }],
+        servers: [
+          {
+            id: 'server-from-gateway',
+            name: 'Servidor integrado',
+            ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          },
+        ],
         nextCursor: null,
       }),
       create: vi.fn(),
@@ -428,6 +435,7 @@ describe('Web authentication journey', () => {
       open: vi.fn().mockResolvedValue({
         id: 'server-1',
         name: 'La Taberna',
+        ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
         orderVersion: '1',
         canDeleteChannels: true,
         categories: [],
@@ -697,6 +705,7 @@ describe('Web default-role App composition (DIS-188)', () => {
       open: vi.fn().mockResolvedValue({
         id: serverId,
         name: 'Role setting server',
+        ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
         orderVersion: '1',
         canDeleteChannels: false,
         categories: [],

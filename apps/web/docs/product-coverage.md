@@ -48,6 +48,22 @@ Users: registration, login, recovery, federated login, PIN registration, 2FA. Pr
 
 A story is done only when its frontend and owning backend flow jointly satisfy the statement criteria, relevant loading/empty/error states exist, and browser evidence or automated tests cover the flow. Theme and locale are verified when internationalization is included. Gateway integration requires an approved contract.
 
+## Ownership transfer (DIS-211)
+
+Web now has the client surface for the transfer-ownership slice: it shows the
+current owner membership, lets the current owner select a current roster member
+and confirm a proposal, and lets only the pending recipient confirm acceptance
+or rejection. It uses the established Gateway-to-Servers contract and preserves
+membership-incarnation identity. This slice adds no external-user selection,
+manual cancellation, transfer history, role administration, or client-side
+authorization.
+
+The broader Servers story remains **Pending**. Documentation records implemented
+source behavior only: focused test execution, full validation, real-Gateway
+acceptance, browser acceptance, and cross-platform runtime evidence remain for
+Verification.
+See the [ownership-transfer guide](../../../docs/ownership-transfers.md).
+
 ## Role creation and catalog UI (DIS-176)
 
 Web server detail exposes role listing and creation through the shared Gateway

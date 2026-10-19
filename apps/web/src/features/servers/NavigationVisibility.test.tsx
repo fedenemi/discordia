@@ -22,6 +22,7 @@ it('automatically withdraws and restores entries without exposing empty syntheti
   const detail: ServerDetail = {
     id: 'server',
     name: 'Community',
+    ownerMembershipId: '00000000-0000-4000-8000-000000000001',
     orderVersion: '1',
     categories: [],
     channels: [

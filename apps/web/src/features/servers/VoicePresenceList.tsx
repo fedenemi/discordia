@@ -15,14 +15,13 @@ type Props = {
 };
 
 /** The observer supplies names and mute state without joining voice. Only the
- * current local participation exposes silence-everyone and an own-profile photo;
- * remote photos and silence state are absent from the existing contracts.
+ * current local participation exposes silence-everyone; remote silence state
+ * remains separate from the Users-owned profile summaries.
  */
 function ParticipantRow({
   participant,
   serverId,
   channelId,
-  ownAvatarUrl,
 }: Omit<Props, 'state'> & {
   participant: NamedVoiceParticipant;
 }) {
@@ -54,7 +53,7 @@ function ParticipantRow({
       }
       aria-label={`${participant.displayName}${status ? `, ${status}` : ''}`}
     >
-      <MessageAvatar src={self ? ownAvatarUrl : undefined} />
+      <MessageAvatar src={participant.avatarUrl} />
       <span className="voice-presence-name" title={participant.displayName}>
         {participant.displayName}
       </span>

@@ -80,6 +80,7 @@ beforeEach(() => {
   servers.open.mockResolvedValue({
     id: 'server',
     name: 'Comunidad',
+    ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     categories: [],
     orderVersion: '1',
     channels: [{ id: 'voice', name: 'Sala', kind: 'voice' }],
@@ -93,7 +94,11 @@ afterEach(() => {
 describe('voice presence in Android navigation', () => {
   it('updates names without joining and discards presence on background, access loss, and exit', async () => {
     const calls: VoicePresenceWatch[] = [];
-    const presence = { watch: vi.fn((input: VoicePresenceWatch) => calls.push(input)) };
+    const presence = {
+      watch: vi.fn((input: VoicePresenceWatch) => {
+        calls.push(input);
+      }),
+    };
     const view = createRoot({ textComponentTypes: ['Text'] });
     await act(async () =>
       view.render(

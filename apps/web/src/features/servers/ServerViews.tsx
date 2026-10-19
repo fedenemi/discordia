@@ -1,4 +1,5 @@
 import { ServerChannelContent } from './ServerChannelContent';
+import { LeaveServer } from './LeaveServer';
 import { ServerManagement, type ManagementSection } from './ServerManagement';
 import { ServerNavigationPanel } from './ServerNavigationPanel';
 import { ServerInitials } from './ServerInitials';
@@ -17,12 +18,15 @@ import {
   type RolesAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
+  type ProfileSummariesReader,
+  refreshProfileSummaries,
   type ModerationAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type ServerUnreadSnapshot,
   type UnreadAdapter,
   type RefreshSessionHandler,
+  type OwnershipTransfersAdapter,
 } from '@discordia/shared';
 import { ChannelManagementBoard } from './ChannelManagementBoard';
 import { EditChannelForm } from './EditChannelForm';
@@ -32,6 +36,7 @@ import { RolesPanel } from './RolesPanel';
 import { MemberRolesEntry } from './MemberRolesEntry';
 import { ModerationPanel } from './ModerationPanel';
 import { useNavigationVisibility } from '../../core/useNavigationVisibility';
+import { OwnershipTransferPanel } from './OwnershipTransferPanel';
 
 type AdapterProps = { adapter: ServersAdapter };
 
@@ -183,12 +188,14 @@ export function ServerList({
 }
 
 export function ServerDetails({
+  departed,
   id,
   adapter,
   rolesAdapter,
   roleMemberNamesReader,
   memberRolesAdapter,
   profileNamesReader,
+  profileSummariesReader,
   moderationAdapter,
   openChannel,
   invitationsAdapter,
@@ -198,7 +205,9 @@ export function ServerDetails({
   selectedChannelId,
   messagesAdapter,
   ownAvatarUrl,
+  ownershipTransfersAdapter,
 }: AdapterProps & {
+  departed?: () => void;
   id: string;
   selectedChannelId?: string;
   messagesAdapter?: ChannelMessagesWithHistoryAdapter;
@@ -207,6 +216,7 @@ export function ServerDetails({
   roleMemberNamesReader?: ProfileNamesReader;
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
+  profileSummariesReader?: ProfileSummariesReader;
   moderationAdapter?: ModerationAdapter;
   back: () => void;
   openChannel: (channelId: string) => void;
@@ -214,6 +224,7 @@ export function ServerDetails({
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession?: RefreshSessionHandler;
+  ownershipTransfersAdapter?: OwnershipTransfersAdapter;
 }) {
   const active = useNavigationVisibility();
   const state = useServerDetail(id, adapter, { active });
@@ -227,6 +238,15 @@ export function ServerDetails({
     state.error ? undefined : voicePresenceAdapter,
     refreshSession,
   );
+  useEffect(() => {
+    if (
+      state.data?.channels.some(
+        (channel) =>
+          channel.id === selectedChannelId && channel.kind === 'voice',
+      )
+    )
+      refreshProfileSummaries();
+  }, [selectedChannelId, state.data?.channels]);
   const voiceChannelKey = voiceChannelIds.join(',');
   useEffect(() => {
     const index = voiceChannelKey.split(',').indexOf(selectedChannelId ?? '');
@@ -237,6 +257,8 @@ export function ServerDetails({
   const [managementSection, setManagementSection] =
     useState<ManagementSection>();
   const managementEntry = useRef<HTMLButtonElement>(null);
+  const ownershipEntry = useRef<HTMLButtonElement>(null);
+  const [showOwnershipTransfer, setShowOwnershipTransfer] = useState(false);
   const managementWorkspace = useRef<HTMLElement>(null);
   function selectManagement(section?: ManagementSection) {
     setManagementSection(section);
@@ -297,6 +319,15 @@ export function ServerDetails({
     >
       {state.data && (
         <ServerNavigationPanel
+          departure={
+            adapter.membership && departed ? (
+              <LeaveServer
+                server={state.data}
+                adapter={adapter.membership}
+                departed={departed}
+              />
+            ) : undefined
+          }
           server={state.data}
           ownAvatarUrl={ownAvatarUrl}
           adapter={adapter}
@@ -315,10 +346,42 @@ export function ServerDetails({
       )}
       <div className="server-workspace-content">
         <ReadFeedback {...state} />
+        {state.data &&
+          ownershipTransfersAdapter &&
+          memberRolesAdapter &&
+          profileNamesReader && (
+            <button
+              ref={ownershipEntry}
+              type="button"
+              className="servers-quiet"
+              onClick={() => setShowOwnershipTransfer(true)}
+            >
+              Transferir propiedad
+            </button>
+          )}
+        {state.data &&
+          showOwnershipTransfer &&
+          ownershipTransfersAdapter &&
+          memberRolesAdapter &&
+          profileNamesReader && (
+            <OwnershipTransferPanel
+              serverId={state.data.id}
+              ownerMembershipId={state.data.ownerMembershipId}
+              adapter={ownershipTransfersAdapter}
+              membersAdapter={memberRolesAdapter}
+              profileNamesReader={profileNamesReader}
+              refreshServer={async () => state.retry()}
+              onClose={() => {
+                setShowOwnershipTransfer(false);
+                queueMicrotask(() => ownershipEntry.current?.focus());
+              }}
+            />
+          )}
         {state.data && !selectedChannelId && !managementSection && (
           <section className="server-start server-welcome">
             <p className="servers-eyebrow">TE DAMOS LA BIENVENIDA A</p>
             <h1>{state.data.name}</h1>
+            <p>Propietario actual: {state.data.ownerMembershipId}</p>
             <p>Tu comunidad te espera. Sumate a la conversación.</p>
             <p className="server-start-hint">
               Abrí un canal de texto para chatear o uno de voz para hablar con
@@ -484,6 +547,7 @@ export function ServerDetails({
             messagesAdapter={messagesAdapter}
             ownAvatarUrl={ownAvatarUrl}
             profileNamesReader={profileNamesReader}
+            profileSummariesReader={profileSummariesReader}
             voicePresence={voicePresence.channels[selectedChannelId]}
             unreadAdapter={unreadAdapter}
             refreshSession={refreshSession!}

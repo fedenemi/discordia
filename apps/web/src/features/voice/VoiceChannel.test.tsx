@@ -259,13 +259,19 @@ it('offers local mute only for remote participants and reflects unmute', async (
   };
   await act(async () => attempt.options.onChange(snapshot));
   expect(
-    screen.queryByRole('button', { name: 'Silenciar para mí participante 1' }),
-  ).toBeNull();
+    screen.getAllByRole('button', {
+      name: 'Opciones de audio de Participante sin nombre',
+    }),
+  ).toHaveLength(1);
   fireEvent.click(
-    screen.getByRole('button', { name: 'Opciones de audio de Participante 2' }),
+    screen.getByRole('button', {
+      name: 'Opciones de audio de Participante sin nombre',
+    }),
   );
   fireEvent.click(
-    screen.getByRole('button', { name: 'Silenciar para mí Participante 2' }),
+    screen.getByRole('button', {
+      name: 'Silenciar para mí Participante sin nombre',
+    }),
   );
   expect(attempt.setParticipantMuted).toHaveBeenCalledWith('peer', true);
   await act(async () =>
@@ -275,7 +281,7 @@ it('offers local mute only for remote participants and reflects unmute', async (
     }),
   );
   const unmute = screen.getByRole('button', {
-    name: 'Volver a oír Participante 2',
+    name: 'Volver a oír Participante sin nombre',
   });
   expect(unmute).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(unmute);
@@ -339,4 +345,86 @@ describe('Web voice permission recovery', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar voz' }));
     expect(runtime.attempts).toHaveLength(2);
   });
+});
+
+it('joins summaries by user ID and refreshes cards without replacing the voice attempt', async () => {
+  const people = [
+    {
+      participant_id: 'observer-self',
+      user_id: 'ana',
+      displayName: 'Ana',
+      avatarUrl: 'https://images.test/ana.png',
+    },
+    {
+      participant_id: 'observer-peer',
+      user_id: 'bruno',
+      displayName: 'Bruno',
+      avatarUrl: 'https://images.test/bruno.png',
+    },
+  ];
+  const props = {
+    serverId: 'server',
+    channelId: 'channel',
+    serverName: 'Servidor',
+    channelName: 'Sala',
+    refreshSession: vi.fn(),
+  };
+  const view = render(
+    <VoiceChannel
+      {...props}
+      presence={{ status: 'ready', participants: people }}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+  const attempt = runtime.attempts[0];
+  await act(async () =>
+    attempt.options.onChange({
+      status: 'joined',
+      participantId: 'call-self',
+      connectedPeers: 1,
+      remoteStreams: new Map(),
+      locallyMutedParticipants: new Set(),
+      participants: [
+        { participant_id: 'call-self', user_id: 'ana' },
+        { participant_id: 'call-peer', user_id: 'bruno' },
+      ],
+      microphone: {
+        muted: false,
+        trackAvailable: true,
+        announcement: 'confirmed',
+      },
+    }),
+  );
+  expect(screen.getByRole('listitem', { name: 'Ana' })).toHaveTextContent(
+    'Vos',
+  );
+  expect(
+    screen.getByRole('listitem', { name: 'Bruno' }).querySelector('img')?.src,
+  ).toBe('https://images.test/bruno.png');
+  view.rerender(
+    <VoiceChannel
+      {...props}
+      presence={{
+        status: 'ready',
+        participants: [
+          { ...people[0], displayName: 'Ana nueva', avatarUrl: null },
+          {
+            ...people[1],
+            displayName: 'Bruno nuevo',
+            avatarUrl: 'https://images.test/new.png',
+          },
+        ],
+      }}
+    />,
+  );
+  expect(
+    screen.getByRole('listitem', { name: 'Ana nueva' }).querySelector('img'),
+  ).toBeNull();
+  expect(
+    screen.getByRole('listitem', { name: 'Bruno nuevo' }).querySelector('img')
+      ?.src,
+  ).toBe('https://images.test/new.png');
+  expect(runtime.attempts).toHaveLength(1);
+  expect(attempt.leave).not.toHaveBeenCalled();
+  expect(attempt.close).not.toHaveBeenCalled();
 });

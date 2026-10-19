@@ -5,6 +5,7 @@ import {
 } from './features/auth/PasswordRecoveryScreen';
 import {
   useAuthSession,
+  refreshProfileSummaries,
   type PasswordRecoveryAdapter,
   type RecoveryCredentials,
   type LoginHandler,
@@ -18,12 +19,14 @@ import {
   type RolesAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
+  type ProfileSummariesReader,
   type ModerationAdapter,
   type ChannelMessagesWithHistoryAdapter,
   type InvitationsAdapter,
   type UnreadAdapter,
   type VoicePresenceAdapter,
   type InvitationRedemption,
+  type OwnershipTransfersAdapter,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { RegisterScreen } from './features/auth/RegisterScreen';
@@ -56,6 +59,7 @@ type AppProps = Readonly<{
   /** Stable current-member Gateway adapter; the name reader uses the same origin. */
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
+  profileSummariesReader?: ProfileSummariesReader;
   moderationAdapter?: ModerationAdapter;
   messagesAdapter: ChannelMessagesWithHistoryAdapter;
   invitationsAdapter?: InvitationsAdapter;
@@ -63,6 +67,7 @@ type AppProps = Readonly<{
   voicePresenceAdapter?: VoicePresenceAdapter;
   redeemInvitation?: InvitationRedemption;
   initialInviteToken?: string;
+  ownershipTransfersAdapter?: OwnershipTransfersAdapter;
 }>;
 
 function useNavigation() {
@@ -161,6 +166,7 @@ export function App({
   roleMemberNamesReader,
   memberRolesAdapter,
   profileNamesReader,
+  profileSummariesReader,
   moderationAdapter,
   messagesAdapter,
   invitationsAdapter,
@@ -168,7 +174,18 @@ export function App({
   voicePresenceAdapter,
   redeemInvitation,
   initialInviteToken,
+  ownershipTransfersAdapter,
 }: AppProps) {
+  const summaryUpdater = useMemo<ProfileUpdater | undefined>(
+    () =>
+      profileUpdater &&
+      (async (input) => {
+        const profile = await profileUpdater(input);
+        refreshProfileSummaries(true);
+        return profile;
+      }),
+    [profileUpdater],
+  );
   const { route, navigate, openServer, openProfile, closeProfile } =
     useNavigation();
   const { phase, cancel } = useRegistrationDashboardReveal();
@@ -290,11 +307,13 @@ export function App({
           roleMemberNamesReader={roleMemberNamesReader}
           memberRolesAdapter={memberRolesAdapter}
           profileNamesReader={profileNamesReader}
+          profileSummariesReader={profileSummariesReader}
           moderationAdapter={moderationAdapter}
           messagesAdapter={messagesAdapter}
           invitationsAdapter={invitationsAdapter}
           unreadAdapter={unreadAdapter}
           voicePresenceAdapter={voicePresenceAdapter}
+          ownershipTransfersAdapter={ownershipTransfersAdapter}
         />
         <ProfileScreen
           key={auth.sessionKey}
@@ -302,7 +321,7 @@ export function App({
           onBack={closeProfile}
           initialEditing={window.location.hash === '#edit-profile'}
           reader={profileReader}
-          updater={profileUpdater}
+          updater={summaryUpdater}
         />
       </>
     );

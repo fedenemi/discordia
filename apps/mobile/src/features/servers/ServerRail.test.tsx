@@ -147,7 +147,13 @@ describe('Android server rail', () => {
       profile = vi.fn(),
       open = vi.fn();
     const list = {
-      data: [{ id: 'one', name: 'Una comunidad' }],
+      data: [
+        {
+          id: 'one',
+          name: 'Una comunidad',
+          ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        },
+      ],
       loading: false,
       loadingMore: false,
       error: '',
