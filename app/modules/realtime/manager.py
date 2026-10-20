@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from app.modules.messages.repository import MessageRepository
     from app.modules.realtime.navigation import NavigationWatches
     from app.modules.realtime.notification_feed import NotificationFeed
+    from app.modules.realtime.settings import SettingsSubscriptions
     from app.modules.realtime.voice import VoiceRooms
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,7 @@ class ConnectionManager:
         self.adapter = adapter
         self.voice: VoiceRooms | None = None
         self.navigation: NavigationWatches | None = None
+        self.settings: SettingsSubscriptions | None = None
         self._repository = repository
         # Map channel_id -> set of active WebSockets
         self._subscriptions: defaultdict[UUID, dict[WebSocket, _LocalSubscription]] = defaultdict(
@@ -229,6 +231,8 @@ class ConnectionManager:
         an incomplete resource release for a clean disconnect.
         """
         self.forget_identity(websocket)
+        if self.settings is not None:
+            self.settings.disconnect(websocket)
         if self.navigation is not None:
             self.navigation.disconnect(websocket)
         if self.voice is not None:
@@ -257,6 +261,8 @@ class ConnectionManager:
             self._revoked_sockets.add(ws)
             cleanup_succeeded = False
             try:
+                if self.settings is not None:
+                    self.settings.disconnect(ws)
                 if self.navigation is not None:
                     self.navigation.disconnect(ws)
                 if self.voice is not None:
@@ -345,9 +351,12 @@ class ConnectionManager:
             await self._repository.fence_server_stream(server_id, deletion_event_id)
 
         sockets: set[WebSocket] = set()
+        if self.settings is not None:
+            sockets.update(await self.settings.revoke_server(server_id))
         if self.navigation is not None:
-            sockets.update(self.navigation.sockets_for_server(server_id))
-            for websocket in sockets:
+            navigation_sockets = self.navigation.sockets_for_server(server_id)
+            sockets.update(navigation_sockets)
+            for websocket in navigation_sockets:
                 self.navigation.disconnect(websocket)
         if self.notification_feed is not None:
             sockets.update(await self.notification_feed.revoke_server(server_id))
@@ -407,6 +416,21 @@ class ConnectionManager:
         """
         if self.navigation is not None:
             await self.navigation.invalidate(server_id, access_version)
+
+    async def handle_settings_changed(self, server_id: UUID, settings_version: int) -> None:
+        """Deliver metadata hints only after the settings coordinator rechecks membership."""
+        if self.settings is not None:
+            await self.settings.invalidate(server_id, settings_version)
+
+    def settings_consumer_bound(self, bound: bool) -> None:
+        """Gate new settings baselines on this instance's actual consumer binding."""
+        if self.settings is not None:
+            self.settings.bound = bound
+
+    async def handle_settings_queue_loss(self) -> None:
+        """Retire settings baselines before a consumer can recover its bindings."""
+        if self.settings is not None:
+            await self.settings.queue_reset()
 
     async def handle_server_access_changed(
         self, server_id: UUID, *, suspended: bool, access_version: int
@@ -480,6 +504,8 @@ class ConnectionManager:
         silently losing it.
         """
         affected_sockets: set[WebSocket] = set()
+        if self.settings is not None:
+            affected_sockets.update(await self.settings.revoke_server(server_id))
         if self.navigation is not None:
             affected_sockets.update(self.navigation.sockets_for_server(server_id))
         if self.voice is not None:
@@ -823,6 +849,8 @@ class ConnectionManager:
         then the factory closes the adapter connection. Awaiting cancellation prevents
         listener finalizers from racing a connection that has already been destroyed.
         """
+        if self.settings is not None:
+            await self.settings.close()
         if self.voice is not None:
             await self.voice.close()
         self._revoked_sockets.clear()

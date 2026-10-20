@@ -21,6 +21,7 @@ from app.integrations.schemas import (
     PermissionsChangedEventEnvelope,
     PermissionsChangedPayload,
     ServerAccessChangedEventEnvelope,
+    SettingsChangedEventEnvelope,
 )
 from app.modules.messages.exceptions import (
     ChannelDeletionContractError,
@@ -32,6 +33,15 @@ from app.modules.messages.schemas import (
 )
 
 logger = logging.getLogger(__name__)
+_REVOCATION_ROUTES = (
+    "servers.membership_changed.v1",
+    "users.session_revoked.v1",
+    "servers.channel_deleted.v1",
+    "servers.server_deleted.v1",
+    "servers.permissions_changed.v1",
+    "servers.access_changed.v1",
+    "servers.settings_changed.v1",
+)
 
 
 def _unique_event_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -188,6 +198,18 @@ class RevocationHandler(Protocol):
         """Invalidate local navigation watches without providing permission authority."""
         ...
 
+    async def handle_settings_changed(self, server_id: UUID, settings_version: int) -> None:
+        """Revalidate local settings subscribers before forwarding a revision hint."""
+        ...
+
+    def settings_consumer_bound(self, bound: bool) -> None:
+        """Gate new settings admission immediately when the consumer loses its binding."""
+        ...
+
+    async def handle_settings_queue_loss(self) -> None:
+        """Close settings sockets so recovery establishes new authorized baselines."""
+        ...
+
     async def handle_server_access_changed(
         self, server_id: UUID, *, suspended: bool, access_version: int
     ) -> None:
@@ -218,6 +240,13 @@ class RabbitMQRevocationConsumer:
         self._channel: AbstractRobustChannel | None = None
         self._consumer_tag: str | None = None
 
+        self._probe_channel: AbstractRobustChannel | None = None
+        self._monitor_task: asyncio.Task[None] | None = None
+        self._loss_task: asyncio.Task[None] | None = None
+        self._stopped = True
+        self._bound = False
+        self._probe_lock = asyncio.Lock()
+
     async def start(self) -> None:
         """Create this process's revocation queue and begin broker callbacks.
 
@@ -226,6 +255,14 @@ class RabbitMQRevocationConsumer:
         disconnect remain available after reconnect. Distinct process queue names make
         this broadcast enforcement rather than competing-worker load balancing.
         """
+        self._stopped = False
+        await self._open_consumer()
+        self._bound = True
+        self._handler.settings_consumer_bound(True)
+        self._monitor_task = asyncio.create_task(self._monitor_queue())
+
+    async def _open_consumer(self) -> None:
+        """Recreate this instance's durable bindings without replacing its queue identity."""
         if self._connection is None or self._connection.is_closed:
             self._connection = await aio_pika.connect_robust(
                 host=self._settings.host,
@@ -256,25 +293,102 @@ class RabbitMQRevocationConsumer:
             exclusive=False,
             auto_delete=False,
         )
-        await queue.bind(exchange, routing_key="servers.membership_changed.v1")
-        await queue.bind(exchange, routing_key="users.session_revoked.v1")
-        await queue.bind(exchange, routing_key="servers.channel_deleted.v1")
-        await queue.bind(exchange, routing_key="servers.server_deleted.v1")
-        await queue.bind(exchange, routing_key="servers.permissions_changed.v1")
-        await queue.bind(exchange, routing_key="servers.access_changed.v1")
+        for routing_key in _REVOCATION_ROUTES:
+            await queue.bind(exchange, routing_key=routing_key)
+
+        await self._channel.declare_queue(
+            name=f"{self._settings.events_queue_name}.failed",
+            durable=True,
+            exclusive=False,
+            auto_delete=False,
+        )
 
         self._consumer_tag = await queue.consume(self._on_message)
+        self._probe_channel = await self._connection.channel(publisher_confirms=False)
+        self._connection.reconnect_callbacks.add(self._on_reconnect)
+        self._connection.close_callbacks.add(self._on_reconnect)
 
     async def is_ready(self) -> bool:
-        """Probe whether this process revocation consumer is active and connected."""
+        """Passively verify the real queue and consumer, not just cached connection state.
+
+        A separate non-robust declaration avoids closing the delivery channel when
+        the queue is missing. Queue loss fences settings synchronously; recovery
+        closes old baselines before permitting new admissions.
+        """
+        if not self._locally_ready():
+            self._schedule_loss()
+            return False
+        async with self._probe_lock:
+            try:
+                async with asyncio.timeout(self._settings.connection_timeout_seconds):
+                    queue = await self._probe_channel.declare_queue(
+                        self._settings.revocation_queue_name, passive=True, robust=False
+                    )
+                if queue.declaration_result.consumer_count < 1:
+                    self._schedule_loss()
+                    return False
+            except Exception:
+                self._schedule_loss()
+                return False
+        return self._locally_ready()
+
+    def _locally_ready(self) -> bool:
+        """Reject admissions as soon as a process-owned consumer resource is lost."""
         return (
-            self._connection is not None
+            self._bound
+            and not self._stopped
+            and self._probe_channel is not None
+            and not self._probe_channel.is_closed
+            and self._connection is not None
             and not self._connection.is_closed
             and self._connection.connected.is_set()
             and self._channel is not None
             and not self._channel.is_closed
             and self._consumer_tag is not None
         )
+
+    def _on_reconnect(self, *_connection: object) -> None:
+        """Even a restored durable queue needs a fresh socket admission baseline."""
+        self._schedule_loss()
+
+    def _schedule_loss(self) -> None:
+        """Fence admissions before asynchronous socket cleanup or broker recovery."""
+        if self._stopped or self._loss_task is not None:
+            return
+        self._bound = False
+        self._handler.settings_consumer_bound(False)
+        self._loss_task = asyncio.create_task(self._handler.handle_settings_queue_loss())
+
+    async def _monitor_queue(self) -> None:
+        """Detect consumer cancellation and queue deletion without relying on health traffic.
+
+        Recovery retains the durable queue name and never claims publisher catch-up.
+        Backoff is bounded; cancellation exits before shared resources are closed.
+        """
+        delay = 0.5
+        while not self._stopped:
+            await asyncio.sleep(delay)
+            if await self.is_ready():
+                continue
+            if self._loss_task is not None:
+                results = await asyncio.gather(self._loss_task, return_exceptions=True)
+                if isinstance(results[0], Exception):
+                    logger.warning(
+                        "Settings queue-loss cleanup failed: %s", type(results[0]).__name__
+                    )
+            try:
+                await self._close_resources()
+                await self._open_consumer()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Revocation consumer recovery failed: %s", type(exc).__name__)
+                delay = min(delay * 2, 16)
+                continue
+            self._loss_task = None
+            self._bound = True
+            self._handler.settings_consumer_bound(True)
+            delay = 0.5
 
     async def _dispatch_server_event(self, routing_key: str, data: dict[str, object]) -> bool:
         """Validate and apply a typed Servers event outside identity extraction."""
@@ -340,6 +454,9 @@ class RabbitMQRevocationConsumer:
         and permanent survival of access after a transient eviction failure.
         """
         async with message.process(requeue=True):
+            if message.routing_key == "servers.settings_changed.v1":
+                await self._settings_message(message)
+                return
             access_change: ServerAccessChangedEventEnvelope | None = None
             permission_change: PermissionsChangedEventEnvelope | None = None
             try:
@@ -371,6 +488,50 @@ class RabbitMQRevocationConsumer:
             await self._apply_revocation(
                 routing_key, permission_change, access_change, user_id, session_id
             )
+
+    async def _settings_message(self, message: aio_pika.abc.AbstractIncomingMessage) -> None:
+        """Separate poison validation from retryable delivery and retain safe failures.
+
+        The existing domain-event failed queue receives only canonical envelope ID,
+        fixed type and a closed failure code. It never receives the untrusted body.
+        A failed failure-record publication also requeues the original durable event.
+        """
+        try:
+            data = json.loads(message.body, object_pairs_hook=_unique_event_object)
+            envelope = SettingsChangedEventEnvelope.model_validate(data)
+        except (ValueError, TypeError, UnicodeDecodeError, RecursionError):
+            await self._settings_poison(message.body)
+            return
+        try:
+            await self._handler.handle_settings_changed(
+                envelope.payload.server_id, int(envelope.payload.settings_version)
+            )
+        except Exception:
+            # Reuse durable rejection/requeue; avoid a hot loop during provider loss.
+            await asyncio.sleep(1)
+            raise
+
+    async def _settings_poison(self, body: bytes) -> None:
+        """Store diagnostic identity only, with no raw payload or exception details."""
+        metadata = {"type": "servers.settings_changed.v1", "failure_code": "invalid_event"}
+        try:
+            raw = json.loads(body, object_pairs_hook=_unique_event_object)
+            event_id = raw.get("id") if isinstance(raw, dict) else None
+            if isinstance(event_id, str) and str(UUID(event_id)) == event_id:
+                metadata["id"] = event_id
+        except (ValueError, TypeError, UnicodeDecodeError, RecursionError):
+            pass
+        if self._channel is None:
+            raise RuntimeError("Settings failure recording unavailable")
+        await self._channel.default_exchange.publish(
+            aio_pika.Message(
+                body=json.dumps(metadata).encode(),
+                content_type="application/json",
+                delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+            ),
+            routing_key=f"{self._settings.events_queue_name}.failed",
+            timeout=5,
+        )
 
     async def _apply_revocation(
         self,
@@ -417,10 +578,31 @@ class RabbitMQRevocationConsumer:
         events intact. A restarted instance with the same unique queue name resumes
         them; other instances retain independent durable queues and bindings.
         """
+        self._stopped = True
+        self._bound = False
+        self._handler.settings_consumer_bound(False)
+        await self._handler.handle_settings_queue_loss()
+        if self._monitor_task is not None:
+            self._monitor_task.cancel()
+            await asyncio.gather(self._monitor_task, return_exceptions=True)
+            self._monitor_task = None
+        if self._loss_task is not None:
+            await asyncio.gather(self._loss_task, return_exceptions=True)
+            self._loss_task = None
+        await self._close_resources()
+
+    async def _close_resources(self) -> None:
+        """Close delivery and probe resources while leaving durable queued events intact."""
+        if self._probe_channel is not None and not self._probe_channel.is_closed:
+            await self._probe_channel.close()
+        self._probe_channel = None
+        self._consumer_tag = None
         if self._channel is not None and not self._channel.is_closed:
             await self._channel.close()
             self._channel = None
         if self._connection is not None and not self._connection.is_closed:
+            self._connection.reconnect_callbacks.remove(self._on_reconnect)
+            self._connection.close_callbacks.remove(self._on_reconnect)
             await self._connection.close()
             self._connection = None
 
@@ -467,11 +649,11 @@ class MemoryRevocationConsumer:
 
     async def start(self) -> None:
         """No-op start for memory consumer."""
-        pass
+        self._handler.settings_consumer_bound(True)
 
     async def stop(self) -> None:
         """No-op stop for memory consumer."""
-        pass
+        self._handler.settings_consumer_bound(False)
 
     async def is_ready(self) -> bool:
         """Always ready in memory mode."""
