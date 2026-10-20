@@ -106,3 +106,7 @@ export * from './servers/settingsLive';
 export * from './servers/serverMetadataCoordinator';
 export * from './servers/serverMetadataSession';
 export * from './servers/useServerSettings';
+export * from './messages/messageSearch';
+export * from './messages/gatewayMessageSearch';
+export * from './messages/useServerMessageSearch';
+export * from './messages/useMessageSearchAuthors';

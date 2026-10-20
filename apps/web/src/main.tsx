@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   clearActiveSession,
+  createGatewayMessageSearchReader,
   createGatewayProfileNamesReader,
   createGatewayProfileSummariesReader,
   createGatewayRolesAdapter,
@@ -54,6 +55,7 @@ if (!root) {
 const initialInviteToken = consumeInvitationToken();
 
 const { apiBaseUrl } = loadWebConfig();
+const messageSearchReader = createGatewayMessageSearchReader(apiBaseUrl);
 const gatewayLogin = createGatewayLogin(apiBaseUrl, 'cookie');
 const gatewayRegister = createGatewayRegistration(apiBaseUrl, 'cookie');
 const gatewayPasswordRecovery = createGatewayPasswordRecovery(apiBaseUrl);
@@ -151,6 +153,7 @@ async function start(rootElement: HTMLElement) {
               profileSummariesReader={gatewayProfileSummariesReader}
               moderationAdapter={gatewayModerationAdapter}
               messagesAdapter={webChannelMessagesAdapter}
+              messageSearchReader={messageSearchReader}
               voicePresenceAdapter={webVoicePresenceAdapter}
               invitationsAdapter={gatewayInvitationsAdapter}
               unreadAdapter={gatewayUnreadAdapter}

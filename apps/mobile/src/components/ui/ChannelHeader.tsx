@@ -1,8 +1,10 @@
+import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Icon, IconButton } from './Icon';
 import { theme } from './theme';
 
 export function ChannelHeader({
+  action,
   name,
   server,
   voice = false,
@@ -10,6 +12,7 @@ export function ChannelHeader({
   connected,
   back,
 }: {
+  action?: ReactNode;
   name: string;
   server?: string;
   voice?: boolean;
@@ -35,6 +38,7 @@ export function ChannelHeader({
           </Text>
         )}
       </View>
+      {action}
       {status && (
         <Text
           accessibilityLiveRegion="polite"

@@ -2,6 +2,11 @@
 
 One frontend repository with two platform-specific interfaces and shared TypeScript behavior.
 
+Web and Android search server messages by text and author through Gateway using
+Shared's minimal search parser and cancellable pagination owner. See the
+[search guide](docs/message-search.md) for author selection, roster permission
+limits, session cleanup and isolated integration acceptance.
+
 Member banning and retained-ban revocation share their Gateway adapter and
 recovery state across Web and Android. The moderation workspace lists active bans,
 enriches names through Users, and retains UUID identity when names are unavailable. See the [moderation guide](docs/moderation-ui.md) for contracts,

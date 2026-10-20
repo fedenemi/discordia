@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { MessageEditor } from './MessageEditor';
 import { MessageAvatar } from './MessageAvatar';
 import { EditingMessageNotice } from './EditingMessageNotice';
@@ -19,6 +19,7 @@ import { useViewedReadProgress } from './useViewedReadProgress';
 import './messages.css';
 
 type Props = Readonly<{
+  headerAction?: ReactNode;
   serverName: string;
   serverId: string;
   channelName: string;
@@ -41,6 +42,7 @@ const statusText = {
 } as const;
 
 export function ChannelConversation({
+  headerAction,
   serverName,
   serverId,
   channelName,
@@ -107,6 +109,7 @@ export function ChannelConversation({
       }}
     >
       <header className="messages-heading">
+        {headerAction}
         {back && (
           <button className="servers-back" onClick={back}>
             ← {serverName}
