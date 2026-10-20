@@ -15,6 +15,7 @@ import { mobileGatewaySession } from '../core/mobileGatewaySession';
 import { mobileUnreadAdapter } from '../core/mobileUnreadAdapter';
 import { mobileUnreadLiveAdapter } from '../core/mobileUnreadLiveAdapter';
 import { MobileUnreadLifecycle } from '../core/MobileUnreadLifecycle';
+import { ServerDeletionWorkspace } from '../features/servers/ServerDeletion';
 
 export default function RootLayout() {
   const [sessionReady, setSessionReady] = useState(false);
@@ -48,9 +49,11 @@ export default function RootLayout() {
         adapter={mobileUnreadAdapter}
         liveAdapter={mobileUnreadLiveAdapter}>
         <MobileUnreadLifecycle />
-        <RegistrationEnergyProvider>
-          <RegistrationNavigation />
-        </RegistrationEnergyProvider>
+        <ServerDeletionWorkspace>
+          <RegistrationEnergyProvider>
+            <RegistrationNavigation />
+          </RegistrationEnergyProvider>
+        </ServerDeletionWorkspace>
         <StatusBar style="light" />
       </NotificationSessionProvider>
     </MotionPreference>

@@ -9,6 +9,7 @@ import {
   type PasswordRecoveryAdapter,
   type RecoveryCredentials,
   type LoginHandler,
+  type GoogleLoginHandler,
   type LogoutHandler,
   type RefreshSessionHandler,
   type RegisterHandler,
@@ -48,6 +49,7 @@ import { useRegistrationDashboardReveal } from './features/auth/RegistrationEner
 
 type AppProps = Readonly<{
   login: LoginHandler;
+  googleLogin?: GoogleLoginHandler;
   register: RegisterHandler;
   logout: LogoutHandler;
   refreshSession: RefreshSessionHandler;
@@ -157,6 +159,7 @@ function useSessionLifecycle(
 
 export function App({
   login,
+  googleLogin,
   register,
   logout,
   refreshSession,
@@ -293,6 +296,7 @@ export function App({
     return (
       <>
         <ServersScreen
+          active={route === '/home'}
           key={auth.sessionKey}
           user={auth.user}
           initialServerId={workspace.current.server}
@@ -333,7 +337,13 @@ export function App({
   const authRoute = route === '/home' || route === '/invite' ? '/login' : route;
   const authNavigate = (next: AuthRoute, replace = false) =>
     navigate(next === '/home' && availableInvite ? '/invite' : next, replace);
-  let screen = <AuthScreen login={login} navigate={authNavigate} />;
+  let screen = (
+    <AuthScreen
+      login={login}
+      googleLogin={googleLogin}
+      navigate={authNavigate}
+    />
+  );
   if (authRoute === '/register') {
     screen = (
       <RegisterScreen

@@ -10,7 +10,7 @@ import {
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AuthError, clearActiveSession } from '@discordia/shared';
+import { AuthError, GoogleLoginError, clearActiveSession } from '@discordia/shared';
 
 import { AuthScreen } from './AuthScreen';
 import { RegisterScreen } from './RegisterScreen';
@@ -408,3 +408,46 @@ it.each([0, 2600])(
     await act(async () => view.unmount());
   },
 );
+
+it('confirms a first Google link on Android without calling password login', async () => {
+  const login = vi.fn();
+  const google = vi
+    .fn()
+    .mockRejectedValueOnce(new GoogleLoginError('link_required'))
+    .mockResolvedValueOnce({ email: 'learner@gmail.com', displayName: 'Learner' });
+  const view = await render(<AuthScreen login={login} googleLogin={google} />);
+  await settle(() => press(view.container, 'Continuar con Google'));
+  expect(
+    text(
+      view.container,
+      'Confirmá tu contraseña de Discordia para vincular esta cuenta.',
+    ),
+  ).toBeDefined();
+  await settle(() =>
+    field(view.container, 'Contraseña').props.onChangeText('own-password'),
+  );
+  await settle(() => press(view.container, 'Confirmar vínculo con mi contraseña'));
+  expect(google.mock.calls[1][0].linkPassword).toBe('own-password');
+  expect(login).not.toHaveBeenCalled();
+  expect(router.replace).toHaveBeenCalledWith('/home');
+  await act(async () => view.unmount());
+});
+
+it('retires the Android Google attempt when route focus is lost', async () => {
+  let finish!: (value: { email: string; displayName: string }) => void;
+  const google = vi.fn().mockImplementation(
+    () =>
+      new Promise(resolve => {
+        finish = resolve;
+      }),
+  );
+  const view = await render(<AuthScreen login={vi.fn()} googleLogin={google} />);
+  await settle(() => press(view.container, 'Continuar con Google'));
+  await act(async () =>
+    view.render(<AuthScreen login={vi.fn()} googleLogin={google} active={false} />),
+  );
+  expect(google.mock.calls[0][0].signal.aborted).toBe(true);
+  await settle(() => finish({ email: 'late@gmail.com', displayName: 'Late' }));
+  expect(router.replace).not.toHaveBeenCalled();
+  await act(async () => view.unmount());
+});

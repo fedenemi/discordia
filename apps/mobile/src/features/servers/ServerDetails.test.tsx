@@ -209,6 +209,39 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it.each(['detail', 'channel'] as const)(
+  'withdraws a denied %s frame once across parent refreshes',
+  async kind => {
+    adapter.open.mockRejectedValue(new ServerError('No disponible', false, true));
+    const first = vi.fn();
+    const replacement = vi.fn();
+    const view = createRoot({ textComponentTypes: ['Text'] });
+    const frame = (unavailable: typeof first) =>
+      kind === 'detail' ? (
+        <ServerDetails
+          id={detail.id}
+          back={vi.fn()}
+          openChannel={vi.fn()}
+          unavailable={unavailable}
+        />
+      ) : (
+        <ChannelRoute
+          serverId={detail.id}
+          channelId={channel.id}
+          messagesAdapter={{ connect: vi.fn() }}
+          back={vi.fn()}
+          unavailable={unavailable}
+        />
+      );
+    await act(async () => view.render(frame(first)));
+    expect(first).toHaveBeenCalledExactlyOnceWith(detail.id, undefined);
+    await act(async () => view.render(frame(replacement)));
+    expect(replacement).not.toHaveBeenCalled();
+    expect(adapter.open).toHaveBeenCalledTimes(1);
+    await act(async () => view.unmount());
+  },
+);
+
 describe('Mobile server details, categories, and channel administration', () => {
   it('renders safe empty navigation without category names or channel entry controls', async () => {
     adapter.open.mockResolvedValue({ ...detail, channels: [], categories: [] });

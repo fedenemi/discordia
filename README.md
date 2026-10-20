@@ -86,6 +86,26 @@ Servers remains the authorization authority. See the [ownership-transfer guide](
 for the paths, membership-incarnation rule, non-revealing pending read, and
 Verification handoff.
 
+Web and Android owner deletion uses the management danger section, current-owner
+and typed-name confirmation, UUID-only account recovery and scoped workspace
+withdrawal. Accepted/pending and completed purge remain separate. See the
+[deletion UI guide](docs/server-deletion-ui.md) for lifecycle, storage, checks and
+the separate browser/Android acceptance record.
+
+The [agreed owner-deletion API](../discordia-servers/docs/adr/0008-server-deletion-events.md#agreed-owner-api-v1--awaiting-dis-310)
+defines explicit owner confirmation, a stable operation with a lossless revision,
+and requester/current-staff status recovery after membership removal. Backend
+routes require DIS-310. Shared implements the optional `ServersAdapter.deletion`
+capability and `useServerDeletion`, including save-before-POST recovery references
+and login-scoped terminal filtering in existing resource owners. The [shared
+deletion lifecycle contract](docs/adr/0018-server-deletion-client-lifecycle.md)
+defines these interfaces and the cleanup boundary. Both platform controls,
+concrete recovery stores, routing and media effects follow the
+[deletion UI guide](docs/server-deletion-ui.md); existing mock adapters may omit
+deletion.
+Accepted local deletion remains distinct from completed remote purge, and uncertain
+responses must be reconciled by read-only recovery without automatic destructive retries.
+
 Shared role types, validation, the Gateway adapter, catalog display merge
 helper and hooks support role catalogs, role creation, future-join selection,
 read-only member-by-role listing, complete explicit permission replacement,
@@ -329,3 +349,15 @@ Copied from the local `demo/DIS-21-web-mock` and `demo/DIS-21-mobile-mock` worki
 See [migration history](docs/migration-history.md) for the existing issue branches, their dependencies and the source revisions.
 
 Dependency resolution uses npm 11.19.0 because npm 10 can crash when resolving Vitest optional peers ([npm issue](https://github.com/npm/cli/issues/9960)). To add or update dependencies without changing the globally installed npm, use `npx --yes npm@11.19.0 install`.
+
+## Google login
+
+Web and Android optionally exchange nonce-bound Google proof for the existing
+Discordia session. Set `VITE_GOOGLE_CLIENT_ID` or `EXPO_PUBLIC_GOOGLE_CLIENT_ID`
+to the same public Web OAuth client ID configured in Users. Empty hides the
+Google action. First linking confirms the existing Discordia password; the
+normal recovery screen can set a Google-only account's first password.
+See the [client decision](docs/adr/0019-google-login-clients.md) and
+[provider setup](../discordia-users/docs/google-login.md). Native dependencies
+require an Android rebuild and registered package/signing fingerprint; bundle
+exports do not prove Google device acceptance.
