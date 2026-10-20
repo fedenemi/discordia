@@ -1,8 +1,8 @@
 # Users architecture
 
 Users owns Discordia identity: accounts, authentication, sessions, recovery,
-global staff state, and user profiles. Blocks would belong to Users if included;
-they remain optional and unimplemented. Profiles share this identity boundary.
+global staff state, user profiles, and directed user blocks. Profiles and block
+decisions share this identity boundary.
 
 Users does not own community membership, channel permissions, message history,
 realtime connections, or notification delivery. Other services consume explicit
@@ -20,7 +20,10 @@ capability packages are:
 - `recovery`: request acceptance, protected-delivery preparation, transport, schemas,
   and reset/outbox persistence; and
 - `administration`: staff-authorized global account-state transitions, starting with
-  account suspension, its audit history, and the associated session-revocation intent.
+  account suspension, its audit history, and the associated session-revocation intent;
+  and
+- `blocks`: caller-owned block policy, public transport, bounded reads, persistence,
+  and the private contact-decision contract consumed by Communications.
 
 `identity/models.py` remains the shared relational map imported by Alembic and the
 capability repositories. `identity/security.py` contains concrete password, refresh,
@@ -44,6 +47,30 @@ remain pending.
 
 Business rules belong in their owning module, not in the application factory,
 health checks, SQLAlchemy adapters, or route handlers.
+
+## Directed user blocks
+
+`identity/blocks` owns a directed `(blocker_user_id, blocked_user_id)` relation.
+The composite primary key makes repeats converge, and a database check rejects a
+self-relation even outside the normal service path. Both columns reference Users
+accounts with restricted deletion. Public commands derive the blocker from the
+strict Gateway identity context; clients never choose the relation owner.
+
+Blocking verifies that the target exists and inserts with conflict-ignore in one
+transaction. Unblocking deletes only that caller-owned edge and is idempotent.
+The caller may read one target state or a bounded newest-first page of their own
+relations. Page cursors are scoped to the caller and resolve current committed state;
+removing an anchor requires a fresh first page. These operations do not copy profile
+data, delete prior conversations, or mutate Communications state.
+
+`POST /internal/v1/contact-decisions` is a synchronous, service-authenticated query.
+For initiator B and recipient A, it denies exactly when `(A, B)` exists. The response
+contains only `allowed`, which avoids exposing the identity of a blocker to clients.
+Communications remains responsible for applying that decision before new direct
+messages and private calls, plus its own existence, admission and lifecycle policy.
+The private route uses a credential separate from Gateway ingress and rejects
+unauthenticated requests before body parsing. See
+[ADR 0010](adr/0010-directed-user-blocks.md).
 
 ## Authentication and session identity
 
