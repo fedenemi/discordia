@@ -40,6 +40,7 @@ export function AdministrationLayout({ children }: { children: ReactNode }) {
           Overview
         </NavLink>
         <NavLink to="/servers">Servers</NavLink>
+        <NavLink to="/users">Users</NavLink>
       </nav>
       <main className="admin-content">
         {state.error && (
