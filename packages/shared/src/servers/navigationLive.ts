@@ -7,10 +7,12 @@ import {
 } from '../notifications/gatewayUnreadLiveProtocol';
 
 /** Revision hints contain no metadata or grants; navigation HTTP remains authority. */
+export type NavigationUnavailableReason =
+  'forbidden' | 'server_deleted' | 'server_suspended';
 export type NavigationLiveListener = Readonly<{
   ready(revision: string): void;
   invalidated(revision: string): void;
-  failed(denied: boolean): void;
+  failed(denied: boolean, reason?: NavigationUnavailableReason): void;
 }>;
 export type NavigationLiveAdapter = Readonly<{
   connect(
@@ -72,10 +74,11 @@ class NavigationConnection {
     this.socket.close();
   };
 
-  private fail(denied: boolean) {
+  private fail(denied: boolean, reason?: NavigationUnavailableReason) {
     if (this.closed) return;
     this.close();
-    this.listener.failed(denied);
+    if (reason) this.listener.failed(denied, reason);
+    else this.listener.failed(denied);
   }
 
   private receive = (event: MessageEvent) => {
@@ -102,11 +105,18 @@ class NavigationConnection {
         }),
       );
     } else if (value.type === 'error') {
-      this.fail(
+      if (
+        typeof value.message !== 'string' ||
+        (value.server_id !== undefined && value.server_id !== this.serverId)
+      )
+        throw new Error();
+      const reason =
         value.code === 'forbidden' ||
-          value.code === 'server_deleted' ||
-          value.code === 'server_suspended',
-      );
+        value.code === 'server_deleted' ||
+        value.code === 'server_suspended'
+          ? value.code
+          : undefined;
+      this.fail(reason !== undefined, reason);
     } else if (
       value.type === 'server.navigation.ready.v1' ||
       value.type === 'server.navigation.invalidated.v1'
