@@ -12,6 +12,7 @@ from app.db.migrations.constants import (
     REQUIRED_COLLECTIONS,
     SCHEMA_MIGRATIONS_COLLECTION,
 )
+from app.db.migrations.versions.v0004_message_search import SEARCH_INDEXES
 
 
 class StubAdmin:
@@ -91,6 +92,7 @@ class StubDatabase:
             [{"version": version} for version in migration_versions], migration_error
         )
         self.list_calls = 0
+        self.search_indexes = {name: {"key": keys} for name, keys in SEARCH_INDEXES.items()}
 
     async def list_collection_names(self) -> list[str]:
         self.list_calls += 1
@@ -99,8 +101,39 @@ class StubDatabase:
         return sorted(self.collection_names)
 
     def __getitem__(self, name: str) -> StubMigrationCollection:
+        if name == "messages":
+            return self
         assert name == SCHEMA_MIGRATIONS_COLLECTION
         return self.migrations
+
+    def find(self, *_args):
+        return StubSearchCursor(self.search_indexes)
+
+
+class StubSearchCursor:
+    def __init__(self, indexes):
+        self.indexes = indexes
+
+    def hint(self, name):
+        self.name = name
+        return self
+
+    def limit(self, value):
+        assert value == 1
+        return self
+
+    async def explain(self):
+        index = self.indexes.get(self.name, {})
+        return {
+            "queryPlanner": {
+                "winningPlan": {
+                    "indexName": self.name,
+                    "keyPattern": dict(index.get("key", [])),
+                    "isUnique": index.get("unique", False),
+                    "isPartial": "partialFilterExpression" in index,
+                }
+            }
+        }
 
 
 class StubProbeClient:
@@ -343,3 +376,18 @@ def test_readyz_requires_unread_consumer_binding_but_no_source_checkpoint(
     assert response.json() == {"status": "ok" if bound_and_consuming else "unavailable"}
     application.state.unread_consumer.is_ready.assert_awaited_once()
     assert probe.closed
+
+
+@pytest.mark.parametrize("change", ["missing", "wrong_order", "partial", "unique"])
+async def test_search_readiness_rejects_missing_or_incompatible_indexes(change):
+    database = StubDatabase(set(REQUIRED_COLLECTIONS), list(EXPECTED_SCHEMA_VERSIONS))
+    name = "ix_messages_server_created"
+    if change == "missing":
+        del database.search_indexes[name]
+    elif change == "wrong_order":
+        database.search_indexes[name]["key"] = [("server_id", 1), ("created_at", 1)]
+    elif change == "partial":
+        database.search_indexes[name]["partialFilterExpression"] = {"author_id": "private"}
+    else:
+        database.search_indexes[name]["unique"] = True
+    assert await health._schema_readiness_problem(database) == "schema"
