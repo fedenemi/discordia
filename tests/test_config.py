@@ -31,6 +31,7 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("RABBITMQ_USER", "users")
     monkeypatch.setenv("RABBITMQ_PASSWORD", "not-a-real-secret")
     monkeypatch.setenv("RECOVERY_PUBLISHER_ENABLED", "true")
+    monkeypatch.setenv("INTERNAL_SERVICE_CREDENTIAL", "communications-only-secret")
     monkeypatch.setenv("CLOUDINARY_CLOUD_NAME", "test-cloud")
     monkeypatch.setenv("CLOUDINARY_API_KEY", "test-key")
     monkeypatch.setenv("CLOUDINARY_API_SECRET", "test-secret")
@@ -54,6 +55,7 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
     assert settings.rabbitmq.host == "rabbitmq"
     assert settings.rabbitmq.user == "users"
     assert settings.recovery_publisher.enabled is True
+    assert settings.internal_service.credential.get_secret_value() == "communications-only-secret"
 
 
 def test_example_key_path_matches_the_documented_generator(
@@ -80,6 +82,22 @@ def test_production_requires_gateway_service_credential(
     monkeypatch.setenv("DATABASE_PASSWORD", "not-a-real-secret")
 
     with pytest.raises(ValidationError, match="GATEWAY_SERVICE_CREDENTIAL"):
+        Settings(_env_file=None)
+
+
+def test_production_requires_internal_service_credential(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISCORDIA_ENVIRONMENT", "production")
+    monkeypatch.setenv("GATEWAY_SERVICE_CREDENTIAL", "gateway-only-secret")
+    monkeypatch.delenv("INTERNAL_SERVICE_CREDENTIAL", raising=False)
+    monkeypatch.setenv("DATABASE_HOST", "database")
+    monkeypatch.setenv("DATABASE_PORT", "5432")
+    monkeypatch.setenv("DATABASE_NAME", "discordia_users")
+    monkeypatch.setenv("DATABASE_USER", "runtime")
+    monkeypatch.setenv("DATABASE_PASSWORD", "not-a-real-secret")
+
+    with pytest.raises(ValidationError, match="INTERNAL_SERVICE_CREDENTIAL"):
         Settings(_env_file=None)
 
 

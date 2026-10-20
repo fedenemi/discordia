@@ -36,6 +36,7 @@ from app.modules.identity.models import (
     Profile,
     Session,
     User,
+    UserBlock,
 )
 from app.modules.identity.security import (
     Argon2PasswordProcessor,
@@ -177,6 +178,10 @@ async def test_constraints_reject_invalid_identity_rows(
             published_at=now,
             failed_at=now,
         ),
+        insert(UserBlock).values(
+            blocker_user_id=user_id,
+            blocked_user_id=user_id,
+        ),
     ]
     for invalid_row in invalid_rows:
         await _assert_integrity_error(database_connection, invalid_row, "23514")
@@ -206,7 +211,7 @@ async def test_database_constraint_names_match_mapped_names(
                     WHERE schema_record.nspname = 'public'
                       AND table_record.relname IN (
                           'users', 'profiles', 'sessions', 'password_reset_tokens',
-                          'account_actions', 'identity_outbox'
+                          'account_actions', 'identity_outbox', 'user_blocks'
                       )
                       AND constraint_record.contype IN ('c', 'f')
                     """
@@ -546,6 +551,13 @@ async def test_runtime_role_has_only_approved_table_privileges(
             )
             for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE")
         }
+        block_privileges = {
+            privilege: await connection.scalar(
+                text("SELECT has_table_privilege(current_user, 'user_blocks', :privilege)"),
+                {"privilege": privilege},
+            )
+            for privilege in expected
+        }
 
     assert privileges == expected
     assert history_privileges == {
@@ -554,6 +566,7 @@ async def test_runtime_role_has_only_approved_table_privileges(
         "UPDATE": False,
         "DELETE": False,
     }
+    assert block_privileges == expected | {"UPDATE": False, "DELETE": True}
 
 
 @pytest.mark.integration
