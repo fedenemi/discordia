@@ -7,6 +7,7 @@ import {
   createGatewayRolesAdapter,
   createGatewayModerationAdapter,
   createGatewayLogin,
+  createGatewayGoogleLogin,
   createGatewayLogout,
   createGatewayProfileReader,
   createGatewayRefresh,
@@ -17,6 +18,7 @@ import {
   NotificationSessionProvider,
   createGatewayInvitationRedemption,
   setAuthenticatedUser,
+  setActiveSession,
   type LoginHandler,
   type LogoutHandler,
   type RefreshSessionHandler,
@@ -24,6 +26,7 @@ import {
 } from '@discordia/shared';
 
 import { App } from './App';
+import { createWebGoogleProof } from './core/webGoogleProof';
 import { RegistrationEnergyProvider } from './features/auth/RegistrationEnergy';
 import { consumeInvitationToken } from './features/auth/routing';
 import { loadWebConfig } from './core/config';
@@ -75,6 +78,20 @@ const gatewayUnreadAdapter = createGatewayUnreadAdapter({ apiBaseUrl });
 const webUnreadLiveAdapter = createWebUnreadLiveAdapter(apiBaseUrl);
 const redeemInvitation = createGatewayInvitationRedemption(apiBaseUrl);
 
+const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as
+  string | undefined;
+const googleLogin = googleClientId
+  ? createGatewayGoogleLogin({
+      apiBaseUrl,
+      delivery: 'cookie',
+      proofProvider: createWebGoogleProof(googleClientId),
+      activate: async (session, user) => {
+        setActiveSession(session);
+        return resolveWebSessionIdentity(user);
+      },
+    })
+  : undefined;
+
 const login: LoginHandler = async (input) => {
   const user = await gatewayLogin(input);
   return resolveWebSessionIdentity(user);
@@ -115,6 +132,7 @@ async function start(rootElement: HTMLElement) {
         <RegistrationEnergyProvider>
           <App
             login={login}
+            googleLogin={googleLogin}
             register={register}
             logout={logout}
             refreshSession={refreshSession}

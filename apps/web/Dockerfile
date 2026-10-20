@@ -13,6 +13,8 @@ COPY apps/web apps/web
 COPY packages/shared packages/shared
 # Web typechecks its tests, including the shared two-platform test helpers.
 COPY scripts/memberRolesPanel.contract.ts scripts/memberRolesPanel.fixtures.ts scripts/ownershipTransferPanel.contract.ts scripts/ownershipTransferPanel.fixtures.ts scripts/
+ARG VITE_GOOGLE_CLIENT_ID
+ENV VITE_GOOGLE_CLIENT_ID=${VITE_GOOGLE_CLIENT_ID}
 ARG VITE_API_BASE_URL
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 RUN npm run build:web

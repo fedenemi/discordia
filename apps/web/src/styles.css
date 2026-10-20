@@ -426,3 +426,19 @@ input:focus-visible {
     transition: none !important;
   }
 }
+
+.google-signin-dialog {
+  color: #f5f5fa;
+  background: #191925;
+  border: 1px solid #555568;
+  border-radius: 20px;
+  padding: 28px;
+  max-width: calc(100vw - 32px);
+}
+.google-signin-dialog::backdrop {
+  background: #0009;
+}
+.google-signin-dialog .text-link {
+  display: block;
+  margin: 20px auto 0;
+}

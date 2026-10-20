@@ -10,6 +10,8 @@ export * from './auth/gatewayRegistration';
 export * from './auth/gatewayPasswordRecovery';
 export * from './auth/recoveryLink';
 export * from './auth/hooks';
+export * from './auth/googleLogin';
+export * from './auth/useGoogleLogin';
 export * from './config';
 export * from './servers/servers';
 export * from './servers/mockServersAdapter';

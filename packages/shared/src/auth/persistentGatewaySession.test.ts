@@ -9,6 +9,7 @@ import {
 } from './activeSession';
 import type { AuthenticatedSession } from './gatewaySessionClient';
 import { createPersistentGatewaySession } from './persistentGatewaySession';
+import type { OwnProfile } from '../profile/profile';
 
 const user = { email: 'user@example.test', displayName: 'user' };
 const stored = { user, refreshToken: 'stored-refresh' };
@@ -101,6 +102,80 @@ function expectRequest(
 }
 
 afterEach(() => clearActiveSession());
+
+describe('federated session adoption cancellation', () => {
+  it('removes credentials written after cancellation and allows the next operation', async () => {
+    const persistence = createPersistence(null);
+    const writeFinished = deferred<void>();
+    const originalWrite = persistence.write.getMockImplementation()!;
+    persistence.write.mockImplementationOnce(async (record) => {
+      await writeFinished.promise;
+      await originalWrite(record);
+    });
+    const owner = createPersistentGatewaySession({
+      apiBaseUrl: 'https://gateway.example.test',
+      persistence,
+    });
+    const controller = new AbortController();
+    const credentials = activateStoredSession();
+    clearActiveSession();
+    const adoption = owner.acceptSession(credentials, user, controller.signal);
+    const rejection = expect(adoption).rejects.toThrow('Login cancelled');
+    await flushMicrotasks();
+    controller.abort();
+    writeFinished.resolve();
+    await rejection;
+    expect(getActiveSession()).toBeUndefined();
+    expect(await persistence.read()).toBeUndefined();
+    await expect(owner.restore()).resolves.toBeUndefined();
+  });
+
+  it('removes a late profile rewrite when cancellation happens during enrichment', async () => {
+    const persistence = createPersistence(null);
+    const profile = deferred<OwnProfile>();
+    const reader = vi.fn(() => profile.promise);
+    const owner = createPersistentGatewaySession({
+      apiBaseUrl: 'https://gateway.example.test',
+      persistence,
+      profileReader: reader,
+    });
+    const controller = new AbortController();
+    const credentials = activateStoredSession();
+    clearActiveSession();
+    const adoption = owner.acceptSession(credentials, user, controller.signal);
+    const rejection = expect(adoption).rejects.toThrow('Login cancelled');
+    await flushMicrotasks();
+    expect(reader).toHaveBeenCalledOnce();
+    controller.abort();
+    profile.resolve({
+      displayName: 'Late name',
+      avatarUrl: null,
+      description: null,
+      registeredAt: null,
+    });
+    await rejection;
+    expect(persistence.write).toHaveBeenCalledTimes(2);
+    expect(getActiveSession()).toBeUndefined();
+    expect(await persistence.read()).toBeUndefined();
+  });
+
+  it('does not write credentials for a view that already retired', async () => {
+    const persistence = createPersistence(null);
+    const owner = createPersistentGatewaySession({
+      apiBaseUrl: 'https://gateway.example.test',
+      persistence,
+    });
+    const controller = new AbortController();
+    controller.abort();
+    const credentials = activateStoredSession();
+    clearActiveSession();
+    await expect(
+      owner.acceptSession(credentials, user, controller.signal),
+    ).rejects.toThrow('Login cancelled');
+    expect(persistence.write).not.toHaveBeenCalled();
+    expect(getActiveSession()).toBeUndefined();
+  });
+});
 
 describe('persistent Gateway session', () => {
   const profileReader = vi.fn().mockResolvedValue({

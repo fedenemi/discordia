@@ -31,6 +31,8 @@ RUN --mount=type=cache,target=/root/.npm npm ci
 COPY apps/mobile apps/mobile
 COPY packages/shared packages/shared
 COPY scripts/build-local-android.mjs scripts/build-local-android.mjs
+ARG EXPO_PUBLIC_GOOGLE_CLIENT_ID
+ENV EXPO_PUBLIC_GOOGLE_CLIENT_ID=${EXPO_PUBLIC_GOOGLE_CLIENT_ID}
 ARG EXPO_PUBLIC_API_BASE_URL
 ARG APP_SOURCE_REVISION=unknown
 ARG APP_SOURCE_DIRTY=true
