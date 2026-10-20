@@ -2,6 +2,19 @@
  * of routes. They are not persistent recovery references or deletion audit.
  */
 import { getActiveSession, subscribeToSession } from '../auth/activeSession';
+import { useSyncExternalStore } from 'react';
+
+/** Read the existing login fence without granting platforms another retirement
+ * writer. Route guards and media owners must observe the same exclusions as
+ * discovery, navigation and notification registration; references are unrelated.
+ */
+export function useRetiredServerIds(): ReadonlySet<string> {
+  return useSyncExternalStore(
+    subscribeToServerRetirement,
+    terminalServerIds,
+    terminalServerIds,
+  );
+}
 
 export function serverSessionKey(): string | null {
   const identity = getActiveSession()?.identity;
