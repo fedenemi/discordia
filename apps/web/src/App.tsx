@@ -27,6 +27,7 @@ import {
   type VoicePresenceAdapter,
   type InvitationRedemption,
   type OwnershipTransfersAdapter,
+  type MessageSearchReader,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { RegisterScreen } from './features/auth/RegisterScreen';
@@ -68,6 +69,7 @@ type AppProps = Readonly<{
   redeemInvitation?: InvitationRedemption;
   initialInviteToken?: string;
   ownershipTransfersAdapter?: OwnershipTransfersAdapter;
+  messageSearchReader?: MessageSearchReader;
 }>;
 
 function useNavigation() {
@@ -175,6 +177,7 @@ export function App({
   redeemInvitation,
   initialInviteToken,
   ownershipTransfersAdapter,
+  messageSearchReader,
 }: AppProps) {
   const summaryUpdater = useMemo<ProfileUpdater | undefined>(
     () =>
@@ -314,6 +317,7 @@ export function App({
           unreadAdapter={unreadAdapter}
           voicePresenceAdapter={voicePresenceAdapter}
           ownershipTransfersAdapter={ownershipTransfersAdapter}
+          messageSearchReader={messageSearchReader}
         />
         <ProfileScreen
           key={auth.sessionKey}
