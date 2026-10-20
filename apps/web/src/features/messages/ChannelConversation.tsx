@@ -1,8 +1,8 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MessageEditor } from './MessageEditor';
 import { MessageAvatar } from './MessageAvatar';
 import { EditingMessageNotice } from './EditingMessageNotice';
-import { MessageActions } from './MessageActions';
+import { MessageActions, restoreMessageFocus } from './MessageActions';
 import { DeleteMessageConfirmation } from './DeleteMessageConfirmation';
 import {
   CHANNEL_MESSAGE_MAX_LENGTH,
@@ -10,6 +10,7 @@ import {
   useChannelAuthorNames,
   useChannelAuthorSummaries,
   refreshProfileSummaries,
+  useOptionalUserBlocks,
   type ChannelMessagesWithHistoryAdapter,
   type ProfileNamesReader,
   type ProfileSummariesReader,
@@ -17,6 +18,10 @@ import {
 } from '@discordia/shared';
 import { useViewedReadProgress } from './useViewedReadProgress';
 import './messages.css';
+import {
+  UserBlockDialog,
+  type UserBlockTarget,
+} from '../userBlocks/UserBlockDialog';
 
 type Props = Readonly<{
   headerAction?: ReactNode;
@@ -89,6 +94,11 @@ export function ChannelConversation({
     profileSummariesReader,
   );
   const ownFallback = profileSummariesReader ? null : ownAvatarUrl;
+  const userBlocks = useOptionalUserBlocks();
+  const [blockTarget, setBlockTarget] = useState<
+    (UserBlockTarget & { messageId: string; sequence: number }) | null
+  >(null);
+  const [contactNotice, setContactNotice] = useState('');
   const overLimit = [...conversation.draft].length > CHANNEL_MESSAGE_MAX_LENGTH;
   const composer = useRef<HTMLInputElement>(null);
 
@@ -196,6 +206,11 @@ export function ChannelConversation({
             conversation.messages.map((message, index) => {
               const continuation =
                 conversation.messages[index - 1]?.authorId === message.authorId;
+              const authorName = message.own
+                ? 'Vos'
+                : (authorProfiles.get(message.authorId)?.displayName ??
+                  authorNames.get(message.authorId) ??
+                  'Miembro');
               return (
                 <article
                   className={`message${message.own ? ' message--own' : ''}${continuation ? ' message--continuation' : ''}${conversation.editing?.messageId === message.id ? ' message--editing' : ''}`}
@@ -220,11 +235,7 @@ export function ChannelConversation({
                     <strong
                       className={continuation ? 'visually-hidden' : undefined}
                     >
-                      {message.own
-                        ? 'Vos'
-                        : (authorProfiles.get(message.authorId)?.displayName ??
-                          authorNames.get(message.authorId) ??
-                          'Miembro')}
+                      {authorName}
                     </strong>
                     {conversation.editing?.messageId === message.id ? (
                       <MessageEditor conversation={conversation} />
@@ -239,6 +250,19 @@ export function ChannelConversation({
                     <MessageActions
                       message={message}
                       conversation={conversation}
+                      manageContact={
+                        userBlocks && !message.own
+                          ? () => {
+                              setContactNotice('');
+                              setBlockTarget({
+                                userId: message.authorId,
+                                name: authorName,
+                                messageId: message.id,
+                                sequence: message.sequence,
+                              });
+                            }
+                          : undefined
+                      }
                     />
                   )}
                 </article>
@@ -258,8 +282,29 @@ export function ChannelConversation({
           {conversation.messageFeedback || conversation.editFeedback}
         </p>
       )}
+      {contactNotice && <p role="status">{contactNotice}</p>}
       {conversation.deleting && (
         <DeleteMessageConfirmation conversation={conversation} />
+      )}
+      {blockTarget && userBlocks && (
+        <UserBlockDialog
+          target={blockTarget}
+          close={() => setBlockTarget(null)}
+          restoreFocus={() =>
+            restoreMessageFocus(
+              blockTarget.messageId,
+              blockTarget.sequence,
+              'contact',
+            )
+          }
+          changed={(blocked) => {
+            setContactNotice(
+              blocked
+                ? `Bloqueaste a ${blockTarget.name}. No podrá iniciar contacto privado; los canales del servidor no cambian.`
+                : `Desbloqueaste a ${blockTarget.name}. Puede volver a iniciar contacto privado.`,
+            );
+          }}
+        />
       )}
       <form
         className="message-composer"

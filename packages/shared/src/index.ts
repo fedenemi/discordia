@@ -98,6 +98,9 @@ export * from './profile/profileRefresh';
 export * from './moderation/moderation';
 export * from './moderation/gatewayModerationAdapter';
 export * from './moderation/useServerModeration';
+export * from './userBlocks/userBlocks';
+export * from './userBlocks/gatewayUserBlocksAdapter';
+export * from './userBlocks/userBlocksState';
 
 export * from './voice/voiceMicrophone';
 export * from './servers/settings';
