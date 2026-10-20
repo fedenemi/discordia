@@ -348,6 +348,8 @@ class ServerResponse(BaseModel):
     id: UUID
     name: str
     icon_url: str | None
+    banner_url: str | None
+    settings_version: str
     owner_membership_id: UUID
     default_role_id: UUID
     order_version: str
@@ -367,6 +369,8 @@ class NavigationServerResponse(BaseModel):
     id: UUID
     name: str
     icon_url: str | None
+    banner_url: str | None
+    settings_version: str
     owner_membership_id: UUID
 
 
