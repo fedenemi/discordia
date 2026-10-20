@@ -59,7 +59,9 @@ export function MotionPressable({
         props.onHoverOut?.(event);
       }}
       style={[
-        typeof style === 'function' ? style({ pressed, hovered }) : style,
+        typeof style === 'function'
+          ? style({ pressed, hovered } as Parameters<typeof style>[0])
+          : style,
         feedback,
       ]}
     />
