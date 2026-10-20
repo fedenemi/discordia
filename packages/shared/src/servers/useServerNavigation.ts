@@ -6,7 +6,16 @@ import {
   type ServerDetail,
   type ServersAdapter,
 } from './servers';
-import type { NavigationLiveAdapter } from './navigationLive';
+import type {
+  NavigationLiveAdapter,
+  NavigationUnavailableReason,
+} from './navigationLive';
+import {
+  isServerRetired,
+  retireServer,
+  serverSessionKey,
+  subscribeToServerRetirement,
+} from './serverRetirement';
 
 export type NavigationLiveOptions = Readonly<{
   liveAdapter?: NavigationLiveAdapter;
@@ -17,8 +26,15 @@ type View = Readonly<{
   loading: boolean;
   error: string;
   stale: boolean;
+  accessDenied: boolean;
+  unavailableReason?: NavigationUnavailableReason;
 }>;
-const initial: View = { loading: true, error: '', stale: false };
+const initial: View = {
+  loading: true,
+  error: '',
+  stale: false,
+  accessDenied: false,
+};
 
 /** Own current navigation reads and an independent, membership-authorized watch. */
 export function useServerNavigation(
@@ -69,6 +85,7 @@ class NavigationOwner {
   private connection?: AbortController;
   private timer?: ReturnType<typeof setTimeout>;
   private unsubscribe?: () => void;
+  private unsubscribeRetirement?: () => void;
   private identity = this.sessionIdentity();
   private token = getActiveSession()?.accessToken;
   constructor(
@@ -79,10 +96,7 @@ class NavigationOwner {
   ) {}
 
   private sessionIdentity() {
-    const session = getActiveSession();
-    return session
-      ? `${session.identity.userId}/${session.identity.sessionId}`
-      : '';
+    return serverSessionKey() ?? '';
   }
   private update(patch: Partial<View>) {
     this.view = { ...this.view, ...patch };
@@ -92,6 +106,10 @@ class NavigationOwner {
     this.disposed = false;
     this.publish(this.view);
     this.unsubscribe = subscribeToSession(this.sessionChanged);
+    this.unsubscribeRetirement = subscribeToServerRetirement(
+      this.retirementChanged,
+    );
+    this.retirementChanged();
     this.request();
   }
   dispose() {
@@ -101,7 +119,11 @@ class NavigationOwner {
     this.dirty = false;
     this.stopConnection();
     this.unsubscribe?.();
+    this.unsubscribeRetirement?.();
   }
+  private retirementChanged = () => {
+    if (isServerRetired(this.id)) this.withdraw('server_deleted');
+  };
   private stopConnection() {
     clearTimeout(this.timer);
     this.connection?.abort();
@@ -110,16 +132,18 @@ class NavigationOwner {
   private sessionChanged = () => {
     const identity = this.sessionIdentity();
     const token = getActiveSession()?.accessToken;
-    if (identity !== this.identity) {
+    const replaced = identity !== this.identity;
+    if (replaced) {
       this.identity = identity;
       this.generation += 1;
       this.reading = false;
       this.dirty = false;
       this.streamFailed = false;
       this.update({ ...initial, data: undefined });
+      this.retirementChanged();
       if (identity) this.request();
     }
-    if (token !== this.token) {
+    if (replaced || token !== this.token) {
       this.token = token;
       this.stopConnection();
       this.connect();
@@ -147,7 +171,8 @@ class NavigationOwner {
       !this.active ||
       !this.live ||
       this.connection ||
-      !getActiveSession()
+      !getActiveSession() ||
+      isServerRetired(this.id)
     )
       return;
     const controller = new AbortController();
@@ -174,8 +199,8 @@ class NavigationOwner {
             this.update({ stale: true });
             this.request();
           },
-          failed: (denied) => {
-            if (current()) this.connectionFailed(denied);
+          failed: (denied, reason) => {
+            if (current()) this.connectionFailed(denied, reason);
           },
         },
         controller.signal,
@@ -184,19 +209,16 @@ class NavigationOwner {
       if (current()) this.connectionFailed(false);
     }
   }
-  private connectionFailed(denied: boolean) {
+  private connectionFailed(
+    denied: boolean,
+    reason?: NavigationUnavailableReason,
+  ) {
     this.stopConnection();
     this.streamFailed = true;
     if (denied) {
-      this.generation += 1;
-      this.reading = false;
-      this.dirty = false;
-      this.update({
-        data: undefined,
-        loading: false,
-        stale: true,
-        error: 'Este servidor no está disponible.',
-      });
+      if (reason === 'server_deleted')
+        retireServer(this.id, this.identity || null);
+      this.withdraw(reason);
       return;
     }
     this.update({
@@ -208,8 +230,25 @@ class NavigationOwner {
     ];
     this.timer = setTimeout(() => this.connect(), delay);
   }
+  /** Withdraw access without inventing purge evidence. Only the explicit
+   * deletion reason establishes a login-wide fence against later reads.
+   */
+  private withdraw(reason?: NavigationUnavailableReason) {
+    this.generation += 1;
+    this.reading = false;
+    this.dirty = false;
+    this.stopConnection();
+    this.update({
+      data: undefined,
+      loading: false,
+      stale: true,
+      accessDenied: true,
+      unavailableReason: reason,
+      error: 'Este servidor no está disponible.',
+    });
+  }
   private request() {
-    if (this.disposed) return;
+    if (this.disposed || isServerRetired(this.id)) return;
     this.dirty = true;
     if (!this.reading) void this.read();
   }
@@ -227,6 +266,8 @@ class NavigationOwner {
         if (this.disposed || generation !== this.generation) return;
         this.update({
           data,
+          accessDenied: false,
+          unavailableReason: undefined,
           loading: false,
           stale: this.dirty || this.streamFailed,
           ...(!this.streamFailed ? { error: '' } : {}),
@@ -236,6 +277,9 @@ class NavigationOwner {
         const denied = failure instanceof ServerError && failure.accessDenied;
         this.update({
           ...(denied ? { data: undefined } : {}),
+          ...(denied
+            ? { accessDenied: true, unavailableReason: undefined }
+            : {}),
           loading: false,
           stale: true,
           error: serverErrorMessage(failure),
