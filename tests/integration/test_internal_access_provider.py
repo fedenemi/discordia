@@ -719,12 +719,13 @@ async def test_voice_owner_authority_follows_current_ownership(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("include_server_id", [True, False])
-async def test_moderation_uses_current_owner_administrator_or_explicit_grants(
-    database_connection: AsyncConnection, include_server_id: bool
+@pytest.mark.parametrize("permission", ["manage_messages", "add_reactions"])
+async def test_text_action_uses_current_owner_administrator_or_explicit_grants(
+    permission: str, database_connection: AsyncConnection, include_server_id: bool
 ) -> None:
     fixture = await _seed_access_fixture(database_connection)
     await database_connection.execute(
-        insert(RolePermission).values(role_id=fixture.member_role_id, permission="manage_messages")
+        insert(RolePermission).values(role_id=fixture.member_role_id, permission=permission)
     )
     await database_connection.execute(
         delete(RolePermission).where(
@@ -744,7 +745,7 @@ async def test_moderation_uses_current_owner_administrator_or_explicit_grants(
                     fixture,
                     user_id,
                     fixture.text_channel_ids[0],
-                    "manage_messages",
+                    permission,
                     include_server_id,
                 ),
                 headers=_authorized_headers(),
@@ -770,8 +771,9 @@ async def test_moderation_uses_current_owner_administrator_or_explicit_grants(
         ("owner_user_id", "missing"),
     ],
 )
-async def test_moderation_denials_do_not_disclose_resources(
-    database_connection: AsyncConnection, actor: str, channel: str
+@pytest.mark.parametrize("permission", ["manage_messages", "add_reactions"])
+async def test_text_action_denials_do_not_disclose_resources(
+    permission: str, database_connection: AsyncConnection, actor: str, channel: str
 ) -> None:
     fixture = await _seed_access_fixture(database_connection)
     channel_id = {
@@ -783,7 +785,7 @@ async def test_moderation_denials_do_not_disclose_resources(
     async with _provider_client(database_connection) as client:
         response = await client.post(
             ENDPOINT,
-            json=_single_request(fixture, getattr(fixture, actor), channel_id, "manage_messages"),
+            json=_single_request(fixture, getattr(fixture, actor), channel_id, permission),
             headers=_authorized_headers(),
         )
     assert response.status_code == 404
@@ -792,12 +794,14 @@ async def test_moderation_denials_do_not_disclose_resources(
 
 
 @pytest.mark.integration
-async def test_moderation_requires_visibility_from_any_assigned_role(
+@pytest.mark.parametrize("permission", ["manage_messages", "add_reactions"])
+async def test_text_action_requires_visibility_from_any_assigned_role(
+    permission: str,
     database_connection: AsyncConnection,
 ) -> None:
     fixture = await _seed_access_fixture(database_connection)
     await database_connection.execute(
-        insert(RolePermission).values(role_id=fixture.member_role_id, permission="manage_messages")
+        insert(RolePermission).values(role_id=fixture.member_role_id, permission=permission)
     )
     await database_connection.execute(
         delete(RolePermission).where(
@@ -805,9 +809,7 @@ async def test_moderation_requires_visibility_from_any_assigned_role(
             RolePermission.permission == "view_channels",
         )
     )
-    body = _single_request(
-        fixture, fixture.member_user_id, fixture.text_channel_ids[0], "manage_messages"
-    )
+    body = _single_request(fixture, fixture.member_user_id, fixture.text_channel_ids[0], permission)
     async with _provider_client(database_connection) as client:
         denied = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
         assert denied.status_code == 404
@@ -827,23 +829,22 @@ async def test_moderation_requires_visibility_from_any_assigned_role(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("loss", ["grant", "role", "membership"])
-async def test_moderation_rechecks_current_permission_state(
-    database_connection: AsyncConnection, loss: str
+@pytest.mark.parametrize("permission", ["manage_messages", "add_reactions"])
+async def test_text_action_rechecks_current_permission_state(
+    permission: str, database_connection: AsyncConnection, loss: str
 ) -> None:
     fixture = await _seed_access_fixture(database_connection)
     await database_connection.execute(
-        insert(RolePermission).values(role_id=fixture.member_role_id, permission="manage_messages")
+        insert(RolePermission).values(role_id=fixture.member_role_id, permission=permission)
     )
-    body = _single_request(
-        fixture, fixture.member_user_id, fixture.text_channel_ids[0], "manage_messages"
-    )
+    body = _single_request(fixture, fixture.member_user_id, fixture.text_channel_ids[0], permission)
     async with _provider_client(database_connection) as client:
         allowed = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
         assert allowed.status_code == 200
         removal = {
             "grant": delete(RolePermission).where(
                 RolePermission.role_id == fixture.member_role_id,
-                RolePermission.permission == "manage_messages",
+                RolePermission.permission == permission,
             ),
             "role": delete(MembershipRole).where(
                 MembershipRole.membership_id == fixture.member_membership_id
@@ -857,7 +858,9 @@ async def test_moderation_rechecks_current_permission_state(
 
 
 @pytest.mark.integration
-async def test_moderation_keeps_another_role_grant_after_role_removal(
+@pytest.mark.parametrize("permission", ["manage_messages", "add_reactions"])
+async def test_text_action_keeps_another_role_grant_after_role_removal(
+    permission: str,
     database_connection: AsyncConnection,
 ) -> None:
     fixture = await _seed_access_fixture(database_connection)
@@ -867,8 +870,8 @@ async def test_moderation_keeps_another_role_grant_after_role_removal(
     await database_connection.execute(
         insert(RolePermission),
         [
-            {"role_id": fixture.member_role_id, "permission": "manage_messages"},
-            {"role_id": reader_role_id, "permission": "manage_messages"},
+            {"role_id": fixture.member_role_id, "permission": permission},
+            {"role_id": reader_role_id, "permission": permission},
         ],
     )
     await database_connection.execute(
@@ -878,9 +881,7 @@ async def test_moderation_keeps_another_role_grant_after_role_removal(
             role_id=reader_role_id,
         )
     )
-    body = _single_request(
-        fixture, fixture.member_user_id, fixture.text_channel_ids[0], "manage_messages"
-    )
+    body = _single_request(fixture, fixture.member_user_id, fixture.text_channel_ids[0], permission)
     async with _provider_client(database_connection) as client:
         before = await client.post(ENDPOINT, json=body, headers=_authorized_headers())
         assert before.status_code == 200
@@ -895,7 +896,9 @@ async def test_moderation_keeps_another_role_grant_after_role_removal(
 
 
 @pytest.mark.integration
-async def test_moderation_owner_authority_follows_current_ownership(
+@pytest.mark.parametrize("permission", ["manage_messages", "add_reactions"])
+async def test_text_action_owner_authority_follows_current_ownership(
+    permission: str,
     database_connection: AsyncConnection,
 ) -> None:
     fixture = await _seed_access_fixture(database_connection)
@@ -917,9 +920,7 @@ async def test_moderation_owner_authority_follows_current_ownership(
         ]:
             response = await client.post(
                 ENDPOINT,
-                json=_single_request(
-                    fixture, user_id, fixture.text_channel_ids[0], "manage_messages"
-                ),
+                json=_single_request(fixture, user_id, fixture.text_channel_ids[0], permission),
                 headers=_authorized_headers(),
             )
             assert response.status_code == expected_status
@@ -930,12 +931,13 @@ async def test_moderation_owner_authority_follows_current_ownership(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("actor", ["owner_user_id", "administrator_user_id"])
-async def test_moderation_enforces_supplied_server_even_for_privileged_members(
-    database_connection: AsyncConnection, actor: str
+@pytest.mark.parametrize("permission", ["manage_messages", "add_reactions"])
+async def test_text_action_enforces_supplied_server_even_for_privileged_members(
+    permission: str, database_connection: AsyncConnection, actor: str
 ) -> None:
     fixture = await _seed_access_fixture(database_connection)
     body = _single_request(
-        fixture, getattr(fixture, actor), fixture.text_channel_ids[0], "manage_messages"
+        fixture, getattr(fixture, actor), fixture.text_channel_ids[0], permission
     )
     body["server_id"] = str(uuid4())
     async with _provider_client(database_connection) as client:
