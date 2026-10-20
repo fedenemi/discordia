@@ -52,6 +52,7 @@ from app.modules.realtime.manager import ConnectionManager
 from app.modules.realtime.navigation import NavigationWatches
 from app.modules.realtime.notification_feed import NotificationFeed
 from app.modules.realtime.router import router as realtime_router
+from app.modules.realtime.settings import SettingsSubscriptions
 from app.modules.realtime.voice import VoiceRooms
 
 
@@ -127,6 +128,7 @@ def _configure_realtime_runtime(application: FastAPI, settings: Settings) -> Non
         adapter = MemoryFanoutAdapter()
     manager = ConnectionManager(adapter, repository=application.state.message_repository)
     manager.navigation = NavigationWatches(manager, application.state.channel_access_verifier)
+    manager.settings = SettingsSubscriptions(manager, application.state.channel_access_verifier)
     voice_adapter = (
         RabbitMQFanoutAdapter(settings.rabbitmq, topic_prefix="voice")
         if settings.rabbitmq is not None
@@ -218,6 +220,8 @@ def _configure_default_adapters(application: FastAPI) -> None:
     """Install in-memory adapters for isolated clients before process startup."""
     manager = ConnectionManager(MemoryFanoutAdapter())
     manager.navigation = NavigationWatches(manager, DefaultChannelAccessVerifier())
+    manager.settings = SettingsSubscriptions(manager, DefaultChannelAccessVerifier())
+    manager.settings.bound = True
     application.state.connection_manager = manager
     application.state.fanout_adapter = manager.adapter
     application.state.revocation_consumer = MemoryRevocationConsumer(manager)
