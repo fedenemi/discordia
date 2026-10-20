@@ -159,6 +159,7 @@ COMPOSE_BAKE=false docker compose --progress quiet up -d --build --wait
 # The effective Web context also owns the native client. Resolve it privately;
 # never print the full expanded Compose model, which contains local credentials.
 app_context="$(docker compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["web"]["build"]["context"])')"
+google_client_id="$(docker compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["web"]["build"]["args"].get("VITE_GOOGLE_CLIENT_ID") or "")')"
 gateway_url="$(python3 -c 'import json; print(json.load(open(".local/network-state.json"))["mobile_api"])')"
 if [[ ! -f "$app_context/apps/mobile/Dockerfile.local" ]]; then
   echo 'The selected App checkout lacks the local Android builder. Select an App source context containing the local Android builder.' >&2
@@ -167,6 +168,7 @@ fi
 apk_staging="$(mktemp -d "$PWD/.local/android-build.XXXXXX")"
 trap 'rm -rf -- "$apk_staging"' EXIT
 docker buildx build --file "$app_context/apps/mobile/Dockerfile.local" \
+  --build-arg "EXPO_PUBLIC_GOOGLE_CLIENT_ID=$google_client_id" \
   --build-arg "EXPO_PUBLIC_API_BASE_URL=$gateway_url" \
   --build-arg "APP_SOURCE_REVISION=$(git -C "$app_context" rev-parse HEAD)" \
   --build-arg "APP_SOURCE_DIRTY=$(test -z "$(git -C "$app_context" status --porcelain)" && echo false || echo true)" \

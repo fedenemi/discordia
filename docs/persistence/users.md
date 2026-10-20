@@ -12,24 +12,28 @@ Authentication/session decisions are recorded in the Users
 
 | Table | Purpose and key |
 | --- | --- |
-| `users` | Account, normalized unique email, password hash, status/staff state, security version; PK `id` |
+| `users` | Account, normalized unique email, optional password hash, status/staff state, security version; PK `id` |
 | `profiles` | Display name, avatar URL, bio, optimistic version; PK/FK `user_id` |
 | `sessions` | Unique refresh-token hash, expiry and revocation; PK `id`, FK `user_id` |
 | `password_reset_tokens` | Unique token hash, expiry and single-use state; PK `id`, FK `user_id` |
 | `account_actions` | Administrative actor, target, action and time; unique `(user_id, security_version)` |
+| `federated_identities` | Unique Google subject and per-user Google link; internal FK `user_id` |
+| `federated_login_attempts` | SHA-256 nonce digest, creation and five-minute expiry; no bearer credential |
 | `identity_outbox` | Durable security/recovery publication; stable event PK `id` |
 
 ```mermaid
 erDiagram
     users ||--o| profiles : has
     users ||--o{ sessions : opens
+    users ||--o{ federated_identities : links
     users ||--o{ password_reset_tokens : requests
     users ||--o{ account_actions : records
     users ||--o{ identity_outbox : produces
 ```
 
 Exact schema: [models](../../../discordia-users/app/modules/identity/models.py),
-[migration 0001_identity_schema](../../../discordia-users/alembic/versions/0001_identity_schema.py).
+[initial migration](../../../discordia-users/alembic/versions/0001_identity_schema.py) and
+[Google identity migration](../../../discordia-users/alembic/versions/0002_federated_identity.py).
 User references, including nullable audit actors, are internal restrictive FKs.
 Exported user/session/reset/event IDs have no cross-service FKs.
 
@@ -94,5 +98,7 @@ single-winner refresh rotation, logout/outbox enqueue, refresh-token hashing, an
 RS256 access-token issuance are implemented. Envelope serialization, publisher and
 cleanup workers, gateway enforcement/rate-limit policy, and the avatar provider remain
 to implement.
-Staff provisioning is administrative, never public self-assignment. Blocks, federation,
+Google proof exchange and its single-use challenge are implemented; first linking
+requires the existing local password. See [ADR 0011](../../../discordia-users/docs/adr/0011-google-login-and-account-linking.md).
+Staff provisioning is administrative, never public self-assignment. Blocks,
 PIN/2FA, public profiles and custom/activity status remain deferred optional features.

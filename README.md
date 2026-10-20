@@ -406,3 +406,14 @@ minimum structure for Linear issues and pull-request descriptions.
 
 The [persistence index](docs/persistence-design.md) links the service models,
 implementation rules, and migration constraints.
+
+## Optional Google login
+
+Set `USERS_GOOGLE_CLIENT_ID` to the public Web OAuth client ID in your Google
+Cloud project. Compose passes it to Users and Web; `scripts/local-up.sh` also
+passes the same audience into the rebuilt Android APK. Empty keeps Google login
+disabled. No provider client secret is needed. Apply the Users migration before
+starting the new service image; readiness requires its new revision. Configure
+Web origins and Android package/signing SHA-1 as described in
+[Users setup](../discordia-users/docs/google-login.md). Retain the schema when
+disabling Google so existing sessions and passwordless accounts are preserved.

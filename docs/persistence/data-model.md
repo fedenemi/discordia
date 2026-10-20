@@ -2,7 +2,7 @@
 
 [Persistence index](../persistence-design.md) · [System architecture](../system-architecture.md)
 
-All 25 business tables and four collections below are implemented. Arrows point
+The business tables and four collections below are implemented. Arrows point
 from referencing records to their source: **solid = internal SQL FK**;
 **dotted = logical reference, never a cross-database FK**. Representative external
 references are shown; repeated server IDs and actor references are omitted for clarity.
@@ -14,6 +14,9 @@ flowchart LR
     direction TB
     u["users<br/>PK id"]
     p["profiles<br/>PK/FK user_id"]
+    federation["federated_identities<br/>PK id · FK user_id"]
+    attempts["federated_login_attempts<br/>PK nonce digest · five-minute expiry"]
+    federation --> u
     sess["sessions<br/>PK id · FK user_id"]
     reset["password_reset_tokens<br/>PK id · FK user_id"]
     audit["account_actions<br/>PK id · target / actor user IDs"]

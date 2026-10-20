@@ -26,6 +26,7 @@ x-users-test-environment: &users-test-environment
   CLOUDINARY_API_KEY: ${USERS_CLOUDINARY_API_KEY:-}
   CLOUDINARY_API_SECRET: ${USERS_CLOUDINARY_API_SECRET:-}
   AUTH_PRIVATE_KEY_PATH: /run/discordia/users-auth-private-key.pem
+  GOOGLE_CLIENT_ID: ${USERS_GOOGLE_CLIENT_ID:-}
   AUTH_KEY_ID: ${USERS_AUTH_KEY_ID:-discordia-local-1}
   AUTH_ISSUER: ${USERS_AUTH_ISSUER:-discordia-users}
   AUTH_AUDIENCE: ${USERS_AUTH_AUDIENCE:-discordia-api}

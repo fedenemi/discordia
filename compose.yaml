@@ -29,6 +29,7 @@ x-users-environment: &users-environment
   CDN_PUBLIC_URL: http://127.0.0.1:${CDN_HOST_PORT:-18009}
   CDN_UPLOAD_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
   AUTH_PRIVATE_KEY_PATH: /run/discordia/users-auth-private-key.pem
+  GOOGLE_CLIENT_ID: ${USERS_GOOGLE_CLIENT_ID:-}
   AUTH_KEY_ID: ${USERS_AUTH_KEY_ID:-discordia-local-1}
   AUTH_ISSUER: ${USERS_AUTH_ISSUER:-discordia-users}
   AUTH_AUDIENCE: ${USERS_AUTH_AUDIENCE:-discordia-api}
@@ -675,6 +676,7 @@ services:
       context: ../discordia-app
       dockerfile: apps/web/Dockerfile
       args:
+        VITE_GOOGLE_CLIENT_ID: ${USERS_GOOGLE_CLIENT_ID:-}
         VITE_API_BASE_URL: ${GATEWAY_PUBLIC_URL:-http://localhost:18006}
     ports:
       - "${CLIENT_BIND_ADDRESS:-0.0.0.0}:${WEB_HOST_PORT:-18008}:8080"

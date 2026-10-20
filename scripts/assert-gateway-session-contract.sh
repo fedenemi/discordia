@@ -7,6 +7,8 @@ compose_file=$(realpath "${2:?usage: assert-gateway-session-contract.sh ENV_FILE
 script_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 temporary_directory="$(mktemp -d /tmp/discordia-gateway-session.XXXXXX)"
 compose_project="discordia-session-contract-$$"
+# This fixture never contacts Google; verify the disabled provider boundary.
+export USERS_GOOGLE_CLIENT_ID=""
 
 private_key_path="$temporary_directory/keys/private.pem"
 public_key_path="$temporary_directory/keys/public.pem"
@@ -92,6 +94,19 @@ session_id=$(jq -er '.identity.session_id' <<<"$login_response")
 request_status() {
   curl --silent --output /dev/null --write-out '%{http_code}' "$@"
 }
+
+# Public bootstrap is exact: Users, rather than Gateway JWT policy, rejects the
+# disabled provider or malformed proof. Neighbouring methods/paths stay protected.
+google_path="$gateway_url/api/v1/users/sessions/federated/google"
+test "$(request_status --request POST "$google_path/challenges" \
+  --header 'Content-Type: application/json' --data '{}')" = '503'
+test "$(request_status --request POST "$google_path" \
+  --header 'Content-Type: application/json' --data '{}')" = '422'
+for suffix in '' '/challenges'; do
+  test "$(request_status --request GET "$google_path$suffix")" = '401'
+  test "$(request_status --request POST "$google_path$suffix/extra" \
+    --header 'Content-Type: application/json' --data '{}')" = '401'
+done
 
 # Exercise the actual Users profile route after Kong strips the raw bearer and
 # replaces spoofed identity. No Cloudinary account is required for text edits.

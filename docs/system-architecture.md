@@ -28,7 +28,7 @@ flowchart TB
     servers["Servers<br/>Communities and access"]
     communications["Communications · 2 local instances<br/>Messages, signaling, and unread feed"]
     notifications["Notifications<br/>Channel activity, membership and read projections,<br/>recovery email, and opt-in unread invalidation publishing implemented"]
-    usersDb[("Users PostgreSQL<br/>6 tables")]
+    usersDb[("Users PostgreSQL<br/>8 tables")]
     serversDb[("Servers PostgreSQL<br/>13 tables")]
     communicationsDb[("Communications MongoDB<br/>4 collections")]
     notificationsDb[("Notifications PostgreSQL<br/>7 tables")]
@@ -42,6 +42,11 @@ flowchart TB
   gateway -->|HTTP routes| servers
   gateway -->|HTTP / WebSocket routes| communications
   gateway -->|HTTP routes| notifications
+
+  google["Google identity · opt-in<br/>Live provider acceptance pending"]
+  web -->|Nonce-bound sign-in| google
+  mobile -->|Native sign-in| google
+  users -->|Fetch public verification keys| google
 
   broker["RabbitMQ · one existing local broker"]
   unreadBus["discordia.notifications.unread<br/>durable topic exchange"]
@@ -294,3 +299,9 @@ avatar and server-icon testing without Cloudinary credentials. Users and Servers
 send authenticated uploads to it; clients read the returned URL. It substitutes
 only local storage and delivery, not Cloudinary's edge caching or transformations.
 Complete Cloudinary credentials select the external provider for their owning service.
+
+Google login is opt-in: Web and Android obtain a nonce-bound Google ID token and
+exchange it through Gateway for Users' normal session. Users verifies Google's
+public keys and claims, confirms the local password before first linking, and
+atomically consumes the attempt. Existing refresh, logout and RabbitMQ revocation
+paths are reused. See [the contract](../../discordia-users/docs/google-login.md).
