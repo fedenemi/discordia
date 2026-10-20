@@ -207,7 +207,13 @@ it('keeps safe denial inline and requires fresh name consent for an explicit ret
   submit();
   await screen.findByText(new RoleError('forbidden').message);
   expect(name()).toHaveValue('');
-  submit();
+  typeName(role.name);
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: 'Confirmar eliminación' }),
+    ).toBeEnabled(),
+  );
+  click('Confirmar eliminación');
   await waitFor(() => expect(api.delete).toHaveBeenCalledTimes(2));
 });
 

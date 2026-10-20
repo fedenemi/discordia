@@ -2,7 +2,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { type ChannelMessage, useChannelMessages } from '@discordia/shared';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { Sheet } from '../../components/ui/Sheet';
-import { Icon, IconButton } from '../../components/ui/Icon';
+import { Icon, IconButton, type IconName } from '../../components/ui/Icon';
 import { theme } from '../../components/ui/theme';
 import { ServerButton } from '../servers/ServerControls';
 
@@ -11,14 +11,17 @@ type Conversation = ReturnType<typeof useChannelMessages>;
 export function MessageActions({
   message,
   conversation,
+  contactAvailable = false,
 }: {
   message: ChannelMessage;
   conversation: Conversation;
+  contactAvailable?: boolean;
 }) {
   const editable = message.own && conversation.canEdit;
   const removable =
     (message.own || conversation.canManageMessages) && conversation.canDelete;
-  if (conversation.editing || (!editable && !removable)) return null;
+  const contact = !message.own && contactAvailable;
+  if (conversation.editing || (!editable && !removable && !contact)) return null;
   return (
     <View style={styles.trigger}>
       <IconButton
@@ -27,13 +30,19 @@ export function MessageActions({
         disabled={
           conversation.sending || Boolean(conversation.editing || conversation.deleting)
         }
-        onPress={() => conversation.openMessageActions(message)}
+        onPress={() => conversation.openMessageActions(message, contact)}
       />
     </View>
   );
 }
 
-function MessageOptions({ conversation }: { conversation: Conversation }) {
+function MessageOptions({
+  conversation,
+  manageContact,
+}: {
+  conversation: Conversation;
+  manageContact?: (message: ChannelMessage) => void;
+}) {
   const message = conversation.messages.find(
     item => item.id === conversation.actionMessageId,
   );
@@ -58,6 +67,16 @@ function MessageOptions({ conversation }: { conversation: Conversation }) {
           onPress={() => conversation.startDelete(message)}
         />
       )}
+      {!message.own && manageContact && (
+        <MenuItem
+          icon="user"
+          label="Bloquear o desbloquear usuario"
+          onPress={() => {
+            conversation.closeMessageActions();
+            manageContact(message);
+          }}
+        />
+      )}
     </Sheet>
   );
 }
@@ -68,7 +87,7 @@ function MenuItem({
   danger,
   onPress,
 }: {
-  icon: 'edit' | 'trash';
+  icon: IconName;
   label: string;
   danger?: boolean;
   onPress: () => void;
@@ -84,9 +103,16 @@ function MenuItem({
 }
 
 /** Dismissal always passes through Shared, which fences pending deletion. */
-export function MessageDialogs({ conversation }: { conversation: Conversation }) {
+export function MessageDialogs({
+  conversation,
+  manageContact,
+}: {
+  conversation: Conversation;
+  manageContact?: (message: ChannelMessage) => void;
+}) {
   const selected = conversation.deleting;
-  if (!selected) return <MessageOptions conversation={conversation} />;
+  if (!selected)
+    return <MessageOptions conversation={conversation} manageContact={manageContact} />;
   return (
     <Sheet
       title="Eliminar mensaje"

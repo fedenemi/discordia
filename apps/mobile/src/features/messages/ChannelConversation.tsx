@@ -7,7 +7,7 @@ import { getMobileProfileNamesReader } from '../../core/mobileProfileNamesReader
 import { MessageEditor } from './MessageEditor';
 import { MessageActions, MessageDialogs } from './MessageActions';
 import * as Crypto from 'expo-crypto';
-import { useRef, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -21,6 +21,7 @@ import {
   useChannelMessages,
   useChannelAuthorNames,
   useAuthSession,
+  useOptionalUserBlocks,
   type ChannelMessagesAdapter,
   type ChannelConnectionStatus,
   type UnreadAdapter,
@@ -29,6 +30,7 @@ import { ServerButton } from '../servers/ServerControls';
 import { styles } from '../servers/styles';
 import { useViewedReadProgress } from './useViewedReadProgress';
 import { useMessageKeyboard } from './useMessageKeyboard';
+import { UserBlockSheet, type UserBlockTarget } from '../userBlocks/UserBlockSheet';
 
 type Props = Readonly<{
   headerAction?: ReactNode;
@@ -72,6 +74,9 @@ export function ChannelConversation({
 }: Props) {
   const messagesScroll = useRef<ScrollView>(null);
   const { user } = useAuthSession();
+  const userBlocks = useOptionalUserBlocks();
+  const [blockTarget, setBlockTarget] = useState<UserBlockTarget | null>(null);
+  const [contactNotice, setContactNotice] = useState('');
   const conversation = useChannelMessages(
     serverId,
     channelId,
@@ -222,7 +227,12 @@ export function ChannelConversation({
                   <Pressable
                     style={styles.messageCopy}
                     accessibilityLabel={continued ? author : undefined}
-                    onLongPress={() => conversation.openMessageActions(message)}
+                    onLongPress={() =>
+                      conversation.openMessageActions(
+                        message,
+                        Boolean(userBlocks && !message.own),
+                      )
+                    }
                     delayLongPress={350}>
                     {!continued && <Text style={styles.messageAuthor}>{author}</Text>}
                     {editing ? (
@@ -232,7 +242,11 @@ export function ChannelConversation({
                     )}
                     {message.editedAt && <Text style={styles.hint}>editado</Text>}
                   </Pressable>
-                  <MessageActions message={message} conversation={conversation} />
+                  <MessageActions
+                    message={message}
+                    conversation={conversation}
+                    contactAvailable={Boolean(userBlocks)}
+                  />
                 </MotionView>
               );
             })
@@ -245,7 +259,38 @@ export function ChannelConversation({
           {conversation.messageFeedback || conversation.editFeedback}
         </Text>
       )}
-      <MessageDialogs conversation={conversation} />
+      {contactNotice && (
+        <Text accessibilityLiveRegion="polite" style={styles.hint}>
+          {contactNotice}
+        </Text>
+      )}
+      <MessageDialogs
+        conversation={conversation}
+        manageContact={
+          userBlocks
+            ? message => {
+                setContactNotice('');
+                setBlockTarget({
+                  userId: message.authorId,
+                  name: authorNames.get(message.authorId) ?? 'Usuario',
+                });
+              }
+            : undefined
+        }
+      />
+      {blockTarget && userBlocks && (
+        <UserBlockSheet
+          target={blockTarget}
+          close={() => setBlockTarget(null)}
+          changed={blocked => {
+            setContactNotice(
+              blocked
+                ? `Bloqueaste a ${blockTarget.name}. No podrá iniciar contacto privado; los canales del servidor no cambian.`
+                : `Desbloqueaste a ${blockTarget.name}. Puede volver a iniciar contacto privado.`,
+            );
+          }}
+        />
+      )}
       <View accessibilityLabel="Compositor de mensajes" style={styles.messageComposer}>
         <View style={styles.messageComposerRow}>
           <TextInput

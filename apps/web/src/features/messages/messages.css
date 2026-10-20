@@ -389,6 +389,12 @@
 .servers-shell .message .message-action-delete:hover:not(:disabled) {
   background: #ff6b7d1f;
 }
+.servers-shell .message .message-action-contact {
+  color: #c9c4ff;
+}
+.servers-shell .message .message-action-contact:hover:not(:disabled) {
+  background: #aaa1ff1f;
+}
 /* Touch users retain visible controls; pointer users reveal one message at a time. */
 @media (hover: hover) and (pointer: fine) {
   .message {

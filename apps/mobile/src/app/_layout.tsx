@@ -13,6 +13,7 @@ import {
   clearActiveSession,
   NotificationSessionProvider,
   ServerMetadataSessionProvider,
+  UserBlocksProvider,
 } from '@discordia/shared';
 
 import { mobileGatewaySession } from '../core/mobileGatewaySession';
@@ -22,6 +23,7 @@ import { MobileUnreadLifecycle } from '../core/MobileUnreadLifecycle';
 import { ServerDeletionWorkspace } from '../features/servers/ServerDeletion';
 import { mobileServersAdapter } from '../core/mobileServersAdapter';
 import { MobileServerMetadataLifecycle } from '../core/MobileServerMetadataLifecycle';
+import { mobileUserBlocksAdapter } from '../core/mobileUserBlocksAdapter';
 
 export default function RootLayout() {
   const [sessionReady, setSessionReady] = useState(false);
@@ -56,12 +58,14 @@ export default function RootLayout() {
         <NotificationSessionProvider
           adapter={mobileUnreadAdapter}
           liveAdapter={mobileUnreadLiveAdapter}>
-          <MobileUnreadLifecycle />
-          <ServerDeletionWorkspace>
-            <RegistrationEnergyProvider>
-              <RegistrationNavigation />
-            </RegistrationEnergyProvider>
-          </ServerDeletionWorkspace>
+          <UserBlocksProvider adapter={mobileUserBlocksAdapter}>
+            <MobileUnreadLifecycle />
+            <ServerDeletionWorkspace>
+              <RegistrationEnergyProvider>
+                <RegistrationNavigation />
+              </RegistrationEnergyProvider>
+            </ServerDeletionWorkspace>
+          </UserBlocksProvider>
           <StatusBar style="light" />
         </NotificationSessionProvider>
       </ServerMetadataSessionProvider>
