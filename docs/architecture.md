@@ -184,13 +184,13 @@ both the server UUID and original event UUID, preserves the first timestamp for 
 owner, and closes the operation only after both receipts commit. Neither receipt
 handler reads or deletes data owned by the acknowledging service.
 
-The owner command and status read in the following sequence are agreed contracts
-awaiting DIS-310, not implemented routes. Owner POST requires current ownership
+The owner command and status read in the following sequence are implemented.
+Owner POST requires current ownership
 of an unsuspended, nonterminal server under the same mutation lock; role grants
 and staff status do not bypass it. GET recovers only the recorded requester's or
 current staff's operation after membership removal. New operation projections use
 a decimal-string access version; the existing staff response remains numeric.
-The [owner API decision](adr/0008-server-deletion-events.md#agreed-owner-api-v1--awaiting-dis-310)
+The [owner API decision](adr/0008-server-deletion-events.md#owner-api-v1)
 defines exact errors, confirmation, terminal replay and compatibility. DIS-303
 owns the App lifecycle contract. Existing audit fields suffice; no new migration,
 event, queue, dependency or environment variable is required.
@@ -210,7 +210,7 @@ sequenceDiagram
         Gateway->>Servers: Trusted user and staff headers
         Servers->>Servers: Require current platform staff
         Servers->>DB: Lock nonterminal root
-    else Agreed owner command, awaiting DIS-310
+    else Current owner command
         Owner->>Gateway: POST server/deletion with exact name
         Gateway->>Servers: Trusted user identity
         Servers->>DB: Lock nonterminal root and refresh current state
@@ -231,7 +231,7 @@ sequenceDiagram
     Broker->>Servers: At-least-once owner receipts
     Servers->>DB: Correlate and record idempotently
     Note over Servers,DB: completed only after both owner receipts
-    opt Agreed read-only recovery, awaiting DIS-310
+    opt Read-only recovery
         Owner->>Gateway: GET server/deletion after lost response
         Gateway->>Servers: Current user and staff identity
         Servers->>DB: Read retained operation for requester or current staff
