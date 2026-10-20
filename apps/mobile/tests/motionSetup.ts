@@ -1,5 +1,11 @@
 import { vi } from 'vitest';
 
+vi.mock('expo-secure-store', () => ({
+  getItemAsync: vi.fn(async () => null),
+  setItemAsync: vi.fn(async () => {}),
+  deleteItemAsync: vi.fn(async () => {}),
+}));
+
 vi.mock('react-native', async () => ({
   ...(await import('./nativePresentation')).nativePresentation,
 }));
