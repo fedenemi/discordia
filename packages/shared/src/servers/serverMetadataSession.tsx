@@ -48,12 +48,16 @@ export function useServerMetadataScopes(ids: readonly string[]) {
     [coordinator, key],
   );
 }
-/** Preserve owner, cursor and authorization fields while replacing a complete metadata observation. */
+/**
+ * Merge the immutable observation read by the subscribing hook, preserving channel
+ * authorization and owner fields. Reading a mutable coordinator here would hide
+ * the data dependency from React Compiler and could freeze a detail heading while
+ * its independently subscribed sidebar already displays the newer revision.
+ */
 export function mergeServerMetadata<T extends ServerSummary>(
   value: T,
-  coordinator?: ServerMetadataCoordinator,
+  observation?: MetadataObservation,
 ): T {
-  const observation = coordinator?.getSnapshot()[value.id];
   const observed = observation?.data;
   if (
     !observed ||
