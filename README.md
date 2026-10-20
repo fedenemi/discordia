@@ -927,12 +927,12 @@ ephemeral databases and dynamically allocated ports, and stops its own container
 afterward. Session credentials stay out of output. The Backoffice screen is delivered
 separately by DIS-242; Web and Android do not consume this administrative endpoint.
 
-### Owner server deletion contract (awaiting implementation)
+### Owner server deletion and recovery
 
-The [agreed owner API v1](docs/adr/0008-server-deletion-events.md#agreed-owner-api-v1--awaiting-dis-310)
+The [owner API v1](docs/adr/0008-server-deletion-events.md#owner-api-v1)
 defines owner `POST /api/v1/servers/{server_id}/deletion` and read-only recovery
-`GET` on that path. These routes await DIS-310; they are not available yet. Only
-current ownership of an active, unsuspended server authorizes a new owner command,
+`GET` on that path. Only current ownership of an active, unsuspended server
+authorizes a new owner command,
 with name confirmation and ownership rechecked under the server mutation lock.
 Administrators and role managers cannot substitute their grants for ownership.
 The existing staff DELETE is unchanged.
@@ -947,6 +947,17 @@ errors, races, lost-response recovery, compatibility and forward-only rollback.
 No new configuration variable, dependency or migration is required. DIS-303 owns
 the shared App confirmation and cleanup lifecycle; this documentation does not
 implement its types, state or UI.
+
+Verify real session enforcement, broker-outage acceptance, consumer-owned purge
+and correlated completion in an isolated disposable Compose project:
+
+```bash
+bash scripts/assert-owner-server-deletion-contract.sh \
+  /absolute/path/to/test.env /absolute/path/to/discordia-infra/compose.test.yaml
+```
+
+The runner builds this Servers checkout, records the integration revisions, and
+removes only its generated stack and temporary fixtures.
 
 ### Administrative server deletion
 

@@ -45,7 +45,11 @@ class SqlAlchemyOwnershipTransferRepository:
         """Lock and refresh one active server before participant and transfer reads."""
         server = await self._session.scalar(
             select(Server)
-            .where(Server.id == server_id, Server.suspended_at.is_(None))
+            .where(
+                Server.id == server_id,
+                Server.suspended_at.is_(None),
+                Server.deleted_at.is_(None),
+            )
             .with_for_update()
             .execution_options(populate_existing=True)
         )

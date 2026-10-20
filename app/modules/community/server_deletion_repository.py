@@ -31,7 +31,13 @@ from app.modules.community.models import (
 
 
 class SqlAlchemyServerDeletionRepository:
-    """Serialize deletion against cooperating writers through the server root lock."""
+    """Serialize deletion against cooperating writers through the server root lock.
+
+    The staff and owner services share this one purge transaction. The lock does
+    not reject suspension because staff may delete suspended communities; owner
+    policy checks it after acquisition. Membership lookup is a scoped current
+    fact, while requester recovery uses only the retained deletion operation.
+    """
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -46,6 +52,19 @@ class SqlAlchemyServerDeletionRepository:
             select(Server)
             .where(Server.id == server_id, Server.deleted_at.is_(None))
             .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+    async def find_membership(self, server_id: UUID, user_id: UUID) -> Membership | None:
+        """Resolve current membership after the caller acquires the server fence.
+
+        Refresh identity-map state rather than authorizing a pre-lock snapshot.
+        Cooperating membership and ownership writers use the same root lock, so
+        this read stays authoritative until deletion commits or the session closes.
+        """
+        return await self._session.scalar(
+            select(Membership)
+            .where(Membership.server_id == server_id, Membership.user_id == user_id)
             .execution_options(populate_existing=True)
         )
 

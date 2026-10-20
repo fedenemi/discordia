@@ -2,10 +2,9 @@
 
 ## Decision
 
-The staff command and durable purge flow below are implemented. The
-[agreed owner API](#agreed-owner-api-v1--awaiting-dis-310) is the DIS-302 contract
-for DIS-25; its endpoints await DIS-310. Shared client lifecycle decisions belong
-to DIS-303. This document does not claim that the new owner routes exist today.
+The staff command, [owner API](#owner-api-v1), private recovery and durable purge
+flow below are implemented. Servers owns authorization and operation progress;
+shared client lifecycle decisions belong to the App contract.
 
 `DELETE /api/v1/servers/{server_id}` reuses the administrative actor validated for
 DIS-241. Servers authorizes global staff before persistence and requires the current,
@@ -82,7 +81,9 @@ new operational children. No code path clears `deleted_at` or recreates its grap
   new Servers image. Once any deletion is retained, downgrade is deliberately refused;
   repair the new version forward rather than clearing fences, receipts, or history.
 
-## Agreed owner API v1 — awaiting DIS-310
+<a id="agreed-owner-api-v1--awaiting-dis-310"></a>
+
+## Owner API v1
 
 ### Transport and explicit confirmation
 
@@ -354,13 +355,15 @@ requirement. Rolling back endpoint code removes owner/status availability withou
 undoing terminal roots, purges, audit, receipts or pending outbox work. Never
 clear them to restore availability: recovery after deletion is forward-only.
 
-### Acceptance handoff
+### Verification
 
-DIS-302 verifies documentation, JSON examples, links and the existing diagram
-against current source. DIS-310 implements and tests the routes, strict response
-projection, staff regressions, receipt correlation and server-lock races, including
-Gateway and real broker/consumer evidence. DIS-303 defines shared confirmation,
-uncertainty and scoped cleanup using this API; DIS-311 implements those shared
-types and state. DIS-302 adds no runtime owner tests and does not claim the new
-routes are available. The canonical sequence is maintained in
+The deletion policy, HTTP and PostgreSQL tests cover strict response projection,
+staff regressions, private retained recovery, receipt correlation and server-lock
+races. `bash scripts/validate.sh` runs the complete Servers checks against an
+isolated test database. The disposable
+`scripts/assert-owner-server-deletion-contract.sh ENV_FILE COMPOSE_FILE` runner
+uses real Users sessions, Gateway, RabbitMQ and both consumers to prove local
+acceptance during a broker outage, eventual purge, correlated completion and
+preservation of a neighboring community. It records the source revisions used.
+The canonical sequence is maintained in
 [Servers architecture](../architecture.md#administrative-and-owner-server-deletion).
