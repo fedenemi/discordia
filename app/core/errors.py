@@ -9,6 +9,8 @@ existing exception behavior.
 Ban and ownership-transfer routes use that same policy, including malformed IDs,
 strict bodies, and trusted identity failures.
 Self-membership reads and departures also keep identity and validation failures private.
+Settings routes use the same no-store policy, with one safe validation body for
+their staged strict input rather than framework errors that echo rejected values.
 """
 
 from fastapi import FastAPI, Request
@@ -48,6 +50,7 @@ def _is_administrative_path(request: Request) -> bool:
     return (
         (len(segments) == 5 and bool(segments[4]) and request.scope.get("method") == "GET")
         or (len(segments) == 6 and segments[5] == "bans")
+        or (len(segments) == 6 and segments[5] == "settings")
         or (len(segments) == 7 and segments[5] == "bans")
         or (len(segments) == 8 and segments[5] == "bans" and segments[7] == "current")
         or (len(segments) in {6, 7} and segments[5] == "ownership-transfers")
@@ -98,10 +101,31 @@ async def _http_error(request: Request, error: HTTPException):
 
 async def _validation_error(request: Request, error: RequestValidationError):
     """Keep invalid administrative and role request responses out of shared caches."""
+    if _is_settings_path(request):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Invalid server settings request"},
+            headers={"Cache-Control": "no-store"},
+        )
     response = await request_validation_exception_handler(request, error)
     if _is_administrative_path(request):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+def _is_settings_path(request: Request) -> bool:
+    """Identify settings validation without parsing potentially malformed UUIDs.
+
+    Framework path and identity validation must use the same safe settings error
+    as body parsing, without leaking rejected input. Other routes retain their
+    existing validation representation.
+    """
+    segments = request.url.path.split("/")
+    return (
+        len(segments) == 6
+        and segments[1:4] == ["api", "v1", "servers"]
+        and segments[5] == "settings"
+    )
 
 
 def register_exception_handlers(application: FastAPI) -> None:
