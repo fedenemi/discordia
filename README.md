@@ -6,11 +6,12 @@ See [Architecture](docs/architecture.md) before adding modules or cross-service
 contracts.
 
 The accepted [server settings v1 contract](docs/adr/0010-server-settings-contract.md)
-defines the future owner/admin settings API, atomic saves, independent revisions
-and live metadata refresh. Its endpoints, event and socket controls are pending
-implementation; current creation and navigation contracts below remain available.
-Banner/revision persistence and compatible creation/member read projections are
-implemented by migration `0010_server_settings`.
+defines the owner/admin settings API, atomic saves, independent revisions and live
+metadata refresh. Persistence, name/keep-only HTTP, capability/admission revisions
+and settings outbox publication are implemented. Media saves and settings socket
+delivery remain pending. See the [settings implementation guide](docs/server-settings.md)
+for the staged request surface, rollout limits and isolated Gateway verification.
+Migration `0010_server_settings` supplies banner/revision storage and projections.
 
 ## Requirements
 
@@ -110,8 +111,9 @@ Migration `0010_server_settings` adds nullable `banner_url`, positive bigint
 vocabulary. Existing active and terminal roots retain their previous data.
 `/readyz` requires this exact revision, compatible settings columns/defaults,
 validated settings/version and outbox checks, and all previously required objects.
-The new event type is admitted in storage only; settings saves and publication
-remain separate implementation work. No new environment variable is required.
+The new event type is admitted in storage; name saves stage it and the existing
+worker selects it when broker settings are configured. No new environment
+variable is required.
 
 Drain/stop old Servers processes before applying this migration, then start the
 compatible image: the old binary requires exactly `0009_channel_ordering` and
@@ -150,7 +152,8 @@ Channel deletion commits an immediate access fence and a durable outbox row.
 Local Compose supplies `RABBITMQ_*` settings so the background publisher can
 send `servers.channel_deleted.v1`, `servers.membership_changed.v1`,
 `servers.access_changed.v1`, `servers.permissions_changed.v1`, and
-`servers.server_deleted.v1`, and Servers can consume the channel and server receipts
+`servers.server_deleted.v1`, plus `servers.settings_changed.v1`, and Servers can
+consume the channel and server receipts
 from both data owners. Without broker settings the outbox remains
 pending. The common worker maps and selects permission-change rows when it starts
 with RabbitMQ settings; an intent can remain pending while the broker is absent
