@@ -59,6 +59,7 @@ function loadCompiledHook(): typeof shared.useCreateServer {
     './mockServersAdapter': shared,
     './servers': shared,
     './useServerNavigation': { useServerNavigation },
+    './serverMetadataSession': shared,
   };
   const module: { exports: CompiledHooks } = { exports: {} };
   const load = (name: string) =>
