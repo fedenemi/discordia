@@ -199,6 +199,7 @@ class RoleManagementMemberPage(_MemberReadResponse):
 
 
 class MemberPermissionEligibility(_MemberReadResponse):
+    add_reactions: StrictBool
     ban_members: StrictBool
     connect_voice: StrictBool
     create_invites: StrictBool
