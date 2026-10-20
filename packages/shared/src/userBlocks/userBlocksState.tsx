@@ -1,0 +1,434 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type PropsWithChildren,
+} from 'react';
+import { getActiveSession, subscribeToSession } from '../auth/activeSession';
+import type { ProfileNamesReader } from '../profile/gatewayProfileNames';
+import {
+  asUserBlockError,
+  UserBlockError,
+  type UserBlock,
+  type UserBlocksAdapter,
+} from './userBlocks';
+
+export type UserBlockTargetState = Readonly<{
+  phase: 'idle' | 'loading' | 'pending' | 'ready' | 'error' | 'uncertain';
+  blocked: boolean | null;
+  error: string;
+}>;
+
+export type UserBlockListState = Readonly<{
+  blocks: readonly UserBlock[];
+  loaded: boolean;
+  loading: boolean;
+  loadingMore: boolean;
+  error: string;
+  nextCursor: string | null;
+}>;
+
+export type UserBlockChangeResult = Readonly<{
+  confirmed: boolean;
+  blocked: boolean | null;
+}>;
+
+const idleTarget: UserBlockTargetState = {
+  phase: 'idle',
+  blocked: null,
+  error: '',
+};
+const initialList: UserBlockListState = {
+  blocks: [],
+  loaded: false,
+  loading: false,
+  loadingMore: false,
+  error: '',
+  nextCursor: null,
+};
+
+type ContextValue = Readonly<{
+  target(userId: string): UserBlockTargetState;
+  inspect(userId: string): Promise<void>;
+  change(userId: string, blocked: boolean): Promise<UserBlockChangeResult>;
+  list: UserBlockListState;
+  refreshList(): Promise<void>;
+  loadMore(): Promise<void>;
+}>;
+
+const UserBlocksContext = createContext<ContextValue | undefined>(undefined);
+
+function sessionKey(): string | null {
+  const identity = getActiveSession()?.identity;
+  return identity ? `${identity.userId}\u0000${identity.sessionId}` : null;
+}
+
+const serverSessionKey = () => null;
+
+export function UserBlocksProvider({
+  adapter,
+  children,
+}: PropsWithChildren<{ adapter: UserBlocksAdapter }>) {
+  const key = useSyncExternalStore(
+    subscribeToSession,
+    sessionKey,
+    serverSessionKey,
+  );
+  return (
+    <UserBlocksSession
+      key={key ?? 'signed-out'}
+      adapter={adapter}
+      active={Boolean(key)}
+    >
+      {children}
+    </UserBlocksSession>
+  );
+}
+
+function UserBlocksSession({
+  adapter,
+  active,
+  children,
+}: PropsWithChildren<{ adapter: UserBlocksAdapter; active: boolean }>) {
+  const [targets, setTargets] = useState<
+    ReadonlyMap<string, UserBlockTargetState>
+  >(() => new Map());
+  const [list, setList] = useState(initialList);
+  const listRef = useRef(list);
+  listRef.current = list;
+  const mounted = useRef(true);
+  const targetOperations = useRef(
+    new Map<
+      string,
+      {
+        controller: AbortController;
+        promise: Promise<UserBlockChangeResult | void>;
+      }
+    >(),
+  );
+  const listOperation = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+      for (const operation of targetOperations.current.values())
+        operation.controller.abort();
+      targetOperations.current.clear();
+      listOperation.current?.abort();
+    },
+    [],
+  );
+
+  const updateTarget = useCallback(
+    (userId: string, value: UserBlockTargetState) => {
+      if (!mounted.current) return;
+      setTargets((previous) => new Map(previous).set(userId, value));
+    },
+    [],
+  );
+  const markTargetPending = useCallback((userId: string) => {
+    if (!mounted.current) return;
+    setTargets((previous) => {
+      const current = previous.get(userId);
+      return new Map(previous).set(userId, {
+        phase: 'pending',
+        blocked: current?.blocked ?? null,
+        error: '',
+      });
+    });
+  }, []);
+
+  const readList = useCallback(
+    async (cursor: string | null, append: boolean) => {
+      if (!active || listOperation.current) return;
+      const controller = new AbortController();
+      listOperation.current = controller;
+      setList((previous) => ({
+        ...previous,
+        loading: !append,
+        loadingMore: append,
+        error: '',
+      }));
+      try {
+        const page = await adapter.list(cursor, controller.signal);
+        if (controller.signal.aborted || !mounted.current) return;
+        const blocks = append
+          ? [...listRef.current.blocks, ...page.blocks]
+          : page.blocks;
+        if (new Set(blocks.map(({ userId }) => userId)).size !== blocks.length)
+          throw new UserBlockError('service_unavailable');
+        setList({
+          blocks,
+          loaded: true,
+          loading: false,
+          loadingMore: false,
+          error: '',
+          nextCursor: page.nextCursor,
+        });
+        setTargets((previous) => {
+          const next = new Map(previous);
+          const completeIds = new Set(blocks.map(({ userId }) => userId));
+          if (page.nextCursor === null)
+            for (const [userId, state] of next)
+              if (
+                state.phase === 'ready' &&
+                state.blocked === true &&
+                !completeIds.has(userId)
+              )
+                next.set(userId, {
+                  phase: 'ready',
+                  blocked: false,
+                  error: '',
+                });
+          for (const block of page.blocks)
+            next.set(block.userId, {
+              phase: 'ready',
+              blocked: true,
+              error: '',
+            });
+          return next;
+        });
+      } catch (failure) {
+        if (controller.signal.aborted || !mounted.current) return;
+        const error = asUserBlockError(failure);
+        setList((previous) => ({
+          ...previous,
+          loading: false,
+          loadingMore: false,
+          error: error.message,
+        }));
+      } finally {
+        if (listOperation.current === controller) listOperation.current = null;
+      }
+    },
+    [active, adapter],
+  );
+
+  const refreshList = useCallback(async () => {
+    await readList(null, false);
+  }, [readList]);
+
+  const loadMore = useCallback(async () => {
+    const cursor = listRef.current.nextCursor;
+    if (cursor) await readList(cursor, true);
+  }, [readList]);
+
+  const inspect = useCallback(
+    async (userId: string) => {
+      if (!active || targetOperations.current.has(userId)) return;
+      const controller = new AbortController();
+      const promise = (async () => {
+        updateTarget(userId, { phase: 'loading', blocked: null, error: '' });
+        try {
+          const blocked = await adapter.state(userId, controller.signal);
+          if (!controller.signal.aborted)
+            updateTarget(userId, { phase: 'ready', blocked, error: '' });
+        } catch (failure) {
+          if (controller.signal.aborted) return;
+          const error = asUserBlockError(failure);
+          updateTarget(userId, {
+            phase: 'error',
+            blocked: null,
+            error: error.message,
+          });
+        }
+      })();
+      targetOperations.current.set(userId, { controller, promise });
+      try {
+        await promise;
+      } finally {
+        if (targetOperations.current.get(userId)?.controller === controller)
+          targetOperations.current.delete(userId);
+      }
+    },
+    [active, adapter, updateTarget],
+  );
+
+  const change = useCallback(
+    (userId: string, desired: boolean): Promise<UserBlockChangeResult> => {
+      const existing = targetOperations.current.get(userId)?.promise;
+      if (existing)
+        return existing.then(() => ({ confirmed: false, blocked: null }));
+      if (!active) return Promise.resolve({ confirmed: false, blocked: null });
+      const controller = new AbortController();
+      const promise = (async (): Promise<UserBlockChangeResult> => {
+        markTargetPending(userId);
+        let uncertain = false;
+        try {
+          if (desired) await adapter.block(userId, controller.signal);
+          else await adapter.unblock(userId, controller.signal);
+        } catch (failure) {
+          if (controller.signal.aborted)
+            return { confirmed: false, blocked: null };
+          const error = asUserBlockError(failure, 'uncertain');
+          if (error.code !== 'uncertain') {
+            updateTarget(userId, {
+              phase: 'error',
+              blocked: null,
+              error: error.message,
+            });
+            return { confirmed: false, blocked: null };
+          }
+          uncertain = true;
+        }
+        try {
+          const blocked = await adapter.state(userId, controller.signal);
+          if (controller.signal.aborted)
+            return { confirmed: false, blocked: null };
+          updateTarget(userId, {
+            phase: 'ready',
+            blocked,
+            error:
+              blocked === desired
+                ? ''
+                : 'El estado cambió en otro dispositivo. Revisalo antes de continuar.',
+          });
+          listOperation.current?.abort();
+          listOperation.current = null;
+          setList(initialList);
+          void refreshList();
+          return { confirmed: true, blocked };
+        } catch (failure) {
+          if (controller.signal.aborted)
+            return { confirmed: false, blocked: null };
+          const error = asUserBlockError(
+            failure,
+            uncertain ? 'uncertain' : 'service_unavailable',
+          );
+          updateTarget(userId, {
+            phase: 'uncertain',
+            blocked: null,
+            error:
+              error.code === 'session_expired'
+                ? error.message
+                : new UserBlockError('uncertain').message,
+          });
+          return { confirmed: false, blocked: null };
+        }
+      })();
+      targetOperations.current.set(userId, { controller, promise });
+      const cleanup = () => {
+        if (targetOperations.current.get(userId)?.controller === controller)
+          targetOperations.current.delete(userId);
+      };
+      void promise.then(cleanup, cleanup);
+      return promise;
+    },
+    [active, adapter, markTargetPending, refreshList, updateTarget],
+  );
+
+  const value = useMemo<ContextValue>(
+    () => ({
+      target: (userId) => targets.get(userId) ?? idleTarget,
+      inspect,
+      change,
+      list,
+      refreshList,
+      loadMore,
+    }),
+    [change, inspect, list, loadMore, refreshList, targets],
+  );
+  return (
+    <UserBlocksContext.Provider value={value}>
+      {children}
+    </UserBlocksContext.Provider>
+  );
+}
+
+export function useOptionalUserBlocks() {
+  return useContext(UserBlocksContext);
+}
+
+export function useUserBlock(userId: string) {
+  const context = useContext(UserBlocksContext);
+  if (!context) throw new Error('UserBlocksProvider is required');
+  const state = context.target(userId);
+  return {
+    ...state,
+    inspect: useCallback(() => context.inspect(userId), [context, userId]),
+    block: useCallback(() => context.change(userId, true), [context, userId]),
+    unblock: useCallback(
+      () => context.change(userId, false),
+      [context, userId],
+    ),
+  };
+}
+
+export function useUserBlockList() {
+  const context = useContext(UserBlocksContext);
+  if (!context) throw new Error('UserBlocksProvider is required');
+  useEffect(() => {
+    if (!context.list.loaded && !context.list.loading && !context.list.error)
+      void context.refreshList();
+  }, [
+    context.list.error,
+    context.list.loaded,
+    context.list.loading,
+    context.refreshList,
+  ]);
+  return {
+    ...context.list,
+    refresh: context.refreshList,
+    loadMore: context.loadMore,
+  };
+}
+
+/** Names are optional presentation data. Missing or failed lookups retain the
+ * authoritative user IDs so a block can always be found and reversed.
+ */
+export function useUserBlockNames(
+  blocks: readonly UserBlock[],
+  reader?: ProfileNamesReader,
+) {
+  const key = JSON.stringify(blocks.map(({ userId }) => userId).sort());
+  const login = useSyncExternalStore(
+    subscribeToSession,
+    sessionKey,
+    serverSessionKey,
+  );
+  const [revision, setRevision] = useState(0);
+  const [result, setResult] = useState<{
+    key: string;
+    names: ReadonlyMap<string, string>;
+    loading: boolean;
+    error: string;
+  }>({ key: '', names: new Map(), loading: false, error: '' });
+  useEffect(() => {
+    if (!reader || !login || key === '[]') {
+      setResult({ key, names: new Map(), loading: false, error: '' });
+      return;
+    }
+    const controller = new AbortController();
+    setResult((previous) => ({
+      key,
+      names: previous.key === key ? previous.names : new Map(),
+      loading: true,
+      error: '',
+    }));
+    void reader(JSON.parse(key), controller.signal).then(
+      (names) => {
+        if (!controller.signal.aborted && sessionKey() === login)
+          setResult({ key, names, loading: false, error: '' });
+      },
+      () => {
+        if (!controller.signal.aborted && sessionKey() === login)
+          setResult((previous) => ({
+            ...previous,
+            loading: false,
+            error: 'No pudimos cargar algunos nombres.',
+          }));
+      },
+    );
+    return () => controller.abort();
+  }, [key, login, reader, revision]);
+  return {
+    names: result.key === key ? result.names : new Map<string, string>(),
+    loading: result.key === key && result.loading,
+    error: result.key === key ? result.error : '',
+    retry: () => setRevision((value) => value + 1),
+  };
+}
