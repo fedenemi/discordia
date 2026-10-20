@@ -10,6 +10,10 @@ import {
 import { getActiveSession, subscribeToSession } from '../auth/activeSession';
 import { mockServersAdapter } from './mockServersAdapter';
 import {
+  mergeServerMetadata,
+  useServerMetadataSession,
+} from './serverMetadataSession';
+import {
   useServerNavigation,
   type NavigationLiveOptions,
 } from './useServerNavigation';
@@ -45,6 +49,7 @@ type ServerListState = Readonly<{
   error: string;
 }>;
 type ServerListAction =
+  | { type: 'reset' }
   | { type: 'remove'; id: string }
   | { type: 'begin' | 'moreBegin' }
   | { type: 'replace' | 'append'; page: ServerPage }
@@ -87,6 +92,8 @@ function reduceServerList(
   action: ServerListAction,
 ): ServerListState {
   switch (action.type) {
+    case 'reset':
+      return initialServerList;
     case 'remove':
       return {
         ...state,
@@ -121,11 +128,28 @@ function reduceServerList(
 }
 
 export function useServerList(adapter: ServersAdapter = mockServersAdapter) {
+  const { coordinator, observations } = useServerMetadataSession();
   const [state, dispatch] = useReducer(reduceServerList, initialServerList);
   const [attempt, setAttempt] = useState(0);
   const generation = useRef(0);
   const morePending = useRef(false);
   const moreRequest = useRef(0);
+  useEffect(() => {
+    let identity = currentSessionIdentity();
+    return subscribeToSession(() => {
+      const next = currentSessionIdentity();
+      if (sameSessionIdentity(identity, next)) return;
+      identity = next;
+      generation.current++;
+      moreRequest.current++;
+      morePending.current = false;
+      dispatch({ type: 'reset' });
+      setAttempt((value) => value + 1);
+    });
+  }, []);
+  useEffect(() => {
+    state.data.forEach((value) => coordinator?.observe(value));
+  }, [coordinator, state.data]);
 
   useEffect(() => {
     const current = ++generation.current;
@@ -165,6 +189,9 @@ export function useServerList(adapter: ServersAdapter = mockServersAdapter) {
 
   return {
     ...state,
+    data: state.data
+      .filter((value) => !observations[value.id]?.unavailable)
+      .map((value) => mergeServerMetadata(value, coordinator)),
     /** Retire pending pages before removing an acknowledged departure. The fresh
      * first page repairs cursors anchored to the deleted membership, and may
      * legitimately show a later rejoin; old in-flight pages cannot resurrect it.
