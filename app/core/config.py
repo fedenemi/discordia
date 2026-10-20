@@ -77,6 +77,18 @@ class GatewayIngressSettings(BaseSettings):
     service_credential: SecretStr = SecretStr("")
 
 
+class InternalServiceSettings(BaseSettings):
+    """Authenticate private policy calls independently of public Gateway ingress."""
+
+    model_config = SettingsConfigDict(env_prefix="INTERNAL_SERVICE_", extra="ignore")
+
+    auth_header: str = Field(
+        default="X-Service-Authorization",
+        pattern=r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$",
+    )
+    credential: SecretStr = SecretStr("")
+
+
 class AuthenticationSettings(BaseModel):
     """Constrain token lifetimes, hashing pressure, and Users' signing authority.
 
@@ -393,6 +405,7 @@ class Settings(BaseSettings):
     )
     database: DatabaseSettings
     gateway: GatewayIngressSettings = Field(default_factory=GatewayIngressSettings)
+    internal_service: InternalServiceSettings = Field(default_factory=InternalServiceSettings)
     auth: AuthenticationSettings = Field(default_factory=AuthenticationSettings)
     recovery: RecoverySettings = Field(default_factory=RecoverySettings)
     rabbitmq: RabbitMqSettings = Field(default_factory=RabbitMqSettings)
@@ -405,8 +418,8 @@ class Settings(BaseSettings):
     cdn: LocalCdnSettings = Field(default_factory=LocalCdnSettings)
 
     @model_validator(mode="after")
-    def require_production_gateway_credential(self) -> "Settings":
-        """Require trusted production ingress and reject local development policy.
+    def require_production_service_credentials(self) -> "Settings":
+        """Require trusted production ingress/service calls and reject local policy.
 
         A public backend must authenticate Kong. Local storage and an exact LAN
         opt-in are forbidden for production/render, even when that opt-in has
@@ -421,4 +434,9 @@ class Settings(BaseSettings):
             raise ValueError("Production Users cannot use the local CDN")
         if self.environment.casefold() in {"production", "render"} and self.cdn.allowed_lan_ipv4:
             raise ValueError("Production Users cannot allow a local LAN origin")
+        if (
+            self.environment.casefold() in {"production", "render"}
+            and not self.internal_service.credential.get_secret_value()
+        ):
+            raise ValueError("Production Users requires INTERNAL_SERVICE_CREDENTIAL")
         return self
