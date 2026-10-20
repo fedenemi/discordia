@@ -98,4 +98,13 @@ unset password_hash
 
 stage=gateway-settings-and-navigation
 "${compose[@]}" exec -T communications python /test-support/settings-probe.py verify
-echo 'DIS-305 isolated real-Gateway contract passed'
+stage=provider-failure
+python3 "$repository/scripts/support/settings-probe.py" provider-override \
+  "$temporary_directory/provider-denied.json"
+"${compose[@]}" -f "$temporary_directory/provider-denied.json" up -d --no-deps \
+  --force-recreate --wait --wait-timeout 60 cdn >/dev/null
+"${compose[@]}" exec -T communications python /test-support/settings-probe.py provider-failure
+stage=provider-recovery
+"${compose[@]}" up -d --no-deps --force-recreate --wait --wait-timeout 60 cdn >/dev/null
+"${compose[@]}" exec -T communications python /test-support/settings-probe.py provider-recovery
+echo 'DIS-306 isolated real-Gateway media/provider contract passed'

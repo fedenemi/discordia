@@ -13,8 +13,15 @@ from app.modules.community.community_events import SETTINGS_EVENT
 from app.modules.community.models import CommunityOutbox, Server
 
 
-async def stage_name_change(session: AsyncSession, server: Server, name: str) -> None:
-    """Flush one rename and one intent while retaining independent access state.
+async def stage_settings_change(
+    session: AsyncSession,
+    server: Server,
+    *,
+    name: str,
+    icon_url: str | None,
+    banner_url: str | None,
+) -> None:
+    """Flush all requested metadata and one intent, retaining independent access state.
 
     The caller holds the refreshed active-server fence and has checked current
     authority, revision and overflow. The common outbox access column retains
@@ -24,6 +31,8 @@ async def stage_name_change(session: AsyncSession, server: Server, name: str) ->
     must reconcile through a fresh read rather than automatically retrying.
     """
     server.name = name
+    server.icon_url = icon_url
+    server.banner_url = banner_url
     server.updated_at = datetime.now(UTC)
     server.settings_version += 1
     session.add(

@@ -12,15 +12,20 @@ import json
 import runpy
 import shutil
 import socket
+import struct
 import subprocess
 import sys
+import urllib.error
 import urllib.parse
+import urllib.request
+import zlib
 from pathlib import Path
 from uuid import uuid4
 
 SUPPORT = Path(__file__).resolve().parent
 BAN = runpy.run_path(str(SUPPORT / "server-ban-probe.py"))
 ADMIN = runpy.run_path(str(SUPPORT / "admin-server-list-probe.py"))
+STATE = Path("/test-state/settings.json")
 
 
 def ready(arguments):
@@ -92,6 +97,32 @@ def private_infra(infra, target, compose):
     (target / ".local/android").mkdir(parents=True)
 
 
+def configure_test_service(name, service):
+    """Keep provider work private and readiness viable on a shared development host.
+
+    Never send acceptance uploads to a real Cloudinary account. Scheduler counts
+    and startup grace address observed competing-stack startup failures without
+    weakening readiness probes or changing application request timeouts. These
+    policies belong only to the generated disposable Compose definition.
+    """
+    if "healthcheck" in service:
+        service["healthcheck"]["start_period"] = "120s"
+    if name == "rabbitmq":
+        service["environment"].update(
+            {
+                "RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS": "+S 2:2 +SDcpu 1 +SDio 1",
+                "RABBITMQ_CTL_ERL_ARGS": "+S 1:1 +SDcpu 1 +SDio 1",
+            }
+        )
+    if name == "servers":
+        service["environment"].update(
+            {
+                name: ""
+                for name in ("CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET")
+            }
+        )
+
+
 def prepare(arguments):
     """Isolate both issue images and all runtime resources before local-up starts."""
     source, target, servers, communications, state, project, infra, private = arguments
@@ -100,6 +131,7 @@ def prepare(arguments):
     private_root, infra_root = Path(private), Path(infra)
     private_infra(infra_root, private_root, Path(target))
     for service_name, service in document["services"].items():
+        configure_test_service(service_name, service)
         if service_name.startswith("communications") and "build" in service:
             service["build"]["context"] = communications
         if service_name == "web" and not Path(service["build"]["context"]).is_dir():
@@ -189,7 +221,7 @@ def verify_http(owner, member, server):
     for payload, expected in [
         ({"settings_version": "1", "name": "Stale"}, 409),
         ({"settings_version": "2", "name": " "}, 422),
-        ({"settings_version": "2", "name": "Unsaved", "banner_action": "remove"}, 422),
+        ({"settings_version": "2", "name": "Unsaved", "banner_action": "replace"}, 422),
     ]:
         request("PATCH", path, owner, payload, expected=expected)
     request("GET", path, member, expected=403)
@@ -207,6 +239,178 @@ def verify_http(owner, member, server):
     assert detail["server"]["name"] == listing["servers"][0]["name"] == saved["name"]
     assert detail["server"]["settings_version"] == listing["servers"][0]["settings_version"] == "2"
     assert detail["can_manage_server_settings"] is False
+
+
+def png(width, height):
+    """Build a small real RGB PNG without adding a runtime-test dependency."""
+
+    def chunk(kind, payload):
+        return (
+            struct.pack("!I", len(payload))
+            + kind
+            + payload
+            + struct.pack("!I", zlib.crc32(kind + payload))
+        )
+
+    pixels = (b"\0" + b"\x19\x4b\x7d" * width) * height
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack("!IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(pixels))
+        + chunk(b"IEND", b"")
+    )
+
+
+def replace_media(owner, server, revision, *, expected=200, invalid_banner=False):
+    """Send real binary multipart bytes through the protected Gateway path."""
+    boundary = "settings-" + uuid4().hex
+    parts = []
+    fields = {
+        "settings_version": revision,
+        "name": "Media saved through Gateway",
+        "icon_action": "replace",
+        "banner_action": "replace",
+    }
+    for key, value in fields.items():
+        parts.append(
+            (
+                f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'
+            ).encode()
+        )
+    for kind, content in (
+        ("icon", png(32, 32)),
+        ("banner", png(1200, 1200 if invalid_banner else 400)),
+    ):
+        parts.append(
+            (
+                f'--{boundary}\r\nContent-Disposition: form-data; name="{kind}"; '
+                f'filename="{kind}.png"\r\nContent-Type: image/png\r\n\r\n'
+            ).encode()
+            + content
+            + b"\r\n"
+        )
+    body = b"".join(parts) + f"--{boundary}--\r\n".encode()
+    operation = urllib.request.Request(
+        ADMIN["GATEWAY"] + f"/api/v1/servers/{server}/settings",
+        data=body,
+        method="PATCH",
+        headers={
+            "Authorization": f"Bearer {owner}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        },
+    )
+    try:
+        response = urllib.request.urlopen(operation, timeout=10)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        assert response.status == expected, f"Unexpected multipart status: {response.status}"
+        assert response.headers.get("Cache-Control") == "no-store"
+        return json.loads(response.read())
+
+
+def member_reads(member, server, saved):
+    """Compare both stored projections and the exact bytes at the image origin."""
+    detail = request("GET", f"/api/v1/servers/{server}", member)["server"]
+    listing = request("GET", "/api/v1/servers", member)["servers"][0]
+    for field in ("name", "icon_url", "banner_url", "settings_version"):
+        assert detail[field] == listing[field] == saved[field]
+    for field, content in (("icon_url", png(32, 32)), ("banner_url", png(1200, 400))):
+        if saved[field] is not None:
+            path = urllib.parse.urlsplit(saved[field]).path
+            with urllib.request.urlopen("http://cdn:8000" + path, timeout=5) as response:
+                assert response.read() == content
+
+
+def verify_media(owner, member, server):
+    """Prove changed, rejected, removed and checked-noop saves via real sessions."""
+    path = f"/api/v1/servers/{server}/settings"
+    saved = replace_media(owner, server, "2")
+    assert saved["settings_version"] == "3"
+    assert saved["icon_url"] != saved["banner_url"]
+    member_reads(member, server, saved)
+    replace_media(owner, server, "3", invalid_banner=True, expected=422)
+    replace_media(member, server, "3", expected=403)
+    replace_media(owner, server, "2", expected=409)
+    assert request("GET", path, owner) == saved
+    removed = request(
+        "PATCH",
+        path,
+        owner,
+        {"settings_version": "3", "icon_action": "remove", "banner_action": "remove"},
+    )
+    assert removed["icon_url"] is removed["banner_url"] is None
+    assert removed["settings_version"] == "4"
+    assert (
+        request(
+            "PATCH",
+            path,
+            owner,
+            {"settings_version": "4", "icon_action": "remove", "banner_action": "remove"},
+        )
+        == removed
+    )
+    member_reads(member, server, removed)
+    saved = replace_media(owner, server, "4")
+    assert saved["settings_version"] == "5"
+    member_reads(member, server, saved)
+    STATE.write_text(json.dumps({"server_id": server}))
+
+
+def verify_provider_failure():
+    """A confirmed upload rejection preserves name, references, revision and bytes."""
+    owner, member = login("owner"), login("member")
+    server = json.loads(STATE.read_text())["server_id"]
+    path = f"/api/v1/servers/{server}/settings"
+    before = request("GET", path, owner)
+    before = request(
+        "PATCH",
+        path,
+        owner,
+        {"settings_version": before["settings_version"], "name": "Before provider failure"},
+    )
+    result = replace_media(owner, server, before["settings_version"], expected=502)
+    assert result == {"detail": "Server settings upload failed"}
+    assert request("GET", path, owner) == before
+    member_reads(member, server, before)
+
+
+def verify_provider_recovery():
+    """The same existing configuration can save new immutable objects after recovery."""
+    owner, member = login("owner"), login("member")
+    server = json.loads(STATE.read_text())["server_id"]
+    before = request("GET", f"/api/v1/servers/{server}/settings", owner)
+    saved = replace_media(owner, server, before["settings_version"])
+    assert int(saved["settings_version"]) == int(before["settings_version"]) + 1
+    assert saved["icon_url"] != before["icon_url"]
+    assert saved["banner_url"] != before["banner_url"]
+    member_reads(member, server, saved)
+    # Old immutable objects remain readable even after their references change.
+    for field in ("icon_url", "banner_url"):
+        old_path = urllib.parse.urlsplit(before[field]).path
+        with urllib.request.urlopen("http://cdn:8000" + old_path, timeout=5) as response:
+            assert response.status == 200
+
+
+def provider_override(arguments):
+    """Reject writes in this disposable CDN without changing Servers or real secrets.
+
+    A stopped container can stall DNS past Gateway's deadline. A deliberately
+    different synthetic upload credential returns a prompt provider rejection,
+    testing the confirmed 502 contract while leaving public image reads intact.
+    The runner restores the original private definition after this phase.
+    """
+    Path(arguments[0]).write_text(
+        json.dumps(
+            {
+                "services": {
+                    "cdn": {
+                        "environment": {"CDN_UPLOAD_CREDENTIAL": "dis306-test-only-rejected-upload"}
+                    }
+                }
+            }
+        )
+    )
 
 
 async def verify():
@@ -227,11 +431,12 @@ async def verify():
         await channel.send(json.dumps(subscribe))
         before = await BAN["receive"](channel, "server.navigation.ready.v1")
         await asyncio.to_thread(verify_http, owner, member, server)
+        await asyncio.to_thread(verify_media, owner, member, server)
         await channel.send(json.dumps(subscribe))
         after = await BAN["receive"](channel, "server.navigation.ready.v1")
         assert before == after, "A name save changed navigation access revision"
     print(
-        "Gateway name persistence, second-member reload, denials, "
+        "Gateway atomic name/media persistence, second-member reload, denials, "
         "conflicts and navigation compatibility passed"
     )
 
@@ -243,5 +448,11 @@ if __name__ == "__main__":
         asyncio.run(verify())
     elif sys.argv[1] == "ready":
         raise SystemExit(0 if ready(sys.argv[2:]) else 1)
+    elif sys.argv[1] == "provider-failure":
+        verify_provider_failure()
+    elif sys.argv[1] == "provider-recovery":
+        verify_provider_recovery()
+    elif sys.argv[1] == "provider-override":
+        provider_override(sys.argv[2:])
     else:
         raise SystemExit("Unknown settings probe stage")

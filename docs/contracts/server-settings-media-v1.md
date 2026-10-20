@@ -2,8 +2,10 @@
 
 Status: approved data/storage contract for DIS-301, under parent
 [DIS-36](https://linear.app/discordia-is2/issue/DIS-36). This document specifies
-future behavior; it does not mean settings persistence, endpoints, Shared types,
-or either platform UI are implemented. Existing creation behavior remains in
+the approved behavior. Servers persistence and atomic name/icon/banner endpoints
+are implemented; Shared/platform and live delivery acceptance remain separate.
+The [implementation guide](../server-settings.md) records availability and verification.
+Existing creation behavior remains in
 [the creation ADR](../adr/0005-server-icon-creation.md).
 
 [DIS-300](https://linear.app/discordia-is2/issue/DIS-300) owns endpoint paths,
