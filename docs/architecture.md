@@ -24,6 +24,16 @@ longer-lived state changes should be propagated through idempotent events.
 
 ## Realtime boundary
 
+`SettingsSubscriptions` owns additive metadata scopes independently of navigation's
+selected-server watch and unread visibility. It uses the same membership admission
+provider, process-local revocation consumer and shared socket writer. Pending scope
+generations fence asynchronous admission; ready precedes coalesced invalidations and
+each delivery rechecks membership incarnation and lifecycle fences. The revocation
+consumer probes its actual queue/consumer and retires settings socket baselines before
+rebinding after loss. Servers remains the only metadata/authorization authority.
+See the [settings protocol](settings-protocol.md), including the canonical sequence,
+per-instance broadcast topology, safe poison handling and verification commands.
+
 Navigation watches use the same authenticated Gateway `/ws` route and existing
 per-instance revocation queues, independently of unread visibility. The
 `NavigationWatches` coordinator authorizes current active membership through
@@ -41,8 +51,8 @@ The strict Servers admission schema accepts an optional independent
 `settings_version` for compatibility with the settings backend. Present values
 must be canonical positive bigint strings; explicit null and other extra fields
 remain invalid. Omission supports old Servers. Existing navigation watches still
-use only `access_version`; this parser change implements no settings scopes,
-event bindings or delivery. Deploy it before the additive Servers response.
+use only `access_version`; settings subscriptions require the independent metadata
+revision. Deploy compatible parsing before the additive Servers response.
 
 The `/ws` endpoint handles realtime bidirectional channel messaging over WebSocket.
 It defines standard command and event envelopes:
