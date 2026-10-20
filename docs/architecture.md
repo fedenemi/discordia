@@ -124,13 +124,16 @@ not decide hierarchy or target state and cannot authorize a command. The ban
 service rechecks those facts at execution time; role-management authority alone
 does not provide ban capability. Fresh navigation rechecks membership and grants.
 
-### Settings reads and name saves
+### Settings reads and atomic media saves
 
-`community/settings_router.py` owns strict name/keep-only JSON/multipart parsing;
-every file or non-keep media action rejects the whole request. The
+`community/settings_router.py` owns strict JSON keep/remove and multipart
+keep/replace/remove parsing, bounded reads and temporary-upload cleanup. Both
+images validate before the service can upload either. Banners share the icon
+decoder and immutable value with additional final-pixel dimension rules. The
 [implementation guide](server-settings.md) describes availability and verification;
 the [canonical settings contract](adr/0010-server-settings-contract.md) remains
-the complete media/live target and save-to-refresh diagram.
+HTTP/live target and save-to-refresh diagram; the media profile contains the
+canonical precheck/upload/final-fence sequence.
 
 `community/settings.py` authorizes current owner/administrator reads inside the
 existing read-only repeatable-read scope. Saves reuse the ordering repository's
@@ -139,12 +142,21 @@ checks. This root fence serializes with role writers, ownership acceptance,
 departure/ban, suspension and deletion. Authorization precedes revision checks,
 which precede no-op recognition. A cached hint or pre-wait ORM fact is no lease.
 
-`community/settings_repository.py` stages a real rename, timestamp, one settings
+Replacements first acquire that same fence and check authority/revision/overflow,
+then roll back the read/check transaction to release its connection. The existing
+storage adapter uploads icon then banner without an open database transaction.
+The final transaction reacquires and refreshes the fence and repeats all checks;
+no pre-upload fact authorizes that later write. Keep/remove-only saves need just
+the final transaction. Storage keeps its bounded cancellation-safe worker ownership.
+
+`community/settings_repository.py` stages every changed name/image reference, timestamp, one settings
 revision increment and one minimal `servers.settings_changed.v1` intent. The
 service commits once before returning complete settings. Checked no-ops write
 nothing; a confirmed failed flush/commit rolls back data and intent together.
 Lost commit acknowledgement requires read-based reconciliation. Access/order
-revisions and imagery remain unchanged. The outbox access column retains the
+revisions remain unchanged. Completed immutable uploads may be unreferenced after
+a provider, final-check or database failure; no compensation or retry is attempted.
+The outbox access column retains the
 current access revision; only its payload versions settings.
 
 Navigation computes `can_manage_server_settings` from the same current owner/admin
