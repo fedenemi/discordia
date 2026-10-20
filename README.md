@@ -9,6 +9,8 @@ The accepted [server settings v1 contract](docs/adr/0010-server-settings-contrac
 defines the future owner/admin settings API, atomic saves, independent revisions
 and live metadata refresh. Its endpoints, event and socket controls are pending
 implementation; current creation and navigation contracts below remain available.
+Banner/revision persistence and compatible creation/member read projections are
+implemented by migration `0010_server_settings`.
 
 ## Requirements
 
@@ -102,6 +104,28 @@ any channel's category. Apply it before deploying code that writes positions bec
 the new columns become non-null and `/readyz` requires both ordering constraints. Its
 downgrade retains every category, channel, and placement, but necessarily discards
 manual order and the concurrency revision.
+
+Migration `0010_server_settings` adds nullable `banner_url`, positive bigint
+`settings_version` defaulting to 1, and the `servers.settings_changed.v1` outbox
+vocabulary. Existing active and terminal roots retain their previous data.
+`/readyz` requires this exact revision, compatible settings columns/defaults,
+validated settings/version and outbox checks, and all previously required objects.
+The new event type is admitted in storage only; settings saves and publication
+remain separate implementation work. No new environment variable is required.
+
+Drain/stop old Servers processes before applying this migration, then start the
+compatible image: the old binary requires exactly `0009_channel_ordering` and
+cannot remain ready against the new schema. Ship terminal image-reference cleanup
+with the schema/read projections before enabling future settings writers/clients.
+Those writers must also wait for their required event consumers.
+
+Prefer forward repair after settings edits. Before a schema downgrade, stop
+settings writers and retire outstanding edit forms. Downgrade refuses any
+non-null banner, settings revision above 1, or retained settings-event row,
+including published/failed rows. It never deletes intents to make rollback pass.
+An allowed downgrade removes only the new columns/check and restores the previous
+event vocabulary; names/icons and provider bytes remain. See the
+[media/data contract](docs/contracts/server-settings-media-v1.md#schema-rollout-and-rollback-owned-by-dis-304).
 
 Generate a revision after adding or changing models:
 
@@ -946,7 +970,7 @@ errors use `Cache-Control: no-store`.
 Acceptance returns `202` only after one PostgreSQL transaction makes the server
 terminal and removes its channels, categories, roles, permissions, memberships,
 assignments, mutes, bans, ownership transfers, and invitations. It also clears the
-server icon reference, but does not delete immutable provider bytes. Staff listing,
+server icon and banner references, but does not delete immutable provider bytes. Staff listing,
 member navigation, internal access decisions, invitation flows, and all supported
 community mutations exclude the retained audit root. Suspension reactivation and an
 old creation-request replay cannot restore it.
