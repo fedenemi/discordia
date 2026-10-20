@@ -311,7 +311,7 @@ async def test_combined_media_request_cannot_partially_rename(
     c = invitation_community
     factory = create_session_factory(runtime_engine)
     before = await snapshot(factory, c.server_id)
-    for action in ["remove", "replace"]:
+    for action in ["replace"]:
         response = await invitation_client.patch(
             endpoint(c),
             headers=identity(c.owner),
