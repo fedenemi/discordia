@@ -176,6 +176,32 @@ class ServerNavigationAccessDecision(BaseModel):
         return value
 
 
+class SettingsChangedPayload(BaseModel):
+    """Carry metadata revision hints without content or authorization claims."""
+
+    model_config = ConfigDict(extra="forbid")
+    server_id: UUID
+    settings_version: str
+    _canonical_server_id = field_validator("server_id", mode="before")(_parse_canonical_uuid)
+
+    @field_validator("settings_version", mode="before")
+    @classmethod
+    def _settings_revision(cls, value: object) -> str:
+        """Apply exactly the same lossless revision rule as Servers admission."""
+        return ServerNavigationAccessDecision._bounded_settings_revision(value)
+
+
+class SettingsChangedEventEnvelope(BaseModel):
+    """Validate the minimal committed settings event before local recipient selection."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    type: Literal["servers.settings_changed.v1"]
+    occurred_at: AwareDatetime
+    payload: SettingsChangedPayload
+    _canonical_id = field_validator("id", mode="before")(_parse_canonical_uuid)
+
+
 class ChannelAccessDecisionResponse(BaseModel):
     """Response payload returned by Servers channel access endpoint."""
 
