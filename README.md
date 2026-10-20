@@ -4,8 +4,10 @@ Internal web dashboard for administering the Discordia platform.
 
 The foundation uses **React 19**, **TypeScript 6**, **Vite 8**, and **React Router**. It implements staff login, protected routes, session restoration/renewal and logout.
 Staff can suspend an account by UUID with explicit confirmation and browse the
-platform server directory with prefix search and cursor pagination. User discovery,
-reactivation, server mutations, investigations, metrics and deployment remain separate work.
+platform server directory with prefix search and cursor pagination. Staff can also
+search users by email/name prefix and account state, with confirmed suspension from
+the results. Reactivation controls, server mutations, investigations, metrics and
+deployment remain separate work.
 
 ## Requirements
 
@@ -131,7 +133,8 @@ Gateway ports are 55523, 18120 and 18126; override with `BACKOFFICE_TEST_DB_PORT
 uses an available database port; all fixture images have unique tags. No production
 credentials are used.
 
-The Users source must include its administrative suspension endpoint. To use a
+The Users source must include administrative listing, suspension and reactivation
+(as in Users `dev`). To use a
 separate checkout without switching the active sibling branch:
 
 ```bash
@@ -175,3 +178,27 @@ The real integration checks 21 servers created by a non-staff owner, search,
 pagination, unknown cursors, forged staff headers and removal of staff authority.
 It uses the actual feature adapter; manual browser review uses the same fixture.
 Client decisions: [ADR 0003](docs/adr/0003-staff-server-directory.md).
+
+## User directory
+
+Open **Users** in the sidebar or visit `/users` after staff login. Enter an email
+or name prefix and choose All statuses, Active or Suspended, then **Search users**.
+An empty prefix lists all accounts in the chosen state. Search is literal and
+case-insensitive: `ada` matches `Ada Lovelace` or `ada@example.test`, while
+`lovelace` does not match that name. There are no separate email/name predicates.
+
+Each page shows up to 50 names, emails, UUIDs, account states and UTC registration
+dates. **Next** and **Previous** refetch current data; there is no total count.
+Changing filters starts from page one. A failed continuation offers **Restart from
+first page** with the applied filters. **Refresh users** also starts over and
+observes account changes made elsewhere, including reactivation.
+
+**Suspend** reviews the fixed account before the existing confirmation. Cancel
+sends nothing. Confirmed suspension refetches the first page with the same filters;
+an active-only list will no longer include that account. An uncertain command
+still requires deliberate reconfirmation. The overview's UUID action remains available.
+
+The real integration uses 52 account/profile fixtures to verify combined filters,
+pagination, stale cursors after suspension, reactivation visibility, forged identity
+and current staff permission through the actual feature adapter and Gateway.
+Client decisions: [ADR 0004](docs/adr/0004-staff-user-directory.md).

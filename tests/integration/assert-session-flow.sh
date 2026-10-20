@@ -69,6 +69,7 @@ password_hash = PasswordHasher().hash('backoffice test password')
 for suffix, email, staff in [('1', 'staff@example.test', 'true'), ('2', 'member@example.test', 'false')]:
     user_id = f'00000000-0000-4000-8000-00000000000{suffix}'
     print(f"INSERT INTO users (id,email,password_hash,status,is_staff,security_version) VALUES ('{user_id}','{email}','{password_hash}','active',{staff},1);")
+    print(f"INSERT INTO profiles (user_id,display_name) VALUES ('{user_id}','Test {suffix}');")
 PY
 export DISCORDIA_TEST_USERS_CONTAINER=$("${compose[@]}" ps -q users)
 export DISCORDIA_TEST_DB_CONTAINER=$("${compose[@]}" ps -q users-db-test)

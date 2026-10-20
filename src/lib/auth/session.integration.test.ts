@@ -241,6 +241,81 @@ print(jwt.encode(claims,key,algorithm='RS256',headers={'kid':'discordia-local-1'
     });
   });
 
+  describe('administrative user directory', () => {
+    beforeAll(async () => {
+      await restartGateway();
+      // A real page boundary, with profiles in the same Users-owned database.
+      database(`INSERT INTO users (id,email,password_hash,status,is_staff,security_version)
+        SELECT ('10000000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+          'directory' || lpad(n::text,2,'0') || '@example.test', 'unused-test-hash',
+          'active', false, 1 FROM generate_series(1,52) n`);
+      database(`INSERT INTO profiles (user_id,display_name)
+        SELECT id, 'Directory ' || email FROM users WHERE email LIKE 'directory%'`);
+    });
+
+    it('reads minimal live pages, combines filters and observes suspension/reactivation', async () => {
+      const { listUsers } = await import('../../features/users/directory');
+      const { suspendUser } = await import('../../features/users/suspension');
+      await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+      const filters = { q: 'DIRECTORY', status: 'active' as const };
+      const first = await listUsers(filters, null);
+      expect(first.users).toHaveLength(50);
+      expect(Object.keys(first.users[0]!).sort()).toEqual([
+        'created_at',
+        'email',
+        'id',
+        'name',
+        'status',
+      ]);
+      const last = await listUsers(filters, first.next_cursor);
+      expect(last.users).toHaveLength(2);
+      expect(last.next_cursor).toBeNull();
+      expect(new Set([...first.users, ...last.users].map(user => user.id)).size).toBe(52);
+      expect((await listUsers({ q: 'no-such-account', status: '' }, null)).users).toEqual(
+        [],
+      );
+      expect(
+        (await listUsers({ q: 'directory01@', status: 'active' }, null)).users,
+      ).toHaveLength(1);
+
+      const anchor = first.next_cursor!;
+      await suspendUser(anchor);
+      const suspended = await listUsers({ q: 'directory', status: 'suspended' }, null);
+      expect(suspended.users.map(user => user.id)).toEqual([anchor]);
+      await expect(listUsers(filters, anchor)).rejects.toMatchObject({ status: 422 });
+      expect(
+        (await listUsers(filters, null)).users.some(user => user.id === anchor),
+      ).toBe(false);
+      await client.apiRequest(`/v1/users/admin/${anchor}/reactivations`, {
+        method: 'POST',
+      });
+      expect(
+        (await listUsers({ q: 'directory', status: 'suspended' }, null)).users,
+      ).toEqual([]);
+      expect(
+        (await listUsers(filters, null)).users.some(user => user.id === anchor),
+      ).toBe(true);
+    });
+
+    it('enforces current staff authority despite a forged header', async () => {
+      const { listUsers } = await import('../../features/users/directory');
+      const member = await memberSession();
+      const denied = await realFetch(`${base}/v1/users/admin`, {
+        headers: {
+          Authorization: `Bearer ${member.access_token}`,
+          'X-Discordia-Is-Staff': 'true',
+        },
+      });
+      expect(denied.status).toBe(403);
+      await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+      database("UPDATE users SET is_staff=false WHERE email='staff@example.test'");
+      await expect(listUsers({ q: '', status: '' }, null)).rejects.toMatchObject({
+        status: 403,
+      });
+      expect(session.sessionStore.getSnapshot().status).toBe('authenticated');
+    });
+  });
+
   describe('account suspension', () => {
     beforeAll(async () => {
       await restartGateway();

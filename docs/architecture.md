@@ -9,7 +9,7 @@ administrative operation must authorize it against current trusted staff identit
 ## Code boundaries
 
 - `src/app`: router and global composition. `/login` is public; administrative routes
-  live under `SessionGate`. The overview and `/servers` reuse the administrative layout.
+  live under `SessionGate`. The overview, `/servers` and `/users` reuse the administrative layout.
 - `src/pages`: route composition and UI. No page sends raw HTTP requests.
 - `src/features/auth`: session subscription, route guard and safe UI messages.
 - `src/lib/auth`: session lifecycle and runtime validation of Users responses.
@@ -19,9 +19,10 @@ administrative operation must authorize it against current trusted staff identit
 - `src/components/ui`: shared Backoffice chrome, including the header reused by
   login, session feedback and administration. Its monochrome styles are independent
   of the public clients. `AdministrationLayout` shares navigation, logout and session
-  feedback between the overview and server directory.
-- `src/features/users`: UUID selection, explicit suspension confirmation and the
-  Users command adapter. It reuses the authenticated client without owning auth.
+  feedback between the overview and both directories.
+- `src/features/users`: staff account directory, cursor/filter state, runtime response
+  validation and confirmed suspension. It reuses the authenticated client without
+  owning auth. UUID selection remains available from the overview.
 - `src/features/servers`: staff directory adapter, runtime response validation,
   cursor/search state and display. It never owns authentication or membership counts.
 - `src/features/investigations`, `metrics`: reserved boundaries;
@@ -96,8 +97,31 @@ requires deliberate reconfirmation. Session renewal/rejection remains shared pol
 New protected requests fail synchronously through Users/Gateway. Existing socket
 eviction follows the backend's asynchronous revocation events; the UI does not wait
 for or promise immediate socket closure. See [ADR 0002](adr/0002-confirmed-user-suspension.md).
-The separate user directory will provide account discovery; this action currently
-requires an externally obtained UUID. No user listing or reactivation is implemented.
+The user directory supplies account discovery and reuses this confirmation with
+a fixed UUID and the returned name/email snapshot. The overview still accepts a
+known UUID. Backoffice reactivation controls remain separate work.
+
+## Staff user directory
+
+`/users` is staff-gated and reads `GET /api/v1/users/admin` through `apiRequest`.
+`directory.ts` validates the consumed `id`, `email`, `name`, `status`, timezone-bearing
+`created_at` and `next_cursor`. Registration dates display in UTC. Users owns the
+literal email-or-name prefix, combined state filter and descending creation/UUID
+order; see its [contract](../../discordia-users/README.md#administrative-user-listing).
+
+Search submits explicitly. Each request reads at most 50 rows; Next/Previous keeps
+cursor history rather than cached pages or a total. Query changes immediately hide
+previous rows, abort superseded reads and ignore late results. Failed continuation
+offers a first-page restart; other failures offer deliberate retry with safe messages.
+A 403 never independently clears auth or renews credentials.
+
+Selecting an active row reuses suspension confirmation and disables directory
+selection until cancel/completion. Confirmed suspension refetches page one with the
+applied filters: a changed account may disappear from the active filter or invalidate
+an anchor. A refresh failure cannot change a confirmed command into a failed one.
+Manual refresh observes external changes, including reactivation. No polling, live
+subscription, optimistic account copy or reactivation control is added. See
+[ADR 0004](adr/0004-staff-user-directory.md).
 
 ## Staff server directory
 

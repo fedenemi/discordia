@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 
 import { normalizeUserId, suspendUser, suspensionMessage } from './suspension';
+import type { UserSummary } from './directory';
 
 type SuspensionState = {
   step: 'select' | 'confirm' | 'submitting' | 'success';
@@ -8,58 +9,41 @@ type SuspensionState = {
   error: string | null;
 };
 
-/**
- * Keep the reviewed account fixed until cancel or completion. Aborting on unmount
- * stops client work, not a command Users may already have committed. The ref also
- * prevents duplicate submissions before React has rendered disabled controls.
- */
-export function UserSuspension() {
-  const [state, setState] = useState<SuspensionState>({
-    step: 'select',
-    userId: '',
-    error: null,
-  });
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+type SuspensionProps = {
+  user?: UserSummary;
+  onClose?: () => void;
+  onSuspended?: () => void;
+};
 
-  async function confirm() {
-    if (request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setState({ ...state, step: 'submitting', error: null });
-    try {
-      await suspendUser(state.userId, controller.signal);
-      if (!controller.signal.aborted)
-        setState({ ...state, step: 'success', error: null });
-    } catch (error) {
-      if (!controller.signal.aborted)
-        setState({ ...state, step: 'confirm', error: suspensionMessage(error) });
-    } finally {
-      request.current = null;
-    }
-  }
+type SuspensionControls = {
+  state: SuspensionState;
+  onChange: (state: SuspensionState) => void;
+  onConfirm: () => void;
+  onClose?: () => void;
+};
+
+export function UserSuspension({ user, onClose, onSuspended }: SuspensionProps = {}) {
+  const { state, setState, confirm } = useSuspension(user, onSuspended);
 
   return (
     <section className="admin-tools" aria-labelledby="suspension-title">
       <h2 id="suspension-title">Suspend a user</h2>
+      {user && (
+        <p>
+          {user.name} — {user.email}
+        </p>
+      )}
       <SuspensionStep
         state={state}
         onChange={setState}
         onConfirm={() => void confirm()}
+        onClose={onClose}
       />
     </section>
   );
 }
 
-function SuspensionStep({
-  state,
-  onChange,
-  onConfirm,
-}: {
-  state: SuspensionState;
-  onChange: (state: SuspensionState) => void;
-  onConfirm: () => void;
-}) {
+function SuspensionStep({ state, onChange, onConfirm, onClose }: SuspensionControls) {
   if (state.step === 'select')
     return (
       <AccountSelection
@@ -68,22 +52,14 @@ function SuspensionStep({
       />
     );
   if (state.step === 'success')
-    return (
-      <div className="suspension-step">
-        <p role="status">
-          Account <code>{state.userId}</code> is suspended. Its sessions have been
-          revoked.
-        </p>
-        <button
-          autoFocus
-          onClick={() => onChange({ step: 'select', userId: '', error: null })}
-        >
-          Select another account
-        </button>
-      </div>
-    );
+    return <SuspensionSuccess state={state} onChange={onChange} onClose={onClose} />;
   return (
-    <SuspensionConfirmation state={state} onChange={onChange} onConfirm={onConfirm} />
+    <SuspensionConfirmation
+      state={state}
+      onChange={onChange}
+      onConfirm={onConfirm}
+      onClose={onClose}
+    />
   );
 }
 
@@ -91,11 +67,8 @@ function SuspensionConfirmation({
   state,
   onChange,
   onConfirm,
-}: {
-  state: SuspensionState;
-  onChange: (state: SuspensionState) => void;
-  onConfirm: () => void;
-}) {
+  onClose,
+}: SuspensionControls) {
   const busy = state.step === 'submitting';
   return (
     <div className="suspension-step">
@@ -117,7 +90,9 @@ function SuspensionConfirmation({
           autoFocus
           className="secondary-button"
           disabled={busy}
-          onClick={() => onChange({ ...state, step: 'select', error: null })}
+          onClick={() =>
+            onClose ? onClose() : onChange({ ...state, step: 'select', error: null })
+          }
         >
           Cancel
         </button>
@@ -171,5 +146,64 @@ function AccountSelection({
       )}
       <button type="submit">Review suspension</button>
     </form>
+  );
+}
+
+/**
+ * Keep the reviewed ID fixed until cancel or completion. Aborting on unmount stops
+ * client work, not a command Users may have committed. The ref also blocks double
+ * submission before disabled controls render. Only a confirmed response refreshes
+ * the directory; an uncertain failure keeps the target for deliberate reconfirmation.
+ */
+function useSuspension(user?: UserSummary, onSuspended?: () => void) {
+  const [state, setState] = useState<SuspensionState>({
+    step: user ? 'confirm' : 'select',
+    userId: user?.id ?? '',
+    error: null,
+  });
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function confirm() {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setState({ ...state, step: 'submitting', error: null });
+    try {
+      await suspendUser(state.userId, controller.signal);
+      if (!controller.signal.aborted) {
+        setState({ ...state, step: 'success', error: null });
+        onSuspended?.();
+      }
+    } catch (error) {
+      if (!controller.signal.aborted)
+        setState({ ...state, step: 'confirm', error: suspensionMessage(error) });
+    } finally {
+      request.current = null;
+    }
+  }
+
+  return { state, setState, confirm };
+}
+
+function SuspensionSuccess({
+  state,
+  onChange,
+  onClose,
+}: Omit<SuspensionControls, 'onConfirm'>) {
+  return (
+    <div className="suspension-step">
+      <p role="status">
+        Account <code>{state.userId}</code> is suspended. Its sessions have been revoked.
+      </p>
+      <button
+        autoFocus
+        onClick={() =>
+          onClose ? onClose() : onChange({ step: 'select', userId: '', error: null })
+        }
+      >
+        {onClose ? 'Back to users' : 'Select another account'}
+      </button>
+    </div>
   );
 }

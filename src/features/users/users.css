@@ -1,0 +1,101 @@
+.user-directory {
+  margin-top: 28px;
+}
+.user-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 16px;
+  margin: 0;
+}
+.user-search > div:first-child {
+  flex: 1 1 240px;
+}
+.user-search label {
+  display: block;
+  margin-bottom: 8px;
+}
+.user-search select {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid #333;
+  border-radius: 4px;
+  background: #111;
+  color: #ededed;
+  font: inherit;
+}
+.user-search select:focus-visible {
+  outline: 2px solid #ddd;
+  outline-offset: 3px;
+}
+.user-search button {
+  margin: 0;
+}
+.directory-actions,
+.directory-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin: 20px 0;
+}
+.directory-actions p {
+  flex: 1 1 220px;
+  color: #999;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.users-table-scroll {
+  overflow-x: auto;
+  margin-top: 24px;
+}
+.users-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+}
+.users-table th,
+.users-table td {
+  padding: 16px 12px;
+  border-bottom: 1px solid #292929;
+}
+.users-table th {
+  color: #999;
+  font-weight: 500;
+}
+.users-table strong,
+.users-table span,
+.users-table code {
+  display: block;
+}
+.users-table span,
+.users-table code {
+  margin-top: 6px;
+  color: #999;
+}
+.users-table code {
+  font-size: 11px;
+}
+.users-table td:first-child {
+  overflow-wrap: anywhere;
+}
+.directory-pagination {
+  justify-content: flex-end;
+}
+.directory-pagination span {
+  color: #999;
+  font-size: 12px;
+}
+.admin-navigation a.active {
+  background: #191919;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
