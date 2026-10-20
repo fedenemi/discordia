@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getActiveSession, subscribeToSession } from '../auth/activeSession';
 import {
   ServerError,
@@ -16,6 +16,11 @@ import {
   serverSessionKey,
   subscribeToServerRetirement,
 } from './serverRetirement';
+import {
+  mergeServerMetadata,
+  useServerMetadataScopes,
+  useServerMetadataSession,
+} from './serverMetadataSession';
 
 export type NavigationLiveOptions = Readonly<{
   liveAdapter?: NavigationLiveAdapter;
@@ -35,6 +40,7 @@ const initial: View = {
   stale: false,
   accessDenied: false,
 };
+type Observation = { owner?: NavigationOwner; view: View };
 
 /** Own current navigation reads and an independent, membership-authorized watch. */
 export function useServerNavigation(
@@ -42,10 +48,11 @@ export function useServerNavigation(
   adapter: ServersAdapter,
   options: NavigationLiveOptions = {},
 ) {
-  const [observation, setObservation] = useState<{
-    owner?: NavigationOwner;
-    view: View;
-  }>({ view: initial });
+  useServerMetadataScopes([id]);
+  const { coordinator, observations } = useServerMetadataSession();
+  const [observation, setObservation] = useState<Observation>({
+    view: initial,
+  });
   const live = options.liveAdapter ?? adapter.navigationLive;
   const owner = useMemo(() => {
     const next = new NavigationOwner(id, adapter, live, (view) =>
@@ -61,9 +68,21 @@ export function useServerNavigation(
     () => owner.setActive(options.active !== false),
     [owner, options.active],
   );
+  const view = observation.owner === owner ? observation.view : initial;
+  useEffect(() => {
+    if (view.data) coordinator?.observe(view.data);
+  }, [coordinator, view.data]);
+  const metadata = observations[id];
+  const data = view.data && mergeServerMetadata(view.data, metadata);
   return {
-    ...(observation.owner === owner ? observation.view : initial),
-    retry: owner.retry,
+    ...view,
+    data: metadata?.unavailable ? undefined : data,
+    stale: view.stale || metadata?.stale === true,
+    error: metadata?.unavailable ? metadata.error : view.error,
+    retry: useCallback(() => {
+      coordinator?.retry(id);
+      owner.retry();
+    }, [coordinator, id, owner]),
   };
 }
 

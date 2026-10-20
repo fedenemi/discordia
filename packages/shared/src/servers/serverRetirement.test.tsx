@@ -1,4 +1,5 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
+import { createElement, type PropsWithChildren } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clearActiveSession, setActiveSession } from '../auth/activeSession';
 import {
@@ -15,6 +16,10 @@ import {
 import type { ServerUnreadSnapshot } from '../notifications/unread';
 import { mockServersAdapter } from './mockServersAdapter';
 import { useServerDetail, useServerList } from './hooks';
+import {
+  ServerMetadataSessionProvider,
+  useServerMetadataSession,
+} from './serverMetadataSession';
 import {
   isServerRetired,
   retireServer,
@@ -40,6 +45,56 @@ afterEach(() => {
   cleanup();
   clearActiveSession();
   vi.useRealTimers();
+});
+
+it('merges live metadata without restoring a terminal list entry or selected detail', async () => {
+  const baseline = { ...detail, settingsVersion: '7' };
+  const adapter = {
+    ...mockServersAdapter,
+    list: vi.fn().mockResolvedValue({
+      servers: [baseline, { ...baseline, id: otherServerId }],
+      nextCursor: 'next',
+    }),
+    open: vi.fn().mockResolvedValue(baseline),
+  };
+  const wrapper = ({ children }: PropsWithChildren) =>
+    createElement(ServerMetadataSessionProvider, { adapter }, children);
+  const hook = renderHook(
+    () => ({
+      list: useServerList(adapter),
+      selected: useServerDetail(serverId, adapter),
+      metadata: useServerMetadataSession(),
+    }),
+    { wrapper },
+  );
+  await settle();
+  const coordinator = hook.result.current.metadata.coordinator!;
+  await settle(() =>
+    coordinator.observe({ ...baseline, name: 'Renamed', settingsVersion: '8' }),
+  );
+  expect(hook.result.current.list.data[0].name).toBe('Renamed');
+  expect(hook.result.current.selected.data?.name).toBe('Renamed');
+  expect(hook.result.current.list.nextCursor).toBe('next');
+  await settle(() => retireServer(serverId, serverSessionKey()));
+  await settle(() => {
+    coordinator.observe({
+      ...baseline,
+      name: 'Late metadata',
+      settingsVersion: '9',
+    });
+    coordinator.observe({
+      ...baseline,
+      id: otherServerId,
+      name: 'Other renamed',
+      settingsVersion: '8',
+    });
+  });
+  expect(hook.result.current.list.data.map((item) => item.id)).toEqual([
+    otherServerId,
+  ]);
+  expect(hook.result.current.list.data[0].name).toBe('Other renamed');
+  expect(hook.result.current.selected.data).toBeUndefined();
+  expect(hook.result.current.selected.accessDenied).toBe(true);
 });
 
 it('filters late pages, repairs pagination and survives route remounts for the same login', async () => {

@@ -11,11 +11,14 @@ import {
 import { getActiveSession, subscribeToSession } from '../auth/activeSession';
 import { mockServersAdapter } from './mockServersAdapter';
 import {
-  isServerRetired,
   serverSessionKey,
   subscribeToServerRetirement,
   terminalServerIds,
 } from './serverRetirement';
+import {
+  mergeServerMetadata,
+  useServerMetadataSession,
+} from './serverMetadataSession';
 import {
   useServerNavigation,
   type NavigationLiveOptions,
@@ -186,13 +189,33 @@ function useServerListReads(
       reads.generation++;
     };
   }, [adapter, attempt, key, terminal, dispatch, reads]);
-  return { key, reads };
+  return { key, reads, terminal };
+}
+
+/** Both subscribed snapshots are explicit inputs so Android's compiler cannot
+ * cache a visible entry after deletion or retain its previous settings revision.
+ */
+function visibleServers(
+  data: readonly ServerSummary[],
+  observations: ReturnType<typeof useServerMetadataSession>['observations'],
+  terminal: ReadonlySet<string>,
+) {
+  return data
+    .filter(
+      (item) => !terminal.has(item.id) && !observations[item.id]?.unavailable,
+    )
+    .map((item) => mergeServerMetadata(item, observations[item.id]));
 }
 
 export function useServerList(adapter: ServersAdapter = mockServersAdapter) {
+  const { coordinator, observations } = useServerMetadataSession();
   const [state, dispatch] = useReducer(reduceServerList, initialServerList);
   const [attempt, setAttempt] = useState(0);
-  const { key, reads } = useServerListReads(adapter, attempt, dispatch);
+  const { key, reads, terminal } = useServerListReads(
+    adapter,
+    attempt,
+    dispatch,
+  );
   const loadMore = useServerListPaging(
     adapter,
     state.nextCursor,
@@ -200,11 +223,15 @@ export function useServerList(adapter: ServersAdapter = mockServersAdapter) {
     reads,
     dispatch,
   );
+  useEffect(() => {
+    if (reads.key === key)
+      state.data.forEach((value) => coordinator?.observe(value));
+  }, [coordinator, state.data, key, reads]);
   return {
     ...(reads.key === key ? state : initialServerList),
     data:
       reads.key === key
-        ? state.data.filter((item) => !isServerRetired(item.id))
+        ? visibleServers(state.data, observations, terminal)
         : [],
     /** Departure repairs the cursor but permits rejoin; terminal filtering lives
      * separately in the logical login and applies to every later page. */
