@@ -94,3 +94,7 @@ export * from './moderation/gatewayModerationAdapter';
 export * from './moderation/useServerModeration';
 
 export * from './voice/voiceMicrophone';
+export * from './messages/messageSearch';
+export * from './messages/gatewayMessageSearch';
+export * from './messages/useServerMessageSearch';
+export * from './messages/useMessageSearchAuthors';
