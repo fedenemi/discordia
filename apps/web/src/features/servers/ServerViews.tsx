@@ -1,3 +1,4 @@
+import { MessageSearchEntry } from '../messages/MessageSearch';
 import { ServerChannelContent } from './ServerChannelContent';
 import { LeaveServer } from './LeaveServer';
 import { ServerManagement, type ManagementSection } from './ServerManagement';
@@ -27,6 +28,7 @@ import {
   type UnreadAdapter,
   type RefreshSessionHandler,
   type OwnershipTransfersAdapter,
+  type MessageSearchReader,
 } from '@discordia/shared';
 import { ChannelManagementBoard } from './ChannelManagementBoard';
 import { EditChannelForm } from './EditChannelForm';
@@ -206,6 +208,7 @@ export function ServerDetails({
   messagesAdapter,
   ownAvatarUrl,
   ownershipTransfersAdapter,
+  messageSearchReader,
 }: AdapterProps & {
   departed?: () => void;
   id: string;
@@ -225,6 +228,7 @@ export function ServerDetails({
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession?: RefreshSessionHandler;
   ownershipTransfersAdapter?: OwnershipTransfersAdapter;
+  messageSearchReader?: MessageSearchReader;
 }) {
   const active = useNavigationVisibility();
   const state = useServerDetail(id, adapter, { active });
@@ -313,12 +317,23 @@ export function ServerDetails({
       );
     }
   }, [deletingChannel, editingChannel, state.data, state.loading, state.error]);
+  const searchEntry =
+    state.data && messageSearchReader ? (
+      <MessageSearchEntry
+        server={state.data}
+        reader={messageSearchReader}
+        membersAdapter={memberRolesAdapter}
+        namesReader={profileNamesReader}
+        refreshSession={refreshSession}
+      />
+    ) : undefined;
   return (
     <div
       className={`server-workspace${!selectedChannelId ? ' server-workspace--overview' : ''}${managementSection ? ' server-workspace--management' : ''}`}
     >
       {state.data && (
         <ServerNavigationPanel
+          search={searchEntry}
           departure={
             adapter.membership && departed ? (
               <LeaveServer
@@ -541,6 +556,7 @@ export function ServerDetails({
         )}
         {selectedChannelId && messagesAdapter && (
           <ServerChannelContent
+            headerAction={searchEntry}
             serverId={id}
             channelId={selectedChannelId}
             state={state}

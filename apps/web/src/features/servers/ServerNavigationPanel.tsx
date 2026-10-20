@@ -24,6 +24,7 @@ import { VoiceConnectionIndicator } from '../voice/VoiceConnectionIndicator';
  */
 type Props = {
   departure?: ReactNode;
+  search?: ReactNode;
   server: ServerDetail;
   ownAvatarUrl?: string | null;
   adapter: ServersAdapter;
@@ -42,6 +43,7 @@ type Props = {
 
 export function ServerNavigationPanel({
   departure,
+  search,
   server,
   ownAvatarUrl,
   adapter,
@@ -67,6 +69,7 @@ export function ServerNavigationPanel({
         routeKey={`${selectedChannelId ?? server.id}:${hidden ? 'management' : 'channels'}`}
         inline={!selectedChannelId}
       >
+        {search}
         <SidebarChannels
           key={server.id}
           server={server}
