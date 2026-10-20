@@ -9,12 +9,18 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
-import { clearActiveSession, NotificationSessionProvider } from '@discordia/shared';
+import {
+  clearActiveSession,
+  NotificationSessionProvider,
+  ServerMetadataSessionProvider,
+} from '@discordia/shared';
 
 import { mobileGatewaySession } from '../core/mobileGatewaySession';
 import { mobileUnreadAdapter } from '../core/mobileUnreadAdapter';
 import { mobileUnreadLiveAdapter } from '../core/mobileUnreadLiveAdapter';
 import { MobileUnreadLifecycle } from '../core/MobileUnreadLifecycle';
+import { mobileServersAdapter } from '../core/mobileServersAdapter';
+import { MobileServerMetadataLifecycle } from '../core/MobileServerMetadataLifecycle';
 
 export default function RootLayout() {
   const [sessionReady, setSessionReady] = useState(false);
@@ -44,15 +50,18 @@ export default function RootLayout() {
 
   return (
     <MotionPreference>
-      <NotificationSessionProvider
-        adapter={mobileUnreadAdapter}
-        liveAdapter={mobileUnreadLiveAdapter}>
-        <MobileUnreadLifecycle />
-        <RegistrationEnergyProvider>
-          <RegistrationNavigation />
-        </RegistrationEnergyProvider>
-        <StatusBar style="light" />
-      </NotificationSessionProvider>
+      <ServerMetadataSessionProvider adapter={mobileServersAdapter}>
+        <MobileServerMetadataLifecycle />
+        <NotificationSessionProvider
+          adapter={mobileUnreadAdapter}
+          liveAdapter={mobileUnreadLiveAdapter}>
+          <MobileUnreadLifecycle />
+          <RegistrationEnergyProvider>
+            <RegistrationNavigation />
+          </RegistrationEnergyProvider>
+          <StatusBar style="light" />
+        </NotificationSessionProvider>
+      </ServerMetadataSessionProvider>
     </MotionPreference>
   );
 }
