@@ -32,7 +32,7 @@ async def test_navigation_watch_uses_membership_without_role_queries(client, ses
     server_id, membership_id = uuid4(), uuid4()
     result = Mock()
     result.one_or_none.return_value = (
-        (server_id, membership_id, 9223372036854775807) if present else None
+        (server_id, membership_id, 9223372036854775807, 9007199254740993) if present else None
     )
     session_mock.execute.return_value = result
     response = await client.post(
@@ -48,6 +48,7 @@ async def test_navigation_watch_uses_membership_without_role_queries(client, ses
             "server_id": str(server_id),
             "membership_id": str(membership_id),
             "access_version": "9223372036854775807",
+            "settings_version": "9007199254740993",
         }
         if present
         else {"allowed": False}
