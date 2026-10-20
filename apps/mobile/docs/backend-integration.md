@@ -643,3 +643,15 @@ controlled denial or uncertainty, and terminal session feedback across Back and
 reopening, with recovery after a new login. The report distinguishes real
 Gateway conflicts from injected failures. The existing catalog/create suite is
 unchanged; the DIS-192 emulator exception does not change other device requirements.
+
+## Server settings transport
+
+Shared exposes the DIS-300/DIS-301 settings GET/PATCH and independent multi-server
+settings controls over Gateway `/ws`. Existing platform handshakes and file
+adapters are reused. No new public environment variables are required. Older
+backends keep ordinary server reads usable without manufacturing a settings
+revision. Settings capabilities remain unavailable until valid contract data exists.
+See [the shared server guide](../../../docs/servers-ui.md#shared-server-settings-and-visible-metadata)
+for exact operation/state behavior and the backend integration revision. Client
+fixture and lifecycle tests do not establish runtime delivery: settings APIs and
+the Communications provider must be integrated before platform acceptance.
