@@ -12,9 +12,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
-from app.core.config import GatewayIngressSettings, Settings
+from app.core.config import GatewayIngressSettings, InternalServiceSettings, Settings
 from app.core.errors import InvalidRequestError, invalid_request_handler
-from app.core.gateway_auth import GatewayServiceAuthMiddleware
+from app.core.gateway_auth import GatewayServiceAuthMiddleware, InternalServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
 from app.integrations.object_storage.cloudinary_storage import CloudinaryAvatarStorage
@@ -45,6 +45,18 @@ from app.modules.identity.administration.service import (
     AdministrativeAccountNotFoundError,
     InvalidUserListCursorError,
     StaffRequiredError,
+)
+from app.modules.identity.blocks.router import (
+    block_target_not_found_handler,
+    invalid_user_block_cursor_handler,
+    self_block_handler,
+)
+from app.modules.identity.blocks.router import internal_router as user_blocks_internal_router
+from app.modules.identity.blocks.router import router as user_blocks_router
+from app.modules.identity.blocks.service import (
+    BlockTargetNotFoundError,
+    InvalidUserBlockCursorError,
+    SelfBlockError,
 )
 from app.modules.identity.passwords import WeakPasswordError
 from app.modules.identity.recovery.publisher import RecoveryPublisherWorker
@@ -271,6 +283,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings=settings.gateway if settings is not None else GatewayIngressSettings(),
         protected_prefixes=("/api/v1/", "/internal/v1/session-validations"),
     )
+    application.add_middleware(
+        InternalServiceAuthMiddleware,
+        settings=(settings.internal_service if settings is not None else InternalServiceSettings()),
+        protected_prefixes=("/internal/v1/contact-decisions",),
+    )
     application.include_router(health_router)
     application.include_router(identity_registration_router)
     application.include_router(identity_recovery_router)
@@ -278,11 +295,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(profile_router)
     application.include_router(identity_administration_router)
     application.include_router(identity_internal_router)
+    application.include_router(user_blocks_router)
+    application.include_router(user_blocks_internal_router)
     application.add_exception_handler(StaffRequiredError, staff_required_handler)
     application.add_exception_handler(
         AdministrativeAccountNotFoundError, administrative_account_not_found_handler
     )
     application.add_exception_handler(InvalidUserListCursorError, invalid_user_list_cursor_handler)
+    application.add_exception_handler(SelfBlockError, self_block_handler)
+    application.add_exception_handler(BlockTargetNotFoundError, block_target_not_found_handler)
+    application.add_exception_handler(
+        InvalidUserBlockCursorError, invalid_user_block_cursor_handler
+    )
     application.add_exception_handler(InvalidCredentialsError, invalid_credentials_handler)
     application.add_exception_handler(
         EmailAlreadyRegisteredError,
