@@ -76,7 +76,9 @@ class SqlAlchemyServerDeletionRepository:
         The caller already holds the active server lock. Clearing the owner/default
         references and setting ``deleted_at`` closes every active lookup before commit;
         writers that take the same fence either finish first and are purged here, or
-        resume afterward and observe a terminal root.
+        resume afterward and observe a terminal root. Both image references are
+        cleared in this transaction, while immutable provider bytes are retained.
+        The settings revision remains audit state rather than an access fence.
         """
         server_name = server.name
         server.access_version += 1
@@ -85,6 +87,7 @@ class SqlAlchemyServerDeletionRepository:
         server.owner_membership_id = None
         server.default_role_id = None
         server.icon_url = None
+        server.banner_url = None
         await self._session.flush([server])
 
         await self._purge_owned_rows(server.id)

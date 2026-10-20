@@ -41,6 +41,8 @@ def _navigation_response(server_id: UUID) -> ServerNavigationResponse:
             id=server_id,
             name="Study Group",
             icon_url="https://cdn.example.com/study-group.png",
+            banner_url=None,
+            settings_version="1",
             owner_membership_id=uuid4(),
         ),
         order_version="4",
@@ -166,7 +168,12 @@ class TestListMemberServers:
     ) -> None:
         user_id = uuid4()
         server = NavigationServerResponse(
-            id=uuid4(), name="Study Group", icon_url=None, owner_membership_id=uuid4()
+            id=uuid4(),
+            name="Study Group",
+            icon_url=None,
+            banner_url=None,
+            settings_version="1",
+            owner_membership_id=uuid4(),
         )
         mock_list.return_value = ServerListResponse(servers=[server], next_cursor=None)
 

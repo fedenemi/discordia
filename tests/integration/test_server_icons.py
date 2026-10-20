@@ -141,6 +141,8 @@ async def test_icon_survives_create_list_detail_and_a_fresh_application(
         response = await create(client, uuid4())
         assert response.status_code == 201
         server = response.json()["server"]
+        assert server["banner_url"] is None
+        assert server["settings_version"] == "1"
         assert connections_during_upload == [0]
         assert server["icon_url"].startswith(icon_origin.base_url + "/server-icons/")
         await assert_bootstrap(runtime_engine, owner, server["id"])

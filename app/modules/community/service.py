@@ -258,12 +258,19 @@ def _build_navigation_response(
     is_owner: bool,
     permissions: set[str],
 ) -> ServerNavigationResponse:
-    """Map one consistent navigation snapshot to its public transport shape."""
+    """Map one consistent navigation snapshot, including persisted settings.
+
+    Serialize the independent bigint revision without a floating-point conversion.
+    Metadata remains visible to zero-role members even when the caller supplies
+    empty channel/category collections; this response grants no mutation authority.
+    """
     return ServerNavigationResponse(
         server=NavigationServerResponse(
             id=server.id,
             name=server.name,
             icon_url=server.icon_url,
+            banner_url=server.banner_url,
+            settings_version=str(server.settings_version),
             owner_membership_id=server.owner_membership_id,
         ),
         order_version=str(server.order_version),
@@ -346,6 +353,8 @@ async def list_member_servers(
     to the authenticated user; a stale or foreign position is invalid rather than
     a way to discover another community. Each summary includes the current owner
     membership ID as presentation data. No application-side list is cached.
+    Settings references and their lossless revision come from each stored server;
+    they do not turn separate pages into one frozen settings snapshot.
     """
     position = None
     if cursor is not None:
@@ -361,6 +370,8 @@ async def list_member_servers(
                 id=server.id,
                 name=server.name,
                 icon_url=server.icon_url,
+                banner_url=server.banner_url,
+                settings_version=str(server.settings_version),
                 owner_membership_id=server.owner_membership_id,
             )
             for server, _ in page
@@ -620,12 +631,19 @@ async def get_channel_visibility(
 
 
 def _build_response(server, channels) -> CreateServerResponse:
-    """Map persistence objects to the public response schema."""
+    """Acknowledge creation with current persisted metadata, including on replay.
+
+    A request ID identifies the server rather than a frozen creation-time image
+    or revision. Return stored settings without resetting them; these bootstrap
+    channels remain distinct from a member's authorized navigation snapshot.
+    """
     return CreateServerResponse(
         server=ServerResponse(
             id=server.id,
             name=server.name,
             icon_url=server.icon_url,
+            banner_url=server.banner_url,
+            settings_version=str(server.settings_version),
             owner_membership_id=server.owner_membership_id,
             default_role_id=server.default_role_id,
             order_version=str(server.order_version),

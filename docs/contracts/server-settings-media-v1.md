@@ -355,9 +355,8 @@ membership, permission, suspension or deletion state.
 
 ## Schema rollout and rollback owned by DIS-304
 
-DIS-301 creates zero migrations. DIS-304 owns one additive revision after the
-current `0009_channel_ordering`, provisionally `0010_server_settings`, with a
-media/data portion containing
+The schema uses one additive revision, `0010_server_settings`, after
+`0009_channel_ordering`. Its media/data portion contains
 `servers.banner_url TEXT NULL DEFAULT NULL`,
 `servers.settings_version BIGINT NOT NULL DEFAULT 1`, and
 `ck_servers_settings_version CHECK (settings_version > 0)`. Preserve existing
@@ -373,7 +372,7 @@ required objects. Reject a forged new revision with missing/incompatible objects
 as well as the old schema. Terminal reference clearing must ship with the schema
 and projection changes, before enabling settings writers.
 
-The current binary requires exactly `0009_channel_ordering`; adding nullable
+The pre-settings binary requires exactly `0009_channel_ordering`; adding nullable
 columns does not by itself make that binary's readiness forward-compatible.
 Drain/stop old processes for a coordinated migration and new-image startup;
 do not promise an unchanged old/new rolling deployment. Enable settings
@@ -392,10 +391,10 @@ operation. A permitted downgrade drops only the new fields/check and restores
 the prior revision; existing names/icons remain and provider bytes are untouched.
 
 DIS-300's separately approved live contract also requires a new outbox event
-type. DIS-304 must compose that type-constraint change into the same future
-migration and readiness profile; the column list above is not the complete
-combined API/live migration. Do not add a second uncoordinated migration head.
-When that vocabulary is included, a downgrade must also refuse while retained
+type. The same migration and readiness profile admit
+`servers.settings_changed.v1`; the column list above is not the complete
+combined API/live migration. This storage admission does not enable a producer
+or publisher. A downgrade also refuses while retained
 rows use it, preserving pending delivery intents rather than silently dropping
 them. DIS-300 remains the authority for event payloads, publication and consumers;
 DIS-301 does not implement or independently redefine them.
