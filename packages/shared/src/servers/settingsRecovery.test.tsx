@@ -15,6 +15,7 @@ import {
   mergeServerMetadata,
 } from './serverMetadataSession';
 import { useServerSettings } from './useServerSettings';
+import { useServerDetail } from './hooks';
 import type { ServerDetail } from './servers';
 import type { SettingsLiveListener } from './settingsLive';
 
@@ -85,6 +86,54 @@ afterEach(() => {
   clearActiveSession();
 });
 
+it('merges the captured immutable metadata input instead of rereading mutable state', () => {
+  const h = setup();
+  const owner = new ServerMetadataCoordinator(h.adapter);
+  owners.push(owner);
+  owner.mount();
+  const navigation = detail();
+  owner.observe(navigation);
+  const first = owner.getSnapshot()[serverId];
+  owner.observe(detail('8', 'New heading'));
+  const second = owner.getSnapshot()[serverId];
+  expect(second).not.toBe(first);
+  expect(mergeServerMetadata(navigation, first).name).toBe('Group');
+  expect(mergeServerMetadata(navigation, second)).toMatchObject({
+    name: 'New heading',
+    settingsVersion: '8',
+    channels: navigation.channels,
+    ownerMembershipId: navigation.ownerMembershipId,
+  });
+});
+
+it('updates selected detail metadata independently of the navigation snapshot', async () => {
+  const h = setup();
+  const navigation = detail();
+  h.open.mockResolvedValue(navigation);
+  const wrapper = ({ children }: PropsWithChildren) =>
+    createElement(
+      ServerMetadataSessionProvider,
+      { adapter: h.adapter },
+      children,
+    );
+  const selected = renderHook(
+    () => ({
+      view: useServerDetail(serverId, h.adapter),
+      metadata: useServerMetadataSession(),
+    }),
+    { wrapper },
+  );
+  await waitFor(() => expect(selected.result.current.view.data).toBeTruthy());
+  act(() =>
+    selected.result.current.metadata.coordinator!.observe(
+      detail('8', 'New heading'),
+    ),
+  );
+  expect(selected.result.current.view.data?.name).toBe('New heading');
+  expect(selected.result.current.view.data?.channels).toBe(navigation.channels);
+  expect(h.open).toHaveBeenCalledTimes(1);
+});
+
 it.each([true, false])(
   'reconciles a re-retained scope when its cancelled read settled: %s',
   async (settled) => {
@@ -152,10 +201,13 @@ it('does not replace an absent capability/revision from a legacy response with c
     canManageServerSettings: false,
   };
   owner.observe(legacy);
-  expect(mergeServerMetadata(legacy, owner).canManageServerSettings).toBe(
-    false,
-  );
-  expect(mergeServerMetadata(legacy, owner).settingsVersion).toBeUndefined();
+  expect(
+    mergeServerMetadata(legacy, owner.getSnapshot()[serverId])
+      .canManageServerSettings,
+  ).toBe(false);
+  expect(
+    mergeServerMetadata(legacy, owner.getSnapshot()[serverId]).settingsVersion,
+  ).toBeUndefined();
   expect(owner.getSnapshot()[serverId]).toMatchObject({
     data: undefined,
     canManage: false,
@@ -271,7 +323,10 @@ it('retires a pending refresh and editor authority on a legacy projection', asyn
     await flush();
   });
   expect(
-    mergeServerMetadata(legacy, h.result.current.metadata.coordinator).name,
+    mergeServerMetadata(
+      legacy,
+      h.result.current.metadata.observations[serverId],
+    ).name,
   ).toBe('Legacy');
   expect(h.result.current.metadata.observations[serverId].data).toBeUndefined();
 });
