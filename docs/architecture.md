@@ -1,6 +1,6 @@
 # Servers architecture
 
-Servers owns community servers and their icon references, memberships,
+Servers owns community servers and their icon/banner references, memberships,
 invitations, categories, text and voice channels, roles, permissions, moderation,
 and ownership transfers. It is the source of truth for whether a user may access
 a community resource.
@@ -168,7 +168,7 @@ commit before deletion and are included in its cleanup, or resume after deletion
 and fail the active-server predicate.
 
 The accepting transaction advances `access_version`, sets terminal audit fields,
-clears the icon and owner/default references, deletes every Servers-owned operational
+clears the icon/banner and owner/default references, deletes every Servers-owned operational
 child, and retains only the non-restorable server root, one `server_deletions`
 operation, and one `servers.server_deleted.v1` outbox row. Active and staff reads,
 internal access decisions, suspension, invitation flows, and creation replay all
@@ -268,6 +268,21 @@ reuses this storage ownership and the server mutation fence, with an independent
 settings revision. Settings endpoints, outbox production and Communications/App
 consumers are not implemented by that documentation decision. The contract is
 the canonical save-to-refresh sequence and names each implementation owner.
+
+Creation acknowledgements, member server-list items and detail's nested server
+object include nullable `banner_url` and decimal-string `settings_version` beside
+`icon_url`. The database supplies revision 1 and no banner for both legacy and
+new roots. Replay reads current persisted values without restoring old imagery
+or resetting revisions. Existing creation inputs, bootstrap acknowledgements,
+navigation envelopes and zero-role channel visibility remain unchanged. Staff
+and membership/role discovery shapes do not gain image/settings fields.
+
+The independent settings revision never replaces `access_version` or
+`order_version`. Terminal deletion clears both stored image references in its
+existing fenced transaction without provider deletion or a settings-revision
+reset. The wider outbox constraint admits `servers.settings_changed.v1`, but
+does not enable production/publication. Mutation and live-delivery owners remain
+those named by the settings contract.
 
 `POST /api/v1/servers` accepts the existing JSON body and an optional multipart
 form containing `name`, `request_id`, and an icon file. The multipart form
@@ -942,11 +957,19 @@ startup must not call `create_all()` or apply migrations.
 
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout. Readiness requires migration `0009_channel_ordering`, the
-existing member-mute and server-deletion objects, and the category/channel position
-constraints. The migration ranks existing categories per server and channels per
-stored group by `(created_at, id)` before making positions non-null. Downgrade
-preserves rows and channel placement but removes manual-order metadata.
+with a bounded timeout. Readiness requires exactly `0010_server_settings`, the
+existing required tables/indexes and category/channel position constraints, and
+the settings column types, nullability/defaults, positive-version check and exact
+validated outbox vocabulary. A forged revision stamp or same-named weaker check
+does not establish compatibility. Catalog reads and connection cleanup share the
+existing deadline and safe unavailable response.
+
+The settings migration preserves old rows and supplies defaults. An unchanged
+old binary requires revision 0009, so rollout must stop/drain it before migration
+and compatible-image startup. Downgrade locks settings roots and outbox rows
+before checking for populated banners, revisions above 1 or retained new events;
+any such state refuses rollback without losing data. Prefer a forward repair.
+The [migration guide](../README.md#migrations) records operator sequencing.
 
 ## Community event delivery
 
