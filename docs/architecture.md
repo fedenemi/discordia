@@ -72,6 +72,8 @@ account state where applicable.
 | --- | --- |
 | `POST /api/v1/users` | Creates an account and its initial session before the client can hold an access token |
 | `POST /api/v1/users/sessions` | Exchanges email/password for a session; limited to 10 attempts/minute/IP in addition to the general limit |
+| `POST /api/v1/users/sessions/federated/google/challenges` | Creates a five-minute Google login attempt |
+| `POST /api/v1/users/sessions/federated/google` | Users verifies Google proof and any required first-link password |
 | `POST /api/v1/users/sessions/refresh` | Uses exactly one refresh credential source to rotate the session credential |
 | `DELETE /api/v1/users/sessions/current` | Uses the refresh credential and stays idempotent even when it is missing or invalid |
 | `POST /api/v1/users/password-recovery-requests` | Accepts a bounded recovery request without revealing account state; limited to 5 requests/minute/IP |
@@ -170,3 +172,8 @@ coordination before scaling the gateway horizontally. See the
 `/livez` maps to Kong process status. `/readyz` confirms that Kong loaded its
 declarative configuration and plugins. It deliberately does not query every
 backend: failure of one service must not remove unrelated APIs from rotation.
+
+Google challenge/exchange routes share a 10/minute/IP node-local limit and a
+16 KiB body cap. Only those exact POST paths bypass access-token authentication.
+Users still verifies proof, browser Origin and account state; see the
+[Google contract](../../discordia-users/docs/google-login.md).

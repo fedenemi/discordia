@@ -26,6 +26,10 @@ plugins:
         - method: POST
           path: /api/v1/users/sessions
         - method: POST
+          path: /api/v1/users/sessions/federated/google/challenges
+        - method: POST
+          path: /api/v1/users/sessions/federated/google
+        - method: POST
           path: /api/v1/users/sessions/refresh
         - method: DELETE
           path: /api/v1/users/sessions/current
@@ -121,6 +125,24 @@ services:
     write_timeout: 5000
     retries: 2
     routes:
+      - name: users-google-login
+        paths:
+          - ~/api/v1/users/sessions/federated/google$
+          - ~/api/v1/users/sessions/federated/google/challenges$
+        regex_priority: 100
+        methods: [POST]
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 10
+              limit_by: ip
+              policy: local
+              fault_tolerant: false
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 16
+              size_unit: kilobytes
       - name: users-login
         paths:
           - ~/api/v1/users/sessions$
