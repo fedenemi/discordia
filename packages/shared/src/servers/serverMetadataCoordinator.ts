@@ -9,6 +9,7 @@ import { type ServerSettings } from './settings';
 
 export type MetadataObservation = Readonly<{
   data?: ServerSettings;
+  requiredVersion?: string;
   stale: boolean;
   unavailable: boolean;
   error: string;
@@ -114,10 +115,13 @@ export class ServerMetadataCoordinator {
   };
   /** Observing a full result clears absent image references; patch-merging would retain removed imagery. */
   observe = (value: ServerSummary | ServerDetail | ServerSettings) => {
-    if (!value.settingsVersion) return;
     const id = 'serverId' in value ? value.serverId : value.id;
     const scope = this.scope(id);
     if (scope.view.unavailable) return;
+    if (!value.settingsVersion) {
+      this.disableSettings(scope);
+      return;
+    }
     const previous = scope.view.data;
     if (
       previous &&
@@ -140,7 +144,7 @@ export class ServerMetadataCoordinator {
         : scope.view.canManage;
     if (
       previous &&
-      JSON.stringify(previous) === JSON.stringify(data) &&
+      previous === data &&
       canManage === scope.view.canManage &&
       !scope.view.stale &&
       !scope.view.error
@@ -149,6 +153,7 @@ export class ServerMetadataCoordinator {
     scope.view = {
       data,
       canManage,
+      requiredVersion: this.requiredVersion(scope, data),
       stale: BigInt(data.settingsVersion) < scope.target,
       unavailable: false,
       error: '',
@@ -156,6 +161,21 @@ export class ServerMetadataCoordinator {
     this.emit();
     this.connect();
   };
+  private disableSettings(scope: Scope) {
+    scope.reading?.abort();
+    scope.queued = false;
+    scope.followup = false;
+    scope.recovering = false;
+    scope.target = 0n;
+    scope.view = { ...initial(), canManage: false };
+    this.emit();
+    this.connect();
+  }
+  private requiredVersion(scope: Scope, data = scope.view.data) {
+    const revision = BigInt(data?.settingsVersion ?? '0');
+    const target = scope.target > revision ? scope.target : revision;
+    return target > 0n ? target.toString() : undefined;
+  }
   withdraw = (id: string) => {
     const scope = this.scope(id);
     scope.reading?.abort();
@@ -260,7 +280,7 @@ export class ServerMetadataCoordinator {
           ready: (id, version) => {
             if (current()) {
               this.reconnectAttempt = 0;
-              this.notice(id, version);
+              this.notice(id, version, true);
             }
           },
           invalidated: (id, version) => {
@@ -279,16 +299,24 @@ export class ServerMetadataCoordinator {
       if (current()) this.failed(ids);
     }
   }
-  private notice(id: string, version: string) {
+  private notice(id: string, version: string, ready = false) {
     const scope = this.scopes.get(id);
     if (!scope?.users || scope.view.unavailable) return;
     const target = BigInt(version);
+    if (!ready && target <= scope.target) return;
     if (
-      target <= scope.target ||
-      (scope.view.data && target <= BigInt(scope.view.data.settingsVersion))
+      ready &&
+      target <= scope.target &&
+      scope.reading &&
+      !scope.reading.signal.aborted
     )
       return;
-    scope.target = target;
+    if (target > scope.target) scope.target = target;
+    if (
+      scope.view.data &&
+      scope.target <= BigInt(scope.view.data.settingsVersion)
+    )
+      return;
     scope.behindRetried = false;
     this.request(id);
   }
@@ -317,7 +345,11 @@ export class ServerMetadataCoordinator {
   private request(id: string) {
     const scope = this.scope(id);
     if ((scope.view.unavailable && !scope.recovering) || !this.active) return;
-    scope.view = { ...scope.view, stale: true };
+    scope.view = {
+      ...scope.view,
+      requiredVersion: this.requiredVersion(scope),
+      stale: true,
+    };
     if (scope.reading && !scope.reading.signal.aborted) scope.followup = true;
     else scope.queued = true;
     this.emit();
@@ -383,8 +415,8 @@ export class ServerMetadataCoordinator {
       scope.view = initial();
     }
     this.observe(value);
-    const behind =
-      !value.settingsVersion || BigInt(value.settingsVersion) < scope.target;
+    if (!value.settingsVersion) return;
+    const behind = BigInt(value.settingsVersion) < scope.target;
     scope.view = {
       ...scope.view,
       stale: behind,
