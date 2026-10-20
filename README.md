@@ -198,6 +198,14 @@ messages after reconnect without inventing backend tombstones. Communications
 reauthorizes every command. See [message deletion](docs/message-deletion.md) for
 errors, recovery, accessible controls, and runtime acceptance.
 
+Web and Android let a user confirm a Users-owned block or unblock from an existing
+server-message author and reverse it from the own-block list in the profile. Shared
+uses Gateway, rereads every mutation, retires state on session changes, and never
+stores a divergent block list. Server messages remain visible because the policy
+applies only to private contact. See [user blocking](docs/user-blocking.md) for the
+contract, accessible interaction, real-service runner, and the pending
+Communications enforcement dependency.
+
 Web voice channels offer an explicit join. The browser uses its in-memory
 access token for Gateway `/ws`, waits for Communications room admission, and
 exchanges WebRTC audio directly with other peers. It closes peer connections and
