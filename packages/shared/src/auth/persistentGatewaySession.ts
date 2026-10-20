@@ -32,6 +32,11 @@ export type SessionPersistence = Readonly<{
 }>;
 
 export type PersistentGatewaySession = Readonly<{
+  acceptSession(
+    session: AuthenticatedSession,
+    user: AuthenticatedUser,
+    signal: AbortSignal,
+  ): Promise<AuthenticatedUser>;
   clearLocal(): Promise<void>;
   login: LoginHandler;
   logout: LogoutHandler;
@@ -177,6 +182,23 @@ export function createPersistentGatewaySession({
   }
 
   return {
+    acceptSession(session, user, signal) {
+      return enqueue(async () => {
+        if (signal.aborted) throw new Error('Login cancelled');
+        try {
+          await persist(session, user);
+          if (signal.aborted) throw new Error('Login cancelled');
+          const resolvedUser = await resolvePresentationUser(session, user);
+          if (signal.aborted) throw new Error('Login cancelled');
+          return resolvedUser;
+        } catch (error) {
+          // SecureStore cannot cancel a write. Keep the queue turn until an
+          // abandoned adoption is removed, including any profile-label rewrite.
+          if (signal.aborted) await clearLocalDuringTurn();
+          throw error;
+        }
+      });
+    },
     clearLocal() {
       return enqueue(clearLocalDuringTurn);
     },

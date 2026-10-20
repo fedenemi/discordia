@@ -337,3 +337,15 @@ Copied from the local `demo/DIS-21-web-mock` and `demo/DIS-21-mobile-mock` worki
 See [migration history](docs/migration-history.md) for the existing issue branches, their dependencies and the source revisions.
 
 Dependency resolution uses npm 11.19.0 because npm 10 can crash when resolving Vitest optional peers ([npm issue](https://github.com/npm/cli/issues/9960)). To add or update dependencies without changing the globally installed npm, use `npx --yes npm@11.19.0 install`.
+
+## Google login
+
+Web and Android optionally exchange nonce-bound Google proof for the existing
+Discordia session. Set `VITE_GOOGLE_CLIENT_ID` or `EXPO_PUBLIC_GOOGLE_CLIENT_ID`
+to the same public Web OAuth client ID configured in Users. Empty hides the
+Google action. First linking confirms the existing Discordia password; the
+normal recovery screen can set a Google-only account's first password.
+See the [client decision](docs/adr/0019-google-login-clients.md) and
+[provider setup](../discordia-users/docs/google-login.md). Native dependencies
+require an Android rebuild and registered package/signing fingerprint; bundle
+exports do not prove Google device acceptance.
