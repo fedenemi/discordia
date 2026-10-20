@@ -10,6 +10,7 @@ EXPECTED_TABLES = {
     "password_reset_tokens",
     "account_actions",
     "identity_outbox",
+    "user_blocks",
 }
 
 
@@ -27,7 +28,7 @@ def test_every_internal_user_reference_restricts_physical_deletion() -> None:
         if isinstance(constraint, ForeignKeyConstraint)
     ]
 
-    assert len(foreign_keys) == 6
+    assert len(foreign_keys) == 8
     assert {constraint.ondelete for constraint in foreign_keys} == {"RESTRICT"}
     assert {
         element.target_fullname for constraint in foreign_keys for element in constraint.elements
@@ -49,6 +50,25 @@ def test_approved_conditional_and_prefix_indexes_are_mapped() -> None:
     assert indexes["ix_profiles_display_name_prefix"].dialect_options["postgresql"]["ops"] == {
         "display_name_lower": "text_pattern_ops"
     }
+    assert [
+        str(expression)
+        for expression in indexes["ix_user_blocks_blocker_created_at_blocked"].expressions
+    ] == ["user_blocks.blocker_user_id", "created_at DESC", "blocked_user_id DESC"]
+
+
+def test_user_block_mapping_enforces_directed_distinct_pairs() -> None:
+    table = Base.metadata.tables["user_blocks"]
+    checks = {
+        constraint.name: str(constraint.sqltext)
+        for constraint in table.constraints
+        if isinstance(constraint, CheckConstraint)
+    }
+
+    assert tuple(column.name for column in table.primary_key.columns) == (
+        "blocker_user_id",
+        "blocked_user_id",
+    )
+    assert checks["ck_user_blocks_distinct_users"] == "blocker_user_id <> blocked_user_id"
 
 
 def test_session_mapping_contains_the_seven_day_limit() -> None:
