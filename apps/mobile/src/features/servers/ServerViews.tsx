@@ -1,7 +1,8 @@
 import { DashboardReveal } from './DashboardReveal';
 import { LeaveServer } from './LeaveServer';
 import { ServerManagement, type ManagementSection } from './ServerManagement';
-import { useRef, useState } from 'react';
+import { ServerDeletionAction } from './ServerDeletion';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
 import { randomUUID } from 'expo-crypto';
 import {
@@ -257,6 +258,7 @@ export function CreateServer({
 
 type ServerDetailsProps = {
   departed?: () => void;
+  unavailable?: (id: string, reason?: string) => void;
   id: string;
   navigationExpanded?: boolean;
   back: () => void;
@@ -271,12 +273,18 @@ type ServerDetailsProps = {
 };
 
 function useServerDetailsWorkspace(props: ServerDetailsProps) {
+  const { id, unavailable } = props;
   const navigationVisible = useVoicePresenceVisibility(
     Boolean(mobileServersAdapter.navigationLive),
   );
   const state = useServerDetail(props.id, mobileServersAdapter, {
     active: navigationVisible,
   });
+  // Hidden stack frames retain denial; discovery refreshes must not repeat it.
+  const withdraw = useEffectEvent((reason?: string) => unavailable?.(id, reason));
+  useEffect(() => {
+    if (state.accessDenied) withdraw(state.unavailableReason);
+  }, [id, state.accessDenied, state.unavailableReason]);
   const unread = useServerUnreadSnapshots([props.id], props.unreadAdapter);
   const [section, select] = useState<ManagementSection>();
   const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
@@ -383,6 +391,7 @@ function ServerAdministration({
   const { state, section, select, deletedIds, setDeletedIds } = model;
   return (
     <ServerManagement
+      deletion={<ServerDeletionAction serverId={server.id} />}
       serverName={server.name}
       backEnabled={!props.navigationExpanded}
       active={section}
@@ -545,6 +554,7 @@ function ServerChannelNavigation({
 }
 
 export function ChannelRoute({
+  unavailable,
   serverId,
   channelId,
   topInset,
@@ -552,6 +562,7 @@ export function ChannelRoute({
   unreadAdapter,
   back,
 }: {
+  unavailable?: (id: string, reason?: string) => void;
   serverId: string;
   channelId: string;
   topInset?: number;
@@ -561,6 +572,11 @@ export function ChannelRoute({
 }) {
   const active = useVoicePresenceVisibility(Boolean(mobileServersAdapter.navigationLive));
   const state = useServerDetail(serverId, mobileServersAdapter, { active });
+  // Use the latest callback without treating parent refreshes as a new denial.
+  const withdraw = useEffectEvent((reason?: string) => unavailable?.(serverId, reason));
+  useEffect(() => {
+    if (state.accessDenied) withdraw(state.unavailableReason);
+  }, [serverId, state.accessDenied, state.unavailableReason]);
   const channel = state.data?.channels.find(({ id }) => id === channelId);
 
   if (channel?.kind === 'voice') {

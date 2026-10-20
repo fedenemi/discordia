@@ -293,6 +293,7 @@ export function App({
     return (
       <>
         <ServersScreen
+          active={route === '/home'}
           key={auth.sessionKey}
           user={auth.user}
           initialServerId={workspace.current.server}

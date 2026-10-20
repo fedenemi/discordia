@@ -11,6 +11,14 @@ validation and state. [DIS-312](https://linear.app/discordia-is2/issue/DIS-312) 
 both platform presentations, storage adapters and resource effects, with separate
 browser and rebuilt Android APK evidence.
 
+Platform composition is implemented in the
+[deletion UI guide](../server-deletion-ui.md).
+`useServerDeletionWorkspace` retains account-scoped presentation owners and inert
+recovery references, while `useServerDeletionPresentation` closes unfinished
+consent/checks when its workspace changes. These hooks add no command transport or
+terminal registry. `useRetiredServerIds` exposes the existing login fence read-only
+for route/history and matching-resource guards.
+
 The [owner API v1](../../../discordia-servers/docs/adr/0008-server-deletion-events.md#agreed-owner-api-v1--awaiting-dis-310)
 is authoritative for HTTP, authorization, normalization, audit and purge semantics.
 Its agreed documentation is in DIS-302; new routes require DIS-310's backend implementation. Existing staff

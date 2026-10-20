@@ -2,8 +2,14 @@ import { useState, type ReactNode } from 'react';
 import './management.css';
 
 export type ManagementSection =
-  'channels' | 'roles' | 'members' | 'invitations' | 'moderation';
+  'channels' | 'roles' | 'members' | 'invitations' | 'moderation' | 'deletion';
 const sections = [
+  {
+    id: 'deletion',
+    label: 'Eliminar servidor',
+    hint: 'Acción permanente del propietario',
+    description: 'Revisá las consecuencias antes de confirmar la eliminación.',
+  },
   {
     id: 'channels',
     label: 'Canales',
@@ -43,9 +49,11 @@ const sections = [
 const navigationGroups = [
   { label: 'Estructura del servidor', ids: ['channels', 'roles'] },
   { label: 'Comunidad', ids: ['members', 'invitations', 'moderation'] },
+  { label: 'Zona de peligro', ids: ['deletion'] },
 ] as const;
 
-type Props = Record<ManagementSection, ReactNode> & {
+type Props = Record<Exclude<ManagementSection, 'deletion'>, ReactNode> & {
+  deletion?: ReactNode;
   serverName?: string;
   active?: ManagementSection;
   select: (section?: ManagementSection) => void;
@@ -183,6 +191,7 @@ function ManagementNavigation({
 
 function ManagementIcon({ section }: { section: ManagementSection }) {
   const paths: Record<ManagementSection, string> = {
+    deletion: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
     channels: 'M9 3 7 21M17 3l-2 18M4 8h17M3 16h17',
     roles: 'M12 3 4 6v6c0 4 4 7 8 9 4-2 8-5 8-9V6l-8-3ZM9 12l2 2 4-4',
     members:
