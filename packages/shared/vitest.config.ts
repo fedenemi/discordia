@@ -4,6 +4,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     exclude: [
+      'src/messages/messageSearch.gateway.test.ts',
       ...configDefaults.exclude,
       'src/roles/gatewayRolesAdapter.gateway.test.ts',
       'src/roles/gatewayRoleMembersAdapter.gateway.test.ts',
