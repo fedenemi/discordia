@@ -322,6 +322,7 @@ export function App({
           initialEditing={window.location.hash === '#edit-profile'}
           reader={profileReader}
           updater={summaryUpdater}
+          profileNamesReader={profileNamesReader}
         />
       </>
     );
