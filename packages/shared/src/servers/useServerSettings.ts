@@ -27,6 +27,7 @@ type Draft = Readonly<{
 }>;
 type EditorView = Readonly<{
   baseline?: ServerSettings;
+  requiredVersion?: string;
   draft: Draft;
   errors: Readonly<Partial<Record<'name' | ImageField, string>>>;
   loading: boolean;
@@ -45,6 +46,7 @@ const cleanDraft = (name = ''): Draft => ({
 });
 const initial = (): EditorView => ({
   baseline: undefined,
+  requiredVersion: undefined,
   acknowledged: undefined,
   draft: cleanDraft(),
   errors: {},
@@ -65,13 +67,16 @@ function dirty(view: EditorView) {
     !!view.baseline &&
     (normalizeSettingsName(view.draft.name) !== view.baseline.name ||
       view.draft.icon.action !== 'keep' ||
-      view.draft.banner.action !== 'keep')
+      view.draft.banner.action !== 'keep' ||
+      Object.values(view.errors).some(Boolean))
   );
 }
 function canSave(view: EditorView) {
   return (
     view.canManage &&
     !!view.baseline &&
+    BigInt(view.baseline.settingsVersion) >=
+      BigInt(view.requiredVersion ?? '0') &&
     dirty(view) &&
     !view.pending &&
     !view.loading &&
@@ -207,17 +212,32 @@ class SettingsEditor {
       this.capability(false);
       return;
     }
-    if (!value || !this.view.canManage) return;
-    this.newest = value;
+    if (!this.view.canManage) return;
+    const requiredVersion =
+      observation.requiredVersion ?? value?.settingsVersion;
+    if (
+      requiredVersion &&
+      BigInt(requiredVersion) > BigInt(this.view.requiredVersion ?? '0')
+    )
+      this.update({ requiredVersion });
+    if (value) this.newest = value;
     if (
       !this.view.baseline ||
-      BigInt(value.settingsVersion) <=
+      BigInt(this.view.requiredVersion ?? '0') <=
         BigInt(this.view.baseline.settingsVersion)
     )
       return;
     if (dirty(this.view) || this.view.pending || this.view.requiresReload)
       this.update({ conflict: true, requiresReload: true });
-    else this.adopt(value);
+    else if (value && this.caughtUp(value)) this.adopt(value);
+  }
+  private caughtUp(value: ServerSettings) {
+    return (
+      BigInt(value.settingsVersion) >=
+        BigInt(this.view.requiredVersion ?? '0') &&
+      BigInt(value.settingsVersion) >=
+        BigInt(this.newest?.settingsVersion ?? '0')
+    );
   }
   private adopt(value: ServerSettings) {
     this.newest = value;
@@ -310,10 +330,7 @@ class SettingsEditor {
       );
       if (!this.current(generation)) return;
       this.metadata?.observe(value);
-      if (
-        this.newest &&
-        BigInt(this.newest.settingsVersion) > BigInt(value.settingsVersion)
-      ) {
+      if (!this.caughtUp(value)) {
         this.update({
           requiresReload: true,
           conflict: true,
