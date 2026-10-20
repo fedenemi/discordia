@@ -8,20 +8,22 @@ import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScroll
 import { admin, AdminIconButton } from './AdministrationUI';
 
 export type ManagementSection =
-  'channels' | 'roles' | 'members' | 'invitations' | 'moderation';
+  'channels' | 'roles' | 'members' | 'invitations' | 'moderation' | 'deletion';
 const sections = [
   ['channels', 'Canales'],
   ['roles', 'Roles y permisos'],
   ['members', 'Miembros'],
   ['invitations', 'Invitaciones'],
   ['moderation', 'Moderación'],
+  ['deletion', 'Eliminar servidor'],
 ] as const;
 
 /** Keep operation owners mounted while switching management presentation.
  * Hidden sections are excluded from native accessibility. The feature owners
  * retain responsibility for drafts, uncertain writes and session retirement.
  */
-type Props = Record<ManagementSection, ReactNode> & {
+type Props = Record<Exclude<ManagementSection, 'deletion'>, ReactNode> & {
+  deletion?: ReactNode;
   serverName?: string;
   backEnabled?: boolean;
   active?: ManagementSection;
@@ -104,7 +106,13 @@ function ManagementNavigation({ active, select }: Pick<Props, 'active' | 'select
         />
         <ManagementNavigationGroup
           title="Comunidad"
-          choices={sections.slice(2)}
+          choices={sections.slice(2, 5)}
+          active={active}
+          select={select}
+        />
+        <ManagementNavigationGroup
+          title="Zona de peligro"
+          choices={sections.slice(5)}
           active={active}
           select={select}
         />
