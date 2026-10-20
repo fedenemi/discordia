@@ -26,6 +26,10 @@ export const nativePresentation = {
   }: PropsWithChildren<Record<string, unknown>>) =>
     visible ? createElement('Modal', { ...props, visible }, children) : null,
   Platform: { OS: 'android', Version: 36 },
+  AppState: {
+    currentState: 'active',
+    addEventListener: vi.fn(() => ({ remove: vi.fn() })),
+  },
   StyleSheet: { create: (styles: unknown) => styles, absoluteFill: {} },
   TextInput: host('TextInput'),
   Image: host('Image'),
