@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0010_server_settings"
+EXPECTED_DATABASE_REVISION = "0011_add_reactions"
 
 SCHEMA_READINESS_QUERY = r"""
     SELECT
@@ -88,7 +88,27 @@ SCHEMA_READINESS_QUERY = r"""
                       'servers.server_deleted.v1'::character varying,
                       'servers.settings_changed.v1'::character varying
                   ])::text[]))$$, '\s', '', 'g')
-        ) AS settings_events_ready
+        ) AS settings_events_ready,
+        EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass('public.role_permissions')
+              AND conname = 'ck_role_permissions_permission'
+              AND contype = 'c' AND convalidated
+              AND regexp_replace(pg_get_expr(conbin, conrelid), '\s', '', 'g') =
+                  regexp_replace($$((permission)::text = ANY ((ARRAY[
+                      'view_channels'::character varying,
+                      'send_messages'::character varying,
+                      'connect_voice'::character varying,
+                      'speak'::character varying,
+                      'create_invites'::character varying,
+                      'manage_channels'::character varying,
+                      'manage_roles'::character varying,
+                      'ban_members'::character varying,
+                      'manage_messages'::character varying,
+                      'administrator'::character varying,
+                      'add_reactions'::character varying
+                  ])::text[]))$$, '\s', '', 'g')
+        ) AS role_permissions_ready
     """
 
 
@@ -96,7 +116,8 @@ async def _database_is_ready(request: Request) -> bool:
     """Check the migration and required schema on a disposable bounded connection.
 
     A revision stamp alone cannot prove compatible columns or validated checks.
-    Catalog checks keep forged or partially provisioned settings schemas unready.
+    Catalog checks keep forged or partially provisioned settings schemas and
+    missing, unvalidated, or incompatible role-permission checks unready.
     Dependency failures become a safe 503; terminating the probe connection in
     every path also bounds cleanup when PostgreSQL is unresponsive.
     """
