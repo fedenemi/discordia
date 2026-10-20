@@ -1,8 +1,8 @@
-"""Define the staged name-save surface of the canonical settings contract.
+"""Define settings fields independently of multipart file decoding.
 
-Revision strings use the existing lossless bigint validation. This stage accepts
-only name/keep operations; media actions must fail as a whole until the atomic
-media implementation is available, rather than silently saving half a request.
+Revision strings retain lossless bigint validation. Transport checks each image
+action against its file before the service authorizes and saves the complete
+command; a remove is explicit and never inferred from a missing upload.
 """
 
 from typing import Annotated, Literal
@@ -15,15 +15,15 @@ from app.modules.community.schemas import CreateServerRequest, MemberReadVersion
 
 
 class ServerSettingsRequest(BaseModel):
-    """Accept an observed revision and optional strictly validated name/keep fields."""
+    """Accept a revision, optional name, and explicit independent image actions."""
 
     model_config = ConfigDict(extra="forbid")
     settings_version: MemberReadVersion
     name: (
         Annotated[str, Field(strict=True, min_length=1, max_length=100)] | SkipJsonSchema[None]
     ) = None
-    icon_action: Literal["keep"] = "keep"
-    banner_action: Literal["keep"] = "keep"
+    icon_action: Literal["keep", "replace", "remove"] = "keep"
+    banner_action: Literal["keep", "replace", "remove"] = "keep"
 
     @field_validator("name", mode="before")
     @classmethod
