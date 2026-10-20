@@ -62,7 +62,7 @@ export function useServerNavigation(
     data: metadata?.unavailable
       ? undefined
       : view.data
-        ? mergeServerMetadata(view.data, coordinator)
+        ? mergeServerMetadata(view.data, metadata)
         : undefined,
     stale: view.stale || metadata?.stale === true,
     error: metadata?.unavailable ? metadata.error : view.error,
