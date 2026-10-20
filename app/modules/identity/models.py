@@ -65,6 +65,34 @@ class User(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class UserBlock(Base):
+    """Persist one directed decision by a user to reject private contact.
+
+    ``blocker_user_id`` owns the decision. ``blocked_user_id`` is the account that
+    may no longer initiate private contact with that owner. The composite key makes
+    repeated and concurrent block requests converge on the same durable relation.
+    """
+
+    __tablename__ = "user_blocks"
+    __table_args__ = (
+        CheckConstraint("blocker_user_id <> blocked_user_id", name="distinct_users"),
+        Index(
+            "ix_user_blocks_blocker_created_at_blocked",
+            "blocker_user_id",
+            text("created_at DESC"),
+            text("blocked_user_id DESC"),
+        ),
+    )
+
+    blocker_user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True
+    )
+    blocked_user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Profile(Base):
     """Keep one user profile with a version for optimistic concurrent updates."""
 
