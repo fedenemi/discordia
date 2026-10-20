@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getActiveSession, subscribeToSession } from '../auth/activeSession';
 import {
   ServerError,
@@ -7,6 +7,11 @@ import {
   type ServersAdapter,
 } from './servers';
 import type { NavigationLiveAdapter } from './navigationLive';
+import {
+  mergeServerMetadata,
+  useServerMetadataScopes,
+  useServerMetadataSession,
+} from './serverMetadataSession';
 
 export type NavigationLiveOptions = Readonly<{
   liveAdapter?: NavigationLiveAdapter;
@@ -26,6 +31,8 @@ export function useServerNavigation(
   adapter: ServersAdapter,
   options: NavigationLiveOptions = {},
 ) {
+  useServerMetadataScopes([id]);
+  const { coordinator, observations } = useServerMetadataSession();
   const [observation, setObservation] = useState<{
     owner?: NavigationOwner;
     view: View;
@@ -45,9 +52,24 @@ export function useServerNavigation(
     () => owner.setActive(options.active !== false),
     [owner, options.active],
   );
+  const view = observation.owner === owner ? observation.view : initial;
+  useEffect(() => {
+    if (view.data) coordinator?.observe(view.data);
+  }, [coordinator, view.data]);
+  const metadata = observations[id];
   return {
-    ...(observation.owner === owner ? observation.view : initial),
-    retry: owner.retry,
+    ...view,
+    data: metadata?.unavailable
+      ? undefined
+      : view.data
+        ? mergeServerMetadata(view.data, coordinator)
+        : undefined,
+    stale: view.stale || metadata?.stale === true,
+    error: metadata?.unavailable ? metadata.error : view.error,
+    retry: useCallback(() => {
+      coordinator?.retry(id);
+      owner.retry();
+    }, [coordinator, id, owner]),
   };
 }
 
