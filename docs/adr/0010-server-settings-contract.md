@@ -1,11 +1,11 @@
 # Server settings HTTP and live consistency contract v1
 
-Status: accepted v1 contract. Persistence and name/keep-only HTTP, settings outbox
-publication and navigation-admission compatibility are implemented. Media saves,
-settings socket delivery and platform integration remain pending. This document
+Status: accepted v1 contract. Atomic name/icon/banner HTTP saves, settings outbox
+publication and navigation-admission compatibility are implemented. Settings
+socket delivery and platform integration remain pending. This document
 is normative for the complete capability; the [implementation guide](../server-settings.md)
 and current OpenAPI describe the available stage. Do not enable clients expecting
-the full contract against the partial name-save stage.
+the full live contract before its consumers and platform integration are available.
 
 Servers owns settings, authorization, revisions and the transactional outbox.
 App Shared owns transport mapping, draft state and observation reconciliation;
@@ -466,7 +466,7 @@ sequenceDiagram
 | Servers DIS-306                                       | Coordinated multipart/removal, two authorization phases and atomic media/name save; provider/commit/race failure evidence.                                                                            |
 | App DIS-307                                           | Runtime types/adapters, shared draft/recovery state, visible-scope metadata coordinator and lossless merging.                                                                                         |
 | App DIS-308                                           | Web and Android bindings, visible list/sidebar/detail presentation and two-platform acceptance; media editor follows DIS-301.                                                                         |
-| Communications, implementation issue not yet assigned | New event binding, internal-admission parsing, multi-scope socket controls, lifecycle cleanup and multi-instance delivery. Required before live acceptance; no new issue is created by this contract. |
+| Communications DIS-319 | New event binding, internal-admission parsing, multi-scope socket controls, lifecycle cleanup and multi-instance delivery. Required before live acceptance. |
 
 Deploy the compatible schema/Servers revision support before enabling settings
 clients; deploy all Communications consumers before settings event production is
@@ -480,8 +480,8 @@ compatibility limits; do not roll the schema back as automatic compensation.
 
 Communications' current admission parser accepts an optional settings revision
 for old/new Servers compatibility, but does not implement the multi-scope settings
-controls, event binding or delivery above. That implementation owner remains
-unassigned; parser compatibility alone does not satisfy live acceptance.
+controls, event binding or delivery above. DIS-319 owns that implementation;
+parser compatibility alone does not satisfy live acceptance.
 
 The contract changes future HTTP/event/socket interfaces, but DIS-300 edits
 documentation only. No source symbols/docstrings, configuration, dependencies or
