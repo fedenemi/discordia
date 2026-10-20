@@ -9,7 +9,7 @@ administrative operation must authorize it against current trusted staff identit
 ## Code boundaries
 
 - `src/app`: router and global composition. `/login` is public; administrative routes
-  live under `SessionGate`. The root currently contains only the administrative shell.
+  live under `SessionGate`. The overview and `/servers` reuse the administrative layout.
 - `src/pages`: route composition and UI. No page sends raw HTTP requests.
 - `src/features/auth`: session subscription, route guard and safe UI messages.
 - `src/lib/auth`: session lifecycle and runtime validation of Users responses.
@@ -18,10 +18,13 @@ administrative operation must authorize it against current trusted staff identit
 - `src/lib/config`: validated public configuration; never service credentials.
 - `src/components/ui`: shared Backoffice chrome, including the header reused by
   login, session feedback and administration. Its monochrome styles are independent
-  of the public clients. The sidebar currently links only to the implemented overview.
+  of the public clients. `AdministrationLayout` shares navigation, logout and session
+  feedback between the overview and server directory.
 - `src/features/users`: UUID selection, explicit suspension confirmation and the
   Users command adapter. It reuses the authenticated client without owning auth.
-- `src/features/servers`, `investigations`, `metrics`: reserved boundaries;
+- `src/features/servers`: staff directory adapter, runtime response validation,
+  cursor/search state and display. It never owns authentication or membership counts.
+- `src/features/investigations`, `metrics`: reserved boundaries;
   create only files needed by their approved features.
 
 ## Session flow
@@ -95,6 +98,27 @@ eviction follows the backend's asynchronous revocation events; the UI does not w
 for or promise immediate socket closure. See [ADR 0002](adr/0002-confirmed-user-suspension.md).
 The separate user directory will provide account discovery; this action currently
 requires an externally obtained UUID. No user listing or reactivation is implemented.
+
+## Staff server directory
+
+`/servers` lives under the existing `SessionGate`. `features/servers/servers.ts`
+uses `apiRequest` for `GET /api/v1/servers/admin?q=...&limit=20&cursor=...`.
+Servers authorizes the current staff identity from Gateway before reading data.
+This is the global directory, not the current user's server navigation.
+
+The adapter validates consumed IDs, names, nonnegative counts, timezone-bearing
+creation dates and continuation before rendering. The interface displays dates in
+UTC and membership counts supplied by Servers, including the owner. It does not
+infer online presence or account status. See the [Servers contract](../../discordia-servers/README.md#administrative-server-listing)
+for authoritative prefix, ordering and count semantics.
+
+Search is submitted explicitly and starts a fresh cursor history. Previous pages
+are refetched, not cached as snapshots. Superseded/unmounted reads are aborted;
+late results are ignored and old rows are hidden as soon as the query changes.
+A `422` offers a first-page restart with the applied prefix. Other expected errors
+use safe messages and deliberate retry; shared session renewal and `403` behavior
+remain unchanged. See [ADR 0003](adr/0003-staff-server-directory.md).
+No new backend, event, production setting, dependency or migration is introduced.
 
 ## Configuration and verification
 

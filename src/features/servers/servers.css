@@ -1,0 +1,63 @@
+.server-search {
+  max-width: 600px;
+}
+.server-search-controls {
+  display: flex;
+  gap: 12px;
+}
+.server-search-controls button {
+  margin: 0;
+}
+.server-search .description {
+  margin: 0;
+}
+.server-directory > .description {
+  margin: 24px 0 16px;
+}
+.server-table-scroll {
+  overflow-x: auto;
+}
+.server-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.server-table caption {
+  caption-side: bottom;
+  text-align: left;
+  color: #929292;
+  padding: 16px 0;
+  font-size: 12px;
+}
+.server-table th,
+.server-table td {
+  padding: 16px 12px;
+  border-bottom: 1px solid #242424;
+}
+.server-table th {
+  color: #929292;
+  font-size: 12px;
+  font-weight: 500;
+}
+.server-table td:first-child {
+  overflow-wrap: anywhere;
+}
+.server-table small {
+  display: block;
+  margin-top: 6px;
+  color: #929292;
+  font-size: 11px;
+}
+.server-table time {
+  white-space: nowrap;
+}
+.server-pagination {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 24px;
+}
+.server-pagination span {
+  color: #929292;
+  font-size: 12px;
+}
