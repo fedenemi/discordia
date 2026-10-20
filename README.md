@@ -114,6 +114,13 @@ It reuses the existing service credential, `SERVERS_*`, `RABBITMQ_*`, and unique
 per-instance revocation queues, independently of the unread publication gate.
 See the [navigation contract](../discordia-infra/docs/contracts/server-navigation-v1.md).
 
+Navigation admission also accepts Servers' optional decimal-string
+`settings_version`. Omission supports older Servers; invalid present revisions
+and unrelated extra fields remain unavailable responses. This compatibility
+does not add settings socket controls or use metadata revisions as access fences.
+Deploy this parser before Servers adds the field. It adds no configuration,
+dependency or migration; full settings live delivery remains separate work.
+
 ### Live unread updates
 
 The live unread feed uses the same Gateway-authenticated `/ws` connection as chat.
