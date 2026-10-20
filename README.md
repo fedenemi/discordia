@@ -104,6 +104,15 @@ and distributes live events through RabbitMQ when `RABBITMQ_*` is configured. Di
 URLs bypass Gateway authentication and are diagnostic only; application clients must
 use the gateway.
 
+### Live server settings
+
+Server metadata has independent, multi-server `server.settings.*.v1` subscriptions
+on the same authenticated socket. Current members, including zero-role members,
+receive content-free settings revisions from each instance's durable queue and
+refresh authoritative HTTP detail. See the [settings protocol](docs/settings-protocol.md)
+for limits, ordering, failure recovery, rollout and isolated real-stack verification.
+This adds no environment variables, runtime dependencies or migrations.
+
 ### Live server navigation
 
 Server navigation also has a separate membership-authorized watch on `/ws`.
@@ -116,10 +125,10 @@ See the [navigation contract](../discordia-infra/docs/contracts/server-navigatio
 
 Navigation admission also accepts Servers' optional decimal-string
 `settings_version`. Omission supports older Servers; invalid present revisions
-and unrelated extra fields remain unavailable responses. This compatibility
-does not add settings socket controls or use metadata revisions as access fences.
-Deploy this parser before Servers adds the field. It adds no configuration,
-dependency or migration; full settings live delivery remains separate work.
+and unrelated extra fields remain unavailable responses. Navigation continues to
+use only the access revision. The independent settings coordinator requires the
+settings revision and reports temporary unavailability when an older Servers
+response omits it. Deploy compatible admission parsing before Servers adds the field.
 
 ### Live unread updates
 
