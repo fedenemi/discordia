@@ -27,6 +27,9 @@ values do not identify the actor who saved them. There is no automatic PATCH ret
 An acknowledged save immediately updates metadata; `acknowledged` remains separate
 from `refreshError`/`refreshStale` if the subsequent detail read fails. Settings
 HTTP attempts have a 15-second deadline through complete body validation.
+Live revision hints block stale saves before detail refresh completes. Rejected
+candidates count as draft edits, so remote updates preserve their validation errors.
+An explicit reload must cover the highest observed revision before editing resumes.
 
 `ServerMetadataSessionProvider` owns one coordinator per app session. Rails retain
 the IDs they actually render, including unopened entries; selected detail views
@@ -39,6 +42,10 @@ late responses from overwriting acknowledgements, including removed imagery.
 An older snapshot gets one immediate follow-up; if it still cannot cover the
 observed revision, metadata stays stale for lifecycle/manual recovery rather than
 entering a read loop.
+Re-entering a visible scope reconciles a cancelled refresh when readiness still
+exceeds the completed snapshot. Legacy projections without a revision clear cached
+settings capability and remove the scope from the settings feed; ordinary server
+reads remain usable and a later valid projection can restore settings support.
 
 This feed is independent of unread state and channel-navigation authority. It
 replaces metadata on matching list/sidebar/detail views without replacing channels
