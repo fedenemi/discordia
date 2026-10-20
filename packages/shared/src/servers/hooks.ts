@@ -4,11 +4,18 @@ import {
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
   type Dispatch,
   type SetStateAction,
 } from 'react';
 import { getActiveSession, subscribeToSession } from '../auth/activeSession';
 import { mockServersAdapter } from './mockServersAdapter';
+import {
+  isServerRetired,
+  serverSessionKey,
+  subscribeToServerRetirement,
+  terminalServerIds,
+} from './serverRetirement';
 import {
   useServerNavigation,
   type NavigationLiveOptions,
@@ -45,6 +52,7 @@ type ServerListState = Readonly<{
   error: string;
 }>;
 type ServerListAction =
+  | { type: 'reset' }
   | { type: 'remove'; id: string }
   | { type: 'begin' | 'moreBegin' }
   | { type: 'replace' | 'append'; page: ServerPage }
@@ -87,6 +95,8 @@ function reduceServerList(
   action: ServerListAction,
 ): ServerListState {
   switch (action.type) {
+    case 'reset':
+      return initialServerList;
     case 'remove':
       return {
         ...state,
@@ -120,65 +130,127 @@ function reduceServerList(
   }
 }
 
-export function useServerList(adapter: ServersAdapter = mockServersAdapter) {
-  const [state, dispatch] = useReducer(reduceServerList, initialServerList);
-  const [attempt, setAttempt] = useState(0);
-  const generation = useRef(0);
-  const morePending = useRef(false);
-  const moreRequest = useRef(0);
+type ServerListReads = {
+  generation: number;
+  morePending: boolean;
+  moreRequest: number;
+  key: string | null;
+};
 
+/** Invalidate both page owners before cursor repair or terminal withdrawal. */
+function retireListReads(reads: ServerListReads) {
+  reads.generation++;
+  reads.moreRequest++;
+  reads.morePending = false;
+  return reads.generation;
+}
+
+/** The login-wide terminal subscription also observes logical session changes.
+ * Token renewal does not replace pages; another login starts empty discovery.
+ */
+function useServerListReads(
+  adapter: ServersAdapter,
+  attempt: number,
+  dispatch: Dispatch<ServerListAction>,
+) {
+  const terminal = useSyncExternalStore(
+    subscribeToServerRetirement,
+    terminalServerIds,
+    terminalServerIds,
+  );
+  const key = serverSessionKey();
+  const reads = useRef<ServerListReads>({
+    generation: 0,
+    morePending: false,
+    moreRequest: 0,
+    key,
+  }).current;
   useEffect(() => {
-    const current = ++generation.current;
-    moreRequest.current += 1;
-    morePending.current = false;
+    const current = retireListReads(reads);
+    if (reads.key !== key) {
+      reads.key = key;
+      dispatch({ type: 'reset' });
+    }
     dispatch({ type: 'begin' });
     void adapter.list().then(
       (page) => {
-        if (generation.current === current) dispatch({ type: 'replace', page });
+        if (reads.generation === current && key === serverSessionKey())
+          dispatch({ type: 'replace', page });
       },
       (failure: unknown) => {
-        if (generation.current === current)
+        if (reads.generation === current && key === serverSessionKey())
           dispatch({ type: 'failed', error: serverErrorMessage(failure) });
       },
     );
     return () => {
-      generation.current += 1;
+      reads.generation++;
     };
-  }, [adapter, attempt]);
+  }, [adapter, attempt, key, terminal, dispatch, reads]);
+  return { key, reads };
+}
 
-  const loadMore = useCallback(async () => {
-    if (!state.nextCursor || morePending.current) return;
-    morePending.current = true;
-    const current = generation.current;
-    const request = ++moreRequest.current;
-    dispatch({ type: 'moreBegin' });
-    try {
-      const page = await adapter.list(state.nextCursor);
-      if (generation.current === current) dispatch({ type: 'append', page });
-    } catch (failure) {
-      if (generation.current === current)
-        dispatch({ type: 'moreFailed', error: serverErrorMessage(failure) });
-    } finally {
-      if (moreRequest.current === request) morePending.current = false;
-    }
-  }, [adapter, state.nextCursor]);
-
+export function useServerList(adapter: ServersAdapter = mockServersAdapter) {
+  const [state, dispatch] = useReducer(reduceServerList, initialServerList);
+  const [attempt, setAttempt] = useState(0);
+  const { key, reads } = useServerListReads(adapter, attempt, dispatch);
+  const loadMore = useServerListPaging(
+    adapter,
+    state.nextCursor,
+    key,
+    reads,
+    dispatch,
+  );
   return {
-    ...state,
-    /** Retire pending pages before removing an acknowledged departure. The fresh
-     * first page repairs cursors anchored to the deleted membership, and may
-     * legitimately show a later rejoin; old in-flight pages cannot resurrect it.
-     */
-    remove: useCallback((id: string) => {
-      generation.current += 1;
-      moreRequest.current += 1;
-      morePending.current = false;
-      dispatch({ type: 'remove', id });
-      setAttempt((value) => value + 1);
-    }, []),
-    retry: useCallback(() => setAttempt((value) => value + 1), []),
+    ...(reads.key === key ? state : initialServerList),
+    data:
+      reads.key === key
+        ? state.data.filter((item) => !isServerRetired(item.id))
+        : [],
+    /** Departure repairs the cursor but permits rejoin; terminal filtering lives
+     * separately in the logical login and applies to every later page. */
+    remove: useCallback(
+      (id: string) => {
+        if (key !== serverSessionKey()) return;
+        retireListReads(reads);
+        dispatch({ type: 'remove', id });
+        setAttempt((value) => value + 1);
+      },
+      [key, reads],
+    ),
+    retry: useCallback(() => {
+      if (key === serverSessionKey()) setAttempt((value) => value + 1);
+    }, [key]),
     loadMore,
   };
+}
+
+/** A page belongs to its captured login/generation, including after ignored
+ * cancellation. A terminal exclusion also repairs cursor state through page one.
+ */
+function useServerListPaging(
+  adapter: ServersAdapter,
+  nextCursor: string | null,
+  key: string | null,
+  reads: ServerListReads,
+  dispatch: Dispatch<ServerListAction>,
+) {
+  return useCallback(async () => {
+    if (!nextCursor || reads.morePending || key !== serverSessionKey()) return;
+    reads.morePending = true;
+    const current = reads.generation;
+    const request = ++reads.moreRequest;
+    dispatch({ type: 'moreBegin' });
+    try {
+      const page = await adapter.list(nextCursor);
+      if (reads.generation === current && key === serverSessionKey())
+        dispatch({ type: 'append', page });
+    } catch (failure) {
+      if (reads.generation === current && key === serverSessionKey())
+        dispatch({ type: 'moreFailed', error: serverErrorMessage(failure) });
+    } finally {
+      if (reads.moreRequest === request) reads.morePending = false;
+    }
+  }, [adapter, nextCursor, key, reads, dispatch]);
 }
 
 export function useServerDetail(
