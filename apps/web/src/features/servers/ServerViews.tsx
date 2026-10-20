@@ -1,9 +1,10 @@
 import { ServerChannelContent } from './ServerChannelContent';
 import { LeaveServer } from './LeaveServer';
 import { ServerManagement, type ManagementSection } from './ServerManagement';
+import { ServerDeletionAction } from './ServerDeletion';
 import { ServerNavigationPanel } from './ServerNavigationPanel';
 import { ServerInitials } from './ServerInitials';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
   useServerList,
   useServerDetail,
@@ -189,6 +190,7 @@ export function ServerList({
 
 export function ServerDetails({
   departed,
+  unavailable,
   id,
   adapter,
   rolesAdapter,
@@ -208,6 +210,7 @@ export function ServerDetails({
   ownershipTransfersAdapter,
 }: AdapterProps & {
   departed?: () => void;
+  unavailable?: (id: string, reason?: string) => void;
   id: string;
   selectedChannelId?: string;
   messagesAdapter?: ChannelMessagesWithHistoryAdapter;
@@ -228,6 +231,13 @@ export function ServerDetails({
 }) {
   const active = useNavigationVisibility();
   const state = useServerDetail(id, adapter, { active });
+  // Discovery refreshes replace callbacks without representing a new denial.
+  const withdraw = useEffectEvent((reason?: string) =>
+    unavailable?.(id, reason),
+  );
+  useEffect(() => {
+    if (state.accessDenied) withdraw(state.unavailableReason);
+  }, [id, state.accessDenied, state.unavailableReason]);
   const voiceChannelIds =
     state.data?.channels
       .filter((channel) => channel.kind === 'voice')
@@ -397,6 +407,7 @@ export function ServerDetails({
             tabIndex={-1}
           >
             <ServerManagement
+              deletion={<ServerDeletionAction serverId={id} />}
               serverName={state.data.name}
               active={managementSection}
               select={selectManagement}
