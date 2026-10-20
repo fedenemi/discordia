@@ -38,12 +38,14 @@ import {
   type ServerUnreadSnapshot,
   type UnreadAdapter,
   type OwnershipTransfersAdapter,
+  type MessageSearchReader,
 } from '@discordia/shared';
 import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScrollView';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
 import { MobileChannelEntry, UnreadBadge } from './MobileChannelEntry';
 import { useVoicePresenceVisibility } from './useVoicePresenceVisibility';
 import { useMobileServerIconPicker } from '../../core/mobileServerIconPicker';
+import { MessageSearchEntry } from '../messages/MessageSearch';
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { VoiceChannel } from '../voice/VoiceChannel';
 import { admin } from './AdministrationUI';
@@ -267,6 +269,7 @@ type ServerDetailsProps = {
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
   ownershipTransfersAdapter?: OwnershipTransfersAdapter;
+  messageSearchReader?: MessageSearchReader;
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession?: RefreshSessionHandler;
@@ -349,6 +352,15 @@ export function ServerDetails(props: ServerDetailsProps) {
             importantForAccessibility={section ? 'no-hide-descendants' : 'auto'}>
             <KeyboardAwareScrollView
               contentContainerStyle={[styles.content, { padding: 12 }]}>
+              {props.messageSearchReader && (
+                <MessageSearchEntry
+                  server={state.data}
+                  reader={props.messageSearchReader}
+                  membersAdapter={props.memberRolesAdapter ?? mobileRolesAdapter}
+                  namesReader={props.profileNamesReader ?? getMobileProfileNamesReader()}
+                  refreshSession={props.refreshSession}
+                />
+              )}
               <ServerDetailHeading
                 {...props}
                 server={state.data}
@@ -561,6 +573,10 @@ export function ChannelRoute({
   messagesAdapter,
   unreadAdapter,
   back,
+  messageSearchReader,
+  memberRolesAdapter,
+  profileNamesReader,
+  refreshSession,
 }: {
   unavailable?: (id: string, reason?: string) => void;
   serverId: string;
@@ -569,6 +585,10 @@ export function ChannelRoute({
   messagesAdapter: ChannelMessagesAdapter;
   unreadAdapter?: UnreadAdapter;
   back: () => void;
+  messageSearchReader?: MessageSearchReader;
+  memberRolesAdapter?: MemberRolesAdapter;
+  profileNamesReader?: ProfileNamesReader;
+  refreshSession?: RefreshSessionHandler;
 }) {
   const active = useVoicePresenceVisibility(Boolean(mobileServersAdapter.navigationLive));
   const state = useServerDetail(serverId, mobileServersAdapter, { active });
@@ -600,6 +620,17 @@ export function ChannelRoute({
       <>
         <ReadFeedback {...state} />
         <ChannelConversation
+          headerAction={
+            messageSearchReader && (
+              <MessageSearchEntry
+                server={state.data}
+                reader={messageSearchReader}
+                membersAdapter={memberRolesAdapter ?? mobileRolesAdapter}
+                namesReader={profileNamesReader ?? getMobileProfileNamesReader()}
+                refreshSession={refreshSession}
+              />
+            )
+          }
           topInset={topInset}
           serverName={state.data.name}
           serverId={serverId}

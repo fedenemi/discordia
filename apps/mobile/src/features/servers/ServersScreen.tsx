@@ -1,3 +1,4 @@
+import { mobileMessageSearchReader } from '../../core/mobileMessageSearch';
 import { MobileBottomNavigation } from '../../components/ui/MobileBottomNavigation';
 import { usePortraitLayout } from '../../components/ui/usePortraitLayout';
 import { MotionView } from '../../components/ui/MotionView';
@@ -25,6 +26,7 @@ import {
   type MemberRolesAdapter,
   type ProfileNamesReader,
   type OwnershipTransfersAdapter,
+  type MessageSearchReader,
 } from '@discordia/shared';
 import { mobileChannelMessagesAdapter } from '../../core/mobileChannelMessagesAdapter';
 import { mobileUnreadAdapter } from '../../core/mobileUnreadAdapter';
@@ -45,6 +47,7 @@ export function ServersScreen({
   memberRolesAdapter,
   profileNamesReader,
   messagesAdapter = mobileChannelMessagesAdapter,
+  messageSearchReader = mobileMessageSearchReader,
   unreadAdapter = mobileUnreadAdapter,
   voicePresenceAdapter = mobileVoicePresenceAdapter,
   ownershipTransfersAdapter = mobileOwnershipTransfersAdapter,
@@ -56,6 +59,7 @@ export function ServersScreen({
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
   messagesAdapter?: ChannelMessagesAdapter;
+  messageSearchReader?: MessageSearchReader;
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
   ownershipTransfersAdapter?: OwnershipTransfersAdapter;
@@ -212,7 +216,11 @@ export function ServersScreen({
                 key={`${server}/${channel}`}
                 serverId={server}
                 channelId={channel}
+                refreshSession={mobileGatewaySession.refresh}
                 messagesAdapter={messagesAdapter}
+                messageSearchReader={messageSearchReader}
+                memberRolesAdapter={memberRolesAdapter}
+                profileNamesReader={profileNamesReader}
                 unreadAdapter={unreadAdapter}
                 back={backToServer}
               />
@@ -232,6 +240,7 @@ export function ServersScreen({
                 voicePresenceAdapter={voicePresenceAdapter}
                 refreshSession={mobileGatewaySession.refresh}
                 ownershipTransfersAdapter={ownershipTransfersAdapter}
+                messageSearchReader={messageSearchReader}
               />
             ) : (
               <View style={portrait ? styles.portraitWelcome : styles.content}>

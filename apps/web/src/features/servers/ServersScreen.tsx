@@ -30,6 +30,7 @@ import {
   type VoicePresenceAdapter,
   type OwnershipTransfersAdapter,
   type ServerDeletionRecoveryStore,
+  type MessageSearchReader,
 } from '@discordia/shared';
 import { ServerDetails } from './ServerViews';
 import { CreateServer } from './CreateServer';
@@ -63,6 +64,7 @@ type Props = Readonly<{
   refreshSession: RefreshSessionHandler;
   ownershipTransfersAdapter?: OwnershipTransfersAdapter;
   deletionRecoveryStore?: ServerDeletionRecoveryStore;
+  messageSearchReader?: MessageSearchReader;
 }>;
 
 /** Welcome screens only introduce selection during the current login. Remember
@@ -209,6 +211,7 @@ function ServersWorkspace({
   refreshSession,
   ownershipTransfersAdapter,
   deletionRecoveryStore,
+  messageSearchReader,
 }: Props & { navigation: ReturnType<typeof useServerNavigation> }) {
   const { page, navigate, creating } = navigation;
   // Keep the creation owner alive until the shared dialog finishes its exit.
@@ -343,6 +346,7 @@ function ServersWorkspace({
               voicePresenceAdapter={voicePresenceAdapter}
               refreshSession={refreshSession}
               ownershipTransfersAdapter={ownershipTransfersAdapter}
+              messageSearchReader={messageSearchReader}
             />
           ) : (
             <section className="server-start">

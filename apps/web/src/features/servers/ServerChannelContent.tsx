@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { refreshProfileSummaries } from '@discordia/shared';
 import type {
   useServerDetail,
@@ -13,6 +13,7 @@ import { ChannelConversation } from '../messages/ChannelConversation';
 import { VoiceChannel } from '../voice/VoiceChannel';
 
 type Props = {
+  headerAction?: ReactNode;
   serverId: string;
   channelId: string;
   state: ReturnType<typeof useServerDetail>;
@@ -44,6 +45,7 @@ export function ServerChannelContent(props: Props) {
     unreadAdapter,
     refreshSession,
     hidden,
+    headerAction,
   } = props;
   const previouslyHidden = useRef(hidden);
   useEffect(() => {
@@ -79,6 +81,7 @@ export function ServerChannelContent(props: Props) {
   return (
     <div hidden={hidden} className="server-channel-content">
       <ChannelConversation
+        headerAction={headerAction}
         key={channelId}
         serverName={server.name}
         serverId={serverId}
