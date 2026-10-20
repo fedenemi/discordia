@@ -19,6 +19,8 @@ export * from './servers/membership';
 export * from './servers/useServerDeparture';
 export * from './servers/serverDeletion';
 export * from './servers/useServerDeletion';
+export * from './servers/useServerDeletionPresentation';
+export { useRetiredServerIds } from './servers/serverRetirement';
 export * from './servers/navigationLive';
 export type { NavigationLiveOptions } from './servers/useServerNavigation';
 export * from './ownershipTransfers/ownershipTransfers';
