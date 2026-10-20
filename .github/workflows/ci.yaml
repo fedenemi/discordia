@@ -33,6 +33,8 @@ jobs:
       mongodb:
         image: mongo:8.0.29-noble
         env:
+          # CI-only allocator compatibility with runner kernels >=6.19 (SERVER-121912).
+          GLIBC_TUNABLES: glibc.pthread.rseq=1
           MONGO_INITDB_ROOT_USERNAME: discordia_communications_ci_admin
           MONGO_INITDB_ROOT_PASSWORD: admin-ci-only-password
         ports:
