@@ -3,8 +3,9 @@
 Internal web dashboard for administering the Discordia platform.
 
 The foundation uses **React 19**, **TypeScript 6**, **Vite 8**, and **React Router**. It implements staff login, protected routes, session restoration/renewal and logout.
-Staff can suspend an account by UUID with explicit confirmation. User discovery,
-reactivation, server administration, investigations, metrics and deployment remain separate work.
+Staff can suspend an account by UUID with explicit confirmation and browse the
+platform server directory with prefix search and cursor pagination. User discovery,
+reactivation, server mutations, investigations, metrics and deployment remain separate work.
 
 ## Requirements
 
@@ -114,18 +115,21 @@ localStorage. Reload recovers the in-memory access token through the HttpOnly co
 
 ## Real Gateway integration
 
-With Docker, Node 22, npm dependencies and sibling Users, Gateway and Infra checkouts:
+With Docker, Python 3, Node 22, npm dependencies and sibling Users, Servers, Gateway
+and Infra checkouts:
 
 ```bash
 npm run test:integration
 ```
 
-This builds an isolated PostgreSQL/Users/Kong stack with temporary signing keys and
-staff/non-staff test accounts. It exercises the real session store/client with a
+This builds isolated Users/Servers PostgreSQL databases, Users, Servers and Kong
+with temporary signing keys and staff/non-staff test accounts. It exercises the real session store/client with a
 cookie/origin transport harness; it is not a browser/CORS test. The runner cleans
-only its own disposable containers and volumes. Default fixture ports are 55523,
-18120 and 18126; override with `BACKOFFICE_TEST_DB_PORT`, `BACKOFFICE_TEST_USERS_PORT`
-and `BACKOFFICE_TEST_GATEWAY_PORT` if occupied. No production credentials are used.
+only its own disposable containers and volumes. Default Users DB, Users API and
+Gateway ports are 55523, 18120 and 18126; override with `BACKOFFICE_TEST_DB_PORT`,
+`BACKOFFICE_TEST_USERS_PORT` and `BACKOFFICE_TEST_GATEWAY_PORT` if occupied. Servers
+uses an available database port; all fixture images have unique tags. No production
+credentials are used.
 
 The Users source must include its administrative suspension endpoint. To use a
 separate checkout without switching the active sibling branch:
@@ -153,3 +157,21 @@ stop Vite and remove the fixture. This does not create a production staff accoun
 Client decisions and consumed contract: [Architecture](docs/architecture.md) and
 [ADR 0001](docs/adr/0001-browser-staff-session.md).
 Suspension selection, confirmation and uncertain outcomes: [ADR 0002](docs/adr/0002-confirmed-user-suspension.md).
+
+## Server directory
+
+Open **Servers** in the sidebar or visit `/servers` after staff login. Submit a
+name prefix with **Search**; an empty prefix lists all existing servers, including
+suspended communities and those you have not joined. Matching ignores case and
+uses literal characters: `dis` matches `Discordia`, while `cord` does not.
+
+Each page shows up to 20 names/IDs, current membership counts and UTC creation
+dates, newest first. **Next** and **Previous** refetch through Gateway; there is
+no page total or frozen snapshot. Changing search starts over. If a cursor becomes
+invalid, **Back to first page** retains the search and restarts. Safe error messages
+and explicit retries never display upstream bodies.
+
+The real integration checks 21 servers created by a non-staff owner, search,
+pagination, unknown cursors, forged staff headers and removal of staff authority.
+It uses the actual feature adapter; manual browser review uses the same fixture.
+Client decisions: [ADR 0003](docs/adr/0003-staff-server-directory.md).
