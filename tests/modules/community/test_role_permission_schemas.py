@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from app.modules.community.schemas import ReplaceRolePermissionsRequest
 
 PERMISSIONS = [
+    "add_reactions",
     "administrator",
     "ban_members",
     "connect_voice",
