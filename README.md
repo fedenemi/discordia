@@ -7,10 +7,10 @@ contracts.
 
 The accepted [server settings v1 contract](docs/adr/0010-server-settings-contract.md)
 defines the owner/admin settings API, atomic saves, independent revisions and live
-metadata refresh. Persistence, name/keep-only HTTP, capability/admission revisions
-and settings outbox publication are implemented. Media saves and settings socket
-delivery remain pending. See the [settings implementation guide](docs/server-settings.md)
-for the staged request surface, rollout limits and isolated Gateway verification.
+metadata refresh. Atomic name/icon/banner saves, capability/admission revisions
+and settings outbox publication are implemented. Settings socket delivery and
+platform integration remain pending. See the [settings implementation guide](docs/server-settings.md)
+for supported requests, rollout limits and isolated Gateway/provider verification.
 Migration `0010_server_settings` supplies banner/revision storage and projections.
 
 ## Requirements
