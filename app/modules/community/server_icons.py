@@ -1,4 +1,9 @@
-"""Decode uploaded server icons before the creation service calls storage."""
+"""Decode server imagery before creation or settings can call immutable storage.
+
+Icons retain their original validation profile. Banners share the same decoder
+and storage value, adding only final-pixel dimensions and ratio requirements;
+cropping remains the client's responsibility.
+"""
 
 from io import BytesIO
 
@@ -31,6 +36,26 @@ def validate_server_icon(
     content: bytes,
     content_type: str | None,
 ) -> ValidatedServerIcon:
+    """Validate an icon without applying the stricter settings-banner dimensions."""
+    return _decode_server_image(content, content_type)[0]
+
+
+def validate_server_banner(content: bytes, content_type: str | None) -> ValidatedServerIcon:
+    """Require an already-cropped banner without transforming its pixels.
+
+    Reuse icon byte, MIME, container and full-decode checks. Dimensions describe
+    actual pixels rather than EXIF display hints; the client must export its
+    displayed crop. This preserves existing icon and creation acceptance.
+    """
+    image, width, height = _decode_server_image(content, content_type)
+    if width < 960 or height < 320 or not 2 * height <= width <= 4 * height:
+        raise InvalidServerIconError("Invalid server banner dimensions")
+    return image
+
+
+def _decode_server_image(
+    content: bytes, content_type: str | None
+) -> tuple[ValidatedServerIcon, int, int]:
     """Validate an untrusted upload before it reaches an object-storage provider.
 
     The declared MIME type must match Pillow's detected format; the byte and pixel
@@ -68,7 +93,7 @@ def validate_server_icon(
     ) as error:
         raise InvalidServerIconError("The uploaded image is incomplete or invalid") from error
 
-    return ValidatedServerIcon(content, mime_type, extension)
+    return ValidatedServerIcon(content, mime_type, extension), width, height
 
 
 __all__ = [
@@ -83,4 +108,5 @@ __all__ = [
     "ValidatedServerIcon",
     "build_server_icon_storage",
     "validate_server_icon",
+    "validate_server_banner",
 ]
