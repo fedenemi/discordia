@@ -36,6 +36,49 @@ class FakeSession:
         return self.row
 
 
+async def test_settings_event_uses_envelope_only_time_and_retries_identical_content():
+    event_id, server_id = uuid4(), uuid4()
+    changed_at = datetime(2026, 10, 20, 1, tzinfo=timezone(timedelta(hours=-3)))
+    payload = {"server_id": str(server_id), "settings_version": "9007199254740993"}
+    row = SimpleNamespace(
+        id=event_id,
+        event_type="servers.settings_changed.v1",
+        created_at=changed_at,
+        payload=payload.copy(),
+        attempt_count=0,
+        available_at=changed_at,
+        published_at=None,
+        last_error_code=None,
+    )
+
+    class SelectingSession(FakeSession):
+        async def scalar(self, statement):
+            assert any(
+                isinstance(value, (list, tuple)) and row.event_type in value
+                for value in statement.compile().params.values()
+            )
+            return self.row
+
+    publisher = AsyncMock()
+    publisher.publish.side_effect = [RuntimeError("test-only broker failure"), None]
+    worker = CommunityOutboxPublisherWorker(lambda: SelectingSession(row), publisher, 1)
+    assert await worker.run_once()
+    assert row.published_at is None
+    assert row.last_error_code == "rabbitmq_unavailable"
+    assert await worker.run_once()
+    first, second = publisher.publish.call_args_list
+    assert first.args == second.args
+    assert json.loads(first.args[3]) == {
+        "id": str(event_id),
+        "type": row.event_type,
+        "occurred_at": "2026-10-20T04:00:00Z",
+        "payload": payload,
+    }
+    assert row.payload == payload
+    assert row.attempt_count == 2
+    assert row.published_at is not None
+
+
 async def test_minimal_role_invalidation_is_selected_and_retries_identical_wire_content():
     """The role producer needs no mute recipient or effective deadline to publish."""
     event_id, server_id, actor_id = (uuid4() for _ in range(3))

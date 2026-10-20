@@ -29,6 +29,7 @@ from app.modules.community.ownership_transfers_router import (
 from app.modules.community.router import router as community_router
 from app.modules.community.schemas import DeleteRoleRequest
 from app.modules.community.server_deletion_router import router as server_deletion_router
+from app.modules.community.settings_router import router as settings_router
 
 
 def _install_exact_role_revision_openapi_bound(application: FastAPI) -> None:
@@ -131,6 +132,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         protected_prefixes=("/api/v1/servers",),
     )
     application.include_router(health_router)
+    application.include_router(settings_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(
         server_deletion_router,
         prefix="/api/v1/servers",

@@ -1,8 +1,11 @@
 # Server settings HTTP and live consistency contract v1
 
-Status: accepted contract for DIS-300 / DIS-36; **runtime implementation pending**.
-This document is normative for the future capability, not a description of
-endpoints or events available in the current OpenAPI document.
+Status: accepted v1 contract. Persistence and name/keep-only HTTP, settings outbox
+publication and navigation-admission compatibility are implemented. Media saves,
+settings socket delivery and platform integration remain pending. This document
+is normative for the complete capability; the [implementation guide](../server-settings.md)
+and current OpenAPI describe the available stage. Do not enable clients expecting
+the full contract against the partial name-save stage.
 
 Servers owns settings, authorization, revisions and the transactional outbox.
 App Shared owns transport mapping, draft state and observation reconciliation;
@@ -325,10 +328,10 @@ publication is later, retryable and at least once. The exact payload has only
 ```
 
 No names, URLs, grants or recipient lists travel in the event. The existing
-publisher's timestamp mapping currently requires a payload timestamp for each
-event type; implementation must explicitly support this envelope-only timestamp
-event, not add undocumented payload keys or assume the worker selects it today.
-DIS-304/DIS-301 must account for the outbox type constraint in the future migration.
+publisher explicitly selects this envelope-only timestamp event without adding
+payload timestamp keys. Its legacy event mappings retain their existing payload
+timestamp normalization. The settings migration admits the type; storage
+admission, publication and complete consumer delivery remain distinct capabilities.
 
 Every Communications instance binds the new key to its existing unique durable
 revocation queue; never use a shared competing queue for local socket delivery.
@@ -474,6 +477,11 @@ Old clients keep ordinary reads; old Communications cannot provide settings live
 delivery. Reverting the client removes proactive metadata refresh. A backend
 rollback must retain committed settings/outbox data and follow DIS-301's schema
 compatibility limits; do not roll the schema back as automatic compensation.
+
+Communications' current admission parser accepts an optional settings revision
+for old/new Servers compatibility, but does not implement the multi-scope settings
+controls, event binding or delivery above. That implementation owner remains
+unassigned; parser compatibility alone does not satisfy live acceptance.
 
 The contract changes future HTTP/event/socket interfaces, but DIS-300 edits
 documentation only. No source symbols/docstrings, configuration, dependencies or

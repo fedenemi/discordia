@@ -73,6 +73,7 @@ def _navigation_response(server_id: UUID) -> ServerNavigationResponse:
         can_delete_channels=True,
         can_manage_messages=False,
         can_ban_members=False,
+        can_manage_server_settings=False,
     )
 
 

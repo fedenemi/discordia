@@ -9,6 +9,8 @@ existing exception behavior.
 Ban and ownership-transfer routes use that same policy, including malformed IDs,
 strict bodies, and trusted identity failures.
 Self-membership reads and departures also keep identity and validation failures private.
+Settings routes use the same no-store policy, with one safe validation body for
+their staged strict input rather than framework errors that echo rejected values.
 """
 
 from fastapi import FastAPI, Request
@@ -49,6 +51,7 @@ def _is_administrative_path(request: Request) -> bool:
         (len(segments) == 5 and bool(segments[4]) and request.scope.get("method") == "GET")
         or (len(segments) == 6 and segments[5] == "deletion")
         or (len(segments) == 6 and segments[5] == "bans")
+        or (len(segments) == 6 and segments[5] == "settings")
         or (len(segments) == 7 and segments[5] == "bans")
         or (len(segments) == 8 and segments[5] == "bans" and segments[7] == "current")
         or (len(segments) in {6, 7} and segments[5] == "ownership-transfers")
@@ -98,12 +101,12 @@ async def _http_error(request: Request, error: HTTPException):
 
 
 async def _validation_error(request: Request, error: RequestValidationError):
-    """Keep scoped validation private and never echo owner deletion confirmation.
+    """Keep scoped validation private without echoing submitted data.
 
     FastAPI's default validation data includes rejected input, which can contain
-    the entire confirmation body even for a JSON parse error. New deletion routes
-    use one safe response for path, body and dependency validation. Staff DELETE
-    and other existing routes retain their established validation representation.
+    an owner deletion confirmation or a strict settings body. Those routes use
+    stable safe errors for path, body, and identity validation. Other scoped
+    routes retain their established validation representation.
     """
     segments = request.url.path.split("/")
     if (
@@ -116,10 +119,31 @@ async def _validation_error(request: Request, error: RequestValidationError):
             content={"detail": "Invalid server deletion request"},
             headers={"Cache-Control": "no-store"},
         )
+    if _is_settings_path(request):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Invalid server settings request"},
+            headers={"Cache-Control": "no-store"},
+        )
     response = await request_validation_exception_handler(request, error)
     if _is_administrative_path(request):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+def _is_settings_path(request: Request) -> bool:
+    """Identify settings validation without parsing potentially malformed UUIDs.
+
+    Framework path and identity validation must use the same safe settings error
+    as body parsing, without leaking rejected input. Other routes retain their
+    existing validation representation.
+    """
+    segments = request.url.path.split("/")
+    return (
+        len(segments) == 6
+        and segments[1:4] == ["api", "v1", "servers"]
+        and segments[5] == "settings"
+    )
 
 
 def register_exception_handlers(application: FastAPI) -> None:
