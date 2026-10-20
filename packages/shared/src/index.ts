@@ -17,6 +17,8 @@ export * from './servers/gatewayServersAdapter';
 export * from './servers/hooks';
 export * from './servers/membership';
 export * from './servers/useServerDeparture';
+export * from './servers/serverDeletion';
+export * from './servers/useServerDeletion';
 export * from './servers/navigationLive';
 export type { NavigationLiveOptions } from './servers/useServerNavigation';
 export * from './ownershipTransfers/ownershipTransfers';
