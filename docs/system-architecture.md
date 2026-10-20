@@ -28,7 +28,7 @@ flowchart TB
     servers["Servers<br/>Communities and access"]
     communications["Communications · 2 local instances<br/>Messages, signaling, and unread feed"]
     notifications["Notifications<br/>Channel activity, membership and read projections,<br/>recovery email, and opt-in unread invalidation publishing implemented"]
-    usersDb[("Users PostgreSQL<br/>8 tables")]
+    usersDb[("Users PostgreSQL<br/>9 tables")]
     serversDb[("Servers PostgreSQL<br/>13 tables")]
     communicationsDb[("Communications MongoDB<br/>4 collections")]
     notificationsDb[("Notifications PostgreSQL<br/>7 tables")]

@@ -16,6 +16,8 @@ flowchart LR
     p["profiles<br/>PK/FK user_id"]
     federation["federated_identities<br/>PK id · FK user_id"]
     attempts["federated_login_attempts<br/>PK nonce digest · five-minute expiry"]
+    blocks["user_blocks<br/>PK/FK blocker_user_id · blocked_user_id"]
+    blocks -->|blocker / blocked| u
     federation --> u
     sess["sessions<br/>PK id · FK user_id"]
     reset["password_reset_tokens<br/>PK id · FK user_id"]

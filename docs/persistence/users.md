@@ -19,6 +19,7 @@ Authentication/session decisions are recorded in the Users
 | `account_actions` | Administrative actor, target, action and time; unique `(user_id, security_version)` |
 | `federated_identities` | Unique Google subject and per-user Google link; internal FK `user_id` |
 | `federated_login_attempts` | SHA-256 nonce digest, creation and five-minute expiry; no bearer credential |
+| `user_blocks` | Directed private-contact block; composite PK/FKs `blocker_user_id`, `blocked_user_id` |
 | `identity_outbox` | Durable security/recovery publication; stable event PK `id` |
 
 ```mermaid
@@ -26,6 +27,7 @@ erDiagram
     users ||--o| profiles : has
     users ||--o{ sessions : opens
     users ||--o{ federated_identities : links
+    users ||--o{ user_blocks : blocks_or_is_blocked
     users ||--o{ password_reset_tokens : requests
     users ||--o{ account_actions : records
     users ||--o{ identity_outbox : produces
@@ -34,6 +36,8 @@ erDiagram
 Exact schema: [models](../../../discordia-users/app/modules/identity/models.py),
 [initial migration](../../../discordia-users/alembic/versions/0001_identity_schema.py) and
 [Google identity migration](../../../discordia-users/alembic/versions/0002_federated_identity.py).
+Run all revisions through `0003_merge_identity_heads`, which also retains the
+independent user-block migration already in `dev`.
 User references, including nullable audit actors, are internal restrictive FKs.
 Exported user/session/reset/event IDs have no cross-service FKs.
 
