@@ -59,6 +59,7 @@ class ServerNavigationAccessResponse(BaseModel):
     server_id: UUID
     membership_id: UUID
     access_version: MemberReadVersion
+    settings_version: MemberReadVersion
 
 
 _CURSOR_PREFIX = "v1."
@@ -404,6 +405,7 @@ class ServerNavigationResponse(BaseModel):
     can_delete_channels: bool
     can_manage_messages: bool
     can_ban_members: bool
+    can_manage_server_settings: bool
 
 
 class ModeratableMuteResponse(BaseModel):
