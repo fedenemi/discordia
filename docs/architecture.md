@@ -682,7 +682,7 @@ using the `MembershipRole` primary key ordered by
 same target membership and server. These page queries keep result
 transfer bounded. The complete permission union is a separate database
 `DISTINCT` projection over all current assignments, returning no more than
-the fixed ten-name allowlist to Python; the union is not truncated to the
+the fixed eleven-name allowlist to Python; the union is not truncated to the
 current role-ID page. Active mute expiry uses
 `ix_member_mutes_server_membership_expires_at` and returns no reason or audit
 data. The number of data queries stays fixed as page sizes grow; none is issued
@@ -968,6 +968,20 @@ in one SQL statement without caching, so a removed permission, assignment, or
 membership is reflected by the next request. Its positive `access_version` describes
 the queried snapshot, not a lease against subsequent changes.
 
+The `add_reactions` decision uses the same text-channel, current-membership,
+active-server, owner/administrator and visibility policy as `manage_messages`,
+with its own independent explicit grant. It does not require `send_messages` and
+is not restricted by temporary mutes. The grant and visibility may come from
+different assigned roles. Single-channel success/error shapes and internal service
+authentication remain unchanged. Communications owns reaction state and delivery;
+Servers provides only the current authorization snapshot.
+
+Migration `0011_add_reactions` widens the permission CHECK without changing stored
+grants or bootstrap defaults. Its downgrade refuses remaining reaction grants
+without deleting data. Readiness verifies its exact revision and validated permission
+vocabulary. See the [migration guide](../README.md#migrations) for image sequencing
+and the DIS-322 App compatibility prerequisite before assigning new grants.
+
 Communications uses the `manage_messages` decision only for deleting another
 author's message; it owns author checks, message state, and deletion. Servers
 never accepts a client assertion of moderation authority or a message author's
@@ -988,8 +1002,8 @@ members, `view_channels` plus the requested grant. Owners and administrators
 bypass those explicit grants, never the channel kind. A current member mute is
 an additional predicate for `send_messages` and `speak`, applied after those
 grant shortcuts so even owners and administrators remain restricted. It does
-not affect `view_channels` or `connect_voice`. PostgreSQL evaluates the exclusive
-`expires_at > clock_timestamp()` boundary in the same statement as membership,
+not affect `view_channels`, `connect_voice`, or `add_reactions`. PostgreSQL evaluates
+the exclusive `expires_at > clock_timestamp()` boundary in the same statement as membership,
 grants, and channel kind; the decision is current at that statement, not a lease.
 See the [voice admission decision](adr/0004-voice-channel-admission.md) and
 [temporary member mute decision](adr/0005-temporary-member-mutes.md).
@@ -1029,10 +1043,11 @@ startup must not call `create_all()` or apply migrations.
 
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout. Readiness requires exactly `0010_server_settings`, the
+with a bounded timeout. Readiness requires exactly `0011_add_reactions`, the
 existing required tables/indexes and category/channel position constraints, and
 the settings column types, nullability/defaults, positive-version check and exact
-validated outbox vocabulary. A forged revision stamp or same-named weaker check
+validated outbox vocabulary, plus the exact validated eleven-name role-permission
+CHECK. A forged revision stamp or same-named weaker check
 does not establish compatibility. Catalog reads and connection cleanup share the
 existing deadline and safe unavailable response.
 

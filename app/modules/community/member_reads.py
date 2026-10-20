@@ -105,12 +105,16 @@ def _member_permission_presentation(
     """Apply existing server grant prerequisites and the current mute restriction.
 
     Owner and explicit administrator status bypass ordinary grant checks, but
-    an active mute still restricts send and speak. This projection deliberately
-    does not decide channel kind, hierarchy, delegation, or a specific operation.
+    an active mute still restricts send and speak, never reactions. Reactions
+    require visibility and their own grant, independently of sending. This projection
+    deliberately excludes channel kind, hierarchy, delegation, and operation guards.
     """
     is_administrator = "administrator" in grants
     muted = mute_expires_at is not None
     eligibility = MemberPermissionEligibility(
+        add_reactions=repository.can_server_permission(
+            grants, "add_reactions", is_owner, is_administrator
+        ),
         ban_members=repository.can_server_permission(
             grants, "ban_members", is_owner, is_administrator
         ),

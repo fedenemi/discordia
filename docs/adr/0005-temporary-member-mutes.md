@@ -31,7 +31,9 @@ Resolve the restriction in the same PostgreSQL statement as current membership,
 role grants, and channel kind. An unrevoked mute is effective only while
 `expires_at > clock_timestamp()`. It denies `send_messages` on text channels and
 `speak` on voice channels, including owner and administrator grant shortcuts.
-It does not deny `view_channels` or `connect_voice`. Expiry therefore needs no
+It does not deny `view_channels`, `connect_voice`, or `add_reactions`.
+A muted member may react when the independent reaction grant and visibility
+requirements hold; reaction permission does not imply message-sending permission. Expiry therefore needs no
 punctual cleanup job.
 
 Applying and manually revoking a mute increment `Server.access_version` and add

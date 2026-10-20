@@ -414,7 +414,7 @@ def _permission_grant_exists(membership_id, server_id, permission: str):
 
 
 _MEMBER_PERMISSIONS_REQUIRING_VISIBILITY = frozenset(
-    {"send_messages", "connect_voice", "speak", "manage_messages"}
+    {"send_messages", "connect_voice", "speak", "manage_messages", "add_reactions"}
 )
 _MEMBER_PERMISSIONS_RESTRICTED_WHILE_MUTED = frozenset({"send_messages", "speak"})
 
@@ -476,10 +476,11 @@ def _channel_access_filter(permission: str):
     than the creator identity, so a completed transfer is reflected
     immediately. Other members must have current role grants; ``administrator``
     bypasses permission-specific grants. Ordinary members need visibility plus
-    the requested send, voice-connect, speak, or message-moderation grant, possibly
-    from different roles: knowing a hidden channel's ID must not authorize entry or
-    moderation. Moderation does not require the ability to send. Channel kind is a
-    separate constraint, so even an owner cannot use a voice operation on text.
+    the requested send, voice-connect, speak, message-moderation, or reaction grant,
+    possibly from different roles: knowing a hidden channel's ID must not authorize
+    entry, moderation, or reactions. Neither moderation nor reactions requires the
+    ability to send. Channel kind is a separate constraint, so even an owner cannot
+    use a voice operation on text.
     Temporary mute state is deliberately applied outside this grant predicate so
     owner or administrator shortcuts cannot bypass the send/speak restriction.
     """
@@ -537,7 +538,7 @@ async def find_internal_channel_access(
         access_conditions.append(~_active_mute_exists())
     if server_id is not None:
         access_conditions.append(Server.id == server_id)
-    if permission in ("send_messages", "manage_messages"):
+    if permission in ("send_messages", "manage_messages", "add_reactions"):
         access_conditions.append(Channel.kind == "text")
     elif permission in ("connect_voice", "speak"):
         access_conditions.append(Channel.kind == "voice")

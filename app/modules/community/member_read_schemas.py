@@ -19,6 +19,7 @@ from pydantic import (
 )
 
 RolePermissionName = Literal[
+    "add_reactions",
     "administrator",
     "ban_members",
     "connect_voice",
@@ -198,6 +199,7 @@ class RoleManagementMemberPage(_MemberReadResponse):
 
 
 class MemberPermissionEligibility(_MemberReadResponse):
+    add_reactions: StrictBool
     ban_members: StrictBool
     connect_voice: StrictBool
     create_invites: StrictBool
@@ -219,7 +221,7 @@ class MemberPermissionPresentation(_MemberReadResponse):
 
     scope: Literal["server"]
     explicit_grants: list[RolePermissionName] = Field(
-        max_length=10, description="Complete sorted unique union from all explicit assignments"
+        max_length=11, description="Complete sorted unique union from all explicit assignments"
     )
     is_owner: StrictBool
     is_administrator: StrictBool

@@ -39,6 +39,7 @@ READ_FIELDS = {
     "next_cursor",
 }
 ELIGIBILITY = {
+    "add_reactions",
     "ban_members",
     "connect_voice",
     "create_invites",
@@ -277,7 +278,13 @@ def assert_member_snapshot(state, persisted, target=TARGET, actor="owner"):
         bypass = p["is_owner"] or p["is_administrator"]
         for permission in ELIGIBILITY:
             expected = bypass or permission in union
-            if permission in {"send_messages", "speak", "connect_voice", "manage_messages"}:
+            if permission in {
+                "send_messages",
+                "speak",
+                "connect_voice",
+                "manage_messages",
+                "add_reactions",
+            }:
                 expected = expected and (bypass or "view_channels" in union)
             if active and permission in {"send_messages", "speak"}:
                 expected = False

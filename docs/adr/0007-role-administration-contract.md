@@ -143,6 +143,7 @@ unwrapped object from default selection.
 
 The exact allowlist is:
 
+- add_reactions
 - administrator
 - ban_members
 - connect_voice
@@ -238,10 +239,10 @@ The selected-member `permission_presentation` contains exactly:
 | Field | JSON value |
 | --- | --- |
 | `scope` | Literal `"server"`. |
-| `explicit_grants` | Complete, sorted, unique union from all explicit assignments; at most the ten allowlisted names. |
+| `explicit_grants` | Complete, sorted, unique union from all explicit assignments; at most the eleven allowlisted names. |
 | `is_owner` | Whether the selected membership is the server's current `owner_membership_id`. |
 | `is_administrator` | Whether the complete explicit union contains `administrator`. |
-| `eligibility` | Exactly nine booleans: `ban_members`, `connect_voice`, `create_invites`, `manage_channels`, `manage_messages`, `manage_roles`, `send_messages`, `speak`, and `view_channels`. |
+| `eligibility` | Exactly ten booleans: `add_reactions`, `ban_members`, `connect_voice`, `create_invites`, `manage_channels`, `manage_messages`, `manage_roles`, `send_messages`, `speak`, and `view_channels`. |
 | `restricted_permissions` | Sorted current restrictions, presently `send_messages` and `speak` when muted. |
 | `mute_expires_at` | Nullable UTC expiry; no reason or audit fields. |
 | `evaluated_at` | UTC PostgreSQL instant used for the expiry comparison. |
@@ -256,9 +257,10 @@ administrator grant sets `is_administrator`. Either bypasses ordinary grant
 prerequisites, but a current mute removes `send_messages` and `speak`
 eligibility even for an owner or administrator.
 
-For an ordinary member, `send_messages`, `connect_voice`, `speak`, and
-`manage_messages` eligibility also requires `view_channels`. The remaining
-eligibility fields follow the existing owner/administrator/explicit-grant
+For an ordinary member, eligibility for `send_messages`, `connect_voice`, `speak`,
+`manage_messages`, and `add_reactions` also requires `view_channels`. Reaction
+eligibility does not require `send_messages` and is unaffected by a mute. The
+remaining eligibility fields follow the existing owner/administrator/explicit-grant
 rules. This is a server-level prerequisite presentation, not unconditional
 effective access to every channel or approval of a particular operation.
 Channel kind, resource scope, hierarchy, delegation ceilings, optimistic
@@ -885,3 +887,18 @@ selected-member reads, default selection, permission replacement,
 assignment/removal, and permitted non-default deletion. Later changes to this v1
 contract require coordination with the endpoint owners and direct App consumers
 before they publish an incompatible shape or authorization rule.
+
+## Reaction permission compatibility
+
+`add_reactions` is an explicit grant introduced by migration `0011_add_reactions`;
+neither existing roles nor bootstrap/new-role baseline grants receive it automatically.
+The role object shape is unchanged. Member presentation adds `eligibility.add_reactions`
+and permits the full eleven-name explicit grant union; eligibility still does not
+authorize a particular channel or mutation. Current owner/administrator shortcuts
+apply, and ordinary members require visibility plus the independent reaction grant.
+Temporary mutes continue to restrict only `send_messages` and `speak`.
+
+Existing App validators reject unknown permission names. DIS-322 owns accepting
+`add_reactions` in shared Web/Android role/member contracts before the new grant
+is assigned in communities used by those clients. The Servers implementation can
+ship independently; a new role-permission editor control remains separate work.

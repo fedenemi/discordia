@@ -44,12 +44,12 @@ read-only endpoint for Communications and Notifications. It accepts either a
 single-channel request (`user_id`, `channel_id`, optional `server_id`, and
 optional `permission`) or a visibility page (`user_id`, required `server_id`,
 `limit`, optional `cursor`). Single-channel permissions are `view_channels`,
-`send_messages`, `connect_voice`, and `speak`. Communications subscription and
-history requests omit `server_id`; Servers derives it from the channel and, when
+`send_messages`, `connect_voice`, `speak`, `manage_messages`, and `add_reactions`.
+Communications subscription and history requests omit `server_id`; Servers derives it from the channel and, when
 supplied, enforces that it matches. Servers evaluates current membership,
 ownership, role grants, channel scope, and temporary moderation state for every
 request. A current mute denies `send_messages` and `speak`; it does not deny
-`view_channels` or `connect_voice`.
+`view_channels`, `connect_voice`, or `add_reactions`.
 
 Communications requests `permission: "manage_messages"` before deleting another
 author's message. This decision requires a text channel and current membership.
@@ -59,6 +59,14 @@ administrators bypass role grants, but never membership, server scope, or channe
 kind. Missing resources and denied permissions return the same
 `404 {"allowed": false}` response. Servers decides moderation authority;
 Communications owns message authorship and deletion.
+
+Reaction authorization uses `permission: "add_reactions"` on that same internal
+endpoint. Ordinary members need current membership, `view_channels` and
+`add_reactions`, possibly from different assigned roles, on an active server's
+text channel. Sending permission is unnecessary. Owners and administrators bypass
+the explicit grants, never membership, server scope, suspension/deletion or channel
+kind. Temporary mutes do not restrict reactions. Decisions are current query
+snapshots, not leases; Communications owns storing and delivering reactions.
 
 ## Migrations
 
@@ -128,6 +136,24 @@ including published/failed rows. It never deletes intents to make rollback pass.
 An allowed downgrade removes only the new columns/check and restores the previous
 event vocabulary; names/icons and provider bytes remain. See the
 [media/data contract](docs/contracts/server-settings-media-v1.md#schema-rollout-and-rollback-owned-by-dis-304).
+
+Migration `0011_add_reactions` follows `0010_server_settings` and widens only
+`ck_role_permissions_permission`. It grants nothing to existing roles and leaves
+new-role/bootstrap baseline grants unchanged. `/readyz` requires the exact new
+revision and a validated permission CHECK with the complete eleven-name vocabulary,
+in addition to the existing schema checks. A revision stamp alone is insufficient.
+There are no new environment variables or dependencies.
+
+Drain/stop the old Servers image before migrating, then start the compatible image:
+the old binary requires exactly revision 0010. Deploy Servers before a Communications
+consumer begins requesting `add_reactions`. Web/Android role and member validators
+must accept the new name before granting it in communities used by those clients;
+that App compatibility is owned by DIS-322. The role administration UI is separate.
+
+To roll back, stop writers and explicitly remove every `add_reactions` grant through
+the existing role-permission API before downgrading to `0010_server_settings` and
+starting the old image. Downgrade refuses remaining reaction grants transactionally,
+without deleting them or changing the revision. Prefer forward repair after use.
 
 Generate a revision after adding or changing models:
 
@@ -504,7 +530,7 @@ role's complete explicit grant set. The body has exactly these two fields:
 }
 ```
 
-`permissions` accepts only the allowlisted names: `administrator`,
+`permissions` accepts only the allowlisted names: `add_reactions`, `administrator`,
 `ban_members`, `connect_voice`, `create_invites`, `manage_channels`,
 `manage_messages`, `manage_roles`, `send_messages`, `speak`, and
 `view_channels`. The array is treated as a mathematical set, so input order
@@ -718,10 +744,10 @@ The presentation contains exactly:
 | Field | Meaning |
 | --- | --- |
 | `scope` | Always `"server"`. |
-| `explicit_grants` | The complete sorted, duplicate-free union of grants on all assigned roles, independent of the role-ID page; at most ten names. |
+| `explicit_grants` | The complete sorted, duplicate-free union of grants on all assigned roles, independent of the role-ID page; at most eleven names. |
 | `is_owner` | Whether this current membership is `owner_membership_id`. |
 | `is_administrator` | Whether the member's explicit grant union contains `administrator`. |
-| `eligibility` | Booleans for `ban_members`, `connect_voice`, `create_invites`, `manage_channels`, `manage_messages`, `manage_roles`, `send_messages`, `speak`, and `view_channels`. |
+| `eligibility` | Booleans for `add_reactions`, `ban_members`, `connect_voice`, `create_invites`, `manage_channels`, `manage_messages`, `manage_roles`, `send_messages`, `speak`, and `view_channels`. |
 | `restricted_permissions` | Sorted current restrictions; a mute returns `["send_messages","speak"]`. |
 | `mute_expires_at` | The active mute's UTC expiry, or `null`. |
 | `evaluated_at` | The UTC PostgreSQL instant used to evaluate mute expiry. |
@@ -761,6 +787,7 @@ This selected-member example has two assignments. Both roles grant
     "is_owner": false,
     "is_administrator": false,
     "eligibility": {
+      "add_reactions": false,
       "ban_members": false,
       "connect_voice": false,
       "create_invites": false,
@@ -786,7 +813,7 @@ grant remains in the complete union while the other role still supplies it.
 Current owners and explicit administrators bypass ordinary grant prerequisites.
 A current mute still makes `send_messages` and `speak` ineligible for an owner
 or administrator; the presentation exposes those restrictions and the expiry.
-For ordinary members, `send_messages`, `connect_voice`, `speak`, and
+For ordinary members, `add_reactions`, `send_messages`, `connect_voice`, `speak`, and
 `manage_messages` also require `view_channels`.
 
 Eligibility summarizes server-level grant and mute prerequisites. It does not
@@ -1147,8 +1174,9 @@ is unrevoked and `expires_at` is later than PostgreSQL's current time; no cleanu
 job is required at the deadline.
 
 The restriction applies to text `send_messages` and voice `speak` only.
-`view_channels` and `connect_voice` remain separate decisions, which lets a muted
-member see permitted channels and listen in permitted voice rooms. Publication
+`view_channels`, `connect_voice`, and `add_reactions` remain separate decisions,
+which lets a muted member see permitted channels, listen in permitted voice rooms,
+and react when their grants allow it. Publication
 of `servers.permissions_changed.v1` is implemented, but Communications consumption
 and active connection revalidation belong to DIS-217. Web and Mobile controls
 belong to DIS-218. See the [temporary mute decision](docs/adr/0005-temporary-member-mutes.md).
