@@ -10,9 +10,9 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0009_channel_ordering"
+EXPECTED_DATABASE_REVISION = "0010_server_settings"
 
-SCHEMA_READINESS_QUERY = """
+SCHEMA_READINESS_QUERY = r"""
     SELECT
         (SELECT count(*) = 1 AND min(version_num) = $1
          FROM alembic_version) AS revision_ready,
@@ -54,12 +54,52 @@ SCHEMA_READINESS_QUERY = """
          WHERE conname IN (
              'uq_categories_server_id_position',
              'uq_channels_server_id_category_id_position'
-         )) AS ordering_constraints_ready
+         )) AS ordering_constraints_ready,
+        (SELECT count(*) = 2
+         FROM pg_attribute a
+         LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+         WHERE a.attrelid = to_regclass('public.servers') AND NOT a.attisdropped
+           AND (
+               (a.attname = 'banner_url' AND a.atttypid = 'text'::regtype
+                AND NOT a.attnotnull
+                AND COALESCE(pg_get_expr(d.adbin, d.adrelid), 'NULL::text') = 'NULL::text')
+               OR
+               (a.attname = 'settings_version' AND a.atttypid = 'bigint'::regtype
+                AND a.attnotnull AND pg_get_expr(d.adbin, d.adrelid) = '1')
+           )) AS settings_columns_ready,
+        EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass('public.servers')
+              AND conname = 'ck_servers_settings_version'
+              AND contype = 'c' AND convalidated
+              AND pg_get_expr(conbin, conrelid) = '(settings_version > 0)'
+        ) AS settings_version_ready,
+        EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass('public.community_outbox')
+              AND conname = 'ck_community_outbox_event_type'
+              AND contype = 'c' AND convalidated
+              AND regexp_replace(pg_get_expr(conbin, conrelid), '\s', '', 'g') =
+                  regexp_replace($$((event_type)::text = ANY ((ARRAY[
+                      'servers.membership_changed.v1'::character varying,
+                      'servers.permissions_changed.v1'::character varying,
+                      'servers.channel_deleted.v1'::character varying,
+                      'servers.access_changed.v1'::character varying,
+                      'servers.server_deleted.v1'::character varying,
+                      'servers.settings_changed.v1'::character varying
+                  ])::text[]))$$, '\s', '', 'g')
+        ) AS settings_events_ready
     """
 
 
 async def _database_is_ready(request: Request) -> bool:
-    """Check the expected schema on a disposable, deadline-bound connection."""
+    """Check the migration and required schema on a disposable bounded connection.
+
+    A revision stamp alone cannot prove compatible columns or validated checks.
+    Catalog checks keep forged or partially provisioned settings schemas unready.
+    Dependency failures become a safe 503; terminating the probe connection in
+    every path also bounds cleanup when PostgreSQL is unresponsive.
+    """
     settings: Settings = request.app.state.settings
     timeout = settings.health.readiness_timeout_seconds
     database = settings.database
@@ -90,24 +130,7 @@ async def _database_is_ready(request: Request) -> bool:
             # cancels asyncpg's pending command-cancellation task, if present.
             connection.terminate()
 
-    if result is None:
-        return False
-    (
-        revision_ready,
-        schema_ready,
-        visibility_index_ready,
-        category_name_unique_ready,
-        member_mutes_index_ready,
-        ordering_constraints_ready,
-    ) = result
-    return bool(
-        revision_ready
-        and schema_ready
-        and visibility_index_ready
-        and category_name_unique_ready
-        and member_mutes_index_ready
-        and ordering_constraints_ready
-    )
+    return result is not None and all(result)
 
 
 @router.get("/livez")
