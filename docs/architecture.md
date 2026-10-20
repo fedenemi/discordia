@@ -124,6 +124,40 @@ not decide hierarchy or target state and cannot authorize a command. The ban
 service rechecks those facts at execution time; role-management authority alone
 does not provide ban capability. Fresh navigation rechecks membership and grants.
 
+### Settings reads and name saves
+
+`community/settings_router.py` owns strict name/keep-only JSON/multipart parsing;
+every file or non-keep media action rejects the whole request. The
+[implementation guide](server-settings.md) describes availability and verification;
+the [canonical settings contract](adr/0010-server-settings-contract.md) remains
+the complete media/live target and save-to-refresh diagram.
+
+`community/settings.py` authorizes current owner/administrator reads inside the
+existing read-only repeatable-read scope. Saves reuse the ordering repository's
+active-server lock and refresh before current membership, owner/grant and revision
+checks. This root fence serializes with role writers, ownership acceptance,
+departure/ban, suspension and deletion. Authorization precedes revision checks,
+which precede no-op recognition. A cached hint or pre-wait ORM fact is no lease.
+
+`community/settings_repository.py` stages a real rename, timestamp, one settings
+revision increment and one minimal `servers.settings_changed.v1` intent. The
+service commits once before returning complete settings. Checked no-ops write
+nothing; a confirmed failed flush/commit rolls back data and intent together.
+Lost commit acknowledgement requires read-based reconciliation. Access/order
+revisions and imagery remain unchanged. The outbox access column retains the
+current access revision; only its payload versions settings.
+
+Navigation computes `can_manage_server_settings` from the same current owner/admin
+snapshot, independently of channel visibility and mutes. Membership-only internal
+navigation admission selects its settings revision in the same statement as the
+membership and access revision. Communications' compatibility parser accepts this
+additive field without changing navigation authority or controls.
+
+The common publisher selects settings intents with envelope-only time and stable
+retry identity. HTTP success reports the local commit only. Full settings consumers
+and media/client support remain rollout prerequisites; parser compatibility is
+not settings delivery. Reuse the canonical diagram rather than duplicating it.
+
 ### Staff suspension
 
 `POST /api/v1/servers/{server_id}/suspension` and
@@ -263,10 +297,9 @@ membership and grants when the request is handled.
 ## Server creation and icon storage
 
 The [server settings v1 contract](adr/0010-server-settings-contract.md) defines
-the future settings policy, HTTP and multi-server live metadata boundary. It
-reuses this storage ownership and the server mutation fence, with an independent
-settings revision. Settings endpoints, outbox production and Communications/App
-consumers are not implemented by that documentation decision. The contract is
+settings policy, HTTP and multi-server live metadata boundary. Name saves reuse
+this storage ownership and mutation fence with an independent revision. Media
+saves and Communications/App settings delivery remain pending. The contract is
 the canonical save-to-refresh sequence and names each implementation owner.
 
 Creation acknowledgements, member server-list items and detail's nested server
@@ -280,9 +313,9 @@ and membership/role discovery shapes do not gain image/settings fields.
 The independent settings revision never replaces `access_version` or
 `order_version`. Terminal deletion clears both stored image references in its
 existing fenced transaction without provider deletion or a settings-revision
-reset. The wider outbox constraint admits `servers.settings_changed.v1`, but
-does not enable production/publication. Mutation and live-delivery owners remain
-those named by the settings contract.
+reset. The wider outbox constraint admits `servers.settings_changed.v1`; name saves
+stage it and the existing worker selects it. Live-delivery owners and production
+rollout requirements remain those named by the settings contract.
 
 `POST /api/v1/servers` accepts the existing JSON body and an optional multipart
 form containing `name`, `request_id`, and an icon file. The multipart form
@@ -994,7 +1027,8 @@ is deliberately asynchronous. The retained operation closes only after matching
 [the terminal server deletion decision](adr/0008-server-deletion-events.md).
 
 The shared publisher sends `servers.membership_changed.v1` and
-`servers.permissions_changed.v1`. Application lifespan starts the integrated
+`servers.permissions_changed.v1`, plus the envelope-only-time
+`servers.settings_changed.v1`. Application lifespan starts the integrated
 worker only when the existing RabbitMQ settings are present. It claims due
 mapped rows, canonicalizes payload timestamps, and publishes with persistent,
 mandatory routing and publisher confirms; failed attempts remain eligible for a
