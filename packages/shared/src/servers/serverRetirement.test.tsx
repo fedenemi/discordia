@@ -97,6 +97,45 @@ it('merges live metadata without restoring a terminal list entry or selected det
   expect(hook.result.current.selected.accessDenied).toBe(true);
 });
 
+it('does not seed a replacement login metadata cache from the previous discovery page', async () => {
+  const pending = deferred<ServerPage>();
+  const baseline = { ...detail, settingsVersion: '7' };
+  const adapter = {
+    ...mockServersAdapter,
+    list: vi
+      .fn()
+      .mockResolvedValueOnce({ servers: [baseline], nextCursor: null })
+      .mockReturnValue(pending.promise),
+  };
+  const wrapper = ({ children }: PropsWithChildren) =>
+    createElement(ServerMetadataSessionProvider, { adapter }, children);
+  const hook = renderHook(
+    () => ({
+      list: useServerList(adapter),
+      metadata: useServerMetadataSession(),
+    }),
+    { wrapper },
+  );
+  await settle();
+  expect(
+    hook.result.current.metadata.observations[serverId]?.data,
+  ).toBeTruthy();
+  await settle(() =>
+    setActiveSession({
+      ...session,
+      identity: {
+        ...session.identity,
+        userId: 'replacement-user',
+        sessionId: 'replacement-login',
+      },
+    }),
+  );
+  expect(hook.result.current.list.data).toEqual([]);
+  expect(
+    hook.result.current.metadata.observations[serverId]?.data,
+  ).toBeUndefined();
+});
+
 it('filters late pages, repairs pagination and survives route remounts for the same login', async () => {
   const more = deferred<ServerPage>();
   const refresh = deferred<ServerPage>();

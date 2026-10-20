@@ -223,16 +223,15 @@ export function useServerList(adapter: ServersAdapter = mockServersAdapter) {
     reads,
     dispatch,
   );
+  // Capture page ownership during render: the read effect updates its ref before
+  // the reset dispatch renders, so consulting that ref later could expose old pages.
+  const current = reads.key === key;
   useEffect(() => {
-    if (reads.key === key)
-      state.data.forEach((value) => coordinator?.observe(value));
-  }, [coordinator, state.data, key, reads]);
+    if (current) state.data.forEach((value) => coordinator?.observe(value));
+  }, [coordinator, state.data, current]);
   return {
-    ...(reads.key === key ? state : initialServerList),
-    data:
-      reads.key === key
-        ? visibleServers(state.data, observations, terminal)
-        : [],
+    ...(current ? state : initialServerList),
+    data: current ? visibleServers(state.data, observations, terminal) : [],
     /** Departure repairs the cursor but permits rejoin; terminal filtering lives
      * separately in the logical login and applies to every later page. */
     remove: useCallback(
