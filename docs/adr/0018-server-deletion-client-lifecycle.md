@@ -4,7 +4,8 @@
 
 Agreed client contract for [DIS-303](https://linear.app/discordia-is2/issue/DIS-303)
 and [DIS-25](https://linear.app/discordia-is2/issue/DIS-25) CA1–CA3. The interfaces
-below describe future Shared exports; this ADR does not implement them.
+below are implemented Shared exports. Shared transport and lifecycle are implemented
+in `serverDeletion.ts`, `gatewayServerDeletionAdapter.ts` and `useServerDeletion.ts`.
 [DIS-311](https://linear.app/discordia-is2/issue/DIS-311) owns Shared transport,
 validation and state. [DIS-312](https://linear.app/discordia-is2/issue/DIS-312) owns
 both platform presentations, storage adapters and resource effects, with separate
@@ -12,7 +13,7 @@ browser and rebuilt Android APK evidence.
 
 The [owner API v1](../../../discordia-servers/docs/adr/0008-server-deletion-events.md#agreed-owner-api-v1--awaiting-dis-310)
 is authoritative for HTTP, authorization, normalization, audit and purge semantics.
-Its agreed documentation is in DIS-302; new routes await DIS-310. Existing staff
+Its agreed documentation is in DIS-302; new routes require DIS-310's backend implementation. Existing staff
 DELETE, events and receipts retain that contract. Client code calls only Gateway.
 
 ## Decision and alternatives
@@ -37,7 +38,7 @@ requiring the user to save and enter a UUID was rejected. Persist only server UU
 never confirmation text, names, tokens, event IDs, timestamps or operation results.
 References support explicit reads, not a retry queue or a deletion history service.
 
-## Future Shared interfaces
+## Shared interfaces
 
 These examples use screen-facing camelCase. The adapter alone maps the six-field
 wire operation to this discriminated result. UUIDs and timestamps are validated
@@ -86,7 +87,7 @@ export type ServerDeletionRecoveryStore = Readonly<{
 }>;
 ```
 
-Add `deletion?: ServerDeletionAdapter` to the existing `ServersAdapter`; absence
+The existing `ServersAdapter` exposes `deletion?: ServerDeletionAdapter`; absence
 means this capability is not configured, not that the user lacks ownership. Reuse
 its current authorization function and `membership.current`/`open` reads. Do not
 make unrelated fixtures implement deletion or change the staff transport.
@@ -343,7 +344,15 @@ Mermaid syntax and claims against current source, plus the repository's required
 validation/audit/Web image checks. Passing checks here proves documentation and
 baseline compatibility, not availability of owner routes or deletion UI.
 
-DIS-311 adds adapter/hook/race tests with the implementation. DIS-312 must prove
+DIS-311 includes adapter/hook/race tests with the implementation. The login-scoped
+terminal store is independent of persisted recovery references: list pages filter
+its exclusions, navigation refuses excluded reads/watches, and the notification
+provider removes matching scopes through its existing coordinator and filters
+subsequent registrations. The reference preparation/cleanup slot is serialized per
+account/server across storage replacement; concrete platform stores still serialize account-wide writes.
+This preserves old unresolved references without adding a command retry queue.
+
+DIS-312 must prove
 both platform flows, reload/restart absence, recovery, delayed cleanup and scoped
 text/voice teardown through real Gateway. Record actual browser and rebuilt APK
 device/emulator identities separately from bundle exports, and correlate backend
