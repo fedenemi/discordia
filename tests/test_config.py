@@ -21,6 +21,7 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("DATABASE_PASSWORD", "not-a-real-secret")
     monkeypatch.setenv("AUTH_PRIVATE_KEY_PATH", "/run/secrets/users-auth-private")
     monkeypatch.setenv("AUTH_KEY_ID", "users-key-1")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "learner.apps.googleusercontent.com")
     monkeypatch.setenv("AUTH_PASSWORD_VERIFY_CONCURRENCY", "3")
     monkeypatch.setenv(
         "AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS",
@@ -44,6 +45,7 @@ def test_settings_reads_nested_environment(monkeypatch: pytest.MonkeyPatch) -> N
     assert settings.database.password.get_secret_value() == "not-a-real-secret"
     assert settings.auth.private_key_path.as_posix() == "/run/secrets/users-auth-private"
     assert settings.auth.key_id == "users-key-1"
+    assert settings.google.client_id == "learner.apps.googleusercontent.com"
     assert settings.auth.access_token_ttl_seconds == 900
     assert settings.auth.session_ttl_seconds == 604800
     assert settings.auth.password_verify_concurrency == 3

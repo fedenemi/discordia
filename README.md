@@ -333,3 +333,12 @@ TEST_DATABASE_ENV_FILE=../discordia-infra/.env.test \
 RABBITMQ_TEST_ENV_FILE=../discordia-infra/.env.test \
 uv run pytest tests/integration/test_recovery_rabbitmq.py
 ```
+
+## Google login
+
+Optional Google login reuses the normal session lifecycle. Configure the public
+`GOOGLE_CLIENT_ID`, apply migration `0002_federated_identity`, and register client
+origins/package signing information with Google. A first link to an existing
+account requires its Discordia password; email recovery can also establish a
+Google-only account's first password. See the [HTTP contract and setup](docs/google-login.md)
+and [short decision record](docs/adr/0011-google-login-and-account-linking.md).

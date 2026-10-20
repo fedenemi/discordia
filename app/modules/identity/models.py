@@ -57,7 +57,7 @@ class User(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     email: Mapped[str] = mapped_column(String(254))
-    password_hash: Mapped[str] = mapped_column(Text)
+    password_hash: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16), server_default="active")
     is_staff: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     security_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
@@ -125,6 +125,52 @@ class Session(Base):
     refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revocation_reason: Mapped[str | None] = mapped_column(String(32))
+
+
+class FederatedIdentity(Base):
+    """Link Google's stable subject to one Users-owned account.
+
+    Email is used only for the initial ownership decision, never as the lasting
+    provider identifier. Unique constraints protect simultaneous first logins and
+    prevent silently replacing an account's previously linked Google identity.
+    """
+
+    __tablename__ = "federated_identities"
+    __table_args__ = (
+        UniqueConstraint("provider", "subject", name="uq_federated_identity_subject"),
+        UniqueConstraint("user_id", "provider", name="uq_federated_identity_user"),
+        CheckConstraint("provider = 'google'", name="provider"),
+        CheckConstraint("length(subject) > 0", name="subject_nonempty"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    provider: Mapped[str] = mapped_column(String(16))
+    subject: Mapped[str] = mapped_column(String(255))
+
+
+class FederatedLoginAttempt(Base):
+    """Retain a short-lived nonce until one successful session consumes it.
+
+    The client keeps the random challenge in memory; only its SHA-256 hex digest
+    is persisted and sent to Google as the nonce. A proof therefore cannot redeem
+    itself without the original challenge. Consumption shares the account/session
+    transaction, so rollback leaves the attempt available until its fixed expiry.
+    """
+
+    __tablename__ = "federated_login_attempts"
+    __table_args__ = (
+        CheckConstraint("length(nonce) = 64", name="nonce_length"),
+        CheckConstraint(
+            "expires_at > created_at AND expires_at <= created_at + interval '5 minutes'",
+            name="expiry",
+        ),
+        Index("ix_federated_login_attempts_expiry", "expires_at"),
+    )
+
+    nonce: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class PasswordResetToken(Base):

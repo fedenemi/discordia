@@ -46,6 +46,19 @@ from app.modules.identity.administration.service import (
     InvalidUserListCursorError,
     StaffRequiredError,
 )
+from app.modules.identity.federation.google import GoogleIdentityVerifier
+from app.modules.identity.federation.repository import SqlAlchemyFederationUnitOfWork
+from app.modules.identity.federation.router import federation_error_handler
+from app.modules.identity.federation.router import router as federation_router
+from app.modules.identity.federation.service import (
+    FederatedLinkRequiredError,
+    FederatedRegistrationRequiredError,
+    FederationConflictError,
+    FederationUnavailableError,
+    GoogleChallengeService,
+    GoogleLoginService,
+    InvalidFederatedProofError,
+)
 from app.modules.identity.passwords import WeakPasswordError
 from app.modules.identity.recovery.publisher import RecoveryPublisherWorker
 from app.modules.identity.recovery.publisher_repository import (
@@ -174,6 +187,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         password_processor = Argon2PasswordProcessor(
             resolved_settings.auth.password_verify_concurrency
         )
+        federation_repository = SqlAlchemyFederationUnitOfWork(session_factory)
+        application.state.google_challenge_service = GoogleChallengeService(federation_repository)
+        application.state.google_login_service = GoogleLoginService(
+            unit_of_work=federation_repository,
+            verifier=GoogleIdentityVerifier(resolved_settings.google.client_id),
+            password_verifier=password_processor,
+            refresh_credential_issuer=refresh_credential_issuer,
+            access_token_issuer=access_token_issuer,
+            session_ttl_seconds=resolved_settings.auth.session_ttl_seconds,
+        )
         application.state.login_service = LoginService(
             unit_of_work=SqlAlchemyLoginUnitOfWork(session_factory),
             password_verifier=password_processor,
@@ -275,9 +298,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(identity_registration_router)
     application.include_router(identity_recovery_router)
     application.include_router(identity_router)
+    application.include_router(federation_router)
     application.include_router(profile_router)
     application.include_router(identity_administration_router)
     application.include_router(identity_internal_router)
+    for error_type in (
+        InvalidFederatedProofError,
+        FederationUnavailableError,
+        FederatedLinkRequiredError,
+        FederatedRegistrationRequiredError,
+        FederationConflictError,
+    ):
+        application.add_exception_handler(error_type, federation_error_handler)
     application.add_exception_handler(StaffRequiredError, staff_required_handler)
     application.add_exception_handler(
         AdministrativeAccountNotFoundError, administrative_account_not_found_handler

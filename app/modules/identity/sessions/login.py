@@ -25,7 +25,7 @@ class AuthenticationCandidate:
     """Carry detached security state for the post-hash race check."""
 
     user_id: UUID
-    password_hash: str
+    password_hash: str | None
     status: str
     security_version: int
     is_staff: bool

@@ -260,3 +260,32 @@ that transaction's snapshot before releasing the lock; an empty PATCH is read-on
 Cloudinary receives credentials per operation, with bounded worker concurrency
 and socket deadlines. Pillow validates uploaded content before external writes.
 See [ADR 0008](adr/0008-profile-updates-and-avatar-storage.md).
+
+## Google identity and session establishment
+
+`identity/federation` owns single-use challenges, verified Google identity and
+first-link policy. Its service proves the existing account's password before
+linking and rechecks security state under the existing account-first lock order.
+New accounts have no password hash. It reuses the existing session issuers,
+delivery and lifecycle; provider tokens are never stored. The Google adapter
+fetches only Google's public signing keys outside database transactions.
+
+```mermaid
+sequenceDiagram
+    participant C as Web or Android
+    participant U as Users through Gateway
+    participant G as Google sign-in
+    participant DB as Users PostgreSQL
+    C->>U: Request login challenge
+    U->>DB: Store nonce digest and five-minute expiry
+    U-->>C: Challenge and nonce
+    C->>G: Sign in with nonce
+    G-->>C: Signed identity proof
+    C->>U: Proof, challenge, optional first-link password
+    U->>U: Verify Google proof and any required password
+    U->>DB: Recheck account; commit link, consumed challenge and session
+    U-->>C: Normal Discordia session
+```
+
+[ADR 0011](adr/0011-google-login-and-account-linking.md) records alternatives and
+[Google login](google-login.md) defines the public contract and configuration.

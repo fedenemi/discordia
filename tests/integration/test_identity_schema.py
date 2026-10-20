@@ -206,7 +206,8 @@ async def test_database_constraint_names_match_mapped_names(
                     WHERE schema_record.nspname = 'public'
                       AND table_record.relname IN (
                           'users', 'profiles', 'sessions', 'password_reset_tokens',
-                          'account_actions', 'identity_outbox'
+                          'account_actions', 'identity_outbox',
+                          'federated_identities', 'federated_login_attempts'
                       )
                       AND constraint_record.contype IN ('c', 'f')
                     """
