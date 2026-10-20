@@ -1,5 +1,63 @@
 # Server UI handoff
 
+## Shared server settings and visible metadata
+
+`ServersAdapter.settings` provides cancellable `readSettings` and
+`updateSettings` operations through Gateway. Shared validates complete results,
+lossless decimal revisions and explicit image keep/replace/remove operations.
+Name/removal saves use JSON; replacements use multipart. Web appends Blobs and
+Android appends Expo Files. Creation retains its original input and replay rules.
+An older backend may omit banner/revision fields on ordinary reads: no banner
+is displayed and no write revision is invented. Missing settings capability is false.
+
+`useServerSettings(serverId, adapter, canManageServerSettings)` owns the baseline,
+draft, validation, pending/dirty state, conflict and read recovery. Capability is
+presentation only; opening reads fresh authorized settings and Servers checks every
+write. `setImage(field, upload)` replaces, `setImage(field)` explicitly removes,
+and `discardImage(field)` returns to keep. Picker cancellation makes no call;
+`rejectImage` blocks saving until replacement or discard. Platforms own decoded
+image inspection, banner cropping and preview resource cleanup. The shared pure
+dimension validator implements the banner output limits, without decoding bytes.
+
+A newer observation preserves a dirty draft and its original baseline. `reload`
+explicitly discards/rebases from a fresh authorized read. A lost, cancelled or
+malformed save result sets uncertainty and blocks resubmission; `reconcile` reads
+without discarding the draft, then explicit reload permits a new edit. Matching
+values do not identify the actor who saved them. There is no automatic PATCH retry.
+An acknowledged save immediately updates metadata; `acknowledged` remains separate
+from `refreshError`/`refreshStale` if the subsequent detail read fails. Settings
+HTTP attempts have a 15-second deadline through complete body validation.
+
+`ServerMetadataSessionProvider` owns one coordinator per app session. Rails retain
+the IDs they actually render, including unopened entries; selected detail views
+retain their server independently. Web search releases filtered-out scopes. Each
+scope remains subscribed until its last consumer releases it. Settings sockets
+carry batches of 100 IDs, partitioning beyond 500 IDs into more sockets. HTTP
+detail refreshes are serialized per scope, capped at eight concurrent reads, and
+coalesce notices received during a read. Revision floors prevent old pages or
+late responses from overwriting acknowledgements, including removed imagery.
+An older snapshot gets one immediate follow-up; if it still cannot cover the
+observed revision, metadata stays stale for lifecycle/manual recovery rather than
+entering a read loop.
+
+This feed is independent of unread state and channel-navigation authority. It
+replaces metadata on matching list/sidebar/detail views without replacing channels
+or paging cursors. Denial withdraws protected observations; temporary failure
+retains stale values. Browser visibility and Android AppState suspend sockets;
+return/focus, reconnect and manual retry reconcile through current reads. Reconnect
+delays are 1, 2, 4, then 30 seconds, with a ten-second ready deadline. These timers
+reconnect sockets and never poll HTTP. Token renewal preserves logical editor
+identity, while account/session replacement retires old callbacks and observations.
+
+The canonical HTTP/live and media contracts are linked below. Matching contract
+source is Servers `chore/DIS-301` revision
+`69e54925231b339e8b7938fe107244703cf1df08`. Fixture, hook and platform-wiring tests
+validate the client boundary. Runtime settings APIs and cross-instance live delivery
+still require DIS-304/305/306 and the Communications settings provider. The editor
+screens and adjustable crop controls remain DIS-308; no complete DIS-36 or installed
+Android settings acceptance is claimed from exports. App environment variables,
+migrations and runtime dependencies added for this boundary: **None**.
+
 DIS-119 (Web) and DIS-120 (Android) deliver the presentation slice of DIS-23.
 Screens list, create and open servers through `ServersAdapter` in the shared
 package. The adapter is a screen-facing interface, not a public HTTP contract.
