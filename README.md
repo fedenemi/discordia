@@ -84,10 +84,13 @@ Verification handoff.
 The [agreed owner-deletion API](../discordia-servers/docs/adr/0008-server-deletion-events.md#agreed-owner-api-v1--awaiting-dis-310)
 defines explicit owner confirmation, a stable operation with a lossless revision,
 and requester/current-staff status recovery after membership removal. Backend
-routes await DIS-310; App deletion types, state and screens are not implemented by
-this documentation. The [shared deletion lifecycle contract](docs/adr/0018-server-deletion-client-lifecycle.md)
-defines confirmation, account-scoped recovery references and existing resource-owner
-cleanup for both platforms; runtime Shared and platform work remains DIS-311/DIS-312.
+routes require DIS-310. Shared implements the optional `ServersAdapter.deletion`
+capability and `useServerDeletion`, including save-before-POST recovery references
+and login-scoped terminal filtering in existing resource owners. The [shared
+deletion lifecycle contract](docs/adr/0018-server-deletion-client-lifecycle.md)
+defines these interfaces and the cleanup boundary. Platform controls, concrete
+storage adapters, routing and media effects remain DIS-312; existing mock adapters
+may omit deletion.
 Accepted local deletion remains distinct from completed remote purge, and uncertain
 responses must be reconciled by read-only recovery without automatic destructive retries.
 
