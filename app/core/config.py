@@ -144,6 +144,25 @@ class AuthenticationSettings(BaseModel):
         )
 
 
+class GoogleSettings(BaseModel):
+    """Opt into Google proof verification using one public Web OAuth client ID.
+
+    Web and Android request tokens for this server audience. An empty ID disables
+    federation without changing existing login. No Google API access or client
+    secret is needed because Users verifies ID tokens rather than exchanging codes.
+    """
+
+    client_id: str = Field(default="", max_length=255)
+
+    @field_validator("client_id")
+    @classmethod
+    def require_google_client_id(cls, value: str) -> str:
+        """Reject endpoints or secrets accidentally supplied where a public ID belongs."""
+        if value and re.fullmatch(r"[A-Za-z0-9_-]+\.apps\.googleusercontent\.com", value) is None:
+            raise ValueError("Google client ID must be a Google OAuth application ID")
+        return value
+
+
 class CloudinarySettings(BaseModel):
     """Constrain the avatar storage provider's credentials and upload policy.
 
@@ -407,6 +426,7 @@ class Settings(BaseSettings):
     gateway: GatewayIngressSettings = Field(default_factory=GatewayIngressSettings)
     internal_service: InternalServiceSettings = Field(default_factory=InternalServiceSettings)
     auth: AuthenticationSettings = Field(default_factory=AuthenticationSettings)
+    google: GoogleSettings = Field(default_factory=GoogleSettings)
     recovery: RecoverySettings = Field(default_factory=RecoverySettings)
     rabbitmq: RabbitMqSettings = Field(default_factory=RabbitMqSettings)
     recovery_publisher: RecoveryPublisherSettings = Field(default_factory=RecoveryPublisherSettings)

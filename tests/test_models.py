@@ -11,6 +11,8 @@ EXPECTED_TABLES = {
     "account_actions",
     "identity_outbox",
     "user_blocks",
+    "federated_identities",
+    "federated_login_attempts",
 }
 
 
@@ -28,7 +30,7 @@ def test_every_internal_user_reference_restricts_physical_deletion() -> None:
         if isinstance(constraint, ForeignKeyConstraint)
     ]
 
-    assert len(foreign_keys) == 8
+    assert len(foreign_keys) == 9
     assert {constraint.ondelete for constraint in foreign_keys} == {"RESTRICT"}
     assert {
         element.target_fullname for constraint in foreign_keys for element in constraint.elements
