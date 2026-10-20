@@ -85,9 +85,11 @@ The [agreed owner-deletion API](../discordia-servers/docs/adr/0008-server-deleti
 defines explicit owner confirmation, a stable operation with a lossless revision,
 and requester/current-staff status recovery after membership removal. Backend
 routes await DIS-310; App deletion types, state and screens are not implemented by
-this documentation. DIS-303 owns their shared lifecycle contract. Accepted local
-deletion remains distinct from completed remote purge, and uncertain responses
-must be reconciled by read-only recovery without automatic destructive retries.
+this documentation. The [shared deletion lifecycle contract](docs/adr/0018-server-deletion-client-lifecycle.md)
+defines confirmation, account-scoped recovery references and existing resource-owner
+cleanup for both platforms; runtime Shared and platform work remains DIS-311/DIS-312.
+Accepted local deletion remains distinct from completed remote purge, and uncertain
+responses must be reconciled by read-only recovery without automatic destructive retries.
 
 Shared role types, validation, the Gateway adapter, catalog display merge
 helper and hooks support role catalogs, role creation, future-join selection,
