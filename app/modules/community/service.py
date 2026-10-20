@@ -205,9 +205,12 @@ async def get_server_navigation_access_decision(
     facts = await repository.find_navigation_membership(session, request.user_id, request.server_id)
     if facts is None:
         return None
-    server_id, membership_id, revision = facts
+    server_id, membership_id, revision, settings_revision = facts
     return ServerNavigationAccessResponse(
-        server_id=server_id, membership_id=membership_id, access_version=str(revision)
+        server_id=server_id,
+        membership_id=membership_id,
+        access_version=str(revision),
+        settings_version=str(settings_revision),
     )
 
 
@@ -295,6 +298,7 @@ def _build_navigation_response(
         or "administrator" in permissions
         or {"view_channels", "manage_messages"} <= permissions,
         can_ban_members=is_owner or bool(permissions & {"administrator", "ban_members"}),
+        can_manage_server_settings=is_owner or "administrator" in permissions,
     )
 
 
