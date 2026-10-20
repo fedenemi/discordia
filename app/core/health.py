@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from fastapi import APIRouter, Request, status
@@ -16,6 +17,7 @@ from app.db.migrations.constants import (
     REQUIRED_COLLECTIONS,
     SCHEMA_MIGRATIONS_COLLECTION,
 )
+from app.db.migrations.versions.v0004_message_search import SEARCH_INDEXES
 
 router = APIRouter(tags=["health"])
 logger = logging.getLogger(__name__)
@@ -67,7 +69,50 @@ async def _schema_readiness_problem(database: AsyncDatabase[dict[str, Any]]) -> 
     except OperationFailure as error:
         return _command_failure("migration_history", error)
     expected = [{"version": version} for version in EXPECTED_SCHEMA_VERSIONS]
-    return None if migrations == expected else "schema"
+    if migrations != expected:
+        return "schema"
+    return await _search_index_readiness_problem(database)
+
+
+async def _search_index_readiness_problem(database: AsyncDatabase[dict[str, Any]]) -> str | None:
+    """Inspect hinted query plans with the runtime role's existing find privilege.
+
+    Runtime identities deliberately cannot list indexes. Explain uses the same
+    authorization as find, and a null server key cannot match valid UUID-owned
+    messages. Named hints reject missing/hidden indexes; plan facts reject a
+    replaced key order, unique, sparse, or partial definition. No message body is
+    read or logged and the outer readiness deadline bounds these probes.
+    """
+    try:
+        for name, keys in SEARCH_INDEXES.items():
+            plan = (
+                await database["messages"]
+                .find({"server_id": None}, {"_id": 1})
+                .hint(name)
+                .limit(1)
+                .explain()
+            )
+            pending = [plan["queryPlanner"]["winningPlan"]]
+            matched = False
+            while pending:
+                node = pending.pop()
+                if not isinstance(node, Mapping):
+                    continue
+                if node.get("indexName") == name:
+                    matched = list(node.get("keyPattern", {}).items()) == keys and not any(
+                        node.get(flag, False) for flag in ("isUnique", "isSparse", "isPartial")
+                    )
+                pending.extend(value for value in node.values() if isinstance(value, Mapping))
+                pending.extend(
+                    child for value in node.values() if isinstance(value, list) for child in value
+                )
+            if not matched:
+                return "schema"
+    except OperationFailure as error:
+        if error.code == 2:
+            return "schema"
+        return _command_failure("search_indexes", error)
+    return None
 
 
 async def _probe_mongodb(settings: Settings) -> str | None:

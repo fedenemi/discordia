@@ -39,6 +39,7 @@ from app.db.migrations.versions.v0003_server_deletion import (
     MESSAGE_OUTBOX_VALIDATOR as SERVER_DELETION_OUTBOX_VALIDATOR,
 )
 from app.db.migrations.versions.v0003_server_deletion import SERVER_STREAMS_VALIDATOR
+from app.db.migrations.versions.v0004_message_search import SEARCH_INDEXES
 from app.modules.messages.documents import published_purge_after
 from app.modules.messages.schemas import MessageResult
 
@@ -228,6 +229,9 @@ async def test_migration_is_repeatable_and_definitions_match(
         name: (*INDEXES.get(name, ()), *SERVER_DELETION_INDEXES.get(name, ()))
         for name in REQUIRED_COLLECTIONS
     }
+    expected_index_sets["messages"] += tuple(
+        {"name": name, "keys": keys} for name, keys in SEARCH_INDEXES.items()
+    )
     for collection_name, expected_indexes in expected_index_sets.items():
         current = await database[collection_name].index_information()
         assert set(current) == {"_id_", *(str(index["name"]) for index in expected_indexes)}

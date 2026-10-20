@@ -107,6 +107,7 @@ def test_message_migrations_are_discovered_in_order() -> None:
     assert [migration.version for migration in migrations] == [
         "0001_message_storage",
         "0002_message_mutations",
+        "0003_server_deletion",
         EXPECTED_SCHEMA_VERSION,
     ]
 

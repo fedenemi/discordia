@@ -64,13 +64,18 @@ old messages. Legacy rows read as revision zero. Version `0003_server_deletion`
 creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
-identity before deploying this service version; `/readyz` requires all three recorded
-versions and all four collections. The migration command in a developer
-shell affects only the MongoDB database named by that shell's settings. Merging a
-branch does not run it.
+identity before deploying this service version; `/readyz` requires all four recorded
+versions (including `0004_message_search`) and all four collections. Version
+`0004_message_search` adds only the two compound message-search indexes; it does
+not add fields or rewrite messages. Readiness also requires their usable query
+plans. See the [search rollout](docs/message-search.md#storage-and-rollout) for
+the coordinated replacement and forward-only recovery requirement. The migration
+command in a developer shell affects only the MongoDB database named by that
+shell's settings. Merging a branch does not run it.
 
-This version requires a coordinated service replacement. The previous API version
-does not recognize `0003_server_deletion` and becomes unready once it is recorded.
+Upgrading from a pre-server-deletion API requires a coordinated service replacement.
+Such an older API does not recognize `0003_server_deletion` and becomes unready
+once it is recorded.
 For local Infra Compose, schedule a maintenance window, build the reviewed images,
 stop both old `communications` instances, run the updated MongoDB bootstrap once to
 grant the runtime identity CRUD on `server_streams`, run exactly one fresh
@@ -311,6 +316,15 @@ restore purged data.
 
 See `docs/architecture.md` and `docs/adr/0001-peer-to-peer-webrtc.md` before
 adding real-time behavior.
+
+## Server message search
+
+Authenticated members can search text-channel messages by literal text, author,
+or both through `GET /api/v1/messages/servers/{server_id}/search`. Each page
+uses current Servers visibility and returns newest-first results with an opaque
+cursor. See the [search v1 contract](docs/message-search.md) for the minimal
+response, matching semantics, permission checks, index migration and runtime proof.
+Web/Android integration consumes this backend contract separately.
 
 ## Tests
 
