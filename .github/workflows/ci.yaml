@@ -115,6 +115,7 @@ jobs:
           tests/integration/test_unread_fanout.py
           tests/integration/test_realtime_fanout.py
           tests/integration/test_navigation_fanout.py
+          tests/integration/test_settings_fanout.py
 
       - name: Build runtime image
         run: docker build --tag discordia-communications:ci .
