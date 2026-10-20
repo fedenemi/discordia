@@ -81,6 +81,8 @@ async def icon_client(settings, monkeypatch, icon_origin, request):
             id=uuid4(),
             name=name,
             icon_url=icon_url,
+            banner_url=None,
+            settings_version=1,
             owner_membership_id=uuid4(),
             default_role_id=uuid4(),
             order_version=1,
