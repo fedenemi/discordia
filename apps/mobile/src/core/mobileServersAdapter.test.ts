@@ -108,6 +108,31 @@ function createdResponse() {
 }
 
 describe('Expo-native server multipart composition (DIS-265)', () => {
+  it('serializes settings icon/banner replacements with the installed Expo converter', async () => {
+    nativeFormData();
+    const { createMobileSettingsMultipart } = await import('./mobileServersAdapter');
+    const upload = {
+      kind: 'native' as const,
+      uri: 'file:///banner.png',
+      fileName: 'banner.png',
+      mimeType: 'image/png',
+      size: 16,
+    };
+    const form = createMobileSettingsMultipart({
+      settingsVersion: '9007199254740993',
+      name: 'Group',
+      icon: { action: 'remove' },
+      banner: { action: 'replace', upload },
+    });
+    const multipart = await convertFormData(form);
+    const body = new TextDecoder().decode(multipart.body);
+    expect(body).toContain('name="settings_version"\r\n\r\n9007199254740993');
+    expect(body).toContain('name="icon_action"\r\n\r\nremove');
+    expect(body).toContain('name="banner_action"\r\n\r\nreplace');
+    expect(body).toContain('name="banner"; filename="banner.png"');
+    expect(body).toContain('native-icon-bytes');
+    expect(body).not.toContain('file:///');
+  });
   it('exposes the installed serializer rejection of the previous URI-object transport', async () => {
     nativeFormData();
     const form = new FormData();
