@@ -47,6 +47,7 @@ def _is_administrative_path(request: Request) -> bool:
     segments = path.split("/")
     return (
         (len(segments) == 5 and bool(segments[4]) and request.scope.get("method") == "GET")
+        or (len(segments) == 6 and segments[5] == "deletion")
         or (len(segments) == 6 and segments[5] == "bans")
         or (len(segments) == 7 and segments[5] == "bans")
         or (len(segments) == 8 and segments[5] == "bans" and segments[7] == "current")
@@ -97,7 +98,24 @@ async def _http_error(request: Request, error: HTTPException):
 
 
 async def _validation_error(request: Request, error: RequestValidationError):
-    """Keep invalid administrative and role request responses out of shared caches."""
+    """Keep scoped validation private and never echo owner deletion confirmation.
+
+    FastAPI's default validation data includes rejected input, which can contain
+    the entire confirmation body even for a JSON parse error. New deletion routes
+    use one safe response for path, body and dependency validation. Staff DELETE
+    and other existing routes retain their established validation representation.
+    """
+    segments = request.url.path.split("/")
+    if (
+        segments[1:4] == ["api", "v1", "servers"]
+        and len(segments) == 6
+        and segments[5] == "deletion"
+    ):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Invalid server deletion request"},
+            headers={"Cache-Control": "no-store"},
+        )
     response = await request_validation_exception_handler(request, error)
     if _is_administrative_path(request):
         response.headers["Cache-Control"] = "no-store"
