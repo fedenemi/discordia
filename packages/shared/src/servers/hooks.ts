@@ -191,7 +191,7 @@ export function useServerList(adapter: ServersAdapter = mockServersAdapter) {
     ...state,
     data: state.data
       .filter((value) => !observations[value.id]?.unavailable)
-      .map((value) => mergeServerMetadata(value, coordinator)),
+      .map((value) => mergeServerMetadata(value, observations[value.id])),
     /** Retire pending pages before removing an acknowledged departure. The fresh
      * first page repairs cursors anchored to the deleted membership, and may
      * legitimately show a later rejoin; old in-flight pages cannot resurrect it.
