@@ -81,6 +81,12 @@ Servers remains the authorization authority. See the [ownership-transfer guide](
 for the paths, membership-incarnation rule, non-revealing pending read, and
 Verification handoff.
 
+Web and Android owner deletion uses the management danger section, current-owner
+and typed-name confirmation, UUID-only account recovery and scoped workspace
+withdrawal. Accepted/pending and completed purge remain separate. See the
+[deletion UI guide](docs/server-deletion-ui.md) for lifecycle, storage, checks and
+the separate browser/Android acceptance record.
+
 The [agreed owner-deletion API](../discordia-servers/docs/adr/0008-server-deletion-events.md#agreed-owner-api-v1--awaiting-dis-310)
 defines explicit owner confirmation, a stable operation with a lossless revision,
 and requester/current-staff status recovery after membership removal. Backend
@@ -88,9 +94,10 @@ routes require DIS-310. Shared implements the optional `ServersAdapter.deletion`
 capability and `useServerDeletion`, including save-before-POST recovery references
 and login-scoped terminal filtering in existing resource owners. The [shared
 deletion lifecycle contract](docs/adr/0018-server-deletion-client-lifecycle.md)
-defines these interfaces and the cleanup boundary. Platform controls, concrete
-storage adapters, routing and media effects remain DIS-312; existing mock adapters
-may omit deletion.
+defines these interfaces and the cleanup boundary. Both platform controls,
+concrete recovery stores, routing and media effects follow the
+[deletion UI guide](docs/server-deletion-ui.md); existing mock adapters may omit
+deletion.
 Accepted local deletion remains distinct from completed remote purge, and uncertain
 responses must be reconciled by read-only recovery without automatic destructive retries.
 
