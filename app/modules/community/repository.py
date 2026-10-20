@@ -184,16 +184,17 @@ async def lock_server_for_member(
 
 async def find_navigation_membership(
     session: AsyncSession, user_id: UUID, server_id: UUID
-) -> tuple[UUID, UUID, int] | None:
+) -> tuple[UUID, UUID, int, int] | None:
     """Read active membership and its server revision in one database statement.
 
     Navigation watches must survive an empty role union so restoration can be
     announced. This query deliberately grants no channel access and exposes no
-    community metadata. The membership incarnation and revision share a snapshot;
-    later delivery must recheck them rather than treating them as a lease.
+    community metadata. The membership incarnation and independent access/settings
+    revisions share a snapshot; neither revision authorizes metadata editing.
+    Later delivery must recheck them rather than treating them as a lease.
     """
     statement = (
-        select(Server.id, Membership.id, Server.access_version)
+        select(Server.id, Membership.id, Server.access_version, Server.settings_version)
         .join(Membership, Membership.server_id == Server.id)
         .where(
             Server.id == server_id,
