@@ -129,13 +129,20 @@ class ChannelAccessDecisionRequest(BaseModel):
 
 
 class ServerNavigationAccessDecision(BaseModel):
-    """Membership-only admission keeps a watch alive while visibility is absent."""
+    """Accept compatible Servers admissions without changing navigation authority.
+
+    Older Servers omits the independent settings revision. Its absence stays
+    unavailable, while a present value must be lossless and bounded. Navigation
+    still uses access_version; settings metadata never grants membership or
+    advances the existing access fence. Other unexpected fields remain invalid.
+    """
 
     model_config = ConfigDict(extra="forbid")
     allowed: Literal[True]
     server_id: UUID
     membership_id: UUID
     access_version: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
+    settings_version: str | None = Field(default=None, pattern=r"^[1-9][0-9]{0,18}$")
     _canonical_server_id = field_validator("server_id", mode="before")(_parse_canonical_uuid)
     _canonical_membership_id = field_validator("membership_id", mode="before")(
         _parse_canonical_uuid
@@ -147,6 +154,25 @@ class ServerNavigationAccessDecision(BaseModel):
         """Preserve exact revisions across Python and JavaScript receivers."""
         if int(value) > 9223372036854775807:
             raise ValueError("Invalid navigation revision")
+        return value
+
+    @field_validator("settings_version", mode="before")
+    @classmethod
+    def _bounded_settings_revision(cls, value: object) -> str:
+        """Reject explicit null, coercion, noncanonical decimals and bigint overflow.
+
+        Omission keeps the default None for old Servers. Present null is invalid,
+        so a malformed upgraded response cannot masquerade as an old backend.
+        """
+        if not (
+            isinstance(value, str)
+            and value.isascii()
+            and value.isdecimal()
+            and not value.startswith("0")
+            and len(value) <= 19
+            and int(value) <= 9223372036854775807
+        ):
+            raise ValueError("Invalid settings revision")
         return value
 
 

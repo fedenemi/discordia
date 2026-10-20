@@ -37,6 +37,13 @@ reconnect behavior follow the
 This adds no channel admission shortcut, unread policy, broker topology, setting,
 or migration.
 
+The strict Servers admission schema accepts an optional independent
+`settings_version` for compatibility with the settings backend. Present values
+must be canonical positive bigint strings; explicit null and other extra fields
+remain invalid. Omission supports old Servers. Existing navigation watches still
+use only `access_version`; this parser change implements no settings scopes,
+event bindings or delivery. Deploy it before the additive Servers response.
+
 The `/ws` endpoint handles realtime bidirectional channel messaging over WebSocket.
 It defines standard command and event envelopes:
 - Client commands: `subscribe` (channel subscription and optional `after` cursor), `send_message` (content and client UUID), `edit_message` (author's replacement text), and `delete_message` (redaction by `channel_id` and `message_id`). The authenticated user comes from Gateway handshake headers, never a command body.
