@@ -1,6 +1,8 @@
 import type { NavigationLiveAdapter } from './navigationLive';
 import type { MembershipAdapter } from './membership';
 import type { ServerDeletionAdapter } from './serverDeletion';
+import type { ServerSettingsAdapter } from './settings';
+import type { SettingsLiveAdapter } from './settingsLive';
 
 /** Screen-facing server data. Gateway transport remains a separate integration. */
 export type ServerSummary = Readonly<{
@@ -9,6 +11,8 @@ export type ServerSummary = Readonly<{
   /** Current membership incarnation authorized by Servers as the owner. */
   ownerMembershipId: string;
   iconUrl?: string;
+  bannerUrl?: string;
+  settingsVersion?: string;
 }>;
 export type ServerPage = Readonly<{
   servers: readonly ServerSummary[];
@@ -40,6 +44,7 @@ export type ServerDetail = ServerSummary &
     canManageMessages?: boolean;
     /** Presentation only; Servers rechecks current authority and target hierarchy. */
     canBanMembers?: boolean;
+    canManageServerSettings?: boolean;
   }>;
 
 export type ServerIconUpload =
@@ -127,8 +132,10 @@ export type ServersAdapter = Readonly<{
   deletion?: ServerDeletionAdapter;
   membership?: MembershipAdapter;
   navigationLive?: NavigationLiveAdapter;
+  settings?: ServerSettingsAdapter;
+  settingsLive?: SettingsLiveAdapter;
   list(cursor?: string | null): Promise<ServerPage>;
-  open(id: string): Promise<ServerDetail>;
+  open(id: string, signal?: AbortSignal): Promise<ServerDetail>;
   /** Creation confirms identity; open reads authoritative navigation separately. */
   create(input: CreateServerInput): Promise<ServerSummary>;
   createCategory(serverId: string, name: string): Promise<ServerCategory>;

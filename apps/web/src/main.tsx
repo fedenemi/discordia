@@ -17,6 +17,7 @@ import {
   createGatewayInvitationsAdapter,
   createGatewayUnreadAdapter,
   NotificationSessionProvider,
+  ServerMetadataSessionProvider,
   createGatewayInvitationRedemption,
   setAuthenticatedUser,
   setActiveSession,
@@ -34,6 +35,7 @@ import { loadWebConfig } from './core/config';
 import { createWebProfileUpdater } from './core/webProfileUpdater';
 import { createWebSessionIdentityResolver } from './core/webSessionIdentity';
 import { createWebServersAdapter } from './core/webServersAdapter';
+import { WebServerMetadataLifecycle } from './core/WebServerMetadataLifecycle';
 import { createWebOwnershipTransfersAdapter } from './core/webOwnershipTransfersAdapter';
 import { createWebChannelMessagesAdapter } from './core/webChannelMessagesAdapter';
 import { createWebVoicePresenceAdapter } from './core/webVoicePresenceAdapter';
@@ -126,39 +128,42 @@ async function start(rootElement: HTMLElement) {
 
   createRoot(rootElement).render(
     <StrictMode>
-      <NotificationSessionProvider
-        adapter={gatewayUnreadAdapter}
-        liveAdapter={webUnreadLiveAdapter}
-      >
-        <WebUnreadLifecycle />
-        <RegistrationEnergyProvider>
-          <App
-            login={login}
-            googleLogin={googleLogin}
-            register={register}
-            logout={logout}
-            refreshSession={refreshSession}
-            recoveryAdapter={gatewayPasswordRecovery}
-            profileReader={gatewayProfileReader}
-            profileUpdater={gatewayProfileUpdater}
-            serversAdapter={gatewayServersAdapter}
-            rolesAdapter={gatewayRolesAdapter}
-            roleMemberNamesReader={gatewayProfileNamesReader}
-            memberRolesAdapter={gatewayRolesAdapter}
-            profileNamesReader={gatewayProfileNamesReader}
-            profileSummariesReader={gatewayProfileSummariesReader}
-            moderationAdapter={gatewayModerationAdapter}
-            messagesAdapter={webChannelMessagesAdapter}
-            messageSearchReader={messageSearchReader}
-            voicePresenceAdapter={webVoicePresenceAdapter}
-            invitationsAdapter={gatewayInvitationsAdapter}
-            unreadAdapter={gatewayUnreadAdapter}
-            ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
-            redeemInvitation={redeemInvitation}
-            initialInviteToken={initialInviteToken}
-          />
-        </RegistrationEnergyProvider>
-      </NotificationSessionProvider>
+      <ServerMetadataSessionProvider adapter={gatewayServersAdapter}>
+        <WebServerMetadataLifecycle />
+        <NotificationSessionProvider
+          adapter={gatewayUnreadAdapter}
+          liveAdapter={webUnreadLiveAdapter}
+        >
+          <WebUnreadLifecycle />
+          <RegistrationEnergyProvider>
+            <App
+              login={login}
+              googleLogin={googleLogin}
+              register={register}
+              logout={logout}
+              refreshSession={refreshSession}
+              recoveryAdapter={gatewayPasswordRecovery}
+              profileReader={gatewayProfileReader}
+              profileUpdater={gatewayProfileUpdater}
+              serversAdapter={gatewayServersAdapter}
+              rolesAdapter={gatewayRolesAdapter}
+              roleMemberNamesReader={gatewayProfileNamesReader}
+              memberRolesAdapter={gatewayRolesAdapter}
+              profileNamesReader={gatewayProfileNamesReader}
+              profileSummariesReader={gatewayProfileSummariesReader}
+              moderationAdapter={gatewayModerationAdapter}
+              messagesAdapter={webChannelMessagesAdapter}
+              messageSearchReader={messageSearchReader}
+              voicePresenceAdapter={webVoicePresenceAdapter}
+              invitationsAdapter={gatewayInvitationsAdapter}
+              unreadAdapter={gatewayUnreadAdapter}
+              ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
+              redeemInvitation={redeemInvitation}
+              initialInviteToken={initialInviteToken}
+            />
+          </RegistrationEnergyProvider>
+        </NotificationSessionProvider>
+      </ServerMetadataSessionProvider>
     </StrictMode>,
   );
 }

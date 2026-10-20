@@ -6,6 +6,7 @@ export default defineConfig({
     exclude: [
       'src/messages/messageSearch.gateway.test.ts',
       ...configDefaults.exclude,
+      'src/servers/settings.gateway.test.tsx',
       'src/roles/gatewayRolesAdapter.gateway.test.ts',
       'src/roles/gatewayRoleMembersAdapter.gateway.test.ts',
       'src/roles/useNamedRoleMembers.gateway.test.ts',
