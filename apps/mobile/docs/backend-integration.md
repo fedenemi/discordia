@@ -599,6 +599,14 @@ prevents concurrent use of the same one-use refresh token and stale profile
 writes within that instance. It does not coordinate another process, device,
 session instance, or external SecureStore writer.
 
+Device PIN enrollment and login reuse that ordinary session lifecycle. Enrollment
+uses the protected Gateway route, while PIN login uses only the locally stored opaque
+device credential and the entered PIN; it sends neither email nor a current access
+token. The device credential has its own SecureStore key, so logout and refresh-token
+rotation preserve the installation binding. Users owns failure counts and lock time.
+See the [PIN interaction guide](../../../docs/pin-access.md) for exact fallback,
+cleanup, neutral-error and accessible-presentation behavior.
+
 Home and Profile can each schedule a refresh timer for the shared session. Before
 refreshing, each timer checks that its captured `(userId, sessionId)` is still
 active; a timer for a replaced session has no effect. A failed refresh causes
