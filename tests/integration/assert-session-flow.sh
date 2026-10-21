@@ -2,8 +2,9 @@
 # Disposable Users/Servers/PostgreSQL/Kong fixture; never uses an existing local deployment.
 set -Eeuo pipefail
 repo_directory=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-infra_directory=$(realpath "$repo_directory/../discordia-infra")
-fixture_directory=$(mktemp -d /tmp/discordia-backoffice-session.XXXXXX)
+workspace_directory=$(realpath "${2:-$(git -C "$repo_directory" rev-parse --path-format=absolute --git-common-dir)/../..}")
+infra_directory="$workspace_directory/discordia-infra"
+fixture_directory=$(mktemp -d "${TMPDIR:-/tmp}/discordia-backoffice-session.XXXXXX")
 project="discordia-backoffice-session-$$"
 cleanup() {
   status=$?
@@ -22,7 +23,7 @@ export USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS='["http://localhost:5173"]'
 # An optional source checkout lets callers test an unmerged backend prerequisite
 # without switching or modifying the sibling repository's active branch.
 export BACKOFFICE_TEST_USERS_CONTEXT
-BACKOFFICE_TEST_USERS_CONTEXT=$(realpath "${1:-$repo_directory/../discordia-users}")
+BACKOFFICE_TEST_USERS_CONTEXT=$(realpath "${1:-$workspace_directory/discordia-users}")
 cat > "$fixture_directory/compose.yaml" <<'YAML'
 services:
   users:
@@ -42,9 +43,9 @@ bash "$infra_directory/scripts/prepare-users-auth-keypair.sh" generate "$fixture
 # Generated configuration and image names belong only to this disposable project.
 "${compose[@]}" config --format json > "$fixture_directory/base.json"
 mkdir "$fixture_directory/state"
-python3 "$repo_directory/../discordia-servers/scripts/support/admin-server-list-probe.py" prepare \
+python3 "$workspace_directory/discordia-servers/scripts/support/admin-server-list-probe.py" prepare \
   "$fixture_directory/base.json" "$fixture_directory/stack.json" \
-  "$repo_directory/../discordia-servers" "$fixture_directory/state" "$project"
+  "$workspace_directory/discordia-servers" "$fixture_directory/state" "$project"
 # The shared helper allocates ports dynamically; preserve this runner's existing
 # overrides so restarting Gateway does not move its listening port mid-test.
 python3 - "$fixture_directory/stack.json" <<'PYTHON'
