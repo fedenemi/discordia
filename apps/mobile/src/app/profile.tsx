@@ -18,6 +18,7 @@ export default function AuthenticatedProfileRoute() {
       logout={() => void logout()}
       logoutBusy={logoutBusy}
       logoutError={logoutError}
+      configurePin={() => router.push('/pin')}
       reader={mobileProfileReader}
       updater={mobileProfileUpdater}
       pickAvatar={pickMobileProfileAvatar}

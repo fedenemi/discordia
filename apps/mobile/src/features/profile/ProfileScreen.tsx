@@ -39,6 +39,7 @@ type Props = Readonly<{
   logout: () => void;
   logoutBusy: boolean;
   logoutError: string;
+  configurePin: () => void;
   reader?: ProfileReader;
   updater?: ProfileUpdater;
   pickAvatar?: () => Promise<ProfileAvatarUpload | undefined>;
@@ -58,6 +59,7 @@ function ProfileButton({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
@@ -373,6 +375,7 @@ export function ProfileScreen({
   logout,
   logoutBusy,
   logoutError,
+  configurePin,
   reader,
   updater,
   pickAvatar,
@@ -405,6 +408,19 @@ export function ProfileScreen({
             </View>
           )}
           <View style={[styles.footer, { padding: 16, paddingTop: 0 }]}>
+            <View style={styles.securitySettings}>
+              <Text accessibilityRole="header" style={styles.subtitle}>
+                Seguridad
+              </Text>
+              <Text style={styles.hint}>
+                Configurá un acceso rápido ligado a esta instalación.
+              </Text>
+              <ProfileButton
+                title="Configurar o cambiar PIN"
+                disabled={logoutBusy}
+                onPress={configurePin}
+              />
+            </View>
             {Boolean(logoutError) && (
               <Text accessibilityRole="alert" style={styles.error}>
                 {logoutError}

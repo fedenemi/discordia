@@ -20,9 +20,12 @@ export default function LoginRoute() {
   if (user) return <Redirect href={destinationAfterAuthentication()} />;
   return (
     <AuthScreen
-      login={mobileGatewaySession.login}
-      googleLogin={mobileGoogleLogin}
       active={active}
+      clearPinCredential={mobileGatewaySession.clearPinCredential}
+      googleLogin={mobileGoogleLogin}
+      login={mobileGatewaySession.login}
+      loginWithPin={mobileGatewaySession.loginWithPin}
+      readPinAccount={mobileGatewaySession.readPinAccount}
     />
   );
 }

@@ -65,6 +65,13 @@ any, cannot be recovered because its credentials never reached the client.
 
 After login, registration, or session restoration, both clients read the authenticated profile and use its authoritative name as the visible account label. If that profile read is temporarily unavailable, the valid session remains usable with its existing label.
 
+Android can enroll a device-bound PIN from the authenticated profile and later create
+the ordinary Mobile session without sending email or password. The opaque device
+credential is stored under a SecureStore key separate from the refresh session; the
+PIN and access token are never persisted. Users remains authoritative for failed
+attempts and lockout, while missing or corrupt local storage falls back to full login.
+See the [PIN interaction and security boundary](docs/pin-access.md).
+
 Web and Mobile server creation, server-detail navigation, and paginated member
 discovery retain membership independently of channel visibility. Servers returns
 empty category/channel arrays without `view_channels` or owner/admin bypass.

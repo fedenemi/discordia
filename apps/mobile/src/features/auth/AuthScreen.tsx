@@ -1,125 +1,118 @@
-import { theme } from '../../components/ui/theme';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { StyleSheet, Text, View } from 'react-native';
-import { PrimaryButton, StatusMessage, TextLink } from './components/AuthControls';
-import { AuthField } from './components/AuthField';
-import { AuthLayout } from './components/AuthLayout';
-import {
-  useLoginForm,
-  useGoogleLogin,
-  type GoogleLoginHandler,
-  type LoginHandler,
+
+import type {
+  GoogleLoginHandler,
+  LoginHandler,
+  PinAccountReference,
+  PinLoginHandler,
 } from '@discordia/shared';
+
+import { theme } from '../../components/ui/theme';
 import { destinationAfterAuthentication } from '../../core/nativeInvitation';
+import { AuthLayout } from './components/AuthLayout';
+import { PasswordLoginPanel } from './PasswordLoginPanel';
+import { PinLoginPanel } from './PinLoginPanel';
+
 type AuthScreenProps = Readonly<{
-  login: LoginHandler;
-  googleLogin?: GoogleLoginHandler;
   active?: boolean;
+  clearPinCredential?: () => Promise<void>;
+  googleLogin?: GoogleLoginHandler;
+  login: LoginHandler;
+  loginWithPin?: PinLoginHandler;
+  readPinAccount?: () => Promise<PinAccountReference | undefined>;
 }>;
-function PasswordFields({ form }: { form: ReturnType<typeof useLoginForm> }) {
+
+export function AuthScreen({
+  active = true,
+  clearPinCredential,
+  googleLogin,
+  login,
+  loginWithPin,
+  readPinAccount,
+}: AuthScreenProps) {
+  const [pinAccount, setPinAccount] = useState<PinAccountReference>();
+  const [pinStorageError, setPinStorageError] = useState('');
+  const [pinReady, setPinReady] = useState(!readPinAccount);
+  const [mode, setMode] = useState<'password' | 'pin'>('password');
+
+  useEffect(() => {
+    if (!readPinAccount || !loginWithPin) return;
+    let current = true;
+    void readPinAccount()
+      .then(account => {
+        if (!current) return;
+        setPinAccount(account);
+        if (account) setMode('pin');
+      })
+      .catch(() => {
+        if (current) {
+          setPinStorageError(
+            'No pudimos acceder a la vinculación segura. Ingresá con correo y contraseña.',
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setPinReady(true);
+      });
+    return () => {
+      current = false;
+    };
+  }, [loginWithPin, readPinAccount]);
+
+  const authenticated = () => router.replace(destinationAfterAuthentication());
+  if (!pinReady) return <PinAvailabilityPending />;
+  if (mode === 'pin' && pinAccount && loginWithPin) {
+    return (
+      <PinLoginPanel
+        account={pinAccount}
+        clearCredential={clearPinCredential}
+        login={loginWithPin}
+        onAuthenticated={authenticated}
+        onForgotten={() => {
+          setPinAccount(undefined);
+          setMode('password');
+        }}
+        onStorageError={message => {
+          setPinStorageError(message);
+          setMode('password');
+        }}
+        usePassword={() => setMode('password')}
+      />
+    );
+  }
   return (
-    <>
-      <AuthField
-        autoComplete="email"
-        error={form.errors.email}
-        keyboardType="email-address"
-        label="Correo electrónico"
-        textContentType="emailAddress"
-        value={form.values.email}
-        onChangeText={value => form.setField('email', value)}
-      />
-      <AuthField
-        autoComplete="current-password"
-        error={form.errors.password}
-        label="Contraseña"
-        secureTextEntry
-        textContentType="password"
-        value={form.values.password}
-        onChangeText={value => form.setField('password', value)}
-      />
-    </>
+    <PasswordLoginPanel
+      active={active}
+      googleLogin={googleLogin}
+      login={login}
+      onAuthenticated={authenticated}
+      pinAccount={pinAccount}
+      pinStorageError={pinStorageError}
+      usePin={() => setMode('pin')}
+    />
   );
 }
 
-function GoogleAction({
-  google,
-  password,
-  blocked,
-}: {
-  google: ReturnType<typeof useGoogleLogin>;
-  password: string;
-  blocked: boolean;
-}) {
+function PinAvailabilityPending() {
   return (
-    <>
-      <StatusMessage>{google.error}</StatusMessage>
-      <PrimaryButton
-        busy={blocked || google.busy}
-        busyLabel="Conectando…"
-        onPress={() => void google.submit(google.linkRequired ? password : undefined)}>
-        {google.linkRequired
-          ? 'Confirmar vínculo con mi contraseña'
-          : 'Continuar con Google'}
-      </PrimaryButton>
-    </>
-  );
-}
-
-export function AuthScreen({ login, googleLogin, active = true }: AuthScreenProps) {
-  const form = useLoginForm(login, () =>
-    router.replace(destinationAfterAuthentication()),
-  );
-  const google = useGoogleLogin(
-    googleLogin,
-    () => router.replace(destinationAfterAuthentication()),
-    active,
-  );
-  return (
-    <AuthLayout subtitle="¡Qué bueno verte de nuevo!" title="Tu gente te espera.">
-      <PasswordFields form={form} />
-      <View style={styles.startLink}>
-        <TextLink onPress={() => router.push('/recover')}>
-          ¿Olvidé mi contraseña?
-        </TextLink>
-      </View>
-      <StatusMessage>{form.formError}</StatusMessage>
-      <PrimaryButton
-        busy={form.busy || google.busy}
-        busyLabel="Ingresando…"
-        onPress={() => {
-          if (!google.busy) void form.submit();
-        }}>
-        Iniciar sesión
-      </PrimaryButton>
-      {googleLogin && (
-        <GoogleAction
-          google={google}
-          password={form.values.password}
-          blocked={form.busy}
-        />
-      )}
-      <View style={styles.switchRow}>
-        <Text style={styles.switchText}>¿Necesitás una cuenta? </Text>
-        <TextLink onPress={() => router.push('/register')}>Registrarse</TextLink>
+    <AuthLayout subtitle="Preparando el acceso seguro…" title="Tu gente te espera.">
+      <View accessibilityLiveRegion="polite" style={styles.pinLoading}>
+        <ActivityIndicator color="#ABA8FF" />
+        <Text style={styles.loadingText}>Buscando acceso por PIN…</Text>
       </View>
     </AuthLayout>
   );
 }
 
 const styles = StyleSheet.create({
-  startLink: {
-    alignSelf: 'flex-start',
-    marginTop: -3,
-    marginBottom: 22,
-  },
-  switchRow: {
-    flexDirection: 'row',
+  pinLoading: {
     alignItems: 'center',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    marginTop: 24,
+    gap: 12,
+    minHeight: 96,
   },
-  switchText: {
+  loadingText: {
     color: theme.colors.muted,
     fontSize: 15,
   },
