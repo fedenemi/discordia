@@ -76,6 +76,10 @@ local conf = {
   public_routes = {
     { method = "POST", path = "/api/v1/users" },
     { method = "POST", path = "/api/v1/users/sessions" },
+    { method = "POST", path = "/api/v1/users/sessions/federated/google" },
+    { method = "POST", path = "/api/v1/users/sessions/federated/google/challenges" },
+
+    { method = "POST", path = "/api/v1/users/sessions/pin" },
     { method = "POST", path = "/api/v1/users/password-recovery-requests" },
     { method = "POST", path = "/api/v1/users/password-resets" },
   },
@@ -123,6 +127,47 @@ handler:access(conf)
 assert_identity_was_cleared()
 assert(cleared.Authorization)
 assert(exited == nil and injected["X-Discordia-User-Id"] == nil)
+
+for _, path in ipairs({
+  "/api/v1/users/sessions/federated/google",
+  "/api/v1/users/sessions/federated/google/challenges",
+}) do
+  reset("POST", path)
+  authorization = nil
+  handler:access(conf)
+  assert(exited == nil)
+  assert_identity_was_cleared()
+  assert(injected[conf.service_auth_header] == backend_credential)
+  assert(injected["X-Discordia-User-Id"] == nil)
+  reset("GET", path)
+  authorization = nil
+  handler:access(conf)
+  assert(exited.status == 401)
+  reset("POST", path .. "/extra")
+  authorization = nil
+  handler:access(conf)
+  assert(exited.status == 401)
+end
+
+reset("POST", "/api/v1/users/sessions/pin")
+handler:access(conf)
+assert_identity_was_cleared()
+assert(cleared.Authorization)
+assert(cleared[conf.service_auth_header])
+assert(injected[conf.service_auth_header] == backend_credential)
+assert(exited == nil and injected["X-Discordia-User-Id"] == nil)
+
+reset("GET", "/api/v1/users/sessions/pin")
+jwt_result = nil
+jwt_status = "invalid"
+handler:access(conf)
+assert(exited.status == 401 and exited.body.code == "invalid_session")
+
+reset("POST", "/api/v1/users/sessions/pin/extra")
+jwt_result = nil
+jwt_status = "invalid"
+handler:access(conf)
+assert(exited.status == 401 and exited.body.code == "invalid_session")
 
 reset("POST", "/api/v1/users/password-recovery-requests")
 handler:access(conf)

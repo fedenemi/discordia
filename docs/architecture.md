@@ -72,6 +72,10 @@ account state where applicable.
 | --- | --- |
 | `POST /api/v1/users` | Creates an account and its initial session before the client can hold an access token |
 | `POST /api/v1/users/sessions` | Exchanges email/password for a session; limited to 10 attempts/minute/IP in addition to the general limit |
+| `POST /api/v1/users/sessions/federated/google/challenges` | Creates a five-minute Google login attempt |
+| `POST /api/v1/users/sessions/federated/google` | Users verifies Google proof and any required first-link password |
+
+| `POST /api/v1/users/sessions/pin` | Exchanges one device credential and PIN for a native session; limited to 10 attempts/minute/IP and never retried by Gateway |
 | `POST /api/v1/users/sessions/refresh` | Uses exactly one refresh credential source to rotate the session credential |
 | `DELETE /api/v1/users/sessions/current` | Uses the refresh credential and stays idempotent even when it is missing or invalid |
 | `POST /api/v1/users/password-recovery-requests` | Accepts a bounded recovery request without revealing account state; limited to 5 requests/minute/IP |
@@ -153,7 +157,9 @@ MongoDB remains the durable recovery source.
 
 Kong uses the `local` policy with counters in node-local memory. The general
 limit remains 120 requests per minute per client IP and backend service. Login and
-registration have narrower 10 requests per minute per-IP limits. Recovery requests
+registration have narrower 10 requests per minute per-IP limits. PIN login uses the
+same 10-per-minute/IP edge bound and an 8 KiB body cap; Users independently persists
+per-device failures and lock time. Recovery requests
 use 5 requests per minute per IP plus Users' separate one-accepted-issuance-per-minute
 account rule. An account-keyed edge limiter was not added: Kong has no trusted account
 identity before credential verification, and parsing an email into a rate-limit key
@@ -170,3 +176,8 @@ coordination before scaling the gateway horizontally. See the
 `/livez` maps to Kong process status. `/readyz` confirms that Kong loaded its
 declarative configuration and plugins. It deliberately does not query every
 backend: failure of one service must not remove unrelated APIs from rotation.
+
+Google challenge/exchange routes share a 10/minute/IP node-local limit and a
+16 KiB body cap. Only those exact POST paths bypass access-token authentication.
+Users still verifies proof, browser Origin and account state; see the
+[Google contract](../../discordia-users/docs/google-login.md).
