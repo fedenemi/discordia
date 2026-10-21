@@ -47,7 +47,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: discordia-is2/discordia-users
-          ref: main
+          # DIS-32 needs its candidate schema before the cross-repository merge.
+          ref: ${{ github.head_ref == 'feature/DIS-32' && 'integrate/DIS-32' || github.base_ref || github.ref_name }}
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-users
           persist-credentials: false
@@ -56,7 +57,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: discordia-is2/discordia-infra
-          ref: ${{ github.base_ref }}
+          ref: ${{ github.head_ref == 'feature/DIS-32' && github.head_ref || github.base_ref || github.ref_name }}
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-infra
           persist-credentials: false
