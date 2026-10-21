@@ -3,6 +3,8 @@ import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { SessionGate } from '../features/auth/SessionGate';
 import { AdministrationPage } from '../pages/AdministrationPage';
 import { LoginPage } from '../pages/LoginPage';
+import { UsersPage } from '../pages/UsersPage';
+import { ServersPage } from '../pages/ServersPage';
 
 const router = createBrowserRouter([
   {
@@ -11,7 +13,11 @@ const router = createBrowserRouter([
   },
   {
     element: <SessionGate />,
-    children: [{ path: '/', element: <AdministrationPage /> }],
+    children: [
+      { path: '/', element: <AdministrationPage /> },
+      { path: '/servers', element: <ServersPage /> },
+      { path: '/users', element: <UsersPage /> },
+    ],
   },
 ]);
 

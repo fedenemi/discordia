@@ -3,8 +3,11 @@
 Internal web dashboard for administering the Discordia platform.
 
 The foundation uses **React 19**, **TypeScript 6**, **Vite 8**, and **React Router**. It implements staff login, protected routes, session restoration/renewal and logout.
-Staff can suspend an account by UUID with explicit confirmation. User discovery,
-reactivation, server administration, investigations, metrics and deployment remain separate work.
+Staff can suspend accounts by UUID or from the staff user directory, browse and
+search the platform server directory, and suspend or reactivate servers with
+explicit confirmation. Staff can also permanently delete a selected server after
+explicit confirmation. User reactivation controls, investigations, metrics and
+deployment remain separate work.
 
 ## Requirements
 
@@ -114,25 +117,40 @@ localStorage. Reload recovers the in-memory access token through the HttpOnly co
 
 ## Real Gateway integration
 
-With Docker, Node 22, npm dependencies and sibling Users, Gateway and Infra checkouts:
+With Docker, Python 3, Node 22, npm dependencies and sibling Users, Servers, Gateway
+and Infra checkouts:
 
 ```bash
 npm run test:integration
 ```
 
-This builds an isolated PostgreSQL/Users/Kong stack with temporary signing keys and
-staff/non-staff test accounts. It exercises the real session store/client with a
+This builds isolated Users/Servers PostgreSQL databases, Users, Servers and Kong
+with temporary signing keys and staff/non-staff test accounts. It exercises the real session store/client with a
 cookie/origin transport harness; it is not a browser/CORS test. The runner cleans
-only its own disposable containers and volumes. Default fixture ports are 55523,
-18120 and 18126; override with `BACKOFFICE_TEST_DB_PORT`, `BACKOFFICE_TEST_USERS_PORT`
-and `BACKOFFICE_TEST_GATEWAY_PORT` if occupied. No production credentials are used.
+only its own disposable containers and volumes. Default Users DB, Users API and
+Gateway ports are 55523, 18120 and 18126; override with `BACKOFFICE_TEST_DB_PORT`,
+`BACKOFFICE_TEST_USERS_PORT` and `BACKOFFICE_TEST_GATEWAY_PORT` if occupied. Servers
+uses an available database port; all fixture images have unique tags. No production
+credentials are used.
 
-The Users source must include its administrative suspension endpoint. To use a
-separate checkout without switching the active sibling branch:
+The Users source must include administrative listing, suspension and reactivation
+(as in Users `dev`). To use a separate checkout without switching the active sibling
+branch:
 
 ```bash
 npm run test:integration -- /absolute/path/to/users-checkout
 ```
+
+The runner resolves sibling sources from the shared Git directory, including from
+issue worktrees. To select an explicit workspace root and source checkouts, pass the
+Users checkout first, the workspace root second, and optional Servers and Infra
+checkouts third and fourth:
+
+```bash
+npm run test:integration -- /absolute/path/to/discordia-users /absolute/path/to/discordia /absolute/path/to/discordia-servers /absolute/path/to/discordia-infra
+```
+
+The previous three-path form with Users, Servers and Infra checkouts remains supported.
 
 The fixture builds Users and its migrations from that same source. Suspension checks
 cover staff authorization, forged headers, repeated commands, audit/outbox intent,
@@ -153,3 +171,111 @@ stop Vite and remove the fixture. This does not create a production staff accoun
 Client decisions and consumed contract: [Architecture](docs/architecture.md) and
 [ADR 0001](docs/adr/0001-browser-staff-session.md).
 Suspension selection, confirmation and uncertain outcomes: [ADR 0002](docs/adr/0002-confirmed-user-suspension.md).
+
+## Server directory
+
+Open **Servers** in the sidebar or visit `/servers` after staff login. Submit a
+name prefix with **Search**; an empty prefix lists all existing servers, including
+suspended communities and those you have not joined. Matching ignores case and
+uses literal characters: `dis` matches `Discordia`, while `cord` does not.
+
+Each page shows up to 20 names/IDs, current membership counts and UTC creation
+dates, newest first. **Next** and **Previous** refetch through Gateway; there is
+no page total or frozen snapshot. Changing search starts over. If a cursor becomes
+invalid, **Back to first page** retains the search and restarts. Safe error messages
+and explicit retries never display upstream bodies.
+
+The real integration checks 21 servers created by a non-staff owner, search,
+pagination, unknown cursors, forged staff headers and removal of staff authority.
+It uses the actual feature adapter; manual browser review uses the same fixture.
+Client decisions: [ADR 0003](docs/adr/0003-staff-server-directory.md).
+
+## User directory
+
+Open **Users** in the sidebar or visit `/users` after staff login. Enter an email
+or name prefix and choose All statuses, Active or Suspended, then **Search users**.
+An empty prefix lists all accounts in the chosen state. Search is literal and
+case-insensitive: `ada` matches `Ada Lovelace` or `ada@example.test`, while
+`lovelace` does not match that name. There are no separate email/name predicates.
+
+Each page shows up to 50 names, emails, UUIDs, account states and UTC registration
+dates. **Next** and **Previous** refetch current data; there is no total count.
+Changing filters starts from page one. A failed continuation offers **Restart from
+first page** with the applied filters. **Refresh users** also starts over and
+observes account changes made elsewhere, including reactivation.
+
+**Suspend** reviews the fixed account before the existing confirmation. Cancel
+sends nothing. Confirmed suspension refetches the first page with the same filters;
+an active-only list will no longer include that account. An uncertain command
+still requires deliberate reconfirmation. The overview's UUID action remains available.
+
+The real integration uses 52 account/profile fixtures to verify combined filters,
+pagination, stale cursors after suspension, reactivation visibility, forged identity
+and current staff permission through the actual feature adapter and Gateway.
+Client decisions: [ADR 0004](docs/adr/0004-staff-user-directory.md).
+
+## Server suspension and reactivation
+
+Each directory row shows **Active** or **Suspended**, with **Suspend** or **Reactivate**
+as appropriate. Review the fixed server name and UUID before confirming. Suspension
+blocks member access and preserves channels, roles and memberships. Its optional audit
+reason accepts up to 500 printable, single-line characters; reactivation needs no reason.
+Cancel sends nothing. Pending commands disable search, paging and action controls.
+
+Success feedback confirms the command, then refreshes the same search and page. A
+failed refresh does not undo a confirmed command. Network failures or unexpected
+responses can leave the outcome unknown: use **Refresh status** before deciding whether
+to confirm again. No uncertain command is retried automatically. Status is a current
+read, not a live subscription, and another staff action may change it later.
+
+Servers authorizes both commands through Gateway and enforces member access. Existing
+socket eviction depends on asynchronous backend event delivery; the panel does not
+promise every socket has closed when confirmation appears. The integration fixture
+verifies suspension/reactivation, denied/restored owner access with the same credentials,
+retained channels/roles/membership, repeated commands and staff authorization. It does
+not exercise broker delivery or socket eviction. During browser review, open **Servers**,
+cancel a confirmation, then suspend and reactivate **Suspension fixture** and check the
+refreshed status and keyboard controls.
+
+## Confirmed server deletion
+
+In **Servers**, choose **Delete** beside the target. Verify its displayed name and
+UUID, type the exact name (case-sensitive, surrounding whitespace ignored), and
+choose **Confirm deletion**. **Cancel** sends no command. This action is permanent;
+Servers rechecks current staff authority for every request.
+
+After acceptance the server is inaccessible and the directory restarts at page one
+with the applied search. **Cleanup pending** means Communications and Notifications
+have not both confirmed removal. Choose **Check deletion status** to read the same
+idempotent operation. Only **Cleanup is complete** confirms those receipts. A failed
+check keeps the last confirmed state. There is no automatic polling.
+
+An uncertain initial result may have committed: another attempt requires typing
+the name and explicitly confirming again. A name conflict requires canceling and
+refreshing the list. Dismissing or leaving this page never cancels backend cleanup;
+the operation panel is held only in memory and is lost on navigation or reload.
+Provider-hosted immutable icon bytes follow the existing backend retention policy.
+
+Run the real deletion acceptance check separately from the normal session fixture:
+
+```bash
+npm run test:integration:server-deletion
+```
+
+It uses Infra's maintained test Compose definition and disposable databases, keys,
+broker and real cleanup consumers. It verifies staff authorization, pending state
+during a broker outage, immediate fencing, stable retries, both receipts, final
+cleanup and preservation of another community. It removes only its own fixture.
+Sibling sources are resolved from Git's common directory, including in worktrees.
+No production environment variables, dependencies or migrations are added.
+
+For a verification container with a different mount layout, pass the absolute
+workspace root as the deletion runner's first argument. The session runner accepts
+the Users checkout first and the workspace root second, followed by optional Servers
+and Infra source checkouts. `TMPDIR` may point to a shared temporary directory when
+Docker needs to mount fixture files from the host.
+
+For browser review, run `BACKOFFICE_TEST_REVIEW=1 npm run test:integration:server-deletion`.
+After tests pass, sign in at `http://localhost:5173` using the disposable staff or
+member account described above. `Browser review server` remains available for
+confirmation/cancel and deletion review. Press Enter in the runner to remove the stack.

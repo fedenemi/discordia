@@ -71,7 +71,7 @@ describe.skipIf(!run)('real Gateway session flow', () => {
     expect(store.getSnapshot().status).toBe('authenticated');
     const token = store.requireAccessToken();
     const oldCookie = cookie;
-    const identity = (await client.apiRequest('/v1/servers/test', {
+    const identity = (await client.apiRequest('/v1/messages/test', {
       headers: { 'X-Discordia-Is-Staff': 'false' },
     })) as Record<string, unknown>;
     expect(identity.is_staff).toBe('true');
@@ -83,7 +83,7 @@ describe.skipIf(!run)('real Gateway session flow', () => {
     expect(reloadedTab.getSnapshot().status).toBe('authenticated');
     await reloadedTab.signOut();
     expect(reloadedTab.getSnapshot().status).toBe('anonymous');
-    const rejected = await realFetch(`${base}/v1/servers/test`, {
+    const rejected = await realFetch(`${base}/v1/messages/test`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(rejected.status).toBe(401);
@@ -113,7 +113,7 @@ print(jwt.encode(claims,key,algorithm='RS256',headers={'kid':'discordia-local-1'
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
     ).trim();
     const expired = current.accessToken;
-    const identity = (await client.apiRequest('/v1/servers/test')) as Record<
+    const identity = (await client.apiRequest('/v1/messages/test')) as Record<
       string,
       unknown
     >;
@@ -176,20 +176,237 @@ print(jwt.encode(claims,key,algorithm='RS256',headers={'kid':'discordia-local-1'
     });
   });
 
+  describe('server directory', () => {
+    beforeAll(async () => {
+      await restartGateway();
+      database("UPDATE users SET status='active' WHERE email='member@example.test'");
+      const owner = await memberSession();
+      for (let index = 0; index < 21; index++) {
+        const response = await realFetch(`${base}/v1/servers`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${owner.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            name: `Directory ${String(index).padStart(2, '0')}`,
+            request_id: crypto.randomUUID(),
+          }),
+        });
+        expect(response.status).toBe(201);
+      }
+    });
+
+    it('lists other communities, searches literal prefixes and follows real cursors', async () => {
+      const { listServers } = await import('../../features/servers/servers');
+      await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+      const first = await listServers('', null);
+      expect(first.servers).toHaveLength(20);
+      expect(
+        first.servers.every(
+          server =>
+            server.memberCount === 1 && Number.isFinite(Date.parse(server.createdAt)),
+        ),
+      ).toBe(true);
+      const second = await listServers('', first.nextCursor);
+      expect(second.servers).toHaveLength(1);
+      expect(second.nextCursor).toBeNull();
+      expect(first.servers.some(server => server.id === second.servers[0]!.id)).toBe(
+        false,
+      );
+      const filtered = await listServers('  dIrEcToRy 0  ', null);
+      expect(filtered.servers).toHaveLength(10);
+      expect((await listServers('rectory', null)).servers).toHaveLength(0);
+      expect((await listServers('Directory %', null)).servers).toHaveLength(0);
+      await expect(
+        listServers('', '00000000-0000-4000-8000-ffffffffffff'),
+      ).rejects.toMatchObject({ status: 422 });
+    });
+
+    it('rejects forged staff claims and immediately observes removed staff authority', async () => {
+      const { listServers } = await import('../../features/servers/servers');
+      const member = await memberSession();
+      const response = await realFetch(`${base}/v1/servers/admin`, {
+        headers: {
+          Authorization: `Bearer ${member.access_token}`,
+          'X-Discordia-Is-Staff': 'true',
+        },
+      });
+      expect(response.status).toBe(403);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+      database("UPDATE users SET is_staff=false WHERE email='staff@example.test'");
+      await expect(listServers('', null)).rejects.toMatchObject({ status: 403 });
+      expect(session.sessionStore.getSnapshot().status).toBe('authenticated');
+    });
+  });
+
+  describe('administrative user directory', () => {
+    beforeAll(async () => {
+      await restartGateway();
+      // A real page boundary, with profiles in the same Users-owned database.
+      database(`INSERT INTO users (id,email,password_hash,status,is_staff,security_version)
+        SELECT ('10000000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+          'directory' || lpad(n::text,2,'0') || '@example.test', 'unused-test-hash',
+          'active', false, 1 FROM generate_series(1,52) n`);
+      database(`INSERT INTO profiles (user_id,display_name)
+        SELECT id, 'Directory ' || email FROM users WHERE email LIKE 'directory%'`);
+    });
+
+    it('reads minimal live pages, combines filters and observes suspension/reactivation', async () => {
+      const { listUsers } = await import('../../features/users/directory');
+      const { suspendUser } = await import('../../features/users/suspension');
+      await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+      const filters = { q: 'DIRECTORY', status: 'active' as const };
+      const first = await listUsers(filters, null);
+      expect(first.users).toHaveLength(50);
+      expect(Object.keys(first.users[0]!).sort()).toEqual([
+        'created_at',
+        'email',
+        'id',
+        'name',
+        'status',
+      ]);
+      const last = await listUsers(filters, first.next_cursor);
+      expect(last.users).toHaveLength(2);
+      expect(last.next_cursor).toBeNull();
+      expect(new Set([...first.users, ...last.users].map(user => user.id)).size).toBe(52);
+      expect((await listUsers({ q: 'no-such-account', status: '' }, null)).users).toEqual(
+        [],
+      );
+      expect(
+        (await listUsers({ q: 'directory01@', status: 'active' }, null)).users,
+      ).toHaveLength(1);
+
+      const anchor = first.next_cursor!;
+      await suspendUser(anchor);
+      const suspended = await listUsers({ q: 'directory', status: 'suspended' }, null);
+      expect(suspended.users.map(user => user.id)).toEqual([anchor]);
+      await expect(listUsers(filters, anchor)).rejects.toMatchObject({ status: 422 });
+      expect(
+        (await listUsers(filters, null)).users.some(user => user.id === anchor),
+      ).toBe(false);
+      await client.apiRequest(`/v1/users/admin/${anchor}/reactivations`, {
+        method: 'POST',
+      });
+      expect(
+        (await listUsers({ q: 'directory', status: 'suspended' }, null)).users,
+      ).toEqual([]);
+      expect(
+        (await listUsers(filters, null)).users.some(user => user.id === anchor),
+      ).toBe(true);
+    });
+
+    it('enforces current staff authority despite a forged header', async () => {
+      const { listUsers } = await import('../../features/users/directory');
+      const member = await memberSession();
+      const denied = await realFetch(`${base}/v1/users/admin`, {
+        headers: {
+          Authorization: `Bearer ${member.access_token}`,
+          'X-Discordia-Is-Staff': 'true',
+        },
+      });
+      expect(denied.status).toBe(403);
+      await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+      database("UPDATE users SET is_staff=false WHERE email='staff@example.test'");
+      await expect(listUsers({ q: '', status: '' }, null)).rejects.toMatchObject({
+        status: 403,
+      });
+      expect(session.sessionStore.getSnapshot().status).toBe('authenticated');
+    });
+  });
+
+  describe('server suspension', () => {
+    beforeAll(async () => {
+      await restartGateway();
+    });
+
+    it('denies and restores member access with content and membership intact', async () => {
+      const { listServers } = await import('../../features/servers/servers');
+      const { setServerSuspension } = await import('../../features/servers/suspension');
+      const owner = await memberSession();
+      const ownerHeaders = {
+        Authorization: `Bearer ${owner.access_token}`,
+        'Content-Type': 'application/json',
+      };
+      const createdResponse = await realFetch(`${base}/v1/servers`, {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({
+          name: 'Suspension fixture',
+          request_id: crypto.randomUUID(),
+        }),
+      });
+      expect(createdResponse.status).toBe(201);
+      const created = await createdResponse.json();
+      const serverId = created.server.id as string;
+      const read = async (path = '') =>
+        realFetch(`${base}/v1/servers/${serverId}${path}`, { headers: ownerHeaders });
+      const before = await (await read()).json();
+      const roles = await (await read('/roles')).json();
+      const members = await (await read('/members')).json();
+      expect(before.channels.length).toBeGreaterThan(0);
+      expect(roles.roles.length).toBeGreaterThan(0);
+      expect(members.members.length).toBe(1);
+      await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+      await setServerSuspension(serverId, true, '  Pending investigation  ');
+      const suspendedPage = await listServers('Suspension fixture', null);
+      expect(suspendedPage.servers[0]!.suspendedAt).not.toBeNull();
+      expect((await read()).status).toBe(404);
+      expect((await read('/roles')).status).toBe(404);
+      expect((await read('/members')).status).toBe(404);
+      await setServerSuspension(serverId, true);
+      expect(
+        (await listServers('Suspension fixture', null)).servers[0]!.suspendedAt,
+      ).toBe(suspendedPage.servers[0]!.suspendedAt);
+      await setServerSuspension(serverId, false);
+      await setServerSuspension(serverId, false);
+      expect(
+        (await listServers('Suspension fixture', null)).servers[0]!.suspendedAt,
+      ).toBeNull();
+      const restoredResponse = await read();
+      expect(restoredResponse.status).toBe(200);
+      expect(await restoredResponse.json()).toEqual(before);
+      expect(await (await read('/roles')).json()).toEqual(roles);
+      expect((await (await read('/members')).json()).members).toEqual(members.members);
+    });
+
+    it('rejects both forged non-staff commands and removed staff authority', async () => {
+      const { listServers } = await import('../../features/servers/servers');
+      const { setServerSuspension } = await import('../../features/servers/suspension');
+      const member = await memberSession();
+      await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+      const target = (await listServers('Suspension fixture', null)).servers[0]!;
+      for (const method of ['POST', 'DELETE']) {
+        const response = await realFetch(`${base}/v1/servers/${target.id}/suspension`, {
+          method,
+          headers: {
+            Authorization: `Bearer ${member.access_token}`,
+            'X-Discordia-Is-Staff': 'true',
+            'Content-Type': 'application/json',
+          },
+          ...(method === 'POST' ? { body: '{}' } : {}),
+        });
+        expect(response.status).toBe(403);
+        expect(response.headers.get('cache-control')).toBe('no-store');
+      }
+      expect(
+        (await listServers('Suspension fixture', null)).servers[0]!.suspendedAt,
+      ).toBeNull();
+      database("UPDATE users SET is_staff=false WHERE email='staff@example.test'");
+      await expect(setServerSuspension(target.id, true)).rejects.toMatchObject({
+        status: 403,
+      });
+      await expect(setServerSuspension(target.id, false)).rejects.toMatchObject({
+        status: 403,
+      });
+      expect(session.sessionStore.getSnapshot().status).toBe('authenticated');
+    });
+  });
+
   describe('account suspension', () => {
     beforeAll(async () => {
-      // Start this group's real login budget fresh. Restart only this disposable
-      // fixture's Gateway; never relax the production rate-limit configuration.
-      execFileSync('docker', ['restart', process.env.DISCORDIA_TEST_GATEWAY_CONTAINER!], {
-        stdio: 'pipe',
-      });
-      await vi.waitFor(
-        async () => {
-          const ready = await realFetch(`${base!.replace(/\/api$/, '')}/readyz`);
-          expect(ready.status).toBe(200);
-        },
-        { timeout: 10_000, interval: 200 },
-      );
+      await restartGateway();
     });
 
     it('suspends through the feature client and blocks issued credentials and future login', async () => {
@@ -284,4 +501,18 @@ async function memberSession(): Promise<{ access_token: string; refresh_token: s
   });
   expect(response.status).toBe(201);
   return response.json();
+}
+
+// Reset only this fixture's node-local login budget between independent groups.
+async function restartGateway() {
+  execFileSync('docker', ['restart', process.env.DISCORDIA_TEST_GATEWAY_CONTAINER!], {
+    stdio: 'pipe',
+  });
+  await vi.waitFor(
+    async () => {
+      const ready = await realFetch(`${base!.replace(/\/api$/, '')}/readyz`);
+      expect(ready.status).toBe(200);
+    },
+    { timeout: 10_000, interval: 200 },
+  );
 }

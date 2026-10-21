@@ -9,7 +9,7 @@ administrative operation must authorize it against current trusted staff identit
 ## Code boundaries
 
 - `src/app`: router and global composition. `/login` is public; administrative routes
-  live under `SessionGate`. The root currently contains only the administrative shell.
+  live under `SessionGate`. The overview, `/servers` and `/users` reuse the administrative layout.
 - `src/pages`: route composition and UI. No page sends raw HTTP requests.
 - `src/features/auth`: session subscription, route guard and safe UI messages.
 - `src/lib/auth`: session lifecycle and runtime validation of Users responses.
@@ -18,10 +18,15 @@ administrative operation must authorize it against current trusted staff identit
 - `src/lib/config`: validated public configuration; never service credentials.
 - `src/components/ui`: shared Backoffice chrome, including the header reused by
   login, session feedback and administration. Its monochrome styles are independent
-  of the public clients. The sidebar currently links only to the implemented overview.
-- `src/features/users`: UUID selection, explicit suspension confirmation and the
-  Users command adapter. It reuses the authenticated client without owning auth.
-- `src/features/servers`, `investigations`, `metrics`: reserved boundaries;
+  of the public clients. `AdministrationLayout` shares navigation, logout and session
+  feedback between the overview and administrative directories.
+- `src/features/users`: staff account directory, cursor/filter state, runtime response
+  validation and confirmed suspension. It reuses the authenticated client without
+  owning auth. UUID selection remains available from the overview.
+- `src/features/servers`: staff directory adapter, runtime response validation,
+  cursor/search state, display, and confirmed suspension and deletion. It never owns
+  authentication, membership counts, access enforcement or cross-service cleanup.
+- `src/features/investigations`, `metrics`: reserved boundaries;
   create only files needed by their approved features.
 
 ## Session flow
@@ -93,8 +98,119 @@ requires deliberate reconfirmation. Session renewal/rejection remains shared pol
 New protected requests fail synchronously through Users/Gateway. Existing socket
 eviction follows the backend's asynchronous revocation events; the UI does not wait
 for or promise immediate socket closure. See [ADR 0002](adr/0002-confirmed-user-suspension.md).
-The separate user directory will provide account discovery; this action currently
-requires an externally obtained UUID. No user listing or reactivation is implemented.
+The user directory supplies account discovery and reuses this confirmation with
+a fixed UUID and the returned name/email snapshot. The overview still accepts a
+known UUID. Backoffice reactivation controls remain separate work.
+
+## Staff user directory
+
+`/users` is staff-gated and reads `GET /api/v1/users/admin` through `apiRequest`.
+`directory.ts` validates the consumed `id`, `email`, `name`, `status`, timezone-bearing
+`created_at` and `next_cursor`. Registration dates display in UTC. Users owns the
+literal email-or-name prefix, combined state filter and descending creation/UUID
+order; see its [contract](../../discordia-users/README.md#administrative-user-listing).
+
+Search submits explicitly. Each request reads at most 50 rows; Next/Previous keeps
+cursor history rather than cached pages or a total. Query changes immediately hide
+previous rows, abort superseded reads and ignore late results. Failed continuation
+offers a first-page restart; other failures offer deliberate retry with safe messages.
+A 403 never independently clears auth or renews credentials.
+
+Selecting an active row reuses suspension confirmation and disables directory
+selection until cancel/completion. Confirmed suspension refetches page one with the
+applied filters: a changed account may disappear from the active filter or invalidate
+an anchor. A refresh failure cannot change a confirmed command into a failed one.
+Manual refresh observes external changes, including reactivation. No polling, live
+subscription, optimistic account copy or reactivation control is added. See
+[ADR 0004](adr/0004-staff-user-directory.md).
+
+## Staff server directory
+
+`/servers` lives under the existing `SessionGate`. `features/servers/servers.ts`
+uses `apiRequest` for `GET /api/v1/servers/admin?q=...&limit=20&cursor=...`.
+Servers authorizes the current staff identity from Gateway before reading data.
+This is the global directory, not the current user's server navigation.
+
+The adapter validates consumed IDs, names, nonnegative counts, timezone-bearing
+creation/suspension dates and continuation before rendering. The interface displays dates in
+UTC and membership counts supplied by Servers, including the owner. It does not
+infer online presence or account status. See the [Servers contract](../../discordia-servers/README.md#administrative-server-listing)
+for authoritative prefix, ordering and count semantics.
+
+Search is submitted explicitly and starts a fresh cursor history. Previous pages
+are refetched, not cached as snapshots. Superseded/unmounted reads are aborted;
+late results are ignored and old rows are hidden as soon as the query changes.
+A `422` offers a first-page restart with the applied prefix. Other expected errors
+use safe messages and deliberate retry; shared session renewal and `403` behavior
+remain unchanged. See [ADR 0003](adr/0003-staff-server-directory.md).
+No new backend, event, production setting, dependency or migration is introduced.
+
+## Server suspension
+
+The directory consumes nullable `suspended_at` to show Active/Suspended and the matching
+Suspend/Reactivate action. `ServerSuspension` keeps the selected row as a fixed review
+snapshot, showing name and UUID before sending a command. That snapshot never authorizes
+the operation: Servers rechecks the current global staff identity supplied by Gateway.
+
+`features/servers/suspension.ts` uses the shared `apiRequest` for these existing routes:
+
+| Operation  | Gateway path                             | Request                                           |
+| ---------- | ---------------------------------------- | ------------------------------------------------- |
+| Suspend    | `POST /api/v1/servers/{id}/suspension`   | JSON `{}` or `{"reason":"Pending investigation"}` |
+| Reactivate | `DELETE /api/v1/servers/{id}/suspension` | No body                                           |
+
+The optional reason is trimmed and limited to printable, single-line text of at most
+500 characters. Both commands return the existing JSON acknowledgement; the adapter
+checks matching `server_id`, requested `suspended`, positive safe-integer `access_version`
+and timezone-aware `acted_at`. A missing or malformed acknowledgement never produces
+success feedback. The [Servers suspension contract](../../discordia-servers/README.md#staff-suspension-and-reactivation)
+owns idempotency, persistence, audit, access fencing and content preservation.
+
+Cancel sends nothing. A synchronous request guard prevents duplicate submissions;
+pending commands lock search, pagination, reason and action controls. Unmount aborts
+client work without promising to reverse a server commit. The shared client alone owns
+renewal/replay after Gateway's `invalid_session`; arbitrary 401s and 403s do not renew.
+Safe errors never display upstream bodies. An uncertain outcome keeps the reviewed
+target and requires another explicit confirmation, or Refresh status closes the review
+and refetches without resending the mutation.
+
+Confirmed success remains visible while the directory refetches the current search and
+cursor. A refresh failure is shown separately, and the existing invalid-cursor restart
+remains available. No optimistic state, polling or cross-page snapshot is introduced.
+Later staff changes can supersede the last observed result. Servers preserves community
+content and immediately fences new member access; Communications owns asynchronous
+invalidation of existing sockets, which this panel neither awaits nor guarantees.
+
+## Confirmed administrative server deletion
+
+The directory supplies a fixed name/UUID snapshot to the deletion panel. It requires
+trimmed, case-sensitive name confirmation and sends
+`DELETE /api/v1/servers/{id}` with `confirm_server_name` through `apiRequest`.
+Servers owns current staff authorization, the terminal transaction and cleanup
+receipts; the browser never invokes Communications or Notifications directly.
+The [Servers deletion contract](../../discordia-servers/README.md#administrative-server-deletion)
+and its canonical sequence diagram in Servers' architecture remain authoritative.
+
+The adapter validates server/event identity, positive access version, aware timestamps
+and pending/completed consistency. After acceptance it restarts the applied directory
+search from page one and keeps the operation separately. An explicit status check
+repeats the same confirmed, idempotent DELETE and must retain the original operation
+identity, access version and request time. Pending means inaccessible with remote
+cleanup outstanding; completed means both owners have acknowledged. Failed checks
+preserve the latest confirmed state. No polling or optimistic completion is used.
+
+Initial network, service or malformed-response failures can have an unknown outcome:
+the panel clears the typed name and requires deliberate reconfirmation. Shared
+`invalid_session` renewal/replay still applies only after Gateway rejection; other
+failures are never automatically replayed. Errors use fixed messages without raw
+upstream bodies. Requests and the target are locked during submission; unmount aborts
+client work and ignores late responses without implying a backend rollback.
+
+Operation display is page-local memory. Leaving/dismissing does not cancel cleanup;
+reload does not recover this view. No new backend recovery endpoint, persistent
+browser storage, dependency or production setting is introduced. README documents
+the full disposable integration command, which uses actual broker delivery and
+consumer-owned data removal rather than synthetic receipts.
 
 ## Configuration and verification
 
