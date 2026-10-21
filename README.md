@@ -3,12 +3,11 @@
 Internal web dashboard for administering the Discordia platform.
 
 The foundation uses **React 19**, **TypeScript 6**, **Vite 8**, and **React Router**. It implements staff login, protected routes, session restoration/renewal and logout.
-Staff can suspend an account by UUID with explicit confirmation and browse the
-platform server directory with prefix search and cursor pagination. Staff can also
-search users by email/name prefix and account state, with confirmed suspension from
-the results, and suspend or reactivate servers with explicit confirmation. User
-reactivation controls, server deletion, investigations, metrics and deployment
-remain separate work.
+Staff can suspend accounts by UUID or from the staff user directory, browse and
+search the platform server directory, and suspend or reactivate servers with
+explicit confirmation. Staff can also permanently delete a selected server after
+explicit confirmation. User reactivation controls, investigations, metrics and
+deployment remain separate work.
 
 ## Requirements
 
@@ -135,19 +134,23 @@ uses an available database port; all fixture images have unique tags. No product
 credentials are used.
 
 The Users source must include administrative listing, suspension and reactivation
-(as in Users `dev`). To use a
-separate checkout without switching the active sibling branch:
+(as in Users `dev`). To use a separate checkout without switching the active sibling
+branch:
 
 ```bash
 npm run test:integration -- /absolute/path/to/users-checkout
 ```
 
-The optional second and third arguments select Servers and Infra respectively.
-From an issue worktree whose parent contains no sibling checkouts, pass all three:
+The runner resolves sibling sources from the shared Git directory, including from
+issue worktrees. To select an explicit workspace root and source checkouts, pass the
+Users checkout first, the workspace root second, and optional Servers and Infra
+checkouts third and fourth:
 
 ```bash
-npm run test:integration -- /absolute/path/to/discordia-users /absolute/path/to/discordia-servers /absolute/path/to/discordia-infra
+npm run test:integration -- /absolute/path/to/discordia-users /absolute/path/to/discordia /absolute/path/to/discordia-servers /absolute/path/to/discordia-infra
 ```
+
+The previous three-path form with Users, Servers and Infra checkouts remains supported.
 
 The fixture builds Users and its migrations from that same source. Suspension checks
 cover staff authorization, forged headers, repeated commands, audit/outbox intent,
@@ -233,3 +236,46 @@ retained channels/roles/membership, repeated commands and staff authorization. I
 not exercise broker delivery or socket eviction. During browser review, open **Servers**,
 cancel a confirmation, then suspend and reactivate **Suspension fixture** and check the
 refreshed status and keyboard controls.
+
+## Confirmed server deletion
+
+In **Servers**, choose **Delete** beside the target. Verify its displayed name and
+UUID, type the exact name (case-sensitive, surrounding whitespace ignored), and
+choose **Confirm deletion**. **Cancel** sends no command. This action is permanent;
+Servers rechecks current staff authority for every request.
+
+After acceptance the server is inaccessible and the directory restarts at page one
+with the applied search. **Cleanup pending** means Communications and Notifications
+have not both confirmed removal. Choose **Check deletion status** to read the same
+idempotent operation. Only **Cleanup is complete** confirms those receipts. A failed
+check keeps the last confirmed state. There is no automatic polling.
+
+An uncertain initial result may have committed: another attempt requires typing
+the name and explicitly confirming again. A name conflict requires canceling and
+refreshing the list. Dismissing or leaving this page never cancels backend cleanup;
+the operation panel is held only in memory and is lost on navigation or reload.
+Provider-hosted immutable icon bytes follow the existing backend retention policy.
+
+Run the real deletion acceptance check separately from the normal session fixture:
+
+```bash
+npm run test:integration:server-deletion
+```
+
+It uses Infra's maintained test Compose definition and disposable databases, keys,
+broker and real cleanup consumers. It verifies staff authorization, pending state
+during a broker outage, immediate fencing, stable retries, both receipts, final
+cleanup and preservation of another community. It removes only its own fixture.
+Sibling sources are resolved from Git's common directory, including in worktrees.
+No production environment variables, dependencies or migrations are added.
+
+For a verification container with a different mount layout, pass the absolute
+workspace root as the deletion runner's first argument. The session runner accepts
+the Users checkout first and the workspace root second, followed by optional Servers
+and Infra source checkouts. `TMPDIR` may point to a shared temporary directory when
+Docker needs to mount fixture files from the host.
+
+For browser review, run `BACKOFFICE_TEST_REVIEW=1 npm run test:integration:server-deletion`.
+After tests pass, sign in at `http://localhost:5173` using the disposable staff or
+member account described above. `Browser review server` remains available for
+confirmation/cancel and deletion review. Press Enter in the runner to remove the stack.

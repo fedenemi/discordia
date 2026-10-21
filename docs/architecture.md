@@ -19,13 +19,13 @@ administrative operation must authorize it against current trusted staff identit
 - `src/components/ui`: shared Backoffice chrome, including the header reused by
   login, session feedback and administration. Its monochrome styles are independent
   of the public clients. `AdministrationLayout` shares navigation, logout and session
-  feedback between the overview and both directories.
+  feedback between the overview and administrative directories.
 - `src/features/users`: staff account directory, cursor/filter state, runtime response
   validation and confirmed suspension. It reuses the authenticated client without
   owning auth. UUID selection remains available from the overview.
-- `src/features/servers`: staff directory and suspension adapters, runtime response
-  validation, cursor/search state and confirmed actions. It never owns authentication,
-  membership counts or access enforcement.
+- `src/features/servers`: staff directory adapter, runtime response validation,
+  cursor/search state, display, and confirmed suspension and deletion. It never owns
+  authentication, membership counts, access enforcement or cross-service cleanup.
 - `src/features/investigations`, `metrics`: reserved boundaries;
   create only files needed by their approved features.
 
@@ -180,6 +180,37 @@ remains available. No optimistic state, polling or cross-page snapshot is introd
 Later staff changes can supersede the last observed result. Servers preserves community
 content and immediately fences new member access; Communications owns asynchronous
 invalidation of existing sockets, which this panel neither awaits nor guarantees.
+
+## Confirmed administrative server deletion
+
+The directory supplies a fixed name/UUID snapshot to the deletion panel. It requires
+trimmed, case-sensitive name confirmation and sends
+`DELETE /api/v1/servers/{id}` with `confirm_server_name` through `apiRequest`.
+Servers owns current staff authorization, the terminal transaction and cleanup
+receipts; the browser never invokes Communications or Notifications directly.
+The [Servers deletion contract](../../discordia-servers/README.md#administrative-server-deletion)
+and its canonical sequence diagram in Servers' architecture remain authoritative.
+
+The adapter validates server/event identity, positive access version, aware timestamps
+and pending/completed consistency. After acceptance it restarts the applied directory
+search from page one and keeps the operation separately. An explicit status check
+repeats the same confirmed, idempotent DELETE and must retain the original operation
+identity, access version and request time. Pending means inaccessible with remote
+cleanup outstanding; completed means both owners have acknowledged. Failed checks
+preserve the latest confirmed state. No polling or optimistic completion is used.
+
+Initial network, service or malformed-response failures can have an unknown outcome:
+the panel clears the typed name and requires deliberate reconfirmation. Shared
+`invalid_session` renewal/replay still applies only after Gateway rejection; other
+failures are never automatically replayed. Errors use fixed messages without raw
+upstream bodies. Requests and the target are locked during submission; unmount aborts
+client work and ignores late responses without implying a backend rollback.
+
+Operation display is page-local memory. Leaving/dismissing does not cancel cleanup;
+reload does not recover this view. No new backend recovery endpoint, persistent
+browser storage, dependency or production setting is introduced. README documents
+the full disposable integration command, which uses actual broker delivery and
+consumer-owned data removal rather than synthetic receipts.
 
 ## Configuration and verification
 

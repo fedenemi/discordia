@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from 'react';
 
 import { ApiError } from '../../lib/api/http';
+import { ServerDeletion } from './ServerDeletion';
 import { type ServerSummary } from './servers';
-import { useServerDirectory } from './useServerDirectory';
 import { ServerSuspension } from './ServerSuspension';
+import { useServerDirectory } from './useServerDirectory';
 import './servers.css';
 
 function SearchForm({
@@ -41,10 +42,16 @@ function SearchForm({
 type TableProps = {
   servers: ServerSummary[];
   disabled: boolean;
-  select: (server: ServerSummary) => void;
+  selectSuspension: (server: ServerSummary) => void;
+  selectDeletion: (server: ServerSummary) => void;
 };
 
-function ServerTable({ servers, disabled, select }: TableProps) {
+function ServerTable({
+  servers,
+  disabled,
+  selectSuspension,
+  selectDeletion,
+}: TableProps) {
   return (
     <div className="server-table-scroll">
       <table className="server-table">
@@ -55,7 +62,7 @@ function ServerTable({ servers, disabled, select }: TableProps) {
             <th scope="col">Members</th>
             <th scope="col">Created (UTC)</th>
             <th scope="col">Status</th>
-            <th scope="col">Action</th>
+            <th scope="col">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -64,7 +71,8 @@ function ServerTable({ servers, disabled, select }: TableProps) {
               key={server.id}
               server={server}
               disabled={disabled}
-              select={select}
+              selectSuspension={selectSuspension}
+              selectDeletion={selectDeletion}
             />
           ))}
         </tbody>
@@ -76,7 +84,8 @@ function ServerTable({ servers, disabled, select }: TableProps) {
 function ServerRow({
   server,
   disabled,
-  select,
+  selectSuspension,
+  selectDeletion,
 }: Omit<TableProps, 'servers'> & { server: ServerSummary }) {
   return (
     <tr>
@@ -95,9 +104,17 @@ function ServerRow({
         <button
           className="secondary-button"
           disabled={disabled}
-          onClick={() => select(server)}
+          onClick={() => selectSuspension(server)}
         >
           {server.suspendedAt === null ? 'Suspend' : 'Reactivate'}
+        </button>
+        <button
+          className="secondary-button"
+          disabled={disabled}
+          onClick={() => selectDeletion(server)}
+          aria-label={`Delete ${server.name}`}
+        >
+          Delete
         </button>
       </td>
     </tr>
@@ -138,9 +155,13 @@ function DirectoryError({
   );
 }
 
+type SelectedAction =
+  | { action: 'suspension'; server: ServerSummary }
+  | { action: 'deletion'; server: ServerSummary };
+
 export function ServerDirectory() {
   const directory = useServerDirectory();
-  const [selected, setSelected] = useState<ServerSummary | null>(null);
+  const [selected, setSelected] = useState<SelectedAction | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   function refresh(message: string) {
@@ -155,19 +176,28 @@ export function ServerDirectory() {
         {directory.q ? `Names starting with “${directory.q}”` : 'All servers'}
       </p>
       {notice && <p role="status">{notice}</p>}
-      {selected && (
+      {selected?.action === 'suspension' && (
         <ServerSuspension
-          server={selected}
+          server={selected.server}
           busy={busy}
           onBusy={setBusy}
           onCancel={() => setSelected(null)}
           onComplete={refresh}
         />
       )}
+      {selected?.action === 'deletion' && (
+        <ServerDeletion
+          key={selected.server.id}
+          server={selected.server}
+          onAccepted={directory.restart}
+          onClose={() => setSelected(null)}
+        />
+      )}
       <DirectoryResults
         directory={directory}
         disabled={busy || selected !== null}
-        select={setSelected}
+        selectSuspension={server => setSelected({ action: 'suspension', server })}
+        selectDeletion={server => setSelected({ action: 'deletion', server })}
       />
       <DirectoryPagination directory={directory} disabled={busy} />
     </section>
@@ -177,10 +207,14 @@ export function ServerDirectory() {
 function DirectoryResults({
   directory,
   disabled,
-  select,
+  selectSuspension,
+  selectDeletion,
 }: {
   directory: ReturnType<typeof useServerDirectory>;
-} & Omit<TableProps, 'servers'>) {
+  disabled: boolean;
+  selectSuspension: (server: ServerSummary) => void;
+  selectDeletion: (server: ServerSummary) => void;
+}) {
   return (
     <div aria-live="polite" aria-busy={directory.loading}>
       {directory.loading && <p role="status">Loading servers…</p>}
@@ -196,7 +230,8 @@ function DirectoryResults({
           <ServerTable
             servers={directory.page.servers}
             disabled={disabled}
-            select={select}
+            selectSuspension={selectSuspension}
+            selectDeletion={selectDeletion}
           />
         ) : (
           <p role="status">

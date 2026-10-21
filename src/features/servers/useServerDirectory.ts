@@ -37,7 +37,7 @@ export function useServerDirectory() {
     pageNumber: request.cursors.length,
     search: (q: string) => setRequest({ q: q.trim(), cursors: [null] }),
     retry: () => setRequest({ ...request }),
-    restart: () => setRequest({ q: request.q, cursors: [null] }),
+    restart: () => setRequest(current => ({ q: current.q, cursors: [null] })),
     previous: () => setRequest({ ...request, cursors: request.cursors.slice(0, -1) }),
     next: () => {
       if (current?.page?.nextCursor)
