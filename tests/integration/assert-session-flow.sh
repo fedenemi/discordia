@@ -2,9 +2,18 @@
 # Disposable Users/Servers/PostgreSQL/Kong fixture; never uses an existing local deployment.
 set -Eeuo pipefail
 repo_directory=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-infra_directory=$(realpath "${3:-$repo_directory/../discordia-infra}")
-servers_directory=$(realpath "${2:-$repo_directory/../discordia-servers}")
-fixture_directory=$(mktemp -d /tmp/discordia-backoffice-session.XXXXXX)
+workspace_directory=$(realpath "$(git -C "$repo_directory" rev-parse --path-format=absolute --git-common-dir)/../..")
+# Worktree callers can pass the workspace root second. Keep the earlier
+# Users/Servers/Infra positional form working for existing local scripts.
+if [[ -n "${2:-}" && -d "${2%/}/discordia-infra" && -d "${2%/}/discordia-servers" ]]; then
+  workspace_directory=$(realpath "$2")
+  servers_directory=$(realpath "${3:-$workspace_directory/discordia-servers}")
+  infra_directory=$(realpath "${4:-$workspace_directory/discordia-infra}")
+else
+  servers_directory=$(realpath "${2:-$workspace_directory/discordia-servers}")
+  infra_directory=$(realpath "${3:-$workspace_directory/discordia-infra}")
+fi
+fixture_directory=$(mktemp -d "${TMPDIR:-/tmp}/discordia-backoffice-session.XXXXXX")
 project="discordia-backoffice-session-$$"
 cleanup() {
   status=$?
@@ -23,7 +32,7 @@ export USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS='["http://localhost:5173"]'
 # An optional source checkout lets callers test an unmerged backend prerequisite
 # without switching or modifying the sibling repository's active branch.
 export BACKOFFICE_TEST_USERS_CONTEXT
-BACKOFFICE_TEST_USERS_CONTEXT=$(realpath "${1:-$repo_directory/../discordia-users}")
+BACKOFFICE_TEST_USERS_CONTEXT=$(realpath "${1:-$workspace_directory/discordia-users}")
 cat > "$fixture_directory/compose.yaml" <<'YAML'
 services:
   users:
