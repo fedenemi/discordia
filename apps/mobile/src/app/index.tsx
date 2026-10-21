@@ -9,5 +9,12 @@ import { AuthScreen } from '../features/auth/AuthScreen';
 export default function LoginRoute() {
   const { user } = useAuthSession();
   if (user) return <Redirect href={destinationAfterAuthentication()} />;
-  return <AuthScreen login={mobileGatewaySession.login} />;
+  return (
+    <AuthScreen
+      clearPinCredential={mobileGatewaySession.clearPinCredential}
+      login={mobileGatewaySession.login}
+      loginWithPin={mobileGatewaySession.loginWithPin}
+      readPinAccount={mobileGatewaySession.readPinAccount}
+    />
+  );
 }
