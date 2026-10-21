@@ -44,6 +44,9 @@ cd ../discordia-gateway
 bash tests/assert-password-recovery-contract.sh \
   ../discordia-infra/.env.test.example ../discordia-infra/compose.test.yaml
 
+bash tests/assert-pin-authentication-contract.sh \
+  ../discordia-infra/.env.test.example ../discordia-infra/compose.test.yaml
+
 bash tests/assert-browser-websocket-contract.sh
 ```
 
@@ -103,6 +106,7 @@ The Admin API is disabled. The status listener is internal to the container.
 
 Read [Gateway architecture](docs/architecture.md), [ADR 0002](docs/adr/0002-session-enforcement.md),
 the [browser WebSocket decision](docs/adr/0004-browser-websocket-authentication.md),
+the [PIN edge-policy decision](docs/adr/0006-pin-authentication-edge-policy.md),
 and the [session walkthrough](docs/session-authentication-walkthrough.md) before
 changing the authentication boundary.
 
@@ -144,6 +148,16 @@ curl --request POST http://127.0.0.1:18006/api/v1/users/password-resets \
 Neither route requires an access token. Gateway strips forged identity, applies the
 edge policy from [ADR 0003](docs/adr/0003-password-recovery-edge-policy.md), and
 preserves Users' response contract.
+
+## Device PIN authentication through Gateway
+
+Android configures a device PIN through the protected
+`POST /api/v1/users/me/pin-credentials` route. Only the exact
+`POST /api/v1/users/sessions/pin` login is public: neighboring paths and other methods
+still require an access token. Gateway strips client credentials and identity, injects
+its trusted backend credential, limits the login to 10 requests per minute per IP,
+rejects bodies larger than 8 KiB, and never retries the session-creating upstream
+request. Users remains responsible for PIN validation and persistent device lockout.
 
 ## Stop
 

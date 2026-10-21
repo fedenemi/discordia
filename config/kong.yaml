@@ -30,6 +30,8 @@ plugins:
         - method: POST
           path: /api/v1/users/sessions/federated/google
         - method: POST
+          path: /api/v1/users/sessions/pin
+        - method: POST
           path: /api/v1/users/sessions/refresh
         - method: DELETE
           path: /api/v1/users/sessions/current
@@ -199,6 +201,34 @@ services:
           limit_by: ip
           policy: local
           fault_tolerant: false
+
+  - name: users-pin-session
+    url: http://users:8000
+    connect_timeout: 5000
+    read_timeout: 5000
+    write_timeout: 5000
+    retries: 0
+    routes:
+      - name: users-pin-session
+        paths:
+          - ~/api/v1/users/sessions/pin$
+        regex_priority: 100
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 10
+              limit_by: ip
+              policy: local
+              fault_tolerant: false
+              error_message: Too many PIN authentication attempts. Try again later.
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 8
+              size_unit: kilobytes
+    plugins: *standard-rate-limit
 
   - name: users-registration
     url: http://users:8000
