@@ -71,6 +71,7 @@ of the unread provider. Rendered rail entries and selected server views retain
 membership-only settings scopes; Shared merges authoritative metadata while the
 existing navigation owner continues to authorize channels. Platform lifecycle
 bindings suspend the feed when hidden/backgrounded and reconcile on return.
-Settings transport and editor state are Shared; editor UI and cropping remain a
-separate delivery. See [the shared server guide](../../../docs/servers-ui.md#shared-server-settings-and-visible-metadata)
-for revisions, conflict/recovery and pending backend acceptance.
+Settings transport and editor state are Shared; General settings presentation,
+browser image decoding/cropping and preview resources belong to Web. See
+[the server guide](../../../docs/servers-ui.md#general-settings-on-web-and-android)
+for revisions, conflict/recovery, lifecycle and separate runtime acceptance.
