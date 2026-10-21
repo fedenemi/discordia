@@ -224,6 +224,7 @@ async def test_memory_revocation_consumer_dispatch() -> None:
     from app.integrations.rabbitmq import MemoryRevocationConsumer
 
     handler = AsyncMock()
+    handler.settings_consumer_bound = lambda _: None
     consumer = MemoryRevocationConsumer(handler)
     await consumer.start()
 
@@ -265,17 +266,20 @@ async def test_rabbitmq_revocation_consumer_declares_durable_instance_queue(
     exchange = MagicMock()
     queue = AsyncMock()
     connection.channel = AsyncMock(return_value=channel)
+    connection.close = AsyncMock()
     channel.declare_exchange.return_value = exchange
     channel.declare_queue.return_value = queue
 
     connect = AsyncMock(return_value=connection)
     monkeypatch.setattr("aio_pika.connect_robust", connect)
-    consumer = RabbitMQRevocationConsumer(settings, AsyncMock())
+    handler = AsyncMock()
+    handler.settings_consumer_bound = lambda _: None
+    consumer = RabbitMQRevocationConsumer(settings, handler)
     await consumer.start()
 
     assert connect.await_args.kwargs["ssl"] is True
 
-    channel.declare_queue.assert_awaited_once_with(
+    channel.declare_queue.assert_any_await(
         name="discordia.communications.revocations.blue",
         durable=True,
         exclusive=False,
@@ -288,8 +292,10 @@ async def test_rabbitmq_revocation_consumer_declares_durable_instance_queue(
         call(exchange, routing_key="servers.server_deleted.v1"),
         call(exchange, routing_key="servers.permissions_changed.v1"),
         call(exchange, routing_key="servers.access_changed.v1"),
+        call(exchange, routing_key="servers.settings_changed.v1"),
     ]
     queue.consume.assert_awaited_once_with(consumer._on_message)
+    await consumer.stop()
 
 
 def _permissions_changed_event(*, user_id=None, server_id=None, access_version=4, restricted=True):

@@ -562,6 +562,29 @@ async def _handle_voice(websocket: WebSocket, data: dict[str, Any], manager: Con
         )
 
 
+async def _handle_metadata(
+    websocket: WebSocket, data: dict[str, Any], manager: ConnectionManager
+) -> bool:
+    """Route metadata control families to their independent membership coordinators."""
+    command_type = data.get("type")
+    if not isinstance(command_type, str):
+        return False
+    if command_type.startswith("server.settings."):
+        coordinator = manager.settings
+    elif command_type.startswith("server.navigation."):
+        coordinator = manager.navigation
+    else:
+        return False
+    if coordinator is not None:
+        await coordinator.command(websocket, data)
+    else:
+        await manager.send_json(
+            websocket,
+            {"type": "error", "code": "delivery_unavailable", "message": "Metadata unavailable"},
+        )
+    return True
+
+
 async def _dispatch_command(
     websocket: WebSocket,
     user_id: UUID,
@@ -572,18 +595,7 @@ async def _dispatch_command(
 ) -> bool:
     """Select a validated command family while preserving text and voice lifecycles."""
     command_type = data.get("type")
-    if isinstance(command_type, str) and command_type.startswith("server.navigation."):
-        if manager.navigation is not None:
-            await manager.navigation.command(websocket, data)
-        else:
-            await manager.send_json(
-                websocket,
-                {
-                    "type": "error",
-                    "code": "delivery_unavailable",
-                    "message": "Navigation unavailable",
-                },
-            )
+    if await _handle_metadata(websocket, data, manager):
         return True
     if command_type == "subscribe":
         return await _handle_subscribe(

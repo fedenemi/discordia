@@ -24,6 +24,16 @@ longer-lived state changes should be propagated through idempotent events.
 
 ## Realtime boundary
 
+`SettingsSubscriptions` owns additive metadata scopes independently of navigation's
+selected-server watch and unread visibility. It uses the same membership admission
+provider, process-local revocation consumer and shared socket writer. Pending scope
+generations fence asynchronous admission; ready precedes coalesced invalidations and
+each delivery rechecks membership incarnation and lifecycle fences. The revocation
+consumer probes its actual queue/consumer and retires settings socket baselines before
+rebinding after loss. Servers remains the only metadata/authorization authority.
+See the [settings protocol](settings-protocol.md), including the canonical sequence,
+per-instance broadcast topology, safe poison handling and verification commands.
+
 Navigation watches use the same authenticated Gateway `/ws` route and existing
 per-instance revocation queues, independently of unread visibility. The
 `NavigationWatches` coordinator authorizes current active membership through
@@ -36,6 +46,13 @@ reconnect behavior follow the
 [canonical navigation contract](../../discordia-infra/docs/contracts/server-navigation-v1.md).
 This adds no channel admission shortcut, unread policy, broker topology, setting,
 or migration.
+
+The strict Servers admission schema accepts an optional independent
+`settings_version` for compatibility with the settings backend. Present values
+must be canonical positive bigint strings; explicit null and other extra fields
+remain invalid. Omission supports old Servers. Existing navigation watches still
+use only `access_version`; settings subscriptions require the independent metadata
+revision. Deploy compatible parsing before the additive Servers response.
 
 The `/ws` endpoint handles realtime bidirectional channel messaging over WebSocket.
 It defines standard command and event envelopes:
@@ -303,14 +320,31 @@ live sequence delivery stops that channel subscription and asks the client to re
 from its last cursor instead of silently skipping the missing event.
 Media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
 
+## Server message search
+
+The HTTP search transport composes `MessageSearchService` with the existing
+Gateway identity and Servers visibility verifier. The application service owns
+complete current admission and a final revalidation. `MongoMessageSearchReader`
+accepts only that authorized channel scope, checks local terminal fences and
+reads a bounded page in one primary snapshot. Cross-channel ordering uses creation
+time and UUID rather than a channel-local sequence. No new service, broker event,
+Gateway route, profile lookup or environment variable is introduced.
+
+The [search v1 contract](message-search.md) is the maintained consumer authority
+for literal matching, minimal results, continuation, authorization consistency,
+residual query cost, index migration and verification. The fourth migration adds
+only server/time/UUID and server/author/time/UUID indexes. Readiness checks their
+query plans using runtime read privileges without listing indexes.
+
 ## Health and lifecycle
 
 `/livez` checks only the process. `/readyz` checks the RabbitMQ fan-out connection,
 the unread, revocation, and domain-event consumer bindings, and a writable replica-set
 primary, required collection names and the expected
 migration history (`0001_message_storage`, `0002_message_mutations`, then
-`0003_server_deletion`) within a
-deadline; it does not audit validators or indexes. An
+`0003_server_deletion`, then `0004_message_search`) within a
+deadline. It additionally verifies the two search indexes through hinted query
+plans, without auditing collection validators or unrelated indexes. An
 optional configured replica-set name pins its identity; omitting the name permits
 discovery, not standalone operation. The in-memory standalone adapter has no external
 readiness dependency.

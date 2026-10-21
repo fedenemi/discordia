@@ -1,0 +1,43 @@
+# Reuse the existing isolated messaging stack and real Gateway/Users authentication.
+services:
+  users-db-test:
+    ports: !reset []
+  users:
+    ports: !reset []
+  gateway:
+    ports: !reset []
+  servers:
+    depends_on: !override
+      servers-migrations:
+        condition: service_completed_successfully
+      rabbitmq-test:
+        condition: service_healthy
+  communications-db-test:
+    environment:
+      # The image disables glibc rseq by default. Re-enable its registration so
+      # TCMalloc falls back from its per-CPU path on Linux >=6.19 (SERVER-121912).
+      # This affects only this disposable test process, not deployment settings.
+      GLIBC_TUNABLES: glibc.pthread.rseq=1
+  communications:
+    depends_on: !override
+      communications-migrations:
+        condition: service_completed_successfully
+      servers:
+        condition: service_healthy
+      rabbitmq-test:
+        condition: service_healthy
+    healthcheck: &search-healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
+  communications-replica:
+    depends_on: !override
+      communications-migrations:
+        condition: service_completed_successfully
+      servers:
+        condition: service_healthy
+      rabbitmq-test:
+        condition: service_healthy
+    healthcheck: *search-healthcheck

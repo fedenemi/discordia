@@ -107,6 +107,12 @@ async def test_revocation_waits_in_durable_instance_queue_during_disconnect() ->
     session_id = uuid4()
 
     class RecordingHandler:
+        def settings_consumer_bound(self, bound):
+            pass
+
+        async def handle_settings_queue_loss(self):
+            pass
+
         async def handle_membership_revocation(self, event_user_id: UUID) -> None:
             raise AssertionError(f"unexpected membership event for {event_user_id}")
 
@@ -305,6 +311,12 @@ async def test_server_suspension_waits_in_durable_instance_queue_during_disconne
     actor_user_id = uuid4()
 
     class RecordingHandler:
+        def settings_consumer_bound(self, bound):
+            pass
+
+        async def handle_settings_queue_loss(self):
+            pass
+
         async def handle_membership_revocation(self, event_user_id: UUID) -> None:
             raise AssertionError(f"unexpected membership event for {event_user_id}")
 
