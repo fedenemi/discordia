@@ -59,7 +59,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function parseSession(
+export function parseAuthenticatedSession(
   value: unknown,
   delivery: RefreshTokenDelivery,
 ): AuthenticatedSession {
@@ -135,7 +135,7 @@ async function readSession(
   if (response.status !== successStatus) throw unexpectedResponse();
 
   try {
-    return parseSession(await response.json(), delivery);
+    return parseAuthenticatedSession(await response.json(), delivery);
   } catch (error) {
     if (error instanceof GatewaySessionError) throw error;
     throw unexpectedResponse();
