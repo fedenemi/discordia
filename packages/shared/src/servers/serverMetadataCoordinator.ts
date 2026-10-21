@@ -368,6 +368,11 @@ export class ServerMetadataCoordinator {
         void this.read(id, scope);
     }
   }
+  /**
+   * Native cancellation can leave a transport promise unsettled. Retire the read
+   * on abort so it cannot block a resumed scope; the generation check still
+   * rejects late transport results and the transport receives the same signal.
+   */
   private async read(id: string, scope: Scope) {
     const controller = new AbortController();
     const session = this.session;
@@ -376,13 +381,21 @@ export class ServerMetadataCoordinator {
     scope.followup = false;
     this.reads++;
     const timer = setTimeout(() => controller.abort(), 15_000);
+    let retire = () => {};
+    const retired = new Promise<never>((_, reject) => {
+      retire = () => reject(new Error('Metadata read retired'));
+      controller.signal.addEventListener('abort', retire, { once: true });
+    });
     const current = () =>
       this.mounted &&
       session === this.session &&
       !controller.signal.aborted &&
       scope.users > 0;
     try {
-      const value = await this.adapter.open(id, controller.signal);
+      const value = await Promise.race([
+        this.adapter.open(id, controller.signal),
+        retired,
+      ]);
       if (value.id !== id) throw new Error('Mismatched server detail');
       if (current()) this.readResult(scope, value);
     } catch (error) {
@@ -401,6 +414,7 @@ export class ServerMetadataCoordinator {
       }
     } finally {
       clearTimeout(timer);
+      controller.signal.removeEventListener('abort', retire);
       this.reads--;
       if (scope.reading === controller) {
         scope.reading = undefined;
