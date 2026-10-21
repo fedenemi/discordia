@@ -250,6 +250,9 @@ describe('staff server directory', () => {
     { servers: [{ ...row(), member_count: '7' }], next_cursor: null },
     { servers: [{ ...row(), created_at: '2026' }], next_cursor: null },
     { servers: [{ ...row(), id: 'bad' }], next_cursor: null },
+    { servers: [{ ...row(), suspended_at: '2026-10-21' }], next_cursor: null },
+    { servers: [{ ...row(), suspended_at: false }], next_cursor: null },
+    { servers: [{ ...row(), suspended_at: undefined }], next_cursor: null },
     { servers: [], next_cursor: firstId },
     { servers: [row()], next_cursor: secondId },
   ])('rejects malformed directory data instead of displaying it', async body => {
