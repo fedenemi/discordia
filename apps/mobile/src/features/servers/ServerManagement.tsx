@@ -29,10 +29,7 @@ const sections = [
  * Hidden sections are excluded from native accessibility. The feature owners
  * retain responsibility for drafts, uncertain writes and session retirement.
  */
-type Props = Record<
-  Exclude<ManagementSection, 'general' | 'deletion'>,
-  ReactNode
-> & {
+type Props = Record<Exclude<ManagementSection, 'general' | 'deletion'>, ReactNode> & {
   general?: ReactNode;
   deletion?: ReactNode;
   canManageSettings?: boolean;
