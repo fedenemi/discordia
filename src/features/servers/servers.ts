@@ -6,9 +6,11 @@ export type ServerSummary = {
   name: string;
   memberCount: number;
   createdAt: string;
+  suspendedAt: string | null;
 };
 export type ServerPage = { servers: ServerSummary[]; nextCursor: string | null };
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const serverIdPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const serverPageSize = 20;
 
 /**
@@ -35,7 +37,7 @@ function parsePage(value: unknown): ServerPage {
     body.servers.length > serverPageSize ||
     !(
       body.next_cursor === null ||
-      (typeof body.next_cursor === 'string' && uuid.test(body.next_cursor))
+      (typeof body.next_cursor === 'string' && serverIdPattern.test(body.next_cursor))
     )
   ) {
     throw new ApiError(200, 'invalid_response');
@@ -55,16 +57,13 @@ function parseServer(value: unknown): ServerSummary {
   const row = value as Record<string, unknown>;
   if (
     typeof row.id !== 'string' ||
-    !uuid.test(row.id) ||
+    !serverIdPattern.test(row.id) ||
     typeof row.name !== 'string' ||
     !row.name.trim() ||
     !Number.isSafeInteger(row.member_count) ||
     (row.member_count as number) < 0 ||
-    typeof row.created_at !== 'string' ||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(
-      row.created_at,
-    ) ||
-    !Number.isFinite(Date.parse(row.created_at))
+    !isServerTimestamp(row.created_at) ||
+    !(row.suspended_at === null || isServerTimestamp(row.suspended_at))
   ) {
     throw new ApiError(200, 'invalid_response');
   }
@@ -73,5 +72,15 @@ function parseServer(value: unknown): ServerSummary {
     name: row.name,
     memberCount: row.member_count as number,
     createdAt: row.created_at,
+    suspendedAt: row.suspended_at,
   };
+}
+
+/** Require an explicit timezone for dates consumed from the Servers contract. */
+export function isServerTimestamp(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(value) &&
+    Number.isFinite(Date.parse(value))
+  );
 }
