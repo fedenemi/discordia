@@ -3,9 +3,9 @@
 Internal web dashboard for administering the Discordia platform.
 
 The foundation uses **React 19**, **TypeScript 6**, **Vite 8**, and **React Router**. It implements staff login, protected routes, session restoration/renewal and logout.
-Staff can suspend an account by UUID with explicit confirmation and browse the
-platform server directory with prefix search and cursor pagination. User discovery,
-reactivation, server mutations, investigations, metrics and deployment remain separate work.
+Staff can suspend an account by UUID, browse the platform server directory and
+permanently delete a selected server with explicit confirmation. User discovery,
+reactivation, other server mutations, investigations, metrics and deployment remain separate work.
 
 ## Requirements
 
@@ -175,3 +175,45 @@ The real integration checks 21 servers created by a non-staff owner, search,
 pagination, unknown cursors, forged staff headers and removal of staff authority.
 It uses the actual feature adapter; manual browser review uses the same fixture.
 Client decisions: [ADR 0003](docs/adr/0003-staff-server-directory.md).
+
+## Confirmed server deletion
+
+In **Servers**, choose **Delete** beside the target. Verify its displayed name and
+UUID, type the exact name (case-sensitive, surrounding whitespace ignored), and
+choose **Confirm deletion**. **Cancel** sends no command. This action is permanent;
+Servers rechecks current staff authority for every request.
+
+After acceptance the server is inaccessible and the directory restarts at page one
+with the applied search. **Cleanup pending** means Communications and Notifications
+have not both confirmed removal. Choose **Check deletion status** to read the same
+idempotent operation. Only **Cleanup is complete** confirms those receipts. A failed
+check keeps the last confirmed state. There is no automatic polling.
+
+An uncertain initial result may have committed: another attempt requires typing
+the name and explicitly confirming again. A name conflict requires canceling and
+refreshing the list. Dismissing or leaving this page never cancels backend cleanup;
+the operation panel is held only in memory and is lost on navigation or reload.
+Provider-hosted immutable icon bytes follow the existing backend retention policy.
+
+Run the real deletion acceptance check separately from the normal session fixture:
+
+```bash
+npm run test:integration:server-deletion
+```
+
+It uses Infra's maintained test Compose definition and disposable databases, keys,
+broker and real cleanup consumers. It verifies staff authorization, pending state
+during a broker outage, immediate fencing, stable retries, both receipts, final
+cleanup and preservation of another community. It removes only its own fixture.
+Sibling sources are resolved from Git's common directory, including in worktrees.
+No production environment variables, dependencies or migrations are added.
+
+For a verification container with a different mount layout, pass the absolute
+workspace root as the deletion runner's first argument. The session runner accepts
+the Users checkout first and the workspace root second. `TMPDIR` may point to a
+shared temporary directory when Docker needs to mount fixture files from the host.
+
+For browser review, run `BACKOFFICE_TEST_REVIEW=1 npm run test:integration:server-deletion`.
+After tests pass, sign in at `http://localhost:5173` using the disposable staff or
+member account described above. `Browser review server` remains available for
+confirmation/cancel and deletion review. Press Enter in the runner to remove the stack.
