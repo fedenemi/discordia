@@ -1,8 +1,8 @@
 # Users architecture
 
 Users owns Discordia identity: accounts, authentication, sessions, recovery,
-global staff state, and user profiles. Blocks would belong to Users if included;
-they remain optional and unimplemented. Profiles share this identity boundary.
+global staff state, user profiles, and directed user blocks. Profiles and block
+decisions share this identity boundary.
 
 Users does not own community membership, channel permissions, message history,
 realtime connections, or notification delivery. Other services consume explicit
@@ -17,10 +17,15 @@ capability packages are:
   initial-session persistence;
 - `sessions`: login, validation, refresh, logout, session transport, credential
   delivery, and account/session locking persistence; and
+- `pin`: device credential enrollment, numeric PIN verification, per-installation
+  lockout, and standard native-session establishment;
 - `recovery`: request acceptance, protected-delivery preparation, transport, schemas,
   and reset/outbox persistence; and
 - `administration`: staff-authorized global account-state transitions, starting with
-  account suspension, its audit history, and the associated session-revocation intent.
+  account suspension, its audit history, and the associated session-revocation intent;
+  and
+- `blocks`: caller-owned block policy, public transport, bounded reads, persistence,
+  and the private contact-decision contract consumed by Communications.
 
 `identity/models.py` remains the shared relational map imported by Alembic and the
 capability repositories. `identity/security.py` contains concrete password, refresh,
@@ -44,6 +49,30 @@ remain pending.
 
 Business rules belong in their owning module, not in the application factory,
 health checks, SQLAlchemy adapters, or route handlers.
+
+## Directed user blocks
+
+`identity/blocks` owns a directed `(blocker_user_id, blocked_user_id)` relation.
+The composite primary key makes repeats converge, and a database check rejects a
+self-relation even outside the normal service path. Both columns reference Users
+accounts with restricted deletion. Public commands derive the blocker from the
+strict Gateway identity context; clients never choose the relation owner.
+
+Blocking verifies that the target exists and inserts with conflict-ignore in one
+transaction. Unblocking deletes only that caller-owned edge and is idempotent.
+The caller may read one target state or a bounded newest-first page of their own
+relations. Page cursors are scoped to the caller and resolve current committed state;
+removing an anchor requires a fresh first page. These operations do not copy profile
+data, delete prior conversations, or mutate Communications state.
+
+`POST /internal/v1/contact-decisions` is a synchronous, service-authenticated query.
+For initiator B and recipient A, it denies exactly when `(A, B)` exists. The response
+contains only `allowed`, which avoids exposing the identity of a blocker to clients.
+Communications remains responsible for applying that decision before new direct
+messages and private calls, plus its own existence, admission and lifecycle policy.
+The private route uses a credential separate from Gateway ingress and rejects
+unauthenticated requests before body parsing. See
+[ADR 0010](adr/0010-directed-user-blocks.md).
 
 ## Authentication and session identity
 
@@ -92,6 +121,35 @@ synchronous authority for new traffic.
 The issuance/key rationale is maintained in [ADR 0001](adr/0001-authentication-and-session-identity.md);
 validation, rotation, revocation, origin, and concurrency decisions are maintained in
 [ADR 0002](adr/0002-session-validation-refresh-and-revocation.md).
+
+## Device-bound PIN authentication
+
+`identity/pin` adds an alternate native authentication factor without adding a second
+session system. Enrollment requires the canonical Gateway-authenticated user ID and
+locks the active account before inserting one credential for that installation. Login
+uses possession of the returned random credential plus knowledge of its numeric PIN,
+then creates the same `sessions` row, refresh credential, RS256 access token, expiry,
+and lifecycle behavior as password login.
+
+The client-visible device credential is 256 random bits encoded as canonical unpadded
+Base64URL. Persistence keeps its SHA-256 lookup key and an Argon2id hash of a
+length-prefixed credential/PIN binding. Hashing the PIN alone was rejected because a
+six-digit value would be cheap to test offline after a database disclosure. The
+credential never becomes a stable public device identifier and is returned only at
+enrollment for Android secure storage.
+
+Authentication releases its snapshot connection before Argon2id work. The write phase
+locks the account first and credential second, rechecks credential hash, PIN hash,
+active account and enrolled security version, then updates failure state or inserts a
+session. Five failures set a 15-minute persistent lock on that credential. A valid PIN
+cannot bypass an active lock; after expiry, a failure starts a new window and a success
+clears it. Password reset, suspension and other security-version transitions invalidate
+older enrolled credentials without copying revocation state into a second table.
+
+Multiple installation credentials may coexist and one device's failures do not lock
+the others. Device inventory, remote credential removal, hardware attestation, Web PIN
+access, Gateway route exposure and Android presentation remain outside this Users
+subissue. See [ADR 0012](adr/0012-device-bound-pin-authentication.md).
 
 ## Administrative account suspension
 
@@ -260,3 +318,32 @@ that transaction's snapshot before releasing the lock; an empty PATCH is read-on
 Cloudinary receives credentials per operation, with bounded worker concurrency
 and socket deadlines. Pillow validates uploaded content before external writes.
 See [ADR 0008](adr/0008-profile-updates-and-avatar-storage.md).
+
+## Google identity and session establishment
+
+`identity/federation` owns single-use challenges, verified Google identity and
+first-link policy. Its service proves the existing account's password before
+linking and rechecks security state under the existing account-first lock order.
+New accounts have no password hash. It reuses the existing session issuers,
+delivery and lifecycle; provider tokens are never stored. The Google adapter
+fetches only Google's public signing keys outside database transactions.
+
+```mermaid
+sequenceDiagram
+    participant C as Web or Android
+    participant U as Users through Gateway
+    participant G as Google sign-in
+    participant DB as Users PostgreSQL
+    C->>U: Request login challenge
+    U->>DB: Store nonce digest and five-minute expiry
+    U-->>C: Challenge and nonce
+    C->>G: Sign in with nonce
+    G-->>C: Signed identity proof
+    C->>U: Proof, challenge, optional first-link password
+    U->>U: Verify Google proof and any required password
+    U->>DB: Recheck account; commit link, consumed challenge and session
+    U-->>C: Normal Discordia session
+```
+
+[ADR 0011](adr/0011-google-login-and-account-linking.md) records alternatives and
+[Google login](google-login.md) defines the public contract and configuration.

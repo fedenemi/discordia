@@ -2,9 +2,10 @@
 
 ``User`` stores account identity and the password hash used during login. ``Session``
 represents one refreshable login on a browser or native client and stores only a
-hash of its refresh token. The constraints in these models preserve invariants even
-when data is written outside the normal application path. These tables are private
-to the Users service; other services receive identity through APIs or signed tokens.
+hash of its refresh token. ``DevicePinCredential`` retains only protected verifier
+material for one installation. The constraints preserve invariants even when data is
+written outside the normal application path. These tables are private to the Users
+service; other services receive identity through APIs or signed tokens.
 """
 
 from datetime import datetime
@@ -57,12 +58,40 @@ class User(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     email: Mapped[str] = mapped_column(String(254))
-    password_hash: Mapped[str] = mapped_column(Text)
+    password_hash: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16), server_default="active")
     is_staff: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     security_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserBlock(Base):
+    """Persist one directed decision by a user to reject private contact.
+
+    ``blocker_user_id`` owns the decision. ``blocked_user_id`` is the account that
+    may no longer initiate private contact with that owner. The composite key makes
+    repeated and concurrent block requests converge on the same durable relation.
+    """
+
+    __tablename__ = "user_blocks"
+    __table_args__ = (
+        CheckConstraint("blocker_user_id <> blocked_user_id", name="distinct_users"),
+        Index(
+            "ix_user_blocks_blocker_created_at_blocked",
+            "blocker_user_id",
+            text("created_at DESC"),
+            text("blocked_user_id DESC"),
+        ),
+    )
+
+    blocker_user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True
+    )
+    blocked_user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Profile(Base):
@@ -125,6 +154,88 @@ class Session(Base):
     refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revocation_reason: Mapped[str | None] = mapped_column(String(32))
+
+
+class FederatedIdentity(Base):
+    """Link Google's stable subject to one Users-owned account.
+
+    Email is used only for the initial ownership decision, never as the lasting
+    provider identifier. Unique constraints protect simultaneous first logins and
+    prevent silently replacing an account's previously linked Google identity.
+    """
+
+    __tablename__ = "federated_identities"
+    __table_args__ = (
+        UniqueConstraint("provider", "subject", name="uq_federated_identity_subject"),
+        UniqueConstraint("user_id", "provider", name="uq_federated_identity_user"),
+        CheckConstraint("provider = 'google'", name="provider"),
+        CheckConstraint("length(subject) > 0", name="subject_nonempty"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    provider: Mapped[str] = mapped_column(String(16))
+    subject: Mapped[str] = mapped_column(String(255))
+
+
+class FederatedLoginAttempt(Base):
+    """Retain a short-lived nonce until one successful session consumes it.
+
+    The client keeps the random challenge in memory; only its SHA-256 hex digest
+    is persisted and sent to Google as the nonce. A proof therefore cannot redeem
+    itself without the original challenge. Consumption shares the account/session
+    transaction, so rollback leaves the attempt available until its fixed expiry.
+    """
+
+    __tablename__ = "federated_login_attempts"
+    __table_args__ = (
+        CheckConstraint("length(nonce) = 64", name="nonce_length"),
+        CheckConstraint(
+            "expires_at > created_at AND expires_at <= created_at + interval '5 minutes'",
+            name="expiry",
+        ),
+        Index("ix_federated_login_attempts_expiry", "expires_at"),
+    )
+
+    nonce: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DevicePinCredential(Base):
+    """Protect PIN access with a high-entropy installation credential and lock state.
+
+    The lookup hash cannot authenticate by itself, while ``pin_hash`` is Argon2id over
+    both the unpersisted device secret and numeric PIN. The enrolled security version
+    invalidates this credential after account-wide security changes. Failure state is
+    device-specific so one installation cannot lock every other enrolled device.
+    """
+
+    __tablename__ = "device_pin_credentials"
+    __table_args__ = (
+        UniqueConstraint("credential_hash", name="uq_device_pin_credentials_hash"),
+        CheckConstraint("octet_length(credential_hash) = 32", name="hash_length"),
+        CheckConstraint("length(btrim(pin_hash)) > 0", name="pin_hash_nonempty"),
+        CheckConstraint("enrolled_security_version > 0", name="security_version"),
+        CheckConstraint("failed_attempts >= 0 AND failed_attempts <= 5", name="failed_attempts"),
+        CheckConstraint("locked_until IS NULL OR failed_attempts = 5", name="lock_requires_limit"),
+        Index(
+            "ix_device_pin_credentials_user_created_at_id",
+            "user_id",
+            "created_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    credential_hash: Mapped[bytes] = mapped_column(LargeBinary)
+    pin_hash: Mapped[str] = mapped_column(Text)
+    enrolled_security_version: Mapped[int] = mapped_column(BigInteger)
+    failed_attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class PasswordResetToken(Base):

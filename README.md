@@ -95,8 +95,11 @@ Application clients must use the gateway.
 | Recovery request | `http://127.0.0.1:8000/api/v1/users/password-recovery-requests` | `http://127.0.0.1:18000/api/v1/users/password-recovery-requests` |
 | Password reset | `http://127.0.0.1:8000/api/v1/users/password-resets` | `http://127.0.0.1:18000/api/v1/users/password-resets` |
 | Login | `http://127.0.0.1:8000/api/v1/users/sessions` | `http://127.0.0.1:18000/api/v1/users/sessions` |
+| PIN enrollment | `http://127.0.0.1:8000/api/v1/users/me/pin-credentials` | `http://127.0.0.1:18000/api/v1/users/me/pin-credentials` |
+| PIN login | `http://127.0.0.1:8000/api/v1/users/sessions/pin` | `http://127.0.0.1:18000/api/v1/users/sessions/pin` |
 | Refresh | `http://127.0.0.1:8000/api/v1/users/sessions/refresh` | `http://127.0.0.1:18000/api/v1/users/sessions/refresh` |
 | Logout | `http://127.0.0.1:8000/api/v1/users/sessions/current` | `http://127.0.0.1:18000/api/v1/users/sessions/current` |
+| User blocks | `http://127.0.0.1:8000/api/v1/users/me/blocks` | `http://127.0.0.1:18000/api/v1/users/me/blocks` |
 | Account suspension | `http://127.0.0.1:8000/api/v1/users/admin/{user_id}/suspensions` | `http://127.0.0.1:18000/api/v1/users/admin/{user_id}/suspensions` |
 
 `POST /internal/v1/session-validations` is the internal Gateway contract and must not
@@ -109,6 +112,74 @@ browser origin in the allowlist for the HTTPS deployment.
 Render production requires the runtime-only `GATEWAY_SERVICE_CREDENTIAL` on both
 client and session-validation routes. Kong injects it after stripping any
 client-supplied value; liveness and readiness remain public.
+
+## User blocks and private contact policy
+
+Authenticated users manage only their own directed blocks through Gateway:
+
+- `PUT /api/v1/users/me/blocks/{target_user_id}` creates a block and returns an
+  empty `204`. Repeated and concurrent requests are successful no-ops. An unknown
+  target returns `404`; blocking yourself returns `422`.
+- `DELETE /api/v1/users/me/blocks/{target_user_id}` removes a block and returns
+  `204`, including when the relation is already absent.
+- `GET /api/v1/users/me/blocks/{target_user_id}` returns `{"blocked": true|false}`.
+- `GET /api/v1/users/me/blocks` returns a newest-first page as
+  `{"blocks": [{"user_id": "...", "blocked_at": "..."}], "next_cursor": "..."}`.
+  `limit` defaults to 50 and is bounded to 1–100. A removed or foreign cursor
+  returns `422`; clients restart from the first page.
+
+The stored direction matters: if A blocks B, B may not initiate private contact
+with A. The reverse direction is unchanged. Existing conversations are not deleted,
+and this capability does not end calls or modify profiles. All public results are
+non-cacheable and derive the relation owner from Gateway's canonical user header;
+callers cannot supply another blocker ID.
+
+Communications consumes `POST /internal/v1/contact-decisions` with
+`{"initiator_user_id": "...", "recipient_user_id": "..."}` and receives only
+`{"allowed": true|false}`. It is denied exactly when the recipient has blocked the
+initiator. Account existence, conversation admission, message history and call state
+remain with their owning services. This route is not a client API and uses the
+separate `INTERNAL_SERVICE_CREDENTIAL` in `INTERNAL_SERVICE_AUTH_HEADER`, defaulting
+to `X-Service-Authorization`. Production startup requires that credential; local
+empty configuration relies on network isolation.
+
+Migration `0002_user_blocks` adds an empty table, so it needs no data backfill and
+does not rewrite existing account rows. It grants the runtime role only `SELECT`,
+`INSERT`, and `DELETE`. Downgrading drops all block relations and is therefore
+data-destructive. The contract and direction rationale are recorded in
+[ADR 0010](docs/adr/0010-directed-user-blocks.md).
+
+## Device-bound PIN access
+
+An authenticated native client enrolls one installation with
+`POST /api/v1/users/me/pin-credentials` and `{"pin":"123456"}`. PINs contain only
+6–64 ASCII digits. Users rechecks that the account is active, stores protected
+verifier material, and returns a 43-character `device_credential` once. The client
+must keep that credential in platform secure storage; it is not a public device ID
+and must not be logged, synchronized, or placed in ordinary application storage.
+Calling enrollment again creates another independent installation credential; device
+listing and remote removal are outside DIS-323.
+
+`POST /api/v1/users/sessions/pin` accepts the device credential and PIN and returns
+the existing native session response, including a response-body refresh token. It
+does not accept email or password. A different installation has no credential and
+therefore cannot use the PIN. This is possession-based device binding, not hardware
+attestation: a platform compromise that copies both values can impersonate that device.
+
+Users stores only SHA-256 of the random device credential and Argon2id of an
+unambiguous combination of credential and PIN. Five consecutive wrong attempts lock
+that credential for 15 minutes. The fifth and later attempts return non-cacheable
+`423 pin_temporarily_locked` with `retry_at`, directing the client to full
+email/password authentication. Earlier failures, unknown credentials, changed account
+security state, and suspended accounts return the same `401 invalid_pin_credentials`.
+A successful attempt clears prior failures. Password reset or another account-wide
+security-version change invalidates credentials enrolled under the old version.
+
+These routes are Users contracts. Gateway exposure/rate limits and Android secure
+storage/UI belong to later DIS-19 subissues; until those are integrated, the direct
+URLs are for diagnostics and service tests only. No new environment variable or
+dependency is required. The security and concurrency rationale is in
+[ADR 0012](docs/adr/0012-device-bound-pin-authentication.md).
 
 ## Administrative account suspension
 
@@ -333,3 +404,12 @@ TEST_DATABASE_ENV_FILE=../discordia-infra/.env.test \
 RABBITMQ_TEST_ENV_FILE=../discordia-infra/.env.test \
 uv run pytest tests/integration/test_recovery_rabbitmq.py
 ```
+
+## Google login
+
+Optional Google login reuses the normal session lifecycle. Configure the public
+`GOOGLE_CLIENT_ID`, apply migration `0002_federated_identity`, and register client
+origins/package signing information with Google. A first link to an existing
+account requires its Discordia password; email recovery can also establish a
+Google-only account's first password. See the [HTTP contract and setup](docs/google-login.md)
+and [short decision record](docs/adr/0011-google-login-and-account-linking.md).

@@ -12,9 +12,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
-from app.core.config import GatewayIngressSettings, Settings
+from app.core.config import GatewayIngressSettings, InternalServiceSettings, Settings
 from app.core.errors import InvalidRequestError, invalid_request_handler
-from app.core.gateway_auth import GatewayServiceAuthMiddleware
+from app.core.gateway_auth import GatewayServiceAuthMiddleware, InternalServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
 from app.integrations.object_storage.cloudinary_storage import CloudinaryAvatarStorage
@@ -46,7 +46,51 @@ from app.modules.identity.administration.service import (
     InvalidUserListCursorError,
     StaffRequiredError,
 )
+from app.modules.identity.blocks.router import (
+    block_target_not_found_handler,
+    invalid_user_block_cursor_handler,
+    self_block_handler,
+)
+from app.modules.identity.blocks.router import internal_router as user_blocks_internal_router
+from app.modules.identity.blocks.router import router as user_blocks_router
+from app.modules.identity.blocks.service import (
+    BlockTargetNotFoundError,
+    InvalidUserBlockCursorError,
+    SelfBlockError,
+)
+from app.modules.identity.federation.google import GoogleIdentityVerifier
+from app.modules.identity.federation.repository import SqlAlchemyFederationUnitOfWork
+from app.modules.identity.federation.router import federation_error_handler
+from app.modules.identity.federation.router import router as federation_router
+from app.modules.identity.federation.service import (
+    FederatedLinkRequiredError,
+    FederatedRegistrationRequiredError,
+    FederationConflictError,
+    FederationUnavailableError,
+    GoogleChallengeService,
+    GoogleLoginService,
+    InvalidFederatedProofError,
+)
 from app.modules.identity.passwords import WeakPasswordError
+from app.modules.identity.pin.repository import SqlAlchemyPinUnitOfWork
+from app.modules.identity.pin.router import (
+    invalid_pin_credentials_handler,
+    pin_enrollment_unavailable_handler,
+    pin_temporarily_locked_handler,
+)
+from app.modules.identity.pin.router import router as identity_pin_router
+from app.modules.identity.pin.security import (
+    LengthPrefixedPinSecretBinder,
+    RandomDeviceCredentialIssuer,
+    Sha256DeviceCredentialLookupKeyDeriver,
+)
+from app.modules.identity.pin.service import (
+    InvalidPinCredentialsError,
+    PinAuthenticationService,
+    PinEnrollmentService,
+    PinEnrollmentUnavailableError,
+    PinTemporarilyLockedError,
+)
 from app.modules.identity.recovery.publisher import RecoveryPublisherWorker
 from app.modules.identity.recovery.publisher_repository import (
     SqlAlchemyRecoveryPublicationRepository,
@@ -174,6 +218,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         password_processor = Argon2PasswordProcessor(
             resolved_settings.auth.password_verify_concurrency
         )
+        federation_repository = SqlAlchemyFederationUnitOfWork(session_factory)
+        application.state.google_challenge_service = GoogleChallengeService(federation_repository)
+        application.state.google_login_service = GoogleLoginService(
+            unit_of_work=federation_repository,
+            verifier=GoogleIdentityVerifier(resolved_settings.google.client_id),
+            password_verifier=password_processor,
+            refresh_credential_issuer=refresh_credential_issuer,
+            access_token_issuer=access_token_issuer,
+            session_ttl_seconds=resolved_settings.auth.session_ttl_seconds,
+        )
         application.state.login_service = LoginService(
             unit_of_work=SqlAlchemyLoginUnitOfWork(session_factory),
             password_verifier=password_processor,
@@ -193,6 +247,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             refresh_token_lookup_key_deriver=Sha256RefreshTokenLookupKeyDeriver(),
             refresh_credential_issuer=refresh_credential_issuer,
             access_token_issuer=access_token_issuer,
+        )
+        pin_unit_of_work = SqlAlchemyPinUnitOfWork(session_factory)
+        pin_secret_binder = LengthPrefixedPinSecretBinder()
+        application.state.pin_enrollment_service = PinEnrollmentService(
+            unit_of_work=pin_unit_of_work,
+            secret_processor=password_processor,
+            device_credential_issuer=RandomDeviceCredentialIssuer(),
+            secret_binder=pin_secret_binder,
+        )
+        application.state.pin_authentication_service = PinAuthenticationService(
+            unit_of_work=pin_unit_of_work,
+            secret_processor=password_processor,
+            lookup_key_deriver=Sha256DeviceCredentialLookupKeyDeriver(),
+            secret_binder=pin_secret_binder,
+            refresh_credential_issuer=refresh_credential_issuer,
+            access_token_issuer=access_token_issuer,
+            session_ttl_seconds=resolved_settings.auth.session_ttl_seconds,
         )
         application.state.password_reset_service = PasswordResetService(
             unit_of_work=SqlAlchemyPasswordResetUnitOfWork(session_factory),
@@ -271,18 +342,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings=settings.gateway if settings is not None else GatewayIngressSettings(),
         protected_prefixes=("/api/v1/", "/internal/v1/session-validations"),
     )
+    application.add_middleware(
+        InternalServiceAuthMiddleware,
+        settings=(settings.internal_service if settings is not None else InternalServiceSettings()),
+        protected_prefixes=("/internal/v1/contact-decisions",),
+    )
     application.include_router(health_router)
     application.include_router(identity_registration_router)
     application.include_router(identity_recovery_router)
     application.include_router(identity_router)
+    application.include_router(federation_router)
+    application.include_router(identity_pin_router)
     application.include_router(profile_router)
     application.include_router(identity_administration_router)
     application.include_router(identity_internal_router)
+    application.include_router(user_blocks_router)
+    application.include_router(user_blocks_internal_router)
+    for error_type in (
+        InvalidFederatedProofError,
+        FederationUnavailableError,
+        FederatedLinkRequiredError,
+        FederatedRegistrationRequiredError,
+        FederationConflictError,
+    ):
+        application.add_exception_handler(error_type, federation_error_handler)
     application.add_exception_handler(StaffRequiredError, staff_required_handler)
     application.add_exception_handler(
         AdministrativeAccountNotFoundError, administrative_account_not_found_handler
     )
     application.add_exception_handler(InvalidUserListCursorError, invalid_user_list_cursor_handler)
+    application.add_exception_handler(SelfBlockError, self_block_handler)
+    application.add_exception_handler(BlockTargetNotFoundError, block_target_not_found_handler)
+    application.add_exception_handler(
+        InvalidUserBlockCursorError, invalid_user_block_cursor_handler
+    )
     application.add_exception_handler(InvalidCredentialsError, invalid_credentials_handler)
     application.add_exception_handler(
         EmailAlreadyRegisteredError,
@@ -302,6 +395,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.add_exception_handler(RecoveryUnavailableError, recovery_unavailable_handler)
     application.add_exception_handler(InvalidSessionError, invalid_session_handler)
+    application.add_exception_handler(
+        InvalidPinCredentialsError,
+        invalid_pin_credentials_handler,
+    )
+    application.add_exception_handler(
+        PinTemporarilyLockedError,
+        pin_temporarily_locked_handler,
+    )
+    application.add_exception_handler(
+        PinEnrollmentUnavailableError,
+        pin_enrollment_unavailable_handler,
+    )
     application.add_exception_handler(
         DisallowedRefreshCookieOriginError,
         disallowed_refresh_cookie_origin_handler,

@@ -31,11 +31,13 @@ from app.core.config import HealthSettings
 from app.core.factory import create_app
 from app.modules.identity.models import (
     AccountAction,
+    DevicePinCredential,
     IdentityOutbox,
     PasswordResetToken,
     Profile,
     Session,
     User,
+    UserBlock,
 )
 from app.modules.identity.security import (
     Argon2PasswordProcessor,
@@ -149,6 +151,22 @@ async def test_constraints_reject_invalid_identity_rows(
             consumed_at=now,
             revoked_at=now,
         ),
+        insert(DevicePinCredential).values(
+            id=uuid4(),
+            user_id=user_id,
+            credential_hash=b"too-short",
+            pin_hash="argon2-hash",
+            enrolled_security_version=1,
+        ),
+        insert(DevicePinCredential).values(
+            id=uuid4(),
+            user_id=user_id,
+            credential_hash=b"p" * 32,
+            pin_hash="argon2-hash",
+            enrolled_security_version=1,
+            failed_attempts=4,
+            locked_until=now + timedelta(minutes=15),
+        ),
         insert(AccountAction).values(
             id=uuid4(),
             user_id=user_id,
@@ -176,6 +194,10 @@ async def test_constraints_reject_invalid_identity_rows(
             payload={},
             published_at=now,
             failed_at=now,
+        ),
+        insert(UserBlock).values(
+            blocker_user_id=user_id,
+            blocked_user_id=user_id,
         ),
     ]
     for invalid_row in invalid_rows:
@@ -206,7 +228,9 @@ async def test_database_constraint_names_match_mapped_names(
                     WHERE schema_record.nspname = 'public'
                       AND table_record.relname IN (
                           'users', 'profiles', 'sessions', 'password_reset_tokens',
-                          'account_actions', 'identity_outbox'
+                          'device_pin_credentials', 'account_actions', 'identity_outbox',
+                          'user_blocks',
+                          'federated_identities', 'federated_login_attempts'
                       )
                       AND constraint_record.contype IN ('c', 'f')
                     """
@@ -546,6 +570,13 @@ async def test_runtime_role_has_only_approved_table_privileges(
             )
             for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE")
         }
+        block_privileges = {
+            privilege: await connection.scalar(
+                text("SELECT has_table_privilege(current_user, 'user_blocks', :privilege)"),
+                {"privilege": privilege},
+            )
+            for privilege in expected
+        }
 
     assert privileges == expected
     assert history_privileges == {
@@ -554,6 +585,7 @@ async def test_runtime_role_has_only_approved_table_privileges(
         "UPDATE": False,
         "DELETE": False,
     }
+    assert block_privileges == expected | {"UPDATE": False, "DELETE": True}
 
 
 @pytest.mark.integration
