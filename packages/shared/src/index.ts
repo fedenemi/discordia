@@ -95,6 +95,7 @@ export * from './moderation/useServerModeration';
 
 export * from './voice/voiceMicrophone';
 export * from './servers/settings';
+export * from './servers/settingsImages';
 export * from './servers/gatewaySettingsAdapter';
 export * from './servers/settingsLive';
 export * from './servers/serverMetadataCoordinator';
