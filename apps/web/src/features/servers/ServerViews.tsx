@@ -1,6 +1,8 @@
 import { ServerChannelContent } from './ServerChannelContent';
 import { LeaveServer } from './LeaveServer';
 import { ServerManagement, type ManagementSection } from './ServerManagement';
+import { ServerSettingsPanel } from './ServerSettingsPanel';
+import { ServerBanner } from './ServerBanner';
 import { ServerNavigationPanel } from './ServerNavigationPanel';
 import { ServerInitials } from './ServerInitials';
 import { useEffect, useRef, useState } from 'react';
@@ -337,7 +339,11 @@ export function ServerDetails({
           refresh={state.retry}
           openChannel={openChannel}
           hidden={Boolean(managementSection)}
-          manage={() => selectManagement('channels')}
+          manage={() =>
+            selectManagement(
+              state.data?.canManageServerSettings ? 'general' : 'channels',
+            )
+          }
           managementEntry={managementEntry}
           voicePresenceAdapter={state.error ? undefined : voicePresenceAdapter}
           voicePresence={voicePresence}
@@ -379,6 +385,7 @@ export function ServerDetails({
           )}
         {state.data && !selectedChannelId && !managementSection && (
           <section className="server-start server-welcome">
+            <ServerBanner url={state.data.bannerUrl} />
             <p className="servers-eyebrow">TE DAMOS LA BIENVENIDA A</p>
             <h1>{state.data.name}</h1>
             <p>Propietario actual: {state.data.ownerMembershipId}</p>
@@ -397,6 +404,14 @@ export function ServerDetails({
             tabIndex={-1}
           >
             <ServerManagement
+              canManageSettings={state.data.canManageServerSettings === true}
+              general={
+                <ServerSettingsPanel
+                  server={state.data}
+                  adapter={adapter}
+                  active={managementSection === 'general'}
+                />
+              }
               serverName={state.data.name}
               active={managementSection}
               select={selectManagement}
