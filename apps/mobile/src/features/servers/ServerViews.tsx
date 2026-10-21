@@ -1,6 +1,8 @@
 import { DashboardReveal } from './DashboardReveal';
 import { LeaveServer } from './LeaveServer';
 import { ServerManagement, type ManagementSection } from './ServerManagement';
+import { ServerSettingsPanel } from './ServerSettingsPanel';
+import { ServerBanner } from './ServerBanner';
 import { useRef, useState } from 'react';
 import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
 import { randomUUID } from 'expo-crypto';
@@ -341,6 +343,7 @@ export function ServerDetails(props: ServerDetailsProps) {
             importantForAccessibility={section ? 'no-hide-descendants' : 'auto'}>
             <KeyboardAwareScrollView
               contentContainerStyle={[styles.content, { padding: 12 }]}>
+              <ServerBanner url={state.data.bannerUrl} />
               <ServerDetailHeading
                 {...props}
                 server={state.data}
@@ -383,6 +386,14 @@ function ServerAdministration({
   const { state, section, select, deletedIds, setDeletedIds } = model;
   return (
     <ServerManagement
+      canManageSettings={server.canManageServerSettings === true}
+      general={
+        <ServerSettingsPanel
+          server={server}
+          adapter={mobileServersAdapter}
+          active={section === 'general'}
+        />
+      }
       serverName={server.name}
       backEnabled={!props.navigationExpanded}
       active={section}
@@ -465,7 +476,7 @@ function ServerDetailHeading({
       <IconButton
         icon="settings"
         label="Administrar servidor"
-        onPress={() => select('channels')}
+        onPress={() => select(server.canManageServerSettings ? 'general' : 'channels')}
       />
     </View>
   );
@@ -568,6 +579,7 @@ export function ChannelRoute({
       <>
         <ReadFeedback {...state} />
         <VoiceChannel
+          banner={<ServerBanner url={state.data?.bannerUrl} />}
           entryDisabled={state.stale}
           key={`${serverId}/${channelId}`}
           serverId={serverId}
@@ -584,6 +596,7 @@ export function ChannelRoute({
       <>
         <ReadFeedback {...state} />
         <ChannelConversation
+          banner={<ServerBanner url={state.data.bannerUrl} />}
           topInset={topInset}
           serverName={state.data.name}
           serverId={serverId}
