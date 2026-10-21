@@ -1,10 +1,12 @@
 import {
   clearActiveSession,
   getActiveSession,
+  getSessionState,
   setActiveSession,
   setAuthenticatedUser,
 } from './activeSession';
 import { AuthError } from './authError';
+import { createGatewayPinClient } from './gatewayPinClient';
 import {
   createGatewaySessionClient,
   GatewaySessionError,
@@ -12,6 +14,13 @@ import {
   type SessionIdentity,
 } from './gatewaySessionClient';
 import { registerGatewayAccount } from './gatewayRegistration';
+import {
+  PinAccessError,
+  type PinAccountReference,
+  type PinCredentialPersistence,
+  type PinEnrollmentHandler,
+  type PinLoginHandler,
+} from './pin';
 import { resolveProfileUser, type ProfileReader } from '../profile/profile';
 import type {
   AuthenticatedUser,
@@ -33,8 +42,12 @@ export type SessionPersistence = Readonly<{
 
 export type PersistentGatewaySession = Readonly<{
   clearLocal(): Promise<void>;
+  clearPinCredential(): Promise<void>;
+  enrollPin: PinEnrollmentHandler;
   login: LoginHandler;
+  loginWithPin: PinLoginHandler;
   logout: LogoutHandler;
+  readPinAccount(): Promise<PinAccountReference | undefined>;
   register: RegisterHandler;
   refresh(): Promise<void>;
   restore(): Promise<AuthenticatedUser | undefined>;
@@ -44,6 +57,7 @@ type PersistentGatewaySessionOptions = Readonly<{
   apiBaseUrl: string;
   fetch?: typeof fetch;
   persistence: SessionPersistence;
+  pinPersistence?: PinCredentialPersistence;
   profileReader?: ProfileReader;
 }>;
 
@@ -72,6 +86,7 @@ export function createPersistentGatewaySession({
   apiBaseUrl,
   fetch: fetchImplementation,
   persistence,
+  pinPersistence,
   profileReader,
 }: PersistentGatewaySessionOptions): PersistentGatewaySession {
   let operationTail: Promise<void> = Promise.resolve();
@@ -102,6 +117,46 @@ export function createPersistentGatewaySession({
     refreshTokenDelivery: 'body',
     fetch: fetchImplementation,
   });
+  const pinClient = createGatewayPinClient({
+    apiBaseUrl,
+    fetch: fetchImplementation,
+  });
+
+  async function readPinCredential() {
+    if (!pinPersistence) return undefined;
+    try {
+      return await pinPersistence.read();
+    } catch {
+      throw new PinAccessError(
+        'storage_unavailable',
+        'No pudimos acceder a la vinculación segura del PIN.',
+      );
+    }
+  }
+
+  async function clearPinCredentialDuringTurn(): Promise<void> {
+    if (!pinPersistence) return;
+    try {
+      await pinPersistence.clear();
+    } catch {
+      throw new PinAccessError(
+        'storage_unavailable',
+        'No pudimos limpiar la vinculación segura del PIN.',
+      );
+    }
+  }
+
+  async function retirePinForAnotherAccount(userId: string): Promise<void> {
+    if (!pinPersistence) return;
+    try {
+      const record = await pinPersistence.read();
+      if (record && record.account.userId !== userId) {
+        await pinPersistence.clear();
+      }
+    } catch {
+      // A successful full login stays valid when optional PIN storage is unavailable.
+    }
+  }
 
   /** Capture identity at admission so queued work can detect a replacement. */
   function captureSessionIdentity(): SessionIdentitySnapshot | undefined {
@@ -180,6 +235,36 @@ export function createPersistentGatewaySession({
     clearLocal() {
       return enqueue(clearLocalDuringTurn);
     },
+    clearPinCredential() {
+      return enqueue(clearPinCredentialDuringTurn);
+    },
+    enrollPin(pin) {
+      return enqueue(async () => {
+        const session = getActiveSession();
+        const user = getSessionState().user;
+        if (!session || !user || !pinPersistence) {
+          throw new PinAccessError(
+            'enrollment_unavailable',
+            'Necesitás una sesión activa y almacenamiento seguro para configurar el PIN.',
+          );
+        }
+
+        const enrolled = await pinClient.enroll(pin);
+        const account = { userId: session.identity.userId, user };
+        try {
+          await pinPersistence.write({
+            account,
+            deviceCredential: enrolled.deviceCredential,
+          });
+        } catch {
+          throw new PinAccessError(
+            'storage_unavailable',
+            'El servidor aceptó el PIN, pero no pudimos guardar la vinculación segura en este dispositivo.',
+          );
+        }
+        return account;
+      });
+    },
     async login(input) {
       return enqueue(async () => {
         try {
@@ -187,6 +272,7 @@ export function createPersistentGatewaySession({
           const email = input.email.trim().toLowerCase();
           const user = { email, displayName: displayNameFromEmail(email) };
           await persist(session, user);
+          await retirePinForAnotherAccount(session.identity.userId);
           return await resolvePresentationUser(session, user);
         } catch (error) {
           if (error instanceof GatewaySessionError) {
@@ -194,6 +280,35 @@ export function createPersistentGatewaySession({
           }
           throw error;
         }
+      });
+    },
+    loginWithPin(pin) {
+      return enqueue(async () => {
+        const record = await readPinCredential();
+        if (!record) {
+          throw new PinAccessError(
+            'credential_unavailable',
+            'Este dispositivo no tiene una vinculación válida para ingresar con PIN.',
+          );
+        }
+
+        const session = await pinClient.createSession(
+          record.deviceCredential,
+          pin,
+        );
+        if (session.identity.userId !== record.account.userId) {
+          await client
+            .revokeCurrentSession(session.refreshToken)
+            .catch(() => undefined);
+          await clearPinCredentialDuringTurn().catch(() => undefined);
+          throw new PinAccessError(
+            'unexpected_response',
+            'La sesión recibida no corresponde a la cuenta vinculada.',
+          );
+        }
+
+        await persist(session, record.account.user);
+        return resolvePresentationUser(session, record.account.user);
       });
     },
     async logout() {
@@ -209,7 +324,14 @@ export function createPersistentGatewaySession({
       return enqueue(async () => {
         const { session, user } = await registerGatewayAccount(client, input);
         await persist(session, user);
+        await retirePinForAnotherAccount(session.identity.userId);
         return resolvePresentationUser(session, user);
+      });
+    },
+    readPinAccount() {
+      return enqueue(async () => {
+        const record = await readPinCredential();
+        return record?.account;
       });
     },
     refresh() {
