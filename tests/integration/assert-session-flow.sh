@@ -2,7 +2,8 @@
 # Disposable Users/Servers/PostgreSQL/Kong fixture; never uses an existing local deployment.
 set -Eeuo pipefail
 repo_directory=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-infra_directory=$(realpath "$repo_directory/../discordia-infra")
+infra_directory=$(realpath "${3:-$repo_directory/../discordia-infra}")
+servers_directory=$(realpath "${2:-$repo_directory/../discordia-servers}")
 fixture_directory=$(mktemp -d /tmp/discordia-backoffice-session.XXXXXX)
 project="discordia-backoffice-session-$$"
 cleanup() {
@@ -42,9 +43,9 @@ bash "$infra_directory/scripts/prepare-users-auth-keypair.sh" generate "$fixture
 # Generated configuration and image names belong only to this disposable project.
 "${compose[@]}" config --format json > "$fixture_directory/base.json"
 mkdir "$fixture_directory/state"
-python3 "$repo_directory/../discordia-servers/scripts/support/admin-server-list-probe.py" prepare \
+python3 "$servers_directory/scripts/support/admin-server-list-probe.py" prepare \
   "$fixture_directory/base.json" "$fixture_directory/stack.json" \
-  "$repo_directory/../discordia-servers" "$fixture_directory/state" "$project"
+  "$servers_directory" "$fixture_directory/state" "$project"
 # The shared helper allocates ports dynamically; preserve this runner's existing
 # overrides so restarting Gateway does not move its listening port mid-test.
 python3 - "$fixture_directory/stack.json" <<'PYTHON'

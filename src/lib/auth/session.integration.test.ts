@@ -316,6 +316,94 @@ print(jwt.encode(claims,key,algorithm='RS256',headers={'kid':'discordia-local-1'
     });
   });
 
+  describe('server suspension', () => {
+    beforeAll(async () => {
+      await restartGateway();
+    });
+
+    it('denies and restores member access with content and membership intact', async () => {
+      const { listServers } = await import('../../features/servers/servers');
+      const { setServerSuspension } = await import('../../features/servers/suspension');
+      const owner = await memberSession();
+      const ownerHeaders = {
+        Authorization: `Bearer ${owner.access_token}`,
+        'Content-Type': 'application/json',
+      };
+      const createdResponse = await realFetch(`${base}/v1/servers`, {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({
+          name: 'Suspension fixture',
+          request_id: crypto.randomUUID(),
+        }),
+      });
+      expect(createdResponse.status).toBe(201);
+      const created = await createdResponse.json();
+      const serverId = created.server.id as string;
+      const read = async (path = '') =>
+        realFetch(`${base}/v1/servers/${serverId}${path}`, { headers: ownerHeaders });
+      const before = await (await read()).json();
+      const roles = await (await read('/roles')).json();
+      const members = await (await read('/members')).json();
+      expect(before.channels.length).toBeGreaterThan(0);
+      expect(roles.roles.length).toBeGreaterThan(0);
+      expect(members.members.length).toBe(1);
+      await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+      await setServerSuspension(serverId, true, '  Pending investigation  ');
+      const suspendedPage = await listServers('Suspension fixture', null);
+      expect(suspendedPage.servers[0]!.suspendedAt).not.toBeNull();
+      expect((await read()).status).toBe(404);
+      expect((await read('/roles')).status).toBe(404);
+      expect((await read('/members')).status).toBe(404);
+      await setServerSuspension(serverId, true);
+      expect(
+        (await listServers('Suspension fixture', null)).servers[0]!.suspendedAt,
+      ).toBe(suspendedPage.servers[0]!.suspendedAt);
+      await setServerSuspension(serverId, false);
+      await setServerSuspension(serverId, false);
+      expect(
+        (await listServers('Suspension fixture', null)).servers[0]!.suspendedAt,
+      ).toBeNull();
+      const restoredResponse = await read();
+      expect(restoredResponse.status).toBe(200);
+      expect(await restoredResponse.json()).toEqual(before);
+      expect(await (await read('/roles')).json()).toEqual(roles);
+      expect((await (await read('/members')).json()).members).toEqual(members.members);
+    });
+
+    it('rejects both forged non-staff commands and removed staff authority', async () => {
+      const { listServers } = await import('../../features/servers/servers');
+      const { setServerSuspension } = await import('../../features/servers/suspension');
+      const member = await memberSession();
+      await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+      const target = (await listServers('Suspension fixture', null)).servers[0]!;
+      for (const method of ['POST', 'DELETE']) {
+        const response = await realFetch(`${base}/v1/servers/${target.id}/suspension`, {
+          method,
+          headers: {
+            Authorization: `Bearer ${member.access_token}`,
+            'X-Discordia-Is-Staff': 'true',
+            'Content-Type': 'application/json',
+          },
+          ...(method === 'POST' ? { body: '{}' } : {}),
+        });
+        expect(response.status).toBe(403);
+        expect(response.headers.get('cache-control')).toBe('no-store');
+      }
+      expect(
+        (await listServers('Suspension fixture', null)).servers[0]!.suspendedAt,
+      ).toBeNull();
+      database("UPDATE users SET is_staff=false WHERE email='staff@example.test'");
+      await expect(setServerSuspension(target.id, true)).rejects.toMatchObject({
+        status: 403,
+      });
+      await expect(setServerSuspension(target.id, false)).rejects.toMatchObject({
+        status: 403,
+      });
+      expect(session.sessionStore.getSnapshot().status).toBe('authenticated');
+    });
+  });
+
   describe('account suspension', () => {
     beforeAll(async () => {
       await restartGateway();
