@@ -1,0 +1,17 @@
+services:
+  users-migrations:
+    build:
+      context: ${DIS324_USERS_CONTEXT}
+      dockerfile: Dockerfile
+  users:
+    build:
+      context: ${DIS324_USERS_CONTEXT}
+      dockerfile: Dockerfile
+    environment:
+      GATEWAY_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL}
+  gateway:
+    build:
+      context: ${DIS324_GATEWAY_CONTEXT}
+      dockerfile: Dockerfile
+    environment:
+      DISCORDIA_BACKEND_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL}
