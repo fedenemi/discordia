@@ -7,6 +7,7 @@ EXPECTED_TABLES = {
     "users",
     "profiles",
     "sessions",
+    "device_pin_credentials",
     "password_reset_tokens",
     "account_actions",
     "identity_outbox",
@@ -30,7 +31,7 @@ def test_every_internal_user_reference_restricts_physical_deletion() -> None:
         if isinstance(constraint, ForeignKeyConstraint)
     ]
 
-    assert len(foreign_keys) == 9
+    assert len(foreign_keys) == 10
     assert {constraint.ondelete for constraint in foreign_keys} == {"RESTRICT"}
     assert {
         element.target_fullname for constraint in foreign_keys for element in constraint.elements
@@ -81,3 +82,14 @@ def test_session_mapping_contains_the_seven_day_limit() -> None:
     }
 
     assert "interval '7 days'" in checks["ck_sessions_expiry"]
+
+
+def test_device_pin_mapping_bounds_failure_and_lock_state() -> None:
+    checks = {
+        constraint.name: str(constraint.sqltext)
+        for constraint in Base.metadata.tables["device_pin_credentials"].constraints
+        if isinstance(constraint, CheckConstraint)
+    }
+
+    assert "failed_attempts <= 5" in checks["ck_device_pin_credentials_failed_attempts"]
+    assert "failed_attempts = 5" in checks["ck_device_pin_credentials_lock_requires_limit"]

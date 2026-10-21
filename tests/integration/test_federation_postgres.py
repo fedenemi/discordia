@@ -92,7 +92,7 @@ async def test_schema_revision_and_orm_match(runtime_engine):
     async with runtime_engine.connect() as db:
         assert (
             await db.scalar(text("SELECT version_num FROM alembic_version"))
-            == "0003_merge_identity_heads"
+            == "0004_merge_pin_identity_heads"
         )
         assert (
             await db.scalar(
@@ -134,7 +134,7 @@ async def test_downgrade_refuses_passwordless_data_and_preserves_existing_passwo
         async with runtime_engine.connect() as db:
             assert (
                 await db.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0003_merge_identity_heads"
+                == "0004_merge_pin_identity_heads"
             )
             assert await db.scalar(select(User.id).where(User.id == user_id)) == user_id
         async with migration_engine.begin() as db:
