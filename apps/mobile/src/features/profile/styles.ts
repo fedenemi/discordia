@@ -139,4 +139,10 @@ export const profileStyles = StyleSheet.create({
   pressed: { opacity: 0.8 },
   buttonText: { color: '#FFF', fontSize: 14, fontWeight: '700' },
   footer: { gap: 12, paddingTop: 8 },
+  securitySettings: {
+    borderBottomWidth: 1,
+    borderColor: theme.colors.border,
+    gap: 10,
+    paddingBottom: 16,
+  },
 });
