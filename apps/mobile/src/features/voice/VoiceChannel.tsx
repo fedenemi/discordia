@@ -7,7 +7,7 @@ import { MotionPressable as Pressable } from '../../components/ui/MotionPressabl
 import { voiceStyles as call } from './voice.styles';
 import { mobileVoicePresenceAdapter } from '../../core/mobileVoicePresenceAdapter';
 import { useVoicePresenceVisibility } from '../servers/useVoicePresenceVisibility';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { AppState, ScrollView, Text, View } from 'react-native';
 import {
@@ -123,6 +123,7 @@ function useVoiceAttempt(serverId: string, channelId: string) {
 }
 
 type VoiceChannelProps = {
+  banner?: ReactNode;
   serverId: string;
   channelId: string;
   channelName: string;
@@ -147,6 +148,7 @@ export function VoiceChannel(props: VoiceChannelProps) {
   const joined = snapshot.status === 'joined';
   return (
     <View style={call.screen}>
+      {props.banner}
       <ChannelHeader
         name={channelName}
         voice

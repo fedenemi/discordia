@@ -71,9 +71,133 @@ validate the client boundary. Atomic media HTTP is available on Servers DIS-306
 `4d088a4a2b6716857b28e963a712043ab235c7e6`; settings delivery is available on
 Communications DIS-319 `034b7a75fd8d26194e10bef9162fc3cb62a390ef`. Use compatible
 service revisions together for integration, rather than treating an older deployed
-backend or a connected socket as proof of support. The editor screens and adjustable
-crop controls remain DIS-308. App environment variables, migrations and runtime
-dependencies added for this boundary: **None**.
+backend or a connected socket as proof of support. The General editors and
+adjustable crop controls are described below. Shared's environment variables,
+migrations and runtime dependencies remain **None**; Android editing additionally
+uses `expo-image-manipulator` for pixel export.
+
+### General settings on Web and Android
+
+Current settings administrators open **Administrar servidor → General**. Missing
+capability hides General; its editor performs a fresh protected settings read,
+and Servers reauthorizes saves. The field order is name, icon, banner, Cancel and
+Save changes. Shared supplies validation, the draft/baseline and all save/recovery
+state. Web and Android retain drafts while switching management sections and
+retire the editor on server, adapter or logical-login replacement. Token renewal
+does not replace a logical login.
+
+Each image independently keeps, replaces or removes its persisted reference.
+Discard selection returns to keep. Selection/crop cancellation leaves the previous
+draft intact; it never removes a stored image. Invalid candidates block saving
+until replaced or discarded. Photo permission denial leaves text editing usable.
+No upload occurs until Save changes. Web supplies Blobs and Android retains the
+existing Expo File multipart serialization.
+
+Both platforms inspect bounded original JPEG/PNG/WebP container bytes and pixel
+dimensions before decoding. Banners then offer repositioning, bounded zoom and
+ratios from 2:1 through 4:1. The initial centered crop uses 3:1 when feasible.
+Ratio/zoom controls admit only crops that can supply at least 960×320 without
+upscaling; 4:1 needs at least 1280×320. Export uses the displayed, orientation-aware
+pixel coordinates. Actual output format, bytes, pixels and dimensions are checked
+again before installing the draft replacement. Icons retain original bytes.
+
+Web uses orientation-aware bitmap decoding and canvas export, closing bitmaps
+and releasing preview object URLs when no longer retained. Android adds exactly
+`expo-image-manipulator@57.0.21` for native decode/export. Original-asset selection,
+disabled picker editing and pinned activity-result repairs remain unchanged.
+Only newly exported crop files are owned/deleted; borrowed picker files are not.
+Section departure and backgrounding retire crop work; ordinary backgrounding for
+the native chooser is expected. Generation fences ignore interrupted selections
+and delete late crop output rather than installing it into a replacement form.
+
+Shared prevents stale or duplicate saves. Newer observations preserve dirty/error
+drafts and require explicit reload; replacing dirty input requires confirmation.
+Uncertain results expose read-only reconciliation and then explicit reload, with
+no automatic PATCH retry or claim of rollback. Acknowledgement reports immediate
+success separately from failed navigation refresh; its retry reads only.
+
+Saved banners appear in server overview and navigation/channel headers. Existing
+metadata scopes update name/icon/banner together without a second feed, replacing
+channels, clearing unread state or affecting login. Failed banners collapse to
+the ordinary header. The rail remains compact and uses its existing icon fallback.
+
+Component and platform-image tests cover both editors, crop/resource lifecycle,
+denial, validation, recovery and live dirty drafts. Browser and installed-Android
+runtime evidence is recorded separately; unit tests and bundle exports alone do
+not establish DIS-36 CA1–CA3. New environment variables: **None**. App migrations:
+**0**. Native APK rebuild is required for the new image-manipulation module.
+
+### DIS-308 execution evidence — 2026-10-20
+
+Implementation remains local on `feature/DIS-308`, based without an upstream on
+published DIS-307 `44f84d66839e385186479c1df0938e73e0f880ad`. All eight primary
+repositories were clean, on `main`, and fast-forwarded before execution. The
+isolated runtime used Servers DIS-306
+`4d088a4a2b6716857b28e963a712043ab235c7e6` and Communications DIS-319
+`034b7a75fd8d26194e10bef9162fc3cb62a390ef`. No backend source was changed.
+
+- Task-owned Prettier, lint, TypeScript and `npm run validate` passed (exit 0):
+  Shared 1,900 tests, Web 396, native 350, Web build and Android/iOS exports.
+  The final configured run supplied the existing public `VITE_API_BASE_URL` and
+  `EXPO_PUBLIC_API_BASE_URL` with the disposable Gateway origin. An earlier run
+  without the former failed an inherited voice-departure test; no source change
+  was needed. Logs: `D:/Temp/dis308-validate-final-configured.log` and
+  `D:/Temp/dis308-validate-final.log`.
+- `node scripts/audit-npm-vulnerabilities.mjs` passed (exit 0), including the
+  maintained node-forge/braces backport regressions. `npm ci` passed with the
+  root lockfile and exactly `expo-image-manipulator@57.0.21` added.
+- `npm exec -- vitest run --config vitest.settings-gateway.config.ts` in Shared,
+  with the existing settings-test Gateway/state-file inputs, passed all five
+  real-service cases (exit 0). Lost acknowledgement and refresh failure were
+  injected at the fetch boundary; HTTP persistence, permissions, media and
+  metadata delivery used the isolated services. The separate Servers fixture
+  also passed atomic media/name persistence, second-member reads, denied and
+  conflicted no-write behavior, and navigation compatibility.
+- The final Web Docker build and healthy runtime passed (exit 0); image user is
+  `101`. Browser owner checks saved name/icon/banner, canceled a crop without
+  changing the previous selection, repositioned a banner with keyboard controls,
+  and produced 1200×400 from 1200×1200. Another fresh member session displayed
+  both saved banner surfaces at 1280×320 and had no General entry. A native dirty
+  draft survived the Web owner's live update, retained its rejected-image error,
+  and required confirmed explicit reload.
+- The standalone Android APK was rebuilt and installed on an owned API 32
+  emulator; the earlier build was also installed/tested on owned API 36. Final package: `com.anonymous.discordiamobile`, local-test signing,
+  x86_64, SHA-256
+  `E413572CD3EA23B24909723814B3E5FFD4B9BDCED360C598E15A8792C6518AA9`.
+  The temporary container-only builder used one Gradle worker and x86_64 to fit
+  available memory; the maintained APK builder/ABI policy was unchanged.
+  APK/log: `D:/Temp/dis308-apk/discordia-local.apk` and
+  `D:/Temp/dis308-apk-final-build.log` (exit 0).
+- Installed Android checks covered real saves, permission denial on API 32,
+  chooser cancellation, 600×600 rejection, orientation-6 JPEG pixels, ratio/zoom
+  controls including 1280×320 at 4:1, 1200×1200 to 1200×400, and explicit removal.
+  A forced restart retained authentication and persisted server values/removal.
+  Font-scale activity recreation during the chooser discarded the interrupted
+  selection; backgrounding an open crop closed it without changing the draft.
+  Final crop and save screenshots are `D:/Temp/dis308-android-crop-final.png` and
+  `D:/Temp/dis308-android-save-final.png`. After acknowledged save, the owned
+  ImageManipulator cache contained no files; borrowed ImagePicker files remained.
+- A disposable HTTP proxy injected post-commit 503 and navigation-read 503 on the
+  final APK. Uncertainty allowed read-only reconciliation, kept Save disabled,
+  and required confirmed reload; acknowledged success remained visible alongside
+  refresh failure, and refresh retry issued no additional PATCH. A real disposable
+  CDN credential mismatch returned 502 without committing the replacement;
+  restoring the provider and explicitly retrying the retained draft returned 200.
+  Safe request counts/statuses are in `D:/Temp/dis308-proxy-evidence.jsonl`.
+  A separate raw socket-close browser experiment caused Chromium to resend the
+  PATCH; Servers rejected that replay with 409 after one committed update. Shared
+  itself does not retry writes; the version contract also fences transport replay.
+
+**Acceptance still open:** browser automation stalled after invoking dirty-reload
+confirmation. The final narrow-width/desktop layout comparison and crop focus
+return could not be completed after that stall. Tests cover these control paths,
+but they do not replace the outstanding browser inspection. Live authority loss
+and provider/recovery permutations were not exhaustively repeated on both UI
+platforms. Do not mark DIS-36 CA1–CA3 or DIS-308 complete from this evidence alone.
+No iOS runtime acceptance, commits, pushes, publication, deployment or issue-state
+changes were performed. New environment variables: **None**. App migrations:
+**0**. Owned fixture containers/volumes, proxy and emulator devices are removed
+after inspection; the two original developer stacks are preserved.
 
 ### Real-Gateway Shared acceptance
 
