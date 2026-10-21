@@ -4,8 +4,9 @@ Internal web dashboard for administering the Discordia platform.
 
 The foundation uses **React 19**, **TypeScript 6**, **Vite 8**, and **React Router**. It implements staff login, protected routes, session restoration/renewal and logout.
 Staff can suspend an account by UUID with explicit confirmation and browse the
-platform server directory with prefix search and cursor pagination. User discovery,
-reactivation, server mutations, investigations, metrics and deployment remain separate work.
+platform server directory with prefix search and cursor pagination. Staff can suspend
+and reactivate servers with explicit confirmation. User discovery and reactivation,
+server deletion, investigations, metrics and deployment remain separate work.
 
 ## Requirements
 
@@ -138,6 +139,13 @@ separate checkout without switching the active sibling branch:
 npm run test:integration -- /absolute/path/to/users-checkout
 ```
 
+The optional second and third arguments select Servers and Infra respectively.
+From an issue worktree whose parent contains no sibling checkouts, pass all three:
+
+```bash
+npm run test:integration -- /absolute/path/to/discordia-users /absolute/path/to/discordia-servers /absolute/path/to/discordia-infra
+```
+
 The fixture builds Users and its migrations from that same source. Suspension checks
 cover staff authorization, forged headers, repeated commands, audit/outbox intent,
 and rejection of previous access/refresh credentials and future login. The publisher
@@ -175,3 +183,26 @@ The real integration checks 21 servers created by a non-staff owner, search,
 pagination, unknown cursors, forged staff headers and removal of staff authority.
 It uses the actual feature adapter; manual browser review uses the same fixture.
 Client decisions: [ADR 0003](docs/adr/0003-staff-server-directory.md).
+
+## Server suspension and reactivation
+
+Each directory row shows **Active** or **Suspended**, with **Suspend** or **Reactivate**
+as appropriate. Review the fixed server name and UUID before confirming. Suspension
+blocks member access and preserves channels, roles and memberships. Its optional audit
+reason accepts up to 500 printable, single-line characters; reactivation needs no reason.
+Cancel sends nothing. Pending commands disable search, paging and action controls.
+
+Success feedback confirms the command, then refreshes the same search and page. A
+failed refresh does not undo a confirmed command. Network failures or unexpected
+responses can leave the outcome unknown: use **Refresh status** before deciding whether
+to confirm again. No uncertain command is retried automatically. Status is a current
+read, not a live subscription, and another staff action may change it later.
+
+Servers authorizes both commands through Gateway and enforces member access. Existing
+socket eviction depends on asynchronous backend event delivery; the panel does not
+promise every socket has closed when confirmation appears. The integration fixture
+verifies suspension/reactivation, denied/restored owner access with the same credentials,
+retained channels/roles/membership, repeated commands and staff authorization. It does
+not exercise broker delivery or socket eviction. During browser review, open **Servers**,
+cancel a confirmation, then suspend and reactivate **Suspension fixture** and check the
+refreshed status and keyboard controls.
