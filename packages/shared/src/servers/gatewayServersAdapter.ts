@@ -16,8 +16,16 @@ import {
   type UpdateChannelInput,
 } from './servers';
 import type { NavigationLiveAdapter } from './navigationLive';
+import { settingsProjection } from './settings';
+import {
+  createGatewaySettingsAdapter,
+  type SettingsMultipartEncoder,
+} from './gatewaySettingsAdapter';
+import type { SettingsLiveAdapter } from './settingsLive';
 
 import { createGatewayMembershipAdapter } from './membership';
+import { createGatewayServerDeletionAdapter } from './gatewayServerDeletionAdapter';
+import { ServerDeletionError } from './serverDeletion';
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -33,6 +41,8 @@ type GatewayAuthorization = Readonly<{
 type GatewayServersAdapterOptions = Readonly<{
   apiBaseUrl: string;
   navigationLive?: NavigationLiveAdapter;
+  settingsLive?: SettingsLiveAdapter;
+  settingsMultipart?: SettingsMultipartEncoder;
   createMultipartFormData?: (input: CreateServerInput) => FormData;
   fetch?: typeof fetch;
   getAuthorization: () => GatewayAuthorization | undefined;
@@ -323,7 +333,10 @@ function parseDetailWithCategories(
     !isNavigationOrderVersion(value.order_version) ||
     ('can_manage_messages' in value &&
       typeof value.can_manage_messages !== 'boolean') ||
-    ('can_ban_members' in value && typeof value.can_ban_members !== 'boolean')
+    ('can_ban_members' in value &&
+      typeof value.can_ban_members !== 'boolean') ||
+    ('can_manage_server_settings' in value &&
+      typeof value.can_manage_server_settings !== 'boolean')
   ) {
     throw unexpectedResponse();
   }
@@ -332,6 +345,8 @@ function parseDetailWithCategories(
     id: server.id,
     name: server.name,
     ownerMembershipId: server.owner_membership_id,
+    ...settingsProjection(server),
+    canManageServerSettings: value.can_manage_server_settings === true,
     ...(typeof server.icon_url === 'string'
       ? { iconUrl: server.icon_url }
       : {}),
@@ -383,6 +398,7 @@ function parseCreatedServer(value: unknown): ServerSummary {
     id: server.id,
     name: server.name,
     ownerMembershipId: server.owner_membership_id,
+    ...settingsProjection(server),
     ...(typeof server.icon_url === 'string'
       ? { iconUrl: server.icon_url }
       : {}),
@@ -441,6 +457,7 @@ function parseServerPage(value: unknown): ServerPage {
         id: entry.id,
         name: entry.name,
         ownerMembershipId: entry.owner_membership_id,
+        ...settingsProjection(entry),
         ...(typeof entry.icon_url === 'string'
           ? { iconUrl: entry.icon_url }
           : {}),
@@ -607,6 +624,8 @@ async function readReorderNavigation(
 export function createGatewayServersAdapter({
   apiBaseUrl,
   navigationLive,
+  settingsLive,
+  settingsMultipart,
   createMultipartFormData = defaultCreateMultipartFormData,
   fetch: fetchImplementation = globalThis.fetch,
   getAuthorization,
@@ -652,8 +671,20 @@ export function createGatewayServersAdapter({
   }
 
   return {
+    deletion: createGatewayServerDeletionAdapter(serversUrl, (url, init) => {
+      if (!getAuthorization())
+        return Promise.reject(new ServerDeletionError('session_expired'));
+      return authorizedFetch(url, init);
+    }),
     membership: createGatewayMembershipAdapter(serversUrl, authorizedFetch),
     navigationLive,
+    settingsLive,
+    settings: createGatewaySettingsAdapter({
+      apiBaseUrl,
+      getAuthorization,
+      fetch: fetchImplementation,
+      settingsMultipart,
+    }),
     async list(cursor = null) {
       const url = cursor
         ? `${serversUrl}?limit=50&cursor=${encodeURIComponent(cursor)}`
@@ -667,10 +698,10 @@ export function createGatewayServersAdapter({
         throw unexpectedResponse();
       }
     },
-    async open(id) {
+    async open(id, signal) {
       return request(
         `${serversUrl}/${encodeURIComponent(id)}`,
-        { method: 'GET' },
+        { method: 'GET', ...(signal ? { signal } : {}) },
         [200],
         parseNavigationDetail,
       );

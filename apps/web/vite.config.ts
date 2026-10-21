@@ -3,7 +3,11 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   plugins: [react()],
-  server: { watch: { ignored: ['**/coverage/**'] } },
+  server: {
+    // Google's documented policy for its localhost development sign-in UI.
+    headers: { 'Referrer-Policy': 'no-referrer-when-downgrade' },
+    watch: { ignored: ['**/coverage/**'] },
+  },
   test: {
     environment: 'jsdom',
     globals: true,

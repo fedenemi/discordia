@@ -6,7 +6,10 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { RefreshSessionHandler } from '@discordia/shared';
+import {
+  useRetiredServerIds,
+  type RefreshSessionHandler,
+} from '@discordia/shared';
 import { loadWebConfig } from '../../core/config';
 import { WebVoiceRoom, type VoiceRoomSnapshot } from './voiceRoom';
 import { VoicePlayback } from './VoicePlayback';
@@ -219,14 +222,19 @@ export function VoiceSessionProvider({
   children: ReactNode;
 }) {
   const call = useWorkspaceVoice(refreshSession);
+  const retired = useRetiredServerIds();
   const silence = useCallSilence(call.state, call.setMuted);
   return (
     <VoiceSessionContext
       value={{
         ...call,
+        join: (target) => {
+          if (!retired.has(target.serverId)) call.join(target);
+        },
         ...silence,
         openCall: () => {
-          if (call.target) openChannel?.(call.target);
+          if (call.target && !retired.has(call.target.serverId))
+            openChannel?.(call.target);
         },
       }}
     >

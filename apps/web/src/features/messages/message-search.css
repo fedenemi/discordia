@@ -1,0 +1,85 @@
+.message-search {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(100%, 560px);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: 20px;
+  overflow-y: auto;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+.message-search-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.message-search-heading button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.message-search-form,
+.message-search-form label {
+  display: grid;
+  gap: 8px;
+}
+.message-search-form {
+  gap: 14px;
+}
+.message-search-form input {
+  min-width: 0;
+  max-width: 100%;
+}
+.message-search-form input[type='checkbox'] {
+  width: auto;
+}
+.message-search-results {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+.message-search-results li {
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.message-search-results p {
+  white-space: pre-wrap;
+}
+.message-search-results time {
+  font-size: 0.85rem;
+}
+.message-search button {
+  min-height: 44px;
+}
+
+.message-search-form input:not([type='checkbox']) {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-input, #10121c);
+  color: var(--color-text);
+  font: inherit;
+}
+.message-search-form label:has(input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.message-search-form input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+.message-search-form input:focus-visible {
+  outline: 2px solid var(--color-primary, #7d84ff);
+  outline-offset: 2px;
+}

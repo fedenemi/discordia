@@ -8,20 +8,31 @@ import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScroll
 import { admin, AdminIconButton } from './AdministrationUI';
 
 export type ManagementSection =
-  'channels' | 'roles' | 'members' | 'invitations' | 'moderation';
+  | 'general'
+  | 'channels'
+  | 'roles'
+  | 'members'
+  | 'invitations'
+  | 'moderation'
+  | 'deletion';
 const sections = [
+  ['general', 'General'],
   ['channels', 'Canales'],
   ['roles', 'Roles y permisos'],
   ['members', 'Miembros'],
   ['invitations', 'Invitaciones'],
   ['moderation', 'Moderación'],
+  ['deletion', 'Eliminar servidor'],
 ] as const;
 
 /** Keep operation owners mounted while switching management presentation.
  * Hidden sections are excluded from native accessibility. The feature owners
  * retain responsibility for drafts, uncertain writes and session retirement.
  */
-type Props = Record<ManagementSection, ReactNode> & {
+type Props = Record<Exclude<ManagementSection, 'general' | 'deletion'>, ReactNode> & {
+  general?: ReactNode;
+  deletion?: ReactNode;
+  canManageSettings?: boolean;
   serverName?: string;
   backEnabled?: boolean;
   active?: ManagementSection;
@@ -56,7 +67,11 @@ export function ServerManagement(props: Props) {
             {props.serverName && <Text style={admin.muted}>{props.serverName}</Text>}
           </View>
         </View>
-        <ManagementNavigation active={active} select={select} />
+        <ManagementNavigation
+          active={active}
+          select={select}
+          canManageSettings={props.canManageSettings}
+        />
         {sections
           .filter(([id]) => visited.has(id))
           .map(([id]) => (
@@ -91,20 +106,38 @@ function useManagementBack(
   }, [active, select]);
 }
 
-function ManagementNavigation({ active, select }: Pick<Props, 'active' | 'select'>) {
+function ManagementNavigation({
+  active,
+  select,
+  canManageSettings,
+}: Pick<Props, 'active' | 'select' | 'canManageSettings'>) {
   const portrait = usePortraitLayout();
   if (portrait)
     return (
       <View style={styles.portraitNavigation}>
+        {canManageSettings && (
+          <ManagementNavigationGroup
+            title="Configuración"
+            choices={sections.slice(0, 1)}
+            active={active}
+            select={select}
+          />
+        )}
         <ManagementNavigationGroup
           title="Estructura del servidor"
-          choices={sections.slice(0, 2)}
+          choices={sections.slice(1, 3)}
           active={active}
           select={select}
         />
         <ManagementNavigationGroup
           title="Comunidad"
-          choices={sections.slice(2)}
+          choices={sections.slice(3, 6)}
+          active={active}
+          select={select}
+        />
+        <ManagementNavigationGroup
+          title="Zona de peligro"
+          choices={sections.slice(6)}
           active={active}
           select={select}
         />
@@ -116,17 +149,19 @@ function ManagementNavigation({ active, select }: Pick<Props, 'active' | 'select
       style={styles.navigationViewport}
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={styles.navigation}>
-      {sections.map(([id, label]) => (
-        <Pressable
-          key={id}
-          accessibilityRole="tab"
-          accessibilityLabel={label}
-          accessibilityState={{ selected: active === id }}
-          onPress={() => select(id)}
-          style={[styles.button, active === id && styles.selected]}>
-          <Text style={styles.label}>{label}</Text>
-        </Pressable>
-      ))}
+      {sections
+        .filter(([id]) => id !== 'general' || canManageSettings)
+        .map(([id, label]) => (
+          <Pressable
+            key={id}
+            accessibilityRole="tab"
+            accessibilityLabel={label}
+            accessibilityState={{ selected: active === id }}
+            onPress={() => select(id)}
+            style={[styles.button, active === id && styles.selected]}>
+            <Text style={styles.label}>{label}</Text>
+          </Pressable>
+        ))}
     </ScrollView>
   );
 }

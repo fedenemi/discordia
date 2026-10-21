@@ -8,22 +8,26 @@ export function PrimaryButton({
   busy = false,
   busyLabel,
   children,
+  disabled = false,
   onPress,
 }: Readonly<{
   busy?: boolean;
   busyLabel?: string;
   children: ReactNode;
+  disabled?: boolean;
   onPress: () => void;
 }>) {
+  const unavailable = busy || disabled;
   return (
     <Pressable
       accessibilityRole="button"
-      disabled={busy}
+      accessibilityState={{ disabled: unavailable, busy }}
+      disabled={unavailable}
       onPress={onPress}
       style={({ pressed }) => [
         styles.primaryButton,
-        pressed && !busy ? styles.buttonPressed : undefined,
-        busy ? styles.buttonDisabled : undefined,
+        pressed && !unavailable ? styles.buttonPressed : undefined,
+        unavailable ? styles.buttonDisabled : undefined,
       ]}>
       <Text style={styles.primaryButtonText}>{busy ? busyLabel : children}</Text>
     </Pressable>
@@ -34,10 +38,17 @@ export function TextLink({
   children,
   onPress,
   disabled,
-}: Readonly<{ children: ReactNode; onPress: () => void; disabled?: boolean }>) {
+  role = 'link',
+}: Readonly<{
+  children: ReactNode;
+  onPress: () => void;
+  disabled?: boolean;
+  role?: 'button' | 'link';
+}>) {
   return (
     <Pressable
-      accessibilityRole="link"
+      accessibilityRole={role}
+      accessibilityState={{ disabled: Boolean(disabled) }}
       disabled={disabled}
       hitSlop={10}
       onPress={onPress}
@@ -59,6 +70,7 @@ export function StatusMessage({
   return (
     <MotionView
       distance={0}
+      accessibilityRole={tone === 'error' ? 'alert' : undefined}
       accessibilityLiveRegion="polite"
       style={[
         styles.status,

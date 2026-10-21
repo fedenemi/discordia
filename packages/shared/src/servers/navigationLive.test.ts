@@ -89,5 +89,34 @@ it('bounds readiness and distinguishes confirmed denial from transport failure',
     code: 'forbidden',
     message: 'private upstream detail',
   });
-  expect(denied.listener.failed).toHaveBeenCalledExactlyOnceWith(true);
+  expect(denied.listener.failed).toHaveBeenCalledExactlyOnceWith(
+    true,
+    'forbidden',
+  );
+});
+
+it.each(['server_deleted', 'server_suspended'] as const)(
+  'forwards the recognized %s reason',
+  (code) => {
+    const h = open();
+    h.socket.emit({ type: 'error', code, message: 'Navigation unavailable' });
+    expect(h.listener.failed).toHaveBeenCalledExactlyOnceWith(true, code);
+  },
+);
+
+it('does not invent deletion on malformed frames or a generic policy close', () => {
+  const malformed = open();
+  malformed.socket.emit({ type: 'error', code: 'server_deleted' });
+  expect(malformed.listener.failed).toHaveBeenCalledExactlyOnceWith(false);
+  const other = open();
+  other.socket.emit({
+    type: 'error',
+    code: 'server_deleted',
+    message: 'Unavailable',
+    server_id: 'foreign',
+  });
+  expect(other.listener.failed).toHaveBeenCalledExactlyOnceWith(false);
+  const closed = open();
+  closed.socket.onclose?.({ code: 1008 } as CloseEvent);
+  expect(closed.listener.failed).toHaveBeenCalledExactlyOnceWith(true);
 });

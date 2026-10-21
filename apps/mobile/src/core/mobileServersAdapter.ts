@@ -1,6 +1,9 @@
 import {
   createGatewayServersAdapter,
   createGatewayNavigationLiveAdapter,
+  createGatewaySettingsLiveAdapter,
+  appendSettingsFields,
+  type ServerSettingsInput,
   getActiveSession,
   ServerError,
   type CreateServerInput,
@@ -29,6 +32,8 @@ function createMobileServerMultipartFormData(input: CreateServerInput): FormData
 export const mobileServersAdapter = createGatewayServersAdapter({
   apiBaseUrl,
   navigationLive: createGatewayNavigationLiveAdapter(apiBaseUrl, openNativeSocket),
+  settingsLive: createGatewaySettingsLiveAdapter(apiBaseUrl, openNativeSocket),
+  settingsMultipart: createMobileSettingsMultipart,
   createMultipartFormData: createMobileServerMultipartFormData,
   getAuthorization() {
     const session = getActiveSession();
@@ -39,3 +44,17 @@ export const mobileServersAdapter = createGatewayServersAdapter({
     };
   },
 });
+
+/** Expo's File supplies Blob-compatible bytes; local URIs never become JSON image references. */
+export function createMobileSettingsMultipart(input: ServerSettingsInput): FormData {
+  const form = new FormData();
+  appendSettingsFields(form, input);
+  for (const field of ['icon', 'banner'] as const) {
+    const operation = input[field];
+    if (operation?.action !== 'replace') continue;
+    if (operation.upload.kind !== 'native')
+      throw new ServerError('No pudimos preparar la imagen seleccionada.');
+    form.append(field, new File(operation.upload.uri));
+  }
+  return form;
+}

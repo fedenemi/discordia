@@ -599,6 +599,14 @@ prevents concurrent use of the same one-use refresh token and stale profile
 writes within that instance. It does not coordinate another process, device,
 session instance, or external SecureStore writer.
 
+Device PIN enrollment and login reuse that ordinary session lifecycle. Enrollment
+uses the protected Gateway route, while PIN login uses only the locally stored opaque
+device credential and the entered PIN; it sends neither email nor a current access
+token. The device credential has its own SecureStore key, so logout and refresh-token
+rotation preserve the installation binding. Users owns failure counts and lock time.
+See the [PIN interaction guide](../../../docs/pin-access.md) for exact fallback,
+cleanup, neutral-error and accessible-presentation behavior.
+
 Home and Profile can each schedule a refresh timer for the shared session. Before
 refreshing, each timer checks that its captured `(userId, sessionId)` is still
 active; a timer for a replaced session has no effect. A failed refresh causes
@@ -643,3 +651,15 @@ controlled denial or uncertainty, and terminal session feedback across Back and
 reopening, with recovery after a new login. The report distinguishes real
 Gateway conflicts from injected failures. The existing catalog/create suite is
 unchanged; the DIS-192 emulator exception does not change other device requirements.
+
+## Server settings transport
+
+Shared exposes the DIS-300/DIS-301 settings GET/PATCH and independent multi-server
+settings controls over Gateway `/ws`. Existing platform handshakes and file
+adapters are reused. No new public environment variables are required. Older
+backends keep ordinary server reads usable without manufacturing a settings
+revision. Settings capabilities remain unavailable until valid contract data exists.
+See [the shared server guide](../../../docs/servers-ui.md#shared-server-settings-and-visible-metadata)
+for exact operation/state behavior and the backend integration revision. Client
+fixture and lifecycle tests do not establish runtime delivery: settings APIs and
+the Communications provider must be integrated before platform acceptance.

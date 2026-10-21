@@ -16,10 +16,13 @@ import {
   type OwnProfile,
   type ProfileReader,
   type ProfileUpdater,
+  type ProfileNamesReader,
+  useOptionalUserBlocks,
 } from '@discordia/shared';
 import './profile.css';
 import { AccountIcon } from '../../components/ui/AccountIcon';
 import { useWorkspaceDialog } from '../../components/ui/useWorkspaceDialog';
+import { BlockedUsersPanel } from '../userBlocks/BlockedUsersPanel';
 
 type ProfileScreenProps = Readonly<{
   open: boolean;
@@ -27,6 +30,7 @@ type ProfileScreenProps = Readonly<{
   onBack: () => void;
   reader?: ProfileReader;
   updater?: ProfileUpdater;
+  profileNamesReader?: ProfileNamesReader;
 }>;
 
 type ProfileEditor = ReturnType<typeof useProfileEditor>;
@@ -470,6 +474,7 @@ function ProfileCard({
   heading,
   ...props
 }: ProfileScreenProps & { heading: RefObject<HTMLHeadingElement | null> }) {
+  const userBlocks = useOptionalUserBlocks();
   return (
     <section
       className="profile-card"
@@ -484,6 +489,9 @@ function ProfileCard({
       </div>
       <div className="profile-body">
         <ProfileContent {...props} />
+        {userBlocks && (
+          <BlockedUsersPanel namesReader={props.profileNamesReader} />
+        )}
       </div>
     </section>
   );

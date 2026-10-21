@@ -102,3 +102,16 @@ La confirmación comparte transporte y estado con el otro cliente. La limpieza
 respeta los dueños actuales de navegación, notificaciones y voz; véanse el
 [flujo del cliente](../../../docs/server-departure.md) y el
 [ADR de confirmación](../../../docs/adr/0017-server-departure-confirmation.md).
+
+## Server settings metadata
+
+The application root mounts Shared's `ServerMetadataSessionProvider` independently
+of the unread provider. Rendered rail entries and selected server views retain
+membership-only settings scopes; Shared merges authoritative metadata while the
+existing navigation owner continues to authorize channels. Platform lifecycle
+bindings suspend the feed when hidden/backgrounded and reconcile on return.
+Settings transport and editor state are Shared; General settings presentation,
+original-asset selection and native crop resources belong to Mobile. The editor
+uses Expo Image Manipulator without enabling picker editing or changing pinned
+picker repairs. See [the server guide](../../../docs/servers-ui.md#general-settings-on-web-and-android)
+for lifecycle, recovery and separate installed-Android acceptance.

@@ -129,10 +129,11 @@ function startMessageDelete(controller: Controller, message: ChannelMessage) {
 function createSelectionActions(controller: Controller) {
   const { current, argsRef, generation, update } = controller;
   return {
-    openMessageActions(message: ChannelMessage) {
+    openMessageActions(message: ChannelMessage, allowContactAction = false) {
       const args = argsRef.current;
       if (!ready(args) || args.isEditing() || current.current.deleting) return;
       if (
+        !allowContactAction &&
         !allowed(
           args,
           args.messages.find((item) => item.id === message.id),

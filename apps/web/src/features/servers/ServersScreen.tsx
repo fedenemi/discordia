@@ -1,9 +1,14 @@
 import { ServerRail } from './ServerRail';
+import {
+  ServerDeletionProvider,
+  ServerDeletionFeedback,
+} from './ServerDeletion';
 import { VoiceSessionProvider, useVoiceSession } from '../voice/VoiceSession';
 import { useServerRail } from './useServerRail';
 import { useEffect, useRef, useState } from 'react';
 import {
   useServerList,
+  useRetiredServerIds,
   useOwnProfile,
   useServerUnreadSnapshots,
   useOptionalNotificationSession,
@@ -24,6 +29,8 @@ import {
   type RefreshSessionHandler,
   type VoicePresenceAdapter,
   type OwnershipTransfersAdapter,
+  type ServerDeletionRecoveryStore,
+  type MessageSearchReader,
 } from '@discordia/shared';
 import { ServerDetails } from './ServerViews';
 import { CreateServer } from './CreateServer';
@@ -34,6 +41,7 @@ import { useRegistrationDashboardReveal } from '../auth/RegistrationEnergy';
 import './dashboard-reveal.css';
 
 type Props = Readonly<{
+  active?: boolean;
   user: AuthenticatedUser;
   profileReader?: ProfileReader;
   profile: () => void;
@@ -55,6 +63,8 @@ type Props = Readonly<{
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession: RefreshSessionHandler;
   ownershipTransfersAdapter?: OwnershipTransfersAdapter;
+  deletionRecoveryStore?: ServerDeletionRecoveryStore;
+  messageSearchReader?: MessageSearchReader;
 }>;
 
 /** Welcome screens only introduce selection during the current login. Remember
@@ -66,6 +76,9 @@ function useServerNavigation(
   initialServerId?: string,
   rememberServer?: (id?: string) => void,
 ) {
+  const retired = useRetiredServerIds();
+  const terminal = useRef(retired);
+  terminal.current = retired;
   const lastServer = useRef(initialServerId);
   const lastChannels = useRef(new Map<string, string>());
   const departedServers = useRef(new Set<string>());
@@ -84,7 +97,8 @@ function useServerNavigation(
   function resolve(next: string) {
     if (!next && lastServer.current) next = `server/${lastServer.current}`;
     const id = next.match(/^server\/([^/]+)/)?.[1];
-    if (id && departedServers.current.has(id)) return '';
+    if (id && (departedServers.current.has(id) || terminal.current.has(id)))
+      return '';
     if (id) {
       lastServer.current = id;
       rememberServer?.(id);
@@ -118,6 +132,7 @@ function useServerNavigation(
   }, []);
   function navigate(next: string, replace = false) {
     const selected = next.match(/^server\/([^/]+)/)?.[1];
+    if (selected && terminal.current.has(selected)) return;
     if (selected) departedServers.current.delete(selected);
     next = resolve(next);
     // Replace the introduction when entering its first channel; previous bare
@@ -138,7 +153,7 @@ function useServerNavigation(
       lastServer.current = undefined;
       rememberServer?.(undefined);
     }
-    navigate('', true);
+    if (page.match(/^server\/([^/]+)/)?.[1] === id) navigate('', true);
   }
   return { page, navigate, creating, forget };
 }
@@ -174,6 +189,7 @@ export function ServersScreen(props: Props) {
 }
 
 function ServersWorkspace({
+  active = true,
   user,
   profileReader,
   profile,
@@ -194,6 +210,8 @@ function ServersWorkspace({
   voicePresenceAdapter,
   refreshSession,
   ownershipTransfersAdapter,
+  deletionRecoveryStore,
+  messageSearchReader,
 }: Props & { navigation: ReturnType<typeof useServerNavigation> }) {
   const { page, navigate, creating } = navigation;
   // Keep the creation owner alive until the shared dialog finishes its exit.
@@ -205,7 +223,28 @@ function ServersWorkspace({
   const list = useServerList(adapter);
   const notifications = useOptionalNotificationSession();
   const voice = useVoiceSession();
+  const retired = useRetiredServerIds();
   const [departureNotice, setDepartureNotice] = useState('');
+  function unavailable(id: string, reason?: string) {
+    if (reason !== 'server_deleted') list.remove(id);
+    notifications?.removeScopes([id]);
+    if (
+      voice?.target?.serverId === id &&
+      ['microphone', 'connecting', 'joined'].includes(voice.state.status)
+    )
+      voice.leave();
+    navigation.forget(id);
+    setDepartureNotice(
+      reason === 'server_deleted'
+        ? 'Este servidor fue eliminado.'
+        : 'Este servidor ya no está disponible.',
+    );
+  }
+  const currentWithdrawal = useRef(unavailable);
+  currentWithdrawal.current = unavailable;
+  useEffect(() => {
+    retired.forEach((id) => currentWithdrawal.current(id, 'server_deleted'));
+  }, [retired]);
   function departed(id: string) {
     list.remove(id);
     notifications?.removeScopes([id]);
@@ -232,7 +271,17 @@ function ServersWorkspace({
   }, [page, rail.expanded]);
   const channelMatch = page.match(/^server\/([^/]+)\/channel\/([^/]+)$/);
   return (
-    <>
+    <ServerDeletionProvider
+      selectedServerId={
+        active && !creating ? page.match(/^server\/([^/]+)/)?.[1] : undefined
+      }
+      adapter={adapter}
+      store={deletionRecoveryStore}
+      onUnavailable={(id) => unavailable(id)}
+      onTerminal={(operation) =>
+        unavailable(operation.serverId, 'server_deleted')
+      }
+    >
       <div
         className="servers-shell"
         data-dashboard-reveal={!page && phase !== 'idle' ? phase : undefined}
@@ -262,6 +311,7 @@ function ServersWorkspace({
           tabIndex={-1}
           inert={rail.expanded}
         >
+          <ServerDeletionFeedback />
           {departureNotice && (
             <p role="status" className="servers-feedback">
               {departureNotice}
@@ -269,6 +319,7 @@ function ServersWorkspace({
           )}
           {page.startsWith('server/') ? (
             <ServerDetails
+              unavailable={unavailable}
               departed={() => departed(page.split('/')[1])}
               key={page.split('/')[1]}
               id={page.split('/')[1]}
@@ -295,6 +346,7 @@ function ServersWorkspace({
               voicePresenceAdapter={voicePresenceAdapter}
               refreshSession={refreshSession}
               ownershipTransfersAdapter={ownershipTransfersAdapter}
+              messageSearchReader={messageSearchReader}
             />
           ) : (
             <section className="server-start">
@@ -323,6 +375,6 @@ function ServersWorkspace({
           }}
         />
       )}
-    </>
+    </ServerDeletionProvider>
   );
 }

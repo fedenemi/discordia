@@ -2,6 +2,11 @@
 
 One frontend repository with two platform-specific interfaces and shared TypeScript behavior.
 
+Web and Android search server messages by text and author through Gateway using
+Shared's minimal search parser and cancellable pagination owner. See the
+[search guide](docs/message-search.md) for author selection, roster permission
+limits, session cleanup and isolated integration acceptance.
+
 Member banning and retained-ban revocation share their Gateway adapter and
 recovery state across Web and Android. The moderation workspace lists active bans,
 enriches names through Users, and retains UUID identity when names are unavailable. See the [moderation guide](docs/moderation-ui.md) for contracts,
@@ -60,6 +65,13 @@ any, cannot be recovered because its credentials never reached the client.
 
 After login, registration, or session restoration, both clients read the authenticated profile and use its authoritative name as the visible account label. If that profile read is temporarily unavailable, the valid session remains usable with its existing label.
 
+Android can enroll a device-bound PIN from the authenticated profile and later create
+the ordinary Mobile session without sending email or password. The opaque device
+credential is stored under a SecureStore key separate from the refresh session; the
+PIN and access token are never persisted. Users remains authoritative for failed
+attempts and lockout, while missing or corrupt local storage falls back to full login.
+See the [PIN interaction and security boundary](docs/pin-access.md).
+
 Web and Mobile server creation, server-detail navigation, and paginated member
 discovery retain membership independently of channel visibility. Servers returns
 empty category/channel arrays without `view_channels` or owner/admin bypass.
@@ -80,6 +92,26 @@ and keep uncertain mutations explicit rather than automatically resending them.
 Servers remains the authorization authority. See the [ownership-transfer guide](docs/ownership-transfers.md)
 for the paths, membership-incarnation rule, non-revealing pending read, and
 Verification handoff.
+
+Web and Android owner deletion uses the management danger section, current-owner
+and typed-name confirmation, UUID-only account recovery and scoped workspace
+withdrawal. Accepted/pending and completed purge remain separate. See the
+[deletion UI guide](docs/server-deletion-ui.md) for lifecycle, storage, checks and
+the separate browser/Android acceptance record.
+
+The [agreed owner-deletion API](../discordia-servers/docs/adr/0008-server-deletion-events.md#agreed-owner-api-v1--awaiting-dis-310)
+defines explicit owner confirmation, a stable operation with a lossless revision,
+and requester/current-staff status recovery after membership removal. Backend
+routes require DIS-310. Shared implements the optional `ServersAdapter.deletion`
+capability and `useServerDeletion`, including save-before-POST recovery references
+and login-scoped terminal filtering in existing resource owners. The [shared
+deletion lifecycle contract](docs/adr/0018-server-deletion-client-lifecycle.md)
+defines these interfaces and the cleanup boundary. Both platform controls,
+concrete recovery stores, routing and media effects follow the
+[deletion UI guide](docs/server-deletion-ui.md); existing mock adapters may omit
+deletion.
+Accepted local deletion remains distinct from completed remote purge, and uncertain
+responses must be reconciled by read-only recovery without automatic destructive retries.
 
 Shared role types, validation, the Gateway adapter, catalog display merge
 helper and hooks support role catalogs, role creation, future-join selection,
@@ -197,6 +229,14 @@ Gateway socket, preserves composer drafts, and reconciles missing historical
 messages after reconnect without inventing backend tombstones. Communications
 reauthorizes every command. See [message deletion](docs/message-deletion.md) for
 errors, recovery, accessible controls, and runtime acceptance.
+
+Web and Android let a user confirm a Users-owned block or unblock from an existing
+server-message author and reverse it from the own-block list in the profile. Shared
+uses Gateway, rereads every mutation, retires state on session changes, and never
+stores a divergent block list. Server messages remain visible because the policy
+applies only to private contact. See [user blocking](docs/user-blocking.md) for the
+contract, accessible interaction, real-service runner, and the pending
+Communications enforcement dependency.
 
 Web voice channels offer an explicit join. The browser uses its in-memory
 access token for Gateway `/ws`, waits for Communications room admission, and
@@ -324,3 +364,15 @@ Copied from the local `demo/DIS-21-web-mock` and `demo/DIS-21-mobile-mock` worki
 See [migration history](docs/migration-history.md) for the existing issue branches, their dependencies and the source revisions.
 
 Dependency resolution uses npm 11.19.0 because npm 10 can crash when resolving Vitest optional peers ([npm issue](https://github.com/npm/cli/issues/9960)). To add or update dependencies without changing the globally installed npm, use `npx --yes npm@11.19.0 install`.
+
+## Google login
+
+Web and Android optionally exchange nonce-bound Google proof for the existing
+Discordia session. Set `VITE_GOOGLE_CLIENT_ID` or `EXPO_PUBLIC_GOOGLE_CLIENT_ID`
+to the same public Web OAuth client ID configured in Users. Empty hides the
+Google action. First linking confirms the existing Discordia password; the
+normal recovery screen can set a Google-only account's first password.
+See the [client decision](docs/adr/0019-google-login-clients.md) and
+[provider setup](../discordia-users/docs/google-login.md). Native dependencies
+require an Android rebuild and registered package/signing fingerprint; bundle
+exports do not prove Google device acceptance.

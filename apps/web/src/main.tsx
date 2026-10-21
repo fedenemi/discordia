@@ -2,11 +2,13 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   clearActiveSession,
+  createGatewayMessageSearchReader,
   createGatewayProfileNamesReader,
   createGatewayProfileSummariesReader,
   createGatewayRolesAdapter,
   createGatewayModerationAdapter,
   createGatewayLogin,
+  createGatewayGoogleLogin,
   createGatewayLogout,
   createGatewayProfileReader,
   createGatewayRefresh,
@@ -14,9 +16,13 @@ import {
   createGatewayPasswordRecovery,
   createGatewayInvitationsAdapter,
   createGatewayUnreadAdapter,
+  createGatewayUserBlocksAdapter,
   NotificationSessionProvider,
+  ServerMetadataSessionProvider,
+  UserBlocksProvider,
   createGatewayInvitationRedemption,
   setAuthenticatedUser,
+  setActiveSession,
   type LoginHandler,
   type LogoutHandler,
   type RefreshSessionHandler,
@@ -24,12 +30,14 @@ import {
 } from '@discordia/shared';
 
 import { App } from './App';
+import { createWebGoogleProof } from './core/webGoogleProof';
 import { RegistrationEnergyProvider } from './features/auth/RegistrationEnergy';
 import { consumeInvitationToken } from './features/auth/routing';
 import { loadWebConfig } from './core/config';
 import { createWebProfileUpdater } from './core/webProfileUpdater';
 import { createWebSessionIdentityResolver } from './core/webSessionIdentity';
 import { createWebServersAdapter } from './core/webServersAdapter';
+import { WebServerMetadataLifecycle } from './core/WebServerMetadataLifecycle';
 import { createWebOwnershipTransfersAdapter } from './core/webOwnershipTransfersAdapter';
 import { createWebChannelMessagesAdapter } from './core/webChannelMessagesAdapter';
 import { createWebVoicePresenceAdapter } from './core/webVoicePresenceAdapter';
@@ -49,6 +57,7 @@ if (!root) {
 const initialInviteToken = consumeInvitationToken();
 
 const { apiBaseUrl } = loadWebConfig();
+const messageSearchReader = createGatewayMessageSearchReader(apiBaseUrl);
 const gatewayLogin = createGatewayLogin(apiBaseUrl, 'cookie');
 const gatewayRegister = createGatewayRegistration(apiBaseUrl, 'cookie');
 const gatewayPasswordRecovery = createGatewayPasswordRecovery(apiBaseUrl);
@@ -72,8 +81,23 @@ const gatewayInvitationsAdapter = createGatewayInvitationsAdapter({
   apiBaseUrl,
 });
 const gatewayUnreadAdapter = createGatewayUnreadAdapter({ apiBaseUrl });
+const gatewayUserBlocksAdapter = createGatewayUserBlocksAdapter({ apiBaseUrl });
 const webUnreadLiveAdapter = createWebUnreadLiveAdapter(apiBaseUrl);
 const redeemInvitation = createGatewayInvitationRedemption(apiBaseUrl);
+
+const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as
+  string | undefined;
+const googleLogin = googleClientId
+  ? createGatewayGoogleLogin({
+      apiBaseUrl,
+      delivery: 'cookie',
+      proofProvider: createWebGoogleProof(googleClientId),
+      activate: async (session, user) => {
+        setActiveSession(session);
+        return resolveWebSessionIdentity(user);
+      },
+    })
+  : undefined;
 
 const login: LoginHandler = async (input) => {
   const user = await gatewayLogin(input);
@@ -107,37 +131,44 @@ async function start(rootElement: HTMLElement) {
 
   createRoot(rootElement).render(
     <StrictMode>
-      <NotificationSessionProvider
-        adapter={gatewayUnreadAdapter}
-        liveAdapter={webUnreadLiveAdapter}
-      >
-        <WebUnreadLifecycle />
-        <RegistrationEnergyProvider>
-          <App
-            login={login}
-            register={register}
-            logout={logout}
-            refreshSession={refreshSession}
-            recoveryAdapter={gatewayPasswordRecovery}
-            profileReader={gatewayProfileReader}
-            profileUpdater={gatewayProfileUpdater}
-            serversAdapter={gatewayServersAdapter}
-            rolesAdapter={gatewayRolesAdapter}
-            roleMemberNamesReader={gatewayProfileNamesReader}
-            memberRolesAdapter={gatewayRolesAdapter}
-            profileNamesReader={gatewayProfileNamesReader}
-            profileSummariesReader={gatewayProfileSummariesReader}
-            moderationAdapter={gatewayModerationAdapter}
-            messagesAdapter={webChannelMessagesAdapter}
-            voicePresenceAdapter={webVoicePresenceAdapter}
-            invitationsAdapter={gatewayInvitationsAdapter}
-            unreadAdapter={gatewayUnreadAdapter}
-            ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
-            redeemInvitation={redeemInvitation}
-            initialInviteToken={initialInviteToken}
-          />
-        </RegistrationEnergyProvider>
-      </NotificationSessionProvider>
+      <ServerMetadataSessionProvider adapter={gatewayServersAdapter}>
+        <WebServerMetadataLifecycle />
+        <NotificationSessionProvider
+          adapter={gatewayUnreadAdapter}
+          liveAdapter={webUnreadLiveAdapter}
+        >
+          <UserBlocksProvider adapter={gatewayUserBlocksAdapter}>
+            <WebUnreadLifecycle />
+            <RegistrationEnergyProvider>
+              <App
+                login={login}
+                googleLogin={googleLogin}
+                register={register}
+                logout={logout}
+                refreshSession={refreshSession}
+                recoveryAdapter={gatewayPasswordRecovery}
+                profileReader={gatewayProfileReader}
+                profileUpdater={gatewayProfileUpdater}
+                serversAdapter={gatewayServersAdapter}
+                rolesAdapter={gatewayRolesAdapter}
+                roleMemberNamesReader={gatewayProfileNamesReader}
+                memberRolesAdapter={gatewayRolesAdapter}
+                profileNamesReader={gatewayProfileNamesReader}
+                profileSummariesReader={gatewayProfileSummariesReader}
+                moderationAdapter={gatewayModerationAdapter}
+                messagesAdapter={webChannelMessagesAdapter}
+                messageSearchReader={messageSearchReader}
+                voicePresenceAdapter={webVoicePresenceAdapter}
+                invitationsAdapter={gatewayInvitationsAdapter}
+                unreadAdapter={gatewayUnreadAdapter}
+                ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
+                redeemInvitation={redeemInvitation}
+                initialInviteToken={initialInviteToken}
+              />
+            </RegistrationEnergyProvider>
+          </UserBlocksProvider>
+        </NotificationSessionProvider>
+      </ServerMetadataSessionProvider>
     </StrictMode>,
   );
 }

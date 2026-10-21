@@ -1,9 +1,13 @@
+import { MessageSearchEntry } from '../messages/MessageSearch';
 import { ServerChannelContent } from './ServerChannelContent';
 import { LeaveServer } from './LeaveServer';
 import { ServerManagement, type ManagementSection } from './ServerManagement';
+import { ServerDeletionAction } from './ServerDeletion';
+import { ServerSettingsPanel } from './ServerSettingsPanel';
+import { ServerBanner } from './ServerBanner';
 import { ServerNavigationPanel } from './ServerNavigationPanel';
 import { ServerInitials } from './ServerInitials';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
   useServerList,
   useServerDetail,
@@ -27,6 +31,7 @@ import {
   type UnreadAdapter,
   type RefreshSessionHandler,
   type OwnershipTransfersAdapter,
+  type MessageSearchReader,
 } from '@discordia/shared';
 import { ChannelManagementBoard } from './ChannelManagementBoard';
 import { EditChannelForm } from './EditChannelForm';
@@ -189,6 +194,7 @@ export function ServerList({
 
 export function ServerDetails({
   departed,
+  unavailable,
   id,
   adapter,
   rolesAdapter,
@@ -206,8 +212,10 @@ export function ServerDetails({
   messagesAdapter,
   ownAvatarUrl,
   ownershipTransfersAdapter,
+  messageSearchReader,
 }: AdapterProps & {
   departed?: () => void;
+  unavailable?: (id: string, reason?: string) => void;
   id: string;
   selectedChannelId?: string;
   messagesAdapter?: ChannelMessagesWithHistoryAdapter;
@@ -225,9 +233,17 @@ export function ServerDetails({
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession?: RefreshSessionHandler;
   ownershipTransfersAdapter?: OwnershipTransfersAdapter;
+  messageSearchReader?: MessageSearchReader;
 }) {
   const active = useNavigationVisibility();
   const state = useServerDetail(id, adapter, { active });
+  // Discovery refreshes replace callbacks without representing a new denial.
+  const withdraw = useEffectEvent((reason?: string) =>
+    unavailable?.(id, reason),
+  );
+  useEffect(() => {
+    if (state.accessDenied) withdraw(state.unavailableReason);
+  }, [id, state.accessDenied, state.unavailableReason]);
   const voiceChannelIds =
     state.data?.channels
       .filter((channel) => channel.kind === 'voice')
@@ -313,12 +329,23 @@ export function ServerDetails({
       );
     }
   }, [deletingChannel, editingChannel, state.data, state.loading, state.error]);
+  const searchEntry =
+    state.data && messageSearchReader ? (
+      <MessageSearchEntry
+        server={state.data}
+        reader={messageSearchReader}
+        membersAdapter={memberRolesAdapter}
+        namesReader={profileNamesReader}
+        refreshSession={refreshSession}
+      />
+    ) : undefined;
   return (
     <div
       className={`server-workspace${!selectedChannelId ? ' server-workspace--overview' : ''}${managementSection ? ' server-workspace--management' : ''}`}
     >
       {state.data && (
         <ServerNavigationPanel
+          search={searchEntry}
           departure={
             adapter.membership && departed ? (
               <LeaveServer
@@ -337,7 +364,11 @@ export function ServerDetails({
           refresh={state.retry}
           openChannel={openChannel}
           hidden={Boolean(managementSection)}
-          manage={() => selectManagement('channels')}
+          manage={() =>
+            selectManagement(
+              state.data?.canManageServerSettings ? 'general' : 'channels',
+            )
+          }
           managementEntry={managementEntry}
           voicePresenceAdapter={state.error ? undefined : voicePresenceAdapter}
           voicePresence={voicePresence}
@@ -379,6 +410,7 @@ export function ServerDetails({
           )}
         {state.data && !selectedChannelId && !managementSection && (
           <section className="server-start server-welcome">
+            <ServerBanner url={state.data.bannerUrl} />
             <p className="servers-eyebrow">TE DAMOS LA BIENVENIDA A</p>
             <h1>{state.data.name}</h1>
             <p>Propietario actual: {state.data.ownerMembershipId}</p>
@@ -397,6 +429,15 @@ export function ServerDetails({
             tabIndex={-1}
           >
             <ServerManagement
+              deletion={<ServerDeletionAction serverId={id} />}
+              canManageSettings={state.data.canManageServerSettings === true}
+              general={
+                <ServerSettingsPanel
+                  server={state.data}
+                  adapter={adapter}
+                  active={managementSection === 'general'}
+                />
+              }
               serverName={state.data.name}
               active={managementSection}
               select={selectManagement}
@@ -541,6 +582,7 @@ export function ServerDetails({
         )}
         {selectedChannelId && messagesAdapter && (
           <ServerChannelContent
+            headerAction={searchEntry}
             serverId={id}
             channelId={selectedChannelId}
             state={state}

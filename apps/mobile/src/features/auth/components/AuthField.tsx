@@ -9,6 +9,7 @@ type AuthFieldProps = Readonly<{
   disabled?: boolean;
   keyboardType?: TextInputProps['keyboardType'];
   label: string;
+  maxLength?: number;
   onChangeText: (value: string) => void;
   secureTextEntry?: boolean;
   textContentType?: TextInputProps['textContentType'];
@@ -21,6 +22,7 @@ export function AuthField({
   disabled,
   keyboardType,
   label,
+  maxLength,
   onChangeText,
   secureTextEntry,
   textContentType,
@@ -36,11 +38,13 @@ export function AuthField({
       <View>
         <TextInput
           accessibilityLabel={label}
+          accessibilityState={{ disabled: Boolean(disabled) }}
           autoCapitalize="none"
           autoComplete={autoComplete}
           autoCorrect={false}
           editable={!disabled}
           keyboardType={keyboardType}
+          maxLength={maxLength}
           onChangeText={onChangeText}
           secureTextEntry={isPassword && !passwordVisible}
           selectionColor="#7D84FF"
@@ -60,6 +64,7 @@ export function AuthField({
           <Pressable
             accessibilityLabel={passwordVisible ? `Ocultar ${label}` : `Mostrar ${label}`}
             accessibilityRole="button"
+            accessibilityState={{ disabled: Boolean(disabled) }}
             disabled={disabled}
             hitSlop={8}
             onPress={() => setPasswordVisible(visible => !visible)}

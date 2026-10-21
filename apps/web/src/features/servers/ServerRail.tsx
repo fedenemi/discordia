@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   useOwnProfile,
+  useServerMetadataScopes,
   type AuthenticatedUser,
   type ProfileReader,
   type useServerList,
@@ -154,6 +155,7 @@ function RailServers({
   const servers = list.data.filter((server) =>
     serverSearchText(server.name).includes(term),
   );
+  useServerMetadataScopes(servers.map((server) => server.id));
   return (
     <nav className="rail-list" aria-label="Servidores">
       {list.loading && (

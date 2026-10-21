@@ -4,8 +4,9 @@ import { useLayoutEffect, useRef } from 'react';
 type Props = {
   message: ChannelMessage;
   conversation: ReturnType<typeof useChannelMessages>;
+  manageContact?: () => void;
 };
-type MessageAction = 'edit' | 'delete';
+type MessageAction = 'contact' | 'edit' | 'delete';
 
 /** Restore the specific action after editing or confirmation. If its message or
  * permission disappeared, focus the next row or composer instead of a removed UI.
@@ -41,7 +42,12 @@ function MessageActionButton({
   disabled: boolean;
   onClick: () => void;
 }) {
-  const label = action === 'edit' ? 'Editar mensaje' : 'Eliminar mensaje';
+  const label =
+    action === 'edit'
+      ? 'Editar mensaje'
+      : action === 'delete'
+        ? 'Eliminar mensaje'
+        : 'Administrar contacto privado';
   return (
     <button
       className={`message-actions-button message-action-${action}`}
@@ -67,7 +73,9 @@ function MessageActionButton({
           d={
             action === 'edit'
               ? 'm16 4 4 4M4 20l4-1L20 7a2.1 2.1 0 0 0-3-3L5 16l-1 4Z'
-              : 'M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6'
+              : action === 'delete'
+                ? 'M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6'
+                : 'M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M9.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM17 8l5 5M22 8l-5 5'
           }
         />
       </svg>
@@ -78,15 +86,20 @@ function MessageActionButton({
 /** Direct controls keep edit and deletion admission in their existing shared
  * owners. Deletion still requires its confirmation; this toolbar never sends it.
  */
-export function MessageActions({ message, conversation }: Props) {
+export function MessageActions({
+  message,
+  conversation,
+  manageContact,
+}: Props) {
   const toolbar = useMessageActionFocus(message);
   const canEdit = message.own && conversation.canEdit;
   const canDelete =
     (message.own || conversation.canManageMessages) && conversation.canDelete;
+  const canManageContact = !message.own && Boolean(manageContact);
   const disabled =
     conversation.sending ||
     Boolean(conversation.editing || conversation.deleting);
-  if (!canEdit && !canDelete) return null;
+  if (!canEdit && !canDelete && !canManageContact) return null;
   return (
     <div
       ref={toolbar}
@@ -109,6 +122,14 @@ export function MessageActions({ message, conversation }: Props) {
           message={message}
           disabled={disabled}
           onClick={() => conversation.startDelete(message)}
+        />
+      )}
+      {canManageContact && (
+        <MessageActionButton
+          action="contact"
+          message={message}
+          disabled={disabled}
+          onClick={manageContact!}
         />
       )}
     </div>

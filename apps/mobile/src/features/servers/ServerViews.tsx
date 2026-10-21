@@ -1,7 +1,10 @@
 import { DashboardReveal } from './DashboardReveal';
 import { LeaveServer } from './LeaveServer';
 import { ServerManagement, type ManagementSection } from './ServerManagement';
-import { useRef, useState } from 'react';
+import { ServerDeletionAction } from './ServerDeletion';
+import { ServerSettingsPanel } from './ServerSettingsPanel';
+import { ServerBanner } from './ServerBanner';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
 import { randomUUID } from 'expo-crypto';
 import {
@@ -37,12 +40,14 @@ import {
   type ServerUnreadSnapshot,
   type UnreadAdapter,
   type OwnershipTransfersAdapter,
+  type MessageSearchReader,
 } from '@discordia/shared';
 import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScrollView';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
 import { MobileChannelEntry, UnreadBadge } from './MobileChannelEntry';
 import { useVoicePresenceVisibility } from './useVoicePresenceVisibility';
 import { useMobileServerIconPicker } from '../../core/mobileServerIconPicker';
+import { MessageSearchEntry } from '../messages/MessageSearch';
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { VoiceChannel } from '../voice/VoiceChannel';
 import { admin } from './AdministrationUI';
@@ -257,6 +262,7 @@ export function CreateServer({
 
 type ServerDetailsProps = {
   departed?: () => void;
+  unavailable?: (id: string, reason?: string) => void;
   id: string;
   navigationExpanded?: boolean;
   back: () => void;
@@ -265,18 +271,25 @@ type ServerDetailsProps = {
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
   ownershipTransfersAdapter?: OwnershipTransfersAdapter;
+  messageSearchReader?: MessageSearchReader;
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
   refreshSession?: RefreshSessionHandler;
 };
 
 function useServerDetailsWorkspace(props: ServerDetailsProps) {
+  const { id, unavailable } = props;
   const navigationVisible = useVoicePresenceVisibility(
     Boolean(mobileServersAdapter.navigationLive),
   );
   const state = useServerDetail(props.id, mobileServersAdapter, {
     active: navigationVisible,
   });
+  // Hidden stack frames retain denial; discovery refreshes must not repeat it.
+  const withdraw = useEffectEvent((reason?: string) => unavailable?.(id, reason));
+  useEffect(() => {
+    if (state.accessDenied) withdraw(state.unavailableReason);
+  }, [id, state.accessDenied, state.unavailableReason]);
   const unread = useServerUnreadSnapshots([props.id], props.unreadAdapter);
   const [section, select] = useState<ManagementSection>();
   const [deletedIds, setDeletedIds] = useState<readonly string[]>([]);
@@ -341,6 +354,16 @@ export function ServerDetails(props: ServerDetailsProps) {
             importantForAccessibility={section ? 'no-hide-descendants' : 'auto'}>
             <KeyboardAwareScrollView
               contentContainerStyle={[styles.content, { padding: 12 }]}>
+              <ServerBanner url={state.data.bannerUrl} />
+              {props.messageSearchReader && (
+                <MessageSearchEntry
+                  server={state.data}
+                  reader={props.messageSearchReader}
+                  membersAdapter={props.memberRolesAdapter ?? mobileRolesAdapter}
+                  namesReader={props.profileNamesReader ?? getMobileProfileNamesReader()}
+                  refreshSession={props.refreshSession}
+                />
+              )}
               <ServerDetailHeading
                 {...props}
                 server={state.data}
@@ -383,6 +406,15 @@ function ServerAdministration({
   const { state, section, select, deletedIds, setDeletedIds } = model;
   return (
     <ServerManagement
+      deletion={<ServerDeletionAction serverId={server.id} />}
+      canManageSettings={server.canManageServerSettings === true}
+      general={
+        <ServerSettingsPanel
+          server={server}
+          adapter={mobileServersAdapter}
+          active={section === 'general'}
+        />
+      }
       serverName={server.name}
       backEnabled={!props.navigationExpanded}
       active={section}
@@ -465,7 +497,7 @@ function ServerDetailHeading({
       <IconButton
         icon="settings"
         label="Administrar servidor"
-        onPress={() => select('channels')}
+        onPress={() => select(server.canManageServerSettings ? 'general' : 'channels')}
       />
     </View>
   );
@@ -545,22 +577,37 @@ function ServerChannelNavigation({
 }
 
 export function ChannelRoute({
+  unavailable,
   serverId,
   channelId,
   topInset,
   messagesAdapter,
   unreadAdapter,
   back,
+  messageSearchReader,
+  memberRolesAdapter,
+  profileNamesReader,
+  refreshSession,
 }: {
+  unavailable?: (id: string, reason?: string) => void;
   serverId: string;
   channelId: string;
   topInset?: number;
   messagesAdapter: ChannelMessagesAdapter;
   unreadAdapter?: UnreadAdapter;
   back: () => void;
+  messageSearchReader?: MessageSearchReader;
+  memberRolesAdapter?: MemberRolesAdapter;
+  profileNamesReader?: ProfileNamesReader;
+  refreshSession?: RefreshSessionHandler;
 }) {
   const active = useVoicePresenceVisibility(Boolean(mobileServersAdapter.navigationLive));
   const state = useServerDetail(serverId, mobileServersAdapter, { active });
+  // Use the latest callback without treating parent refreshes as a new denial.
+  const withdraw = useEffectEvent((reason?: string) => unavailable?.(serverId, reason));
+  useEffect(() => {
+    if (state.accessDenied) withdraw(state.unavailableReason);
+  }, [serverId, state.accessDenied, state.unavailableReason]);
   const channel = state.data?.channels.find(({ id }) => id === channelId);
 
   if (channel?.kind === 'voice') {
@@ -568,6 +615,7 @@ export function ChannelRoute({
       <>
         <ReadFeedback {...state} />
         <VoiceChannel
+          banner={<ServerBanner url={state.data?.bannerUrl} />}
           entryDisabled={state.stale}
           key={`${serverId}/${channelId}`}
           serverId={serverId}
@@ -584,6 +632,18 @@ export function ChannelRoute({
       <>
         <ReadFeedback {...state} />
         <ChannelConversation
+          headerAction={
+            messageSearchReader && (
+              <MessageSearchEntry
+                server={state.data}
+                reader={messageSearchReader}
+                membersAdapter={memberRolesAdapter ?? mobileRolesAdapter}
+                namesReader={profileNamesReader ?? getMobileProfileNamesReader()}
+                refreshSession={refreshSession}
+              />
+            )
+          }
+          banner={<ServerBanner url={state.data.bannerUrl} />}
           topInset={topInset}
           serverName={state.data.name}
           serverId={serverId}

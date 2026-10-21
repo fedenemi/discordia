@@ -7,12 +7,18 @@ import { createRoot, type Root } from 'test-renderer';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as shared from '@discordia/shared';
 import { useServerNavigation } from '../../../packages/shared/src/servers/useServerNavigation';
+import * as serverRetirement from '../../../packages/shared/src/servers/serverRetirement';
+import { session } from '../../../packages/shared/src/notifications/unreadLive.test-support';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const mobileRequire = createRequire(import.meta.url);
 type CreateForm = ReturnType<typeof shared.useCreateServer>;
-type CompiledHooks = { useCreateServer?: typeof shared.useCreateServer };
+type CompiledHooks = {
+  useCreateServer?: typeof shared.useCreateServer;
+  useServerList?: typeof shared.useServerList;
+};
+let useCompiledServerList: typeof shared.useServerList;
 const babel = mobileRequire('@babel/core') as {
   transformFileSync(
     filename: string,
@@ -59,6 +65,8 @@ function loadCompiledHook(): typeof shared.useCreateServer {
     './mockServersAdapter': shared,
     './servers': shared,
     './useServerNavigation': { useServerNavigation },
+    './serverRetirement': serverRetirement,
+    './serverMetadataSession': shared,
   };
   const module: { exports: CompiledHooks } = { exports: {} };
   const load = (name: string) =>
@@ -69,6 +77,8 @@ function loadCompiledHook(): typeof shared.useCreateServer {
     module.exports,
   );
   if (!module.exports.useCreateServer) throw new Error('Compiled hook export is missing');
+  if (!module.exports.useServerList) throw new Error('Compiled list export is missing');
+  useCompiledServerList = module.exports.useServerList;
   return module.exports.useCreateServer;
 }
 
@@ -185,4 +195,51 @@ describe('Android release-compiled server creation (DIS-265)', () => {
       expect(created).toHaveBeenCalledExactlyOnceWith(detail);
     },
   );
+});
+
+it('keeps live metadata reactive while terminal exclusion wins over a pending list read', async () => {
+  shared.setActiveSession(session);
+  const baseline = { ...detail, settingsVersion: '7' };
+  const list = vi.fn().mockResolvedValueOnce({ servers: [baseline], nextCursor: null });
+  list.mockImplementation(() => new Promise(() => {}));
+  adapter = { ...adapter, list };
+  function ListHarness() {
+    const state = useCompiledServerList(adapter);
+    const metadata = shared.useServerMetadataSession();
+    return createElement('ServerListView', { state, metadata });
+  }
+  const current = () =>
+    view!.container.queryAll(node => node.type === 'ServerListView')[0].props as {
+      state: ReturnType<typeof shared.useServerList>;
+      metadata: ReturnType<typeof shared.useServerMetadataSession>;
+    };
+  await act(async () =>
+    view!.render(
+      <shared.ServerMetadataSessionProvider adapter={adapter}>
+        <ListHarness />
+      </shared.ServerMetadataSessionProvider>,
+    ),
+  );
+  expect(current().state.data[0].name).toBe(baseline.name);
+  await act(async () =>
+    current().metadata.coordinator!.observe({
+      ...baseline,
+      name: 'Live renamed',
+      settingsVersion: '8',
+    }),
+  );
+  expect(current().state.data[0].name).toBe('Live renamed');
+  await act(async () =>
+    serverRetirement.retireServer(detail.id, serverRetirement.serverSessionKey()),
+  );
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(current().state.data).toEqual([]);
+  await act(async () =>
+    current().metadata.coordinator!.observe({
+      ...baseline,
+      name: 'Late metadata',
+      settingsVersion: '9',
+    }),
+  );
+  expect(current().state.data).toEqual([]);
 });

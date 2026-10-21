@@ -92,6 +92,18 @@ function deferred<T>() {
 }
 
 describe('shared deletion policy and lifecycle', () => {
+  it('opens a foreign message menu only for an explicit non-mutation contact action', async () => {
+    const test = fixture();
+    const { result } = show(test);
+    await waitFor(() => expect(result.current.historyReady).toBe(true));
+    act(() => result.current.openMessageActions(foreign));
+    expect(result.current.actionMessageId).toBeUndefined();
+    act(() => result.current.openMessageActions(foreign, true));
+    expect(result.current.actionMessageId).toBe(foreign.id);
+    expect(result.current.canConfirmDelete).toBe(false);
+    expect(test.remove).not.toHaveBeenCalled();
+  });
+
   it('requires the canonical author or current moderation capability', async () => {
     const test = fixture();
     const { result, rerender } = show(test);

@@ -9,6 +9,7 @@ import {
   type PasswordRecoveryAdapter,
   type RecoveryCredentials,
   type LoginHandler,
+  type GoogleLoginHandler,
   type LogoutHandler,
   type RefreshSessionHandler,
   type RegisterHandler,
@@ -27,6 +28,7 @@ import {
   type VoicePresenceAdapter,
   type InvitationRedemption,
   type OwnershipTransfersAdapter,
+  type MessageSearchReader,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { RegisterScreen } from './features/auth/RegisterScreen';
@@ -47,6 +49,7 @@ import { useRegistrationDashboardReveal } from './features/auth/RegistrationEner
 
 type AppProps = Readonly<{
   login: LoginHandler;
+  googleLogin?: GoogleLoginHandler;
   register: RegisterHandler;
   logout: LogoutHandler;
   refreshSession: RefreshSessionHandler;
@@ -68,6 +71,7 @@ type AppProps = Readonly<{
   redeemInvitation?: InvitationRedemption;
   initialInviteToken?: string;
   ownershipTransfersAdapter?: OwnershipTransfersAdapter;
+  messageSearchReader?: MessageSearchReader;
 }>;
 
 function useNavigation() {
@@ -155,6 +159,7 @@ function useSessionLifecycle(
 
 export function App({
   login,
+  googleLogin,
   register,
   logout,
   refreshSession,
@@ -175,6 +180,7 @@ export function App({
   redeemInvitation,
   initialInviteToken,
   ownershipTransfersAdapter,
+  messageSearchReader,
 }: AppProps) {
   const summaryUpdater = useMemo<ProfileUpdater | undefined>(
     () =>
@@ -290,6 +296,7 @@ export function App({
     return (
       <>
         <ServersScreen
+          active={route === '/home'}
           key={auth.sessionKey}
           user={auth.user}
           initialServerId={workspace.current.server}
@@ -314,6 +321,7 @@ export function App({
           unreadAdapter={unreadAdapter}
           voicePresenceAdapter={voicePresenceAdapter}
           ownershipTransfersAdapter={ownershipTransfersAdapter}
+          messageSearchReader={messageSearchReader}
         />
         <ProfileScreen
           key={auth.sessionKey}
@@ -322,6 +330,7 @@ export function App({
           initialEditing={window.location.hash === '#edit-profile'}
           reader={profileReader}
           updater={summaryUpdater}
+          profileNamesReader={profileNamesReader}
         />
       </>
     );
@@ -329,7 +338,13 @@ export function App({
   const authRoute = route === '/home' || route === '/invite' ? '/login' : route;
   const authNavigate = (next: AuthRoute, replace = false) =>
     navigate(next === '/home' && availableInvite ? '/invite' : next, replace);
-  let screen = <AuthScreen login={login} navigate={authNavigate} />;
+  let screen = (
+    <AuthScreen
+      login={login}
+      googleLogin={googleLogin}
+      navigate={authNavigate}
+    />
+  );
   if (authRoute === '/register') {
     screen = (
       <RegisterScreen

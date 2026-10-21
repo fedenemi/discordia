@@ -5,6 +5,7 @@ import { useServerRail } from './useServerRail';
 import { ServerRail } from './ServerRail';
 
 const native = vi.hoisted(() => ({
+  scopes: vi.fn(),
   reduced: false,
   gesture: {} as Record<string, Function>,
   back: undefined as (() => boolean) | undefined,
@@ -62,6 +63,7 @@ vi.mock('./DashboardReveal', () => ({
 }));
 vi.mock('@discordia/shared', async importOriginal => ({
   ...(await importOriginal<object>()),
+  useServerMetadataScopes: native.scopes,
   useOwnProfile: () => ({
     state: {
       status: 'ready',
@@ -185,6 +187,7 @@ describe('Android server rail', () => {
       ),
     );
     const scroll = root.container.queryAll(node => node.type === 'ScrollView')[0];
+    expect(native.scopes).toHaveBeenLastCalledWith(['one']);
     expect(
       scroll.queryAll(node => node.props.accessibilityLabel === 'Crear servidor'),
     ).toHaveLength(0);

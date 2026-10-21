@@ -6,6 +6,7 @@ import { Image, ScrollView, Text, View, useWindowDimensions } from 'react-native
 import {
   serverInitials,
   useOwnProfile,
+  useServerMetadataScopes,
   type AuthenticatedUser,
   type ProfileReader,
   type useServerList,
@@ -60,6 +61,7 @@ function RailServers({
   selected,
   open,
 }: Pick<Props, 'rail' | 'list' | 'unread' | 'selected' | 'open'>) {
+  useServerMetadataScopes(list.data.map(server => server.id));
   return (
     <ScrollView
       style={styles.list}

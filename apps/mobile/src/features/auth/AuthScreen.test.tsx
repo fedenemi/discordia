@@ -10,7 +10,12 @@ import {
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AuthError, clearActiveSession } from '@discordia/shared';
+import {
+  AuthError,
+  GoogleLoginError,
+  PinAccessError,
+  clearActiveSession,
+} from '@discordia/shared';
 
 import { AuthScreen } from './AuthScreen';
 import { RegisterScreen } from './RegisterScreen';
@@ -221,6 +226,136 @@ describe('Mobile login screen', () => {
     expect(login.mock.calls[1]?.[0]?.password === 'corrected-password').toBe(true);
     await act(async () => view.unmount());
   });
+
+  it('offers PIN first only when SecureStore returns a valid local account', async () => {
+    const loginWithPin = vi.fn().mockResolvedValue({
+      email: 'pin@example.test',
+      displayName: 'PIN user',
+    });
+    const view = await render(
+      <AuthScreen
+        login={vi.fn()}
+        loginWithPin={loginWithPin}
+        readPinAccount={vi.fn().mockResolvedValue({
+          userId: '00000000-0000-4000-8000-000000000001',
+          user: { email: 'pin@example.test', displayName: 'PIN user' },
+        })}
+      />,
+    );
+    await settle(() => {});
+
+    expect(field(view.container, 'PIN de acceso').props.keyboardType).toBe('number-pad');
+    expect(field(view.container, 'PIN de acceso').props.maxLength).toBe(64);
+    expect(
+      text(view.container, 'Acceso vinculado para PIN user (pin@example.test).'),
+    ).toBeDefined();
+    await settle(() =>
+      field(view.container, 'PIN de acceso').props.onChangeText('123456'),
+    );
+    await settle(() => press(view.container, 'Ingresar con PIN'));
+
+    expect(loginWithPin).toHaveBeenCalledWith('123456');
+    expect(router.replace).toHaveBeenCalled();
+    await act(async () => view.unmount());
+  });
+
+  it('uses full login when there is no local PIN credential', async () => {
+    const view = await render(
+      <AuthScreen
+        login={vi.fn()}
+        loginWithPin={vi.fn()}
+        readPinAccount={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    await settle(() => {});
+
+    expect(field(view.container, 'Correo electrónico')).toBeDefined();
+    expect(
+      view.container
+        .queryAll(node => node.type === 'TextInput')
+        .find(node => node.props.accessibilityLabel === 'PIN de acceso'),
+    ).toBeUndefined();
+    await act(async () => view.unmount());
+  });
+
+  it('falls back to full login when SecureStore cannot be read', async () => {
+    const view = await render(
+      <AuthScreen
+        login={vi.fn()}
+        loginWithPin={vi.fn()}
+        readPinAccount={vi.fn().mockRejectedValue(new Error('keystore failed'))}
+      />,
+    );
+    await settle(() => {});
+
+    expect(field(view.container, 'Correo electrónico')).toBeDefined();
+    expect(
+      text(
+        view.container,
+        'No pudimos acceder a la vinculación segura. Ingresá con correo y contraseña.',
+      ),
+    ).toBeDefined();
+    await act(async () => view.unmount());
+  });
+
+  it('shows Users lock time and keeps email/password available', async () => {
+    const retryAt = '2026-10-21T18:30:00Z';
+    const view = await render(
+      <AuthScreen
+        login={vi.fn()}
+        loginWithPin={vi
+          .fn()
+          .mockRejectedValue(
+            new PinAccessError(
+              'pin_temporarily_locked',
+              'El acceso por PIN está bloqueado temporalmente.',
+              retryAt,
+            ),
+          )}
+        readPinAccount={vi.fn().mockResolvedValue({
+          userId: '00000000-0000-4000-8000-000000000001',
+          user: { email: 'pin@example.test', displayName: 'PIN user' },
+        })}
+      />,
+    );
+    await settle(() => {});
+    await settle(() =>
+      field(view.container, 'PIN de acceso').props.onChangeText('000000'),
+    );
+    await settle(() => press(view.container, 'Ingresar con PIN'));
+
+    expect(
+      text(view.container, 'El acceso por PIN está bloqueado temporalmente.'),
+    ).toBeDefined();
+    expect(field(view.container, 'PIN de acceso').props.editable).toBe(false);
+    await settle(() => press(view.container, 'Usar correo y contraseña'));
+    expect(field(view.container, 'Correo electrónico')).toBeDefined();
+    await act(async () => view.unmount());
+  });
+
+  it('forgets the local credential only after explicit confirmation by action', async () => {
+    const clearPinCredential = vi.fn().mockResolvedValue(undefined);
+    const view = await render(
+      <AuthScreen
+        clearPinCredential={clearPinCredential}
+        login={vi.fn()}
+        loginWithPin={vi.fn()}
+        readPinAccount={vi.fn().mockResolvedValue({
+          userId: '00000000-0000-4000-8000-000000000001',
+          user: { email: 'pin@example.test', displayName: 'PIN user' },
+        })}
+      />,
+    );
+    await settle(() => {});
+    await settle(() =>
+      press(view.container, 'Olvidar acceso por PIN en este dispositivo'),
+    );
+
+    expect(clearPinCredential).toHaveBeenCalledOnce();
+    expect(field(view.container, 'Correo electrónico')).toBeDefined();
+    expect(text(view.container, 'Usar PIN para PIN user')).toBeUndefined();
+    await act(async () => view.unmount());
+  });
 });
 
 function registrationButton(root: TestInstance) {
@@ -408,3 +543,46 @@ it.each([0, 2600])(
     await act(async () => view.unmount());
   },
 );
+
+it('confirms a first Google link on Android without calling password login', async () => {
+  const login = vi.fn();
+  const google = vi
+    .fn()
+    .mockRejectedValueOnce(new GoogleLoginError('link_required'))
+    .mockResolvedValueOnce({ email: 'learner@gmail.com', displayName: 'Learner' });
+  const view = await render(<AuthScreen login={login} googleLogin={google} />);
+  await settle(() => press(view.container, 'Continuar con Google'));
+  expect(
+    text(
+      view.container,
+      'Confirmá tu contraseña de Discordia para vincular esta cuenta.',
+    ),
+  ).toBeDefined();
+  await settle(() =>
+    field(view.container, 'Contraseña').props.onChangeText('own-password'),
+  );
+  await settle(() => press(view.container, 'Confirmar vínculo con mi contraseña'));
+  expect(google.mock.calls[1][0].linkPassword).toBe('own-password');
+  expect(login).not.toHaveBeenCalled();
+  expect(router.replace).toHaveBeenCalledWith('/home');
+  await act(async () => view.unmount());
+});
+
+it('retires the Android Google attempt when route focus is lost', async () => {
+  let finish!: (value: { email: string; displayName: string }) => void;
+  const google = vi.fn().mockImplementation(
+    () =>
+      new Promise(resolve => {
+        finish = resolve;
+      }),
+  );
+  const view = await render(<AuthScreen login={vi.fn()} googleLogin={google} />);
+  await settle(() => press(view.container, 'Continuar con Google'));
+  await act(async () =>
+    view.render(<AuthScreen login={vi.fn()} googleLogin={google} active={false} />),
+  );
+  expect(google.mock.calls[0][0].signal.aborted).toBe(true);
+  await settle(() => finish({ email: 'late@gmail.com', displayName: 'Late' }));
+  expect(router.replace).not.toHaveBeenCalled();
+  await act(async () => view.unmount());
+});

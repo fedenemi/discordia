@@ -1,3 +1,4 @@
+import { mobileMessageSearchReader } from '../../core/mobileMessageSearch';
 import { MobileBottomNavigation } from '../../components/ui/MobileBottomNavigation';
 import { usePortraitLayout } from '../../components/ui/usePortraitLayout';
 import { MotionView } from '../../components/ui/MotionView';
@@ -11,6 +12,7 @@ import { mobileServersAdapter } from '../../core/mobileServersAdapter';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   useServerList,
+  useRetiredServerIds,
   useServerUnreadSnapshots,
   useOptionalNotificationSession,
   type ProfileReader,
@@ -24,6 +26,7 @@ import {
   type MemberRolesAdapter,
   type ProfileNamesReader,
   type OwnershipTransfersAdapter,
+  type MessageSearchReader,
 } from '@discordia/shared';
 import { mobileChannelMessagesAdapter } from '../../core/mobileChannelMessagesAdapter';
 import { mobileUnreadAdapter } from '../../core/mobileUnreadAdapter';
@@ -32,7 +35,7 @@ import { mobileGatewaySession } from '../../core/mobileGatewaySession';
 import { mobileOwnershipTransfersAdapter } from '../../core/mobileOwnershipTransfersAdapter';
 import { ChannelRoute, CreateServer, ServerDetails } from './ServerViews';
 import { styles } from './styles';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DashboardReveal } from './DashboardReveal';
 import { useRegistrationDashboardReveal } from '../auth/RegistrationDashboard';
 
@@ -44,6 +47,7 @@ export function ServersScreen({
   memberRolesAdapter,
   profileNamesReader,
   messagesAdapter = mobileChannelMessagesAdapter,
+  messageSearchReader = mobileMessageSearchReader,
   unreadAdapter = mobileUnreadAdapter,
   voicePresenceAdapter = mobileVoicePresenceAdapter,
   ownershipTransfersAdapter = mobileOwnershipTransfersAdapter,
@@ -55,6 +59,7 @@ export function ServersScreen({
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
   messagesAdapter?: ChannelMessagesAdapter;
+  messageSearchReader?: MessageSearchReader;
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
   ownershipTransfersAdapter?: OwnershipTransfersAdapter;
@@ -64,14 +69,58 @@ export function ServersScreen({
   const railWidth = portrait ? 88 : 64;
   const viewportWidth = useWindowDimensions().width;
   const compact = !portrait && viewportWidth < 600;
-  const { view, server, channel } = useLocalSearchParams<{
+  const {
+    view,
+    server: requestedServer,
+    channel,
+  } = useLocalSearchParams<{
     view?: string;
     server?: string;
     channel?: string;
   }>();
+  const retired = useRetiredServerIds();
+  const server =
+    requestedServer && !retired.has(requestedServer) ? requestedServer : undefined;
+  const focused = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      focused.current = true;
+      if (requestedServer && retired.has(requestedServer))
+        router.replace({
+          pathname: '/home',
+          params: {
+            server: undefined,
+            channel: undefined,
+            view: undefined,
+          },
+        });
+      return () => {
+        focused.current = false;
+      };
+    }, [requestedServer, retired]),
+  );
   const viewingChannel = Boolean(server && channel);
   const list = useServerList(mobileServersAdapter);
   const notifications = useOptionalNotificationSession();
+  const [withdrawalNotice, setWithdrawalNotice] = useState('');
+  const unavailable = (id: string, reason?: string) => {
+    if (reason !== 'server_deleted') list.remove(id);
+    notifications?.removeScopes([id]);
+    if (focused.current && requestedServer === id)
+      router.replace({
+        pathname: '/home',
+        params: {
+          server: undefined,
+          channel: undefined,
+          view: undefined,
+        },
+      });
+    setWithdrawalNotice(
+      reason === 'server_deleted'
+        ? 'Este servidor fue eliminado.'
+        : 'Este servidor ya no está disponible.',
+    );
+  };
   const departed = () => {
     if (!server) return;
     list.remove(server);
@@ -142,6 +191,11 @@ export function ServersScreen({
           ]}
           pointerEvents={rail.expanded ? 'none' : 'auto'}
           importantForAccessibility={rail.expanded ? 'no-hide-descendants' : 'auto'}>
+          {Boolean(withdrawalNotice) && (
+            <Text accessibilityLiveRegion="polite" style={styles.text}>
+              {withdrawalNotice}
+            </Text>
+          )}
           {!portrait && !server && view !== 'create' && (
             <DashboardReveal stage={0} style={styles.header}>
               <View style={styles.identity}>
@@ -157,16 +211,22 @@ export function ServersScreen({
             distance={viewingChannel ? 0 : 12}>
             {server && channel ? (
               <ChannelRoute
+                unavailable={unavailable}
                 topInset={insets.top}
                 key={`${server}/${channel}`}
                 serverId={server}
                 channelId={channel}
+                refreshSession={mobileGatewaySession.refresh}
                 messagesAdapter={messagesAdapter}
+                messageSearchReader={messageSearchReader}
+                memberRolesAdapter={memberRolesAdapter}
+                profileNamesReader={profileNamesReader}
                 unreadAdapter={unreadAdapter}
                 back={backToServer}
               />
             ) : server ? (
               <ServerDetails
+                unavailable={unavailable}
                 departed={departed}
                 navigationExpanded={rail.expanded}
                 key={server}
@@ -180,6 +240,7 @@ export function ServersScreen({
                 voicePresenceAdapter={voicePresenceAdapter}
                 refreshSession={mobileGatewaySession.refresh}
                 ownershipTransfersAdapter={ownershipTransfersAdapter}
+                messageSearchReader={messageSearchReader}
               />
             ) : (
               <View style={portrait ? styles.portraitWelcome : styles.content}>
