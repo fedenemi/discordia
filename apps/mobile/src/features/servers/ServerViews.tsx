@@ -2,6 +2,8 @@ import { DashboardReveal } from './DashboardReveal';
 import { LeaveServer } from './LeaveServer';
 import { ServerManagement, type ManagementSection } from './ServerManagement';
 import { ServerDeletionAction } from './ServerDeletion';
+import { ServerSettingsPanel } from './ServerSettingsPanel';
+import { ServerBanner } from './ServerBanner';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
 import { randomUUID } from 'expo-crypto';
@@ -352,6 +354,7 @@ export function ServerDetails(props: ServerDetailsProps) {
             importantForAccessibility={section ? 'no-hide-descendants' : 'auto'}>
             <KeyboardAwareScrollView
               contentContainerStyle={[styles.content, { padding: 12 }]}>
+              <ServerBanner url={state.data.bannerUrl} />
               {props.messageSearchReader && (
                 <MessageSearchEntry
                   server={state.data}
@@ -404,6 +407,14 @@ function ServerAdministration({
   return (
     <ServerManagement
       deletion={<ServerDeletionAction serverId={server.id} />}
+      canManageSettings={server.canManageServerSettings === true}
+      general={
+        <ServerSettingsPanel
+          server={server}
+          adapter={mobileServersAdapter}
+          active={section === 'general'}
+        />
+      }
       serverName={server.name}
       backEnabled={!props.navigationExpanded}
       active={section}
@@ -486,7 +497,7 @@ function ServerDetailHeading({
       <IconButton
         icon="settings"
         label="Administrar servidor"
-        onPress={() => select('channels')}
+        onPress={() => select(server.canManageServerSettings ? 'general' : 'channels')}
       />
     </View>
   );
@@ -604,6 +615,7 @@ export function ChannelRoute({
       <>
         <ReadFeedback {...state} />
         <VoiceChannel
+          banner={<ServerBanner url={state.data?.bannerUrl} />}
           entryDisabled={state.stale}
           key={`${serverId}/${channelId}`}
           serverId={serverId}
@@ -631,6 +643,7 @@ export function ChannelRoute({
               />
             )
           }
+          banner={<ServerBanner url={state.data.bannerUrl} />}
           topInset={topInset}
           serverName={state.data.name}
           serverId={serverId}

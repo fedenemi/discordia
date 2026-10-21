@@ -1,0 +1,95 @@
+.server-settings {
+  display: grid;
+  gap: 16px;
+  max-width: 720px;
+  min-width: 0;
+}
+.server-settings form {
+  display: grid;
+  gap: 12px;
+}
+.server-settings input:not([type='file']),
+.server-settings button {
+  min-height: 44px;
+  max-width: 100%;
+}
+.server-settings input:not([type='file']) {
+  width: 100%;
+  box-sizing: border-box;
+}
+.server-settings input[type='text'],
+.server-settings input:not([type]) {
+  padding: 12px;
+  color: var(--color-text);
+  background: var(--color-input);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+}
+.server-settings input[aria-invalid='true'] {
+  border-color: var(--color-danger);
+}
+.server-settings [role='alert'] {
+  color: var(--color-danger);
+}
+.server-settings .server-form-actions {
+  margin-top: 8px;
+}
+.server-settings p {
+  overflow-wrap: anywhere;
+}
+.settings-image {
+  border: 1px solid var(--color-border, #2c3044);
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+.settings-image img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 12px;
+}
+.settings-image--icon img {
+  width: 96px;
+  height: 96px;
+  object-fit: cover;
+}
+.settings-file input {
+  display: block;
+  max-width: 100%;
+  margin-top: 8px;
+}
+.settings-recovery {
+  padding: 12px;
+  border: 1px solid #aba8ff;
+  border-radius: 12px;
+}
+.settings-crop-dialog {
+  width: min(720px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: 20px;
+  box-sizing: border-box;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+.settings-crop-dialog canvas {
+  display: block;
+  max-width: 100%;
+  cursor: move;
+}
+.settings-crop-dialog .server-settings h2,
+.settings-crop-dialog .server-settings p {
+  margin: 0;
+}
+.server-banner {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 240px;
+  object-fit: contain;
+  border-radius: 12px;
+  margin-bottom: 12px;
+}

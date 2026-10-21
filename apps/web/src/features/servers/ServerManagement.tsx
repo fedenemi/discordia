@@ -2,13 +2,19 @@ import { useState, type ReactNode } from 'react';
 import './management.css';
 
 export type ManagementSection =
-  'channels' | 'roles' | 'members' | 'invitations' | 'moderation' | 'deletion';
+  | 'general'
+  | 'channels'
+  | 'roles'
+  | 'members'
+  | 'invitations'
+  | 'moderation'
+  | 'deletion';
 const sections = [
   {
-    id: 'deletion',
-    label: 'Eliminar servidor',
-    hint: 'Acción permanente del propietario',
-    description: 'Revisá las consecuencias antes de confirmar la eliminación.',
+    id: 'general',
+    label: 'General',
+    hint: 'Nombre e imágenes',
+    description: 'Actualizá el nombre, el ícono y el banner del servidor.',
   },
   {
     id: 'channels',
@@ -44,16 +50,28 @@ const sections = [
     description:
       'Cuidá las conversaciones y revisá las restricciones de la comunidad.',
   },
+  {
+    id: 'deletion',
+    label: 'Eliminar servidor',
+    hint: 'Acción permanente del propietario',
+    description: 'Revisá las consecuencias antes de confirmar la eliminación.',
+  },
 ] as const;
 
 const navigationGroups = [
+  { label: 'Configuración', ids: ['general'] },
   { label: 'Estructura del servidor', ids: ['channels', 'roles'] },
   { label: 'Comunidad', ids: ['members', 'invitations', 'moderation'] },
   { label: 'Zona de peligro', ids: ['deletion'] },
 ] as const;
 
-type Props = Record<Exclude<ManagementSection, 'deletion'>, ReactNode> & {
+type Props = Record<
+  Exclude<ManagementSection, 'general' | 'deletion'>,
+  ReactNode
+> & {
+  general?: ReactNode;
   deletion?: ReactNode;
+  canManageSettings?: boolean;
   serverName?: string;
   active?: ManagementSection;
   select: (section?: ManagementSection) => void;
@@ -77,7 +95,11 @@ export function ServerManagement(props: Props) {
     >
       <ManagementHeading serverName={props.serverName} select={select} />
       <div className="management-layout">
-        <ManagementNavigation active={active} select={select} />
+        <ManagementNavigation
+          active={active}
+          select={select}
+          canManageSettings={props.canManageSettings}
+        />
         <div className="management-panels">
           {sections
             .filter(({ id }) => visited.has(id))
@@ -150,47 +172,54 @@ function ManagementContent({
 function ManagementNavigation({
   active,
   select,
-}: Pick<Props, 'active' | 'select'>) {
+  canManageSettings,
+}: Pick<Props, 'active' | 'select' | 'canManageSettings'>) {
   return (
     <nav
       className="management-navigation"
       aria-label="Secciones de administración"
     >
-      {navigationGroups.map((group) => (
-        <div className="management-navigation-group" key={group.label}>
-          <p>{group.label}</p>
-          {group.ids.map((id) => {
-            const section = sections.find((item) => item.id === id)!;
-            return (
-              <button
-                type="button"
-                key={id}
-                aria-label={section.label}
-                aria-current={active === id ? 'page' : undefined}
-                onClick={() => select(id)}
-              >
-                <ManagementIcon section={id} />
-                <span>
-                  <strong>{section.label}</strong>
-                  <small>{section.hint}</small>
-                </span>
-                <span
-                  className="management-navigation-arrow"
-                  aria-hidden="true"
-                >
-                  ›
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      ))}
+      {navigationGroups
+        .filter((group) => group.ids[0] !== 'general' || canManageSettings)
+        .map((group) => (
+          <div className="management-navigation-group" key={group.label}>
+            <p>{group.label}</p>
+            {group.ids
+              .filter((id) => id !== 'general' || canManageSettings)
+              .map((id) => {
+                const section = sections.find((item) => item.id === id)!;
+                return (
+                  <button
+                    type="button"
+                    key={id}
+                    aria-label={section.label}
+                    aria-current={active === id ? 'page' : undefined}
+                    onClick={() => select(id)}
+                  >
+                    <ManagementIcon section={id} />
+                    <span>
+                      <strong>{section.label}</strong>
+                      <small>{section.hint}</small>
+                    </span>
+                    <span
+                      className="management-navigation-arrow"
+                      aria-hidden="true"
+                    >
+                      ›
+                    </span>
+                  </button>
+                );
+              })}
+          </div>
+        ))}
     </nav>
   );
 }
 
 function ManagementIcon({ section }: { section: ManagementSection }) {
   const paths: Record<ManagementSection, string> = {
+    general:
+      'M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2M16 12a4 4 0 1 0-8 0 4 4 0 0 0 8 0Z',
     deletion: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
     channels: 'M9 3 7 21M17 3l-2 18M4 8h17M3 16h17',
     roles: 'M12 3 4 6v6c0 4 4 7 8 9 4-2 8-5 8-9V6l-8-3ZM9 12l2 2 4-4',

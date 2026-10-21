@@ -35,6 +35,7 @@ import { UserBlockSheet, type UserBlockTarget } from '../userBlocks/UserBlockShe
 type Props = Readonly<{
   headerAction?: ReactNode;
   serverName: string;
+  banner?: ReactNode;
   serverId: string;
   channelName: string;
   channelTopic?: string;
@@ -61,6 +62,7 @@ const androidKeyboardGap = 12;
 
 export function ChannelConversation({
   headerAction,
+  banner,
   serverName,
   serverId,
   channelName,
@@ -110,6 +112,7 @@ export function ChannelConversation({
       keyboardVerticalOffset={
         Platform.OS === 'android' ? topInset - androidKeyboardGap : 0
       }>
+      {banner}
       <ChannelHeader
         action={headerAction}
         name={channelName}
