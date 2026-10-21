@@ -17,7 +17,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0001_identity_schema"
+EXPECTED_DATABASE_REVISION = "0002_device_pin_credentials"
 
 SCHEMA_READINESS_QUERY = """
     SELECT
@@ -27,6 +27,7 @@ SCHEMA_READINESS_QUERY = """
         AND to_regclass('public.profiles') IS NOT NULL
         AND to_regclass('public.sessions') IS NOT NULL
         AND to_regclass('public.password_reset_tokens') IS NOT NULL
+        AND to_regclass('public.device_pin_credentials') IS NOT NULL
         AND to_regclass('public.account_actions') IS NOT NULL
         AND to_regclass('public.identity_outbox') IS NOT NULL AS schema_ready
     """
