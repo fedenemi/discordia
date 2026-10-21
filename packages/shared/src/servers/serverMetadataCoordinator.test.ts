@@ -228,6 +228,46 @@ it('suspends, renews tokens and retires prior-session reads without losing same-
   await flush();
   expect(h.owner.getSnapshot()[serverId].data).toBeUndefined();
 });
+it('resumes metadata reads even when an aborted transport never settles', async () => {
+  const h = harness();
+  h.watch();
+  const retired = deferred<ServerDetail>();
+  h.open.mockReturnValueOnce(retired.promise);
+  h.owner.retry(serverId);
+  expect(h.open).toHaveBeenCalledTimes(1);
+  h.owner.suspend();
+  h.open.mockResolvedValue(detail(serverId, '8', 'Resumed'));
+  h.owner.resume();
+  await flush();
+  expect(h.open).toHaveBeenCalledTimes(2);
+  expect(h.owner.getSnapshot()[serverId]).toMatchObject({
+    data: { name: 'Resumed', settingsVersion: '8' },
+    stale: false,
+  });
+  retired.resolve(detail(serverId, '99', 'Retired'));
+  await flush();
+  expect(h.owner.getSnapshot()[serverId].data?.name).toBe('Resumed');
+});
+it('allows an explicit retry after an unsettled metadata read times out', async () => {
+  vi.useFakeTimers();
+  const h = harness();
+  h.watch();
+  const retired = deferred<ServerDetail>();
+  h.open.mockReturnValueOnce(retired.promise);
+  h.owner.retry(serverId);
+  await vi.advanceTimersByTimeAsync(15_000);
+  h.open.mockResolvedValue(detail(serverId, '8', 'Retried'));
+  h.owner.retry(serverId);
+  await flush();
+  expect(h.open).toHaveBeenCalledTimes(2);
+  expect(h.owner.getSnapshot()[serverId]).toMatchObject({
+    data: { name: 'Retried', settingsVersion: '8' },
+    stale: false,
+  });
+  retired.resolve(detail(serverId, '99', 'Retired'));
+  await flush();
+  expect(h.owner.getSnapshot()[serverId].data?.name).toBe('Retried');
+});
 it('reconnects sockets with bounded delays rather than polling HTTP', async () => {
   vi.useFakeTimers();
   const h = harness();
