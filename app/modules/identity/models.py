@@ -2,9 +2,10 @@
 
 ``User`` stores account identity and the password hash used during login. ``Session``
 represents one refreshable login on a browser or native client and stores only a
-hash of its refresh token. The constraints in these models preserve invariants even
-when data is written outside the normal application path. These tables are private
-to the Users service; other services receive identity through APIs or signed tokens.
+hash of its refresh token. ``DevicePinCredential`` retains only protected verifier
+material for one installation. The constraints preserve invariants even when data is
+written outside the normal application path. These tables are private to the Users
+service; other services receive identity through APIs or signed tokens.
 """
 
 from datetime import datetime
@@ -199,6 +200,42 @@ class FederatedLoginAttempt(Base):
     nonce: Mapped[str] = mapped_column(String(64), primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DevicePinCredential(Base):
+    """Protect PIN access with a high-entropy installation credential and lock state.
+
+    The lookup hash cannot authenticate by itself, while ``pin_hash`` is Argon2id over
+    both the unpersisted device secret and numeric PIN. The enrolled security version
+    invalidates this credential after account-wide security changes. Failure state is
+    device-specific so one installation cannot lock every other enrolled device.
+    """
+
+    __tablename__ = "device_pin_credentials"
+    __table_args__ = (
+        UniqueConstraint("credential_hash", name="uq_device_pin_credentials_hash"),
+        CheckConstraint("octet_length(credential_hash) = 32", name="hash_length"),
+        CheckConstraint("length(btrim(pin_hash)) > 0", name="pin_hash_nonempty"),
+        CheckConstraint("enrolled_security_version > 0", name="security_version"),
+        CheckConstraint("failed_attempts >= 0 AND failed_attempts <= 5", name="failed_attempts"),
+        CheckConstraint("locked_until IS NULL OR failed_attempts = 5", name="lock_requires_limit"),
+        Index(
+            "ix_device_pin_credentials_user_created_at_id",
+            "user_id",
+            "created_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    credential_hash: Mapped[bytes] = mapped_column(LargeBinary)
+    pin_hash: Mapped[str] = mapped_column(Text)
+    enrolled_security_version: Mapped[int] = mapped_column(BigInteger)
+    failed_attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class PasswordResetToken(Base):

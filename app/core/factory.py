@@ -72,6 +72,25 @@ from app.modules.identity.federation.service import (
     InvalidFederatedProofError,
 )
 from app.modules.identity.passwords import WeakPasswordError
+from app.modules.identity.pin.repository import SqlAlchemyPinUnitOfWork
+from app.modules.identity.pin.router import (
+    invalid_pin_credentials_handler,
+    pin_enrollment_unavailable_handler,
+    pin_temporarily_locked_handler,
+)
+from app.modules.identity.pin.router import router as identity_pin_router
+from app.modules.identity.pin.security import (
+    LengthPrefixedPinSecretBinder,
+    RandomDeviceCredentialIssuer,
+    Sha256DeviceCredentialLookupKeyDeriver,
+)
+from app.modules.identity.pin.service import (
+    InvalidPinCredentialsError,
+    PinAuthenticationService,
+    PinEnrollmentService,
+    PinEnrollmentUnavailableError,
+    PinTemporarilyLockedError,
+)
 from app.modules.identity.recovery.publisher import RecoveryPublisherWorker
 from app.modules.identity.recovery.publisher_repository import (
     SqlAlchemyRecoveryPublicationRepository,
@@ -229,6 +248,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             refresh_credential_issuer=refresh_credential_issuer,
             access_token_issuer=access_token_issuer,
         )
+        pin_unit_of_work = SqlAlchemyPinUnitOfWork(session_factory)
+        pin_secret_binder = LengthPrefixedPinSecretBinder()
+        application.state.pin_enrollment_service = PinEnrollmentService(
+            unit_of_work=pin_unit_of_work,
+            secret_processor=password_processor,
+            device_credential_issuer=RandomDeviceCredentialIssuer(),
+            secret_binder=pin_secret_binder,
+        )
+        application.state.pin_authentication_service = PinAuthenticationService(
+            unit_of_work=pin_unit_of_work,
+            secret_processor=password_processor,
+            lookup_key_deriver=Sha256DeviceCredentialLookupKeyDeriver(),
+            secret_binder=pin_secret_binder,
+            refresh_credential_issuer=refresh_credential_issuer,
+            access_token_issuer=access_token_issuer,
+            session_ttl_seconds=resolved_settings.auth.session_ttl_seconds,
+        )
         application.state.password_reset_service = PasswordResetService(
             unit_of_work=SqlAlchemyPasswordResetUnitOfWork(session_factory),
             token_lookup_key_deriver=Sha256RecoveryTokenLookupKeyDeriver(),
@@ -316,6 +352,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(identity_recovery_router)
     application.include_router(identity_router)
     application.include_router(federation_router)
+    application.include_router(identity_pin_router)
     application.include_router(profile_router)
     application.include_router(identity_administration_router)
     application.include_router(identity_internal_router)
@@ -358,6 +395,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.add_exception_handler(RecoveryUnavailableError, recovery_unavailable_handler)
     application.add_exception_handler(InvalidSessionError, invalid_session_handler)
+    application.add_exception_handler(
+        InvalidPinCredentialsError,
+        invalid_pin_credentials_handler,
+    )
+    application.add_exception_handler(
+        PinTemporarilyLockedError,
+        pin_temporarily_locked_handler,
+    )
+    application.add_exception_handler(
+        PinEnrollmentUnavailableError,
+        pin_enrollment_unavailable_handler,
+    )
     application.add_exception_handler(
         DisallowedRefreshCookieOriginError,
         disallowed_refresh_cookie_origin_handler,

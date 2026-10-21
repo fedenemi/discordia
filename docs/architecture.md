@@ -17,6 +17,8 @@ capability packages are:
   initial-session persistence;
 - `sessions`: login, validation, refresh, logout, session transport, credential
   delivery, and account/session locking persistence; and
+- `pin`: device credential enrollment, numeric PIN verification, per-installation
+  lockout, and standard native-session establishment;
 - `recovery`: request acceptance, protected-delivery preparation, transport, schemas,
   and reset/outbox persistence; and
 - `administration`: staff-authorized global account-state transitions, starting with
@@ -119,6 +121,35 @@ synchronous authority for new traffic.
 The issuance/key rationale is maintained in [ADR 0001](adr/0001-authentication-and-session-identity.md);
 validation, rotation, revocation, origin, and concurrency decisions are maintained in
 [ADR 0002](adr/0002-session-validation-refresh-and-revocation.md).
+
+## Device-bound PIN authentication
+
+`identity/pin` adds an alternate native authentication factor without adding a second
+session system. Enrollment requires the canonical Gateway-authenticated user ID and
+locks the active account before inserting one credential for that installation. Login
+uses possession of the returned random credential plus knowledge of its numeric PIN,
+then creates the same `sessions` row, refresh credential, RS256 access token, expiry,
+and lifecycle behavior as password login.
+
+The client-visible device credential is 256 random bits encoded as canonical unpadded
+Base64URL. Persistence keeps its SHA-256 lookup key and an Argon2id hash of a
+length-prefixed credential/PIN binding. Hashing the PIN alone was rejected because a
+six-digit value would be cheap to test offline after a database disclosure. The
+credential never becomes a stable public device identifier and is returned only at
+enrollment for Android secure storage.
+
+Authentication releases its snapshot connection before Argon2id work. The write phase
+locks the account first and credential second, rechecks credential hash, PIN hash,
+active account and enrolled security version, then updates failure state or inserts a
+session. Five failures set a 15-minute persistent lock on that credential. A valid PIN
+cannot bypass an active lock; after expiry, a failure starts a new window and a success
+clears it. Password reset, suspension and other security-version transitions invalidate
+older enrolled credentials without copying revocation state into a second table.
+
+Multiple installation credentials may coexist and one device's failures do not lock
+the others. Device inventory, remote credential removal, hardware attestation, Web PIN
+access, Gateway route exposure and Android presentation remain outside this Users
+subissue. See [ADR 0012](adr/0012-device-bound-pin-authentication.md).
 
 ## Administrative account suspension
 
