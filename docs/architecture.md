@@ -22,8 +22,9 @@ administrative operation must authorize it against current trusted staff identit
   feedback between the overview and server directory.
 - `src/features/users`: UUID selection, explicit suspension confirmation and the
   Users command adapter. It reuses the authenticated client without owning auth.
-- `src/features/servers`: staff directory adapter, runtime response validation,
-  cursor/search state and display. It never owns authentication or membership counts.
+- `src/features/servers`: staff directory and suspension adapters, runtime response
+  validation, cursor/search state and confirmed actions. It never owns authentication,
+  membership counts or access enforcement.
 - `src/features/investigations`, `metrics`: reserved boundaries;
   create only files needed by their approved features.
 
@@ -107,7 +108,7 @@ Servers authorizes the current staff identity from Gateway before reading data.
 This is the global directory, not the current user's server navigation.
 
 The adapter validates consumed IDs, names, nonnegative counts, timezone-bearing
-creation dates and continuation before rendering. The interface displays dates in
+creation/suspension dates and continuation before rendering. The interface displays dates in
 UTC and membership counts supplied by Servers, including the owner. It does not
 infer online presence or account status. See the [Servers contract](../../discordia-servers/README.md#administrative-server-listing)
 for authoritative prefix, ordering and count semantics.
@@ -119,6 +120,42 @@ A `422` offers a first-page restart with the applied prefix. Other expected erro
 use safe messages and deliberate retry; shared session renewal and `403` behavior
 remain unchanged. See [ADR 0003](adr/0003-staff-server-directory.md).
 No new backend, event, production setting, dependency or migration is introduced.
+
+## Server suspension
+
+The directory consumes nullable `suspended_at` to show Active/Suspended and the matching
+Suspend/Reactivate action. `ServerSuspension` keeps the selected row as a fixed review
+snapshot, showing name and UUID before sending a command. That snapshot never authorizes
+the operation: Servers rechecks the current global staff identity supplied by Gateway.
+
+`features/servers/suspension.ts` uses the shared `apiRequest` for these existing routes:
+
+| Operation  | Gateway path                             | Request                                           |
+| ---------- | ---------------------------------------- | ------------------------------------------------- |
+| Suspend    | `POST /api/v1/servers/{id}/suspension`   | JSON `{}` or `{"reason":"Pending investigation"}` |
+| Reactivate | `DELETE /api/v1/servers/{id}/suspension` | No body                                           |
+
+The optional reason is trimmed and limited to printable, single-line text of at most
+500 characters. Both commands return the existing JSON acknowledgement; the adapter
+checks matching `server_id`, requested `suspended`, positive safe-integer `access_version`
+and timezone-aware `acted_at`. A missing or malformed acknowledgement never produces
+success feedback. The [Servers suspension contract](../../discordia-servers/README.md#staff-suspension-and-reactivation)
+owns idempotency, persistence, audit, access fencing and content preservation.
+
+Cancel sends nothing. A synchronous request guard prevents duplicate submissions;
+pending commands lock search, pagination, reason and action controls. Unmount aborts
+client work without promising to reverse a server commit. The shared client alone owns
+renewal/replay after Gateway's `invalid_session`; arbitrary 401s and 403s do not renew.
+Safe errors never display upstream bodies. An uncertain outcome keeps the reviewed
+target and requires another explicit confirmation, or Refresh status closes the review
+and refetches without resending the mutation.
+
+Confirmed success remains visible while the directory refetches the current search and
+cursor. A refresh failure is shown separately, and the existing invalid-cursor restart
+remains available. No optimistic state, polling or cross-page snapshot is introduced.
+Later staff changes can supersede the last observed result. Servers preserves community
+content and immediately fences new member access; Communications owns asynchronous
+invalidation of existing sockets, which this panel neither awaits nor guarantees.
 
 ## Configuration and verification
 
