@@ -7,7 +7,7 @@ import { getMobileProfileNamesReader } from '../../core/mobileProfileNamesReader
 import { MessageEditor } from './MessageEditor';
 import { MessageActions, MessageDialogs } from './MessageActions';
 import * as Crypto from 'expo-crypto';
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -32,6 +32,7 @@ import { useMessageKeyboard } from './useMessageKeyboard';
 
 type Props = Readonly<{
   serverName: string;
+  banner?: ReactNode;
   serverId: string;
   channelName: string;
   channelTopic?: string;
@@ -57,6 +58,7 @@ const statusText: Record<ChannelConnectionStatus, string> = {
 const androidKeyboardGap = 12;
 
 export function ChannelConversation({
+  banner,
   serverName,
   serverId,
   channelName,
@@ -103,6 +105,7 @@ export function ChannelConversation({
       keyboardVerticalOffset={
         Platform.OS === 'android' ? topInset - androidKeyboardGap : 0
       }>
+      {banner}
       <ChannelHeader
         name={channelName}
         server={serverName}
