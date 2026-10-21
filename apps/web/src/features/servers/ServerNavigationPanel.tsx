@@ -15,6 +15,7 @@ import type {
 } from '@discordia/shared';
 import { ResponsiveNavigation } from '../../components/ui/ResponsiveNavigation';
 import { SidebarChannels } from './SidebarChannels';
+import { ServerBanner } from './ServerBanner';
 import { VoiceConnectionIndicator } from '../voice/VoiceConnectionIndicator';
 
 /** Navigation consumes the same authorized snapshot as the active content.
@@ -67,6 +68,7 @@ export function ServerNavigationPanel({
         routeKey={`${selectedChannelId ?? server.id}:${hidden ? 'management' : 'channels'}`}
         inline={!selectedChannelId}
       >
+        <ServerBanner url={server.bannerUrl} />
         <SidebarChannels
           key={server.id}
           server={server}
