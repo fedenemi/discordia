@@ -115,3 +115,36 @@ async def test_ban_only_role_read_denies_before_target_and_cursor_disclosure():
     assert error.value.status_code == 403
     target.assert_not_awaited()
     session.rollback.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "is_owner,grants,expected",
+    [
+        (False, {"add_reactions", "view_channels"}, True),
+        (False, {"add_reactions"}, False),
+        (False, {"view_channels", "send_messages"}, False),
+        (False, {"administrator"}, True),
+        (True, set(), True),
+    ],
+)
+@pytest.mark.parametrize("muted", [False, True])
+def test_reaction_presentation_uses_visibility_and_grants_independently_of_mute(
+    is_owner,
+    grants,
+    expected,
+    muted,
+):
+    from datetime import UTC, datetime, timedelta
+
+    from app.modules.community.member_reads import _member_permission_presentation
+
+    now = datetime.now(UTC)
+    presentation = _member_permission_presentation(
+        grants,
+        is_owner,
+        now + timedelta(hours=1) if muted else None,
+        now,
+    )
+    assert presentation.eligibility.add_reactions is expected
+    assert presentation.explicit_grants == sorted(grants)
+    assert presentation.restricted_permissions == (["send_messages", "speak"] if muted else [])

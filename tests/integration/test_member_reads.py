@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 
 from app.db.session import create_session_factory
 from app.modules.community import schemas
@@ -18,6 +18,7 @@ from app.modules.community.models import (
     MemberMute,
     Membership,
     MembershipRole,
+    RolePermission,
     Server,
 )
 from app.modules.community.repository import create_server_atomically
@@ -59,7 +60,7 @@ async def read(client, c, target=None, actor=None, **query):
         assert set(body["permission_presentation"]["eligibility"]) == ELIGIBILITY
         grants = body["permission_presentation"]["explicit_grants"]
         assert grants == sorted(set(grants))
-        assert len(grants) <= 10
+        assert len(grants) <= 11
         assert datetime.fromisoformat(
             body["permission_presentation"]["evaluated_at"]
         ).utcoffset() == (timedelta(0))
@@ -525,7 +526,13 @@ async def test_presentation_owner_admin_bypass_visibility_and_mute(
     assert (p["mute_expires_at"] is not None) is restricted
     for permission in ELIGIBILITY:
         eligible = bypass or permission in grants
-        if permission in {"send_messages", "connect_voice", "speak", "manage_messages"}:
+        if permission in {
+            "send_messages",
+            "connect_voice",
+            "speak",
+            "manage_messages",
+            "add_reactions",
+        }:
             eligible = eligible and (bypass or "view_channels" in grants)
         if permission in {"send_messages", "speak"} and restricted:
             eligible = False
@@ -558,3 +565,31 @@ async def test_visibility_prerequisite_can_come_from_another_role(
         )
     p = (await read(invitation_client, c, target))["permission_presentation"]
     assert all(p["eligibility"][name] for name in ("connect_voice", "speak", "manage_messages"))
+
+
+async def test_selected_member_read_accepts_the_full_permission_union(
+    runtime_engine,
+    invitation_client,
+    assignment_community,
+):
+    c = assignment_community
+    target = c.memberships[c.named_admin]
+    grants = ELIGIBILITY | {"administrator"}
+    async with create_session_factory(runtime_engine).begin() as session:
+        role_id = c.roles["Visible"]
+        existing = set(
+            await session.scalars(
+                select(RolePermission.permission).where(RolePermission.role_id == role_id)
+            )
+        )
+        session.add_all(
+            [
+                RolePermission(role_id=role_id, permission=permission)
+                for permission in grants - existing
+            ]
+        )
+        session.add(MembershipRole(server_id=c.server_id, membership_id=target, role_id=role_id))
+    p = (await read(invitation_client, c, target))["permission_presentation"]
+    assert p["explicit_grants"] == sorted(grants)
+    assert len(p["explicit_grants"]) == 11
+    assert all(p["eligibility"].values())

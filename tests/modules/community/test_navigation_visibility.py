@@ -22,6 +22,8 @@ async def test_navigation_hides_metadata_before_loading_it(permissions):
                     id=server_id,
                     name="Community",
                     icon_url=None,
+                    banner_url=None,
+                    settings_version=1,
                     owner_membership_id=uuid4(),
                     order_version=1,
                 )
@@ -60,6 +62,8 @@ async def test_navigation_allows_current_visibility_or_bypass(owner, permissions
                     id=server_id,
                     name="Community",
                     icon_url=None,
+                    banner_url=None,
+                    settings_version=1,
                     owner_membership_id=uuid4(),
                     order_version=1,
                 )

@@ -12,7 +12,11 @@ class StubConnection:
     def __init__(
         self,
         *,
-        readiness: tuple[bool, bool, bool, bool, bool, bool] | None = (
+        readiness: tuple[bool, ...] | None = (
+            True,
+            True,
+            True,
+            True,
             True,
             True,
             True,
@@ -102,7 +106,7 @@ def test_readyz_returns_ok_and_terminates_probe_connection(
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-    assert health.EXPECTED_DATABASE_REVISION == "0009_channel_ordering"
+    assert health.EXPECTED_DATABASE_REVISION == "0011_add_reactions"
     assert "server_deletions" in health.SCHEMA_READINESS_QUERY
     assert "uq_categories_server_id_name" in health.SCHEMA_READINESS_QUERY
     assert "ix_member_mutes_server_membership_expires_at" in health.SCHEMA_READINESS_QUERY
@@ -133,19 +137,47 @@ def test_readyz_returns_503_when_database_connect_fails(
 @pytest.mark.parametrize(
     ("readiness", "expected_status"),
     [
-        pytest.param((False, True, True, True, True, True), 503, id="old-revision"),
-        pytest.param((True, False, True, True, True, True), 503, id="missing-schema"),
-        pytest.param((True, True, False, True, True, True), 503, id="missing-visibility-index"),
-        pytest.param((True, True, True, False, True, True), 503, id="missing-category-constraint"),
-        pytest.param((True, True, True, True, False, True), 503, id="missing-mute-index"),
-        pytest.param((True, True, True, True, True, False), 503, id="missing-ordering"),
+        pytest.param(
+            (True, True, True, True, True, True, True, True, True, False),
+            503,
+            id="incompatible-role-permissions",
+        ),
+        pytest.param(
+            (False, True, True, True, True, True, True, True, True, True), 503, id="old-revision"
+        ),
+        pytest.param(
+            (True, False, True, True, True, True, True, True, True, True), 503, id="missing-schema"
+        ),
+        pytest.param(
+            (True, True, False, True, True, True, True, True, True, True),
+            503,
+            id="missing-visibility-index",
+        ),
+        pytest.param(
+            (True, True, True, False, True, True, True, True, True, True),
+            503,
+            id="missing-category-constraint",
+        ),
+        pytest.param(
+            (True, True, True, True, False, True, True, True, True, True),
+            503,
+            id="missing-mute-index",
+        ),
+        pytest.param(
+            (True, True, True, True, True, False, True, True, True, True),
+            503,
+            id="missing-ordering",
+        ),
+        pytest.param((True,) * 6 + (False, True, True, True), 503, id="settings-columns"),
+        pytest.param((True,) * 7 + (False, True, True), 503, id="settings-version-check"),
+        pytest.param((True,) * 8 + (False, True), 503, id="settings-event-vocabulary"),
         pytest.param(None, 503, id="missing-query-result"),
     ],
 )
 def test_readyz_rejects_an_old_revision_or_missing_schema_component(
     monkeypatch: pytest.MonkeyPatch,
     settings: Settings,
-    readiness: tuple[bool, bool, bool, bool, bool, bool] | None,
+    readiness: tuple[bool, ...] | None,
     expected_status: int,
 ) -> None:
     connection = StubConnection(readiness=readiness)

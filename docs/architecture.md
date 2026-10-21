@@ -1,6 +1,6 @@
 # Servers architecture
 
-Servers owns community servers and their icon references, memberships,
+Servers owns community servers and their icon/banner references, memberships,
 invitations, categories, text and voice channels, roles, permissions, moderation,
 and ownership transfers. It is the source of truth for whether a user may access
 a community resource.
@@ -124,6 +124,52 @@ not decide hierarchy or target state and cannot authorize a command. The ban
 service rechecks those facts at execution time; role-management authority alone
 does not provide ban capability. Fresh navigation rechecks membership and grants.
 
+### Settings reads and atomic media saves
+
+`community/settings_router.py` owns strict JSON keep/remove and multipart
+keep/replace/remove parsing, bounded reads and temporary-upload cleanup. Both
+images validate before the service can upload either. Banners share the icon
+decoder and immutable value with additional final-pixel dimension rules. The
+[implementation guide](server-settings.md) describes availability and verification;
+the [canonical settings contract](adr/0010-server-settings-contract.md) remains
+HTTP/live target and save-to-refresh diagram; the media profile contains the
+canonical precheck/upload/final-fence sequence.
+
+`community/settings.py` authorizes current owner/administrator reads inside the
+existing read-only repeatable-read scope. Saves reuse the ordering repository's
+active-server lock and refresh before current membership, owner/grant and revision
+checks. This root fence serializes with role writers, ownership acceptance,
+departure/ban, suspension and deletion. Authorization precedes revision checks,
+which precede no-op recognition. A cached hint or pre-wait ORM fact is no lease.
+
+Replacements first acquire that same fence and check authority/revision/overflow,
+then roll back the read/check transaction to release its connection. The existing
+storage adapter uploads icon then banner without an open database transaction.
+The final transaction reacquires and refreshes the fence and repeats all checks;
+no pre-upload fact authorizes that later write. Keep/remove-only saves need just
+the final transaction. Storage keeps its bounded cancellation-safe worker ownership.
+
+`community/settings_repository.py` stages every changed name/image reference, timestamp, one settings
+revision increment and one minimal `servers.settings_changed.v1` intent. The
+service commits once before returning complete settings. Checked no-ops write
+nothing; a confirmed failed flush/commit rolls back data and intent together.
+Lost commit acknowledgement requires read-based reconciliation. Access/order
+revisions remain unchanged. Completed immutable uploads may be unreferenced after
+a provider, final-check or database failure; no compensation or retry is attempted.
+The outbox access column retains the
+current access revision; only its payload versions settings.
+
+Navigation computes `can_manage_server_settings` from the same current owner/admin
+snapshot, independently of channel visibility and mutes. Membership-only internal
+navigation admission selects its settings revision in the same statement as the
+membership and access revision. Communications' compatibility parser accepts this
+additive field without changing navigation authority or controls.
+
+The common publisher selects settings intents with envelope-only time and stable
+retry identity. HTTP success reports the local commit only. Full settings consumers
+and media/client support remain rollout prerequisites; parser compatibility is
+not settings delivery. Reuse the canonical diagram rather than duplicating it.
+
 ### Staff suspension
 
 `POST /api/v1/servers/{server_id}/suspension` and
@@ -157,7 +203,7 @@ deduplicate envelope IDs, and revalidate with Servers for a new access decision.
 Communications consumer is implemented in this repository; its contract is this
 event plus the existing internal access provider.
 
-### Administrative server deletion
+### Administrative and owner server deletion
 
 `DELETE /api/v1/servers/{server_id}` reuses the same `AdministrativeActor` and
 `StaffRequiredError` as staff discovery and suspension. The body must confirm the
@@ -168,7 +214,7 @@ commit before deletion and are included in its cleanup, or resume after deletion
 and fail the active-server predicate.
 
 The accepting transaction advances `access_version`, sets terminal audit fields,
-clears the icon and owner/default references, deletes every Servers-owned operational
+clears the icon/banner and owner/default references, deletes every Servers-owned operational
 child, and retains only the non-restorable server root, one `server_deletions`
 operation, and one `servers.server_deleted.v1` outbox row. Active and staff reads,
 internal access decisions, suspension, invitation flows, and creation replay all
@@ -184,8 +230,20 @@ both the server UUID and original event UUID, preserves the first timestamp for 
 owner, and closes the operation only after both receipts commit. Neither receipt
 handler reads or deletes data owned by the acknowledging service.
 
+The owner command and status read in the following sequence are implemented.
+Owner POST requires current ownership
+of an unsuspended, nonterminal server under the same mutation lock; role grants
+and staff status do not bypass it. GET recovers only the recorded requester's or
+current staff's operation after membership removal. New operation projections use
+a decimal-string access version; the existing staff response remains numeric.
+The [owner API decision](adr/0008-server-deletion-events.md#owner-api-v1)
+defines exact errors, confirmation, terminal replay and compatibility. DIS-303
+owns the App lifecycle contract. Existing audit fields suffice; no new migration,
+event, queue, dependency or environment variable is required.
+
 ```mermaid
 sequenceDiagram
+    actor Owner
     actor Staff
     participant Gateway
     participant Servers
@@ -193,12 +251,21 @@ sequenceDiagram
     participant Broker as RabbitMQ
     participant Communications
     participant Notifications
-    Staff->>Gateway: DELETE server with exact name
-    Gateway->>Servers: Trusted user and staff headers
-    Servers->>DB: Lock active root; fence and purge owned graph
+    alt Implemented staff command
+        Staff->>Gateway: DELETE server with exact name
+        Gateway->>Servers: Trusted user and staff headers
+        Servers->>Servers: Require current platform staff
+        Servers->>DB: Lock nonterminal root
+    else Current owner command
+        Owner->>Gateway: POST server/deletion with exact name
+        Gateway->>Servers: Trusted user identity
+        Servers->>DB: Lock nonterminal root and refresh current state
+        Servers->>Servers: Require active server and current owner under lock
+    end
+    Servers->>DB: Confirm name and fence/purge owned graph under lock
     Servers->>DB: Retain operation and stable outbox event
     DB-->>Servers: Commit
-    Servers-->>Staff: 202 pending
+    Servers-->>Gateway: 202 stable operation after commit
     Servers->>Broker: servers.server_deleted.v1 (retryable)
     par Consumer-owned cleanup
         Broker->>Communications: Stable deletion event
@@ -210,6 +277,12 @@ sequenceDiagram
     Broker->>Servers: At-least-once owner receipts
     Servers->>DB: Correlate and record idempotently
     Note over Servers,DB: completed only after both owner receipts
+    opt Read-only recovery
+        Owner->>Gateway: GET server/deletion after lost response
+        Gateway->>Servers: Current user and staff identity
+        Servers->>DB: Read retained operation for requester or current staff
+        Servers-->>Gateway: 200 pending/completed, or non-disclosing 404
+    end
 ```
 
 Consumers and their durable queues must be deployed before the Servers producer is
@@ -261,6 +334,27 @@ Navigation data does not authorize this mutation: Servers rechecks current
 membership and grants when the request is handled.
 
 ## Server creation and icon storage
+
+The [server settings v1 contract](adr/0010-server-settings-contract.md) defines
+settings policy, HTTP and multi-server live metadata boundary. Name saves reuse
+this storage ownership and mutation fence with an independent revision. Media
+saves and Communications/App settings delivery remain pending. The contract is
+the canonical save-to-refresh sequence and names each implementation owner.
+
+Creation acknowledgements, member server-list items and detail's nested server
+object include nullable `banner_url` and decimal-string `settings_version` beside
+`icon_url`. The database supplies revision 1 and no banner for both legacy and
+new roots. Replay reads current persisted values without restoring old imagery
+or resetting revisions. Existing creation inputs, bootstrap acknowledgements,
+navigation envelopes and zero-role channel visibility remain unchanged. Staff
+and membership/role discovery shapes do not gain image/settings fields.
+
+The independent settings revision never replaces `access_version` or
+`order_version`. Terminal deletion clears both stored image references in its
+existing fenced transaction without provider deletion or a settings-revision
+reset. The wider outbox constraint admits `servers.settings_changed.v1`; name saves
+stage it and the existing worker selects it. Live-delivery owners and production
+rollout requirements remain those named by the settings contract.
 
 `POST /api/v1/servers` accepts the existing JSON body and an optional multipart
 form containing `name`, `request_id`, and an icon file. The multipart form
@@ -588,7 +682,7 @@ using the `MembershipRole` primary key ordered by
 same target membership and server. These page queries keep result
 transfer bounded. The complete permission union is a separate database
 `DISTINCT` projection over all current assignments, returning no more than
-the fixed ten-name allowlist to Python; the union is not truncated to the
+the fixed eleven-name allowlist to Python; the union is not truncated to the
 current role-ID page. Active mute expiry uses
 `ix_member_mutes_server_membership_expires_at` and returns no reason or audit
 data. The number of data queries stays fixed as page sizes grow; none is issued
@@ -874,6 +968,20 @@ in one SQL statement without caching, so a removed permission, assignment, or
 membership is reflected by the next request. Its positive `access_version` describes
 the queried snapshot, not a lease against subsequent changes.
 
+The `add_reactions` decision uses the same text-channel, current-membership,
+active-server, owner/administrator and visibility policy as `manage_messages`,
+with its own independent explicit grant. It does not require `send_messages` and
+is not restricted by temporary mutes. The grant and visibility may come from
+different assigned roles. Single-channel success/error shapes and internal service
+authentication remain unchanged. Communications owns reaction state and delivery;
+Servers provides only the current authorization snapshot.
+
+Migration `0011_add_reactions` widens the permission CHECK without changing stored
+grants or bootstrap defaults. Its downgrade refuses remaining reaction grants
+without deleting data. Readiness verifies its exact revision and validated permission
+vocabulary. See the [migration guide](../README.md#migrations) for image sequencing
+and the DIS-322 App compatibility prerequisite before assigning new grants.
+
 Communications uses the `manage_messages` decision only for deleting another
 author's message; it owns author checks, message state, and deletion. Servers
 never accepts a client assertion of moderation authority or a message author's
@@ -894,8 +1002,8 @@ members, `view_channels` plus the requested grant. Owners and administrators
 bypass those explicit grants, never the channel kind. A current member mute is
 an additional predicate for `send_messages` and `speak`, applied after those
 grant shortcuts so even owners and administrators remain restricted. It does
-not affect `view_channels` or `connect_voice`. PostgreSQL evaluates the exclusive
-`expires_at > clock_timestamp()` boundary in the same statement as membership,
+not affect `view_channels`, `connect_voice`, or `add_reactions`. PostgreSQL evaluates
+the exclusive `expires_at > clock_timestamp()` boundary in the same statement as membership,
 grants, and channel kind; the decision is current at that statement, not a lease.
 See the [voice admission decision](adr/0004-voice-channel-admission.md) and
 [temporary member mute decision](adr/0005-temporary-member-mutes.md).
@@ -935,11 +1043,20 @@ startup must not call `create_all()` or apply migrations.
 
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout. Readiness requires migration `0009_channel_ordering`, the
-existing member-mute and server-deletion objects, and the category/channel position
-constraints. The migration ranks existing categories per server and channels per
-stored group by `(created_at, id)` before making positions non-null. Downgrade
-preserves rows and channel placement but removes manual-order metadata.
+with a bounded timeout. Readiness requires exactly `0011_add_reactions`, the
+existing required tables/indexes and category/channel position constraints, and
+the settings column types, nullability/defaults, positive-version check and exact
+validated outbox vocabulary, plus the exact validated eleven-name role-permission
+CHECK. A forged revision stamp or same-named weaker check
+does not establish compatibility. Catalog reads and connection cleanup share the
+existing deadline and safe unavailable response.
+
+The settings migration preserves old rows and supplies defaults. An unchanged
+old binary requires revision 0009, so rollout must stop/drain it before migration
+and compatible-image startup. Downgrade locks settings roots and outbox rows
+before checking for populated banners, revisions above 1 or retained new events;
+any such state refuses rollback without losing data. Prefer a forward repair.
+The [migration guide](../README.md#migrations) records operator sequencing.
 
 ## Community event delivery
 
@@ -964,7 +1081,8 @@ is deliberately asynchronous. The retained operation closes only after matching
 [the terminal server deletion decision](adr/0008-server-deletion-events.md).
 
 The shared publisher sends `servers.membership_changed.v1` and
-`servers.permissions_changed.v1`. Application lifespan starts the integrated
+`servers.permissions_changed.v1`, plus the envelope-only-time
+`servers.settings_changed.v1`. Application lifespan starts the integrated
 worker only when the existing RabbitMQ settings are present. It claims due
 mapped rows, canonicalizes payload timestamps, and publishes with persistent,
 mandatory routing and publisher confirms; failed attempts remain eligible for a

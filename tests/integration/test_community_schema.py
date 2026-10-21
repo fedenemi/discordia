@@ -919,7 +919,9 @@ def test_real_readiness_is_bounded_and_recovers(
             "SCHEMA_READINESS_QUERY",
             "SELECT $1 = $1 AS revision_ready, pg_sleep(30) IS NULL AS schema_ready, "
             "true AS visibility_index_ready, true AS category_name_unique_ready, "
-            "true AS member_mutes_index_ready, true AS ordering_constraints_ready",
+            "true AS member_mutes_index_ready, true AS ordering_constraints_ready, "
+            "true AS settings_columns_ready, true AS settings_version_ready, "
+            "true AS settings_events_ready",
         )
         started_at = time.monotonic()
         unavailable_response = client.get("/readyz")
@@ -973,7 +975,7 @@ async def test_category_uniqueness_migration_round_trip(
         else:
             assert completed.returncode != 0
 
-    assert await migration_state() == ("0009_channel_ordering", True, True)
+    assert await migration_state() == ("0011_add_reactions", True, True)
 
     run_migration("downgrade", "0003_owner_membership_backfill")
     assert await migration_state() == ("0003_owner_membership_backfill", True, False)
@@ -1012,7 +1014,7 @@ async def test_category_uniqueness_migration_round_trip(
             )
 
     run_migration("upgrade", "head")
-    assert await migration_state() == ("0009_channel_ordering", True, True)
+    assert await migration_state() == ("0011_add_reactions", True, True)
 
     with TestClient(create_app(integration_database.runtime)) as client:
         assert client.get("/readyz").status_code == 200

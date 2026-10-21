@@ -5,6 +5,14 @@ Owns Discordia community servers, membership, channels, roles, and permissions.
 See [Architecture](docs/architecture.md) before adding modules or cross-service
 contracts.
 
+The accepted [server settings v1 contract](docs/adr/0010-server-settings-contract.md)
+defines the owner/admin settings API, atomic saves, independent revisions and live
+metadata refresh. Atomic name/icon/banner saves, capability/admission revisions
+and settings outbox publication are implemented. Settings socket delivery and
+platform integration remain pending. See the [settings implementation guide](docs/server-settings.md)
+for supported requests, rollout limits and isolated Gateway/provider verification.
+Migration `0010_server_settings` supplies banner/revision storage and projections.
+
 ## Requirements
 
 - Python 3.13
@@ -36,12 +44,12 @@ read-only endpoint for Communications and Notifications. It accepts either a
 single-channel request (`user_id`, `channel_id`, optional `server_id`, and
 optional `permission`) or a visibility page (`user_id`, required `server_id`,
 `limit`, optional `cursor`). Single-channel permissions are `view_channels`,
-`send_messages`, `connect_voice`, and `speak`. Communications subscription and
-history requests omit `server_id`; Servers derives it from the channel and, when
+`send_messages`, `connect_voice`, `speak`, `manage_messages`, and `add_reactions`.
+Communications subscription and history requests omit `server_id`; Servers derives it from the channel and, when
 supplied, enforces that it matches. Servers evaluates current membership,
 ownership, role grants, channel scope, and temporary moderation state for every
 request. A current mute denies `send_messages` and `speak`; it does not deny
-`view_channels` or `connect_voice`.
+`view_channels`, `connect_voice`, or `add_reactions`.
 
 Communications requests `permission: "manage_messages"` before deleting another
 author's message. This decision requires a text channel and current membership.
@@ -51,6 +59,14 @@ administrators bypass role grants, but never membership, server scope, or channe
 kind. Missing resources and denied permissions return the same
 `404 {"allowed": false}` response. Servers decides moderation authority;
 Communications owns message authorship and deletion.
+
+Reaction authorization uses `permission: "add_reactions"` on that same internal
+endpoint. Ordinary members need current membership, `view_channels` and
+`add_reactions`, possibly from different assigned roles, on an active server's
+text channel. Sending permission is unnecessary. Owners and administrators bypass
+the explicit grants, never membership, server scope, suspension/deletion or channel
+kind. Temporary mutes do not restrict reactions. Decisions are current query
+snapshots, not leases; Communications owns storing and delivering reactions.
 
 ## Migrations
 
@@ -98,6 +114,47 @@ the new columns become non-null and `/readyz` requires both ordering constraints
 downgrade retains every category, channel, and placement, but necessarily discards
 manual order and the concurrency revision.
 
+Migration `0010_server_settings` adds nullable `banner_url`, positive bigint
+`settings_version` defaulting to 1, and the `servers.settings_changed.v1` outbox
+vocabulary. Existing active and terminal roots retain their previous data.
+`/readyz` requires this exact revision, compatible settings columns/defaults,
+validated settings/version and outbox checks, and all previously required objects.
+The new event type is admitted in storage; name saves stage it and the existing
+worker selects it when broker settings are configured. No new environment
+variable is required.
+
+Drain/stop old Servers processes before applying this migration, then start the
+compatible image: the old binary requires exactly `0009_channel_ordering` and
+cannot remain ready against the new schema. Ship terminal image-reference cleanup
+with the schema/read projections before enabling future settings writers/clients.
+Those writers must also wait for their required event consumers.
+
+Prefer forward repair after settings edits. Before a schema downgrade, stop
+settings writers and retire outstanding edit forms. Downgrade refuses any
+non-null banner, settings revision above 1, or retained settings-event row,
+including published/failed rows. It never deletes intents to make rollback pass.
+An allowed downgrade removes only the new columns/check and restores the previous
+event vocabulary; names/icons and provider bytes remain. See the
+[media/data contract](docs/contracts/server-settings-media-v1.md#schema-rollout-and-rollback-owned-by-dis-304).
+
+Migration `0011_add_reactions` follows `0010_server_settings` and widens only
+`ck_role_permissions_permission`. It grants nothing to existing roles and leaves
+new-role/bootstrap baseline grants unchanged. `/readyz` requires the exact new
+revision and a validated permission CHECK with the complete eleven-name vocabulary,
+in addition to the existing schema checks. A revision stamp alone is insufficient.
+There are no new environment variables or dependencies.
+
+Drain/stop the old Servers image before migrating, then start the compatible image:
+the old binary requires exactly revision 0010. Deploy Servers before a Communications
+consumer begins requesting `add_reactions`. Web/Android role and member validators
+must accept the new name before granting it in communities used by those clients;
+that App compatibility is owned by DIS-322. The role administration UI is separate.
+
+To roll back, stop writers and explicitly remove every `add_reactions` grant through
+the existing role-permission API before downgrading to `0010_server_settings` and
+starting the old image. Downgrade refuses remaining reaction grants transactionally,
+without deleting them or changing the revision. Prefer forward repair after use.
+
 Generate a revision after adding or changing models:
 
 ```bash
@@ -121,7 +178,8 @@ Channel deletion commits an immediate access fence and a durable outbox row.
 Local Compose supplies `RABBITMQ_*` settings so the background publisher can
 send `servers.channel_deleted.v1`, `servers.membership_changed.v1`,
 `servers.access_changed.v1`, `servers.permissions_changed.v1`, and
-`servers.server_deleted.v1`, and Servers can consume the channel and server receipts
+`servers.server_deleted.v1`, plus `servers.settings_changed.v1`, and Servers can
+consume the channel and server receipts
 from both data owners. Without broker settings the outbox remains
 pending. The common worker maps and selects permission-change rows when it starts
 with RabbitMQ settings; an intent can remain pending while the broker is absent
@@ -472,7 +530,7 @@ role's complete explicit grant set. The body has exactly these two fields:
 }
 ```
 
-`permissions` accepts only the allowlisted names: `administrator`,
+`permissions` accepts only the allowlisted names: `add_reactions`, `administrator`,
 `ban_members`, `connect_voice`, `create_invites`, `manage_channels`,
 `manage_messages`, `manage_roles`, `send_messages`, `speak`, and
 `view_channels`. The array is treated as a mathematical set, so input order
@@ -686,10 +744,10 @@ The presentation contains exactly:
 | Field | Meaning |
 | --- | --- |
 | `scope` | Always `"server"`. |
-| `explicit_grants` | The complete sorted, duplicate-free union of grants on all assigned roles, independent of the role-ID page; at most ten names. |
+| `explicit_grants` | The complete sorted, duplicate-free union of grants on all assigned roles, independent of the role-ID page; at most eleven names. |
 | `is_owner` | Whether this current membership is `owner_membership_id`. |
 | `is_administrator` | Whether the member's explicit grant union contains `administrator`. |
-| `eligibility` | Booleans for `ban_members`, `connect_voice`, `create_invites`, `manage_channels`, `manage_messages`, `manage_roles`, `send_messages`, `speak`, and `view_channels`. |
+| `eligibility` | Booleans for `add_reactions`, `ban_members`, `connect_voice`, `create_invites`, `manage_channels`, `manage_messages`, `manage_roles`, `send_messages`, `speak`, and `view_channels`. |
 | `restricted_permissions` | Sorted current restrictions; a mute returns `["send_messages","speak"]`. |
 | `mute_expires_at` | The active mute's UTC expiry, or `null`. |
 | `evaluated_at` | The UTC PostgreSQL instant used to evaluate mute expiry. |
@@ -729,6 +787,7 @@ This selected-member example has two assignments. Both roles grant
     "is_owner": false,
     "is_administrator": false,
     "eligibility": {
+      "add_reactions": false,
       "ban_members": false,
       "connect_voice": false,
       "create_invites": false,
@@ -754,7 +813,7 @@ grant remains in the complete union while the other role still supplies it.
 Current owners and explicit administrators bypass ordinary grant prerequisites.
 A current mute still makes `send_messages` and `speak` ineligible for an owner
 or administrator; the presentation exposes those restrictions and the expiry.
-For ordinary members, `send_messages`, `connect_voice`, `speak`, and
+For ordinary members, `add_reactions`, `send_messages`, `connect_voice`, `speak`, and
 `manage_messages` also require `view_channels`.
 
 Eligibility summarizes server-level grant and mute prerequisites. It does not
@@ -922,6 +981,38 @@ ephemeral databases and dynamically allocated ports, and stops its own container
 afterward. Session credentials stay out of output. The Backoffice screen is delivered
 separately by DIS-242; Web and Android do not consume this administrative endpoint.
 
+### Owner server deletion and recovery
+
+The [owner API v1](docs/adr/0008-server-deletion-events.md#owner-api-v1)
+defines owner `POST /api/v1/servers/{server_id}/deletion` and read-only recovery
+`GET` on that path. Only current ownership of an active, unsuspended server
+authorizes a new owner command,
+with name confirmation and ownership rechecked under the server mutation lock.
+Administrators and role managers cannot substitute their grants for ownership.
+The existing staff DELETE is unchanged.
+
+The new operation responses use a decimal-string `access_version`; the existing
+staff response and event fields remain numeric. After membership cleanup, only
+the recorded requester or current staff may recover status. Exact owner-command
+replay requires the requester and retained-name confirmation. An accepted
+operation establishes local terminal deletion; only both correlated consumer
+receipts establish completed remote purge. The contract includes actor matrices,
+errors, races, lost-response recovery, compatibility and forward-only rollback.
+No new configuration variable, dependency or migration is required. DIS-303 owns
+the shared App confirmation and cleanup lifecycle; this documentation does not
+implement its types, state or UI.
+
+Verify real session enforcement, broker-outage acceptance, consumer-owned purge
+and correlated completion in an isolated disposable Compose project:
+
+```bash
+bash scripts/assert-owner-server-deletion-contract.sh \
+  /absolute/path/to/test.env /absolute/path/to/discordia-infra/compose.test.yaml
+```
+
+The runner builds this Servers checkout, records the integration revisions, and
+removes only its generated stack and temporary fixtures.
+
 ### Administrative server deletion
 
 Global staff permanently deletes a server with
@@ -941,7 +1032,7 @@ errors use `Cache-Control: no-store`.
 Acceptance returns `202` only after one PostgreSQL transaction makes the server
 terminal and removes its channels, categories, roles, permissions, memberships,
 assignments, mutes, bans, ownership transfers, and invitations. It also clears the
-server icon reference, but does not delete immutable provider bytes. Staff listing,
+server icon and banner references, but does not delete immutable provider bytes. Staff listing,
 member navigation, internal access decisions, invitation flows, and all supported
 community mutations exclude the retained audit root. Suspension reactivation and an
 old creation-request replay cannot restore it.
@@ -1083,8 +1174,9 @@ is unrevoked and `expires_at` is later than PostgreSQL's current time; no cleanu
 job is required at the deadline.
 
 The restriction applies to text `send_messages` and voice `speak` only.
-`view_channels` and `connect_voice` remain separate decisions, which lets a muted
-member see permitted channels and listen in permitted voice rooms. Publication
+`view_channels`, `connect_voice`, and `add_reactions` remain separate decisions,
+which lets a muted member see permitted channels, listen in permitted voice rooms,
+and react when their grants allow it. Publication
 of `servers.permissions_changed.v1` is implemented, but Communications consumption
 and active connection revalidation belong to DIS-217. Web and Mobile controls
 belong to DIS-218. See the [temporary mute decision](docs/adr/0005-temporary-member-mutes.md).

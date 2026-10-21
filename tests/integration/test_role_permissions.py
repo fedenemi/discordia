@@ -381,20 +381,21 @@ async def test_created_role_is_editable_through_same_public_contract(
     )
 
 
+@pytest.mark.parametrize("grant", ["manage_messages", "add_reactions"])
 async def test_all_assignees_observe_committed_grants_on_next_internal_decision(
-    invitation_client, access_client, role_edit_community, role_edit_state
+    invitation_client, access_client, role_edit_community, role_edit_state, grant
 ):
     c = role_edit_community
     actors = [c.member, c.peer]
     for actor in actors:
         for permission in ["view_channels", "send_messages", "connect_voice", "speak"]:
             assert (await decision(access_client, c, actor, permission)).status_code == 200
-        assert (await decision(access_client, c, actor, "manage_messages")).status_code == 404
-    desired = ["view_channels", "manage_messages"]
+        assert (await decision(access_client, c, actor, grant)).status_code == 404
+    desired = ["view_channels", grant]
     result(await edit(invitation_client, c, desired), 200)
     version = (await role_edit_state(c.server_id))["access_version"]
     for actor in actors:
-        for permission in ["view_channels", "manage_messages"]:
+        for permission in ["view_channels", grant]:
             response = result(await decision(access_client, c, actor, permission), 200)
             assert response["access_version"] == version
             assert response["membership_id"] == str(c.memberships[actor])
@@ -408,9 +409,9 @@ async def test_all_assignees_observe_committed_grants_on_next_internal_decision(
         )
         assert page.status_code == 200 and str(c.text_channel) in page.json()["text_channel_ids"]
         assert page.json()["access_version"] == version
-    result(await edit(invitation_client, c, ["manage_messages"], version=2), 200)
+    result(await edit(invitation_client, c, [grant], version=2), 200)
     for actor in actors:
-        denied = await decision(access_client, c, actor, "manage_messages")
+        denied = await decision(access_client, c, actor, grant)
         assert denied.status_code == 404 and denied.json() == {"allowed": False}
         page = await access_client.post(
             ACCESS,
@@ -540,4 +541,25 @@ async def test_adapter_failure_rolls_back_grants_versions_and_outbox(
         )
     assert response.status_code == 500
     assert injected_failures == [stage]
+    assert await role_edit_state(c.server_id) == before
+
+
+async def test_manager_cannot_delegate_reactions_without_holding_the_grant(
+    invitation_client,
+    role_edit_community,
+    role_edit_state,
+):
+    c = role_edit_community
+    before = await role_edit_state(c.server_id)
+    result(
+        await edit(
+            invitation_client,
+            c,
+            ["add_reactions", "view_channels"],
+            role_id=c.roles["Text"],
+            actor=c.manager,
+        ),
+        403,
+        "Missing required permission",
+    )
     assert await role_edit_state(c.server_id) == before

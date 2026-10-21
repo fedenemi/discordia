@@ -31,7 +31,13 @@ from app.modules.community.models import (
 
 
 class SqlAlchemyServerDeletionRepository:
-    """Serialize deletion against cooperating writers through the server root lock."""
+    """Serialize deletion against cooperating writers through the server root lock.
+
+    The staff and owner services share this one purge transaction. The lock does
+    not reject suspension because staff may delete suspended communities; owner
+    policy checks it after acquisition. Membership lookup is a scoped current
+    fact, while requester recovery uses only the retained deletion operation.
+    """
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -49,6 +55,19 @@ class SqlAlchemyServerDeletionRepository:
             .execution_options(populate_existing=True)
         )
 
+    async def find_membership(self, server_id: UUID, user_id: UUID) -> Membership | None:
+        """Resolve current membership after the caller acquires the server fence.
+
+        Refresh identity-map state rather than authorizing a pre-lock snapshot.
+        Cooperating membership and ownership writers use the same root lock, so
+        this read stays authoritative until deletion commits or the session closes.
+        """
+        return await self._session.scalar(
+            select(Membership)
+            .where(Membership.server_id == server_id, Membership.user_id == user_id)
+            .execution_options(populate_existing=True)
+        )
+
     async def start_deletion(
         self, server: Server, actor_user_id: UUID, requested_at: datetime
     ) -> ServerDeletion:
@@ -57,7 +76,9 @@ class SqlAlchemyServerDeletionRepository:
         The caller already holds the active server lock. Clearing the owner/default
         references and setting ``deleted_at`` closes every active lookup before commit;
         writers that take the same fence either finish first and are purged here, or
-        resume afterward and observe a terminal root.
+        resume afterward and observe a terminal root. Both image references are
+        cleared in this transaction, while immutable provider bytes are retained.
+        The settings revision remains audit state rather than an access fence.
         """
         server_name = server.name
         server.access_version += 1
@@ -66,6 +87,7 @@ class SqlAlchemyServerDeletionRepository:
         server.owner_membership_id = None
         server.default_role_id = None
         server.icon_url = None
+        server.banner_url = None
         await self._session.flush([server])
 
         await self._purge_owned_rows(server.id)

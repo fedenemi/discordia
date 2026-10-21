@@ -2,8 +2,8 @@
 
 The HTTP request commits authoritative state and an outbox row together. This
 worker sends stable events later, so a broker outage cannot undo an accepted
-join, moderation change, or deletion. Broker confirmation can precede the database
-progress update; consumers must handle a repeated event ID and requery Servers for
+join, moderation change, settings save, or deletion. Broker confirmation can precede
+the database progress update; consumers must handle a repeated event ID and requery Servers for
 current authority after permission invalidation.
 """
 
@@ -31,6 +31,7 @@ SERVER_DELETION_EVENT = "servers.server_deleted.v1"
 MEMBERSHIP_EVENT = "servers.membership_changed.v1"
 ACCESS_EVENT = "servers.access_changed.v1"
 PERMISSIONS_EVENT = "servers.permissions_changed.v1"
+SETTINGS_EVENT = "servers.settings_changed.v1"
 HISTORY_ACK = "communications.channel_history_deleted.v1"
 STATE_ACK = "notifications.channel_state_deleted.v1"
 SERVER_HISTORY_ACK = "communications.server_history_deleted.v1"
@@ -41,6 +42,7 @@ _EVENT_TIMESTAMP_KEYS = {
     MEMBERSHIP_EVENT: "changed_at",
     ACCESS_EVENT: "acted_at",
     PERMISSIONS_EVENT: "changed_at",
+    SETTINGS_EVENT: None,
 }
 
 
@@ -137,8 +139,11 @@ def _canonical_payload(event_type: str, payload: dict[str, object]) -> dict[str,
     The database stores aware ISO strings, but the shared event wire requires UTC
     ``Z`` timestamps. Permission invalidation has both change and optional expiry
     times; a null expiry on manual revoke must remain null rather than gain a lease.
+    Settings invalidations have only server/revision fields: their timestamp is
+    the envelope's persisted row creation time, never a fabricated payload field.
     """
-    keys = [_EVENT_TIMESTAMP_KEYS[event_type]]
+    timestamp_key = _EVENT_TIMESTAMP_KEYS[event_type]
+    keys = [timestamp_key] if timestamp_key is not None else []
     if event_type == PERMISSIONS_EVENT:
         keys.append("effective_until")
     for key in keys:

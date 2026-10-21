@@ -40,7 +40,7 @@ decode_member_read_cursor = _member_read_schemas.decode_member_read_cursor
 encode_member_read_cursor = _member_read_schemas.encode_member_read_cursor
 
 AccessPermission = Literal[
-    "view_channels", "send_messages", "connect_voice", "speak", "manage_messages"
+    "view_channels", "send_messages", "connect_voice", "speak", "manage_messages", "add_reactions"
 ]
 
 
@@ -59,6 +59,7 @@ class ServerNavigationAccessResponse(BaseModel):
     server_id: UUID
     membership_id: UUID
     access_version: MemberReadVersion
+    settings_version: MemberReadVersion
 
 
 _CURSOR_PREFIX = "v1."
@@ -137,12 +138,14 @@ class ChannelAccessDecisionRequest(BaseModel):
     permission: AccessPermission = Field(
         default="view_channels",
         description=(
-            "Single-channel decision: send_messages and manage_messages require a text channel; "
+            "Single-channel decision: send_messages, manage_messages and add_reactions require "
+            "a text channel; "
             "connect_voice and speak require a voice channel. Ordinary members need view_channels "
             "and the requested permission, possibly from different roles. Message moderation does "
-            "not require send_messages. Owners and administrators bypass grants, never channel "
+            "not require send_messages, nor do reactions. Owners and administrators bypass grants, "
+            "never channel "
             "kind or current membership. A current temporary mute still denies send_messages and "
-            "speak."
+            "speak, but does not restrict add_reactions."
         ),
     )
     limit: StrictInt | None = Field(default=None, ge=1, le=100)
@@ -348,6 +351,8 @@ class ServerResponse(BaseModel):
     id: UUID
     name: str
     icon_url: str | None
+    banner_url: str | None
+    settings_version: str
     owner_membership_id: UUID
     default_role_id: UUID
     order_version: str
@@ -367,6 +372,8 @@ class NavigationServerResponse(BaseModel):
     id: UUID
     name: str
     icon_url: str | None
+    banner_url: str | None
+    settings_version: str
     owner_membership_id: UUID
 
 
@@ -400,6 +407,7 @@ class ServerNavigationResponse(BaseModel):
     can_delete_channels: bool
     can_manage_messages: bool
     can_ban_members: bool
+    can_manage_server_settings: bool
 
 
 class ModeratableMuteResponse(BaseModel):

@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from app.modules.community import schemas
 
 ELIGIBILITY = {
+    "add_reactions",
     "ban_members",
     "connect_voice",
     "create_invites",
@@ -261,3 +262,15 @@ def test_public_arrays_and_ids_are_bounded_and_validated():
             next_cursor=None,
             members=[dict(membership_id=uuid4(), user_id=uuid4())] * 101,
         )
+
+
+def test_member_presentation_accepts_the_complete_eleven_permission_catalog():
+    data = presentation()
+    data["explicit_grants"] = [
+        "add_reactions",
+        "administrator",
+        *sorted(ELIGIBILITY - {"add_reactions"}),
+    ]
+    result = schemas.MemberPermissionPresentation(**data)
+    assert len(result.explicit_grants) == 11
+    assert result.explicit_grants[0] == "add_reactions"

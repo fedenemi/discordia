@@ -33,6 +33,8 @@ class TestGetServerNavigation:
             id=server_id,
             name="Study Group",
             icon_url="https://cdn.example.com/study-group.png",
+            banner_url=None,
+            settings_version=1,
             owner_membership_id=uuid4(),
             order_version=7,
         )
@@ -105,6 +107,8 @@ class TestGetServerNavigation:
             id=server_id,
             name="Study Group",
             icon_url=None,
+            banner_url=None,
+            settings_version=1,
             owner_membership_id=uuid4(),
             order_version=1,
         )
@@ -145,6 +149,8 @@ class TestGetServerNavigation:
             id=server_id,
             name="Study Group",
             icon_url=None,
+            banner_url=None,
+            settings_version=1,
             owner_membership_id=uuid4(),
             order_version=1,
         )
@@ -196,6 +202,8 @@ class TestGetServerNavigation:
             id=server_id,
             name="Study Group",
             icon_url=None,
+            banner_url=None,
+            settings_version=1,
             owner_membership_id=uuid4(),
             order_version=1,
         )
@@ -237,6 +245,8 @@ async def test_navigation_ban_hint_requires_no_visibility_or_role_management(
         id=uuid4(),
         name="Moderation",
         icon_url=None,
+        banner_url=None,
+        settings_version=1,
         owner_membership_id=uuid4(),
         order_version=1,
     )
@@ -269,6 +279,8 @@ class TestListMemberServers:
                     id=uuid4(),
                     name=f"Server {index}",
                     icon_url=None,
+                    banner_url=None,
+                    settings_version=1,
                     owner_membership_id=uuid4(),
                 ),
                 SimpleNamespace(id=uuid4()),

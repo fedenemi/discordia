@@ -42,6 +42,9 @@ class Server(Base):
     permission-sensitive events; the schema stores it but workflows decide when to
     advance it. ``order_version`` is a separate optimistic fence for category and
     channel ordering so presentation changes do not impersonate access changes.
+    ``settings_version`` independently versions the name and image references;
+    metadata changes must not advance either access or ordering revisions. Its
+    database default also gives pre-settings servers a real initial revision.
     """
 
     __tablename__ = "servers"
@@ -54,6 +57,7 @@ class Server(Base):
         CheckConstraint("name = btrim(name) AND length(name) > 0", name="name_normalized"),
         CheckConstraint("access_version > 0", name="access_version"),
         CheckConstraint("order_version > 0", name="order_version"),
+        CheckConstraint("settings_version > 0", name="settings_version"),
         CheckConstraint(
             "(suspended_at IS NULL) = (suspended_by_user_id IS NULL) "
             "AND (suspended_at IS NOT NULL OR suspension_reason IS NULL)",
@@ -107,6 +111,8 @@ class Server(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(100))
     icon_url: Mapped[str | None] = mapped_column(Text)
+    banner_url: Mapped[str | None] = mapped_column(Text)
+    settings_version: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
     created_by_user_id: Mapped[UUID] = mapped_column()
     creation_request_id: Mapped[UUID] = mapped_column()
     owner_membership_id: Mapped[UUID | None] = mapped_column()
@@ -328,7 +334,7 @@ class RolePermission(Base):
         CheckConstraint(
             "permission IN ('view_channels', 'send_messages', 'connect_voice', 'speak', "
             "'create_invites', 'manage_channels', 'manage_roles', 'ban_members', "
-            "'manage_messages', 'administrator')",
+            "'manage_messages', 'administrator', 'add_reactions')",
             name="permission",
         ),
     )
@@ -642,6 +648,9 @@ class CommunityOutbox(Base):
     background publisher. A broker confirmation can precede the row's published
     commit, so a crash can deliver the same stable event again. This row records
     publication intent and progress, not exactly-once delivery or consumer completion.
+    Settings events carry their independent decimal settings revision in the payload;
+    the common access-version column does not become a metadata revision. Admitting
+    that event type here does not enable a producer or publisher for it.
     """
 
     __tablename__ = "community_outbox"
@@ -653,7 +662,8 @@ class CommunityOutbox(Base):
         CheckConstraint(
             "event_type IN ('servers.membership_changed.v1', "
             "'servers.permissions_changed.v1', 'servers.channel_deleted.v1', "
-            "'servers.access_changed.v1', 'servers.server_deleted.v1')",
+            "'servers.access_changed.v1', 'servers.server_deleted.v1', "
+            "'servers.settings_changed.v1')",
             name="event_type",
         ),
         Index(
