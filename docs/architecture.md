@@ -71,7 +71,8 @@ account state where applicable.
 | Method and path | Why public |
 | --- | --- |
 | `POST /api/v1/users` | Creates an account and its initial session before the client can hold an access token |
-| `POST /api/v1/users/sessions` | Exchanges email/password for a session; limited to 10 attempts/minute/IP in addition to the general limit |
+| `POST /api/v1/users/sessions` | Exchanges email/password for a session or 2FA challenge; limited to 10 attempts/minute/IP, 8 KiB, and never retried by Gateway |
+| `POST /api/v1/users/sessions/two-factor` | Consumes one Users-owned 2FA challenge with a TOTP or recovery code; limited to 10 attempts/minute/IP, 8 KiB, and never retried by Gateway |
 | `POST /api/v1/users/sessions/federated/google/challenges` | Creates a five-minute Google login attempt |
 | `POST /api/v1/users/sessions/federated/google` | Users verifies Google proof and any required first-link password |
 
@@ -156,10 +157,13 @@ MongoDB remains the durable recovery source.
 ## Rate limiting
 
 Kong uses the `local` policy with counters in node-local memory. The general
-limit remains 120 requests per minute per client IP and backend service. Login and
-registration have narrower 10 requests per minute per-IP limits. PIN login uses the
-same 10-per-minute/IP edge bound and an 8 KiB body cap; Users independently persists
-per-device failures and lock time. Recovery requests
+limit remains 120 requests per minute per client IP and backend service. Registration
+has a narrower 10 requests per minute per-IP limit. Password login and 2FA challenge
+completion each use a dedicated no-retry service, a 10-per-minute/IP edge bound, and
+an 8 KiB body cap. Users independently persists 2FA challenge attempts and consumes
+the challenge and factor with final session creation. PIN login uses the same edge
+bound and body cap; Users independently persists per-device failures and lock time.
+Recovery requests
 use 5 requests per minute per IP plus Users' separate one-accepted-issuance-per-minute
 account rule. An account-keyed edge limiter was not added: Kong has no trusted account
 identity before credential verification, and parsing an email into a rate-limit key
