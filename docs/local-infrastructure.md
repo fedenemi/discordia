@@ -245,6 +245,25 @@ That is a local-environment simplification, not a production authorization model
 Production should give Users publish-only and Notifications consume/topology permissions
 appropriate to their ownership.
 
+## MongoDB host compatibility in CI
+
+The pinned `mongo:8.0.29-noble` image rejects Linux kernels 6.19 and later
+during startup. This also affects containers: they use the host kernel. The
+Ubuntu 24.04 GitHub runner pool produced `7.0.0-1017-azure`, so Infra CI uses
+`ubuntu-22.04`, whose current image has a compatible 6.8 kernel. CI records the
+actual kernel and prints a bounded MongoDB log if dependency startup fails.
+The image, authentication, replica set and database bootstrap remain unchanged.
+
+This is a temporary CI host pin, not an allocator or startup-guard bypass.
+Before returning to a newer runner, review the exact MongoDB/kernel pair and
+pass the complete integration pipeline. MongoDB documents the affected kernel
+range and newer patch requirements in its [8.0 release notes](https://www.mongodb.com/docs/manual/release-notes/8.0/).
+The [runner image inventory](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2204-Readme.md)
+records the current 6.8 kernel and Ubuntu 22 runner retirement notice; revisit
+the pin before that runner is removed. No application environment variables,
+migrations or persistent volumes change. Existing volumes must be preserved
+when selecting a compatible host.
+
 ## Data and tests
 
 Development databases and RabbitMQ use external named volumes and survive
