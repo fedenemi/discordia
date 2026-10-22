@@ -14,6 +14,7 @@ from app.core.config import (
     RecoverySettings,
     SessionRevocationPublisherSettings,
     Settings,
+    TwoFactorSettings,
 )
 
 
@@ -81,6 +82,32 @@ def test_invalid_recovery_key_fails_before_database_setup_without_exposure(
         }
     )
     application = factory.create_app(invalid_recovery_settings)
+
+    with pytest.raises(ValueError) as caught, TestClient(application):
+        pass
+
+    assert submitted_key not in str(caught.value)
+    assert submitted_key not in repr(caught.value)
+    create_engine.assert_not_called()
+
+
+def test_invalid_two_factor_key_fails_before_database_setup_without_exposure(
+    monkeypatch,
+    settings: Settings,
+) -> None:
+    submitted_key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    create_engine = Mock(side_effect=AssertionError("database setup must not start"))
+    monkeypatch.setattr(factory, "create_database_engine", create_engine)
+    invalid_settings = settings.model_copy(
+        update={
+            "two_factor": TwoFactorSettings(
+                enabled=True,
+                encryption_key_id="two-factor-key-v1",
+                encryption_key=submitted_key,
+            )
+        }
+    )
+    application = factory.create_app(invalid_settings)
 
     with pytest.raises(ValueError) as caught, TestClient(application):
         pass
