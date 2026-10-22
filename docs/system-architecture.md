@@ -207,8 +207,9 @@ Notifications or adding a broker or Gateway route.
   punctual event, and `access_version` is not an authorization lease. Communications
   consumes the event with one durable queue per instance, validates its envelope, and
   rechecks the affected local voice participants with Servers. A denied current
-  `speak` decision withdraws only voice participation; it does not close the
-  authenticated socket or decide text access. See the Servers
+  `voice_participation` decision withdraws only voice participation; a role-only
+  `speak` denial keeps compatible clients listening with the microphone disabled.
+  These voice decisions do not close the authenticated socket or decide text access. See the Servers
   [temporary mute decision](../../discordia-servers/docs/adr/0005-temporary-member-mutes.md).
 - Notifications consumes the Communications-owned
   `communications.message_created.v1` event with a monotonic channel-activity
@@ -294,3 +295,5 @@ avatar and server-icon testing without Cloudinary credentials. Users and Servers
 send authenticated uploads to it; clients read the returned URL. It substitutes
 only local storage and delivery, not Cloudinary's edge caching or transformations.
 Complete Cloudinary credentials select the external provider for their owning service.
+
+The [voice listening contract](contracts/voice-listening-v1.md) distinguishes role speech capability from moderation admission and defines the coordinated backend/client rollout.
