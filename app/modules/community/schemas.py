@@ -40,7 +40,13 @@ decode_member_read_cursor = _member_read_schemas.decode_member_read_cursor
 encode_member_read_cursor = _member_read_schemas.encode_member_read_cursor
 
 AccessPermission = Literal[
-    "view_channels", "send_messages", "connect_voice", "speak", "manage_messages", "add_reactions"
+    "view_channels",
+    "send_messages",
+    "connect_voice",
+    "speak",
+    "manage_messages",
+    "add_reactions",
+    "voice_participation",
 ]
 
 
@@ -140,7 +146,10 @@ class ChannelAccessDecisionRequest(BaseModel):
         description=(
             "Single-channel decision: send_messages, manage_messages and add_reactions require "
             "a text channel; "
-            "connect_voice and speak require a voice channel. Ordinary members need view_channels "
+            "connect_voice, speak and voice_participation require a voice channel. "
+            "voice_participation uses connect_voice grants but also denies "
+            "an active moderation mute. "
+            "Ordinary members need view_channels "
             "and the requested permission, possibly from different roles. Message moderation does "
             "not require send_messages, nor do reactions. Owners and administrators bypass grants, "
             "never channel "

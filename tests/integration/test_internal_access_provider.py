@@ -1107,3 +1107,57 @@ async def test_speak_wrong_channel_kind_keeps_the_non_discoverable_denial(
     assert response.status_code == 404
     assert response.json() == {"allowed": False}
     assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.integration
+async def test_listen_only_decision_separates_role_speak_from_moderation(database_connection):
+    fixture = await _seed_access_fixture(database_connection)
+    await database_connection.execute(
+        delete(RolePermission).where(
+            RolePermission.role_id == fixture.member_role_id, RolePermission.permission == "speak"
+        )
+    )
+    body = _single_request(
+        fixture, fixture.member_user_id, fixture.voice_channel_id, "voice_participation"
+    )
+    async with _provider_client(database_connection) as client:
+        assert (
+            await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+        ).status_code == 200
+        assert (
+            await client.post(
+                ENDPOINT, json=body | {"permission": "speak"}, headers=_authorized_headers()
+            )
+        ).status_code == 404
+        mute_id = uuid4()
+        await database_connection.execute(
+            insert(MemberMute).values(
+                id=mute_id,
+                server_id=fixture.server_id,
+                membership_id=fixture.member_membership_id,
+                created_by_user_id=fixture.owner_user_id,
+                request_id=uuid4(),
+                created_at=func.now(),
+                expires_at=func.now() + text("interval '1 hour'"),
+            )
+        )
+        assert (
+            await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+        ).status_code == 404
+        await database_connection.execute(
+            update(MemberMute)
+            .where(MemberMute.id == mute_id)
+            .values(revoked_at=func.now(), revoked_by_user_id=fixture.owner_user_id)
+        )
+        assert (
+            await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+        ).status_code == 200
+        await database_connection.execute(
+            delete(RolePermission).where(
+                RolePermission.role_id == fixture.member_role_id,
+                RolePermission.permission == "connect_voice",
+            )
+        )
+        assert (
+            await client.post(ENDPOINT, json=body, headers=_authorized_headers())
+        ).status_code == 404

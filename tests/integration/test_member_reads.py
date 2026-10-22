@@ -593,3 +593,19 @@ async def test_selected_member_read_accepts_the_full_permission_union(
     assert p["explicit_grants"] == sorted(grants)
     assert len(p["explicit_grants"]) == 11
     assert all(p["eligibility"].values())
+
+
+async def test_ordinary_member_reads_only_own_roles_without_management_grants(
+    invitation_client, assignment_community, assignment_state
+):
+    c = assignment_community
+    own = c.memberships[c.named_admin]
+    before = await assignment_state(c.server_id)
+    snapshot = await read(invitation_client, c, own, actor=c.named_admin)
+    assert snapshot["assigned_role_ids"] == [str(c.roles["Admin"])]
+    assert snapshot["permission_presentation"]["explicit_grants"] == []
+    for target in [None, c.memberships[c.owner]]:
+        await denied(
+            invitation_client, c, target, c.named_admin, 403, "Missing required permission"
+        )
+    assert await assignment_state(c.server_id) == before
