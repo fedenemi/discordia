@@ -9,6 +9,7 @@ from app.core.factory import create_app
 from app.modules.identity.sessions.login import (
     EstablishedSession,
     InvalidCredentialsError,
+    PendingTwoFactorChallenge,
 )
 from app.modules.identity.sessions.router import get_login_service
 
@@ -30,6 +31,15 @@ class SuccessfulLoginService:
 class RejectedLoginService:
     async def establish(self, _command) -> EstablishedSession:
         raise InvalidCredentialsError
+
+
+class TwoFactorLoginService:
+    async def establish(self, _command) -> PendingTwoFactorChallenge:
+        now = datetime(2026, 9, 10, 12, 0, tzinfo=UTC)
+        return PendingTwoFactorChallenge(
+            challenge="opaque-first-factor-proof",
+            expires_at=now + timedelta(minutes=5),
+        )
 
 
 def client(settings: Settings, service) -> TestClient:
@@ -99,6 +109,31 @@ def test_rejected_login_returns_the_stable_generic_error(settings: Settings) -> 
         "code": "invalid_credentials",
         "message": "Invalid email or password.",
     }
+
+
+def test_two_factor_login_returns_challenge_without_session_credentials(
+    settings: Settings,
+) -> None:
+    with client(settings, TwoFactorLoginService()) as test_client:
+        response = test_client.post(
+            "/api/v1/users/sessions",
+            json={
+                "email": "user@example.test",
+                "password": "correct-password",
+                "refresh_token_delivery": "body",
+            },
+        )
+
+    assert response.status_code == 202
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {
+        "two_factor_required": True,
+        "challenge": "opaque-first-factor-proof",
+        "expires_at": "2026-09-10T12:05:00Z",
+    }
+    assert "access_token" not in response.text
+    assert "refresh_token" not in response.text
+    assert "set-cookie" not in response.headers
 
 
 def test_invalid_request_never_reflects_the_submitted_password(settings: Settings) -> None:
