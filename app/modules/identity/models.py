@@ -2,10 +2,10 @@
 
 ``User`` stores account identity and the password hash used during login. ``Session``
 represents one refreshable login on a browser or native client and stores only a
-hash of its refresh token. ``DevicePinCredential`` retains only protected verifier
-material for one installation. The constraints preserve invariants even when data is
-written outside the normal application path. These tables are private to the Users
-service; other services receive identity through APIs or signed tokens.
+hash of its refresh token. Device PIN and two-factor tables retain protected verifier
+material, digest-only bearers, and bounded attempt state. The constraints preserve
+invariants even when data is written outside the normal application path. These tables
+are private to Users; other services receive identity through APIs or signed tokens.
 """
 
 from datetime import datetime
@@ -236,6 +236,97 @@ class DevicePinCredential(Base):
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TwoFactorConfiguration(Base):
+    """Store one encrypted TOTP seed and replay boundary for an account.
+
+    Pending enrollment never affects login. Activation requires a verified code and
+    changes the state atomically with creation of recovery-code digests. The latest
+    accepted TOTP counter prevents the same short-lived code from authenticating two
+    concurrent operations.
+    """
+
+    __tablename__ = "two_factor_configurations"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'active')", name="status"),
+        CheckConstraint(
+            "octet_length(totp_secret_ciphertext) >= 29", name="ciphertext_minimum_length"
+        ),
+        CheckConstraint("length(btrim(encryption_key_id)) > 0", name="key_id_nonempty"),
+        CheckConstraint(
+            "(status = 'pending' AND pending_expires_at IS NOT NULL "
+            "AND confirmed_at IS NULL AND last_totp_counter IS NULL) OR "
+            "(status = 'active' AND pending_expires_at IS NULL "
+            "AND confirmed_at IS NOT NULL AND last_totp_counter IS NOT NULL)",
+            name="lifecycle",
+        ),
+    )
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True
+    )
+    totp_secret_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    encryption_key_id: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16))
+    pending_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_totp_counter: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TwoFactorRecoveryCode(Base):
+    """Persist only one irreversible digest for each single-use recovery code."""
+
+    __tablename__ = "two_factor_recovery_codes"
+    __table_args__ = (
+        UniqueConstraint("user_id", "code_hash", name="uq_two_factor_recovery_code_hash"),
+        CheckConstraint("octet_length(code_hash) = 32", name="hash_length"),
+        Index(
+            "ix_two_factor_recovery_codes_user_consumed_id",
+            "user_id",
+            "consumed_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    code_hash: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TwoFactorChallenge(Base):
+    """Retain a digest-only first-factor proof until one bounded verification wins."""
+
+    __tablename__ = "two_factor_challenges"
+    __table_args__ = (
+        UniqueConstraint("challenge_hash", name="uq_two_factor_challenges_hash"),
+        CheckConstraint("octet_length(challenge_hash) = 32", name="hash_length"),
+        CheckConstraint("authenticated_security_version > 0", name="security_version"),
+        CheckConstraint(
+            "refresh_token_delivery IN ('cookie', 'body')", name="refresh_token_delivery"
+        ),
+        CheckConstraint("failed_attempts >= 0 AND failed_attempts <= 5", name="failed_attempts"),
+        CheckConstraint(
+            "expires_at > created_at AND expires_at <= created_at + interval '5 minutes'",
+            name="expiry",
+        ),
+        Index("ix_two_factor_challenges_user_created_at_id", "user_id", "created_at", "id"),
+        Index("ix_two_factor_challenges_expires_at_id", "expires_at", "id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    challenge_hash: Mapped[bytes] = mapped_column(LargeBinary)
+    authenticated_security_version: Mapped[int] = mapped_column(BigInteger)
+    refresh_token_delivery: Mapped[str] = mapped_column(String(8))
+    failed_attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class PasswordResetToken(Base):
