@@ -525,22 +525,30 @@ async def find_internal_channel_access(
     a caller supplies a server ID, the same join also enforces that it matches
     the channel's owning server. Role grants are correlated existence checks,
     so duplicate role rows cannot duplicate the decision.
-    Returning no row for every missing or unauthorized case gives the service a
+    The internal-only voice_participation decision requires connect_voice and no
+    active moderation mute, independently of the role speak grant. It is not a
+    stored role permission. Returning no row for every missing or unauthorized
+    case gives the service a
     single non-discoverable 404 response while the database reads membership,
     ownership, permission, channel kind, and access version together.
     """
     access_conditions = [
         Server.suspended_at.is_(None),
         Server.deleted_at.is_(None),
-        _channel_access_filter(permission),
+        _channel_access_filter(
+            "connect_voice" if permission == "voice_participation" else permission
+        ),
     ]
-    if permission in _MEMBER_PERMISSIONS_RESTRICTED_WHILE_MUTED:
+    if (
+        permission in _MEMBER_PERMISSIONS_RESTRICTED_WHILE_MUTED
+        or permission == "voice_participation"
+    ):
         access_conditions.append(~_active_mute_exists())
     if server_id is not None:
         access_conditions.append(Server.id == server_id)
     if permission in ("send_messages", "manage_messages", "add_reactions"):
         access_conditions.append(Channel.kind == "text")
-    elif permission in ("connect_voice", "speak"):
+    elif permission in ("connect_voice", "speak", "voice_participation"):
         access_conditions.append(Channel.kind == "voice")
     statement = (
         select(
