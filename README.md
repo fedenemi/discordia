@@ -44,7 +44,9 @@ read-only endpoint for Communications and Notifications. It accepts either a
 single-channel request (`user_id`, `channel_id`, optional `server_id`, and
 optional `permission`) or a visibility page (`user_id`, required `server_id`,
 `limit`, optional `cursor`). Single-channel permissions are `view_channels`,
-`send_messages`, `connect_voice`, `speak`, `manage_messages`, and `add_reactions`.
+`send_messages`, `connect_voice`, `speak`, `manage_messages`, `add_reactions`, and
+internal-only `voice_participation`. The latter uses connection grants plus absence
+of a moderation mute, independently of speak. It is not a stored role permission.
 Communications subscription and history requests omit `server_id`; Servers derives it from the channel and, when
 supplied, enforces that it matches. Servers evaluates current membership,
 ownership, role grants, channel scope, and temporary moderation state for every

@@ -220,6 +220,7 @@ async def test_openapi_advertises_voice_decisions(client: AsyncClient) -> None:
         "speak",
         "manage_messages",
         "add_reactions",
+        "voice_participation",
     ]
     assert permission["default"] == "view_channels"
     assert "voice channel" in permission["description"]
@@ -229,7 +230,12 @@ async def test_openapi_advertises_voice_decisions(client: AsyncClient) -> None:
 @pytest.mark.parametrize("allowed", [True, False])
 @pytest.mark.parametrize(
     ("permission", "kind"),
-    [("connect_voice", "voice"), ("manage_messages", "text"), ("add_reactions", "text")],
+    [
+        ("connect_voice", "voice"),
+        ("voice_participation", "voice"),
+        ("manage_messages", "text"),
+        ("add_reactions", "text"),
+    ],
 )
 async def test_permission_decision_preserves_response_contract(
     client: AsyncClient, session_mock: AsyncMock, allowed: bool, permission: str, kind: str
