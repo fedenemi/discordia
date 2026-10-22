@@ -17,7 +17,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0004_merge_pin_identity_heads"
+EXPECTED_DATABASE_REVISION = "0005_two_factor_authentication"
 
 SCHEMA_READINESS_QUERY = """
     SELECT
@@ -32,7 +32,10 @@ SCHEMA_READINESS_QUERY = """
         AND to_regclass('public.identity_outbox') IS NOT NULL
         AND to_regclass('public.user_blocks') IS NOT NULL
         AND to_regclass('public.federated_identities') IS NOT NULL
-        AND to_regclass('public.federated_login_attempts') IS NOT NULL AS schema_ready
+        AND to_regclass('public.federated_login_attempts') IS NOT NULL
+        AND to_regclass('public.two_factor_configurations') IS NOT NULL
+        AND to_regclass('public.two_factor_recovery_codes') IS NOT NULL
+        AND to_regclass('public.two_factor_challenges') IS NOT NULL AS schema_ready
     """
 
 
