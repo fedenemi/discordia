@@ -92,6 +92,9 @@ export class WebVoiceRoom {
   private error?: string;
   private active = false;
   private started = false;
+  private canSpeak = true;
+  private captureVersion = 0;
+  private capturing = false;
   private timeout?: ReturnType<typeof setTimeout>;
   private events: Promise<void> = Promise.resolve();
   private seenSignalIds = new Set<string>();
@@ -113,8 +116,24 @@ export class WebVoiceRoom {
   }
 
   setMuted(muted: boolean): void {
-    if (this.active && this.status === 'joined')
-      this.microphoneState.setMuted(muted);
+    if (
+      !this.active ||
+      this.status !== 'joined' ||
+      (!muted && (!this.canSpeak || this.capturing))
+    )
+      return;
+    if (!muted && !this.microphone) {
+      void this.captureMicrophone()
+        .then(() => {
+          if (this.active && this.canSpeak)
+            this.microphoneState.setMuted(false);
+        })
+        .catch(() =>
+          this.fail('No pudimos abrir el micrófono. Volvé a entrar.'),
+        );
+      return;
+    }
+    this.microphoneState.setMuted(muted);
   }
 
   /**
@@ -136,41 +155,93 @@ export class WebVoiceRoom {
   async join(): Promise<void> {
     if (this.started) return;
     this.started = this.active = true;
-    if (
-      !navigator.mediaDevices?.getUserMedia ||
-      !globalThis.RTCPeerConnection
-    ) {
+    if (!globalThis.RTCPeerConnection) {
       this.fail('Este navegador no permite llamadas de voz.');
       return;
     }
-    this.update('microphone');
     this.activity.start();
-    try {
-      const microphone = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: false,
-      });
-      if (!this.active) {
-        microphone.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      this.microphone = microphone;
-      if (!this.microphoneState.prepare()) {
-        this.fail(
-          'El micrófono no está disponible. Revisá el dispositivo y reintentá.',
-        );
-        return;
-      }
-    } catch (error) {
-      this.fail(microphoneError(error));
-      return;
-    }
     try {
       await this.connect();
     } catch {
       this.fail(
         'No pudimos abrir la conexión de voz. Revisá tu sesión y reintentá.',
       );
+    }
+  }
+
+  /** Capture only after admission; late device results cannot revive revoked audio. */
+  private async captureMicrophone(): Promise<void> {
+    if (this.capturing || !this.active || !this.canSpeak) return;
+    this.capturing = true;
+    const version = this.captureVersion;
+    try {
+      try {
+        const microphone = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: false,
+        });
+        if (!this.active || !this.canSpeak || version !== this.captureVersion) {
+          microphone.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        this.microphone = microphone;
+        if (!this.microphoneState.prepare()) {
+          this.fail(
+            'El micrófono no está disponible. Revisá el dispositivo y reintentá.',
+          );
+          return;
+        }
+      } catch (error) {
+        if (this.active && this.canSpeak && version === this.captureVersion)
+          this.fail(microphoneError(error));
+        return;
+      }
+
+      if (!this.active || !this.canSpeak || version !== this.captureVersion)
+        return;
+      const track = this.microphone?.getAudioTracks()[0];
+      if (track)
+        for (const peer of this.peers.values()) {
+          const sender = peer.connection.getSenders()[0];
+          if (sender) await sender.replaceTrack(track);
+        }
+      this.emit();
+    } finally {
+      this.capturing = false;
+    }
+  }
+
+  /** Permission frames bypass queued negotiation so a pending capture is fenced immediately. */
+  private observePermission(event: VoiceEvent): void {
+    if (
+      event.type === 'voice_left' &&
+      event.participant_id === this.participantId
+    ) {
+      this.fail(leaveError(event.reason));
+      return;
+    }
+    if (event.type === 'error' && event.code === 'voice_forbidden') {
+      this.fail(serverError(event.code));
+      return;
+    }
+    const participant =
+      event.type === 'voice_joined' &&
+      event.request_id === this.joinRequestId &&
+      this.sameRoom(event)
+        ? event.participant
+        : event.type === 'voice_participants' && this.sameRoom(event)
+          ? event.participants.find(
+              (p) => p.participant_id === this.participantId,
+            )
+          : undefined;
+    if (!participant) return;
+    const canSpeak = participant.can_speak !== false;
+    if (canSpeak !== this.canSpeak) this.captureVersion += 1;
+    this.canSpeak = canSpeak;
+    this.microphoneState.setCanSpeak(canSpeak);
+    if (!canSpeak) {
+      this.microphone?.getTracks().forEach((track) => track.stop());
+      this.microphone = undefined;
     }
   }
 
@@ -215,6 +286,7 @@ export class WebVoiceRoom {
   private queueEvent(raw: unknown): void {
     const event = parseVoiceEvent(raw);
     if (!event) return;
+    this.observePermission(event);
     this.events = this.events
       .then(() => this.handle(event))
       .catch(() =>
@@ -223,11 +295,12 @@ export class WebVoiceRoom {
   }
 
   /** Transport readiness precedes room admission; neither grants a login session. */
-  private handleAdmission(event: VoiceEvent): boolean {
+  private async handleAdmission(event: VoiceEvent): Promise<boolean> {
     if (event.type === 'connected') {
       this.joinRequestId = crypto.randomUUID();
       this.send({
         type: 'voice_join',
+        supports_listen_only: true,
         request_id: this.joinRequestId,
         muted: this.microphoneState.snapshot.muted,
         server_id: this.options.serverId,
@@ -240,6 +313,8 @@ export class WebVoiceRoom {
       this.microphoneState.admitted(event.participant);
       this.participantId = event.participant.participant_id;
       this.participants = [event.participant];
+      if (this.canSpeak) await this.captureMicrophone();
+      if (!this.active) return true;
       if (this.microphone)
         this.activity.add(this.participantId, this.microphone);
       clearTimeout(this.timeout);
@@ -251,7 +326,7 @@ export class WebVoiceRoom {
   }
 
   private async handle(event: VoiceEvent): Promise<void> {
-    if (!this.active || this.handleAdmission(event)) return;
+    if (!this.active || (await this.handleAdmission(event))) return;
     if (event.type === 'voice_microphone_set') {
       this.microphoneState.accept(event);
     } else if (
@@ -341,6 +416,8 @@ export class WebVoiceRoom {
     this.microphone
       ?.getAudioTracks()
       .forEach((track) => connection.addTrack(track, this.microphone!));
+    if (!this.microphone)
+      connection.addTransceiver('audio', { direction: 'sendrecv' });
     connection.onicecandidate = ({ candidate }) => {
       if (!this.currentPeer(id, peer)) return;
       this.sendSignal(id, {
@@ -510,6 +587,7 @@ export class WebVoiceRoom {
 
   private stop(): void {
     this.active = false;
+    this.captureVersion += 1;
     this.activity.stop();
     this.microphoneState.close();
     clearTimeout(this.timeout);

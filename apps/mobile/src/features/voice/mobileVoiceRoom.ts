@@ -79,6 +79,9 @@ export class MobileVoiceRoom {
   private error?: string;
   private active = false;
   private started = false;
+  private canSpeak = true;
+  private captureVersion = 0;
+  private capturing = false;
   private timer?: ReturnType<typeof setTimeout>;
   private events: Promise<void> = Promise.resolve();
   private seenSignals = new Set<string>();
@@ -99,7 +102,21 @@ export class MobileVoiceRoom {
   }
 
   setMuted(muted: boolean): void {
-    if (this.active && this.status === 'joined') this.microphoneState.setMuted(muted);
+    if (
+      !this.active ||
+      this.status !== 'joined' ||
+      (!muted && (!this.canSpeak || this.capturing))
+    )
+      return;
+    if (!muted && !this.microphone) {
+      void this.captureMicrophone()
+        .then(() => {
+          if (this.active && this.canSpeak) this.microphoneState.setMuted(false);
+        })
+        .catch(() => this.fail('No pudimos abrir el micrófono. Volvé a entrar.'));
+      return;
+    }
+    this.microphoneState.setMuted(muted);
   }
 
   /**
@@ -118,53 +135,112 @@ export class MobileVoiceRoom {
     this.emit();
   }
 
-  /** Ask only after explicit join; denied permission never opens the socket. */
+  /** Authenticate explicit participation before requesting recording permission. */
   async join(): Promise<void> {
     if (this.started) return;
     this.started = this.active = true;
-    this.update('microphone');
+    try {
+      this.rtc = await import('react-native-webrtc');
+    } catch {
+      this.fail('Voz necesita la compilación nativa de Discordia.');
+      return;
+    }
+    if (!this.active) return;
+    try {
+      await this.connect();
+    } catch {
+      this.fail('No pudimos conectar. Revisá tu sesión y volvé a intentar.');
+    }
+  }
+
+  /** Capture only after admission; late device results cannot revive revoked audio. */
+  private async captureMicrophone(): Promise<void> {
+    if (this.capturing || !this.active || !this.canSpeak) return;
+    this.capturing = true;
+    const version = this.captureVersion;
+    try {
+      if (!(await this.requestRecordingPermission(version))) return;
+      if (!this.active || !this.canSpeak || version !== this.captureVersion) return;
+      try {
+        const stream = await this.rtc!.mediaDevices.getUserMedia({
+          audio: true,
+          video: false,
+        });
+        if (!this.active || !this.canSpeak || version !== this.captureVersion) {
+          this.releaseMicrophone(stream);
+          return;
+        }
+        this.microphone = stream;
+        if (!this.microphoneState.prepare()) {
+          this.fail(
+            'El micrófono no está disponible. Revisá el dispositivo y reintentá.',
+          );
+          return;
+        }
+      } catch {
+        if (this.active && this.canSpeak && version === this.captureVersion)
+          this.fail('No pudimos abrir el micrófono. Revisá el dispositivo y reintentá.');
+        return;
+      }
+
+      if (!this.active || !this.canSpeak || version !== this.captureVersion) return;
+      const track = this.microphone?.getAudioTracks()[0];
+      if (track)
+        for (const peer of this.peers.values()) {
+          const sender = peer.connection.getSenders()[0];
+          if (sender) await sender.replaceTrack(track);
+        }
+      this.emit();
+    } finally {
+      this.capturing = false;
+    }
+  }
+
+  /** Recording is separate from listening; a late permission dialog grants no new attempt. */
+  private async requestRecordingPermission(version: number): Promise<boolean> {
     try {
       const granted =
         Platform.OS !== 'android' ||
         (await PermissionsAndroid.request(
           PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
         )) === PermissionsAndroid.RESULTS.GRANTED;
-      if (!this.active) return;
-      if (!granted) {
+      if (!this.active || !this.canSpeak || version !== this.captureVersion) return false;
+      if (!granted)
         this.fail('Permití el micrófono en Ajustes de Android y volvé a intentar.');
-        return;
-      }
-      // Loading here lets other screens work in Expo Go; voice needs a native build.
-      this.rtc = await import('react-native-webrtc');
+      return granted;
     } catch {
-      this.fail(
-        'Voz necesita la compilación nativa de Discordia y permiso de micrófono.',
-      );
+      if (this.active && this.canSpeak && version === this.captureVersion)
+        this.fail('No pudimos solicitar el micrófono. Volvé a entrar.');
+      return false;
+    }
+  }
+
+  /** Permission frames bypass queued negotiation so a pending capture is fenced immediately. */
+  private observePermission(event: VoiceEvent): void {
+    if (event.type === 'voice_left' && event.participant_id === this.participantId) {
+      this.fail('Perdiste acceso a este canal de voz.');
       return;
     }
-    if (!this.active) return;
-    try {
-      const stream = await this.rtc.mediaDevices.getUserMedia({
-        audio: true,
-        video: false,
-      });
-      if (!this.active) {
-        this.releaseMicrophone(stream);
-        return;
-      }
-      this.microphone = stream;
-      if (!this.microphoneState.prepare()) {
-        this.fail('El micrófono no está disponible. Revisá el dispositivo y reintentá.');
-        return;
-      }
-    } catch {
-      this.fail('No pudimos abrir el micrófono. Revisá el dispositivo y reintentá.');
+    if (event.type === 'error' && event.code === 'voice_forbidden') {
+      this.fail(roomError(event.code));
       return;
     }
-    try {
-      await this.connect();
-    } catch {
-      this.fail('No pudimos conectar. Revisá tu sesión y volvé a intentar.');
+    const participant =
+      event.type === 'voice_joined' &&
+      event.request_id === this.joinRequestId &&
+      this.sameRoom(event)
+        ? event.participant
+        : event.type === 'voice_participants' && this.sameRoom(event)
+          ? event.participants.find(p => p.participant_id === this.participantId)
+          : undefined;
+    if (!participant) return;
+    const canSpeak = participant.can_speak !== false;
+    if (canSpeak !== this.canSpeak) this.captureVersion += 1;
+    this.canSpeak = canSpeak;
+    this.microphoneState.setCanSpeak(canSpeak);
+    if (!canSpeak) {
+      if (this.microphone) this.releaseMicrophone(this.microphone);
+      this.microphone = undefined;
     }
   }
 
@@ -196,17 +272,19 @@ export class MobileVoiceRoom {
   private queueEvent(raw: unknown): void {
     const event = parseVoiceEvent(raw);
     if (!event) return;
+    this.observePermission(event);
     this.events = this.events
       .then(() => this.handle(event))
       .catch(() => this.fail('No pudimos conectar el audio. Volvé a entrar.'));
   }
 
   /** Transport readiness precedes room admission; neither grants a login session. */
-  private handleAdmission(event: VoiceEvent): boolean {
+  private async handleAdmission(event: VoiceEvent): Promise<boolean> {
     if (event.type === 'connected' && !this.joinRequestId) {
       this.joinRequestId = randomUUID();
       this.send({
         type: 'voice_join',
+        supports_listen_only: true,
         request_id: this.joinRequestId,
         muted: this.microphoneState.snapshot.muted,
         server_id: this.options.serverId,
@@ -218,6 +296,8 @@ export class MobileVoiceRoom {
       this.microphoneState.admitted(event.participant);
       this.participantId = event.participant.participant_id;
       this.participants = [event.participant];
+      if (this.canSpeak) await this.captureMicrophone();
+      if (!this.active) return true;
       clearTimeout(this.timer);
       this.update('joined');
 
@@ -227,7 +307,7 @@ export class MobileVoiceRoom {
   }
 
   private async handle(event: VoiceEvent): Promise<void> {
-    if (!this.active || this.handleAdmission(event)) return;
+    if (!this.active || (await this.handleAdmission(event))) return;
     if (event.type === 'voice_microphone_set') {
       this.microphoneState.accept(event);
     } else if (
@@ -296,6 +376,7 @@ export class MobileVoiceRoom {
     this.microphone
       ?.getAudioTracks()
       .forEach(track => connection.addTrack(track, this.microphone!));
+    if (!this.microphone) connection.addTransceiver('audio', { direction: 'sendrecv' });
     connection.onicecandidate = (event: unknown) => {
       // The module's published declarations omit its vendored event base types.
       const { candidate } = event as unknown as { candidate: RTCIceCandidate | null };
@@ -468,6 +549,7 @@ export class MobileVoiceRoom {
   /** Stop capture and native peers too: socket closure cannot terminate peer media. */
   private stop(): void {
     this.active = false;
+    this.captureVersion += 1;
     this.microphoneState.close();
     clearTimeout(this.timer);
     for (const id of this.peers.keys()) this.removePeer(id);

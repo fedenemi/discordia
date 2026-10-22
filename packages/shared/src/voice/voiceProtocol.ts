@@ -3,6 +3,7 @@ export type VoiceParticipant = Readonly<{
   participant_id: string;
   user_id: string;
   muted?: boolean;
+  can_speak?: boolean;
 }>;
 
 export type VoiceSignal =
@@ -79,7 +80,8 @@ function participant(value: unknown): value is VoiceParticipant {
     record(value) &&
     id(value.participant_id) &&
     id(value.user_id) &&
-    (value.muted === undefined || typeof value.muted === 'boolean')
+    (value.muted === undefined || typeof value.muted === 'boolean') &&
+    (value.can_speak === undefined || typeof value.can_speak === 'boolean')
   );
 }
 

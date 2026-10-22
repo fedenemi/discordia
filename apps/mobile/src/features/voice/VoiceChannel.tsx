@@ -184,6 +184,9 @@ export function VoiceChannel(props: VoiceChannelProps) {
             onPress={join}
           />
         )}
+        {snapshot.microphone.canSpeak === false && (
+          <Text accessibilityRole="text">Solo escucha: tu rol no permite hablar.</Text>
+        )}
         {snapshot.microphone.announcement === 'error' && (
           <View style={call.feedback}>
             <Text accessibilityRole="alert" style={styles.error}>
@@ -242,7 +245,9 @@ function CallControls({
               snapshot.microphone.muted ? 'Reactivar micrófono' : 'Silenciar micrófono'
             }
             disabled={
-              snapshot.microphone.announcement === 'pending' && snapshot.microphone.muted
+              snapshot.microphone.canSpeak === false ||
+              (snapshot.microphone.announcement === 'pending' &&
+                snapshot.microphone.muted)
             }
             onPress={() => setMuted(!snapshot.microphone.muted)}
           />

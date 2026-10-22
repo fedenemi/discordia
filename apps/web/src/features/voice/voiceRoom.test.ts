@@ -49,6 +49,8 @@ class FakePeer {
   ontrack: ((event: RTCTrackEvent) => void) | null = null;
   onconnectionstatechange: (() => void) | null = null;
   addTrack = vi.fn();
+  addTransceiver = vi.fn();
+  getSenders = () => [{ replaceTrack: vi.fn().mockResolvedValue(undefined) }];
   addIceCandidate = vi.fn().mockResolvedValue(undefined);
   close = vi.fn();
   constructor() {
@@ -82,9 +84,9 @@ function createRoom(onChange: (state: VoiceRoomSnapshot) => void = vi.fn()) {
   return { room, onChange };
 }
 
-function joined(socket: FakeSocket, self = alice) {
+async function joined(socket: FakeSocket, self = alice, canSpeak = true) {
   socket.receive({ type: 'connected' });
-  return vi.waitFor(() => {
+  await vi.waitFor(() => {
     const request = socket.sent.find((item) => item.type === 'voice_join');
     expect(request).toBeDefined();
     socket.receive({
@@ -95,10 +97,12 @@ function joined(socket: FakeSocket, self = alice) {
       participant: {
         participant_id: self,
         user_id: server,
-        muted: request!.muted,
+        muted: canSpeak ? request!.muted : true,
+        can_speak: canSpeak,
       },
     });
   });
+  for (let i = 0; i < 30; i++) await Promise.resolve();
 }
 
 beforeEach(() => {
@@ -280,7 +284,7 @@ describe('Web voice room', () => {
     expect(socket.readyState).toBe(3);
   });
 
-  it('shows a microphone permission error without opening a socket', async () => {
+  it('requests the microphone only after admission and closes on capture denial', async () => {
     vi.spyOn(navigator.mediaDevices, 'getUserMedia').mockRejectedValue(
       new DOMException('denied', 'NotAllowedError'),
     );
@@ -289,9 +293,11 @@ describe('Web voice room', () => {
       states.push(state);
     });
     await room.join();
-    expect(states.at(-1)?.status).toBe('error');
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    await joined(sockets[0]);
+    await vi.waitFor(() => expect(states.at(-1)?.status).toBe('error'));
     expect(states.at(-1)?.error).toContain('micrófono');
-    expect(sockets).toHaveLength(0);
+    expect(sockets[0].readyState).toBe(3);
   });
 });
 
@@ -390,15 +396,15 @@ describe('Web departure races', () => {
     );
     const states: VoiceRoomSnapshot[] = [];
     const { room } = createRoom((state) => states.push(state));
-    const joining = room.join();
+    await room.join();
+    await joined(sockets[0]);
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
     room.leave();
     await room.join();
-    finish({
-      getTracks: () => [track],
-    } as unknown as MediaStream);
-    await joining;
-    expect(stopTrack).toHaveBeenCalledOnce();
-    expect(sockets).toHaveLength(0);
+    finish({ getTracks: () => [track] } as unknown as MediaStream);
+    await vi.waitFor(() => expect(stopTrack).toHaveBeenCalledOnce());
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0].readyState).toBe(3);
     expect(states.at(-1)?.status).toBe('left');
   });
 
@@ -576,8 +582,8 @@ it('applies a retained mute before joining again and refuses a missing track', a
     onChange: vi.fn(),
   });
   await room.join();
-  expect(track.enabled).toBe(false);
   await joined(sockets[0]);
+  expect(track.enabled).toBe(false);
   expect(sockets[0].sent[0]).toMatchObject({ type: 'voice_join', muted: true });
   room.close();
   const states: VoiceRoomSnapshot[] = [];
@@ -586,8 +592,9 @@ it('applies a retained mute before joining again and refuses a missing track', a
     getAudioTracks: () => [],
   } as unknown as MediaStream);
   await createRoom((state) => states.push(state)).room.join();
+  await joined(sockets[1]);
   expect(states.at(-1)?.status).toBe('error');
-  expect(sockets).toHaveLength(1);
+  expect(sockets).toHaveLength(2);
 });
 
 it('immediately remutes the browser track while an unmute ACK is pending', async () => {
@@ -678,4 +685,81 @@ it('mutes only the selected receiver, applies late tracks and forgets departed p
   expect(getActiveSession()).toBeDefined();
   room.setParticipantMuted(bob, true);
   expect(states.at(-1)!.locallyMutedParticipants.size).toBe(0);
+});
+
+it('joins listen-only without capture, receives audio and requires explicit capture after restoration', async () => {
+  const states: VoiceRoomSnapshot[] = [];
+  const { room } = createRoom((state) => states.push(state));
+  await room.join();
+  const socket = sockets[0];
+  await joined(socket, alice, false);
+  const roster = (can_speak: boolean) =>
+    socket.receive({
+      type: 'voice_participants',
+      server_id: server,
+      channel_id: channel,
+      participants: [
+        { participant_id: alice, user_id: server, muted: true, can_speak },
+        { participant_id: bob, user_id: channel },
+      ],
+    });
+  roster(false);
+  await vi.waitFor(() => expect(connections).toHaveLength(1));
+  expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+  expect(connections[0].addTransceiver).toHaveBeenCalledWith('audio', {
+    direction: 'sendrecv',
+  });
+  room.setMuted(false);
+  expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+  const incoming = { enabled: true, stop: vi.fn() };
+  const stream = {
+    getAudioTracks: () => [incoming],
+    getTracks: () => [incoming],
+  } as unknown as MediaStream;
+  connections[0].ontrack?.({ streams: [stream] } as unknown as RTCTrackEvent);
+  expect(incoming.enabled).toBe(true);
+  roster(true);
+  await vi.waitFor(() => expect(states.at(-1)?.microphone.canSpeak).toBe(true));
+  expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+  expect(states.at(-1)?.microphone.muted).toBe(true);
+  room.setMuted(false);
+  await vi.waitFor(() => expect(track.enabled).toBe(true));
+  await vi.waitFor(() =>
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce(),
+  );
+  roster(false);
+  expect(track.enabled).toBe(false);
+  expect(stopTrack).toHaveBeenCalled();
+  expect(incoming.enabled).toBe(true);
+  room.leave();
+});
+
+it('keeps listening when capture rejects after a role permission was withdrawn', async () => {
+  let reject!: (reason: Error) => void;
+  vi.mocked(navigator.mediaDevices.getUserMedia).mockReturnValueOnce(
+    new Promise((_, fail) => {
+      reject = fail;
+    }),
+  );
+  const states: VoiceRoomSnapshot[] = [];
+  const { room } = createRoom((state) => states.push(state));
+  await room.join();
+  const socket = sockets[0];
+  await joined(socket);
+  await vi.waitFor(() =>
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce(),
+  );
+  socket.receive({
+    type: 'voice_participants',
+    server_id: server,
+    channel_id: channel,
+    participants: [
+      { participant_id: alice, user_id: server, muted: true, can_speak: false },
+    ],
+  });
+  reject(new Error('retired capture'));
+  await vi.waitFor(() => expect(states.at(-1)?.status).toBe('joined'));
+  expect(states.at(-1)?.microphone.canSpeak).toBe(false);
+  expect(socket.readyState).toBe(1);
+  room.leave();
 });

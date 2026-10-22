@@ -250,3 +250,19 @@ it('never publishes queued microphone work after leaving', () => {
   expect(f.commands).toHaveLength(1);
   expect(f.track.enabled).toBe(false);
 });
+
+it('keeps a listener muted across a late unmute rejection and restored capability', () => {
+  const f = fixture(true);
+  f.control.setMuted(false);
+  const request = String(f.commands.at(-1)!.request_id);
+  f.control.setCanSpeak(false);
+  expect(f.track.enabled).toBe(false);
+  expect(f.control.handleError(request)).toBe(true);
+  f.control.accept(f.ack());
+  expect(f.control.snapshot.muted).toBe(true);
+  f.control.setMuted(false);
+  expect(f.track.enabled).toBe(false);
+  f.control.setCanSpeak(true);
+  expect(f.track.enabled).toBe(false);
+  expect(f.control.snapshot.muted).toBe(true);
+});
