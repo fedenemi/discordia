@@ -362,16 +362,27 @@ it('preserves confirmation across renewal of the same logical session', async ()
 
 it('retires a recovery read when navigation changes and preserves its UUID', async () => {
   const response = deferred<ServerDeletionOperation>();
+  const restored = deferred<string[]>();
   const h = services([id]);
+  h.store.read.mockReturnValue(restored.promise);
   h.adapter.deletion.status.mockReturnValue(response.promise);
   const current = setup(h);
+  expect(
+    screen.queryByRole('button', { name: 'Comprobar eliminación' }),
+  ).toBeNull();
+  expect(h.adapter.deletion.status).not.toHaveBeenCalled();
+  // Flush restored-card mounting, including the intent's passive mount effect,
+  // before clicking. DOM discovery alone can precede that lifecycle in jsdom.
+  await act(async () => restored.resolve([id]));
   fireEvent.click(
-    await screen.findByRole('button', { name: 'Comprobar eliminación' }),
+    screen.getByRole('button', { name: 'Comprobar eliminación' }),
   );
-  await waitFor(() =>
-    expect(h.adapter.deletion.status).toHaveBeenCalledTimes(1),
-  );
+  expect(h.adapter.deletion.status).toHaveBeenCalledTimes(1);
+  const [checkedId, signal] = h.adapter.deletion.status.mock.calls[0];
+  expect(checkedId).toBe(id);
+  expect(signal.aborted).toBe(false);
   current.select(otherId);
+  expect(signal.aborted).toBe(true);
   await act(async () => response.resolve(pending));
   expect(h.terminal).not.toHaveBeenCalled();
   expect(h.references.has(id)).toBe(true);
