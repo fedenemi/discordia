@@ -2,7 +2,7 @@
 
 Voice extends the existing authenticated `/ws` connection. Gateway's handshake
 identifies the user and login session; Communications asks Servers for current
-channel access: `connect_voice` and `speak` to join or signal, `view_channels` to
+channel access: `voice_participation` to join or signal, `speak` to transmit, `view_channels` to
 observe. Text commands and history are unchanged. Web and Android consume this same
 protocol; clients own microphones, peer connections and media.
 
@@ -12,7 +12,7 @@ All commands require a UUID `request_id` and reject unknown fields.
 
 | Type | Additional fields | Result |
 | --- | --- | --- |
-| `voice_join` | `server_id`, `channel_id` (UUIDs), optional `muted` (boolean) | `voice_joined`, then roster updates |
+| `voice_join` | `server_id`, `channel_id` (UUIDs), optional `muted` and `supports_listen_only` (strict booleans) | `voice_joined`, then roster updates |
 | `voice_set_microphone` | own `participant_id` (UUID), `muted` (boolean) | `voice_microphone_set`, then roster updates |
 | `voice_leave` | `participant_id` (UUID) | `voice_left`, including when already absent |
 | `voice_signal` | own `participant_id`, peer `target_id` (UUIDs), `signal` | Directed `voice_signal` at the peer; no delivery acknowledgement |
@@ -38,13 +38,13 @@ not media; do not store or log them. UUIDs and exact shapes are defined by
 
 | Type | Fields |
 | --- | --- |
-| `voice_joined` | `request_id`, `server_id`, `channel_id`, `participant: {participant_id, user_id, muted}` |
-| `voice_participants` | `server_id`, `channel_id`, `participants: [{participant_id, user_id, muted}]` |
-| `voice_microphone_set` | `request_id`, `channel_id`, `participant: {participant_id, user_id, muted}` |
+| `voice_joined` | `request_id`, `server_id`, `channel_id`, `participant: {participant_id, user_id, muted, can_speak}` |
+| `voice_participants` | `server_id`, `channel_id`, `participants: [{participant_id, user_id, muted, can_speak}]` |
+| `voice_microphone_set` | `request_id`, `channel_id`, `participant: {participant_id, user_id, muted, can_speak}` |
 | `voice_left` | `participant_id`, `reason`; `request_id` only for an explicit leave |
 | `voice_signal` | original `request_id`, `channel_id`, sender `participant_id`, `target_id`, `signal` |
 | `error` | `request_id`, `code`, safe `message` |
-| `voice_presence` | `server_id`, `channel_id`, `participants: [{participant_id, user_id, muted}]`; `request_id` on initial watch reply |
+| `voice_presence` | `server_id`, `channel_id`, `participants: [{participant_id, user_id, muted, can_speak}]`; `request_id` on initial watch reply |
 | `voice_unwatched` | `server_id`, `channel_id`, `reason`; `request_id` on explicit unwatch |
 
 Invalid commands have a null `request_id`; errors never echo raw input.
@@ -58,13 +58,13 @@ Codes are `invalid_voice_command`, `voice_forbidden`, `voice_unavailable`,
 Servers is the authority for temporary mutes. It publishes
 `servers.permissions_changed.v1` after creating or manually revoking a mute;
 Communications receives the event on each instance's durable revocation queue,
-validates its envelope, and rechecks current `connect_voice` and `speak` decisions.
+validates its envelope, and rechecks current `voice_participation` and `speak` decisions.
 The event is an invalidation hint, never an authorization lease: duplicate, delayed,
 or out-of-order messages cannot make a member admitted or muted locally. Natural
 expiry has no punctual event, so the next join, signal, or periodic maintenance check
 also rechecks Servers.
 
-If the current check denies access, Communications removes the matching local voice
+If the current participation check denies access, Communications removes the matching local voice
 participant and sends `voice_left` with `reason: "access_revoked"`; its peers receive
 the replacement roster. The authenticated WebSocket remains open, as do text and
 authorized observation capabilities. After an unmute or expiry, the client must send
@@ -183,7 +183,7 @@ target and channel fields, missing state, strings and numbers receive
 `invalid_voice_command`. The server derives identity and room from the socket.
 
 `voice_microphone_set` acknowledges `request_id`, `channel_id` and the full
-`participant: {participant_id, user_id, muted}` after publishing the process
+`participant: {participant_id, user_id, muted, can_speak}` after publishing the process
 snapshot. It confirms local acceptance, not peer delivery or physical silence.
 Room participants receive full `voice_participants` replacements; authorized
 observers receive full `voice_presence` replacements. `voice_joined` and all
@@ -206,3 +206,14 @@ field but do not expose controls; DIS-205 consumes the new command and ACK.
 Rollback also requires clients to omit `voice_join.muted` and stop the new command;
 old servers reject those inputs. No new configuration, migration or persistence is introduced. See
 [ADR 0005](adr/0005-own-microphone-state.md).
+
+## Listen-only participation
+
+Servers' internal voice_participation decision separates connection plus moderation
+from the role speak grant. A denied speak grant forces muted=true, preserves
+signaling/listening and rejects unmute as invalid_voice_command without eviction.
+Participant snapshots carry can_speak; restoration never unmutes automatically.
+See the [canonical listening contract](../../discordia-infra/docs/contracts/voice-listening-v1.md)
+for deployment order, strict broker-version replacement, rollback and media limits.
+
+Only clients declaring `supports_listen_only: true` may stay without speak; older clients preserve speak-required join and eviction. The flag never grants authority.

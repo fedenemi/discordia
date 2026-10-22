@@ -21,6 +21,7 @@ class VoiceJoin(VoiceModel):
     server_id: UUID
     channel_id: UUID
     muted: bool = Field(default=False, strict=True)
+    supports_listen_only: bool = Field(default=False, strict=True)
 
 
 class VoiceSetMicrophone(VoiceModel):
@@ -85,6 +86,7 @@ class Participant(VoiceModel):
     participant_id: UUID
     user_id: UUID
     muted: bool = Field(default=False, strict=True)
+    can_speak: bool = Field(default=True, strict=True)
 
 
 class Presence(VoiceModel):
