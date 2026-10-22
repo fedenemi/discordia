@@ -4,7 +4,7 @@
 
 Use `react-native-webrtc` with its Expo config plugin and a development build.
 Expo Go does not include this native module. Request Android microphone permission
-only on explicit join and capture audio only; block the plugin's camera permission.
+only after explicit join and speech-capable admission, and capture audio only; block the plugin's camera permission.
 Import the native module at join time so unavailable voice does not prevent other
 screens from loading.
 
@@ -48,3 +48,5 @@ See the [room protocol](../../../discordia-communications/docs/voice-protocol.md
 Explicit leave and pending-join cancellation use the lifecycle in
 [ADR 0014](0014-explicit-voice-departure.md), including immediate local shutdown
 and the distinction between local confirmation and remote roster convergence.
+
+Listen-only admission opens no recording permission or capture. The [canonical contract](../../../discordia-infra/docs/contracts/voice-listening-v1.md) defines capability updates, late-capture fencing and restoration.

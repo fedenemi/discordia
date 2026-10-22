@@ -1,13 +1,16 @@
 import { act } from 'react';
 import { expect, it } from 'vitest';
 import { ToastAndroid } from 'react-native';
-import { RoleError, type RolePermission } from '@discordia/shared';
+import { RoleError } from '@discordia/shared';
 import {
   deferred,
   role,
   serverId,
 } from '../../../../../packages/shared/src/roles/testFixtures';
-import { permissionLabels } from '../../../../../scripts/rolePermissionEditor.contract';
+import {
+  permissionLabels,
+  type EditableRolePermission as RolePermission,
+} from '../../../../../scripts/rolePermissionEditor.contract';
 import {
   click,
   control,

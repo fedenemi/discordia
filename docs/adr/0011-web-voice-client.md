@@ -9,7 +9,7 @@ The socket's `connected` event means transport readiness; Web sends `voice_join`
 and waits for `voice_joined` before treating the room as joined. Servers remains
 the authority for `connect_voice`.
 
-A person explicitly starts voice. Web requests microphone access, joins one room,
+A person explicitly starts voice. Web joins one room before requesting microphone access when speech is allowed,
 and creates one WebRTC connection per remote participant. The smaller temporary
 participant ID sends the offer; the other answers. ICE received before the remote
 description waits in that peer's queue, and repeated signal request IDs are ignored
@@ -48,10 +48,7 @@ The backend neither carries nor directly stops audio. See the Communications
 [room contract](../../../discordia-communications/docs/voice-protocol.md) and
 [transient-room decision](../../../discordia-communications/docs/adr/0003-transient-voice-rooms.md).
 
-This room contract checks `connect_voice`, not the separate `speak` permission.
-Enforcing microphone mute for roles without `speak` needs a future contract;
-Web must not present the current join check as permission to speak.
-
-Explicit leave and pending-join cancellation use the lifecycle in
-[ADR 0014](0014-explicit-voice-departure.md), including immediate local shutdown
-and the distinction between local confirmation and remote roster convergence.
+The [listening contract](../../../discordia-infra/docs/contracts/voice-listening-v1.md)
+now separates participation from speech. Role-denied speech joins without capture;
+capability loss stops outgoing tracks while preserving playback. Restoration stays
+muted until explicit action. Native and production audio remain separate evidence.

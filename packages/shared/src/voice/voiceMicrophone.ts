@@ -2,6 +2,7 @@ import type { VoiceEvent, VoiceParticipant } from './voiceProtocol';
 
 export type VoiceMicrophoneSnapshot = Readonly<{
   muted: boolean;
+  canSpeak?: boolean;
   trackAvailable: boolean;
   announcement: 'idle' | 'confirmed' | 'pending' | 'error';
   error?: string;
@@ -23,7 +24,7 @@ type Options = Readonly<{
  * rule across Web and Android. One request may be pending, with a ten-second
  * deadline. Local mute stays available during pending unmute; its announcement
  * follows that request. A failed announcement never reverses the local choice.
- * Rosters describe other participants; only a matching ACK settles our command.
+ * Rosters may revoke speech capability; only a matching ACK settles our command.
  */
 export class VoiceMicrophone {
   private state: VoiceMicrophoneSnapshot;
@@ -52,6 +53,7 @@ export class VoiceMicrophone {
 
   admitted(participant: VoiceParticipant): void {
     this.participant = participant;
+    this.setCanSpeak(participant.can_speak !== false);
     this.state = {
       ...this.state,
       announcement:
@@ -63,6 +65,26 @@ export class VoiceMicrophone {
     };
   }
 
+  /** Apply provider capability without letting restoration enable capture. */
+  setCanSpeak(canSpeak: boolean): void {
+    const wasDenied = this.state.canSpeak === false;
+    if (!canSpeak) {
+      clearTimeout(this.timer);
+      this.requestId = undefined;
+      this.announcedMuted = undefined;
+      for (const track of this.options.getTracks()) track.enabled = false;
+    }
+    this.state = {
+      ...this.state,
+      canSpeak,
+      muted: !canSpeak || wasDenied ? true : this.state.muted,
+      announcement:
+        !canSpeak || wasDenied ? 'confirmed' : this.state.announcement,
+      error: !canSpeak || wasDenied ? undefined : this.state.error,
+    };
+    this.options.onChange();
+  }
+
   /**
    * Disable/enable live outgoing tracks first, then publish an absolute state.
    * Repeating the same state after an uncertain ACK is safe. Never stop tracks
@@ -70,9 +92,19 @@ export class VoiceMicrophone {
    * cycle. Incoming tracks and peer negotiation are untouched.
    */
   setMuted(muted: boolean): void {
-    if (!this.participant || (this.requestId && !muted)) return;
+    if (
+      !this.participant ||
+      (this.requestId && !muted) ||
+      (!muted && this.state.canSpeak === false)
+    )
+      return;
     if (!this.applyTracks(muted)) return;
-    this.state = { muted, trackAvailable: true, announcement: 'pending' };
+    this.state = {
+      ...this.state,
+      muted,
+      trackAvailable: true,
+      announcement: 'pending',
+    };
     if (this.requestId) {
       this.options.onChange();
       return;
@@ -185,6 +217,8 @@ export class VoiceMicrophone {
 export function voiceMicrophoneFeedback(
   state: VoiceMicrophoneSnapshot,
 ): string {
+  if (state.canSpeak === false)
+    return 'Solo escucha: tu rol no permite hablar.';
   if (!state.trackAvailable) return state.error ?? 'Micrófono no disponible.';
   const local = state.muted ? 'Micrófono silenciado.' : 'Micrófono activo.';
   if (state.announcement === 'pending') return `${local} Avisando a los demás…`;

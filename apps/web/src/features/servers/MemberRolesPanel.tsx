@@ -757,6 +757,7 @@ const permissions = {
   connect_voice: 'Conectarse a voz',
   create_invites: 'Crear invitaciones',
   manage_channels: 'Gestionar canales',
+  add_reactions: 'Reaccionar a mensajes',
   manage_messages: 'Gestionar mensajes',
   manage_roles: 'Gestionar roles',
   send_messages: 'Enviar mensajes',

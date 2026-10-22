@@ -1,5 +1,5 @@
 import {
-  ROLE_PERMISSION_VALUES,
+  ROLE_PERMISSION_READ_VALUES,
   RoleError,
   type RoleMember,
   type RolePermission,
@@ -39,7 +39,7 @@ function isCanonicalUuid(value: unknown): value is string {
 }
 
 function isPermission(value: unknown): value is RolePermission {
-  return ROLE_PERMISSION_VALUES.includes(value as RolePermission);
+  return ROLE_PERMISSION_READ_VALUES.includes(value as RolePermission);
 }
 
 function invalidResponse(): never {
@@ -127,6 +127,10 @@ function parseEligibility(
   for (const permission of ELIGIBILITY_PERMISSIONS) {
     if (typeof value[permission] !== 'boolean') return invalidResponse();
     eligibility[permission] = value[permission] as boolean;
+  }
+  if ('add_reactions' in value) {
+    if (typeof value.add_reactions !== 'boolean') return invalidResponse();
+    eligibility.add_reactions = value.add_reactions;
   }
   return eligibility;
 }
