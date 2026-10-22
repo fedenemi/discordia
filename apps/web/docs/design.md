@@ -568,3 +568,14 @@ Reduced motion skips both sequences; changing it or leaving the route cancels
 pending presentation work. Generic entrances do not restart when assembly ends.
 
 `src/motion.css` owns 160 ms control feedback, 300 ms surface entrances and 320 ms native-dialog drawer transitions with a decelerating cubic-bezier curve. Hover effects use fine-pointer media queries; active controls compress gently. Message arrivals fade without shifting their measured position. Dialog dismissal retains native focus/Escape behavior. `prefers-reduced-motion` disables decorative movement, delays and transitions immediately. Do not add continuous idle animations, animate layout dimensions, or rekey feature owners to replay motion.
+
+## Channel topic visibility
+
+Text and voice channel headers display the topic from the existing authorized
+server snapshot. Empty topics add no placeholder. Topic text wraps without
+truncation and retains line breaks; editing presentation does not replace the
+message connection or voice attempt.
+
+The account footer uses the own-profile photo with the existing user-outline
+fallback for missing or failed images. A successful profile save refreshes account
+presentation even when only the avatar changes, without replacing workspace owners.

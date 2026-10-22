@@ -621,6 +621,7 @@ export function ChannelRoute({
           serverId={serverId}
           channelId={channelId}
           channelName={channel.name}
+          channelTopic={channel.topic}
           back={back}
         />
       </>

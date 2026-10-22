@@ -428,3 +428,25 @@ it('joins summaries by user ID and refreshes cards without replacing the voice a
   expect(attempt.leave).not.toHaveBeenCalled();
   expect(attempt.close).not.toHaveBeenCalled();
 });
+
+it('renders updated voice topics without replacing the active attempt', () => {
+  const show = (topic?: string) => (
+    <VoiceChannel
+      serverId="server"
+      channelId="channel"
+      serverName="Servidor"
+      channelName="Sala"
+      channelTopic={topic}
+      refreshSession={back}
+    />
+  );
+  const view = render(show('Escuchamos música'));
+  expect(screen.getByText('Escuchamos música')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+  view.rerender(show('Nuevo tema'));
+  expect(screen.getByText('Nuevo tema')).toBeInTheDocument();
+  expect(runtime.attempts).toHaveLength(1);
+  expect(runtime.attempts[0].leave).not.toHaveBeenCalled();
+  view.rerender(show());
+  expect(view.container.querySelector('.channel-topic')).toBeNull();
+});

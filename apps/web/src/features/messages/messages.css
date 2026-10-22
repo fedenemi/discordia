@@ -45,6 +45,11 @@
 .messages-heading p {
   margin: 0;
 }
+.channel-topic {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--color-muted);
+}
 .messages-status {
   flex: 0 0 auto;
   margin-top: 0;

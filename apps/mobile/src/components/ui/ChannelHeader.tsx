@@ -1,25 +1,29 @@
 import type { ReactNode } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Icon, IconButton } from './Icon';
 import { theme } from './theme';
 
-export function ChannelHeader({
-  action,
-  name,
-  server,
-  voice = false,
-  status,
-  connected,
-  back,
-}: {
+type Props = {
   action?: ReactNode;
   name: string;
+  topic?: string;
   server?: string;
   voice?: boolean;
   status?: string;
   connected?: boolean;
   back: () => void;
-}) {
+};
+
+export function ChannelHeader({
+  action,
+  name,
+  topic,
+  server,
+  voice = false,
+  status,
+  connected,
+  back,
+}: Props) {
   return (
     <View style={s.header} accessibilityLabel={`Canal ${voice ? '' : '#'}${name}`}>
       <IconButton
@@ -36,6 +40,11 @@ export function ChannelHeader({
           <Text numberOfLines={1} style={s.server}>
             {server}
           </Text>
+        )}
+        {topic && (
+          <ScrollView accessibilityLabel="Tema del canal" style={s.topicRegion}>
+            <Text style={s.topic}>{topic}</Text>
+          </ScrollView>
         )}
       </View>
       {action}
@@ -64,6 +73,8 @@ const s = StyleSheet.create({
   identity: { flex: 1, minWidth: 0, gap: 2, paddingVertical: 8 },
   title: { color: theme.colors.text, fontSize: 16, fontWeight: '700' },
   server: { color: theme.colors.muted, fontSize: 11 },
+  topicRegion: { maxHeight: 96, flexGrow: 0 },
+  topic: { color: theme.colors.muted, fontSize: 12, flexShrink: 1 },
   status: {
     color: theme.colors.muted,
     fontSize: 10,

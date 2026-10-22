@@ -182,12 +182,14 @@ export function App({
   ownershipTransfersAdapter,
   messageSearchReader,
 }: AppProps) {
+  const [profileRevision, setProfileRevision] = useState(0);
   const summaryUpdater = useMemo<ProfileUpdater | undefined>(
     () =>
       profileUpdater &&
       (async (input) => {
         const profile = await profileUpdater(input);
         refreshProfileSummaries(true);
+        setProfileRevision((revision) => revision + 1);
         return profile;
       }),
     [profileUpdater],
@@ -207,8 +209,8 @@ export function App({
     consumeRecoveryCredentials(),
   );
   const auth = useSessionLifecycle(logout, refreshSession, navigate);
-  // The rail stays mounted under Profile, so refresh its cached account label
-  // when saving a new name updates the existing session presentation identity.
+  // Refresh account presentation after every successful save, including avatar-only
+  // edits. Changing the reader retires stale reads without rekeying voice owners.
   const displayName = auth.user?.displayName;
   const workspaceProfileReader = useMemo<ProfileReader | undefined>(
     () =>
@@ -218,7 +220,7 @@ export function App({
           ...user,
           displayName: displayName ?? user.displayName,
         })),
-    [profileReader, displayName],
+    [profileReader, displayName, profileRevision],
   );
   // Keep only presentation navigation across Profile; a different login must
   // never inherit another session's selected community.
@@ -297,7 +299,7 @@ export function App({
       <>
         <ServersScreen
           active={route === '/home'}
-          key={auth.sessionKey}
+          key={`workspace:${auth.sessionKey}`}
           user={auth.user}
           initialServerId={workspace.current.server}
           rememberServer={(id) => {
@@ -324,7 +326,7 @@ export function App({
           messageSearchReader={messageSearchReader}
         />
         <ProfileScreen
-          key={auth.sessionKey}
+          key={`profile:${auth.sessionKey}`}
           open={route === '/profile'}
           onBack={closeProfile}
           initialEditing={window.location.hash === '#edit-profile'}
