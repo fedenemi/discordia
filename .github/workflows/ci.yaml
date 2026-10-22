@@ -118,11 +118,20 @@ jobs:
           bash scripts/prepare-users-auth-keypair.sh generate .secrets/auth/users-test
 
       - name: Start integration dependencies
+        id: integration_dependencies
         run: |
           docker compose --env-file .env.test.example -f compose.test.yaml \
             up --detach --wait \
             users-db-test servers-db-test notifications-db-test \
             communications-db-test rabbitmq-test mailpit-test
+
+      - name: Report MongoDB startup failure before cleanup
+        if: failure() && steps.integration_dependencies.outcome == 'failure'
+        run: |
+          # Record the host compatibility boundary without dumping environment values.
+          uname -r
+          docker compose --env-file .env.test.example -f compose.test.yaml \
+            logs --no-color --tail 160 communications-db-test
 
       - name: Bootstrap integration database roles
         run: |
