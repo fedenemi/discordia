@@ -71,6 +71,8 @@ class FakePeer {
   onicecandidate?: (event: unknown) => void;
   onconnectionstatechange?: () => void;
   addTrack = vi.fn();
+  addTransceiver = vi.fn();
+  getSenders = () => [{ replaceTrack: vi.fn().mockResolvedValue(undefined) }];
   addIceCandidate = vi.fn().mockResolvedValue(undefined);
   createOffer = vi.fn().mockResolvedValue({ type: 'offer', sdp: 'offer-sdp' });
   createAnswer = vi.fn().mockResolvedValue({ type: 'answer', sdp: 'answer-sdp' });
@@ -117,10 +119,10 @@ function createRoom() {
 }
 
 async function settle() {
-  for (let i = 0; i < 12; i++) await Promise.resolve();
+  for (let i = 0; i < 40; i++) await Promise.resolve();
 }
 
-async function admit(self = alice) {
+async function admit(self = alice, canSpeak = true) {
   const socket = sockets.at(-1)!;
   socket.receive({ type: 'connected' });
   await settle();
@@ -129,7 +131,12 @@ async function admit(self = alice) {
     request_id: socket.sent[0].request_id,
     server_id: server,
     channel_id: channel,
-    participant: { participant_id: self, user_id: alice, muted: socket.sent[0].muted },
+    participant: {
+      participant_id: self,
+      user_id: alice,
+      muted: canSpeak ? socket.sent[0].muted : true,
+      can_speak: canSpeak,
+    },
   });
   await settle();
   return socket;
@@ -209,7 +216,7 @@ describe('Android voice room', () => {
     const { room, states } = createRoom();
     expect(native.permission).not.toHaveBeenCalled();
     await room.join();
-    expect(native.capture).toHaveBeenCalledWith({ audio: true, video: false });
+    expect(native.capture).not.toHaveBeenCalled();
     expect(sockets[0].url).toBe('wss://gateway.example.test/ws');
     expect(sockets[0].options).toEqual({
       headers: { Authorization: 'Bearer memory-access' },
@@ -221,18 +228,20 @@ describe('Android voice room', () => {
     expect(states.at(-1)?.status).toBe('connecting');
     await admit();
     expect(states.at(-1)?.status).toBe('joined');
+    expect(native.capture).toHaveBeenCalledWith({ audio: true, video: false });
     expect(sockets[0].sent.filter(command => command.type === 'voice_join')).toHaveLength(
       1,
     );
   });
 
-  it('does not open capture or a socket after microphone denial', async () => {
+  it('does not capture and closes the admitted socket after microphone denial', async () => {
     native.permission.mockResolvedValueOnce('never_ask_again');
     const { room, states } = createRoom();
     await room.join();
+    await admit();
     expect(states.at(-1)?.error).toContain('Ajustes');
     expect(native.capture).not.toHaveBeenCalled();
-    expect(sockets).toHaveLength(0);
+    expect(sockets[0].readyState).toBe(3);
   });
 
   it('ignores a permission granted after leaving', async () => {
@@ -243,12 +252,14 @@ describe('Android voice room', () => {
       }),
     );
     const { room } = createRoom();
-    const joining = room.join();
+    await room.join();
+    const admitting = admit();
+    await vi.waitFor(() => expect(grant).toBeTypeOf('function'));
     room.close();
     grant('granted');
-    await joining;
+    await admitting;
     expect(native.capture).not.toHaveBeenCalled();
-    expect(sockets).toHaveLength(0);
+    expect(sockets[0].readyState).toBe(3);
   });
 
   it('stops and releases capture that completes after leaving', async () => {
@@ -259,14 +270,16 @@ describe('Android voice room', () => {
       }),
     );
     const { room } = createRoom();
-    const joining = room.join();
+    await room.join();
+    const admitting = admit();
     await vi.waitFor(() => expect(native.capture).toHaveBeenCalled());
     room.close();
     capture(stream);
-    await joining;
+    await admitting;
+    await vi.waitFor(() => expect(stream.release).toHaveBeenCalledOnce());
     expect(track.stop).toHaveBeenCalledOnce();
     expect(stream.release).toHaveBeenCalledOnce();
-    expect(sockets).toHaveLength(0);
+    expect(sockets[0].readyState).toBe(3);
   });
 
   it('refreshes a nearly expired session before sending the handshake', async () => {
@@ -295,7 +308,7 @@ describe('Android voice room', () => {
     finish();
     await joining;
     expect(sockets).toHaveLength(0);
-    expect(track.stop).toHaveBeenCalledOnce();
+    expect(track.stop).not.toHaveBeenCalled();
   });
 
   it('offers once on eventual rosters and translates queued ICE after the answer', async () => {
@@ -401,7 +414,7 @@ describe('Android voice room', () => {
     await second.room.join();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(second.states.at(-1)?.error).toContain('no respondió');
-    expect(track.stop).toHaveBeenCalledTimes(2);
+    expect(native.capture).not.toHaveBeenCalled();
   });
 });
 
@@ -523,8 +536,8 @@ it('starts a fresh native participation muted and refuses ended capture', async 
   });
   rooms.push(room);
   await room.join();
-  expect(track.enabled).toBe(false);
   const socket = await admit();
+  expect(track.enabled).toBe(false);
   expect(socket.sent[0]).toMatchObject({ type: 'voice_join', muted: true });
   track.readyState = 'ended';
   room.setMuted(false);
@@ -603,4 +616,49 @@ it('locally silences one native receiver without signaling, and resets on depart
   expect(getActiveSession()).toBeDefined();
   room.setParticipantMuted(bob, true);
   expect(states.at(-1)!.locallyMutedParticipants.size).toBe(0);
+});
+
+it('listens without recording permission and keeps signaling while speak is denied', async () => {
+  const { room, states } = createRoom();
+  await room.join();
+  const socket = await admit(alice, false);
+  await roster(socket);
+  expect(states.at(-1)?.status).toBe('joined');
+  expect(native.permission).not.toHaveBeenCalled();
+  expect(native.capture).not.toHaveBeenCalled();
+  expect(peers[0].addTransceiver).toHaveBeenCalledWith('audio', {
+    direction: 'sendrecv',
+  });
+  room.setMuted(false);
+  expect(native.capture).not.toHaveBeenCalled();
+  expect(socket.sent.some(command => command.type === 'voice_signal')).toBe(true);
+  room.leave();
+});
+
+it('ignores a failed native capture after speech capability is withdrawn', async () => {
+  let reject!: (reason: Error) => void;
+  native.capture.mockReturnValueOnce(
+    new Promise((_, fail) => {
+      reject = fail;
+    }),
+  );
+  const { room, states } = createRoom();
+  await room.join();
+  const admitting = admit();
+  await vi.waitFor(() => expect(native.capture).toHaveBeenCalledOnce());
+  const socket = sockets[0];
+  socket.receive({
+    type: 'voice_participants',
+    server_id: server,
+    channel_id: channel,
+    participants: [
+      { participant_id: alice, user_id: alice, muted: true, can_speak: false },
+    ],
+  });
+  reject(new Error('retired capture'));
+  await admitting;
+  await vi.waitFor(() => expect(states.at(-1)?.status).toBe('joined'));
+  expect(socket.readyState).toBe(1);
+  expect(states.at(-1)?.microphone.canSpeak).toBe(false);
+  room.leave();
 });

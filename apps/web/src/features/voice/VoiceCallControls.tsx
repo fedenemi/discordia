@@ -76,7 +76,10 @@ export function MicrophoneButton({ state, setMuted }: MicrophoneProps) {
         aria-label={label}
         title={label}
         aria-pressed={muted}
-        disabled={state.microphone.announcement === 'pending' && muted}
+        disabled={
+          state.microphone.canSpeak === false ||
+          (state.microphone.announcement === 'pending' && muted)
+        }
         onClick={() => setMuted(!muted)}
       >
         <VoiceIcon kind="microphone" off={muted} />
@@ -86,6 +89,14 @@ export function MicrophoneButton({ state, setMuted }: MicrophoneProps) {
 }
 
 export function MicrophoneFeedback({ state, setMuted }: MicrophoneProps) {
+  if (state.microphone.canSpeak === false)
+    return <p role="status">Solo escucha: tu rol no permite hablar.</p>;
+  if (
+    !state.microphone.trackAvailable &&
+    state.microphone.muted &&
+    state.microphone.announcement !== 'error'
+  )
+    return <p role="status">Activá el micrófono para hablar.</p>;
   if (
     state.microphone.announcement !== 'error' &&
     state.microphone.trackAvailable
