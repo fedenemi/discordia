@@ -97,6 +97,9 @@ Application clients must use the gateway.
 | Login | `http://127.0.0.1:8000/api/v1/users/sessions` | `http://127.0.0.1:18000/api/v1/users/sessions` |
 | PIN enrollment | `http://127.0.0.1:8000/api/v1/users/me/pin-credentials` | `http://127.0.0.1:18000/api/v1/users/me/pin-credentials` |
 | PIN login | `http://127.0.0.1:8000/api/v1/users/sessions/pin` | `http://127.0.0.1:18000/api/v1/users/sessions/pin` |
+| 2FA state | `http://127.0.0.1:8000/api/v1/users/me/two-factor` | `http://127.0.0.1:18000/api/v1/users/me/two-factor` |
+| TOTP setup | `http://127.0.0.1:8000/api/v1/users/me/two-factor/totp` | `http://127.0.0.1:18000/api/v1/users/me/two-factor/totp` |
+| 2FA login | `http://127.0.0.1:8000/api/v1/users/sessions/two-factor` | `http://127.0.0.1:18000/api/v1/users/sessions/two-factor` |
 | Refresh | `http://127.0.0.1:8000/api/v1/users/sessions/refresh` | `http://127.0.0.1:18000/api/v1/users/sessions/refresh` |
 | Logout | `http://127.0.0.1:8000/api/v1/users/sessions/current` | `http://127.0.0.1:18000/api/v1/users/sessions/current` |
 | User blocks | `http://127.0.0.1:8000/api/v1/users/me/blocks` | `http://127.0.0.1:18000/api/v1/users/me/blocks` |
@@ -180,6 +183,33 @@ storage/UI belong to later DIS-19 subissues; until those are integrated, the dir
 URLs are for diagnostics and service tests only. No new environment variable or
 dependency is required. The security and concurrency rationale is in
 [ADR 0012](docs/adr/0012-device-bound-pin-authentication.md).
+
+## TOTP two-factor authentication
+
+An authenticated user starts a ten-minute pending enrollment with
+`POST /api/v1/users/me/two-factor/totp`. Users returns an `otpauth://` provisioning
+URI; Web or Android renders the QR image. The seed remains encrypted in PostgreSQL
+and does not affect login until `POST /api/v1/users/me/two-factor/totp/confirmation`
+accepts a current six-digit code. Confirmation activates TOTP and returns ten random
+recovery codes exactly once. Only their SHA-256 digests remain in the database.
+
+When 2FA is active, a valid email/password request to `POST /api/v1/users/sessions`
+returns `202` with a five-minute opaque challenge and no access or refresh credential.
+`POST /api/v1/users/sessions/two-factor` accepts that challenge with exactly one TOTP
+or recovery code. Success consumes the challenge and creates the ordinary session in
+one transaction. Recovery-code consumption is part of that transaction, and the last
+accepted TOTP counter prevents replay. Five wrong codes consume the challenge and
+require a fresh password login. Existing sessions are not revoked when 2FA is enabled
+or disabled.
+
+`DELETE /api/v1/users/me/two-factor` requires the current password and removes the
+configuration, remaining recovery codes, and outstanding challenges. Configure
+`TWO_FACTOR_ENABLED`, `TWO_FACTOR_ENCRYPTION_KEY_ID`, and a dedicated 32-byte
+Base64URL `TWO_FACTOR_ENCRYPTION_KEY` before exposing these routes. Never reuse the
+recovery envelope or JWT key. Apply migration `0005_two_factor_authentication`; its
+downgrade destroys every 2FA configuration and recovery code. The complete request,
+response, and error contract is in [Two-factor authentication](docs/two-factor-authentication.md),
+with security rationale in [ADR 0013](docs/adr/0013-totp-challenges-and-recovery-codes.md).
 
 ## Administrative account suspension
 

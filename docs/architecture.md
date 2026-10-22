@@ -19,6 +19,8 @@ capability packages are:
   delivery, and account/session locking persistence; and
 - `pin`: device credential enrollment, numeric PIN verification, per-installation
   lockout, and standard native-session establishment;
+- `two_factor`: encrypted TOTP enrollment, password-login challenges, one-time
+  recovery codes, and atomic standard-session establishment;
 - `recovery`: request acceptance, protected-delivery preparation, transport, schemas,
   and reset/outbox persistence; and
 - `administration`: staff-authorized global account-state transitions, starting with
@@ -150,6 +152,38 @@ Multiple installation credentials may coexist and one device's failures do not l
 the others. Device inventory, remote credential removal, hardware attestation, Web PIN
 access, Gateway route exposure and Android presentation remain outside this Users
 subissue. See [ADR 0012](adr/0012-device-bound-pin-authentication.md).
+
+## TOTP challenges and recovery codes
+
+`identity/two_factor` owns the account's optional TOTP configuration and the proof
+between password verification and session creation. A configuration is either pending
+with a ten-minute expiry or active with a confirmation time and last accepted TOTP
+counter. The TOTP seed is encrypted with account-bound AES-256-GCM and a dedicated
+runtime key. Recovery codes contain 128 random bits; only their SHA-256 digests are
+stored, because Users never needs to recover their plaintext.
+
+Password login reads active state with the account snapshot and rechecks it while
+locking the account. An active configuration changes the transaction outcome: it
+inserts a digest-only five-minute challenge with the requested refresh delivery and
+does not insert a session. The challenge is the opaque, one-time proof that the
+password already succeeded and records the security version that was proven. Password
+reset, suspension, or another intervening security transition therefore invalidates
+it. Pending enrollment never changes login.
+
+Second-factor verification resolves the challenge owner without locking, then locks
+account, challenge, configuration, and a matching recovery-code row in that order.
+A winning transaction consumes the challenge, advances the TOTP replay counter or
+consumes the recovery code, and inserts the normal session together. A concurrent
+attempt therefore cannot reuse either proof. Wrong codes increment a persistent
+per-challenge counter; the fifth consumes the challenge without creating a session.
+Expired, stale, exhausted, or already-consumed challenges fail closed.
+
+Disabling verifies the current password outside the transaction, then locks and
+rechecks the unchanged account before deleting all 2FA state. It deliberately leaves
+existing sessions intact. TOTP does not apply to Google or PIN login in this scope.
+Gateway routing, client QR rendering, and Web/Android interaction remain with their
+owning repositories. See [the HTTP contract](two-factor-authentication.md) and
+[ADR 0013](adr/0013-totp-challenges-and-recovery-codes.md).
 
 ## Administrative account suspension
 

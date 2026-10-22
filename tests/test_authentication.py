@@ -10,6 +10,8 @@ from app.modules.identity.sessions.login import (
     InvalidCredentialsError,
     LoginCommand,
     LoginService,
+    OpaqueCredential,
+    PendingTwoFactorChallenge,
     RefreshCredential,
 )
 
@@ -26,6 +28,7 @@ class FakeLoginUnitOfWork:
         )
         self.requested_emails: list[str] = []
         self.pending_sessions = []
+        self.pending_challenges = []
         self.commits = 0
         self.rollbacks = 0
         self.transaction_open = False
@@ -53,6 +56,9 @@ class FakeLoginUnitOfWork:
     def add_session(self, new_session) -> None:
         self.pending_sessions.append(new_session)
 
+    def add_two_factor_challenge(self, challenge) -> None:
+        self.pending_challenges.append(challenge)
+
 
 class RecordingVerifier:
     def __init__(self, result: bool, assertion: Callable[[], None] | None = None) -> None:
@@ -70,6 +76,11 @@ class RecordingVerifier:
 class FixedRefreshCredentialIssuer:
     def issue(self) -> RefreshCredential:
         return RefreshCredential(client_value="refresh-token", lookup_key=b"h" * 32)
+
+
+class FixedChallengeIssuer:
+    def issue(self) -> OpaqueCredential:
+        return OpaqueCredential(client_value="challenge", lookup_key=b"c" * 32)
 
 
 class FixedAccessTokenIssuer:
@@ -99,6 +110,7 @@ def build_login_service(unit_of_work, verifier, authentication_time: datetime) -
         refresh_credential_issuer=FixedRefreshCredentialIssuer(),
         access_token_issuer=FixedAccessTokenIssuer(authentication_time + timedelta(minutes=15)),
         session_ttl_seconds=604800,
+        challenge_issuer=FixedChallengeIssuer(),
         clock=lambda: authentication_time,
     )
 
@@ -123,6 +135,28 @@ async def test_valid_credentials_commit_one_session_from_normalized_email() -> N
     assert established.refresh_token == "refresh-token"
     assert unit_of_work.commits == 1
     assert unit_of_work.rollbacks == 0
+
+
+async def test_active_two_factor_commits_challenge_without_creating_session() -> None:
+    now = datetime(2026, 9, 10, tzinfo=UTC)
+    account = authentication_candidate(two_factor_enabled=True)
+    unit_of_work = FakeLoginUnitOfWork(account)
+
+    result = await build_login_service(unit_of_work, RecordingVerifier(True), now).establish(
+        LoginCommand(
+            email="user@example.test",
+            password="correct-password",
+            refresh_token_delivery="cookie",
+        )
+    )
+
+    assert isinstance(result, PendingTwoFactorChallenge)
+    assert result.challenge == "challenge"
+    assert result.expires_at == now + timedelta(minutes=5)
+    assert unit_of_work.pending_sessions == []
+    assert len(unit_of_work.pending_challenges) == 1
+    assert unit_of_work.pending_challenges[0].authenticated_security_version == 1
+    assert unit_of_work.pending_challenges[0].refresh_token_delivery == "cookie"
 
 
 @pytest.mark.parametrize(

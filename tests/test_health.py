@@ -103,12 +103,21 @@ def test_readyz_returns_ok_and_terminates_probe_connection(
 
 
 def test_readiness_requires_the_integrated_identity_revision_and_tables() -> None:
-    assert health.EXPECTED_DATABASE_REVISION == "0004_merge_pin_identity_heads"
+    assert health.EXPECTED_DATABASE_REVISION == "0005_two_factor_authentication"
     assert "to_regclass('public.user_blocks') IS NOT NULL" in health.SCHEMA_READINESS_QUERY
     assert "to_regclass('public.device_pin_credentials') IS NOT NULL" in (
         health.SCHEMA_READINESS_QUERY
     )
     assert "to_regclass('public.federated_identities') IS NOT NULL" in (
+        health.SCHEMA_READINESS_QUERY
+    )
+    assert "to_regclass('public.two_factor_configurations') IS NOT NULL" in (
+        health.SCHEMA_READINESS_QUERY
+    )
+    assert "to_regclass('public.two_factor_recovery_codes') IS NOT NULL" in (
+        health.SCHEMA_READINESS_QUERY
+    )
+    assert "to_regclass('public.two_factor_challenges') IS NOT NULL" in (
         health.SCHEMA_READINESS_QUERY
     )
 

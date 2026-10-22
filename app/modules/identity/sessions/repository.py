@@ -4,9 +4,10 @@ The application workflow asks for candidates and transactions through protocols
 defined in ``login.py``. This module supplies those operations and owns the
 actual SQLAlchemy sessions. Candidate lookup uses a short-lived session that closes
 before expensive password hashing begins; successful authentication then uses a new
-transaction to lock the user, recheck mutable security state, and insert the login
-session atomically. Session validation, refresh, and logout use the same module because
-they share account-first locking and the same mutable session-state boundary.
+transaction to lock the user, recheck mutable security state, and insert either the
+login session or a 2FA challenge atomically. Session validation, refresh, and logout
+use the same module because they share account-first locking and the same mutable
+session-state boundary.
 """
 
 from collections.abc import AsyncIterator
@@ -19,9 +20,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import SessionFactory
 from app.modules.identity.models import Session as LoginSession
-from app.modules.identity.models import User
+from app.modules.identity.models import TwoFactorChallenge, TwoFactorConfiguration, User
 from app.modules.identity.sessions.lifecycle import CurrentSessionIdentity, SessionValidationClaims
-from app.modules.identity.sessions.login import AuthenticationCandidate, NewSession
+from app.modules.identity.sessions.login import (
+    AuthenticationCandidate,
+    NewSession,
+    NewTwoFactorChallenge,
+)
 from app.modules.identity.sessions.revocation import new_session_revocation_event
 
 
@@ -43,7 +48,7 @@ class SqlAlchemyLoginTransaction:
         The returned state is compared with the pre-Argon2 snapshot. A missing or
         changed account makes the application service abort before insertion.
         """
-        statement = _candidate_query().where(User.id == user_id).with_for_update()
+        statement = _candidate_query().where(User.id == user_id).with_for_update(of=User)
         row = (await self._session.execute(statement)).one_or_none()
         return _to_candidate(row)
 
@@ -56,6 +61,20 @@ class SqlAlchemyLoginTransaction:
                 refresh_token_hash=new_session.refresh_token_hash,
                 created_at=new_session.created_at,
                 expires_at=new_session.expires_at,
+            )
+        )
+
+    def add_two_factor_challenge(self, challenge: NewTwoFactorChallenge) -> None:
+        """Stage a digest-only first-factor proof without creating a session."""
+        self._session.add(
+            TwoFactorChallenge(
+                id=challenge.challenge_id,
+                user_id=challenge.user_id,
+                challenge_hash=challenge.challenge_hash,
+                authenticated_security_version=challenge.authenticated_security_version,
+                refresh_token_delivery=challenge.refresh_token_delivery,
+                created_at=challenge.created_at,
+                expires_at=challenge.expires_at,
             )
         )
 
@@ -96,12 +115,17 @@ class SqlAlchemyLoginUnitOfWork:
 
 def _candidate_query():
     """Share one narrow projection between the snapshot and locked recheck."""
-    return select(
-        User.id,
-        User.password_hash,
-        User.status,
-        User.security_version,
-        User.is_staff,
+    return (
+        select(
+            User.id,
+            User.password_hash,
+            User.status,
+            User.security_version,
+            User.is_staff,
+            (TwoFactorConfiguration.status == "active").label("two_factor_enabled"),
+        )
+        .select_from(User)
+        .outerjoin(TwoFactorConfiguration, TwoFactorConfiguration.user_id == User.id)
     )
 
 
@@ -119,6 +143,7 @@ def _to_candidate(row) -> AuthenticationCandidate | None:
         status=row.status,
         security_version=row.security_version,
         is_staff=row.is_staff,
+        two_factor_enabled=bool(row.two_factor_enabled),
     )
 
 

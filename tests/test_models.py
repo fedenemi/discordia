@@ -14,6 +14,9 @@ EXPECTED_TABLES = {
     "user_blocks",
     "federated_identities",
     "federated_login_attempts",
+    "two_factor_configurations",
+    "two_factor_recovery_codes",
+    "two_factor_challenges",
 }
 
 
@@ -31,7 +34,7 @@ def test_every_internal_user_reference_restricts_physical_deletion() -> None:
         if isinstance(constraint, ForeignKeyConstraint)
     ]
 
-    assert len(foreign_keys) == 10
+    assert len(foreign_keys) == 13
     assert {constraint.ondelete for constraint in foreign_keys} == {"RESTRICT"}
     assert {
         element.target_fullname for constraint in foreign_keys for element in constraint.elements
@@ -93,3 +96,24 @@ def test_device_pin_mapping_bounds_failure_and_lock_state() -> None:
 
     assert "failed_attempts <= 5" in checks["ck_device_pin_credentials_failed_attempts"]
     assert "failed_attempts = 5" in checks["ck_device_pin_credentials_lock_requires_limit"]
+
+
+def test_two_factor_mapping_enforces_lifecycle_hashes_and_attempt_limit() -> None:
+    checks = {
+        constraint.name: str(constraint.sqltext)
+        for table_name in (
+            "two_factor_configurations",
+            "two_factor_recovery_codes",
+            "two_factor_challenges",
+        )
+        for constraint in Base.metadata.tables[table_name].constraints
+        if isinstance(constraint, CheckConstraint)
+    }
+
+    assert "status = 'pending'" in checks["ck_two_factor_configurations_lifecycle"]
+    assert "octet_length(code_hash) = 32" in checks["ck_two_factor_recovery_codes_hash_length"]
+    assert "failed_attempts <= 5" in checks["ck_two_factor_challenges_failed_attempts"]
+    assert (
+        "authenticated_security_version > 0"
+        in (checks["ck_two_factor_challenges_security_version"])
+    )
