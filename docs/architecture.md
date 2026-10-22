@@ -21,7 +21,7 @@ administrative operation must authorize it against current trusted staff identit
   of the public clients. `AdministrationLayout` shares navigation, logout and session
   feedback between the overview and administrative directories.
 - `src/features/users`: staff account directory, cursor/filter state, runtime response
-  validation and confirmed suspension. It reuses the authenticated client without
+  validation and confirmed suspension/reactivation. It reuses the authenticated client without
   owning auth. UUID selection remains available from the overview.
 - `src/features/servers`: staff directory adapter, runtime response validation,
   cursor/search state, display, and confirmed suspension and deletion. It never owns
@@ -100,7 +100,7 @@ eviction follows the backend's asynchronous revocation events; the UI does not w
 for or promise immediate socket closure. See [ADR 0002](adr/0002-confirmed-user-suspension.md).
 The user directory supplies account discovery and reuses this confirmation with
 a fixed UUID and the returned name/email snapshot. The overview still accepts a
-known UUID. Backoffice reactivation controls remain separate work.
+known UUID. Suspended directory rows offer the separate reactivation confirmation.
 
 ## Staff user directory
 
@@ -116,13 +116,34 @@ previous rows, abort superseded reads and ignore late results. Failed continuati
 offers a first-page restart; other failures offer deliberate retry with safe messages.
 A 403 never independently clears auth or renews credentials.
 
-Selecting an active row reuses suspension confirmation and disables directory
-selection until cancel/completion. Confirmed suspension refetches page one with the
-applied filters: a changed account may disappear from the active filter or invalidate
+Selecting an active row opens suspension confirmation; a suspended row opens
+reactivation confirmation. Both disable directory selection until dismissal.
+Confirmed changes refetch page one with the
+applied filters: a changed account may disappear from the state filter or invalidate
 an anchor. A refresh failure cannot change a confirmed command into a failed one.
-Manual refresh observes external changes, including reactivation. No polling, live
-subscription, optimistic account copy or reactivation control is added. See
+Manual refresh observes external changes. No polling, live
+subscription or optimistic account copy is added. See
 [ADR 0004](adr/0004-staff-user-directory.md).
+
+## User reactivation
+
+`UserReactivation` reviews the selected suspended account's fixed name, email and
+UUID, then `reactivation.ts` sends a bodyless
+`POST /api/v1/users/admin/{id}/reactivations` through `apiRequest`. Users owns staff
+authorization, the atomic account/audit transition and old-session revocation.
+An empty `204` confirms the command, including an already-active account. No
+credentials are issued: the person must sign in again and old sessions stay invalid.
+The existing [Users contract](../../discordia-users/README.md#administrative-account-reactivation)
+owns those backend guarantees.
+
+Cancel sends nothing. A synchronous guard blocks duplicate submission; unmount
+aborts client work and ignores late results without promising backend rollback.
+Safe errors keep the reviewed target for deliberate reconfirmation. Only the
+shared client's `invalid_session` renewal may replay a Gateway-rejected command;
+network failures, arbitrary 401s and 403s never trigger automatic replay.
+Confirmed success stays visible independently of a failed directory reload.
+The next read uses the applied filters from page one, so a suspended-only result
+can become empty. See [ADR 0005](adr/0005-confirmed-user-reactivation.md).
 
 ## Staff server directory
 

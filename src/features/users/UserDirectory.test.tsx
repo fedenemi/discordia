@@ -184,50 +184,92 @@ describe('user directory', () => {
     expect(screen.queryByRole('button', { name: `Suspend ${ada.email}` })).toBeNull();
   });
 
-  it('reviews the selected account, cancel sends nothing and confirmed suspension reloads filtered data', async () => {
-    fetchMock
-      .mockResolvedValueOnce(page())
-      .mockResolvedValueOnce(page([ada], ada.id))
-      .mockResolvedValueOnce(page([ada]))
-      .mockResolvedValueOnce(new Response(null, { status: 204 }))
-      .mockResolvedValueOnce(page([]));
-    render(<UserDirectory />);
-    await screen.findByText(ada.email);
-    apply('ad', 'active');
-    await screen.findByText(ada.email);
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-    await screen.findByText('Page 2');
-    fireEvent.click(screen.getByRole('button', { name: `Suspend ${ada.email}` }));
-    expect(screen.getByText(`${ada.name} — ${ada.email}`)).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    fireEvent.click(screen.getByRole('button', { name: `Suspend ${ada.email}` }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm suspension' }));
-    await screen.findByRole('button', { name: 'Back to users' });
-    await screen.findByText('No users match these filters.');
-    expect(lastUrl().searchParams.get('q')).toBe('ad');
-    expect(lastUrl().searchParams.get('status')).toBe('active');
-    expect(lastUrl().searchParams.has('cursor')).toBe(false);
-    expect(screen.getByText('Page 1')).toBeTruthy();
-    expect(fetchMock.mock.calls[3]![0]).toContain(`/${ada.id}/suspensions`);
-    fireEvent.click(screen.getByRole('button', { name: 'Back to users' }));
-    expect(screen.queryByRole('button', { name: 'Confirm suspension' })).toBeNull();
-  });
+  it.each([
+    { user: ada, action: 'Suspend', command: 'suspension', path: 'suspensions', q: 'ad' },
+    {
+      user: grace,
+      action: 'Reactivate',
+      command: 'reactivation',
+      path: 'reactivations',
+      q: 'gr',
+    },
+  ])(
+    'reviews $command, cancels without sending and reloads the filtered first page',
+    async ({ user, action, command, path, q }) => {
+      fetchMock
+        .mockResolvedValueOnce(page([user]))
+        .mockResolvedValueOnce(page([user], user.id))
+        .mockResolvedValueOnce(page([user]))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }))
+        .mockResolvedValueOnce(page([]));
+      render(<UserDirectory />);
+      await screen.findByText(user.email);
+      apply(q, user.status);
+      await screen.findByText(user.email);
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+      await screen.findByText('Page 2');
+      fireEvent.click(screen.getByRole('button', { name: `${action} ${user.email}` }));
+      expect(screen.getByText(`${user.name} — ${user.email}`)).toBeTruthy();
+      expect(
+        (screen.getByRole('button', { name: 'Search users' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      expect(
+        (screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      fireEvent.click(screen.getByRole('button', { name: `${action} ${user.email}` }));
+      fireEvent.click(screen.getByRole('button', { name: `Confirm ${command}` }));
+      await screen.findByRole('button', { name: 'Back to users' });
+      await screen.findByText('No users match these filters.');
+      expect(lastUrl().searchParams.get('q')).toBe(q);
+      expect(lastUrl().searchParams.get('status')).toBe(user.status);
+      expect(lastUrl().searchParams.has('cursor')).toBe(false);
+      expect(screen.getByText('Page 1')).toBeTruthy();
+      expect(fetchMock.mock.calls[3]![0]).toContain(`/${user.id}/${path}`);
+      fireEvent.click(screen.getByRole('button', { name: 'Back to users' }));
+      expect(screen.queryByRole('button', { name: `Confirm ${command}` })).toBeNull();
+    },
+  );
 
-  it('keeps confirmed suspension visible even if refreshing the list fails', async () => {
+  it.each([
+    { user: ada, action: 'Suspend', command: 'suspension', result: 'is suspended' },
+    { user: grace, action: 'Reactivate', command: 'reactivation', result: 'is active' },
+  ])(
+    'keeps confirmed $command visible even if refreshing the list fails',
+    async ({ user, action, command, result }) => {
+      fetchMock
+        .mockResolvedValueOnce(page([user]))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }))
+        .mockResolvedValueOnce(json({ detail: 'unavailable' }, 503));
+      render(<UserDirectory />);
+      await screen.findByText(user.email);
+      fireEvent.click(screen.getByRole('button', { name: `${action} ${user.email}` }));
+      fireEvent.click(screen.getByRole('button', { name: `Confirm ${command}` }));
+      await screen.findByRole('alert');
+      expect(screen.getByRole('status').textContent).toContain(result);
+      expect(screen.getByRole('button', { name: 'Back to users' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: `Confirm ${command}` })).toBeNull();
+    },
+  );
+
+  it('shows the reloaded active state and Suspend action after reactivation', async () => {
     fetchMock
-      .mockResolvedValueOnce(page())
+      .mockResolvedValueOnce(page([grace]))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
-      .mockResolvedValueOnce(json({ detail: 'unavailable' }, 503));
+      .mockResolvedValueOnce(page([{ ...grace, status: 'active' }]));
     render(<UserDirectory />);
-    await screen.findByText(ada.email);
-    fireEvent.click(screen.getByRole('button', { name: `Suspend ${ada.email}` }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm suspension' }));
-    await screen.findByRole('alert');
-    expect(screen.getByRole('status').textContent).toContain('is suspended');
-    expect(screen.getByRole('button', { name: 'Back to users' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Confirm suspension' })).toBeNull();
+    await screen.findByText(grace.email);
+    fireEvent.click(screen.getByRole('button', { name: `Reactivate ${grace.email}` }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm reactivation' }));
+    await screen.findByRole('cell', { name: 'Active' });
+    fireEvent.click(screen.getByRole('button', { name: 'Back to users' }));
+    expect(screen.getByRole('button', { name: `Suspend ${grace.email}` })).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: `Reactivate ${grace.email}` }),
+    ).toBeNull();
   });
 
   it('hides directory data when the shared client ends a rejected session', async () => {

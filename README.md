@@ -3,10 +3,11 @@
 Internal web dashboard for administering the Discordia platform.
 
 The foundation uses **React 19**, **TypeScript 6**, **Vite 8**, and **React Router**. It implements staff login, protected routes, session restoration/renewal and logout.
-Staff can suspend accounts by UUID or from the staff user directory, browse and
+Staff can suspend accounts by UUID or from the staff user directory, reactivate
+suspended accounts from that directory, browse and
 search the platform server directory, and suspend or reactivate servers with
 explicit confirmation. Staff can also permanently delete a selected server after
-explicit confirmation. User reactivation controls, investigations, metrics and
+explicit confirmation. Investigations, metrics and
 deployment remain separate work.
 
 ## Requirements
@@ -204,15 +205,29 @@ Changing filters starts from page one. A failed continuation offers **Restart fr
 first page** with the applied filters. **Refresh users** also starts over and
 observes account changes made elsewhere, including reactivation.
 
-**Suspend** reviews the fixed account before the existing confirmation. Cancel
-sends nothing. Confirmed suspension refetches the first page with the same filters;
-an active-only list will no longer include that account. An uncertain command
-still requires deliberate reconfirmation. The overview's UUID action remains available.
+**Suspend** on an active row and **Reactivate** on a suspended row review the fixed
+account name, email and UUID before confirmation. Cancel sends nothing. While the
+review is open, selection, search and pagination stay locked. Confirmed success
+refetches page one with the same filters; the changed account leaves a filter for
+its previous state. A failed list refresh does not undo a confirmed command.
+An uncertain command requires deliberate reconfirmation. The overview's UUID
+suspension action remains available.
+
+User reactivation consumes the existing bodyless
+`POST /api/v1/users/admin/{id}/reactivations` through the shared Gateway client.
+An empty `204` confirms success, including an already-active account. The person
+must sign in again; previous sessions remain invalid. No auth, backend, event,
+environment variable, dependency or migration is added.
 
 The real integration uses 52 account/profile fixtures to verify combined filters,
 pagination, stale cursors after suspension, reactivation visibility, forged identity
 and current staff permission through the actual feature adapter and Gateway.
 Client decisions: [ADR 0004](docs/adr/0004-staff-user-directory.md).
+Reactivation confirmation and session consequences:
+[ADR 0005](docs/adr/0005-confirmed-user-reactivation.md).
+The integration runner also covers fresh login after reactivation, rejection of
+old access/refresh credentials, repeated commands preserving the fresh session,
+and non-staff reactivation rejection despite forged identity.
 
 ## Server suspension and reactivation
 

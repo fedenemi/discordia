@@ -256,6 +256,7 @@ print(jwt.encode(claims,key,algorithm='RS256',headers={'kid':'discordia-local-1'
     it('reads minimal live pages, combines filters and observes suspension/reactivation', async () => {
       const { listUsers } = await import('../../features/users/directory');
       const { suspendUser } = await import('../../features/users/suspension');
+      const { reactivateUser } = await import('../../features/users/reactivation');
       await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
       const filters = { q: 'DIRECTORY', status: 'active' as const };
       const first = await listUsers(filters, null);
@@ -286,9 +287,7 @@ print(jwt.encode(claims,key,algorithm='RS256',headers={'kid':'discordia-local-1'
       expect(
         (await listUsers(filters, null)).users.some(user => user.id === anchor),
       ).toBe(false);
-      await client.apiRequest(`/v1/users/admin/${anchor}/reactivations`, {
-        method: 'POST',
-      });
+      await reactivateUser(anchor);
       expect(
         (await listUsers({ q: 'directory', status: 'suspended' }, null)).users,
       ).toEqual([]);
@@ -401,6 +400,70 @@ print(jwt.encode(claims,key,algorithm='RS256',headers={'kid':'discordia-local-1'
         status: 403,
       });
       expect(session.sessionStore.getSnapshot().status).toBe('authenticated');
+    });
+  });
+
+  describe('account reactivation', () => {
+    beforeAll(async () => {
+      await restartGateway();
+    });
+
+    it('restores fresh login while old credentials stay invalid, including after a repeated command', async () => {
+      const { suspendUser } = await import('../../features/users/suspension');
+      const { reactivateUser } = await import('../../features/users/reactivation');
+      await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+      const old = await memberSession();
+      const targetId = '00000000-0000-4000-8000-000000000002';
+      await suspendUser(targetId);
+      await reactivateUser(targetId);
+      expect(database(`SELECT status FROM users WHERE id='${targetId}'`)).toBe('active');
+      const auditCount = database(
+        `SELECT count(*) FROM account_actions WHERE user_id='${targetId}' AND action='reactivated'`,
+      );
+      expect(Number(auditCount)).toBeGreaterThan(0);
+      const deniedAccess = await realFetch(`${base}/v1/users/me/profile`, {
+        headers: { Authorization: `Bearer ${old.access_token}` },
+      });
+      expect(deniedAccess.status).toBe(401);
+      const deniedRefresh = await realFetch(`${base}/v1/users/sessions/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: old.refresh_token }),
+      });
+      expect(deniedRefresh.status).toBe(401);
+      const fresh = await memberSession();
+      await reactivateUser(targetId);
+      expect(
+        database(
+          `SELECT count(*) FROM account_actions WHERE user_id='${targetId}' AND action='reactivated'`,
+        ),
+      ).toBe(auditCount);
+      const profile = await realFetch(`${base}/v1/users/me/profile`, {
+        headers: { Authorization: `Bearer ${fresh.access_token}` },
+      });
+      expect(profile.status).toBe(200);
+    });
+
+    it('rejects non-staff reactivation despite a forged staff header', async () => {
+      const { suspendUser } = await import('../../features/users/suspension');
+      const member = await memberSession();
+      await session.sessionStore.signIn('staff@example.test', 'backoffice test password');
+      const targetId = '00000000-0000-4000-8000-000000000001';
+      await suspendUser(targetId);
+      const response = await realFetch(
+        `${base}/v1/users/admin/${targetId}/reactivations`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${member.access_token}`,
+            'X-Discordia-Is-Staff': 'true',
+          },
+        },
+      );
+      expect(response.status).toBe(403);
+      expect(database(`SELECT status FROM users WHERE id='${targetId}'`)).toBe(
+        'suspended',
+      );
     });
   });
 

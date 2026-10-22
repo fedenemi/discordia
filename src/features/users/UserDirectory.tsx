@@ -2,6 +2,7 @@ import { useState, type SubmitEvent } from 'react';
 
 import type { UserFilters, UserSummary } from './directory';
 import { UserSuspension } from './UserSuspension';
+import { UserReactivation } from './UserReactivation';
 import { useUserDirectory } from './useUserDirectory';
 import './users.css';
 
@@ -28,12 +29,20 @@ export function UserDirectory() {
         disabled={!!selected}
         onSelect={setSelected}
       />
-      {selected && (
+      {selected?.status === 'active' && (
         <UserSuspension
           key={selected.id}
           user={selected}
           onClose={() => setSelected(null)}
           onSuspended={directory.restart}
+        />
+      )}
+      {selected?.status === 'suspended' && (
+        <UserReactivation
+          key={selected.id}
+          user={selected}
+          onClose={() => setSelected(null)}
+          onReactivated={directory.restart}
         />
       )}
     </section>
@@ -158,6 +167,7 @@ function UserRow({
   disabled: boolean;
   onSelect: (user: UserSummary) => void;
 }) {
+  const action = user.status === 'active' ? 'Suspend' : 'Reactivate';
   return (
     <tr>
       <td>
@@ -172,16 +182,14 @@ function UserRow({
         </time>
       </td>
       <td>
-        {user.status === 'active' && (
-          <button
-            className="secondary-button"
-            disabled={disabled}
-            aria-label={`Suspend ${user.email}`}
-            onClick={() => onSelect(user)}
-          >
-            Suspend
-          </button>
-        )}
+        <button
+          className="secondary-button"
+          disabled={disabled}
+          aria-label={`${action} ${user.email}`}
+          onClick={() => onSelect(user)}
+        >
+          {action}
+        </button>
       </td>
     </tr>
   );
