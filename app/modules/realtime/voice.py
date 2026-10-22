@@ -61,6 +61,7 @@ class LocalParticipant:
     public: Participant
     server_id: UUID
     channel_id: UUID
+    supports_listen_only: bool = False
 
 
 @dataclass
@@ -304,21 +305,42 @@ class VoiceRooms:
                 raise VoiceError("voice_forbidden")
             if previous:
                 await self._remove(previous, "switched")
-            participant = LocalParticipant(
-                websocket,
-                Participant(participant_id=uuid4(), user_id=identity[0], muted=command.muted),
-                command.server_id,
-                command.channel_id,
-            )
-            self.participants[websocket] = participant
-            self.rooms[command.channel_id].local[websocket] = participant
-            try:
-                await self._publish_presence(command.channel_id, request_snapshot=True)
-                await self._joined(participant, command.request_id)
-                await self._send_roster(command.channel_id)
-            except (FanoutPublishError, WebSocketDisconnect, RuntimeError):
-                await self._fail_room(command.channel_id)
-                raise VoiceError("voice_unavailable") from None
+            await self._enter_room(websocket, command, identity[0])
+
+    async def _enter_room(self, websocket: WebSocket, command: VoiceJoin, user_id: UUID) -> None:
+        """Commit transient participation with a server-controlled microphone capability.
+
+        Admission is already checked under the room lock. Snapshot publication and
+        ACK may fail after insertion; withdraw the room rather than retaining an
+        unconfirmed participant. The ACK rechecks socket identity after broker I/O.
+        """
+        can_speak = await self.verifier.can_speak(user_id, command.channel_id, command.server_id)
+        if not can_speak and not command.supports_listen_only:
+            room = self.rooms[command.channel_id]
+            if not room.local and not room.observers:
+                await self._release_room(command.channel_id)
+            raise VoiceError("voice_forbidden")
+        participant = LocalParticipant(
+            websocket,
+            Participant(
+                participant_id=uuid4(),
+                user_id=user_id,
+                muted=command.muted or not can_speak,
+                can_speak=can_speak,
+            ),
+            command.server_id,
+            command.channel_id,
+            command.supports_listen_only,
+        )
+        self.participants[websocket] = participant
+        self.rooms[command.channel_id].local[websocket] = participant
+        try:
+            await self._publish_presence(command.channel_id, request_snapshot=True)
+            await self._joined(participant, command.request_id)
+            await self._send_roster(command.channel_id)
+        except (FanoutPublishError, WebSocketDisconnect, RuntimeError):
+            await self._fail_room(command.channel_id)
+            raise VoiceError("voice_unavailable") from None
 
     async def _authorize_join(self, websocket: WebSocket, command: VoiceJoin) -> tuple[UUID, UUID]:
         """Obtain a current versioned grant outside the voice-room lock.
@@ -342,7 +364,9 @@ class VoiceRooms:
                 command.server_id,
                 admission.access_version,
             )
-        if not await self.verifier.can_speak(identity[0], command.channel_id, command.server_id):
+        if not command.supports_listen_only and not await self.verifier.can_speak(
+            identity[0], command.channel_id, command.server_id
+        ):
             raise VoiceError("voice_forbidden")
         if (
             self.connections.identity_for(websocket) != identity
@@ -530,6 +554,9 @@ class VoiceRooms:
             if not await self._authorized(participant):
                 await self._remove(participant, "access_revoked")
                 raise VoiceError("voice_forbidden")
+            if not command.muted and not participant.public.can_speak:
+                await self._send_roster(participant.channel_id)
+                raise VoiceError("invalid_voice_command")
             participant.public = participant.public.model_copy(update={"muted": command.muted})
             try:
                 await self._publish_presence(participant.channel_id)
@@ -593,29 +620,46 @@ class VoiceRooms:
         that request was outstanding, so both conditions must still hold.
         """
         identity = self.connections.identity_for(participant.websocket)
-        return bool(
+        allowed = bool(
             identity
             and not self.connections.server_is_suspended(participant.server_id)
             and not await self.connections.server_is_deleted(participant.server_id)
             and await self._voice_access_allowed(
                 identity[0], participant.channel_id, participant.server_id
             )
-            and self.connections.identity_for(participant.websocket) == identity
-            and not self.connections.server_is_suspended(participant.server_id)
-            and not await self.connections.server_is_deleted(participant.server_id)
         )
+        if not allowed or identity is None:
+            return False
+        can_speak = await self.verifier.can_speak(
+            identity[0], participant.channel_id, participant.server_id
+        )
+        if (
+            self.connections.identity_for(participant.websocket) != identity
+            or self.connections.server_is_suspended(participant.server_id)
+            or await self.connections.server_is_deleted(participant.server_id)
+        ):
+            return False
+        # Older clients cannot enforce capability updates on their outgoing tracks.
+        if not can_speak and not participant.supports_listen_only:
+            return False
+        participant.public = participant.public.model_copy(
+            update={
+                "can_speak": can_speak,
+                "muted": participant.public.muted or not can_speak,
+            }
+        )
+        return True
 
     async def _voice_access_allowed(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
-        """Require both current room admission and mute-aware signaling permission.
+        """Admit listeners while keeping moderation denial distinct from role grants.
 
-        ``connect_voice`` deliberately remains true for muted memberships in Servers.
-        Communications therefore queries ``speak`` independently before admitting,
-        forwarding, or retaining a participant. Neither decision is cached:
-        PostgreSQL expiry and broker retries are resolved by the next current query.
+        Servers combines connect_voice with the current moderation restriction.
+        Speak is checked separately only to control microphone capability. Every
+        use re-queries current authority; no denial is inferred from cached events.
         """
-        return await self.verifier.can_connect_voice(
-            user_id, channel_id, server_id
-        ) and await self.verifier.can_speak(user_id, channel_id, server_id)
+        return (
+            await self.verifier.resolve_voice_admission(user_id, channel_id, server_id) is not None
+        )
 
     async def revalidate_user(self, user_id: UUID, server_id: UUID) -> None:
         """Withdraw only local voice participation selected by a permission hint.
@@ -627,13 +671,18 @@ class VoiceRooms:
         authenticated socket, readable text, and unrelated server rooms intact.
         """
         async with self._lock:
+            channels: set[UUID] = set()
             for participant in list(self.participants.values()):
-                if (
-                    participant.public.user_id == user_id
-                    and participant.server_id == server_id
-                    and not await self._authorized(participant)
-                ):
-                    await self._remove(participant, "access_revoked")
+                if participant.public.user_id == user_id and participant.server_id == server_id:
+                    channels.add(participant.channel_id)
+                    if not await self._authorized(participant):
+                        await self._remove(participant, "access_revoked")
+            for channel_id in channels & self.rooms.keys():
+                try:
+                    await self._publish_presence(channel_id)
+                    await self._send_roster(channel_id)
+                except FanoutPublishError:
+                    await self._fail_room(channel_id)
 
     def _access_loss_reason(self, participant: LocalParticipant) -> str:
         """Name the local authorization fence that ended a participant's room."""

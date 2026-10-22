@@ -89,7 +89,7 @@ class ChannelAccessVerifier(Protocol):
         ...
 
     async def can_speak(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
-        """Require current signaling permission for the requested voice channel."""
+        """Return current microphone capability, independently of participation."""
         ...
 
     async def can_manage_messages(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
@@ -596,12 +596,12 @@ class HttpServersChannelAccessVerifier:
         )
 
     async def can_speak(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
-        """Require the current mute-aware signaling decision for a voice channel.
+        """Return microphone capability without deciding listen-only admission.
 
-        ``speak`` is separate from ``connect_voice``: a muted member can remain a
-        member of the room's server but must not establish or continue signaling.
-        A matching server and voice-kind response is required so a text-channel
-        decision cannot be reused as a voice grant.
+        Role denial and moderation both deny speak. Participation uses its own
+        provider decision so a listener is retained while a moderation mute is
+        evicted. Scope and voice kind must still match; provider failure disables
+        speech rather than manufacturing a grant.
         """
         return await self._check_access(
             user_id,
@@ -631,8 +631,12 @@ class HttpServersChannelAccessVerifier:
     async def resolve_voice_admission(
         self, user_id: UUID, channel_id: UUID, server_id: UUID
     ) -> ChannelAccessAdmission | None:
-        """Require a scoped, versioned, voice-channel connection decision."""
-        decision = await self._decision(user_id, channel_id, server_id, "connect_voice")
+        """Require connect access without a moderation mute, independently of speak.
+
+        Older Servers reject this internal-only permission, failing closed until
+        the provider is upgraded. Missing resources and restrictions stay opaque.
+        """
+        decision = await self._decision(user_id, channel_id, server_id, "voice_participation")
         if (
             decision is None
             or not decision.allowed

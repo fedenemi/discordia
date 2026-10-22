@@ -213,6 +213,7 @@ async def test_http_verifier_scopes_versioned_text_and_voice_admissions() -> Non
         user_id, channel_id, server_id
     ) == ChannelAccessAdmission(server_id=server_id, access_version=9)
 
+    assert mock_client.post.call_args.kwargs["json"]["permission"] == "voice_participation"
     mock_client.post.return_value = httpx.Response(200, json=response)
     assert await verifier.resolve_voice_admission(user_id, channel_id, server_id) is None
 
