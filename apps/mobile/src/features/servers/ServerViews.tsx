@@ -5,7 +5,7 @@ import { ServerManagement, type ManagementSection } from './ServerManagement';
 import { ServerDeletionAction } from './ServerDeletion';
 import { ServerSettingsPanel } from './ServerSettingsPanel';
 import { ServerBanner } from './ServerBanner';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
 import { randomUUID } from 'expo-crypto';
 import {
@@ -346,31 +346,6 @@ export function ServerDetails(props: ServerDetailsProps) {
                 unread={unread}
                 select={select}
               />
-              {state.data && props.ownershipTransfersAdapter && (
-                <>
-                  <Pressable
-                    ref={ownershipEntry}
-                    accessibilityRole="button"
-                    accessibilityLabel="Transferir propiedad"
-                    onPress={() => setShowOwnershipTransfer(true)}
-                    style={styles.button}>
-                    <Text style={styles.buttonText}>Transferir propiedad</Text>
-                  </Pressable>
-                  {showOwnershipTransfer && (
-                    <OwnershipTransferPanel
-                      serverId={state.data.id}
-                      ownerMembershipId={state.data.ownerMembershipId}
-                      adapter={props.ownershipTransfersAdapter}
-                      membersAdapter={props.memberRolesAdapter ?? mobileRolesAdapter}
-                      profileNamesReader={
-                        props.profileNamesReader ?? getMobileProfileNamesReader()
-                      }
-                      refreshServer={async () => state.retry()}
-                      onClose={closeOwnershipTransfer}
-                    />
-                  )}
-                </>
-              )}
 
               {mobileServersAdapter.membership && (
                 <OwnServerRoles
@@ -397,7 +372,36 @@ export function ServerDetails(props: ServerDetailsProps) {
               />
             </KeyboardAwareScrollView>
           </View>
-          <ServerAdministration {...props} model={model} server={state.data} />
+          <ServerAdministration
+            {...props}
+            model={model}
+            server={state.data}
+            ownershipTransfer={
+              props.ownershipTransfersAdapter && (
+                <Pressable
+                  ref={ownershipEntry}
+                  accessibilityRole="button"
+                  accessibilityLabel="Transferir propiedad"
+                  onPress={() => setShowOwnershipTransfer(true)}
+                  style={styles.button}>
+                  <Text style={styles.buttonText}>Transferir propiedad</Text>
+                </Pressable>
+              )
+            }
+          />
+          {props.ownershipTransfersAdapter && showOwnershipTransfer && (
+            <OwnershipTransferPanel
+              serverId={state.data.id}
+              ownerMembershipId={state.data.ownerMembershipId}
+              adapter={props.ownershipTransfersAdapter}
+              membersAdapter={props.memberRolesAdapter ?? mobileRolesAdapter}
+              profileNamesReader={
+                props.profileNamesReader ?? getMobileProfileNamesReader()
+              }
+              refreshServer={async () => state.retry()}
+              onClose={closeOwnershipTransfer}
+            />
+          )}
         </>
       )}
     </View>
@@ -407,8 +411,10 @@ export function ServerDetails(props: ServerDetailsProps) {
 function ServerAdministration({
   model,
   server,
+  ownershipTransfer,
   ...props
 }: ServerDetailsProps & {
+  ownershipTransfer?: ReactNode;
   model: ReturnType<typeof useServerDetailsWorkspace>;
   server: ServerDetail;
 }) {
@@ -416,6 +422,7 @@ function ServerAdministration({
   return (
     <ServerManagement
       deletion={<ServerDeletionAction serverId={server.id} />}
+      ownershipTransfer={ownershipTransfer}
       canManageSettings={server.canManageServerSettings === true}
       general={
         <ServerSettingsPanel

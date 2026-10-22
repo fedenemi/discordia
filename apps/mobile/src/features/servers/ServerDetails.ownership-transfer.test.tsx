@@ -145,6 +145,7 @@ describe('Android ownership transfer server detail', () => {
         />,
       );
     });
+    await press(view.container, 'Administrar servidor');
     await press(view.container, 'Transferir propiedad');
     expect(text(view.container)).toContain(ownerMembershipId);
     await press(view.container, 'Aceptar transferencia');
@@ -171,6 +172,7 @@ describe('Android ownership transfer server detail', () => {
         />,
       );
     });
+    await press(view.container, 'Administrar servidor');
     await press(view.container, 'Transferir propiedad');
     const modal = view.container.queryAll(node => node.type === 'Modal')[0];
     await act(async () => modal.props.onRequestClose());

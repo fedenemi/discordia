@@ -88,6 +88,9 @@ describe('Web ownership transfer server navigation', () => {
     );
     await screen.findByRole('heading', { name: 'Ownership community' });
     fireEvent.click(
+      screen.getByRole('button', { name: 'Administrar servidor' }),
+    );
+    fireEvent.click(
       screen.getByRole('button', { name: 'Transferir propiedad' }),
     );
     const owner = await screen.findByRole('group', {
@@ -128,6 +131,9 @@ describe('Web ownership transfer server navigation', () => {
         ownershipTransfersAdapter={panel.adapter}
         messagesAdapter={mockChannelMessagesAdapter}
       />,
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Administrar servidor' }),
     );
     const entry = await screen.findByRole('button', {
       name: 'Transferir propiedad',

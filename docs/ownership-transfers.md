@@ -39,6 +39,11 @@ display name cannot replace the submitted membership ID. Users name enrichment
 is presentation only: a failed lookup leaves the candidate visible with its
 membership UUID.
 
+Both platforms place the transfer entry under **Administrar servidor → Zona de
+peligro**, immediately before **Eliminar servidor**. The entry remains available
+to members so a pending recipient can accept or reject without management grants.
+Closing the existing transfer dialog restores focus to that management entry.
+
 Both platforms show the current owner membership and a pending request. The
 current owner can page through eligible roster members, select one, and confirm
 a proposal. Only the exact pending recipient sees confirmed accept and reject
