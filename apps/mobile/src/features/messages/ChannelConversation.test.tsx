@@ -140,7 +140,9 @@ describe('Mobile channel conversation', () => {
     const keyboardView = view.container.queryAll(
       node => node.type === 'KeyboardAvoidingView',
     )[0];
-    const scroll = view.container.queryAll(node => node.type === 'ScrollView')[0];
+    const scroll = view.container.queryAll(
+      node => node.type === 'ScrollView' && typeof node.props.onScroll === 'function',
+    )[0];
     expect(keyboardView?.props.behavior).toBe('height');
     expect(keyboardView?.props.keyboardVerticalOffset).toBe(72);
     expect(scroll?.queryAll(node => node.type === 'TextInput')).toHaveLength(0);
@@ -166,7 +168,7 @@ describe('Mobile channel conversation', () => {
         node => node.props.accessibilityLabel === 'Compositor de mensajes',
       ),
     ).toHaveLength(1);
-    expect(text(view.container, 'Un tema que no debe ocupar el chat')).toBeUndefined();
+    expect(text(view.container, 'Un tema que no debe ocupar el chat')).toBeDefined();
     expect(text(view.container, 'Mensaje para #general')).toBeUndefined();
     await act(async () => view.unmount());
   });
@@ -211,7 +213,7 @@ describe('Mobile channel conversation', () => {
     }
   });
 
-  it('keeps a compact channel header without topic or composer copy', async () => {
+  it('shows the saved topic in the compact channel header without composer copy', async () => {
     const adapter: ChannelMessagesAdapter = {
       async connect(_context, listener) {
         listener.onStatus('connected');
@@ -233,7 +235,12 @@ describe('Mobile channel conversation', () => {
       );
     });
 
-    expect(text(view.container, 'Charlas sin tema fijo')).toBeUndefined();
+    expect(text(view.container, 'Charlas sin tema fijo')).toBeDefined();
+    const topicRegion = view.container.queryAll(
+      node =>
+        node.type === 'ScrollView' && node.props.accessibilityLabel === 'Tema del canal',
+    )[0];
+    expect(topicRegion.props.style.maxHeight).toBe(96);
     expect(text(view.container, 'random')).toBeDefined();
     expect(
       text(view.container, 'Conversá con las personas de Comunidad.'),

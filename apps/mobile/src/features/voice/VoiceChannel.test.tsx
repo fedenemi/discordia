@@ -149,6 +149,7 @@ async function mount(channelId = 'voice-1', back = vi.fn(), entryDisabled = fals
         serverId="server-1"
         channelId={channelId}
         channelName="Sala"
+        channelTopic="Tema de la sala"
         back={back}
         entryDisabled={entryDisabled}
       />,
@@ -168,6 +169,7 @@ afterEach(async () => {
 describe('Android voice screen', () => {
   it('disables entry while navigation cannot be refreshed', async () => {
     await mount('voice-1', vi.fn(), true);
+    expect(text(root.container, 'Tema de la sala')).toBe(true);
     const join = root.container.queryAll(
       node => node.type === 'Pressable' && text(node, 'Unirme a voz'),
     )[0];

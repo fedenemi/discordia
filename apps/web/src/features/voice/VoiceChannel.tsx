@@ -20,6 +20,7 @@ type Props = Readonly<{
   channelId: string;
   serverName: string;
   channelName: string;
+  channelTopic?: string;
   refreshSession: RefreshSessionHandler;
   back?: () => void;
   entryDisabled?: boolean;
@@ -165,9 +166,10 @@ function VoiceCallWelcome({
 function VoiceCallHeader({
   serverName,
   channelName,
+  channelTopic,
   state,
   back,
-}: Pick<Props, 'serverName' | 'channelName' | 'back'> & {
+}: Pick<Props, 'serverName' | 'channelName' | 'channelTopic' | 'back'> & {
   state: VoiceRoomSnapshot;
 }) {
   const status =
@@ -196,6 +198,7 @@ function VoiceCallHeader({
           <VoiceIcon kind="audio" />
           {channelName}
         </h1>
+        {channelTopic && <p className="channel-topic">{channelTopic}</p>}
       </div>
       <span
         className={`messages-status messages-status--${status}`}
@@ -233,6 +236,7 @@ function VoiceChannelView({
       <VoiceCallHeader
         serverName={props.serverName}
         channelName={props.channelName}
+        channelTopic={props.channelTopic}
         state={state}
         back={props.back}
       />

@@ -13,6 +13,7 @@ import { useServerRail } from './useServerRail';
 import { ServerInitials } from './ServerInitials';
 import { VoiceConnectionIndicator } from '../voice/VoiceConnectionIndicator';
 import { AccountIcon } from '../../components/ui/AccountIcon';
+import { MessageAvatar } from '../messages/MessageAvatar';
 import {
   ServerContextMenu,
   serverMenuTarget,
@@ -317,7 +318,9 @@ function RailAccount({
   return (
     <div className="rail-account">
       <span className="rail-user-icon" aria-hidden="true">
-        <AccountIcon />
+        <MessageAvatar
+          src={state.status === 'ready' ? state.profile.avatarUrl : null}
+        />
       </span>
       <span id={nameId} className="rail-account-name" title={name}>
         {name}
