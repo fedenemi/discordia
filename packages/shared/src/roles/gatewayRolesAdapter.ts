@@ -1,6 +1,6 @@
 import { getActiveSession } from '../auth/activeSession';
 import {
-  ROLE_PERMISSION_VALUES,
+  ROLE_PERMISSION_READ_VALUES,
   RoleError,
   validateRolePermissions,
   validateRoleName,
@@ -60,7 +60,7 @@ function isNormalizedRoleName(value: unknown): value is string {
 }
 
 function isPermission(value: unknown): value is RolePermission {
-  return ROLE_PERMISSION_VALUES.includes(value as RolePermission);
+  return ROLE_PERMISSION_READ_VALUES.includes(value as RolePermission);
 }
 
 function invalidResponse(): never {

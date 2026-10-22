@@ -15,7 +15,12 @@ export const ROLE_PERMISSION_VALUES = [
   'view_channels',
 ] as const;
 
-export type RolePermission = (typeof ROLE_PERMISSION_VALUES)[number];
+/** Known provider vocabulary can be read before an optional editor capability ships. */
+export const ROLE_PERMISSION_READ_VALUES = [
+  ...ROLE_PERMISSION_VALUES,
+  'add_reactions',
+] as const;
+export type RolePermission = (typeof ROLE_PERMISSION_READ_VALUES)[number];
 
 export type ServerRole = Readonly<{
   id: string;
@@ -240,7 +245,7 @@ export function validateRoleName(name: string): {
 }
 
 function isPermission(value: unknown): value is RolePermission {
-  return ROLE_PERMISSION_VALUES.includes(value as RolePermission);
+  return ROLE_PERMISSION_READ_VALUES.includes(value as RolePermission);
 }
 
 /** Validate a complete permission set at the shared runtime boundary. Grants

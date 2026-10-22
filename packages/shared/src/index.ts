@@ -117,3 +117,5 @@ export * from './messages/messageSearch';
 export * from './messages/gatewayMessageSearch';
 export * from './messages/useServerMessageSearch';
 export * from './messages/useMessageSearchAuthors';
+
+export { useOwnServerRoles } from './roles/useOwnServerRoles';
