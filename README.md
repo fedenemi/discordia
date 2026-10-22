@@ -1404,3 +1404,11 @@ returns `server_id`, `membership_id`, and `joined`; existing members receive 200
 new members 201. Read the [invitation decisions](docs/adr/0001-server-invitations.md)
 and [redemption decision](docs/adr/0003-invitation-redemption.md) for validity,
 permissions, locking, and event delivery.
+
+## Own role reads
+
+A current member may read their exact own membership incarnation through the
+existing selected-member roles endpoint without manage_roles. Other-member role
+reads and roster discovery retain their existing privileged policy; mutations are
+unchanged. Paging, access revisions and permission presentation keep the same
+contract. This adds no environment variables or migrations.

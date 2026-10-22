@@ -148,3 +148,28 @@ def test_reaction_presentation_uses_visibility_and_grants_independently_of_mute(
     assert presentation.eligibility.add_reactions is expected
     assert presentation.explicit_grants == sorted(grants)
     assert presentation.restricted_permissions == (["send_messages", "speak"] if muted else [])
+
+
+async def test_ordinary_self_read_does_not_grant_other_member_or_roster_access():
+    actor, server_id, membership = uuid4(), uuid4(), uuid4()
+    session = AsyncMock()
+    server = SimpleNamespace(id=server_id)
+    with (
+        patch("app.modules.community.repository.find_server_for_member", return_value=server),
+        patch(
+            "app.modules.community.repository.get_effective_permissions",
+            return_value=(False, set()),
+        ) as permissions,
+        patch(
+            "app.modules.community.role_repository.find_member_read_actor_membership_id",
+            return_value=membership,
+        ),
+    ):
+        assert await _require_member_reader(
+            session, actor, server_id, own_membership_id=membership
+        ) == (server, membership)
+        permissions.assert_not_awaited()
+        for options in ({}, {"own_membership_id": uuid4()}, {"allow_ban_members": True}):
+            with pytest.raises(HTTPException) as error:
+                await _require_member_reader(session, actor, server_id, **options)
+            assert error.value.status_code == 403

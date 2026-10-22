@@ -200,6 +200,12 @@ The selected default need not remain at position 0.
 
 ## Member-read contract
 
+A current member may read the selected-member role endpoint for their exact own
+membership incarnation without role-management authority. Other-member reads
+and roster enumeration retain the privileged checks below. The same pagination,
+revision and full presentation contract applies; this exception grants no write
+or discovery authority and does not reuse a departed membership UUID.
+
 DIS-277 adds two bodyless, protected Gateway reads:
 
 | Request | Response |

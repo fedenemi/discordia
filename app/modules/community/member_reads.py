@@ -35,6 +35,7 @@ async def _require_member_reader(
     server_id: UUID,
     *,
     allow_ban_members: bool = False,
+    own_membership_id: UUID | None = None,
 ) -> tuple[Server, UUID]:
     """Authorize the actor before any protected target or cursor lookup.
 
@@ -42,13 +43,20 @@ async def _require_member_reader(
     The maintained effective-grant helper and ``roles._may_manage_roles`` apply
     the owner/administrator/manage_roles rule without the mutation delegation
     ceiling. Only identity-only roster enumeration opts into ban_members access;
-    selected-member assignments and permission presentation remain privileged.
+    selected-member assignments remain privileged except an exact self-incarnation
+    read. A self-read never enables roster enumeration or any mutation.
     This read never decides target hierarchy or authorizes a ban command. Only
     after authority passes is the actor incarnation read for cursor binding.
     """
     server = await repository.find_server_for_member(session, user_id, server_id)
     if server is None:
         raise HTTPException(status_code=404, detail="Server not found")
+    if own_membership_id is not None:
+        own_id = await role_repository.find_member_read_actor_membership_id(
+            session, server_id, user_id
+        )
+        if own_id is not None and own_id == own_membership_id:
+            return server, own_id
     is_owner, permissions = await repository.get_effective_permissions(session, server_id, user_id)
     if not (
         _may_manage_roles(is_owner, permissions)
@@ -258,7 +266,9 @@ async def read_member_roles(
     at ``next_cursor is null`` and treat presentation as time-dependent state.
     """
     async with read_only_repeatable_read(session):
-        server, actor_membership_id = await _require_member_reader(session, user_id, server_id)
+        server, actor_membership_id = await _require_member_reader(
+            session, user_id, server_id, own_membership_id=membership_id
+        )
         target = await role_repository.find_member_read_target(session, server.id, membership_id)
         if target is None:
             raise HTTPException(status_code=404, detail="Member not found")
