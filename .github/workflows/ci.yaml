@@ -16,7 +16,9 @@ concurrency:
 jobs:
   validate:
     name: Validate Compose configuration
-    runs-on: ubuntu-24.04
+    # MongoDB 8.0.29 rejects the 7.0 kernel in the Ubuntu 24.04 runner pool.
+    # Keep its startup guard intact and use the compatible 6.8-based host.
+    runs-on: ubuntu-22.04
     timeout-minutes: 30
     defaults:
       run:
@@ -28,6 +30,9 @@ jobs:
         with:
           path: discordia/discordia-infra
           persist-credentials: false
+
+      - name: Record integration host kernel
+        run: uname -r
 
       - name: Validate development Compose
         run: docker compose --env-file .env.example -f compose.yaml config --quiet
