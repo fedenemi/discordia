@@ -223,6 +223,7 @@ def test_websocket_voice_admission_leave_and_safe_validation_errors():
     manager = ConnectionManager(MemoryFanoutAdapter())
     verifier = AsyncMock()
     verifier.can_connect_voice.return_value = True
+    verifier.can_speak.return_value = True
     verifier.resolve_voice_admission.return_value = ChannelAccessAdmission(
         server_id=None,
         access_version=None,

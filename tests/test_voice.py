@@ -37,16 +37,20 @@ class Socket:
 class Access:
     def __init__(self):
         self.denied = set()
+        self.moderation_denied = set()
         self.speak_denied = set()
 
     async def can_connect_voice(self, user_id, channel_id, server_id):
         return (user_id, channel_id) not in self.denied
 
     async def can_speak(self, user_id, channel_id, server_id):
-        return (user_id, channel_id) not in self.speak_denied
+        return (user_id, channel_id) not in self.moderation_denied | self.speak_denied
 
     async def resolve_voice_admission(self, user_id, channel_id, server_id):
-        if await self.can_connect_voice(user_id, channel_id, server_id):
+        if (
+            await self.can_connect_voice(user_id, channel_id, server_id)
+            and (user_id, channel_id) not in self.moderation_denied
+        ):
             return ChannelAccessAdmission(server_id=server_id, access_version=None)
         return None
 
@@ -65,7 +69,13 @@ def connect(manager):
 
 
 def join_command(server, channel):
-    return VoiceJoin(type="voice_join", request_id=uuid4(), server_id=server, channel_id=channel)
+    return VoiceJoin(
+        type="voice_join",
+        request_id=uuid4(),
+        server_id=server,
+        channel_id=channel,
+        supports_listen_only=True,
+    )
 
 
 def signal(sender, target):
@@ -137,17 +147,17 @@ async def test_denial_and_denied_switch_preserve_existing_room(setup):
     assert a.participants[alice] is before
 
 
-async def test_speak_denial_blocks_join_and_signal_without_closing_socket(setup):
+async def test_moderation_denial_blocks_join_and_signal_without_closing_socket(setup):
     """Mute removes voice participation while preserving the authenticated socket."""
     first, a, _, b, access, alice, user, _, bob, _, server, channel = setup
-    access.speak_denied.add((user, channel))
+    access.moderation_denied.add((user, channel))
     with pytest.raises(VoiceError, match="voice_forbidden"):
         await a.join(alice, join_command(server, channel))
     assert first.identity_for(alice) is not None and not alice.closed
 
-    access.speak_denied.clear()
+    access.moderation_denied.clear()
     sender, target = await enter_pair(setup)
-    access.speak_denied.add((user, channel))
+    access.moderation_denied.add((user, channel))
     with pytest.raises(VoiceError, match="voice_forbidden"):
         await a.signal(alice, signal(sender, target))
 
@@ -167,7 +177,7 @@ async def test_permission_invalidation_requeries_only_affected_user_and_server(s
     other_server, other_channel = uuid4(), uuid4()
     first.connect(other_socket, user, uuid4())
     await a.join(other_socket, join_command(other_server, other_channel))
-    access.speak_denied.add((user, channel))
+    access.moderation_denied.add((user, channel))
 
     await first.handle_permissions_changed(user, server)
     await first.handle_permissions_changed(user, server)
@@ -178,7 +188,7 @@ async def test_permission_invalidation_requeries_only_affected_user_and_server(s
     assert first.identity_for(alice) is not None and not alice.closed
     assert b.connections.identity_for(bob) is not None and not bob.closed
 
-    access.speak_denied.clear()
+    access.moderation_denied.clear()
     await first.handle_permissions_changed(user, server)
     await first.handle_permissions_changed(uuid4(), server)
     await first.handle_permissions_changed(bob_id, uuid4())
@@ -256,11 +266,11 @@ async def test_disconnect_and_revocation_withdraw_remote_presence(setup):
 async def test_role_loss_stops_sender_and_receiver(setup):
     _, a, _, b, access, alice, user, _, bob, bob_id, _, channel = setup
     sender, target = await enter_pair(setup)
-    access.speak_denied.add((bob_id, channel))
+    access.moderation_denied.add((bob_id, channel))
     await a.signal(alice, signal(sender, target))
     await eventually(lambda: bob not in b.participants)
     assert not any(e["type"] == "voice_signal" for e in bob.events)
-    access.speak_denied.add((user, channel))
+    access.moderation_denied.add((user, channel))
     with pytest.raises(VoiceError, match="voice_forbidden"):
         await a.signal(alice, signal(sender, target))
     assert alice not in a.participants
@@ -269,7 +279,7 @@ async def test_role_loss_stops_sender_and_receiver(setup):
 async def test_maintenance_rechecks_permission_without_new_commands(setup):
     _, a, _, _, access, alice, user, _, _, _, server, channel = setup
     await a.join(alice, join_command(server, channel))
-    access.speak_denied.add((user, channel))
+    access.moderation_denied.add((user, channel))
     await a.maintain()
     assert not a.participants
     assert alice.events[-1]["reason"] == "access_revoked"
@@ -556,3 +566,59 @@ async def test_logout_during_broker_await_cannot_confirm_join(setup, monkeypatch
     await revoking
     assert not a.participants and not a.rooms and alice.closed
     assert not any(e["type"] == "voice_joined" for e in alice.events)
+
+
+async def test_listener_can_join_signal_and_stay_but_cannot_unmute(setup):
+    from app.modules.realtime.voice_schemas import VoiceSetMicrophone
+
+    first, a, _, b, access, alice, user, _, bob, _, server, channel = setup
+    access.speak_denied.add((user, channel))
+    sender, target = await enter_pair(setup)
+    assert sender.public.can_speak is False and sender.public.muted is True
+    await a.signal(alice, signal(sender, target))
+    await a.maintain()
+    assert alice in a.participants and bob in b.participants
+    with pytest.raises(VoiceError, match="invalid_voice_command"):
+        await a.set_microphone(
+            alice,
+            VoiceSetMicrophone(
+                type="voice_set_microphone",
+                request_id=uuid4(),
+                participant_id=sender.public.participant_id,
+                muted=False,
+            ),
+        )
+    assert alice in a.participants and not alice.closed
+    access.speak_denied.clear()
+    await first.handle_permissions_changed(user, server)
+    assert sender.public.can_speak and sender.public.muted
+    await a.set_microphone(
+        alice,
+        VoiceSetMicrophone(
+            type="voice_set_microphone",
+            request_id=uuid4(),
+            participant_id=sender.public.participant_id,
+            muted=False,
+        ),
+    )
+    assert not sender.public.muted
+    access.speak_denied.add((user, channel))
+    await first.handle_permissions_changed(user, server)
+    assert sender.public.muted and not sender.public.can_speak
+    assert alice in a.participants
+    access.moderation_denied.add((user, channel))
+    await first.handle_permissions_changed(user, server)
+    assert alice not in a.participants and not alice.closed
+
+
+async def test_legacy_clients_keep_strict_speak_admission_and_eviction(setup):
+    _, a, _, _, access, alice, user, _, _, _, server, channel = setup
+    command = join_command(server, channel).model_copy(update={"supports_listen_only": False})
+    access.speak_denied.add((user, channel))
+    with pytest.raises(VoiceError, match="voice_forbidden"):
+        await a.join(alice, command)
+    access.speak_denied.clear()
+    await a.join(alice, command)
+    access.speak_denied.add((user, channel))
+    await a.maintain()
+    assert alice not in a.participants and not alice.closed

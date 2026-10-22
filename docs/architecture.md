@@ -125,8 +125,8 @@ Channel operations are verified via the `ChannelAccessVerifier` port:
 - `can_send_message(user_id, channel_id)`: remains the boolean current-decision port.
 - `resolve_send_admission(...)` and `resolve_voice_admission(...)`: gate sends and voice
   joins with a matching server, channel kind, and versioned current decision.
-- `can_speak(user_id, channel_id, server_id)`: gates voice participation and
-  signaling alongside `connect_voice`, and requires the matching voice channel and
+- `can_speak(user_id, channel_id, server_id)`: controls microphone capability independently of
+  participation and signaling, and requires the matching voice channel and
   server so a decision for another resource cannot become a voice grant.
 - `can_manage_messages(user_id, channel_id, server_id)`: asks Servers whether a current member may delete another author's message.
 
@@ -251,8 +251,8 @@ Active connections are registered in `ConnectionManager` by both `user_id` and
 revocation. Communications validates its versioned envelope, then uses the affected
 user and server only to select local voice participants for a fresh Servers query.
 The event never grants access and is not persisted as mute state. Duplicates, delays,
-and reordering merely cause another current `connect_voice` plus `speak` check. A
-denied check removes only that voice participant with `voice_left: access_revoked` and
+and reordering merely cause another current participation and speak check. A
+denied participation check removes only that voice participant with `voice_left: access_revoked` and
 publishes the roster update; it keeps the authenticated WebSocket, readable text,
 text subscriptions, watches, and unrelated server rooms. Text authorization remains
 per `send_message` command, so unmute and PostgreSQL-driven expiry take effect on the
@@ -425,9 +425,9 @@ service database, never restores state, and keeps the server fence after complet
 
 Voice shares authenticated sockets and revocation enforcement with text, while
 `VoiceRooms` owns room admission, per-connection participant identities, current
-`connect_voice` and `speak` checks, and transient presence/signaling. A mute can
-leave `connect_voice` allowed, so both decisions are required before joining,
-forwarding a signal, or retaining a participant. Its separate fan-out adapter uses
+`connect_voice` and `speak` checks, and transient presence/signaling. The internal `voice_participation` decision combines connect access with absence
+of moderation mute for joining, signaling and retention. The separate speak
+decision controls `can_speak`; denied role speech forces mute while retaining listeners. Its separate fan-out adapter uses
 `voice.<channel-id>` routes so SDP/ICE cannot enter text history or sequence recovery.
 No voice state or mute policy is written to MongoDB.
 
@@ -455,7 +455,7 @@ sequenceDiagram
     participant Other as VoiceRooms B
     participant Peer as Other client
     Client->>Rooms: voice_join over authenticated /ws
-    Rooms->>Servers: connect_voice + speak decisions
+    Rooms->>Servers: voice_participation + speak decisions
     Servers-->>Rooms: current admission
     Rooms-->>Client: voice_joined
     Rooms->>Broker: local presence + snapshot request
@@ -474,11 +474,11 @@ sequenceDiagram
     Other-->>Peer: voice_participants / authorized voice_presence
     Servers->>Broker: servers.permissions_changed.v1
     Broker->>Rooms: durable invalidation for local user/server
-    Rooms->>Servers: requery connect_voice + speak
-    alt speak is denied
+    Rooms->>Servers: requery voice_participation + speak
+    alt participation is denied
         Rooms-->>Client: voice_left: access_revoked + roster update
-    else access is currently allowed
-        Rooms-->>Rooms: retain participant
+    else participation is currently allowed
+        Rooms-->>Rooms: retain participant and refresh can_speak
     end
 ```
 
@@ -496,3 +496,5 @@ The flag reports client intent; audio track control stays in Web/Android.
 See [ADR 0005](adr/0005-own-microphone-state.md) and the
 [wire contract](voice-protocol.md#own-microphone-state), including coordinated
 replacement/rollback of the two backend instances.
+
+The [voice listening contract](../../discordia-infra/docs/contracts/voice-listening-v1.md) defines listen-only capability, current moderation enforcement and coordinated rollout.
