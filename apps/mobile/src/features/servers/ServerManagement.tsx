@@ -1,6 +1,6 @@
 import { MotionView } from '../../components/ui/MotionView';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { BackHandler, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { usePortraitLayout } from '../../components/ui/usePortraitLayout';
 import { theme } from '../../components/ui/theme';
@@ -32,6 +32,7 @@ const sections = [
 type Props = Record<Exclude<ManagementSection, 'general' | 'deletion'>, ReactNode> & {
   general?: ReactNode;
   deletion?: ReactNode;
+  ownershipTransfer?: ReactNode;
   canManageSettings?: boolean;
   serverName?: string;
   backEnabled?: boolean;
@@ -71,6 +72,7 @@ export function ServerManagement(props: Props) {
           active={active}
           select={select}
           canManageSettings={props.canManageSettings}
+          ownershipTransfer={props.ownershipTransfer}
         />
         {sections
           .filter(([id]) => visited.has(id))
@@ -110,7 +112,8 @@ function ManagementNavigation({
   active,
   select,
   canManageSettings,
-}: Pick<Props, 'active' | 'select' | 'canManageSettings'>) {
+  ownershipTransfer,
+}: Pick<Props, 'active' | 'select' | 'canManageSettings' | 'ownershipTransfer'>) {
   const portrait = usePortraitLayout();
   if (portrait)
     return (
@@ -137,6 +140,7 @@ function ManagementNavigation({
         />
         <ManagementNavigationGroup
           title="Zona de peligro"
+          before={ownershipTransfer}
           choices={sections.slice(6)}
           active={active}
           select={select}
@@ -152,15 +156,17 @@ function ManagementNavigation({
       {sections
         .filter(([id]) => id !== 'general' || canManageSettings)
         .map(([id, label]) => (
-          <Pressable
-            key={id}
-            accessibilityRole="tab"
-            accessibilityLabel={label}
-            accessibilityState={{ selected: active === id }}
-            onPress={() => select(id)}
-            style={[styles.button, active === id && styles.selected]}>
-            <Text style={styles.label}>{label}</Text>
-          </Pressable>
+          <Fragment key={id}>
+            {id === 'deletion' && ownershipTransfer}
+            <Pressable
+              accessibilityRole="tab"
+              accessibilityLabel={label}
+              accessibilityState={{ selected: active === id }}
+              onPress={() => select(id)}
+              style={[styles.button, active === id && styles.selected]}>
+              <Text style={styles.label}>{label}</Text>
+            </Pressable>
+          </Fragment>
         ))}
     </ScrollView>
   );
@@ -169,15 +175,18 @@ function ManagementNavigation({
 function ManagementNavigationGroup({
   title,
   choices,
+  before,
   active,
   select,
 }: Pick<Props, 'active' | 'select'> & {
   title: string;
   choices: readonly (typeof sections)[number][];
+  before?: ReactNode;
 }) {
   return (
     <View style={{ gap: 4 }} accessibilityRole="tablist">
       <Text style={styles.groupLabel}>{title}</Text>
+      {before}
       {choices.map(([id, label]) => (
         <Pressable
           key={id}

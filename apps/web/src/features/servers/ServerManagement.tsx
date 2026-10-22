@@ -71,6 +71,7 @@ type Props = Record<
 > & {
   general?: ReactNode;
   deletion?: ReactNode;
+  ownershipTransfer?: ReactNode;
   canManageSettings?: boolean;
   serverName?: string;
   active?: ManagementSection;
@@ -99,6 +100,7 @@ export function ServerManagement(props: Props) {
           active={active}
           select={select}
           canManageSettings={props.canManageSettings}
+          ownershipTransfer={props.ownershipTransfer}
         />
         <div className="management-panels">
           {sections
@@ -173,7 +175,11 @@ function ManagementNavigation({
   active,
   select,
   canManageSettings,
-}: Pick<Props, 'active' | 'select' | 'canManageSettings'>) {
+  ownershipTransfer,
+}: Pick<
+  Props,
+  'active' | 'select' | 'canManageSettings' | 'ownershipTransfer'
+>) {
   return (
     <nav
       className="management-navigation"
@@ -184,6 +190,7 @@ function ManagementNavigation({
         .map((group) => (
           <div className="management-navigation-group" key={group.label}>
             <p>{group.label}</p>
+            {group.ids[0] === 'deletion' && ownershipTransfer}
             {group.ids
               .filter((id) => id !== 'general' || canManageSettings)
               .map((id) => {

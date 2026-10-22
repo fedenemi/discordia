@@ -371,21 +371,6 @@ export function ServerDetails({
             )
           }
           managementEntry={managementEntry}
-          administrationActions={
-            state.data &&
-            ownershipTransfersAdapter &&
-            memberRolesAdapter &&
-            profileNamesReader && (
-              <button
-                ref={ownershipEntry}
-                type="button"
-                className="servers-quiet"
-                onClick={() => setShowOwnershipTransfer(true)}
-              >
-                Transferir propiedad
-              </button>
-            )
-          }
           voicePresenceAdapter={state.error ? undefined : voicePresenceAdapter}
           voicePresence={voicePresence}
           refreshSession={refreshSession}
@@ -439,6 +424,21 @@ export function ServerDetails({
             tabIndex={-1}
           >
             <ServerManagement
+              ownershipTransfer={
+                state.data &&
+                ownershipTransfersAdapter &&
+                memberRolesAdapter &&
+                profileNamesReader && (
+                  <button
+                    ref={ownershipEntry}
+                    type="button"
+                    className="servers-quiet"
+                    onClick={() => setShowOwnershipTransfer(true)}
+                  >
+                    Transferir propiedad
+                  </button>
+                )
+              }
               deletion={<ServerDeletionAction serverId={id} />}
               canManageSettings={state.data.canManageServerSettings === true}
               general={
