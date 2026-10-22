@@ -76,6 +76,7 @@ local conf = {
   public_routes = {
     { method = "POST", path = "/api/v1/users" },
     { method = "POST", path = "/api/v1/users/sessions" },
+    { method = "POST", path = "/api/v1/users/sessions/two-factor" },
     { method = "POST", path = "/api/v1/users/sessions/federated/google" },
     { method = "POST", path = "/api/v1/users/sessions/federated/google/challenges" },
 
@@ -168,6 +169,46 @@ jwt_result = nil
 jwt_status = "invalid"
 handler:access(conf)
 assert(exited.status == 401 and exited.body.code == "invalid_session")
+
+reset("POST", "/api/v1/users/sessions/two-factor")
+handler:access(conf)
+assert_identity_was_cleared()
+assert(cleared.Authorization)
+assert(cleared[conf.service_auth_header])
+assert(injected[conf.service_auth_header] == backend_credential)
+assert(exited == nil and injected["X-Discordia-User-Id"] == nil)
+
+reset("GET", "/api/v1/users/sessions/two-factor")
+jwt_result = nil
+jwt_status = "invalid"
+handler:access(conf)
+assert(exited.status == 401 and exited.body.code == "invalid_session")
+
+reset("POST", "/api/v1/users/sessions/two-factor/extra")
+jwt_result = nil
+jwt_status = "invalid"
+handler:access(conf)
+assert(exited.status == 401 and exited.body.code == "invalid_session")
+
+for _, management_route in ipairs({
+  { method = "GET", path = "/api/v1/users/me/two-factor" },
+  { method = "POST", path = "/api/v1/users/me/two-factor/totp" },
+  { method = "POST", path = "/api/v1/users/me/two-factor/totp/confirmation" },
+  { method = "DELETE", path = "/api/v1/users/me/two-factor" },
+}) do
+  reset(management_route.method, management_route.path)
+  authorization = nil
+  jwt_result = nil
+  jwt_status = "invalid"
+  handler:access(conf)
+  assert(exited.status == 401 and exited.body.code == "invalid_session")
+end
+
+reset("GET", "/api/v1/users/me/two-factor")
+handler:access(conf)
+assert(exited == nil)
+assert(injected["X-Discordia-User-Id"] == "user")
+assert(injected[conf.service_auth_header] == backend_credential)
 
 reset("POST", "/api/v1/users/password-recovery-requests")
 handler:access(conf)
