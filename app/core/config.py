@@ -292,6 +292,32 @@ class RecoverySettings(BaseModel):
         return self.envelope_key_id, key
 
 
+class TwoFactorSettings(BaseModel):
+    """Keep TOTP inactive until dedicated AES-256-GCM material is configured.
+
+    The key protects authenticator secrets that Users must recover to verify future
+    codes. It is deliberately separate from recovery envelopes and JWT signing keys,
+    so compromise or rotation of one capability does not silently grant another.
+    """
+
+    enabled: bool = False
+    encryption_key_id: str = ""
+    encryption_key: SecretStr = SecretStr("")
+
+    @property
+    def encryption_material(self) -> tuple[str, bytes]:
+        """Validate enabled key material without including its value in errors."""
+        if not self.enabled:
+            raise ValueError("two-factor encryption is unavailable while disabled")
+        if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", self.encryption_key_id) is None:
+            raise ValueError("enabled two-factor authentication requires a safe key ID")
+        key = _decode_aes_256_key(
+            self.encryption_key.get_secret_value(),
+            purpose="two-factor encryption",
+        )
+        return self.encryption_key_id, key
+
+
 class RabbitMqSettings(BaseModel):
     """Validate the shared transport settings used by identity-event workers.
 
@@ -362,13 +388,18 @@ class SessionRevocationPublisherSettings(BaseModel):
 
 def _decode_recovery_envelope_key(value: str) -> bytes:
     """Decode one canonical unpadded Base64URL AES-256 key without reflecting it."""
+    return _decode_aes_256_key(value, purpose="recovery envelope")
+
+
+def _decode_aes_256_key(value: str, *, purpose: str) -> bytes:
+    """Decode one canonical unpadded Base64URL AES key without reflecting it."""
     try:
         decoded = base64.b64decode(value + "=", altchars=b"-_", validate=True)
     except (ValueError, binascii.Error):
-        raise ValueError("recovery envelope key must be canonical unpadded Base64URL") from None
+        raise ValueError(f"{purpose} key must be canonical unpadded Base64URL") from None
     canonical = base64.urlsafe_b64encode(decoded).rstrip(b"=").decode("ascii")
     if len(decoded) != 32 or canonical != value:
-        raise ValueError("recovery envelope key must encode exactly 32 bytes")
+        raise ValueError(f"{purpose} key must encode exactly 32 bytes")
     return decoded
 
 
@@ -427,6 +458,7 @@ class Settings(BaseSettings):
     internal_service: InternalServiceSettings = Field(default_factory=InternalServiceSettings)
     auth: AuthenticationSettings = Field(default_factory=AuthenticationSettings)
     google: GoogleSettings = Field(default_factory=GoogleSettings)
+    two_factor: TwoFactorSettings = Field(default_factory=TwoFactorSettings)
     recovery: RecoverySettings = Field(default_factory=RecoverySettings)
     rabbitmq: RabbitMqSettings = Field(default_factory=RabbitMqSettings)
     recovery_publisher: RecoveryPublisherSettings = Field(default_factory=RecoveryPublisherSettings)
