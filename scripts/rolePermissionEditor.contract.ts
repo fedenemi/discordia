@@ -38,8 +38,10 @@ export const savedRole: ServerRole = {
   permissions: ['manage_messages', 'view_channels'],
 };
 
+export type EditableRolePermission = (typeof ROLE_PERMISSION_VALUES)[number];
+
 // Accept common Spanish translations without making the wording a business rule.
-export const permissionLabels: Record<RolePermission, RegExp> = {
+export const permissionLabels: Record<EditableRolePermission, RegExp> = {
   administrator: /administrador|administración/i,
   ban_members: /(?:banear|bloquear|expulsar|prohibir).*miembros/i,
   connect_voice: /conectar.*voz/i,
@@ -89,8 +91,8 @@ export type PermissionService = ReturnType<typeof permissionService>;
 export type PermissionEditorDriver = {
   click: (label: string | RegExp) => Promise<void>;
   select: (index?: number) => Promise<void>;
-  toggle: (permission: RolePermission) => Promise<void>;
-  checked: (permission: RolePermission) => boolean;
+  toggle: (permission: EditableRolePermission) => Promise<void>;
+  checked: (permission: EditableRolePermission) => boolean;
   disabled: (label: string | RegExp) => boolean;
   checkboxCount: () => number;
   has: (text: string | RegExp) => boolean;
@@ -193,7 +195,7 @@ export function rolePermissionEditorContract(
         await ui.select();
         if (selection === 'empty') {
           for (const permission of editableRole.permissions)
-            await ui.toggle(permission);
+            if (permission !== 'add_reactions') await ui.toggle(permission);
         }
         await ui.click(save);
         await expectSave(

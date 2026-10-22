@@ -1,3 +1,4 @@
+import { OwnServerRoles } from './OwnServerRoles';
 import { DashboardReveal } from './DashboardReveal';
 import { LeaveServer } from './LeaveServer';
 import { ServerManagement, type ManagementSection } from './ServerManagement';
@@ -322,31 +323,6 @@ export function ServerDetails(props: ServerDetailsProps) {
   return (
     <View style={{ flex: 1 }}>
       <ReadFeedback {...state} />
-      {state.data && props.ownershipTransfersAdapter && (
-        <>
-          <Pressable
-            ref={ownershipEntry}
-            accessibilityRole="button"
-            accessibilityLabel="Transferir propiedad"
-            onPress={() => setShowOwnershipTransfer(true)}
-            style={styles.button}>
-            <Text style={styles.buttonText}>Transferir propiedad</Text>
-          </Pressable>
-          {showOwnershipTransfer && (
-            <OwnershipTransferPanel
-              serverId={state.data.id}
-              ownerMembershipId={state.data.ownerMembershipId}
-              adapter={props.ownershipTransfersAdapter}
-              membersAdapter={props.memberRolesAdapter ?? mobileRolesAdapter}
-              profileNamesReader={
-                props.profileNamesReader ?? getMobileProfileNamesReader()
-              }
-              refreshServer={async () => state.retry()}
-              onClose={closeOwnershipTransfer}
-            />
-          )}
-        </>
-      )}
       {state.data && (
         <>
           <View
@@ -370,6 +346,39 @@ export function ServerDetails(props: ServerDetailsProps) {
                 unread={unread}
                 select={select}
               />
+              {state.data && props.ownershipTransfersAdapter && (
+                <>
+                  <Pressable
+                    ref={ownershipEntry}
+                    accessibilityRole="button"
+                    accessibilityLabel="Transferir propiedad"
+                    onPress={() => setShowOwnershipTransfer(true)}
+                    style={styles.button}>
+                    <Text style={styles.buttonText}>Transferir propiedad</Text>
+                  </Pressable>
+                  {showOwnershipTransfer && (
+                    <OwnershipTransferPanel
+                      serverId={state.data.id}
+                      ownerMembershipId={state.data.ownerMembershipId}
+                      adapter={props.ownershipTransfersAdapter}
+                      membersAdapter={props.memberRolesAdapter ?? mobileRolesAdapter}
+                      profileNamesReader={
+                        props.profileNamesReader ?? getMobileProfileNamesReader()
+                      }
+                      refreshServer={async () => state.retry()}
+                      onClose={closeOwnershipTransfer}
+                    />
+                  )}
+                </>
+              )}
+
+              {mobileServersAdapter.membership && (
+                <OwnServerRoles
+                  serverId={props.id}
+                  membership={mobileServersAdapter.membership}
+                  adapter={props.memberRolesAdapter ?? mobileRolesAdapter}
+                />
+              )}
               {mobileServersAdapter.membership && props.departed && (
                 <LeaveServer
                   server={state.data}

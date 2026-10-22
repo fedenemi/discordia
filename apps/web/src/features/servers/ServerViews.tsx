@@ -1,3 +1,4 @@
+import { OwnServerRoles } from './OwnServerRoles';
 import { MessageSearchEntry } from '../messages/MessageSearch';
 import { ServerChannelContent } from './ServerChannelContent';
 import { LeaveServer } from './LeaveServer';
@@ -370,6 +371,21 @@ export function ServerDetails({
             )
           }
           managementEntry={managementEntry}
+          administrationActions={
+            state.data &&
+            ownershipTransfersAdapter &&
+            memberRolesAdapter &&
+            profileNamesReader && (
+              <button
+                ref={ownershipEntry}
+                type="button"
+                className="servers-quiet"
+                onClick={() => setShowOwnershipTransfer(true)}
+              >
+                Transferir propiedad
+              </button>
+            )
+          }
           voicePresenceAdapter={state.error ? undefined : voicePresenceAdapter}
           voicePresence={voicePresence}
           refreshSession={refreshSession}
@@ -377,19 +393,6 @@ export function ServerDetails({
       )}
       <div className="server-workspace-content">
         <ReadFeedback {...state} />
-        {state.data &&
-          ownershipTransfersAdapter &&
-          memberRolesAdapter &&
-          profileNamesReader && (
-            <button
-              ref={ownershipEntry}
-              type="button"
-              className="servers-quiet"
-              onClick={() => setShowOwnershipTransfer(true)}
-            >
-              Transferir propiedad
-            </button>
-          )}
         {state.data &&
           showOwnershipTransfer &&
           ownershipTransfersAdapter &&
@@ -415,6 +418,13 @@ export function ServerDetails({
             <h1>{state.data.name}</h1>
             <p>Propietario actual: {state.data.ownerMembershipId}</p>
             <p>Tu comunidad te espera. Sumate a la conversación.</p>
+            {adapter.membership && memberRolesAdapter && (
+              <OwnServerRoles
+                serverId={id}
+                membership={adapter.membership}
+                adapter={memberRolesAdapter}
+              />
+            )}
             <p className="server-start-hint">
               Abrí un canal de texto para chatear o uno de voz para hablar con
               otras personas desde la barra de canales.

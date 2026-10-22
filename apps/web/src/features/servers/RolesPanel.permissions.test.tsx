@@ -10,7 +10,6 @@ import {
   clearActiveSession,
   RoleError,
   setActiveSession,
-  type RolePermission,
   type ServerRole,
 } from '@discordia/shared';
 import {
@@ -19,7 +18,10 @@ import {
   serverId,
   session,
 } from '../../../../../packages/shared/src/roles/testFixtures';
-import { permissionLabels } from '../../../../../scripts/rolePermissionEditor.contract';
+import {
+  permissionLabels,
+  type EditableRolePermission as RolePermission,
+} from '../../../../../scripts/rolePermissionEditor.contract';
 import {
   clickRoleAction as click,
   expandRole,
@@ -111,7 +113,8 @@ it('can explicitly replace permissions with an empty set', async () => {
   const api = roleService();
   await open(api);
   expandRole();
-  for (const permission of role.permissions) toggle(permission);
+  for (const permission of role.permissions)
+    if (permission !== 'add_reactions') toggle(permission);
   click('Guardar permisos');
   await waitFor(() =>
     expect(api.replacePermissions.mock.calls[0][2]).toEqual({

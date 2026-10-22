@@ -25,6 +25,7 @@ import { VoiceConnectionIndicator } from '../voice/VoiceConnectionIndicator';
  */
 type Props = {
   departure?: ReactNode;
+  administrationActions?: ReactNode;
   search?: ReactNode;
   server: ServerDetail;
   ownAvatarUrl?: string | null;
@@ -44,6 +45,7 @@ type Props = {
 
 export function ServerNavigationPanel({
   departure,
+  administrationActions,
   search,
   server,
   ownAvatarUrl,
@@ -96,6 +98,7 @@ export function ServerNavigationPanel({
         >
           Administrar servidor
         </button>
+        {administrationActions}
         {departure}
       </ResponsiveNavigation>
       <SidebarResizeHandle width={width} onResize={setWidth} />

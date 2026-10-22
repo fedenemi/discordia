@@ -569,3 +569,13 @@ APK or device check.
 
 This UI reuses `VITE_API_BASE_URL` and `EXPO_PUBLIC_API_BASE_URL`. It adds no
 production environment variables or database migrations.
+
+## Own roles
+
+Server overview on Web and Android composes current membership, compatible
+assignment pages and the role catalog for a read-only own-role summary. It never
+infers an assignment from the default marker and has no role mutation controls.
+An explicit refresh retries membership and role reads; session/server changes
+retire old results. Missing role metadata is shown as unavailable, never a grant.
+The ownership transfer entry sits beside server administration; its existing
+recipient flow, confirmation, target-incarnation checks and backend policy remain.
