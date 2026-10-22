@@ -188,3 +188,11 @@ keyboard's reduced window height. Rotation updates navigation and dialog placeme
 without replacing operation owners. The native gradient backgrounds use the
 installed React Native renderer and retain solid fallback surfaces; no extra native
 dependency is required.
+
+## Channel topic visibility
+
+Text and voice channel headers display the topic from the existing authorized
+server snapshot. Empty topics add no placeholder. Topic text wraps without
+truncation and retains line breaks; editing presentation does not replace the
+message connection or voice attempt. Native topics scroll within a 96 dp region
+so long descriptions retain the conversation and call controls.

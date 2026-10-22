@@ -127,6 +127,7 @@ type VoiceChannelProps = {
   serverId: string;
   channelId: string;
   channelName: string;
+  channelTopic?: string;
   back: () => void;
   entryDisabled?: boolean;
 };
@@ -151,6 +152,7 @@ export function VoiceChannel(props: VoiceChannelProps) {
       {props.banner}
       <ChannelHeader
         name={channelName}
+        topic={props.channelTopic}
         voice
         status={labels[snapshot.status]}
         connected={joined}

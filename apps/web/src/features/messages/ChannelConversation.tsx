@@ -28,6 +28,7 @@ type Props = Readonly<{
   serverName: string;
   serverId: string;
   channelName: string;
+  channelTopic?: string;
   channelId: string;
   adapter: ChannelMessagesWithHistoryAdapter;
   ownAvatarUrl?: string | null;
@@ -51,6 +52,7 @@ export function ChannelConversation({
   serverName,
   serverId,
   channelName,
+  channelTopic,
   channelId,
   adapter,
   ownAvatarUrl,
@@ -127,6 +129,7 @@ export function ChannelConversation({
         )}
         <div>
           <h1># {channelName}</h1>
+          {channelTopic && <p className="channel-topic">{channelTopic}</p>}
         </div>
         <span
           className={`messages-status messages-status--${conversation.status}`}

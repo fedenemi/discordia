@@ -331,3 +331,46 @@ it('retains session refresh and returns to login on expiry', async () => {
     screen.queryByRole('heading', { name: 'Editar perfil' }),
   ).not.toBeInTheDocument();
 });
+
+it('refreshes the account photo after an avatar-only save and keeps image fallback', async () => {
+  let current = profile;
+  const reader = vi.fn(async () => current);
+  const updater = vi.fn(async () => {
+    current = { ...profile, avatarUrl: '/saved-photo.png' };
+    return current;
+  });
+  const view = openProfile(reader, undefined, updater);
+  await screen.findByRole('heading', { name: 'Alex' });
+  await waitFor(() =>
+    expect(document.querySelector('.rail-user-icon img')).toHaveAttribute(
+      'src',
+      profile.avatarUrl,
+    ),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Editar perfil' }));
+  fireEvent.change(screen.getByLabelText('Seleccionar foto de perfil'), {
+    target: {
+      files: [new File(['image'], 'photo.png', { type: 'image/png' })],
+    },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+  await waitFor(() =>
+    expect(document.querySelector('.rail-user-icon img')).toHaveAttribute(
+      'src',
+      '/saved-photo.png',
+    ),
+  );
+  expect(updater).toHaveBeenCalledOnce();
+  expect(updater.mock.calls[0]).toHaveLength(1);
+  const photo = document.querySelector('.rail-user-icon img')!;
+  fireEvent.error(photo);
+  expect(document.querySelector('.rail-user-icon img')).toBeNull();
+  expect(document.querySelector('.rail-user-icon svg')).not.toBeNull();
+  view.unmount();
+  current = { ...profile, avatarUrl: null };
+  window.history.replaceState(null, '', '/profile');
+  openProfile(reader);
+  await screen.findByRole('heading', { name: 'Alex' });
+  expect(document.querySelector('.rail-user-icon img')).toBeNull();
+  expect(document.querySelector('.rail-user-icon svg')).not.toBeNull();
+});

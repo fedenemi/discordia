@@ -72,6 +72,7 @@ export function ServerChannelContent(props: Props) {
           channelId={channelId}
           serverName={server.name}
           channelName={channel.name}
+          channelTopic={channel.topic}
           refreshSession={refreshSession}
           presence={voicePresence}
           ownAvatarUrl={ownAvatarUrl}
@@ -86,6 +87,7 @@ export function ServerChannelContent(props: Props) {
         serverName={server.name}
         serverId={serverId}
         channelName={channel.name}
+        channelTopic={channel.topic}
         channelId={channelId}
         adapter={messagesAdapter}
         ownAvatarUrl={ownAvatarUrl}

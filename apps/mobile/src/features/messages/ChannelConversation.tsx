@@ -66,6 +66,7 @@ export function ChannelConversation({
   serverName,
   serverId,
   channelName,
+  channelTopic,
   channelId,
   adapter,
   unreadAdapter,
@@ -116,6 +117,7 @@ export function ChannelConversation({
       <ChannelHeader
         action={headerAction}
         name={channelName}
+        topic={channelTopic}
         server={serverName}
         status={statusText[conversation.status]}
         connected={conversation.status === 'connected'}
