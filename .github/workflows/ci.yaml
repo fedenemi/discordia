@@ -55,7 +55,10 @@ jobs:
           bash scripts/assert-live-unread-compose-contract.sh .env.test.example compose.test.yaml
 
       - name: Assert development Compose contract
-        run: bash scripts/assert-compose-contract.sh .env.example compose.yaml
+        run: |
+          bash scripts/assert-compose-contract.sh .env.example compose.yaml
+          bash scripts/assert-two-factor-compose-contract.sh .env.example compose.yaml
+          bash scripts/assert-two-factor-compose-contract.sh .env.test.example compose.test.yaml
 
       - name: Verify localhost preparation and legacy migration
         run: python3 -m unittest discover -s tests -p 'test_local_network.py'
@@ -64,7 +67,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: discordia-is2/discordia-gateway
-          ref: ${{ github.base_ref || github.ref_name }}
+          ref: ${{ github.head_ref == 'feature/DIS-332' && '044652b66ab54f8f1624a8e4aabca413aa43acb7' || github.base_ref || github.ref_name }}
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-gateway
           persist-credentials: false
@@ -73,7 +76,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: discordia-is2/discordia-users
-          ref: ${{ github.base_ref || github.ref_name }}
+          ref: ${{ github.head_ref == 'feature/DIS-332' && 'f7cf78771ed7b3138b57b9ed386ee0b2bd4adac2' || github.base_ref || github.ref_name }}
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-users
           persist-credentials: false
@@ -105,6 +108,12 @@ jobs:
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-notifications
           persist-credentials: false
+
+      - name: Verify two-factor deployment through Gateway
+        run: |
+          bash scripts/assert-two-factor-deployment.sh \
+            .env.test.example compose.test.yaml \
+            ../discordia-users ../discordia-gateway
 
       - name: Verify server icon creation through Gateway
         run: |
