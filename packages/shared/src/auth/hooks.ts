@@ -12,6 +12,8 @@ import type {
   PasswordRecoveryAdapter,
   RecoveryCredentials,
   RegisterHandler,
+  TwoFactorLoginChallenge,
+  TwoFactorMethod,
 } from './types';
 import {
   validateEmail,
@@ -20,6 +22,12 @@ import {
   validateSecurePassword,
   validateUsername,
 } from './validation';
+import {
+  TwoFactorError,
+  validateRecoveryCode,
+  validateTotpCode,
+} from './twoFactor';
+import { isTwoFactorLoginChallenge } from './types';
 
 type Errors<T> = Partial<Record<keyof T, string | undefined>>;
 
@@ -90,18 +98,153 @@ function useAuthForm<T extends Record<string, string>>(
 }
 
 export function useLoginForm(login: LoginHandler, onSuccess: () => void) {
-  return useAuthForm(
-    { email: '', password: '' },
-    ({ email, password }) => ({
-      email: validateEmail(email),
-      password: validateRequiredPassword(password),
-    }),
-    async (values) => {
-      setAuthenticatedUser(await login(values));
+  const [values, setValues] = useState({ email: '', password: '' });
+  const [errors, setErrors] = useState<Errors<typeof values>>({});
+  const [formError, setFormError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState<TwoFactorLoginChallenge>();
+  const [factorMethod, setFactorMethodState] =
+    useState<TwoFactorMethod>('totp');
+  const [factorCode, setFactorCode] = useState('');
+  const [factorError, setFactorError] = useState('');
+  const [recoveryAdvice, setRecoveryAdvice] = useState(false);
+  const submitting = useRef(false);
+
+  function setField<K extends keyof typeof values>(
+    field: K,
+    value: (typeof values)[K],
+  ) {
+    if (submitting.current || challenge) return;
+    setValues((current) => ({ ...current, [field]: value }));
+  }
+
+  async function submit(): Promise<void> {
+    if (submitting.current || challenge) return;
+    const nextErrors = {
+      email: validateEmail(values.email),
+      password: validateRequiredPassword(values.password),
+    };
+    setErrors(nextErrors);
+    setFormError('');
+    if (Object.values(nextErrors).some(Boolean)) return;
+
+    submitting.current = true;
+    setBusy(true);
+    try {
+      const result = await login(values);
+      if (isTwoFactorLoginChallenge(result)) {
+        setChallenge(result);
+        setValues((current) => ({ ...current, password: '' }));
+        setFactorMethodState('totp');
+        setFactorCode('');
+        setFactorError('');
+        return;
+      }
+      setAuthenticatedUser(result);
       onSuccess();
-    },
-    'No pudimos iniciar sesión. Intentá nuevamente.',
-  );
+    } catch (error) {
+      setFormError(
+        error instanceof AuthError
+          ? error.message
+          : 'No pudimos iniciar sesión. Intentá nuevamente.',
+      );
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+
+  function discardChallenge(message = '') {
+    if (submitting.current) return;
+    setChallenge(undefined);
+    setFactorCode('');
+    setFactorError('');
+    setRecoveryAdvice(false);
+    setFormError(message);
+  }
+
+  async function submitTwoFactor(): Promise<void> {
+    if (submitting.current || !challenge || recoveryAdvice) return;
+    const validation =
+      factorMethod === 'totp'
+        ? validateTotpCode(factorCode)
+        : validateRecoveryCode(factorCode);
+    setFactorError(validation ?? '');
+    if (validation) return;
+
+    submitting.current = true;
+    setBusy(true);
+    try {
+      const user = await challenge.complete({
+        method: factorMethod,
+        code: factorCode,
+      });
+      setAuthenticatedUser(user);
+      setChallenge(undefined);
+      setFactorCode('');
+      if (factorMethod === 'recovery') {
+        setRecoveryAdvice(true);
+      } else {
+        onSuccess();
+      }
+    } catch (error) {
+      const known = error instanceof TwoFactorError ? error : undefined;
+      if (
+        known &&
+        (known.code === 'invalid_code' || known.code === 'invalid_request')
+      ) {
+        setFactorError(known.message);
+      } else {
+        setChallenge(undefined);
+        setFactorCode('');
+        setFormError(
+          known?.message ??
+            'No pudimos confirmar el acceso. Iniciá sesión nuevamente.',
+        );
+      }
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+
+  return {
+    values,
+    setField,
+    errors,
+    formError,
+    formErrorCode: '',
+    busy,
+    complete: false,
+    retryBlocked: false,
+    submit,
+    twoFactor:
+      challenge || recoveryAdvice
+        ? {
+            expiresAt: challenge?.expiresAt,
+            method: factorMethod,
+            code: factorCode,
+            error: factorError,
+            recoveryAdvice,
+            busy,
+            setMethod(method: TwoFactorMethod) {
+              if (submitting.current) return;
+              setFactorMethodState(method);
+              setFactorCode('');
+              setFactorError('');
+            },
+            setCode(code: string) {
+              if (!submitting.current) setFactorCode(code);
+            },
+            submit: submitTwoFactor,
+            cancel: discardChallenge,
+            continueAfterRecovery() {
+              setRecoveryAdvice(false);
+              onSuccess();
+            },
+          }
+        : undefined,
+  };
 }
 
 type RegistrationValues = {
