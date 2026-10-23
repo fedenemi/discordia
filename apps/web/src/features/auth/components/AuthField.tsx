@@ -2,7 +2,9 @@ type AuthFieldProps = Readonly<{
   autoComplete?: string;
   error?: string;
   disabled?: boolean;
+  inputMode?: 'email' | 'numeric' | 'text';
   label: string;
+  maxLength?: number;
   name: string;
   onChange: (value: string) => void;
   type?: 'email' | 'password' | 'text';
@@ -13,7 +15,9 @@ export function AuthField({
   autoComplete,
   error,
   disabled,
+  inputMode,
   label,
+  maxLength,
   name,
   onChange,
   type = 'text',
@@ -29,6 +33,8 @@ export function AuthField({
         autoComplete={autoComplete}
         disabled={disabled}
         id={name}
+        inputMode={inputMode}
+        maxLength={maxLength}
         name={name}
         onChange={(event) => onChange(event.target.value)}
         type={type}
