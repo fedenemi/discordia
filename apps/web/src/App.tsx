@@ -340,8 +340,8 @@ export function App({
         />
       </>
     );
-    // The provider rekeys its children on session changes. Keep authentication
-    // and navigation above it so session activation cannot retire a pending login.
+    // Keep session-scoped blocking state inside the authenticated workspace.
+    // Its resets must not retire authentication or the pending login navigation.
     return userBlocksAdapter ? (
       <UserBlocksProvider adapter={userBlocksAdapter}>
         {authenticatedWorkspace}
