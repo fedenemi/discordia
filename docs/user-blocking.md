@@ -48,6 +48,16 @@ Open the account profile to find **Usuarios bloqueados**. The paginated list
 shows the optional display name, immutable user ID, block date, refresh control,
 and the same unblock confirmation.
 
+The confirmation opens its own native modal dialog in the browser's top layer,
+including when Profile is already modal. A portal into the document body alone
+would remain below Profile and its inert background. Native modality contains
+keyboard focus; Cancel, Escape and backdrop activation dismiss only the
+confirmation while no mutation is pending. Cancellation returns focus to the
+originating action. Confirmed profile unblocking returns focus to the blocked-users
+heading, which remains mounted while the authoritative list refresh removes the
+old row. The confirmation releases only its own scroll lock so Profile retains
+its modal lifecycle.
+
 ## Android interaction
 
 On a message written by another user, open **Acciones del mensaje** and choose
