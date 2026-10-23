@@ -57,6 +57,13 @@ folders contain screens and presentation components. Route files compose those
 screens and provide platform navigation. Read the root README for current demo
 limitations and commands.
 
+`App` mounts `UserBlocksProvider` around the authenticated Home/Profile workspace.
+The provider resets its child tree when the logical session changes, so authentication,
+browser navigation and registration animation ownership remain above it. Activating
+a session must not remount a pending Google login or discard its completion callback.
+Home/Profile transitions retain the same blocking state; logout and session replacement
+retire the old workspace and its pending operations.
+
 ## Salida de una comunidad
 
 La confirmación comparte transporte y estado con el otro cliente. La limpieza
