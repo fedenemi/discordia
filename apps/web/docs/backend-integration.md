@@ -38,6 +38,20 @@ HTTP integrations remain pending. The DIS-272 unread controls are integrated thr
 the existing authenticated Gateway `/ws`; service-to-Web acceptance remains
 with DIS-273, and other realtime capabilities remain pending.
 
+## Two-factor authentication (DIS-331)
+
+Web reads and mutates the protected Users 2FA state through Gateway with its active
+access token. It generates the QR locally, provides the manual TOTP key, shows the
+recovery codes only from the confirmation response and requires the current password
+before desactivation. No provisioning or recovery value enters browser storage.
+
+Password login can now return an in-memory challenge instead of a session. Web keeps
+its cookie delivery mode but does not publish identity or navigate home until the
+exact public completion route returns the final ordinary session. Reload, cancel or
+account replacement discards the challenge. Keyboard focus moves to each new login
+step. See the [shared 2FA guide](../../../docs/two-factor-authentication.md) for the
+contract, recovery rules, accessibility behavior and real-service evidence.
+
 Web channel deletion uses the protected Servers DELETE route through the same
 adapter. Server navigation includes `can_delete_channels`, a current presentation
 capability from Servers. Web requires the channel name in the confirmation,
