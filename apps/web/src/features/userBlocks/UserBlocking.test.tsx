@@ -105,7 +105,7 @@ describe('Web user blocking', () => {
     expect(
       within(dialog).getByRole('button', { name: 'Cancelar' }),
     ).toHaveFocus();
-    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent(dialog, new Event('cancel', { bubbles: true, cancelable: true }));
     expect(userBlocks.block).not.toHaveBeenCalled();
     expect(action).toHaveFocus();
 
@@ -203,5 +203,44 @@ describe('Web user blocking', () => {
     expect(userBlocks.block).toHaveBeenCalledOnce();
     await act(async () => finish());
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('unblocks from chat and restores the message action without removing messages', async () => {
+    const userBlocks = blocks({
+      state: vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false),
+    });
+    render(
+      <UserBlocksProvider adapter={userBlocks}>
+        <ChannelConversation
+          serverName="Community"
+          serverId="server"
+          channelId="channel"
+          channelName="general"
+          adapter={messages()}
+          back={vi.fn()}
+        />
+      </UserBlocksProvider>,
+    );
+    await screen.findByText(foreign.content!);
+    const action = screen.getByRole('button', {
+      name: 'Administrar contacto privado 1',
+    });
+    action.focus();
+    fireEvent.click(action);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(
+      await within(dialog).findByRole('button', { name: 'Desbloquear' }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(userBlocks.unblock).toHaveBeenCalledOnce();
+    expect(userBlocks.block).not.toHaveBeenCalled();
+    expect(userBlocks.state).toHaveBeenCalledTimes(2);
+    expect(action).toHaveFocus();
+    expect(screen.getByText(foreign.content!)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Desbloqueaste a Miembro. Puede volver a iniciar contacto privado.',
+      ),
+    ).toBeInTheDocument();
   });
 });
