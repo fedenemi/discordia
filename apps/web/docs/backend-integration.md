@@ -19,8 +19,12 @@ session, and own-profile contracts. Web calls `POST /api/v1/users/sessions` and
 `POST /api/v1/users`
 through the Gateway and asks Users to deliver the refresh token in an HttpOnly
 cookie. Web renews that session before access-token expiry, verifies the cookie
-before restoring presentation identity on reload, and remotely revokes the
-session on logout. Recovery calls the public Gateway request and reset routes;
+before restoring presentation identity on reload or in a new same-origin tab,
+and remotely revokes the session on logout. Only the email and display name are
+shared through localStorage; credentials and pending invitation tokens remain
+outside that storage. Existing sessionStorage labels migrate after a successful
+refresh, and logout or refresh failure clears both presentation caches.
+Recovery calls the public Gateway request and reset routes;
 the reset proof is consumed from the email-link fragment and removed from browser
 navigation before use. The same page can explicitly hand the proof to the Android
 app through its native scheme. A successful reset returns to login without creating a

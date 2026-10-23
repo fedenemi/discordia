@@ -270,8 +270,11 @@ invitations; they retain their normal backend validity and can be managed by a c
 client.
 
 Existing auth limitations remain explicit: Web clears its local session on any refresh
-failure, including a temporary outage; restoring presentation identity also requires
-the tab's existing session-storage record. Server listing now reloads current
+failure, including a temporary outage. Presentation identity is shared across
+same-origin tabs through localStorage, so an invitation opened in a new tab can
+reuse the browser's valid HttpOnly refresh cookie. A legacy sessionStorage label
+migrates after successful refresh in its original tab; neither cache authenticates
+without Gateway validation. Server listing now reloads current
 memberships from Servers; this was added after the invitation feature. DIS-127
 now owns redemption and DIS-128 adds Web landing and post-join navigation.
 DIS-129 adds Mobile entry; physical Android acceptance remains pending. Local
