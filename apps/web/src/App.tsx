@@ -29,6 +29,7 @@ import {
   type InvitationRedemption,
   type OwnershipTransfersAdapter,
   type MessageSearchReader,
+  type TwoFactorAdapter,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { RegisterScreen } from './features/auth/RegisterScreen';
@@ -72,6 +73,7 @@ type AppProps = Readonly<{
   initialInviteToken?: string;
   ownershipTransfersAdapter?: OwnershipTransfersAdapter;
   messageSearchReader?: MessageSearchReader;
+  twoFactorAdapter?: TwoFactorAdapter;
 }>;
 
 function useNavigation() {
@@ -181,6 +183,7 @@ export function App({
   initialInviteToken,
   ownershipTransfersAdapter,
   messageSearchReader,
+  twoFactorAdapter,
 }: AppProps) {
   const [profileRevision, setProfileRevision] = useState(0);
   const summaryUpdater = useMemo<ProfileUpdater | undefined>(
@@ -333,6 +336,8 @@ export function App({
           reader={profileReader}
           updater={summaryUpdater}
           profileNamesReader={profileNamesReader}
+          sessionKey={auth.sessionKey}
+          twoFactorAdapter={twoFactorAdapter}
         />
       </>
     );
