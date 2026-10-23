@@ -1,6 +1,7 @@
-import { useEffect, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useUserBlock } from '@discordia/shared';
+import './user-blocks.css';
 
 export type UserBlockTarget = Readonly<{
   userId: string;
@@ -14,37 +15,124 @@ type Props = Readonly<{
   restoreFocus?: () => void;
 }>;
 
-function trapFocus(
-  event: KeyboardEvent<HTMLDivElement>,
+/** Profile already occupies the browser's modal top layer. A body portal alone
+ * cannot paint above it or receive focus, so this confirmation must join that
+ * layer with showModal(). Native modality owns keyboard containment.
+ *
+ * Only release a scroll lock acquired here: Profile may already own one and
+ * may leave while this confirmation is mounted. Close before restoring focus
+ * so the originating control is no longer inert.
+ */
+function useBlockDialog(
   locked: boolean,
-  close: () => void,
+  close: Props['close'],
+  restoreFocus: Props['restoreFocus'],
 ) {
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    if (!locked) close();
-    return;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const restoreFocusRef = useRef(restoreFocus);
+  restoreFocusRef.current = restoreFocus;
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    const trigger = document.activeElement;
+    const overflow = document.body.style.overflow;
+    const ownsScrollLock = overflow !== 'hidden';
+    element.showModal();
+    element.querySelector<HTMLButtonElement>('button')?.focus();
+    if (ownsScrollLock) document.body.style.overflow = 'hidden';
+    return () => {
+      element.close();
+      if (ownsScrollLock) document.body.style.overflow = overflow;
+      if (restoreFocusRef.current) restoreFocusRef.current();
+      else if (trigger instanceof HTMLElement && trigger.isConnected)
+        trigger.focus();
+    };
+  }, []);
+  function dismiss(event: SyntheticEvent<HTMLDialogElement>) {
+    event.stopPropagation();
+    if (event.type === 'cancel' || event.target === event.currentTarget) {
+      // Backdrop pointer focus would otherwise run after unmount and steal
+      // the originating control's restored focus.
+      event.preventDefault();
+      if (!locked) close();
+    }
   }
-  if (event.key !== 'Tab') return;
-  const buttons = [
-    ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
-      'button:not(:disabled)',
-    ),
-  ];
-  if (!buttons.length) {
-    event.preventDefault();
-    event.currentTarget.focus();
-  } else if (event.shiftKey && document.activeElement === buttons[0]) {
-    event.preventDefault();
-    buttons.at(-1)?.focus();
-  } else if (!event.shiftKey && document.activeElement === buttons.at(-1)) {
-    event.preventDefault();
-    buttons[0]?.focus();
-  }
+  return { ref: dialog, onCancel: dismiss, onPointerDown: dismiss };
 }
 
-/** Reads the current Users-owned state before offering either mutation. A lost
- * write response exposes reconciliation only; it never repeats the command.
- */
+type BlockState = ReturnType<typeof useUserBlock>;
+
+function UserBlockContent({
+  target,
+  state,
+}: {
+  target: UserBlockTarget;
+  state: BlockState;
+}) {
+  const ready =
+    (state.phase === 'ready' || state.phase === 'pending') &&
+    state.blocked !== null;
+  const title = ready
+    ? state.blocked
+      ? `¿Desbloquear a ${target.name}?`
+      : `¿Bloquear a ${target.name}?`
+    : `Contacto privado con ${target.name}`;
+  return (
+    <>
+      <h2 id="user-block-title">{title}</h2>
+      <p id="user-block-description">
+        {ready && state.blocked
+          ? 'Podrá volver a enviarte mensajes directos e iniciar llamadas privadas.'
+          : ready
+            ? 'No podrá enviarte nuevos mensajes directos ni iniciar llamadas privadas. El historial anterior se conserva.'
+            : 'Estamos comprobando el estado confirmado por Users.'}
+      </p>
+      {ready && !state.blocked && (
+        <p className="user-block-scope">
+          Los mensajes y canales de servidores no cambian.
+        </p>
+      )}
+      {state.error && <p role="alert">{state.error}</p>}
+    </>
+  );
+}
+
+function UserBlockActions({
+  state,
+  close,
+  confirm,
+}: {
+  state: BlockState;
+  close: () => void;
+  confirm: () => Promise<void>;
+}) {
+  const locked = state.phase === 'pending';
+  const ready = (state.phase === 'ready' || locked) && state.blocked !== null;
+  return (
+    <div className="message-edit-actions">
+      <button type="button" disabled={locked} onClick={close}>
+        Cancelar
+      </button>
+      {ready && (
+        <button
+          type="button"
+          className={state.blocked ? 'servers-primary' : 'servers-danger'}
+          disabled={locked}
+          onClick={() => void confirm()}
+        >
+          {locked ? 'Confirmando…' : state.blocked ? 'Desbloquear' : 'Bloquear'}
+        </button>
+      )}
+      {!ready && state.phase !== 'loading' && state.phase !== 'pending' && (
+        <button type="button" onClick={() => void state.inspect()}>
+          Comprobar estado
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Reads Users before a mutation and preserves Shared's read-only reconciliation
+ * after an uncertain write. Dismissal is unavailable only while pending. */
 export function UserBlockDialog({
   target,
   close,
@@ -52,100 +140,34 @@ export function UserBlockDialog({
   restoreFocus,
 }: Props) {
   const state = useUserBlock(target.userId);
-  const dialog = useRef<HTMLDivElement>(null);
-  const restoreFocusRef = useRef(restoreFocus);
-  restoreFocusRef.current = restoreFocus;
   const locked = state.phase === 'pending';
-  const ready =
-    (state.phase === 'ready' || state.phase === 'pending') &&
-    state.blocked !== null;
-  const desired = ready ? !state.blocked : null;
-
+  const dialog = useBlockDialog(locked, close, restoreFocus);
   useEffect(() => {
     if (state.phase === 'idle') void state.inspect();
   }, [state.phase, state.inspect]);
-  useEffect(() => {
-    dialog.current?.querySelector<HTMLButtonElement>('button')?.focus();
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = overflow;
-      restoreFocusRef.current?.();
-    };
-  }, []);
-
   async function confirm() {
-    if (desired === null) return;
+    if (state.phase !== 'ready' || state.blocked === null) return;
+    const desired = !state.blocked;
     const result = desired ? await state.block() : await state.unblock();
     if (result.confirmed && result.blocked === desired) {
       changed?.(desired);
       close();
     }
   }
-
-  const title = ready
-    ? state.blocked
-      ? `¿Desbloquear a ${target.name}?`
-      : `¿Bloquear a ${target.name}?`
-    : `Contacto privado con ${target.name}`;
   return createPortal(
-    <div
-      className="message-confirmation-backdrop"
-      onPointerDown={(event) => {
-        if (event.target === event.currentTarget && !locked) close();
-      }}
+    <dialog
+      {...dialog}
+      className="user-block-modal"
+      aria-modal="true"
+      aria-labelledby="user-block-title"
+      aria-describedby="user-block-description"
+      aria-busy={state.phase === 'loading' || locked}
     >
-      <div
-        ref={dialog}
-        className="message-confirmation user-block-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="user-block-title"
-        aria-describedby="user-block-description"
-        aria-busy={state.phase === 'loading' || locked}
-        tabIndex={-1}
-        onKeyDown={(event) => trapFocus(event, locked, close)}
-      >
-        <h2 id="user-block-title">{title}</h2>
-        <p id="user-block-description">
-          {ready && state.blocked
-            ? 'Podrá volver a enviarte mensajes directos e iniciar llamadas privadas.'
-            : ready
-              ? 'No podrá enviarte nuevos mensajes directos ni iniciar llamadas privadas. El historial anterior se conserva.'
-              : 'Estamos comprobando el estado confirmado por Users.'}
-        </p>
-        {ready && !state.blocked && (
-          <p className="user-block-scope">
-            Los mensajes y canales de servidores no cambian.
-          </p>
-        )}
-        {state.error && <p role="alert">{state.error}</p>}
-        <div className="message-edit-actions">
-          <button type="button" disabled={locked} onClick={close}>
-            Cancelar
-          </button>
-          {ready && (
-            <button
-              type="button"
-              className={state.blocked ? 'servers-primary' : 'servers-danger'}
-              disabled={locked}
-              onClick={() => void confirm()}
-            >
-              {locked
-                ? 'Confirmando…'
-                : state.blocked
-                  ? 'Desbloquear'
-                  : 'Bloquear'}
-            </button>
-          )}
-          {!ready && state.phase !== 'loading' && state.phase !== 'pending' && (
-            <button type="button" onClick={() => void state.inspect()}>
-              Comprobar estado
-            </button>
-          )}
-        </div>
+      <div className="message-confirmation user-block-dialog">
+        <UserBlockContent target={target} state={state} />
+        <UserBlockActions state={state} close={close} confirm={confirm} />
       </div>
-    </div>,
+    </dialog>,
     document.body,
   );
 }
