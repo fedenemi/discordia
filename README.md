@@ -47,6 +47,9 @@ bash tests/assert-password-recovery-contract.sh \
 bash tests/assert-pin-authentication-contract.sh \
   ../discordia-infra/.env.test.example ../discordia-infra/compose.test.yaml
 
+bash tests/assert-two-factor-authentication-contract.sh \
+  ../discordia-infra/.env.test.example ../discordia-infra/compose.test.yaml
+
 bash tests/assert-browser-websocket-contract.sh
 ```
 
@@ -107,6 +110,7 @@ The Admin API is disabled. The status listener is internal to the container.
 Read [Gateway architecture](docs/architecture.md), [ADR 0002](docs/adr/0002-session-enforcement.md),
 the [browser WebSocket decision](docs/adr/0004-browser-websocket-authentication.md),
 the [PIN edge-policy decision](docs/adr/0006-pin-authentication-edge-policy.md),
+the [TOTP edge-policy decision](docs/adr/0007-two-factor-authentication-edge-policy.md),
 and the [session walkthrough](docs/session-authentication-walkthrough.md) before
 changing the authentication boundary.
 
@@ -158,6 +162,21 @@ still require an access token. Gateway strips client credentials and identity, i
 its trusted backend credential, limits the login to 10 requests per minute per IP,
 rejects bodies larger than 8 KiB, and never retries the session-creating upstream
 request. Users remains responsible for PIN validation and persistent device lockout.
+
+## TOTP two-factor authentication through Gateway
+
+TOTP enrollment, state, confirmation, and disable operations under
+`/api/v1/users/me/two-factor` remain protected by the normal access-token and current
+session checks. Password login remains public and may now return Users' non-cacheable
+`202` challenge without creating a session. Only the exact
+`POST /api/v1/users/sessions/two-factor` completion route is additionally public;
+neighboring paths and other methods still require a session.
+
+Password login and challenge completion each allow 10 requests per minute per IP,
+reject bodies larger than 8 KiB, strip client identity and credentials, and use a
+no-retry Users service. Gateway never parses passwords, challenges, TOTP codes, or
+recovery codes. Users owns their validation, persistent attempt limits, one-time
+consumption, and final session creation.
 
 ## Stop
 

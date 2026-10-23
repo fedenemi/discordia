@@ -1,0 +1,20 @@
+services:
+  users-migrations:
+    build:
+      context: ${DIS330_USERS_CONTEXT}
+      dockerfile: Dockerfile
+  users:
+    build:
+      context: ${DIS330_USERS_CONTEXT}
+      dockerfile: Dockerfile
+    environment:
+      GATEWAY_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL}
+      TWO_FACTOR_ENABLED: "true"
+      TWO_FACTOR_ENCRYPTION_KEY_ID: dis330-test-key
+      TWO_FACTOR_ENCRYPTION_KEY: ${DIS330_TWO_FACTOR_ENCRYPTION_KEY}
+  gateway:
+    build:
+      context: ${DIS330_GATEWAY_CONTEXT}
+      dockerfile: Dockerfile
+    environment:
+      DISCORDIA_BACKEND_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL}
