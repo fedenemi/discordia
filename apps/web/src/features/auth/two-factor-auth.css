@@ -1,0 +1,55 @@
+.two-factor-login {
+  display: grid;
+  gap: 1rem;
+}
+
+.two-factor-login h2,
+.two-factor-login p {
+  margin: 0;
+}
+
+.two-factor-login h2 {
+  font-size: 1.25rem;
+}
+
+.two-factor-login p {
+  color: var(--color-muted);
+  line-height: 1.5;
+}
+
+.two-factor-methods {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.two-factor-methods legend {
+  margin-bottom: 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.two-factor-methods label {
+  display: flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-input);
+  cursor: pointer;
+}
+
+.two-factor-methods input {
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--color-brand);
+}
+
+.two-factor-cancel {
+  min-height: 2.75rem;
+  justify-self: center;
+}
