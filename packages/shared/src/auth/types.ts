@@ -8,8 +8,34 @@ export type LoginInput = Readonly<{
   password: string;
 }>;
 
-export type LoginHandler = (input: LoginInput) => Promise<AuthenticatedUser>;
+export type TwoFactorMethod = 'totp' | 'recovery';
+
+export type TwoFactorVerificationInput = Readonly<{
+  method: TwoFactorMethod;
+  code: string;
+}>;
+
+/**
+ * Keep the first-factor proof inside the current login screen only. The
+ * completion closure owns the opaque challenge, so platform UI cannot add an
+ * email, persist it, or accidentally activate a session before Users returns
+ * the final session response.
+ */
+export type TwoFactorLoginChallenge = Readonly<{
+  kind: 'two_factor_required';
+  expiresAt: string;
+  complete(input: TwoFactorVerificationInput): Promise<AuthenticatedUser>;
+}>;
+
+export type LoginResult = AuthenticatedUser | TwoFactorLoginChallenge;
+export type LoginHandler = (input: LoginInput) => Promise<LoginResult>;
 export type LogoutHandler = () => Promise<void>;
+
+export function isTwoFactorLoginChallenge(
+  result: LoginResult,
+): result is TwoFactorLoginChallenge {
+  return 'kind' in result && result.kind === 'two_factor_required';
+}
 
 export type RegisterInput = LoginInput &
   Readonly<{
