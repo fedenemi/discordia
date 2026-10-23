@@ -5,6 +5,7 @@ import { StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-na
 
 type AuthFieldProps = Readonly<{
   autoComplete?: TextInputProps['autoComplete'];
+  autoCapitalize?: TextInputProps['autoCapitalize'];
   error?: string;
   disabled?: boolean;
   keyboardType?: TextInputProps['keyboardType'];
@@ -18,6 +19,7 @@ type AuthFieldProps = Readonly<{
 
 export function AuthField({
   autoComplete,
+  autoCapitalize = 'none',
   error,
   disabled,
   keyboardType,
@@ -39,7 +41,7 @@ export function AuthField({
         <TextInput
           accessibilityLabel={label}
           accessibilityState={{ disabled: Boolean(disabled) }}
-          autoCapitalize="none"
+          autoCapitalize={autoCapitalize}
           autoComplete={autoComplete}
           autoCorrect={false}
           editable={!disabled}
