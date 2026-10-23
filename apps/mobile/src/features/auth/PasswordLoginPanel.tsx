@@ -13,6 +13,7 @@ import { theme } from '../../components/ui/theme';
 import { PrimaryButton, StatusMessage, TextLink } from './components/AuthControls';
 import { AuthField } from './components/AuthField';
 import { AuthLayout } from './components/AuthLayout';
+import { TwoFactorLoginPanel } from './TwoFactorLoginPanel';
 
 type Props = Readonly<{
   active: boolean;
@@ -60,6 +61,7 @@ export function PasswordLoginPanel({
 }: Props) {
   const form = useLoginForm(login, onAuthenticated);
   const google = useGoogleLogin(googleLogin, onAuthenticated, active);
+  if (form.twoFactor) return <TwoFactorLoginPanel form={form} />;
   return (
     <AuthLayout subtitle="¡Qué bueno verte de nuevo!" title="Tu gente te espera.">
       <AuthField
