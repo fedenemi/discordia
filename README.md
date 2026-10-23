@@ -72,6 +72,13 @@ PIN and access token are never persisted. Users remains authoritative for failed
 attempts and lockout, while missing or corrupt local storage falls back to full login.
 See the [PIN interaction and security boundary](docs/pin-access.md).
 
+Web and Android can activate TOTP 2FA from Profile / Security and finish password
+login with an authenticator or one-use recovery code. A password response that
+requires 2FA never activates a session. Provisioning material, codes and the opaque
+challenge remain only in the mounted flow; QR matrices are generated locally and a
+selectable manual key is always available. See the
+[2FA interaction and security boundary](docs/two-factor-authentication.md).
+
 Web and Mobile server creation, server-detail navigation, and paginated member
 discovery retain membership independently of channel visibility. Servers returns
 empty category/channel arrays without `view_channels` or owner/admin bypass.
