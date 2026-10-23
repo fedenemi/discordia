@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -70,6 +71,12 @@ function sessionKey(): string | null {
 
 const serverSessionKey = () => null;
 
+/**
+ * Retire block data and requests when the logical session changes while keeping
+ * application children mounted. A keyed ancestor would discard the auth form and
+ * its pending navigation as soon as Gateway activates a login or registration.
+ * Token renewal keeps the same logical session and therefore retains this cache.
+ */
 export function UserBlocksProvider({
   adapter,
   children,
@@ -80,11 +87,7 @@ export function UserBlocksProvider({
     serverSessionKey,
   );
   return (
-    <UserBlocksSession
-      key={key ?? 'signed-out'}
-      adapter={adapter}
-      active={Boolean(key)}
-    >
+    <UserBlocksSession session={key} adapter={adapter}>
       {children}
     </UserBlocksSession>
   );
@@ -92,59 +95,77 @@ export function UserBlocksProvider({
 
 function UserBlocksSession({
   adapter,
-  active,
+  session,
   children,
-}: PropsWithChildren<{ adapter: UserBlocksAdapter; active: boolean }>) {
+}: PropsWithChildren<{ adapter: UserBlocksAdapter; session: string | null }>) {
+  const active = Boolean(session);
+  const operations = useMemo(
+    () => ({
+      mounted: { current: true },
+      targetOperations: {
+        current: new Map<
+          string,
+          {
+            controller: AbortController;
+            promise: Promise<UserBlockChangeResult | void>;
+          }
+        >(),
+      },
+      listOperation: { current: null as AbortController | null },
+    }),
+    [session, adapter],
+  );
+  const { mounted, targetOperations, listOperation } = operations;
   const [targets, setTargets] = useState<
     ReadonlyMap<string, UserBlockTargetState>
   >(() => new Map());
   const [list, setList] = useState(initialList);
   const listRef = useRef(list);
   listRef.current = list;
-  const mounted = useRef(true);
-  const targetOperations = useRef(
-    new Map<
-      string,
-      {
-        controller: AbortController;
-        promise: Promise<UserBlockChangeResult | void>;
-      }
-    >(),
-  );
-  const listOperation = useRef<AbortController | null>(null);
-  useEffect(
-    () => () => {
+  // Reset before rendering descendants so another session never sees old data.
+  const [owner, setOwner] = useState(operations);
+  if (owner !== operations) {
+    setOwner(operations);
+    setTargets(new Map());
+    setList(initialList);
+  }
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
       for (const operation of targetOperations.current.values())
         operation.controller.abort();
       targetOperations.current.clear();
       listOperation.current?.abort();
-    },
-    [],
-  );
+      listOperation.current = null;
+    };
+  }, [mounted, targetOperations, listOperation]);
 
   const updateTarget = useCallback(
     (userId: string, value: UserBlockTargetState) => {
       if (!mounted.current) return;
       setTargets((previous) => new Map(previous).set(userId, value));
     },
-    [],
+    [mounted],
   );
-  const markTargetPending = useCallback((userId: string) => {
-    if (!mounted.current) return;
-    setTargets((previous) => {
-      const current = previous.get(userId);
-      return new Map(previous).set(userId, {
-        phase: 'pending',
-        blocked: current?.blocked ?? null,
-        error: '',
+  const markTargetPending = useCallback(
+    (userId: string) => {
+      if (!mounted.current) return;
+      setTargets((previous) => {
+        const current = previous.get(userId);
+        return new Map(previous).set(userId, {
+          phase: 'pending',
+          blocked: current?.blocked ?? null,
+          error: '',
+        });
       });
-    });
-  }, []);
+    },
+    [mounted],
+  );
 
   const readList = useCallback(
     async (cursor: string | null, append: boolean) => {
-      if (!active || listOperation.current) return;
+      if (!active || !mounted.current || listOperation.current) return;
       const controller = new AbortController();
       listOperation.current = controller;
       setList((previous) => ({
@@ -205,7 +226,7 @@ function UserBlocksSession({
         if (listOperation.current === controller) listOperation.current = null;
       }
     },
-    [active, adapter],
+    [active, adapter, mounted, listOperation],
   );
 
   const refreshList = useCallback(async () => {
@@ -219,7 +240,8 @@ function UserBlocksSession({
 
   const inspect = useCallback(
     async (userId: string) => {
-      if (!active || targetOperations.current.has(userId)) return;
+      if (!active || !mounted.current || targetOperations.current.has(userId))
+        return;
       const controller = new AbortController();
       const promise = (async () => {
         updateTarget(userId, { phase: 'loading', blocked: null, error: '' });
@@ -245,7 +267,7 @@ function UserBlocksSession({
           targetOperations.current.delete(userId);
       }
     },
-    [active, adapter, updateTarget],
+    [active, adapter, mounted, targetOperations, updateTarget],
   );
 
   const change = useCallback(
@@ -253,7 +275,8 @@ function UserBlocksSession({
       const existing = targetOperations.current.get(userId)?.promise;
       if (existing)
         return existing.then(() => ({ confirmed: false, blocked: null }));
-      if (!active) return Promise.resolve({ confirmed: false, blocked: null });
+      if (!active || !mounted.current)
+        return Promise.resolve({ confirmed: false, blocked: null });
       const controller = new AbortController();
       const promise = (async (): Promise<UserBlockChangeResult> => {
         markTargetPending(userId);
@@ -275,6 +298,8 @@ function UserBlocksSession({
           }
           uncertain = true;
         }
+        if (controller.signal.aborted)
+          return { confirmed: false, blocked: null };
         try {
           const blocked = await adapter.state(userId, controller.signal);
           if (controller.signal.aborted)
@@ -318,7 +343,16 @@ function UserBlocksSession({
       void promise.then(cleanup, cleanup);
       return promise;
     },
-    [active, adapter, markTargetPending, refreshList, updateTarget],
+    [
+      active,
+      adapter,
+      mounted,
+      targetOperations,
+      listOperation,
+      markTargetPending,
+      refreshList,
+      updateTarget,
+    ],
   );
 
   const value = useMemo<ContextValue>(

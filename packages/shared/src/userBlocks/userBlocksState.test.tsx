@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PropsWithChildren } from 'react';
+import { StrictMode, useState, type PropsWithChildren } from 'react';
 import { clearActiveSession, setActiveSession } from '../auth/activeSession';
 import { UserBlockError, type UserBlocksAdapter } from './userBlocks';
 import {
@@ -186,6 +186,130 @@ describe('shared user block state', () => {
     expect(view.result.current.phase).toBe('idle');
     await act(async () => finish(true));
     expect(view.result.current).toMatchObject({ phase: 'idle', blocked: null });
+  });
+
+  it('preserves descendant state while clearing cached blocks on logout and account replacement', async () => {
+    const value = adapter({ state: vi.fn(async () => true) });
+    const view = renderHook(
+      () => {
+        const [draft, setDraft] = useState('');
+        return { draft, setDraft, target: useUserBlock(id(3)) };
+      },
+      { wrapper: wrapper(value) },
+    );
+    act(() => view.result.current.setDraft('unfinished registration'));
+    await act(async () => view.result.current.target.inspect());
+    expect(view.result.current.target.blocked).toBe(true);
+    act(() => setActiveSession({ ...session, accessToken: 'renewed-access' }));
+    expect(view.result.current.target.blocked).toBe(true);
+    const retiredInspect = view.result.current.target.inspect;
+    act(() => clearActiveSession());
+    expect(view.result.current.draft).toBe('unfinished registration');
+    expect(view.result.current.target).toMatchObject({
+      phase: 'idle',
+      blocked: null,
+    });
+    await act(async () => retiredInspect());
+    expect(value.state).toHaveBeenCalledOnce();
+    act(() =>
+      setActiveSession({
+        ...session,
+        identity: { ...session.identity, userId: id(99) },
+      }),
+    );
+    expect(view.result.current.draft).toBe('unfinished registration');
+    expect(view.result.current.target).toMatchObject({
+      phase: 'idle',
+      blocked: null,
+    });
+    await act(async () => view.result.current.target.inspect());
+    expect(view.result.current.target.blocked).toBe(true);
+  });
+
+  it('aborts an old mutation without reconciling it into the replacement session', async () => {
+    let finish!: () => void;
+    const value = adapter({
+      block: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      ),
+    });
+    const view = renderHook(() => useUserBlock(id(3)), {
+      wrapper: wrapper(value),
+    });
+    let mutation!: Promise<UserBlockChangeResult>;
+    act(() => {
+      mutation = view.result.current.block();
+    });
+    const signal = vi.mocked(value.block).mock.calls[0][1];
+    act(() =>
+      setActiveSession({
+        ...session,
+        identity: { ...session.identity, sessionId: id(99) },
+      }),
+    );
+    expect(signal?.aborted).toBe(true);
+    await act(async () => {
+      finish();
+      await mutation;
+    });
+    expect(view.result.current).toMatchObject({ phase: 'idle', blocked: null });
+    expect(value.state).not.toHaveBeenCalled();
+    expect(value.list).not.toHaveBeenCalled();
+  });
+
+  it('rereads the list for a new account and ignores a late page from the previous account', async () => {
+    let finish!: (page: {
+      blocks: { userId: string; blockedAt: string }[];
+      nextCursor: null;
+    }) => void;
+    const value = adapter({
+      list: vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve;
+            }),
+        )
+        .mockResolvedValueOnce({ blocks: [], nextCursor: null }),
+    });
+    const view = renderHook(() => useUserBlockList(), {
+      wrapper: wrapper(value),
+    });
+    const signal = vi.mocked(value.list).mock.calls[0][1];
+    act(() =>
+      setActiveSession({
+        ...session,
+        identity: { ...session.identity, userId: id(99) },
+      }),
+    );
+    expect(signal?.aborted).toBe(true);
+    await waitFor(() => expect(view.result.current.loaded).toBe(true));
+    await act(async () =>
+      finish({
+        blocks: [{ userId: id(3), blockedAt: '2026-10-20T01:00:00Z' }],
+        nextCursor: null,
+      }),
+    );
+    expect(view.result.current.blocks).toEqual([]);
+    expect(value.list).toHaveBeenCalledTimes(2);
+  });
+
+  it('can read the list after Strict Mode replays lifecycle cleanup', async () => {
+    const value = adapter();
+    const view = renderHook(() => useUserBlockList(), {
+      wrapper: ({ children }: PropsWithChildren) => (
+        <StrictMode>
+          <UserBlocksProvider adapter={value}>{children}</UserBlocksProvider>
+        </StrictMode>
+      ),
+    });
+    await waitFor(() => expect(view.result.current.loaded).toBe(true));
+    expect(view.result.current.loading).toBe(false);
+    expect(view.result.current.blocks).toEqual([]);
   });
 
   it('reads the authoritative list again after provider remount instead of persisting locally', async () => {
