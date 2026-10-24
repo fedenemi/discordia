@@ -1,3 +1,4 @@
+import { ActionToast } from '../../components/ui/ActionToast';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { theme } from '../../components/ui/theme';
 import { useState } from 'react';
@@ -89,14 +90,10 @@ function RosterPanel({
         </View>
       )}
       {Boolean(state.ban.notice) && (
-        <Text accessibilityLiveRegion="polite" style={styles.text}>
-          {state.ban.notice}
-        </Text>
+        <ActionToast message={state.ban.notice} tone="success" />
       )}
       {Boolean(state.mute.notice) && (
-        <Text accessibilityLiveRegion="polite" style={styles.text}>
-          {state.mute.notice}
-        </Text>
+        <ActionToast message={state.mute.notice} tone="success" />
       )}
     </View>
   );
