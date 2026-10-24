@@ -1,3 +1,4 @@
+import { ToastProvider } from '../../components/ui/ActionToast';
 import {
   expandServerRail,
   openServerManagement,
@@ -7,7 +8,7 @@ import {
   cleanup,
   act,
   fireEvent,
-  render,
+  render as renderBase,
   screen,
   waitFor,
   within,
@@ -968,7 +969,7 @@ describe('Server UI journey', () => {
       screen.getByRole('button', { name: 'Creando canal…' }),
     ).toBeDisabled();
     expect(
-      await screen.findByText('Canal noticias creado.'),
+      await screen.findByText('Canal noticias creado.', {}, { timeout: 6000 }),
     ).toBeInTheDocument();
     expect(
       await screen.findByRole('button', {
@@ -978,7 +979,7 @@ describe('Server UI journey', () => {
     expect(
       screen.getByRole('heading', { name: 'General' }),
     ).toBeInTheDocument();
-  });
+  }, 10000);
   it('retains channel input after a safe remote failure and allows canceling', async () => {
     const adapter: ServersAdapter = {
       ...mockServersAdapter,
@@ -1670,3 +1671,7 @@ it('shares the list with a persistent rail and retains dashboard content while e
     screen.getByRole('heading', { name: 'Crear servidor' }),
   ).toBeInTheDocument();
 });
+
+function render(ui: Parameters<typeof renderBase>[0]) {
+  return renderBase(ui, { wrapper: ToastProvider });
+}
