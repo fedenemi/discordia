@@ -1,6 +1,8 @@
+import { useActionToasts, useUserBlock } from '@discordia/shared';
+import { ActionToast } from '../../components/ui/ActionToast';
 import { useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { useUserBlock } from '@discordia/shared';
+
 import { Sheet } from '../../components/ui/Sheet';
 import { theme } from '../../components/ui/theme';
 import { ServerButton } from '../servers/ServerControls';
@@ -19,6 +21,7 @@ export function UserBlockSheet({
   close: () => void;
   changed?: (blocked: boolean) => void;
 }) {
+  const publish = useActionToasts()?.publish;
   const state = useUserBlock(target.userId);
   const pending = state.phase === 'pending';
   const ready =
@@ -32,6 +35,11 @@ export function UserBlockSheet({
     if (desired === null) return;
     const result = desired ? await state.block() : await state.unblock();
     if (result.confirmed && result.blocked === desired) {
+      publish?.(
+        desired
+          ? 'Usuario bloqueado correctamente.'
+          : 'Usuario desbloqueado correctamente.',
+      );
       changed?.(desired);
       close();
     }
@@ -54,11 +62,7 @@ export function UserBlockSheet({
       {ready && !state.blocked && (
         <Text style={styles.scope}>Los mensajes y canales de servidores no cambian.</Text>
       )}
-      {Boolean(state.error) && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {state.error}
-        </Text>
-      )}
+      {Boolean(state.error) && <ActionToast message={state.error} />}
       <View style={styles.actions}>
         <ServerButton title="Cancelar" disabled={pending} onPress={close} />
         {ready && (

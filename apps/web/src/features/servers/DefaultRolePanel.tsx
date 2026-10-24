@@ -1,9 +1,11 @@
-import type React from 'react';
 import {
+  useActionToastResult,
   useDefaultRole,
   type RolesAdapter,
   type ServerRole,
 } from '@discordia/shared';
+import type React from 'react';
+
 import './default-role-panel.css';
 
 type Props = Readonly<{ serverId: string; adapter: RolesAdapter }>;
@@ -114,6 +116,12 @@ function RoleDefaultStatus({
 }: {
   state: RoleSetting;
 }): React.JSX.Element {
+  useActionToastResult(
+    state.selectedDefault,
+    state.selectedDefault
+      ? `Cambio confirmado: ${roleLabel(state.selectedDefault)}.`
+      : '',
+  );
   return (
     <>
       {state.defaultStatus === 'confirmed' && state.defaultRole ? (
@@ -123,11 +131,6 @@ function RoleDefaultStatus({
       ) : null}
       {/* The PUT response acknowledges the selection. Only its follow-up
           catalog read can identify the marker shown as current. */}
-      {state.selectedDefault ? (
-        <p role="status">
-          Cambio confirmado: {roleLabel(state.selectedDefault)}.
-        </p>
-      ) : null}
     </>
   );
 }

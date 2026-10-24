@@ -1,3 +1,4 @@
+import { ActionToast } from '../../components/ui/ActionToast';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
@@ -138,11 +139,7 @@ export function RevokeBanConfirmation({ state }: { state: State }) {
         Podrá volver con una invitación válida. No se reincorporará automáticamente al
         servidor.
       </Text>
-      {Boolean(revoke.error) && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {revoke.error}
-        </Text>
-      )}
+      {Boolean(revoke.error) && <ActionToast message={revoke.error} />}
       {revoke.busy && (
         <Text accessibilityLiveRegion="polite" style={styles.text}>
           Revocando baneo…

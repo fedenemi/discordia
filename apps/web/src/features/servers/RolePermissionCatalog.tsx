@@ -1,3 +1,4 @@
+import { ActionToast } from '../../components/ui/ActionToast';
 import {
   type RolePermission,
   type RolePermissionEditorCatalog,
@@ -6,7 +7,6 @@ import {
 } from '@discordia/shared';
 import { ROLE_PERMISSION_VALUES } from '../../../../../packages/shared/src/roles/roles';
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 
 type Editor = ReturnType<typeof useRolePermissionEditor>;
 type Props = Readonly<{
@@ -312,18 +312,16 @@ function EditorFeedback({ editor }: { editor: Editor }) {
   );
 }
 
-/** Announce each acknowledged save once from the retained workspace, rather than
- * replaying feedback when an expanded card remounts. A timed portal avoids the
- * administration scroller; hiding the workspace suppresses its visual notice.
- */
+/** Observe saves from the retained workspace, so reopening a role does not
+ * replay its acknowledgement. The application toast survives section changes. */
 export function PermissionSaveNotice({
   saved,
-  visible,
+  visible: _visible,
 }: {
   saved?: ServerRole;
   visible: boolean;
 }) {
-  const revision = saved ? `${saved.id}:${saved.version}` : undefined;
+  const revision = saved ? saved.id + ':' + saved.version : undefined;
   const acknowledged = useRef(revision);
   const [notice, setNotice] = useState<string>();
   useEffect(() => {
@@ -331,31 +329,13 @@ export function PermissionSaveNotice({
     acknowledged.current = revision;
     setNotice(revision);
   }, [revision]);
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(undefined), 3500);
-    return () => clearTimeout(timer);
-  }, [notice]);
-  if (!notice || !visible) return null;
-  return createPortal(
-    <div key={notice} className="role-save-notice" role="status">
-      <svg
-        width="18"
-        height="18"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="m5 12 4 4L19 6" />
-      </svg>
-      <span>Cambios guardados correctamente.</span>
-    </div>,
-    document.body,
-  );
+  return notice ? (
+    <ActionToast
+      key={notice}
+      message="Cambios guardados correctamente."
+      tone="success"
+    />
+  ) : null;
 }
 
 function CatalogActions({

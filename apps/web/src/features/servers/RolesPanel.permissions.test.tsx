@@ -203,10 +203,9 @@ it.each([
         screen.queryByRole('button', { name: 'Guardando permisos…' }),
       ).toBeNull(),
     );
-    expect(
-      screen.queryAllByRole('alert').length +
-        screen.queryAllByRole('status').length,
-    ).toBeGreaterThan(0);
+    await waitFor(() =>
+      expect(screen.getAllByRole('alert').length).toBeGreaterThan(0),
+    );
     expect(screen.queryByText(/private upstream/)).toBeNull();
     const discard = screen.queryByRole('button', { name: 'Descartar cambios' });
     if (discard) fireEvent.click(discard);

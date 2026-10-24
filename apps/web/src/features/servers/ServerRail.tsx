@@ -1,3 +1,4 @@
+import { ActionToast } from '../../components/ui/ActionToast';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   useOwnProfile,
@@ -159,6 +160,10 @@ function RailServers({
   useServerMetadataScopes(servers.map((server) => server.id));
   return (
     <nav className="rail-list" aria-label="Servidores">
+      <ActionToast
+        message={read.feedback?.message}
+        tone={read.feedback?.error ? 'error' : 'success'}
+      />
       {list.loading && (
         <span role="status" className="rail-feedback">
           …<span className="rail-label">Cargando servidores…</span>
@@ -236,11 +241,6 @@ function RailServers({
         <div className="rail-feedback">
           {!context && read.pending && (
             <p role="status">Marcando servidor como leído…</p>
-          )}
-          {!context && read.feedback && (
-            <p role={read.feedback.error ? 'alert' : 'status'}>
-              {read.feedback.message}
-            </p>
           )}
         </div>
       )}
@@ -340,11 +340,7 @@ function RailAccount({
         logoutBusy={logoutBusy}
         hidden={!rail.expanded}
       />
-      {rail.expanded && logoutError && (
-        <p className="rail-logout-error" role="alert">
-          {logoutError}
-        </p>
-      )}
+      {rail.expanded && logoutError && <ActionToast message={logoutError} />}
     </div>
   );
 }

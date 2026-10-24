@@ -1,4 +1,5 @@
 import { StrictMode } from 'react';
+import { ToastProvider } from './components/ui/ActionToast';
 import { createRoot } from 'react-dom/client';
 import {
   clearActiveSession,
@@ -130,43 +131,45 @@ async function start(rootElement: HTMLElement) {
 
   createRoot(rootElement).render(
     <StrictMode>
-      <ServerMetadataSessionProvider adapter={gatewayServersAdapter}>
-        <WebServerMetadataLifecycle />
-        <NotificationSessionProvider
-          adapter={gatewayUnreadAdapter}
-          liveAdapter={webUnreadLiveAdapter}
-        >
-          <WebUnreadLifecycle />
-          <RegistrationEnergyProvider>
-            <App
-              login={login}
-              googleLogin={googleLogin}
-              userBlocksAdapter={gatewayUserBlocksAdapter}
-              register={register}
-              logout={logout}
-              refreshSession={refreshSession}
-              recoveryAdapter={gatewayPasswordRecovery}
-              profileReader={gatewayProfileReader}
-              profileUpdater={gatewayProfileUpdater}
-              serversAdapter={gatewayServersAdapter}
-              rolesAdapter={gatewayRolesAdapter}
-              roleMemberNamesReader={gatewayProfileNamesReader}
-              memberRolesAdapter={gatewayRolesAdapter}
-              profileNamesReader={gatewayProfileNamesReader}
-              profileSummariesReader={gatewayProfileSummariesReader}
-              moderationAdapter={gatewayModerationAdapter}
-              messagesAdapter={webChannelMessagesAdapter}
-              messageSearchReader={messageSearchReader}
-              voicePresenceAdapter={webVoicePresenceAdapter}
-              invitationsAdapter={gatewayInvitationsAdapter}
-              unreadAdapter={gatewayUnreadAdapter}
-              ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
-              redeemInvitation={redeemInvitation}
-              initialInviteToken={initialInviteToken}
-            />
-          </RegistrationEnergyProvider>
-        </NotificationSessionProvider>
-      </ServerMetadataSessionProvider>
+      <ToastProvider>
+        <ServerMetadataSessionProvider adapter={gatewayServersAdapter}>
+          <WebServerMetadataLifecycle />
+          <NotificationSessionProvider
+            adapter={gatewayUnreadAdapter}
+            liveAdapter={webUnreadLiveAdapter}
+          >
+            <WebUnreadLifecycle />
+            <RegistrationEnergyProvider>
+              <App
+                login={login}
+                googleLogin={googleLogin}
+                userBlocksAdapter={gatewayUserBlocksAdapter}
+                register={register}
+                logout={logout}
+                refreshSession={refreshSession}
+                recoveryAdapter={gatewayPasswordRecovery}
+                profileReader={gatewayProfileReader}
+                profileUpdater={gatewayProfileUpdater}
+                serversAdapter={gatewayServersAdapter}
+                rolesAdapter={gatewayRolesAdapter}
+                roleMemberNamesReader={gatewayProfileNamesReader}
+                memberRolesAdapter={gatewayRolesAdapter}
+                profileNamesReader={gatewayProfileNamesReader}
+                profileSummariesReader={gatewayProfileSummariesReader}
+                moderationAdapter={gatewayModerationAdapter}
+                messagesAdapter={webChannelMessagesAdapter}
+                messageSearchReader={messageSearchReader}
+                voicePresenceAdapter={webVoicePresenceAdapter}
+                invitationsAdapter={gatewayInvitationsAdapter}
+                unreadAdapter={gatewayUnreadAdapter}
+                ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
+                redeemInvitation={redeemInvitation}
+                initialInviteToken={initialInviteToken}
+              />
+            </RegistrationEnergyProvider>
+          </NotificationSessionProvider>
+        </ServerMetadataSessionProvider>
+      </ToastProvider>
     </StrictMode>,
   );
 }

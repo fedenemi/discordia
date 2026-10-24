@@ -2,6 +2,12 @@
 
 One frontend repository with two platform-specific interfaces and shared TypeScript behavior.
 
+Web and Android use consistent green confirmation toasts after meaningful
+server acknowledgements, one at a time. Form errors stay beside their inputs.
+Red errors from other actions remain until dismissed and provide a
+copy button. See [action feedback](docs/action-feedback.md) for the audited
+flows, contextual exceptions, modal lifecycle and Android clipboard rebuild.
+
 Web and Android search server messages by text and author through Gateway using
 Shared's minimal search parser and cancellable pagination owner. See the
 [search guide](docs/message-search.md) for author selection, roster permission

@@ -1,4 +1,13 @@
 import {
+  useActionToasts,
+  useReorderNavigation,
+  type ServerChannel,
+  type ServerDetail,
+  type ServersAdapter,
+  type ServerUnreadSnapshot,
+} from '@discordia/shared';
+import { ActionToast } from '../../components/ui/ActionToast';
+import {
   useChannelDragging,
   sectionDropHandlers,
   channelDragHandlers,
@@ -6,13 +15,7 @@ import {
   type Move,
 } from './channelDragging';
 import { useState } from 'react';
-import {
-  useReorderNavigation,
-  type ServerChannel,
-  type ServerDetail,
-  type ServersAdapter,
-  type ServerUnreadSnapshot,
-} from '@discordia/shared';
+
 import { CreateChannelForm } from './CreateChannelForm';
 import { CreateCategoryForm } from './CreateCategoryForm';
 import './channel-board.css';
@@ -32,9 +35,13 @@ type Props = {
 };
 type Group = { id: string | null; name: string; position?: number };
 export function ChannelManagementBoard(props: Props) {
+  const publish = useActionToasts()?.publish;
   const ordering = useReorderNavigation(
     props.server,
-    props.reordered,
+    () => {
+      publish?.('Orden de navegación actualizado.');
+      props.reordered();
+    },
     props.adapter,
   );
   const drag = useChannelDragging(props.disabled || ordering.busy);
@@ -50,8 +57,8 @@ export function ChannelManagementBoard(props: Props) {
         </p>
       )}
       {ordering.error && (
-        <p className="servers-field-error" role="alert">
-          {ordering.error}{' '}
+        <div className="servers-field-error">
+          <ActionToast message={ordering.error} />
           <button
             type="button"
             onClick={() => {
@@ -61,7 +68,7 @@ export function ChannelManagementBoard(props: Props) {
           >
             Actualizar canales
           </button>
-        </p>
+        </div>
       )}
       {groups.map((group) => (
         <ChannelSection

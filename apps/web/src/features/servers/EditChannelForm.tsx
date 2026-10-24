@@ -1,10 +1,12 @@
-import { useEffect } from 'react';
-import { createPortal } from 'react-dom';
 import {
+  useActionToasts,
   useUpdateChannel,
   type ServerChannel,
   type ServersAdapter,
 } from '@discordia/shared';
+import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
+
 import { useWorkspaceDialog } from '../../components/ui/useWorkspaceDialog';
 import './channel-edit.css';
 import './channel-form-compact.css';
@@ -28,7 +30,16 @@ export function EditChannelForm({
   open = true,
   onClosed,
 }: Props) {
-  const form = useUpdateChannel(serverId, channel, updated, adapter);
+  const publish = useActionToasts()?.publish;
+  const form = useUpdateChannel(
+    serverId,
+    channel,
+    (result) => {
+      publish?.(`Canal ${result.name} actualizado.`);
+      updated(result);
+    },
+    adapter,
+  );
   const { dialog, heading, backdropPress, present } = useWorkspaceDialog(open);
   useEffect(() => {
     if (!present) onClosed?.();

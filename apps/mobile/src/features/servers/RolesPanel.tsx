@@ -1,14 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
 import {
-  AccessibilityInfo,
-  Platform,
-  Text,
-  TextInput,
-  ToastAndroid,
-  View,
-} from 'react-native';
-import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
-import {
+  useActionToastResult,
   useAuthSession,
   useCreateRole,
   useDefaultRole,
@@ -23,6 +14,10 @@ import {
   type RolesAdapter,
   type ServerRole,
 } from '@discordia/shared';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Text, TextInput, View } from 'react-native';
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+
 import {
   mobileRoleMemberNamesReader,
   mobileRolesAdapter,
@@ -114,7 +109,10 @@ function useRolesWorkspace(
   const defaultRole = useDefaultRole(serverId, adapter);
   const catalog = defaultRoleCatalog(defaultRole);
   const creation = useCreateRole(serverId, adapter, () => catalog.refresh());
+  useActionToastResult(creation.created, 'Rol creado correctamente.');
+  useActionToastResult(defaultRole.selectedDefault, 'Rol predeterminado actualizado.');
   const presentation = useRoleDeletionPresentation(serverId, adapter, catalog, creation);
+  useActionToastResult(presentation.deletion.deleted, 'Rol eliminado correctamente.');
   const editor = useRolePermissionEditor({
     adapter,
     catalog,
@@ -223,13 +221,7 @@ function RolePaging({ workspace, locked }: { workspace: Workspace; locked: boole
 function usePermissionSavedToast(
   saved: ReturnType<typeof useRolePermissionEditor>['saved'],
 ) {
-  useEffect(() => {
-    if (!saved) return;
-    const message = 'Permisos guardados correctamente';
-    AccessibilityInfo.announceForAccessibility(message);
-    if (Platform.OS === 'android')
-      ToastAndroid.showWithGravity(message, ToastAndroid.SHORT, ToastAndroid.BOTTOM);
-  }, [saved]);
+  useActionToastResult(saved, 'Permisos guardados correctamente');
 }
 
 function RoleCard({

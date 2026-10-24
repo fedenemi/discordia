@@ -1,12 +1,5 @@
 import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type RefObject,
-  type ReactNode,
-} from 'react';
-import {
+  useActionToasts,
   PROFILE_AVATAR_TYPES,
   PROFILE_DESCRIPTION_MAX_LENGTH,
   PROFILE_NAME_MAX_LENGTH,
@@ -19,6 +12,15 @@ import {
   type ProfileNamesReader,
   useOptionalUserBlocks,
 } from '@discordia/shared';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+  type ReactNode,
+} from 'react';
+
 import './profile.css';
 import { AccountIcon } from '../../components/ui/AccountIcon';
 import { useWorkspaceDialog } from '../../components/ui/useWorkspaceDialog';
@@ -300,7 +302,11 @@ function ProfileEditingDetails({
   onCancel: () => void;
   onUpdated: (profile: OwnProfile) => void;
 }) {
-  const editor = useProfileEditor(profile, updater, onUpdated);
+  const publish = useActionToasts()?.publish;
+  const editor = useProfileEditor(profile, updater, (next) => {
+    publish?.('Perfil actualizado correctamente.');
+    onUpdated(next);
+  });
   const hasChanges =
     Object.keys(createProfileUpdate(profile, editor.values)).length > 0;
   return (

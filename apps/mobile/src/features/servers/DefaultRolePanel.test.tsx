@@ -1,3 +1,4 @@
+import { ToastProvider } from '../../components/ui/ActionToast';
 import { act, createElement, type PropsWithChildren } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -107,7 +108,11 @@ async function show(api = adapter()) {
   const view = createRoot({ textComponentTypes: ['Text'] });
   roots.push(view);
   await act(async () =>
-    view.render(<DefaultRolePanel serverId={serverId} adapter={api} />),
+    view.render(
+      <ToastProvider>
+        <DefaultRolePanel serverId={serverId} adapter={api} />
+      </ToastProvider>,
+    ),
   );
   return { api, view, root: view.container };
 }
@@ -396,7 +401,11 @@ describe('Android default-role presentation with the real shared hook (DIS-188)'
       vi.mocked(api.list).mockResolvedValue({ roles: [next], nextCursor: null });
       await act(async () => {
         if (change === 'server')
-          view.render(<DefaultRolePanel serverId={otherServerId} adapter={api} />);
+          view.render(
+            <ToastProvider>
+              <DefaultRolePanel serverId={otherServerId} adapter={api} />
+            </ToastProvider>,
+          );
         else
           setActiveSession({
             ...session,

@@ -1,7 +1,11 @@
+import {
+  useActionToasts,
+  InvitationJoinError,
+  type InvitationRedemption,
+} from '@discordia/shared';
 import { theme } from '../../components/ui/theme';
 import { useEffect, useRef, useState } from 'react';
 import { Text, View, StyleSheet } from 'react-native';
-import { InvitationJoinError, type InvitationRedemption } from '@discordia/shared';
 
 import { AuthLayout } from '../auth/components/AuthLayout';
 import { PrimaryButton, StatusMessage, TextLink } from '../auth/components/AuthControls';
@@ -55,6 +59,7 @@ function useJoinAttempt({
   redeem,
   onJoined,
 }: Props & { token: string; loginKey: string }) {
+  const publish = useActionToasts()?.publish;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<InvitationJoinError>();
   const pending = useRef(false);
@@ -69,7 +74,10 @@ function useJoinAttempt({
     request.current = controller;
     try {
       const result = await redeem(token, controller.signal);
-      if (!controller.signal.aborted) onJoined(result.serverId);
+      if (!controller.signal.aborted) {
+        publish?.('Te uniste al servidor correctamente.');
+        onJoined(result.serverId);
+      }
     } catch (reason) {
       if (!controller.signal.aborted)
         setError(

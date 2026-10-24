@@ -1,3 +1,4 @@
+import { ActionToast } from '../../components/ui/ActionToast';
 import { useEffect, useRef, useState } from 'react';
 import {
   getActiveSession,
@@ -108,8 +109,12 @@ function ModerationWorkspace({
           ownAvatarUrl={props.ownAvatarUrl}
         />
       )}
-      {state.ban.notice && <p role="status">{state.ban.notice}</p>}
-      {state.mute.notice && <p role="status">{state.mute.notice}</p>}
+      {state.ban.notice && (
+        <ActionToast message={state.ban.notice} tone="success" />
+      )}
+      {state.mute.notice && (
+        <ActionToast message={state.mute.notice} tone="success" />
+      )}
       <BanConfirmation
         state={state}
         open={open && props.enabled && state.available}

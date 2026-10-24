@@ -1,8 +1,9 @@
+import { ToastProvider } from '../../components/ui/ActionToast';
 import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderBase,
   screen,
   waitFor,
 } from '@testing-library/react';
@@ -58,14 +59,11 @@ async function loaded(api = adapter()) {
 function current() {
   return screen.getByText(/Rol predeterminado actual:/);
 }
-function acknowledged() {
-  return screen.getByText(/Cambio confirmado:/);
-}
-
 beforeEach(() => setActiveSession(session));
 afterEach(() => {
   cleanup();
   clearActiveSession();
+  vi.useRealTimers();
 });
 
 describe('Web default-role presentation with the real shared hook (DIS-188)', () => {
@@ -207,7 +205,9 @@ describe('Web default-role presentation with the real shared hook (DIS-188)', ()
     click(saveName);
     expect(api.selectDefault).toHaveBeenCalledTimes(1);
     await act(async () => command.resolve(selectedDefault));
-    expect(acknowledged()).toHaveTextContent(/posición 2/);
+    expect(await screen.findByText(/Cambio confirmado:/)).toHaveTextContent(
+      /posición 2/,
+    );
     expect(
       screen
         .getAllByRole('status')
@@ -233,9 +233,11 @@ describe('Web default-role presentation with the real shared hook (DIS-188)', ()
       .mockResolvedValue({ roles: [role, selectedDefault], nextCursor: null });
     await loaded(api);
     choose();
-    click(saveName);
+    await act(async () => click(saveName));
     await screen.findByText(failure.message);
-    expect(acknowledged()).toHaveTextContent(/posición 2/);
+    expect(await screen.findByText(/Cambio confirmado:/)).toHaveTextContent(
+      /posición 2/,
+    );
     expect(screen.getByRole('alert')).toHaveTextContent(failure.message);
     expect(screen.queryByText(/Rol predeterminado actual:/)).toBeNull();
     click(refreshName);
@@ -390,3 +392,7 @@ describe('Web default-role presentation with the real shared hook (DIS-188)', ()
     expect(api.list).toHaveBeenCalledTimes(2);
   });
 });
+
+function render(ui: Parameters<typeof renderBase>[0]) {
+  return renderBase(ui, { wrapper: ToastProvider });
+}

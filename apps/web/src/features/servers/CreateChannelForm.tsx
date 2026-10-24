@@ -1,9 +1,11 @@
-import { useEffect, useId } from 'react';
 import {
+  useActionToasts,
   useCreateChannel,
   type ServerChannel,
   type ServersAdapter,
 } from '@discordia/shared';
+import { useEffect, useId } from 'react';
+
 import './channel-form-compact.css';
 import { ChannelTypeSwitch } from './ChannelTypeSwitch';
 
@@ -26,7 +28,16 @@ export function CreateChannelForm({
   categoryId,
   onBusyChange,
 }: Props) {
-  const form = useCreateChannel(serverId, created, adapter, categoryId);
+  const publish = useActionToasts()?.publish;
+  const form = useCreateChannel(
+    serverId,
+    (channel) => {
+      publish?.(`Canal ${channel.name} creado.`);
+      created(channel);
+    },
+    adapter,
+    categoryId,
+  );
   const fieldId = useId();
   useEffect(() => {
     onBusyChange?.(form.busy);

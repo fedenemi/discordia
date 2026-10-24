@@ -1,4 +1,5 @@
 import { MotionPreference } from '../components/ui/motion';
+import { ToastProvider } from '../components/ui/ActionToast';
 import { MotionStack } from '../components/ui/MotionStack';
 import {
   RegistrationEnergyProvider,
@@ -53,22 +54,24 @@ export default function RootLayout() {
 
   return (
     <MotionPreference>
-      <ServerMetadataSessionProvider adapter={mobileServersAdapter}>
-        <MobileServerMetadataLifecycle />
-        <NotificationSessionProvider
-          adapter={mobileUnreadAdapter}
-          liveAdapter={mobileUnreadLiveAdapter}>
-          <UserBlocksProvider adapter={mobileUserBlocksAdapter}>
-            <MobileUnreadLifecycle />
-            <ServerDeletionWorkspace>
-              <RegistrationEnergyProvider>
-                <RegistrationNavigation />
-              </RegistrationEnergyProvider>
-            </ServerDeletionWorkspace>
-          </UserBlocksProvider>
-          <StatusBar style="light" />
-        </NotificationSessionProvider>
-      </ServerMetadataSessionProvider>
+      <ToastProvider>
+        <ServerMetadataSessionProvider adapter={mobileServersAdapter}>
+          <MobileServerMetadataLifecycle />
+          <NotificationSessionProvider
+            adapter={mobileUnreadAdapter}
+            liveAdapter={mobileUnreadLiveAdapter}>
+            <UserBlocksProvider adapter={mobileUserBlocksAdapter}>
+              <MobileUnreadLifecycle />
+              <ServerDeletionWorkspace>
+                <RegistrationEnergyProvider>
+                  <RegistrationNavigation />
+                </RegistrationEnergyProvider>
+              </ServerDeletionWorkspace>
+            </UserBlocksProvider>
+            <StatusBar style="light" />
+          </NotificationSessionProvider>
+        </ServerMetadataSessionProvider>
+      </ToastProvider>
     </MotionPreference>
   );
 }

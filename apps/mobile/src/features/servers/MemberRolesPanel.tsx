@@ -1,14 +1,5 @@
 import {
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactElement,
-  type ReactNode,
-} from 'react';
-import { Text, TextInput, View } from 'react-native';
-import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
-import {
+  useActionToastResult,
   getActiveSession,
   subscribeToSession,
   useMemberRoleAssignments,
@@ -24,6 +15,17 @@ import {
   type RolesAdapter,
   type ServerRole,
 } from '@discordia/shared';
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import { Text, TextInput, View } from 'react-native';
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+
 import { ServerButton } from './ServerControls';
 import {
   admin,
@@ -393,6 +395,12 @@ function memberDisplayName(name?: MemberRoleName): string {
 }
 
 function AssignmentFeedback({ state }: { state: AssignmentState }) {
+  useActionToastResult(
+    state.lastMutation,
+    state.lastMutation?.assigned
+      ? 'Cambio confirmado: asignación de rol.'
+      : 'Cambio confirmado: retiro de rol.',
+  );
   return (
     <>
       {state.uncertain && (

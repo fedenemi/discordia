@@ -1,3 +1,4 @@
+import { ToastProvider } from '../components/ui/ActionToast';
 import {
   fireEvent,
   render,
@@ -60,6 +61,7 @@ export async function openRoleWorkspace(
 ) {
   const view = render(
     <RolesPanel serverId={serverId} adapter={api} namesReader={namesReader} />,
+    { wrapper: ToastProvider },
   );
   clickRoleAction('Roles');
   await waitFor(() =>

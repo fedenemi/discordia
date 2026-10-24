@@ -1,7 +1,5 @@
-import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
-import { useEffect, useRef, useState } from 'react';
-import { Share, Text, TextInput, View } from 'react-native';
 import {
+  useActionToastResult,
   invitationExpiryOptions,
   useAuthSession,
   useCreateInvitation,
@@ -11,6 +9,10 @@ import {
   type Invitation,
   type InvitationsAdapter,
 } from '@discordia/shared';
+import { ActionToast } from '../../components/ui/ActionToast';
+import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+import { useEffect, useRef, useState } from 'react';
+import { Share, Text, TextInput, View } from 'react-native';
 
 import { mobileInvitationsAdapter } from '../../core/mobileInvitationsAdapter';
 import { admin, AdminIconButton, AdminSearchSelect } from './AdministrationUI';
@@ -62,6 +64,7 @@ function InvitationWorkspace({ serverId, adapter }: Required<Props>) {
     list.refresh();
     revoke.select();
   });
+  useActionToastResult(form.created, 'Invitación creada correctamente.');
   useEffect(() => {
     createdId.current = form.created?.invitation.id;
     forgetCreated.current = form.forgetLink;
@@ -309,9 +312,7 @@ function InvitationList({
       />
       <InvitationListFeedback list={list} visibleRows={rows.length} />
       {revoke.confirmation ? (
-        <Text accessibilityLiveRegion="polite" style={admin.muted}>
-          {revoke.confirmation}
-        </Text>
+        <ActionToast message={revoke.confirmation} tone="success" />
       ) : null}
       {rows.map(invitation => (
         <InvitationRow key={invitation.id} invitation={invitation} revoke={revoke} />

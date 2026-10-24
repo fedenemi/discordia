@@ -1,9 +1,11 @@
-import { Text, View } from 'react-native';
 import {
+  useActionToasts,
   useServerDeparture,
   type MembershipAdapter,
   type ServerSummary,
 } from '@discordia/shared';
+import { Text, View } from 'react-native';
+
 import { Sheet } from '../../components/ui/Sheet';
 import { ServerButton } from './ServerControls';
 import { styles } from './styles';
@@ -13,7 +15,11 @@ type Props = { server: ServerSummary; adapter: MembershipAdapter; departed: () =
 
 /** The existing native sheet consumes Back and disables dismissal while pending. */
 export function LeaveServer({ server, adapter, departed }: Props) {
-  const form = useServerDeparture(server.id, adapter, departed);
+  const publish = useActionToasts()?.publish;
+  const form = useServerDeparture(server.id, adapter, () => {
+    publish?.('Saliste del servidor.');
+    departed();
+  });
   return (
     <>
       <ServerButton

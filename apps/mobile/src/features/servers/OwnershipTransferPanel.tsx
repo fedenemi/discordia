@@ -1,4 +1,6 @@
+import { ToastSurface } from '../../components/ui/ActionToast';
 import {
+  useActionToastResult,
   getActiveSession,
   ownershipTransferCandidates,
   useMemberRoleNames,
@@ -10,6 +12,7 @@ import {
   type OwnershipTransfersAdapter,
   type ProfileNamesReader,
 } from '@discordia/shared';
+
 import {
   KeyboardAvoidingView,
   Modal,
@@ -55,6 +58,14 @@ export function OwnershipTransferPanel({
   const members = useRetainedRoleManagementMembers(roster);
   const names = useMemberRoleNames(serverId, members, profileNamesReader, membersAdapter);
   const transfer = useOwnershipTransfer(serverId, adapter, refreshServer);
+  useActionToastResult(
+    transfer.acknowledged,
+    transfer.acknowledged?.status === 'pending'
+      ? 'Solicitud de transferencia enviada.'
+      : transfer.acknowledged?.status === 'accepted'
+        ? 'Transferencia de propiedad aceptada.'
+        : 'Transferencia de propiedad rechazada.',
+  );
   const session = getActiveSession();
   const isOwner = members.some(
     member =>
@@ -239,6 +250,7 @@ export function OwnershipTransferPanel({
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+      <ToastSurface />
     </Modal>
   );
 }

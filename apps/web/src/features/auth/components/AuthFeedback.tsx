@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type ReactNode } from 'react';
 
 export function SubmitButton({
   busy,
@@ -19,7 +19,10 @@ export function SubmitButton({
 export function StatusMessage({
   children,
   tone = 'error',
-}: Readonly<{ children?: ReactNode; tone?: 'error' | 'success' }>) {
+}: Readonly<{
+  children?: ReactNode;
+  tone?: 'error' | 'success';
+}>) {
   if (!children) return null;
   return (
     <p
