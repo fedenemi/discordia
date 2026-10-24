@@ -103,7 +103,7 @@ export function applyNpmSecurityPatches() {
   }
 }
 
-export function verifyNpmSecurityPatches() {
+export async function verifyNpmSecurityPatches() {
   for (const patch of patches) {
     assertExpectedVersion(patch);
     const source = readFileSync(
@@ -120,6 +120,164 @@ export function verifyNpmSecurityPatches() {
 
   verifyBracesNestingLimit();
   verifyNodeForgeDigestInfoValidation();
+  await verifyZodCompatibility();
+}
+
+/** Verify the major-version override against the installed Expo consumers.
+ *
+ * Expo CLI still declares Zod 3, while the collection-size fix is published in
+ * Zod 4. Both install and audit must exercise its actual schemas before accepting
+ * the override. The optional external expo-mcp server is not installed here;
+ * registration is captured at Expo's existing server boundary without opening it.
+ */
+async function verifyZodCompatibility() {
+  const expoRequire = createRequire(require.resolve('@expo/cli/package.json'));
+  const zod = expoRequire('zod');
+  assert.equal(require('zod/package.json').version, '4.6.6');
+  assert.equal(expoRequire('zod/package.json').version, '4.6.6');
+  assert.equal(zod, require('zod'));
+  await verifyZodCollectionLimits(zod.z);
+  const plugin = verifyExpoDevToolsSchemas(expoRequire);
+  await verifyExpoMcpRegistration(expoRequire, zod.z, plugin);
+}
+
+/** Oversized bounded collections must fail before visiting their elements. */
+async function verifyZodCollectionLimits(z) {
+  let visits = 0;
+  const item = z.custom(() => {
+    visits++;
+    return false;
+  });
+  const cases = [
+    [z.array(item).max(1), [0, 1]],
+    [z.array(item).length(1), [0, 1]],
+    [z.set(item).max(1), new Set([0, 1])],
+    [z.set(item).size(1), new Set([0, 1])],
+    [
+      z.map(item, item).max(1),
+      new Map([
+        [0, 0],
+        [1, 1],
+      ]),
+    ],
+    [
+      z.map(item, item).size(1),
+      new Map([
+        [0, 0],
+        [1, 1],
+      ]),
+    ],
+  ];
+  for (const [schema, input] of cases) {
+    for (const parse of ['safeParse', 'safeParseAsync']) {
+      visits = 0;
+      const result = await z
+        .object({ values: schema })
+        [parse]({ values: input });
+      assert.equal(result.success, false);
+      assert.equal(
+        visits,
+        0,
+        'Size rejection must precede element validation.',
+      );
+      assert.equal(result.error.issues.length, 1);
+      assert.equal(result.error.issues[0].code, 'too_big');
+    }
+  }
+  assert.deepEqual(z.array(z.string()).max(1).parse(['valid']), ['valid']);
+  assert.equal(z.array(z.string()).max(1).safeParse([0]).success, false);
+}
+
+function verifyExpoDevToolsSchemas(expoRequire) {
+  const { PluginSchema, DevToolsPluginOutputSchema } = expoRequire(
+    './build/src/start/server/DevToolsPlugin.schema.js',
+  );
+  const plugin = {
+    packageName: 'discordia-zod-check',
+    packageRoot: root,
+    cliExtensions: {
+      description: 'Verify installed dependency compatibility.',
+      entryPoint: './unused.cjs',
+      commands: [
+        {
+          name: 'inspect',
+          title: 'Inspect',
+          environments: ['cli', 'mcp'],
+          parameters: [
+            { name: 'label', type: 'text' },
+            { name: 'count', type: 'number' },
+            { name: 'enabled', type: 'confirm' },
+          ],
+        },
+        { name: 'local-only', title: 'Local', environments: ['cli'] },
+      ],
+    },
+  };
+  assert.equal(PluginSchema.safeParse(plugin).success, true);
+  assert.equal(
+    PluginSchema.safeParse({ ...plugin, packageName: '' }).success,
+    false,
+  );
+  const output = [
+    { type: 'text', text: 'ok', level: 'info' },
+    { type: 'image', url: 'https://example.test/image.png' },
+    { type: 'audio', url: 'https://example.test/audio.mp3', text: 'Audio' },
+  ];
+  assert.deepEqual(DevToolsPluginOutputSchema.parse(output), output);
+  assert.equal(
+    DevToolsPluginOutputSchema.safeParse([{ type: 'text', text: 0 }]).success,
+    false,
+  );
+  assert.equal(
+    DevToolsPluginOutputSchema.safeParse([{ type: 'image', url: 'invalid' }])
+      .success,
+    false,
+  );
+  return plugin;
+}
+
+async function verifyExpoMcpRegistration(expoRequire, z, plugin) {
+  const { addMcpCapabilities } = expoRequire(
+    './build/src/start/server/MCPDevToolsPluginCLIExtensions.js',
+  );
+  let registered;
+  await addMcpCapabilities(
+    {
+      registerTool(name, options) {
+        registered = { name, ...options };
+      },
+    },
+    {
+      devtoolsPluginManager: { queryPluginsAsync: async () => [plugin] },
+    },
+  );
+  assert.equal(registered.name, plugin.packageName);
+  const schema = z.object(registered.inputSchema);
+  const parameters = {
+    command: 'inspect',
+    label: 'ok',
+    count: 1,
+    enabled: true,
+  };
+  assert.deepEqual(schema.parse({ parameters }), { parameters });
+  assert.equal(
+    schema.safeParse({ parameters: { command: 'inspect' } }).success,
+    true,
+  );
+  for (const invalid of [
+    { command: 'local-only' },
+    { ...parameters, extra: true },
+    { ...parameters, label: 1 },
+    { ...parameters, count: '1' },
+    { ...parameters, enabled: 'true' },
+  ]) {
+    assert.equal(schema.safeParse({ parameters: invalid }).success, false);
+  }
+  const jsonSchema = z.toJSONSchema(schema).properties.parameters;
+  assert.equal(jsonSchema.additionalProperties, false);
+  assert.deepEqual(jsonSchema.properties.command.enum, ['inspect']);
+  assert.equal(jsonSchema.properties.count.type, 'number');
+  assert.equal(jsonSchema.properties.enabled.type, 'boolean');
 }
 
 function verifyBracesNestingLimit() {
