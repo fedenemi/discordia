@@ -40,6 +40,9 @@ from app.db.migrations.versions.v0003_server_deletion import (
 )
 from app.db.migrations.versions.v0003_server_deletion import SERVER_STREAMS_VALIDATOR
 from app.db.migrations.versions.v0004_message_search import SEARCH_INDEXES
+from app.db.migrations.versions.v0005_global_message_metrics import (
+    COLLECTION_VALIDATORS as METRIC_VALIDATORS,
+)
 from app.modules.messages.documents import published_purge_after
 from app.modules.messages.schemas import MessageResult
 
@@ -216,6 +219,7 @@ async def test_migration_is_repeatable_and_definitions_match(
     assert set(options_by_name) == REQUIRED_COLLECTIONS
     current_validators = {
         **COLLECTION_VALIDATORS,
+        **METRIC_VALIDATORS,
         "messages": MUTABLE_MESSAGES_VALIDATOR,
         "message_outbox": SERVER_DELETION_OUTBOX_VALIDATOR,
         "server_streams": SERVER_STREAMS_VALIDATOR,

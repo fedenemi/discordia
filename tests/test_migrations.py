@@ -108,6 +108,7 @@ def test_message_migrations_are_discovered_in_order() -> None:
         "0001_message_storage",
         "0002_message_mutations",
         "0003_server_deletion",
+        "0004_message_search",
         EXPECTED_SCHEMA_VERSION,
     ]
 

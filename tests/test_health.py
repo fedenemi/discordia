@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -91,6 +92,7 @@ class StubDatabase:
         self.migrations = StubMigrationCollection(
             [{"version": version} for version in migration_versions], migration_error
         )
+        self.metrics_state = {"_id": "platform", "started_at": datetime.now(UTC)}
         self.list_calls = 0
         self.search_indexes = {name: {"key": keys} for name, keys in SEARCH_INDEXES.items()}
 
@@ -101,10 +103,16 @@ class StubDatabase:
         return sorted(self.collection_names)
 
     def __getitem__(self, name: str) -> StubMigrationCollection:
+        if name == "usage_metrics_state":
+            return self
         if name == "messages":
             return self
         assert name == SCHEMA_MIGRATIONS_COLLECTION
         return self.migrations
+
+    async def find_one(self, query):
+        assert query == {"_id": "platform"}
+        return self.metrics_state
 
     def find(self, *_args):
         return StubSearchCursor(self.search_indexes)
@@ -391,3 +399,9 @@ async def test_search_readiness_rejects_missing_or_incompatible_indexes(change):
     else:
         database.search_indexes[name]["unique"] = True
     assert await health._schema_readiness_problem(database) == "schema"
+
+
+async def test_readiness_requires_persisted_metrics_coverage():
+    database = StubDatabase(set(REQUIRED_COLLECTIONS), list(EXPECTED_SCHEMA_VERSIONS))
+    database.metrics_state = None
+    assert await health._schema_readiness_problem(database) == "metrics_coverage"

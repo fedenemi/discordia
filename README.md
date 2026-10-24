@@ -431,3 +431,24 @@ for real observer verification. The disposable Servers database fixtures remove
 observation without admission and cleanup after role loss. Two Communications voice
 bindings are checked, alongside initial empty presence, remote join, switch, inaccessible
 and text channels, and logout. Existing deployments are not changed.
+
+## Global sent-message metrics
+
+Staff reads `GET /api/v1/messages/admin/metrics?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
+through Gateway. The service authorizes canonical staff identity independently of
+channel permissions. New messages increment an identifier-free UTC-day counter in
+the same transaction as their message and outbox row. Replays, failed transactions,
+edits, redactions and channel/server history purges cannot inflate or remove counts.
+
+Drain older writers, reconcile Infra's scoped runtime role, and apply
+`0005_global_message_metrics` before starting this image. Runtime needs find/insert/
+update on `usage_metric_days` and find-only on `usage_metrics_state`; it never needs
+remove, schema or coverage-write privileges. The migration adds strict collections
+with built-in unique date `_id` indexes, plus a stored coverage boundary. Readiness
+requires them and the new migration history. No historical message backfill is inferred.
+
+Optional backend-only `DATADOG_SITE` / `DATADOG_API_KEY` enable five-minute daily
+aggregate export; provider failure does not gate messaging, reads or readiness.
+The [shared contract](../discordia-infra/docs/contracts/global-metrics-v1.md) and
+[Datadog guide](../discordia-infra/docs/observability/datadog.md) define periods,
+coverage, provider setup and integrated Gateway acceptance.

@@ -1,7 +1,7 @@
 """MongoDB persistence repository for channel text messages and streams."""
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -31,6 +31,7 @@ from app.modules.messages.exceptions import (
     SequenceAllocationError,
     ServerStreamFencedError,
 )
+from app.modules.messages.metrics import DAYS_COLLECTION, ConcurrentMetricDay
 from app.modules.messages.schemas import (
     ChannelHistoryResponse,
     DeleteMessageCommand,
@@ -81,7 +82,7 @@ class MessageRepository:
                         ) from exc
                     return MessageResult.model_validate(existing)
                 raise
-            except (SequenceAllocationError, OperationFailure) as exc:
+            except (SequenceAllocationError, ConcurrentMetricDay, OperationFailure) as exc:
                 # Handle write conflict / transient transaction errors with bounded retries.
                 if isinstance(exc, OperationFailure) and not exc.has_error_label(
                     "TransientTransactionError"
@@ -428,6 +429,12 @@ class MessageRepository:
             return message is not None
 
     async def _execute_send_transaction(self, command: SendMessageCommand) -> MessageResult:
+        """Atomically commit message, outbox and one daily send increment.
+
+        A transient transaction retry rolls back the counter as well. Duplicate
+        client IDs return the existing message without incrementing again. Scoped
+        history purges never touch these identifier-free daily aggregates.
+        """
         now = datetime.now(UTC)
         message_id = uuid4()
 
@@ -448,6 +455,17 @@ class MessageRepository:
 
             outbox_doc = self._build_outbox_document(message_id, command, sequence, message_time)
             await self._database.message_outbox.insert_one(outbox_doc, session=session)
+            # Commit this aggregate with the new message, never with an event retry.
+            day = datetime.combine(message_time.date(), time.min, UTC)
+            try:
+                await self._database[DAYS_COLLECTION].update_one(
+                    {"_id": day},
+                    {"$inc": {"messages_sent": Int64(1)}},
+                    upsert=True,
+                    session=session,
+                )
+            except DuplicateKeyError as error:
+                raise ConcurrentMetricDay from error
 
         return MessageResult.model_validate(message_doc)
 

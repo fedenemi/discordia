@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Request, status
@@ -71,7 +72,16 @@ async def _schema_readiness_problem(database: AsyncDatabase[dict[str, Any]]) -> 
     expected = [{"version": version} for version in EXPECTED_SCHEMA_VERSIONS]
     if migrations != expected:
         return "schema"
-    return await _search_index_readiness_problem(database)
+    index_problem = await _search_index_readiness_problem(database)
+    if index_problem is not None:
+        return index_problem
+    try:
+        coverage = await database["usage_metrics_state"].find_one({"_id": "platform"})
+    except OperationFailure as error:
+        return _command_failure("metrics_coverage", error)
+    if coverage is None or not isinstance(coverage.get("started_at"), datetime):
+        return "metrics_coverage"
+    return None
 
 
 async def _search_index_readiness_problem(database: AsyncDatabase[dict[str, Any]]) -> str | None:

@@ -3,6 +3,8 @@
 from pydantic import AliasChoices, BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.integrations.datadog import DatadogSettings
+
 
 class MongoTopologySettings(BaseModel):
     """Describe the MongoDB topology and bounded client resource settings."""
@@ -171,6 +173,8 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    datadog: DatadogSettings = Field(default_factory=DatadogSettings)
+
     environment: str = Field(
         default="development",
         min_length=1,
@@ -189,6 +193,7 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_production_dependencies(self) -> "Settings":
         """Reject local dependency fallbacks in a production process."""
+        self.datadog.validate_environment(self.environment)
         if self.environment.casefold() not in {"production", "render"}:
             return self
 
