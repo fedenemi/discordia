@@ -18,6 +18,7 @@ const driver = vi.hoisted(() => ({
 vi.mock('react-native', () => ({
   View: 'View',
   Modal: 'Modal',
+  StyleSheet: { create: (styles: unknown) => styles },
   Pressable: 'Pressable',
   AccessibilityInfo: {
     addEventListener: (_name: string, listener: (value: boolean) => void) => {
