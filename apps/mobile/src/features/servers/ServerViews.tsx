@@ -1,3 +1,26 @@
+import {
+  useActionToasts,
+  useCreateServer,
+  useServerList,
+  useServerDetail,
+  useServerUnreadSnapshots,
+  useVoicePresence,
+  type VoicePresenceAdapter,
+  type RefreshSessionHandler,
+  type RolesAdapter,
+  type RoleMembersAdapter,
+  type MemberRolesAdapter,
+  type ProfileNamesReader,
+  serverInitials,
+  type ChannelMessagesAdapter,
+  type ServerDetail,
+  type ServerSummary,
+  type ServerUnreadSnapshot,
+  type UnreadAdapter,
+  type OwnershipTransfersAdapter,
+  type MessageSearchReader,
+} from '@discordia/shared';
+import { ActionToast } from '../../components/ui/ActionToast';
 import { OwnServerRoles } from './OwnServerRoles';
 import { DashboardReveal } from './DashboardReveal';
 import { LeaveServer } from './LeaveServer';
@@ -22,27 +45,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
-import {
-  useCreateServer,
-  useServerList,
-  useServerDetail,
-  useServerUnreadSnapshots,
-  useVoicePresence,
-  type VoicePresenceAdapter,
-  type RefreshSessionHandler,
-  type RolesAdapter,
-  type RoleMembersAdapter,
-  type MemberRolesAdapter,
-  type ProfileNamesReader,
-  serverInitials,
-  type ChannelMessagesAdapter,
-  type ServerDetail,
-  type ServerSummary,
-  type ServerUnreadSnapshot,
-  type UnreadAdapter,
-  type OwnershipTransfersAdapter,
-  type MessageSearchReader,
-} from '@discordia/shared';
+
 import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScrollView';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
 import { MobileChannelEntry, UnreadBadge } from './MobileChannelEntry';
@@ -182,7 +185,15 @@ export function CreateServer({
   cancel: () => void;
   created: (server: ServerSummary) => void;
 }) {
-  const form = useCreateServer(created, mobileServersAdapter, randomUUID);
+  const publish = useActionToasts()?.publish;
+  const form = useCreateServer(
+    server => {
+      publish?.('Servidor creado correctamente.');
+      created(server);
+    },
+    mobileServersAdapter,
+    randomUUID,
+  );
   const picker = useMobileServerIconPicker(form);
 
   return (
@@ -803,11 +814,7 @@ function MarkAllRead({
         disabled={markingAll}
         onPress={() => void markAll()}
       />
-      {Boolean(markAllError) && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {markAllError}
-        </Text>
-      )}
+      {Boolean(markAllError) && <ActionToast message={markAllError} />}
     </View>
   );
 }
