@@ -30,6 +30,7 @@ for index, match in enumerate(matches):
 
 registration = blocks["users-registration"]
 users = blocks["users"]
+session_establishment = blocks["users-session-establishment"]
 assert re.search(r"(?m)^    url: http://users:8000$", registration)
 assert re.search(r"(?m)^    connect_timeout: 5000$", registration)
 assert re.search(r"(?m)^    read_timeout: 15000$", registration)
@@ -44,9 +45,13 @@ assert "        strip_path: false\n" in registration
 
 assert re.search(r"(?m)^    read_timeout: 5000$", users)
 assert re.search(r"(?m)^    retries: 2$", users)
-assert "      - name: users-login\n" in users
-assert "          - ~/api/v1/users/sessions$\n" in users
+assert "      - name: users-login\n" not in users
 assert "      - name: users-registration\n" not in users
+
+assert re.search(r"(?m)^    read_timeout: 5000$", session_establishment)
+assert re.search(r"(?m)^    retries: 0$", session_establishment)
+assert "      - name: users-login\n" in session_establishment
+assert "          - ~/api/v1/users/sessions$\n" in session_establishment
 PY
 
 gateway_compose_context="$gateway_context"

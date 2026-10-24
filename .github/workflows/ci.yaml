@@ -47,7 +47,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: discordia-is2/discordia-users
-          ref: ${{ github.base_ref || github.ref_name }}
+          ref: ${{ github.head_ref == 'feature/DIS-330' && 'feature/DIS-329' || github.base_ref || github.ref_name }}
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-users
           persist-credentials: false
@@ -82,6 +82,14 @@ jobs:
       - name: Verify PIN authentication through Gateway
         run: >-
           bash tests/assert-pin-authentication-contract.sh
+          ../discordia-infra/.env.test.example
+          ../discordia-infra/compose.test.yaml
+          .
+          ../discordia-users
+
+      - name: Verify two-factor authentication through Gateway
+        run: >-
+          bash tests/assert-two-factor-authentication-contract.sh
           ../discordia-infra/.env.test.example
           ../discordia-infra/compose.test.yaml
           .

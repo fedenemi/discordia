@@ -26,6 +26,8 @@ plugins:
         - method: POST
           path: /api/v1/users/sessions
         - method: POST
+          path: /api/v1/users/sessions/two-factor
+        - method: POST
           path: /api/v1/users/sessions/federated/google/challenges
         - method: POST
           path: /api/v1/users/sessions/federated/google
@@ -145,19 +147,6 @@ services:
             config:
               allowed_payload_size: 16
               size_unit: kilobytes
-      - name: users-login
-        paths:
-          - ~/api/v1/users/sessions$
-        methods:
-          - POST
-        strip_path: false
-        plugins:
-          - name: rate-limiting
-            config:
-              minute: 10
-              limit_by: ip
-              policy: local
-              fault_tolerant: false
       - name: users-password-recovery-requests
         paths:
           - ~/api/v1/users/password-recovery-requests$
@@ -201,6 +190,52 @@ services:
           limit_by: ip
           policy: local
           fault_tolerant: false
+
+  - name: users-session-establishment
+    url: http://users:8000
+    connect_timeout: 5000
+    read_timeout: 5000
+    write_timeout: 5000
+    retries: 0
+    routes:
+      - name: users-login
+        paths:
+          - ~/api/v1/users/sessions$
+        regex_priority: 100
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 10
+              limit_by: ip
+              policy: local
+              fault_tolerant: false
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 8
+              size_unit: kilobytes
+      - name: users-two-factor-session
+        paths:
+          - ~/api/v1/users/sessions/two-factor$
+        regex_priority: 100
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 10
+              limit_by: ip
+              policy: local
+              fault_tolerant: false
+              error_message: Too many two-factor authentication attempts. Try again later.
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 8
+              size_unit: kilobytes
+    plugins: *standard-rate-limit
 
   - name: users-pin-session
     url: http://users:8000

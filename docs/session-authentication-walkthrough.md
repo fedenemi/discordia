@@ -22,10 +22,14 @@ timestamps but not email, profile data, account status, roles, or permissions.
    general and 10/minute/IP login limits.
 3. Users normalizes the email and performs a real-or-dummy Argon2id check so an
    unknown email and a wrong password have the same public result.
-4. Users rechecks the account under a database lock, creates a seven-day session,
-   stores only the refresh-token hash, and signs a maximum 15-minute access JWT.
-5. A browser receives the refresh token only as an HttpOnly SameSite=Lax cookie;
-   a native client receives it in the body for platform secure storage.
+4. Users rechecks the account under a database lock. Without 2FA it creates the
+   seven-day session, stores only the refresh-token hash, and signs a maximum
+   15-minute access JWT.
+5. With active 2FA, Users instead commits a short-lived challenge and returns `202`.
+   No session or refresh credential exists yet, and Gateway preserves that response.
+6. After any required second factor, a browser receives the refresh token only as an
+   HttpOnly SameSite=Lax cookie; a native client receives it in the body for platform
+   secure storage.
 
 Account registration at `POST /api/v1/users` is public for the same bootstrap
 reason as login: a new account cannot already hold an access token. Users owns
@@ -33,6 +37,22 @@ all registration validation and creates the initial session atomically.
 
 The access token is short-lived to limit theft. The refresh token exists so a
 client can renew access without resending the password.
+
+## TOTP second factor
+
+Enrollment, confirmation, state, and password-confirmed disable operations under
+`/api/v1/users/me/two-factor` are protected requests. Gateway verifies the current
+session and replaces client identity before Users changes the account's 2FA state.
+Users returns the provisioning URI and recovery codes; Gateway does not parse or log
+them.
+
+When password login returns a challenge, the client calls the exact public
+`POST /api/v1/users/sessions/two-factor` route with that challenge and exactly one
+TOTP or recovery code. Gateway applies its IP and body limits, removes untrusted
+headers, and forwards the operation once. Users decides expiry, attempts, code
+validity, replay, recovery-code consumption, and session creation in its transaction.
+An unavailable Users service remains an upstream failure, not a confirmed invalid
+code, and Gateway does not replay a result whose commit status is unknown.
 
 ## Password recovery without a session
 
@@ -127,4 +147,5 @@ everyone out and prevents authentication from swallowing domain authorization.
 
 - Shared rate-limit storage before horizontal Gateway scaling.
 - Production secret distribution and deployment topology.
-- MFA, device/session management, federation, and logout-all-devices.
+- Applying 2FA to Google or PIN login, trusted devices, device/session management,
+  and logout-all-devices.
