@@ -10,6 +10,8 @@ User/actor IDs are external Users identifiers.
 | Table | Purpose and key invariant |
 | --- | --- |
 | `servers` | Owner/default role, access version; unique creator/request ID |
+| `server_first_joins` | Immutable `(server_id, user_id)`; nullable legacy date suppresses known repeat joins |
+| `server_metrics_state` | Read-only singleton UTC rollout boundary |
 | `memberships` | Unique `(server_id, user_id)`; each rejoin gets a new `id` |
 | `invitations` | Unique 32-byte token hash; bounded usage and optional expiry/revocation |
 | `categories` | Channel grouping within one server |
@@ -156,3 +158,12 @@ coordination remain to implement; transport envelopes and icon storage provider 
 contracts. Optional
 server editing/deletion/suspension, reordering, role deletion, channel overrides,
 kicks/timeouts/reports, audit UI, word filters and monetization remain deferred.
+
+## Server administration metrics
+
+Migration `0012_server_metrics` seeds retained memberships/events and adds the
+server/join-time index. Membership writes stage first joins atomically; departure
+preserves them and terminal server deletion removes them. Runtime may select,
+insert, and delete first joins but cannot rewrite dates or coverage. See the
+[server metrics contract](../contracts/server-metrics-v1.md) for authorization,
+coverage semantics and ordered rollout.

@@ -46,6 +46,9 @@ def sources_and_isolation(model, infra, workspace, project):
                 "read_only": True,
             }
         )
+    model["services"]["servers"]["environment"]["INVITATIONS_LANDING_URL"] = (
+        "http://localhost:5173/invite"
+    )
     credential = secrets.token_urlsafe(32)
     model["services"]["gateway"]["environment"][
         "DISCORDIA_BACKEND_SERVICE_CREDENTIAL"
