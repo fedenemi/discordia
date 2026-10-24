@@ -1,9 +1,11 @@
-import { useId } from 'react';
 import {
+  useActionToasts,
   useServerDeparture,
   type MembershipAdapter,
   type ServerSummary,
 } from '@discordia/shared';
+import { useId } from 'react';
+
 import { useWorkspaceDialog } from '../../components/ui/useWorkspaceDialog';
 
 type Form = ReturnType<typeof useServerDeparture>;
@@ -15,7 +17,11 @@ type Props = {
 
 /** Reuse workspace modal focus containment and pending-operation dismissal rules. */
 export function LeaveServer({ server, adapter, departed }: Props) {
-  const form = useServerDeparture(server.id, adapter, departed);
+  const publish = useActionToasts()?.publish;
+  const form = useServerDeparture(server.id, adapter, () => {
+    publish?.('Saliste del servidor.');
+    departed();
+  });
   const title = useId();
   const { dialog, heading, backdropPress } = useWorkspaceDialog(form.visible);
   const dismiss = () => {
