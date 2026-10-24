@@ -452,3 +452,15 @@ aggregate export; provider failure does not gate messaging, reads or readiness.
 The [shared contract](../discordia-infra/docs/contracts/global-metrics-v1.md) and
 [Datadog guide](../discordia-infra/docs/observability/datadog.md) define periods,
 coverage, provider setup and integrated Gateway acceptance.
+
+## Server activity metrics
+
+`GET /api/v1/messages/servers/{server_id}/metrics` reads exact active-member and
+sent-message totals after a fresh Servers administration decision. Foreground
+reading uses the bodyless `/activity` POST on that server scope; text and voice
+participation also records activity. Server/day counters share the message
+transaction; observations share the terminal server fence. Terminal purge removes
+scoped facts while global aggregates remain retained. See the
+[server metrics contract](../discordia-infra/docs/contracts/server-metrics-v1.md).
+Apply one new migration (`0006_server_metrics`) and reconcile Infra's runtime
+role before starting compatible images. No new environment variable is needed.

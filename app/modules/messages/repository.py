@@ -1,7 +1,7 @@
 """MongoDB persistence repository for channel text messages and streams."""
 
 import asyncio
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -31,7 +31,7 @@ from app.modules.messages.exceptions import (
     SequenceAllocationError,
     ServerStreamFencedError,
 )
-from app.modules.messages.metrics import DAYS_COLLECTION, ConcurrentMetricDay
+from app.modules.messages.metrics import ConcurrentMetricDay
 from app.modules.messages.schemas import (
     ChannelHistoryResponse,
     DeleteMessageCommand,
@@ -40,6 +40,10 @@ from app.modules.messages.schemas import (
     SendMessageCommand,
 )
 from app.modules.messages.server_deletion_repository import ServerDeletionRepository
+from app.modules.messages.server_metrics import (
+    stage_activity,
+    stage_message_metrics,
+)
 
 MAX_TRANSACTION_ATTEMPTS = 5
 RETRY_BACKOFF_SECONDS = 0.05
@@ -136,12 +140,10 @@ class MessageRepository:
         raise MessageDeleteUnavailableError("Message delete could not commit")
 
     async def _execute_delete_transaction(self, command: DeleteMessageCommand) -> MessageResult:
-        """Redact text and increment revision once, preserving an existing tombstone.
+        """Commit redaction and activity while preserving the original sequence.
 
-        Advancing and restoring ``last_message_at`` creates a real stream write
-        without changing the creation-time bound. A no-op update would not reliably
-        conflict with the fence. Repeated authorized commands can republish the same
-        returned tombstone without changing its revision or original sequence.
+        Advancing/restoring the stream time forces conflict with deletion without
+        changing creation order. Replays retain the same tombstone and revision.
         """
         async with (
             self._client.start_session() as session,
@@ -155,7 +157,8 @@ class MessageRepository:
             original_timestamp, server_id = await self._advance_mutation_stream_guard(
                 session, command.channel_id
             )
-            await self._touch_server_stream(session, server_id, datetime.now(UTC))
+            now = datetime.now(UTC)
+            await self._touch_server_stream(session, server_id, now)
 
             scope = {
                 "_id": command.message_id,
@@ -178,6 +181,7 @@ class MessageRepository:
                 )
                 if message is None:
                     raise MessageNotFoundError("Message not found")
+            await stage_activity(self._database, session, server_id, command.requester_id, now)
             await self._database.channel_streams.update_one(
                 {"_id": command.channel_id, "deleted_at": None},
                 {"$set": {"last_message_at": original_timestamp}},
@@ -226,7 +230,8 @@ class MessageRepository:
             original_timestamp, server_id = await self._advance_mutation_stream_guard(
                 session, command.channel_id
             )
-            await self._touch_server_stream(session, server_id, datetime.now(UTC))
+            now = datetime.now(UTC)
+            await self._touch_server_stream(session, server_id, now)
             updated = await self._database.messages.find_one_and_update(
                 {
                     "_id": command.message_id,
@@ -244,6 +249,7 @@ class MessageRepository:
             )
             if updated is None:
                 raise MessageNotFoundError("Message not found")
+            await stage_activity(self._database, session, server_id, command.author_id, now)
             await self._database.channel_streams.update_one(
                 {"_id": command.channel_id, "deleted_at": None},
                 {"$set": {"last_message_at": original_timestamp}},
@@ -429,11 +435,10 @@ class MessageRepository:
             return message is not None
 
     async def _execute_send_transaction(self, command: SendMessageCommand) -> MessageResult:
-        """Atomically commit message, outbox and one daily send increment.
+        """Commit the message, outbox, send totals and author activity atomically.
 
-        A transient transaction retry rolls back the counter as well. Duplicate
-        client IDs return the existing message without incrementing again. Scoped
-        history purges never touch these identifier-free daily aggregates.
+        Retries roll back all facts; client-ID replays change none. Channel purges
+        retain counts, while terminal server purge removes only scoped facts.
         """
         now = datetime.now(UTC)
         message_id = uuid4()
@@ -455,17 +460,7 @@ class MessageRepository:
 
             outbox_doc = self._build_outbox_document(message_id, command, sequence, message_time)
             await self._database.message_outbox.insert_one(outbox_doc, session=session)
-            # Commit this aggregate with the new message, never with an event retry.
-            day = datetime.combine(message_time.date(), time.min, UTC)
-            try:
-                await self._database[DAYS_COLLECTION].update_one(
-                    {"_id": day},
-                    {"$inc": {"messages_sent": Int64(1)}},
-                    upsert=True,
-                    session=session,
-                )
-            except DuplicateKeyError as error:
-                raise ConcurrentMetricDay from error
+            await stage_message_metrics(self._database, session, command, message_time, now)
 
         return MessageResult.model_validate(message_doc)
 

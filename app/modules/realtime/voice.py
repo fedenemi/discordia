@@ -19,8 +19,10 @@ from uuid import UUID, uuid4
 
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
+from pymongo.errors import PyMongoError
 
 from app.integrations.channel_access import ChannelAccessVerifier
+from app.modules.messages.exceptions import ServerStreamFencedError
 from app.modules.realtime.adapter import FanoutAdapter, FanoutPublishError
 from app.modules.realtime.voice_schemas import (
     Participant,
@@ -289,6 +291,14 @@ class VoiceRooms:
                 or self.connections.server_is_suspended(command.server_id)
                 or await self.connections.server_is_deleted(command.server_id)
             ):
+                raise VoiceError("voice_forbidden")
+            try:
+                await self.connections.record_server_activity(websocket, command.server_id)
+            except ServerStreamFencedError as exc:
+                raise VoiceError("voice_forbidden") from exc
+            except (PyMongoError, TimeoutError) as exc:
+                raise VoiceError("voice_unavailable") from exc
+            if self.connections.identity_for(websocket) != identity:
                 raise VoiceError("voice_forbidden")
             previous = self.participants.get(websocket)
             if previous and previous.channel_id == command.channel_id:

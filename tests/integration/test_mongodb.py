@@ -43,6 +43,12 @@ from app.db.migrations.versions.v0004_message_search import SEARCH_INDEXES
 from app.db.migrations.versions.v0005_global_message_metrics import (
     COLLECTION_VALIDATORS as METRIC_VALIDATORS,
 )
+from app.db.migrations.versions.v0006_server_metrics import (
+    COLLECTION_VALIDATORS as SERVER_METRIC_VALIDATORS,
+)
+from app.db.migrations.versions.v0006_server_metrics import (
+    INDEXES as SERVER_METRIC_INDEXES,
+)
 from app.modules.messages.documents import published_purge_after
 from app.modules.messages.schemas import MessageResult
 
@@ -220,6 +226,7 @@ async def test_migration_is_repeatable_and_definitions_match(
     current_validators = {
         **COLLECTION_VALIDATORS,
         **METRIC_VALIDATORS,
+        **SERVER_METRIC_VALIDATORS,
         "messages": MUTABLE_MESSAGES_VALIDATOR,
         "message_outbox": SERVER_DELETION_OUTBOX_VALIDATOR,
         "server_streams": SERVER_STREAMS_VALIDATOR,
@@ -230,7 +237,11 @@ async def test_migration_is_repeatable_and_definitions_match(
         assert options_by_name[name]["validationAction"] == "error"
 
     expected_index_sets = {
-        name: (*INDEXES.get(name, ()), *SERVER_DELETION_INDEXES.get(name, ()))
+        name: (
+            *INDEXES.get(name, ()),
+            *SERVER_DELETION_INDEXES.get(name, ()),
+            *SERVER_METRIC_INDEXES.get(name, ()),
+        )
         for name in REQUIRED_COLLECTIONS
     }
     expected_index_sets["messages"] += tuple(
