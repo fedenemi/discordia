@@ -25,7 +25,12 @@ from app.modules.identity.sessions.lifecycle import (
     SessionLifecycleService,
     SessionValidationClaims,
 )
-from app.modules.identity.sessions.login import InvalidCredentialsError, LoginCommand, LoginService
+from app.modules.identity.sessions.login import (
+    InvalidCredentialsError,
+    LoginCommand,
+    LoginService,
+    PendingTwoFactorChallenge,
+)
 from app.modules.identity.sessions.schemas import (
     AuthenticationErrorResponse,
     CreateSessionRequest,
@@ -37,6 +42,7 @@ from app.modules.identity.sessions.schemas import (
     SessionValidationResponse,
     UntrustedOriginErrorResponse,
 )
+from app.modules.identity.two_factor.schemas import TwoFactorChallengeResponse
 
 router = APIRouter(prefix="/api/v1/users", tags=["sessions"])
 internal_router = APIRouter(prefix="/internal/v1", tags=["internal-sessions"])
@@ -66,10 +72,11 @@ def get_session_lifecycle_service(request: Request) -> SessionLifecycleService:
 
 @router.post(
     "/sessions",
-    response_model=CreateSessionResponse,
+    response_model=CreateSessionResponse | TwoFactorChallengeResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_201_CREATED,
     responses={
+        status.HTTP_202_ACCEPTED: {"model": TwoFactorChallengeResponse},
         status.HTTP_401_UNAUTHORIZED: {"model": AuthenticationErrorResponse},
         status.HTTP_422_UNPROCESSABLE_CONTENT: {"model": InvalidRequestErrorResponse},
     },
@@ -79,14 +86,25 @@ async def create_session(
     response: Response,
     request: Request,
     login_service: Annotated[LoginService, Depends(get_login_service)],
-) -> CreateSessionResponse:
-    """Map a committed login result to exactly one client-specific refresh channel."""
+) -> CreateSessionResponse | TwoFactorChallengeResponse:
+    """Create a session or return a committed first-factor challenge, never both."""
 
-    established_session = await login_service.establish(
-        LoginCommand(email=submitted_credentials.email, password=submitted_credentials.password),
+    result = await login_service.establish(
+        LoginCommand(
+            email=submitted_credentials.email,
+            password=submitted_credentials.password,
+            refresh_token_delivery=submitted_credentials.refresh_token_delivery.value,
+        ),
     )
+    if isinstance(result, PendingTwoFactorChallenge):
+        response.status_code = status.HTTP_202_ACCEPTED
+        response.headers["Cache-Control"] = "no-store"
+        return TwoFactorChallengeResponse(
+            challenge=result.challenge,
+            expires_at=result.expires_at,
+        )
     return deliver_established_session(
-        established_session,
+        result,
         submitted_credentials.refresh_token_delivery,
         response,
         request.app.state.settings,

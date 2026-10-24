@@ -16,7 +16,7 @@ from app.core.config import GatewayIngressSettings, InternalServiceSettings, Set
 from app.core.errors import InvalidRequestError, invalid_request_handler
 from app.core.gateway_auth import GatewayServiceAuthMiddleware, InternalServiceAuthMiddleware
 from app.core.health import router as health_router
-from app.db.session import create_database_engine, create_session_factory
+from app.db.session import SessionFactory, create_database_engine, create_session_factory
 from app.integrations.object_storage.cloudinary_storage import CloudinaryAvatarStorage
 from app.integrations.object_storage.local_cdn_storage import LocalCdnAvatarStorage
 from app.integrations.object_storage.ports import AvatarUploadError
@@ -142,6 +142,39 @@ from app.modules.identity.sessions.router import (
 )
 from app.modules.identity.sessions.router import internal_router as identity_internal_router
 from app.modules.identity.sessions.router import router as identity_router
+from app.modules.identity.two_factor.repository import SqlAlchemyTwoFactorUnitOfWork
+from app.modules.identity.two_factor.router import (
+    invalid_current_password_handler,
+    invalid_two_factor_challenge_handler,
+    invalid_two_factor_code_handler,
+    two_factor_already_enabled_handler,
+    two_factor_attempts_exceeded_handler,
+    two_factor_not_enabled_handler,
+    two_factor_setup_unavailable_handler,
+    two_factor_unavailable_handler,
+)
+from app.modules.identity.two_factor.router import router as identity_two_factor_router
+from app.modules.identity.two_factor.security import (
+    AesGcmTotpSecretProtector,
+    RandomOpaqueCredentialIssuer,
+    RandomRecoveryCodeIssuer,
+    RandomTotpSecretIssuer,
+    Sha256OpaqueCredentialLookupKeyDeriver,
+    Sha256RecoveryCodeLookupKeyDeriver,
+    TotpVerifier,
+)
+from app.modules.identity.two_factor.service import (
+    InvalidCurrentPasswordError,
+    InvalidTwoFactorChallengeError,
+    InvalidTwoFactorCodeError,
+    TwoFactorAlreadyEnabledError,
+    TwoFactorAttemptsExceededError,
+    TwoFactorManagementService,
+    TwoFactorNotEnabledError,
+    TwoFactorSetupUnavailableError,
+    TwoFactorUnavailableError,
+    TwoFactorVerificationService,
+)
 from app.modules.profile.repository import ProfileRepository
 from app.modules.profile.router import (
     avatar_upload_error_handler,
@@ -160,6 +193,46 @@ def _create_access_token_issuer(settings: Settings) -> RsaAccessTokenIssuer:
         issuer=settings.auth.issuer,
         audience=settings.auth.audience,
         ttl_seconds=settings.auth.access_token_ttl_seconds,
+    )
+
+
+def _configure_two_factor(
+    application: FastAPI,
+    *,
+    session_factory: SessionFactory,
+    encryption_material: tuple[str, bytes] | None,
+    password_processor: Argon2PasswordProcessor,
+    refresh_credential_issuer: RandomRefreshCredentialIssuer,
+    access_token_issuer: RsaAccessTokenIssuer,
+    session_ttl_seconds: int,
+) -> None:
+    """Wire 2FA only when dedicated seed-encryption material is available."""
+    application.state.two_factor_management_service = None
+    application.state.two_factor_verification_service = None
+    if encryption_material is None:
+        return
+
+    key_id, key = encryption_material
+    unit_of_work = SqlAlchemyTwoFactorUnitOfWork(session_factory)
+    protector = AesGcmTotpSecretProtector(key_id=key_id, key=key)
+    verifier = TotpVerifier()
+    application.state.two_factor_management_service = TwoFactorManagementService(
+        unit_of_work=unit_of_work,
+        secret_issuer=RandomTotpSecretIssuer(),
+        secret_protector=protector,
+        totp_verifier=verifier,
+        recovery_code_issuer=RandomRecoveryCodeIssuer(),
+        password_verifier=password_processor,
+    )
+    application.state.two_factor_verification_service = TwoFactorVerificationService(
+        unit_of_work=unit_of_work,
+        challenge_deriver=Sha256OpaqueCredentialLookupKeyDeriver(),
+        recovery_code_deriver=Sha256RecoveryCodeLookupKeyDeriver(),
+        secret_protector=protector,
+        totp_verifier=verifier,
+        refresh_credential_issuer=refresh_credential_issuer,
+        access_token_issuer=access_token_issuer,
+        session_ttl_seconds=session_ttl_seconds,
     )
 
 
@@ -186,6 +259,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         recovery_material = (
             resolved_settings.recovery.envelope_material
             if resolved_settings.recovery.enabled
+            else None
+        )
+        two_factor_material = (
+            resolved_settings.two_factor.encryption_material
+            if resolved_settings.two_factor.enabled
             else None
         )
         identity_event_publisher = (
@@ -234,6 +312,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             refresh_credential_issuer=refresh_credential_issuer,
             access_token_issuer=access_token_issuer,
             session_ttl_seconds=resolved_settings.auth.session_ttl_seconds,
+            challenge_issuer=RandomOpaqueCredentialIssuer(),
         )
         application.state.registration_service = RegistrationService(
             repository=SqlAlchemyRegistrationRepository(session_factory),
@@ -261,6 +340,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             secret_processor=password_processor,
             lookup_key_deriver=Sha256DeviceCredentialLookupKeyDeriver(),
             secret_binder=pin_secret_binder,
+            refresh_credential_issuer=refresh_credential_issuer,
+            access_token_issuer=access_token_issuer,
+            session_ttl_seconds=resolved_settings.auth.session_ttl_seconds,
+        )
+        _configure_two_factor(
+            application,
+            session_factory=session_factory,
+            encryption_material=two_factor_material,
+            password_processor=password_processor,
             refresh_credential_issuer=refresh_credential_issuer,
             access_token_issuer=access_token_issuer,
             session_ttl_seconds=resolved_settings.auth.session_ttl_seconds,
@@ -353,6 +441,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(identity_router)
     application.include_router(federation_router)
     application.include_router(identity_pin_router)
+    application.include_router(identity_two_factor_router)
     application.include_router(profile_router)
     application.include_router(identity_administration_router)
     application.include_router(identity_internal_router)
@@ -406,6 +495,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.add_exception_handler(
         PinEnrollmentUnavailableError,
         pin_enrollment_unavailable_handler,
+    )
+    application.add_exception_handler(
+        TwoFactorAlreadyEnabledError,
+        two_factor_already_enabled_handler,
+    )
+    application.add_exception_handler(
+        TwoFactorSetupUnavailableError,
+        two_factor_setup_unavailable_handler,
+    )
+    application.add_exception_handler(
+        InvalidTwoFactorCodeError,
+        invalid_two_factor_code_handler,
+    )
+    application.add_exception_handler(
+        InvalidTwoFactorChallengeError,
+        invalid_two_factor_challenge_handler,
+    )
+    application.add_exception_handler(
+        TwoFactorAttemptsExceededError,
+        two_factor_attempts_exceeded_handler,
+    )
+    application.add_exception_handler(
+        InvalidCurrentPasswordError,
+        invalid_current_password_handler,
+    )
+    application.add_exception_handler(
+        TwoFactorNotEnabledError,
+        two_factor_not_enabled_handler,
+    )
+    application.add_exception_handler(
+        TwoFactorUnavailableError,
+        two_factor_unavailable_handler,
     )
     application.add_exception_handler(
         DisallowedRefreshCookieOriginError,
