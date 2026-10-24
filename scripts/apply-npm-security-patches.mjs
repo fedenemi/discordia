@@ -4,5 +4,7 @@ import {
 } from './npm-security-patches.mjs';
 
 applyNpmSecurityPatches();
-verifyNpmSecurityPatches();
-console.log('Local security checks and Android picker backport checks passed.');
+await verifyNpmSecurityPatches();
+console.log(
+  'Dependency security, Zod compatibility, and Android picker checks passed.',
+);
