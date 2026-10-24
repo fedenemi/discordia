@@ -1,5 +1,7 @@
 import { vi } from 'vitest';
 
+vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn(async () => true) }));
+
 vi.mock('expo-secure-store', () => ({
   getItemAsync: vi.fn(async () => null),
   setItemAsync: vi.fn(async () => {}),
