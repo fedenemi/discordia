@@ -22,6 +22,7 @@ from app.integrations.channel_access import (
     HttpServersChannelAccessVerifier,
     set_channel_access_verifier,
 )
+from app.integrations.datadog import datadog_exporter
 from app.integrations.fanout import RabbitMQFanoutAdapter
 from app.integrations.rabbitmq import (
     EventPublisher,
@@ -44,6 +45,8 @@ from app.modules.messages.internal_router import (
 from app.modules.messages.internal_router import (
     validation_error_handler,
 )
+from app.modules.messages.metrics import MessageMetricRepository
+from app.modules.messages.metrics_router import router as metrics_router
 from app.modules.messages.outbox import OutboxProcessor
 from app.modules.messages.repository import MessageRepository
 from app.modules.messages.router import router as messages_router
@@ -196,12 +199,23 @@ async def _stop_runtime(application: FastAPI) -> None:
 async def _application_lifespan(
     application: FastAPI, settings: Settings | None
 ) -> AsyncIterator[None]:
-    """Own one configured process from resource creation through ordered shutdown."""
+    """Own the process and optional aggregate exporter through ordered teardown.
+
+    Datadog runs independently of domain acceptance/readiness and is cancelled
+    before runtime resources close. Its database reads end before provider I/O.
+    """
     resolved_settings = settings or Settings()
     _configure_runtime(application, resolved_settings)
     try:
         await _start_runtime(application)
-        yield
+        async with datadog_exporter(
+            resolved_settings.datadog,
+            MessageMetricRepository(application.state.mongo_database).daily_counts,
+            "discordia.usage.messages_sent_daily",
+            "discordia-communications",
+            resolved_settings.environment,
+        ):
+            yield
     finally:
         await _stop_runtime(application)
 
@@ -264,6 +278,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.add_exception_handler(ChannelStreamFencedError, channel_stream_fenced_handler)
     application.add_exception_handler(MessageValidationError, message_validation_handler)
     application.include_router(health_router)
+    application.include_router(metrics_router)
     application.include_router(messages_router)
     application.include_router(internal_messages_router)
     application.include_router(realtime_router)

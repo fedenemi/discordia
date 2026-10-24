@@ -50,6 +50,7 @@ def _mock_session_context():
 async def test_persist_creates_new_stream_when_none_exists() -> None:
     client, session = _mock_session_context()
     database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
     database.channel_streams.find_one = AsyncMock(return_value=None)
     database.channel_streams.insert_one = AsyncMock()
     database.messages.insert_one = AsyncMock()
@@ -90,6 +91,7 @@ async def test_persist_creates_new_stream_when_none_exists() -> None:
 async def test_persist_increments_existing_stream_sequence() -> None:
     client, session = _mock_session_context()
     database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
     command = _sample_command()
     existing_stream = {
         "_id": command.channel_id,
@@ -121,6 +123,7 @@ async def test_persist_increments_existing_stream_sequence() -> None:
 async def test_persist_rejects_fenced_or_deleted_channel() -> None:
     client, session = _mock_session_context()
     database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
     deleted_stream = {
         "_id": uuid4(),
         "server_id": uuid4(),
@@ -143,6 +146,7 @@ async def test_persist_rejects_fenced_or_deleted_channel() -> None:
 async def test_persist_handles_duplicate_key_error_idempotently() -> None:
     client, session = _mock_session_context()
     database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
     # Trigger DuplicateKeyError on message insert
     database.channel_streams.find_one = AsyncMock(return_value=None)
     database.channel_streams.insert_one = AsyncMock()
@@ -182,6 +186,7 @@ async def test_persist_handles_duplicate_key_error_idempotently() -> None:
 async def test_persist_retries_on_sequence_allocation_conflict() -> None:
     client, session = _mock_session_context()
     database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
     command = _sample_command()
     stream_first = {
         "_id": command.channel_id,
@@ -216,6 +221,7 @@ async def test_persist_retries_on_sequence_allocation_conflict() -> None:
 async def test_persist_raises_when_retries_exhausted() -> None:
     client, session = _mock_session_context()
     database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
     command = _sample_command()
     stream = {
         "_id": command.channel_id,
@@ -237,6 +243,7 @@ async def test_persist_raises_when_retries_exhausted() -> None:
 async def test_persist_retries_on_concurrent_stream_bootstrap_duplicate_key_error() -> None:
     client, session = _mock_session_context()
     database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
     command = _sample_command()
 
     # Attempt 1: stream is None, but insert_one collides with DuplicateKeyError
@@ -288,6 +295,7 @@ def _mock_active_server(database: MagicMock) -> None:
 @pytest.mark.asyncio
 async def test_get_channel_history_empty_channel() -> None:
     database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
     database.channel_streams.find_one = AsyncMock(return_value=None)
     _mock_messages_find(database, [])
 
@@ -304,6 +312,7 @@ async def test_get_channel_history_empty_channel() -> None:
 @pytest.mark.asyncio
 async def test_get_channel_history_fenced_channel_raises_error() -> None:
     database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
     channel_id = uuid4()
     database.channel_streams.find_one = AsyncMock(
         return_value={"_id": channel_id, "deleted_at": datetime.now(UTC)}
@@ -335,6 +344,7 @@ async def test_get_channel_history_invalid_before(invalid_before: int) -> None:
 @pytest.mark.asyncio
 async def test_get_channel_history_chronological_ordering_and_has_more() -> None:
     database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
     channel_id = uuid4()
     server_id = uuid4()
     author_id = uuid4()
@@ -393,6 +403,7 @@ async def test_get_channel_history_chronological_ordering_and_has_more() -> None
 @pytest.mark.asyncio
 async def test_get_channel_history_with_before_filter() -> None:
     database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
     channel_id = uuid4()
     server_id = uuid4()
     author_id = uuid4()
@@ -445,6 +456,7 @@ async def test_get_channel_history_with_before_filter() -> None:
 @pytest.mark.asyncio
 async def test_get_channel_messages_after_success() -> None:
     database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
     channel_id = uuid4()
     server_id = uuid4()
     author_id = uuid4()
@@ -502,6 +514,7 @@ async def test_get_channel_messages_after_success() -> None:
 @pytest.mark.asyncio
 async def test_get_channel_messages_after_fenced_channel_raises_error() -> None:
     database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
     channel_id = uuid4()
     database.channel_streams.find_one = AsyncMock(
         return_value={"_id": channel_id, "deleted_at": datetime.now(UTC)}
@@ -533,6 +546,7 @@ async def test_get_channel_messages_after_invalid_limit(invalid_limit: int) -> N
 @pytest.mark.asyncio
 async def test_get_channel_messages_after_empty_stream() -> None:
     database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
     database.channel_streams.find_one = AsyncMock(return_value=None)
     _mock_messages_find(database, [])
 
