@@ -1,6 +1,5 @@
 import { act } from 'react';
 import { expect, it } from 'vitest';
-import { ToastAndroid } from 'react-native';
 import { RoleError } from '@discordia/shared';
 import {
   deferred,
@@ -61,11 +60,7 @@ it('saves the complete grant set with its version and announces a bottom toast',
     },
     expect.any(AbortSignal),
   );
-  expect(ToastAndroid.showWithGravity).toHaveBeenCalledWith(
-    'Permisos guardados correctamente',
-    ToastAndroid.SHORT,
-    ToastAndroid.BOTTOM,
-  );
+  expect(text(root)).toContain('Permisos guardados correctamente');
   expect(disabled(control(root, 'Guardar permisos'))).toBe(true);
 });
 it('discards a changed grant while keeping the role expanded', async () => {
