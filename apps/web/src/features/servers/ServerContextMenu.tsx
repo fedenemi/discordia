@@ -171,11 +171,6 @@ export function ServerContextMenu({ target, close, open, read }: Props) {
         read={read}
       />
       {!read.available && <p>La actividad sin leer no está disponible.</p>}
-      {read.feedback?.serverId === target.server.id && (
-        <p role={read.feedback.error ? 'alert' : 'status'}>
-          {read.feedback.message}
-        </p>
-      )}
     </dialog>
   );
 }
