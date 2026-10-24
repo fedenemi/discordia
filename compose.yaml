@@ -17,6 +17,11 @@ x-notifications-build: &notifications-build
   dockerfile: Dockerfile
 
 x-users-environment: &users-environment
+  DATADOG_LOCAL_EMULATOR_ENABLED: "false"
+  DATADOG_SITE: ${DATADOG_SITE:-datadoghq.com}
+  DATADOG_API_KEY: ${DATADOG_API_KEY:-}
+  DATADOG_EMBED_BASE_URL: ${DATADOG_EMBED_BASE_URL:-}
+  DATADOG_EMBED_CREDENTIAL: ${DATADOG_EMBED_CREDENTIAL:-}
   DATABASE_HOST: users-db
   DATABASE_PORT: 5432
   DATABASE_NAME: ${USERS_DATABASE_NAME:?copy .env.example to .env}
@@ -84,6 +89,9 @@ x-users-bootstrap-environment: &users-bootstrap-environment
   POSTGRES_LOCK_TIMEOUT_MS: ${USERS_DATABASE_BOOTSTRAP_LOCK_TIMEOUT_MS:-2000}
 
 x-servers-environment: &servers-environment
+  DATADOG_LOCAL_EMULATOR_ENABLED: "false"
+  DATADOG_SITE: ${DATADOG_SITE:-datadoghq.com}
+  DATADOG_API_KEY: ${DATADOG_API_KEY:-}
   DATABASE_HOST: servers-db
   DATABASE_PORT: 5432
   DATABASE_NAME: ${SERVERS_DATABASE_NAME:?copy .env.example to .env}
@@ -208,6 +216,9 @@ x-notifications-bootstrap-environment: &notifications-bootstrap-environment
   POSTGRES_LOCK_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_BOOTSTRAP_LOCK_TIMEOUT_MS:-2000}
 
 x-communications-environment: &communications-environment
+  DATADOG_LOCAL_EMULATOR_ENABLED: "false"
+  DATADOG_SITE: ${DATADOG_SITE:-datadoghq.com}
+  DATADOG_API_KEY: ${DATADOG_API_KEY:-}
   MONGODB_HOST: communications-db
   MONGODB_PORT: 27017
   MONGODB_NAME: ${COMMUNICATIONS_MONGODB_NAME:?copy .env.example to .env}
