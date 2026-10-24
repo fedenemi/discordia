@@ -26,8 +26,9 @@ administrative operation must authorize it against current trusted staff identit
 - `src/features/servers`: staff directory adapter, runtime response validation,
   cursor/search state, display, and confirmed suspension and deletion. It never owns
   authentication, membership counts, access enforcement or cross-service cleanup.
-- `src/features/investigations`, `metrics`: reserved boundaries;
-  create only files needed by their approved features.
+- `src/features/investigations`: reserved boundary.
+- `src/features/metrics`: independent metric reads, UTC period selection, runtime
+  contract validation and optional signed Datadog iframe; no auth or aggregation ownership.
 
 ## Session flow
 
@@ -221,6 +222,25 @@ and the full local validation and isolated integration commands.
 
 Datadog owns operational logs, metrics and traces. Discordia does not need an Analytics
 service. Any business indicators shown here come from owning services through Gateway.
-A future approved read-only Datadog dashboard may be linked or embedded; browser builds
-must never contain Datadog credentials or call its privileged APIs. Deployment and
-Datadog integration remain separate work.
+The approved global-usage Datadog dashboard may be securely embedded; browser builds
+must never contain Datadog credentials or call its privileged APIs. The optional integration is configured on the owning backends; live provider setup
+remains a team configuration step.
+
+`/metrics` lives under SessionGate and uses the three owner-specific administrative
+reads through `apiRequest`. The page composes per-owner loading/error/coverage state,
+not a backend aggregation contract. Replacing a period remounts each card, aborts its
+read and ignores late completion; retries affect only that owner. Shared renewal and
+403 policy remain with the existing authenticated client.
+
+The graph grant comes from the staff-only Users endpoint, with explicit disabled
+state or a runtime-validated HTTPS Datadog URL and expiry. Only mounted memory holds
+the grant; reload discards it before fetching another and unmount aborts outstanding
+work. The provider's session lifecycle and preset time controls are independent of
+custom business-total periods. The [global metric contract](../../discordia-infra/docs/contracts/global-metrics-v1.md)
+is the authority for measurement, coverage, authorization and provider limitations.
+
+The optional Infra local Datadog emulator uses the exact
+`http://127.0.0.1:18007/dash/local` iframe destination. It is accepted only in Vite
+development; production builds retain the official HTTPS Datadog destination check.
+The URL still comes from Users after staff authorization and HMAC signing. No new
+client configuration, credential, metrics calculation or persistence is introduced.
