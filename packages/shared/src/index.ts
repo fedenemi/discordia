@@ -120,3 +120,6 @@ export * from './messages/useMessageSearchAuthors';
 
 export { useOwnServerRoles } from './roles/useOwnServerRoles';
 export * from './feedback/actionToasts';
+
+export * from './servers/serverMetrics';
+export * from './servers/useServerMetrics';

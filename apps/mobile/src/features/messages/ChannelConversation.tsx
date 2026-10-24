@@ -46,6 +46,7 @@ type Props = Readonly<{
   refreshNavigation?: () => void;
   back: () => void;
   topInset?: number;
+  observeReading?: () => void;
 }>;
 
 const statusText: Record<ChannelConnectionStatus, string> = {
@@ -74,6 +75,7 @@ export function ChannelConversation({
   refreshNavigation,
   back,
   topInset = 0,
+  observeReading,
 }: Props) {
   const messagesScroll = useRef<ScrollView>(null);
   const { user } = useAuthSession();
@@ -108,6 +110,7 @@ export function ChannelConversation({
 
   return (
     <KeyboardAvoidingView
+      onTouchStart={observeReading}
       style={styles.body}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       keyboardVerticalOffset={
@@ -133,6 +136,7 @@ export function ChannelConversation({
           read.onViewportLayout(event);
           keyboard.onViewportLayout();
         }}
+        onScrollBeginDrag={observeReading}
         onScroll={event => read.onScroll(event.nativeEvent.contentOffset.y)}
         scrollEventThrottle={16}
         style={styles.messageScroll}>
