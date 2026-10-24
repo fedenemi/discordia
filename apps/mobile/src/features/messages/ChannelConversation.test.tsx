@@ -121,10 +121,12 @@ describe('Mobile channel conversation', () => {
         return { send: vi.fn(), close: vi.fn() };
       },
     };
+    const observeReading = vi.fn();
     const view: Root = createRoot({ textComponentTypes: ['Text'] });
     await act(async () => {
       view.render(
         <ChannelConversation
+          observeReading={observeReading}
           topInset={84}
           serverName="Comunidad"
           serverId="server-1"
@@ -143,6 +145,10 @@ describe('Mobile channel conversation', () => {
     const scroll = view.container.queryAll(
       node => node.type === 'ScrollView' && typeof node.props.onScroll === 'function',
     )[0];
+    expect(observeReading).not.toHaveBeenCalled();
+    keyboardView?.props.onTouchStart();
+    scroll?.props.onScrollBeginDrag();
+    expect(observeReading).toHaveBeenCalledTimes(2);
     expect(keyboardView?.props.behavior).toBe('height');
     expect(keyboardView?.props.keyboardVerticalOffset).toBe(72);
     expect(scroll?.queryAll(node => node.type === 'TextInput')).toHaveLength(0);

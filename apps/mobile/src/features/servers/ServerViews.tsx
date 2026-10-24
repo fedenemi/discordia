@@ -1,5 +1,6 @@
 import {
   useActionToasts,
+  useServerActivity,
   useCreateServer,
   useServerList,
   useServerDetail,
@@ -21,6 +22,7 @@ import {
   type MessageSearchReader,
 } from '@discordia/shared';
 import { ActionToast } from '../../components/ui/ActionToast';
+import { ServerMetricsPanel } from './ServerMetricsPanel';
 import { OwnServerRoles } from './OwnServerRoles';
 import { DashboardReveal } from './DashboardReveal';
 import { LeaveServer } from './LeaveServer';
@@ -324,6 +326,15 @@ function useServerDetailsWorkspace(props: ServerDetailsProps) {
 export function ServerDetails(props: ServerDetailsProps) {
   const model = useServerDetailsWorkspace(props);
   const { state, unread, section, select, deletedIds, presence } = model;
+  const activityVisible = useVoicePresenceVisibility(
+    Boolean(mobileServersAdapter.metrics),
+  );
+  const observeActivity = useServerActivity(
+    props.id,
+    mobileServersAdapter.metrics,
+    activityVisible,
+    !!state.data && !state.error,
+  );
   const [showOwnershipTransfer, setShowOwnershipTransfer] = useState(false);
   const ownershipEntry = useRef<View>(null);
   function closeOwnershipTransfer() {
@@ -332,7 +343,7 @@ export function ServerDetails(props: ServerDetailsProps) {
     if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
   }
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1 }} onTouchStart={observeActivity}>
       <ReadFeedback {...state} />
       {state.data && (
         <>
@@ -435,6 +446,14 @@ function ServerAdministration({
       deletion={<ServerDeletionAction serverId={server.id} />}
       ownershipTransfer={ownershipTransfer}
       canManageSettings={server.canManageServerSettings === true}
+      canViewMetrics={server.canViewMetrics === true}
+      metrics={
+        <ServerMetricsPanel
+          id={server.id}
+          adapter={mobileServersAdapter.metrics}
+          active={section === 'metrics' && server.canViewMetrics === true}
+        />
+      }
       general={
         <ServerSettingsPanel
           server={server}
@@ -636,6 +655,15 @@ export function ChannelRoute({
     if (state.accessDenied) withdraw(state.unavailableReason);
   }, [serverId, state.accessDenied, state.unavailableReason]);
   const channel = state.data?.channels.find(({ id }) => id === channelId);
+  const readingVisible = useVoicePresenceVisibility(
+    Boolean(mobileServersAdapter.metrics),
+  );
+  const observeReading = useServerActivity(
+    serverId,
+    mobileServersAdapter.metrics,
+    readingVisible,
+    !!channel && !state.error,
+  );
 
   if (channel?.kind === 'voice') {
     return (
@@ -660,6 +688,7 @@ export function ChannelRoute({
       <>
         <ReadFeedback {...state} />
         <ChannelConversation
+          observeReading={observeReading}
           headerAction={
             messageSearchReader && (
               <MessageSearchEntry
