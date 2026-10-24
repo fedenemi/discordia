@@ -116,6 +116,7 @@ class ConnectionManager:
         self.navigation: NavigationWatches | None = None
         self.settings: SettingsSubscriptions | None = None
         self._repository = repository
+        self.server_activity = None
         # Map channel_id -> set of active WebSockets
         self._subscriptions: defaultdict[UUID, dict[WebSocket, _LocalSubscription]] = defaultdict(
             dict
@@ -175,6 +176,17 @@ class ConnectionManager:
         """Serialize router-owned envelopes with live chat and notification writes."""
         async with self.write_lock_for(websocket):
             await websocket.send_json(value)
+
+    async def record_server_activity(self, websocket: WebSocket, server_id: UUID) -> None:
+        """Record only this socket's current actor through the durable repository.
+
+        Standalone/test managers without persistence cannot manufacture coverage.
+        Voice admission rechecks its captured identity after this awaited boundary.
+        """
+        identity = self.identity_for(websocket)
+        if identity is not None and self.server_activity is not None:
+            async with asyncio.timeout(5):
+                await self.server_activity.record_activity(server_id, identity[0])
 
     def identity_for(self, websocket: WebSocket) -> tuple[UUID, UUID] | None:
         """Hide revoked identity while keeping cleanup indexes available for retries.

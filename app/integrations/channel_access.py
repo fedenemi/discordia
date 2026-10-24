@@ -44,6 +44,10 @@ class ChannelAccessAdmission:
 class ChannelAccessVerifier(Protocol):
     """Servers-owned admission decisions for text and voice channels."""
 
+    async def server_metrics_access(self, user_id: UUID, server_id: UUID) -> int:
+        """Return current Servers authority, never an inferred channel or staff grant."""
+        ...
+
     async def get_navigation_membership(
         self, user_id: UUID, server_id: UUID
     ) -> ServerNavigationAccessDecision | None:
@@ -126,6 +130,10 @@ class DefaultChannelAccessVerifier:
 
     Admits requests in standalone development mode.
     """
+
+    async def server_metrics_access(self, user_id: UUID, server_id: UUID) -> int:
+        """Fail closed when standalone mode cannot establish server administration."""
+        return 404
 
     async def get_navigation_membership(
         self, user_id: UUID, server_id: UUID
@@ -319,6 +327,25 @@ class HttpServersChannelAccessVerifier:
         if not isinstance(body, dict) or type(body.get("allowed")) is not bool:
             raise ChannelAccessUnavailable("Servers access decision is invalid")
         return body if body["allowed"] else None
+
+    async def server_metrics_access(self, user_id: UUID, server_id: UUID) -> int:
+        """Recheck current community administration with the existing bounded client.
+
+        A provider outage or malformed grant is unavailable, never permission.
+        Status distinctions preserve Servers' nonmember and limited-member policy.
+        """
+        endpoint = (
+            self._settings.base_url.rstrip("/") + "/internal/v1/server-metrics-access-decisions"
+        )
+        response = await self._post_access(
+            {"user_id": str(user_id), "server_id": str(server_id)}, endpoint=endpoint
+        )
+        if response.status_code in (403, 404):
+            return response.status_code
+        body = self._allowed_body(response)
+        if body != {"allowed": True, "server_id": str(server_id)}:
+            raise ChannelAccessUnavailable("Servers metric decision is invalid")
+        return 200
 
     async def get_navigation_membership(
         self, user_id: UUID, server_id: UUID

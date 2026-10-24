@@ -50,6 +50,8 @@ from app.modules.messages.metrics_router import router as metrics_router
 from app.modules.messages.outbox import OutboxProcessor
 from app.modules.messages.repository import MessageRepository
 from app.modules.messages.router import router as messages_router
+from app.modules.messages.server_metrics import ServerMetricRepository
+from app.modules.messages.server_metrics_router import router as server_metrics_router
 from app.modules.realtime.adapter import FanoutAdapter, MemoryFanoutAdapter
 from app.modules.realtime.manager import ConnectionManager
 from app.modules.realtime.navigation import NavigationWatches
@@ -130,6 +132,9 @@ def _configure_realtime_runtime(application: FastAPI, settings: Settings) -> Non
     else:
         adapter = MemoryFanoutAdapter()
     manager = ConnectionManager(adapter, repository=application.state.message_repository)
+    manager.server_activity = ServerMetricRepository(
+        application.state.mongo_database, application.state.mongo_client
+    )
     manager.navigation = NavigationWatches(manager, application.state.channel_access_verifier)
     manager.settings = SettingsSubscriptions(manager, application.state.channel_access_verifier)
     voice_adapter = (
@@ -264,6 +269,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+
+    @application.middleware("http")
+    async def private_metric_responses(request, call_next):
+        """Prevent scoped metric responses, identity failures and validation from caching."""
+        response = await call_next(request)
+        if request.url.path.endswith(("/metrics", "/activity", "/server-metrics-access-decisions")):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     _configure_default_adapters(application)
     application.add_middleware(
         GatewayServiceAuthMiddleware,
@@ -279,6 +293,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.add_exception_handler(MessageValidationError, message_validation_handler)
     application.include_router(health_router)
     application.include_router(metrics_router)
+    application.include_router(server_metrics_router)
     application.include_router(messages_router)
     application.include_router(internal_messages_router)
     application.include_router(realtime_router)
