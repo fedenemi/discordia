@@ -18,6 +18,8 @@ observed by the next current access check rather than by a Communications timer.
 | `channel_streams` | `_id = channel_id`; server ID, sequence counter, last-message time, terminal deletion fence and purge acknowledgement ID |
 | `messages` | Message UUID, external server/channel/author IDs, client request ID, sequence, content and time |
 | `message_outbox` | Stable event UUID, metadata payload, retry lease, publication/failure state and retention deadline |
+| `usage_metric_days` | UTC-midnight `_id`; content-free global sent-message count committed with each new message |
+| `usage_metrics_state` | Immutable singleton rollout timestamp; distinguishes untracked dates from empty days |
 
 ```mermaid
 flowchart LR
@@ -121,3 +123,11 @@ Admission envelopes, multi-instance fan-out, voice coordination and connection e
 need explicit contracts; revocations must reach every live instance. Voice is capped
 at seven participants. DMs, attachments, reactions, individual message editing/deletion,
 search, private calls, custom status, video and screen sharing remain optional/deferred.
+
+## Global usage retention
+
+The runtime role can find/insert/update daily counts and only find coverage; it may
+not remove aggregate history or rewrite the cutover. Transaction rollback and client
+message deduplication include the counter. Channel/server purges name only their
+owned history/projection collections, never global metrics. See the
+[metric contract](../contracts/global-metrics-v1.md) for periods and coverage.

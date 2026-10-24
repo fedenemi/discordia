@@ -22,6 +22,15 @@ For a fresh local checkout, run this from WSL in `discordia-infra`:
 bash scripts/local-up.sh
 ```
 
+For real local usage graphs and signed Backoffice embeds without a Datadog account,
+run `bash scripts/local-up.sh --datadog-local`. This adds the optional
+`datadog-local` Compose profile and a loopback-only emulator at port 18007.
+Run Backoffice with its Vite development server; production builds reject local
+embed URLs. The wrapper generates a private disposable credential and preserves
+real Datadog configuration. A later invocation without the flag stops the emulator
+and restores the normal provider configuration. See
+[local Datadog setup](docs/observability/datadog.md#local-development-emulator).
+
 This one command creates an ignored `.env` with distinct random local credentials,
 generates missing Users and MongoDB keys, creates missing persistent volumes, builds
 every image, waits for migrations and healthy services, and starts Web at
@@ -406,3 +415,11 @@ minimum structure for Linear issues and pull-request descriptions.
 
 The [persistence index](docs/persistence-design.md) links the service models,
 implementation rules, and migration constraints.
+
+## Global platform metrics
+
+Backoffice's staff-only Metrics page reads Users, Servers and Communications through
+Gateway. [The versioned contract](docs/contracts/global-metrics-v1.md) defines UTC
+periods, distinct activity, retained send counts and explicit rollout coverage.
+[Datadog setup](docs/observability/datadog.md) covers optional daily gauges, the secure
+embed, required variables, two migrations and isolated Gateway/browser verification.

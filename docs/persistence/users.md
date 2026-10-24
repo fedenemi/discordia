@@ -85,7 +85,7 @@ passwords, ciphertext, emails, private reasons, or credential-bearing URLs.
 | Data | Retention |
 | --- | --- |
 | Accounts/profiles | Account lifetime; physical account deletion needs a separate lifecycle decision |
-| Sessions/reset tokens | Batch purge seven days after expiry; validity never depends on cleanup |
+| Sessions/reset tokens | Batch purge seven days after expiry; validity never depends on cleanup; sign-in days are materialized before auth commit |
 | Account actions | 180 days; runtime INSERT/SELECT only, maintenance performs cleanup |
 | Published outbox | Seven days; pending work is retained, expired recovery loses sensitive material |
 
@@ -96,3 +96,14 @@ cleanup workers, gateway enforcement/rate-limit policy, and the avatar provider 
 to implement.
 Staff provisioning is administrative, never public self-assignment. Blocks, federation,
 PIN/2FA, public profiles and custom/activity status remain deferred optional features.
+
+## Global usage projection
+
+`user_activity_days` stores a unique `(UTC day, user_id)` without credential material
+or an account-lifetime foreign key. Each successful session issuance (registration,
+password, PIN, Google and completed 2FA) writes the day before its existing auth
+transaction commits. Accepted current-session validations also insert conflict-ignore
+days. The immutable `user_activity_coverage` singleton starts at migration rollout.
+Runtime may only insert/read activity and read coverage. Credential cleanup does not
+erase this history. Exact unique-period and coverage semantics are in the
+[global metric contract](../contracts/global-metrics-v1.md).
