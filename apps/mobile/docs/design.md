@@ -140,7 +140,7 @@ Members have a searchable roster, inline role addition/removal and Servers'
 effective permission presentation. Name-only profile reads use initials as the
 avatar fallback. Preserve paging, missing-name recovery and mutation uncertainty;
 search describes only loaded pages and never implies a complete server roster.
-Permission saves use a short Android toast, with an accessibility announcement;
+Permission saves use a green application toast for 3.5 seconds, with accessible status text. Action errors use persistent red toasts with copy and close controls; see [action feedback](../../../docs/action-feedback.md). As before,
 unchanged permissions cannot be submitted and discarding keeps the role open.
 
 Invitations use a dashed creation entry, compact expiry selection and searchable
