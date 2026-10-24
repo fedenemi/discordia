@@ -1,3 +1,4 @@
+import { ActionToast } from '../../components/ui/ActionToast';
 import { useEffect, useRef, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useChannelMessages } from '@discordia/shared';
@@ -138,7 +139,7 @@ export function DeleteMessageConfirmation({
         <p id="delete-message-description">
           Se eliminará para todos y no se podrá recuperar.
         </p>
-        {selected.error && <p role="alert">{selected.error}</p>}
+        {selected.error && <ActionToast message={selected.error} />}
         <ConfirmationActions conversation={conversation} />
       </div>
     </div>,
