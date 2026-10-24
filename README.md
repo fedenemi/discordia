@@ -1414,3 +1414,17 @@ existing selected-member roles endpoint without manage_roles. Other-member role
 reads and roster discovery retain their existing privileged policy; mutations are
 unchanged. Paging, access revisions and permission presentation keep the same
 contract. This adds no environment variables or migrations.
+
+## Global server creation metrics
+
+Staff reads `GET /api/v1/servers/admin/metrics?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
+through Gateway. The bounded UTC aggregation reuses the existing creation index and
+includes retained suspended/deleted roots. Membership is not a filter and no other
+service's database is accessed. Existing timestamps supply complete creation history.
+No new migration is required.
+
+Optional backend-only `DATADOG_SITE` / `DATADOG_API_KEY` enable a five-minute export of
+daily global creation gauges. Provider failure does not gate requests or readiness.
+See the [shared metric contract](../discordia-infra/docs/contracts/global-metrics-v1.md)
+and [Datadog setup](../discordia-infra/docs/observability/datadog.md) for the 90-day
+period contract, dashboard, configuration and real Gateway verification.

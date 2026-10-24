@@ -12,6 +12,7 @@ from app.core.errors import register_exception_handlers
 from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
+from app.integrations.datadog import datadog_exporter
 from app.integrations.object_storage import build_server_icon_storage
 from app.integrations.rabbitmq import RabbitMqCommunityTransport
 from app.modules.community.bans_router import router as bans_router
@@ -22,6 +23,8 @@ from app.modules.community.community_events import (
 from app.modules.community.internal_router import router as internal_community_router
 from app.modules.community.member_reads_router import router as member_reads_router
 from app.modules.community.membership_router import router as membership_router
+from app.modules.community.metrics import ServerMetricRepository
+from app.modules.community.metrics_router import router as metrics_router
 from app.modules.community.ordering_router import router as ordering_router
 from app.modules.community.ownership_transfers_router import (
     router as ownership_transfers_router,
@@ -111,7 +114,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 task = asyncio.create_task(worker.run())
                 application.state.community_event_transport = transport
                 application.state.community_event_worker = worker
-            yield
+            async with datadog_exporter(
+                resolved_settings.datadog,
+                ServerMetricRepository(session_factory).daily_counts,
+                "discordia.usage.servers_created_daily",
+                "discordia-servers",
+                resolved_settings.environment,
+            ):
+                yield
         finally:
             if worker is not None and task is not None:
                 worker.stop()
@@ -132,6 +142,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         protected_prefixes=("/api/v1/servers",),
     )
     application.include_router(health_router)
+    application.include_router(metrics_router)
     application.include_router(settings_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(
         server_deletion_router,
